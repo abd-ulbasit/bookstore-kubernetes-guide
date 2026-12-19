@@ -799,10 +799,11 @@ defers security depth, delivery, and day-2.
 
 **You'll be ready to:** deploy a multi-pod web app with persistent storage, expose it over HTTPS, and reason about why it's healthy or broken.
 
-### Path 2: GitOps end-to-end (~12 hours)
+### Path 2: GitOps end-to-end (~15 hours)
 
-How code reaches production via Git. Covers packaging, the GitOps loop, multi-
-environment promotion, progressive delivery, and the cloud-bootstrap variant.
+How code reaches production via Git. Covers packaging, the GitOps loop, Flux as
+the second engine, previews and fleet upgrade waves, multi-environment
+promotion, progressive delivery, and the cloud-bootstrap variant.
 
 | # | Chapter | Why here |
 |---|---|---|
@@ -811,12 +812,14 @@ environment promotion, progressive delivery, and the cloud-bootstrap variant.
 | 3 | [07.03: CI/CD pipeline](../07-delivery/03-cicd-pipeline.md) | The build/test/push side of the pipeline |
 | 4 | [07.04: GitOps with Argo CD](../07-delivery/04-gitops-argocd.md) | Argo CD pulls from Git, reconciles against cluster |
 | 5 | [07.05: Progressive delivery](../07-delivery/05-progressive-delivery.md) | Argo Rollouts: canary, blue-green, analysis |
-| 6 | [14.10: GitOps bootstrap on a fresh EKS cluster](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md) | The chicken-and-egg of bootstrapping Argo itself |
-| 7 | [15.01: The PR-to-production lifecycle](../15-day-to-day-production-ops/01-pr-to-production-lifecycle.md) | Where the GitOps loop fits in the daily PR cycle |
-| 8 | [15.04: Multi-environment promotion](../15-day-to-day-production-ops/04-multi-environment-promotion.md) | Promoting one artifact across dev/staging/prod |
-| 9 | [15.06: Progressive delivery in production](../15-day-to-day-production-ops/06-progressive-delivery-in-production.md) | Production-grade canaries with SLO-driven analysis |
-| 10 | [15.07: Rollback playbook](../15-day-to-day-production-ops/07-rollback-playbook.md) | When the canary fails: undo via Git |
-| 11 | [13.11: Backstage developer portal](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md) | Self-service GitOps for an internal team |
+| 6 | [07.06: Flux in practice](../07-delivery/06-flux-in-practice.md) | The second pull engine: signed OCI artifacts, a HelmRelease that rolls back, tenant lockdown |
+| 7 | [07.07: Preview environments and fleet upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) | One ApplicationSet gives each pull request a fenced preview, then rolls a change through waves (the second part uses 11.06's cluster registration) |
+| 8 | [14.10: GitOps bootstrap on a fresh EKS cluster](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md) | The chicken-and-egg of bootstrapping Argo itself |
+| 9 | [15.01: The PR-to-production lifecycle](../15-day-to-day-production-ops/01-pr-to-production-lifecycle.md) | Where the GitOps loop fits in the daily PR cycle |
+| 10 | [15.04: Multi-environment promotion](../15-day-to-day-production-ops/04-multi-environment-promotion.md) | Promoting one artifact across dev/staging/prod |
+| 11 | [15.06: Progressive delivery in production](../15-day-to-day-production-ops/06-progressive-delivery-in-production.md) | Production-grade canaries with SLO-driven analysis |
+| 12 | [15.07: Rollback playbook](../15-day-to-day-production-ops/07-rollback-playbook.md) | When the canary fails: undo via Git |
+| 13 | [13.11: Backstage developer portal](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md) | Self-service GitOps for an internal team |
 
 **You'll be ready to:** wire an app from `git push` to production with progressive rollout, automatic SLO-based rollback, and zero kubectl on the human side.
 
@@ -954,7 +957,7 @@ AWS-specific top to bottom.
 
 **You'll be ready to:** run a multi-region EKS platform end-to-end (Terraform → cluster → workloads → cost guardrails → DR) and explain every AWS line item on the bill.
 
-### Path 8: Platform engineering for an internal team (~10 hours)
+### Path 8: Platform engineering for an internal team (~14 hours)
 
 What "the platform team" actually builds for application teams. The
 golden-path / IDP story.
@@ -964,13 +967,16 @@ golden-path / IDP story.
 | 1 | [08.04: Multi-tenancy and namespaces](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) | The isolation primitive your platform leans on |
 | 2 | [11.01: Admission webhooks](../11-advanced-production-patterns/01-admission-webhooks.md) | Policy is how you make defaults stick |
 | 3 | [11.02: Operator development](../11-advanced-production-patterns/02-operator-development.md) | When CRDs beat YAML templates |
-| 4 | [11.10: Platform engineering](../11-advanced-production-patterns/10-platform-engineering.md) | The framing chapter: golden paths, paved roads |
-| 5 | [13.02: Tenancy and Crossplane onboarding](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md) | Self-service tenant provisioning via Crossplane |
-| 6 | [13.11: Backstage developer portal](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md) | The UI on top of the platform |
-| 7 | [14.06: Cost guardrails](../14-eks-in-production-a-to-z/06-cost-guardrails.md) | Quotas and budget alerts are platform features |
-| 8 | [14.16: Developer experience for K8s teams](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md) | What "good DX" looks like; Skaffold/Tilt/Telepresence |
-| 9 | [15.01: The PR-to-production lifecycle](../15-day-to-day-production-ops/01-pr-to-production-lifecycle.md) | The user-visible interface of the platform |
-| 10 | [15.12: Capstone: the first 90 days](../15-day-to-day-production-ops/12-capstone-first-90-days.md) | What "platform success" looks like 90 days in |
+| 4 | [11.13: A CRD API that lasts](../11-advanced-production-patterns/13-crd-validation-versions-and-storage-migration.md) | Validate, version and migrate the API your platform's users depend on |
+| 5 | [11.14: Controller engineering and testing](../11-advanced-production-patterns/14-controller-engineering-and-testing.md) | Keep the controller behind that API correct, tested and upgradable |
+| 6 | [11.10: Platform engineering](../11-advanced-production-patterns/10-platform-engineering.md) | The framing chapter: golden paths, paved roads |
+| 7 | [11.15: The platform API: compositions, kro and self-service inference](../11-advanced-production-patterns/15-platform-api-compositions-and-kro.md) | One request that expands to seven objects, built as a Crossplane composition and as a kro graph (its LocalQueue comes from 12.16) |
+| 8 | [13.02: Tenancy and Crossplane onboarding](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md) | Self-service tenant provisioning via Crossplane |
+| 9 | [13.11: Backstage developer portal](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md) | The UI on top of the platform |
+| 10 | [14.06: Cost guardrails](../14-eks-in-production-a-to-z/06-cost-guardrails.md) | Quotas and budget alerts are platform features |
+| 11 | [14.16: Developer experience for K8s teams](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md) | What "good DX" looks like; Skaffold/Tilt/Telepresence |
+| 12 | [15.01: The PR-to-production lifecycle](../15-day-to-day-production-ops/01-pr-to-production-lifecycle.md) | The user-visible interface of the platform |
+| 13 | [15.12: Capstone: the first 90 days](../15-day-to-day-production-ops/12-capstone-first-90-days.md) | What "platform success" looks like 90 days in |
 
 **You'll be ready to:** define a golden path for an internal application team (onboarding, paved-road deploy, observability defaults, cost visibility) and ship it as a product, not a side-project.
 

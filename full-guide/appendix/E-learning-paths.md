@@ -69,7 +69,7 @@ local cluster.
 | **04 Scheduling** | [01](../04-scheduling/01-scheduler-and-nodes.md) · [02](../04-scheduling/02-affinity-taints-topology.md) · [03](../04-scheduling/03-priority-and-preemption.md) · [04](../04-scheduling/04-scheduler-configuration-and-scale-testing.md) | 3–5 h | How placement is decided → steering it → priority/preemption → configuring the scheduler and testing scale |
 | **05 Security** | [05.00](../05-security/00-the-attackers-view.md) · [01](../05-security/01-authn-authz-rbac.md) · [02](../05-security/02-pod-security.md) · [03](../05-security/03-supply-chain.md) · [04](../05-security/04-secrets-and-cluster-hardening.md) · [05.05](../05-security/05-kernel-isolation.md) · [05.06](../05-security/06-control-plane-and-node-hardening.md) · [05.07](../05-security/07-admission-control-and-policy-as-code.md) · [05.08](../05-security/08-audit-detection-and-incident-response.md) · [05.09](../05-security/09-running-security-on-a-platform-team.md) · [05.10](../05-security/10-capstone-attack-and-harden-the-bookstore.md) | 6–9 h (01–04) | Attacker view → identity/RBAC → pod hardening (PSA) → supply chain → secrets → runtime isolation → cluster hardening → admission → detection → vulnerability management → capstone |
 | **06 Production Readiness** | [01](../06-production-readiness/01-observability-metrics.md) · [02](../06-production-readiness/02-logging.md) · [03](../06-production-readiness/03-tracing.md) · [04](../06-production-readiness/04-autoscaling.md) · [05](../06-production-readiness/05-reliability-and-disruptions.md) · [06](../06-production-readiness/06-capacity-and-cost.md) · [07](../06-production-readiness/07-slos-and-error-budgets.md) · [08](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md) | 7–10 h | See it (metrics/logs/traces) → scale it → keep it reliable → afford it → hold it to an SLO → alert on the platform |
-| **07 Delivery** | [01](../07-delivery/01-packaging-helm.md) · [02](../07-delivery/02-packaging-kustomize.md) · [03](../07-delivery/03-cicd-pipeline.md) · [04](../07-delivery/04-gitops-argocd.md) · [05](../07-delivery/05-progressive-delivery.md) | 7–10 h | Package (Helm/Kustomize) → CI/CD → GitOps → progressive delivery |
+| **07 Delivery** | [01](../07-delivery/01-packaging-helm.md) · [02](../07-delivery/02-packaging-kustomize.md) · [03](../07-delivery/03-cicd-pipeline.md) · [04](../07-delivery/04-gitops-argocd.md) · [05](../07-delivery/05-progressive-delivery.md) · [06](../07-delivery/06-flux-in-practice.md) · [07](../07-delivery/07-preview-environments-and-upgrade-waves.md) | 7–10 h | Package (Helm/Kustomize) → CI/CD → GitOps → progressive delivery → Flux as the second GitOps engine → previews per pull request and fleet upgrade waves |
 | **08 Day-2 Operations** | [01](../08-day-2-operations/01-cluster-lifecycle.md) · [02](../08-day-2-operations/02-backup-and-dr.md) · [03](../08-day-2-operations/03-troubleshooting-playbook.md) · [04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) · [05](../08-day-2-operations/05-operators-and-crds.md) · [06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) · [07](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) | 6–9 h | Lifecycle/upgrades → backup/DR → troubleshooting → multi-tenancy → operators → restore drills → database recovery |
 | **09 Capstone** | [01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | 2–4 h | Compose every part: GitOps up, observed, autoscaled, hardened, DR-drilled |
 
@@ -85,11 +85,17 @@ and [05.05](../05-security/05-kernel-isolation.md) to
 [04.04](../04-scheduling/04-scheduler-configuration-and-scale-testing.md),
 [06.07](../06-production-readiness/07-slos-and-error-budgets.md),
 [06.08](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md),
+[07.06](../07-delivery/06-flux-in-practice.md),
+[07.07](../07-delivery/07-preview-environments-and-upgrade-waves.md),
 [08.06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) and
 [08.07](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md),
 which are not timed yet (less if you skip the under-the-hood and
 `In production:` sections; those are the production-relevant parts, so don't
-skip them if you're going to production).
+skip them if you're going to production). 07.07 lists
+[11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md) as a
+prerequisite, for the cluster generator and a hand-written cluster Secret.
+This path reaches 07.07 before Part 11, so read 11.06 first for 07.07's second
+part, or take 07.07 after Part 11.
 
 ---
 
@@ -144,52 +150,61 @@ Read those first, or skip the ten.
 | 26 | [07-delivery/03 - CI/CD pipeline](../07-delivery/03-cicd-pipeline.md) | Build→scan→push→deploy |
 | 27 | [07-delivery/04 - GitOps with Argo CD](../07-delivery/04-gitops-argocd.md) | The cluster *is* the repo |
 | 28 | [07-delivery/05 - Progressive delivery](../07-delivery/05-progressive-delivery.md) | Metric-gated rollouts |
-| 29 | [08-day-2-operations/01 - Cluster lifecycle](../08-day-2-operations/01-cluster-lifecycle.md) | Upgrades, version skew, node maintenance |
-| 30 | [08-day-2-operations/02 - Backup and DR](../08-day-2-operations/02-backup-and-dr.md) | etcd/PV backup, a rehearsed restore |
-| 31 | [08-day-2-operations/03 - Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) | The incident method + distroless debug |
-| 32 | [08-day-2-operations/04 - Multi-tenancy and namespaces](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) | Many teams, one cluster |
-| 33 | [08-day-2-operations/05 - Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) | Automating stateful day-2 |
-| 34 | [08-day-2-operations/06 - Restore drills and cluster migration](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) | A restore you have rehearsed, and a cluster you can move |
-| 35 | [08-day-2-operations/07 - Database recovery with CloudNativePG](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) | Point-in-time recovery, switchover and failover for Postgres |
-| 36 | [19.01: Kubelet configuration and eviction](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md) | The node under the API: its configuration, reservations and eviction |
-| 37 | [19.02: cgroups, throttling and pressure](../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md) | Where a CPU limit becomes latency, and how to see pressure |
-| 38 | [19.03: The Pod start path and node debugging](../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md) | Every step a Pod takes to start, and the tools for a node you can reach |
-| 39 | [19.04: Node maintenance, failure and replacement](../19-running-kubernetes-yourself/04-node-maintenance-and-failure.md) | Drain, a dead node, a reboot with a lock, a replaced node |
-| 40 | [19.05: Control-plane failure drills](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md) | If you run the control plane: triage when `kubectl` does not answer |
-| 41 | [19.06: etcd backup, restore and rebuild](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md) | If you run the control plane: the state you cannot lose |
-| 42 | [19.07: Upgrades you run](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md) | If you run the control plane: kubeadm, certificates, skew, removed APIs |
-| 43 | [12.11: Dynamic Resource Allocation in depth and the device plugin API](../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md) | What the kubelet does with a device registration, and what a node driver is trusted to do |
-| 44 | [12.12: GPU fleet operations](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md) | Find a faulty GPU node, take it out of scheduling, and attach a second network |
-| 45 | [12.13: Operating an inference engine](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md) | An engine's metrics under load, and a load test that is not the outage |
-| 46 | [12.14: Autoscaling and cold start for inference](../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md) | Scale on the queue, scale to zero, and time a cold start by phase |
-| 47 | [12.15: Inference routing and multi-host serving](../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md) | Routing by queue and cache, the picker's failure mode, and a model that spans Pods |
-| 48 | [12.16: Sharing a GPU fleet](../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md) | Cohorts, fair sharing, admission checks and a second cluster |
-| 49 | [12.17: Serving a model on several GPUs](../12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md) | What fits on each card, which splits a set of cards can run, and which memory failed when a replica dies |
-| 50 | [12.18: Releasing and metering an LLM service](../12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md) | A gated rollout, adapters pinned by digest, and a token budget per tenant |
-| 51 | [12.19: Planning an LLM serving fleet](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) | From a knee, an SLO and a forecast to replicas, GPUs, regions and a bill |
-| 52 | [12.20: Bringing a GPU node into service](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md) | A node takes no work until a gate passes it, and shared GPUs are accounted |
-| 53 | [09-end-to-end-bookstore/01 - Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | The whole platform exercised: GitOps + observe + scale + harden + DR |
+| 29 | [07-delivery/06 - Flux in practice](../07-delivery/06-flux-in-practice.md) | The second GitOps engine: signed OCI artifacts, a HelmRelease that rolls back, and tenant lockdown |
+| 30 | [07-delivery/07 - Preview environments and upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) | A preview per pull request, and a change rolled through fleet waves that a canary can hold |
+| 31 | [08-day-2-operations/01 - Cluster lifecycle](../08-day-2-operations/01-cluster-lifecycle.md) | Upgrades, version skew, node maintenance |
+| 32 | [08-day-2-operations/02 - Backup and DR](../08-day-2-operations/02-backup-and-dr.md) | etcd/PV backup, a rehearsed restore |
+| 33 | [08-day-2-operations/03 - Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) | The incident method + distroless debug |
+| 34 | [08-day-2-operations/04 - Multi-tenancy and namespaces](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) | Many teams, one cluster |
+| 35 | [08-day-2-operations/05 - Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) | Automating stateful day-2 |
+| 36 | [08-day-2-operations/06 - Restore drills and cluster migration](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) | A restore you have rehearsed, and a cluster you can move |
+| 37 | [08-day-2-operations/07 - Database recovery with CloudNativePG](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) | Point-in-time recovery, switchover and failover for Postgres |
+| 38 | [19.01: Kubelet configuration and eviction](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md) | The node under the API: its configuration, reservations and eviction |
+| 39 | [19.02: cgroups, throttling and pressure](../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md) | Where a CPU limit becomes latency, and how to see pressure |
+| 40 | [19.03: The Pod start path and node debugging](../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md) | Every step a Pod takes to start, and the tools for a node you can reach |
+| 41 | [19.04: Node maintenance, failure and replacement](../19-running-kubernetes-yourself/04-node-maintenance-and-failure.md) | Drain, a dead node, a reboot with a lock, a replaced node |
+| 42 | [19.05: Control-plane failure drills](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md) | If you run the control plane: triage when `kubectl` does not answer |
+| 43 | [19.06: etcd backup, restore and rebuild](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md) | If you run the control plane: the state you cannot lose |
+| 44 | [19.07: Upgrades you run](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md) | If you run the control plane: kubeadm, certificates, skew, removed APIs |
+| 45 | [19.08: Clusters as objects](../19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md) | Cluster API and ClusterClass: a version bump by one edit, and a stopped worker replaced through objects |
+| 46 | [12.11: Dynamic Resource Allocation in depth and the device plugin API](../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md) | What the kubelet does with a device registration, and what a node driver is trusted to do |
+| 47 | [12.12: GPU fleet operations](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md) | Find a faulty GPU node, take it out of scheduling, and attach a second network |
+| 48 | [12.13: Operating an inference engine](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md) | An engine's metrics under load, and a load test that is not the outage |
+| 49 | [12.14: Autoscaling and cold start for inference](../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md) | Scale on the queue, scale to zero, and time a cold start by phase |
+| 50 | [12.15: Inference routing and multi-host serving](../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md) | Routing by queue and cache, the picker's failure mode, and a model that spans Pods |
+| 51 | [12.16: Sharing a GPU fleet](../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md) | Cohorts, fair sharing, admission checks and a second cluster |
+| 52 | [12.17: Serving a model on several GPUs](../12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md) | What fits on each card, which splits a set of cards can run, and which memory failed when a replica dies |
+| 53 | [12.18: Releasing and metering an LLM service](../12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md) | A gated rollout, adapters pinned by digest, and a token budget per tenant |
+| 54 | [12.19: Planning an LLM serving fleet](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) | From a knee, an SLO and a forecast to replicas, GPUs, regions and a bill |
+| 55 | [12.20: Bringing a GPU node into service](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md) | A node takes no work until a gate passes it, and shared GPUs are accounted |
+| 56 | [09-end-to-end-bookstore/01 - Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | The whole platform exercised: GitOps + observe + scale + harden + DR |
 
 **Why this order:** internals and the Service path → storage failures →
 placement → security floor → observability, SLOs and alerting →
 scale/reliability/cost → delivery automation → day-2 and restores → the layer
-under the API → GPU nodes and inference → compose it all.
+under the API → clusters as objects → GPU nodes and inference → compose it all.
 **Skips (be honest):** application-author depth (multi-container patterns,
 Jobs/CronJobs detail, app config ergonomics). That is Path 1; this track
 assumes you can already write a workload and focuses on running fleets of them.
 It also skips most of the model side of Part 12 (training, notebooks,
 pipelines and MLOps) apart from the six chapters named above, which the last
-ten assume.
+ten assume. 07.07 assumes
+[11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md)'s
+cluster registration, which this track does not list. Read 11.06 first or skip
+07.07.
 
-**Going down a layer.** Items 36 to 42 are [Part
+**Going down a layer.** Items 38 to 45 are [Part
 19](../19-running-kubernetes-yourself/README.md), which works on the kubelet,
 cgroups, the container runtime, node maintenance, control-plane failures, etcd
-restores and upgrades, on kind nodes. The Part's overview says the nodes are
-yours on a managed service too, so 19.01 to 19.04 apply there. 19.05 to 19.07
-are for a control plane you run yourself. Read them after the day-2 chapters
-and before the end-to-end Bookstore.
+restores and upgrades, on kind nodes, and then Cluster API. The Part's
+overview says the nodes are yours on a managed service too, so 19.01 to
+19.04 apply there. 19.05 to 19.07
+are for a control plane you run yourself. 19.08 turns the node replacement of
+19.04 and the upgrade of 19.07 into objects; its lab uses the Docker provider,
+which is for development only. Read them after the day-2 chapters and before
+the end-to-end Bookstore.
 
-**GPU nodes and inference.** Items 43 to 52 are chapters 11 to 20 of Part 12.
+**GPU nodes and inference.** Items 46 to 55 are chapters 11 to 20 of Part 12.
 Read them after Part 19, the layer under the API, because 12.11 is about what
 the kubelet does with a device registration. Read 12.17 before 12.19, which
 uses its tensor-parallel rule and its calculator. Their labs use no GPU, and
