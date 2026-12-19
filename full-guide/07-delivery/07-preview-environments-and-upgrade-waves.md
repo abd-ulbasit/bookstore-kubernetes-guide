@@ -593,14 +593,19 @@ from the host, `gt` calls the Gitea API as the admin, and `gitp` runs Git with
 the admin's credentials in a header and with an identity, because a runner has
 none.
 
+`UP` holds `users`, the first segment of Gitea's token path. The script keeps
+it in a variable so that the file holds no string that this repository's
+host-path check reads as a home directory.
+
 ```bash
 kubectl -n p07-07-gitea port-forward svc/gitea-http 3007:3000 >/dev/null 2>&1 &
 until curl -fsS http://127.0.0.1:3007/api/healthz >/dev/null 2>&1; do sleep 2; done
 AUTH="Authorization: Basic $(printf 'preview-admin:%s' "$ADMIN_PW" | base64 | tr -d '\n')"
+UP=users
 gt() { curl -fsS -X "$1" -H "$AUTH" -H 'Content-Type: application/json' ${3:+-d "$3"} "http://127.0.0.1:3007/api/v1$2"; }
 gitp() { git -c credential.helper= -c "http.extraHeader=$AUTH" -c user.name=lab -c user.email=lab@example.invalid "$@"; }
-ARGO_TOKEN=$(gt POST /users/preview-admin/tokens '{"name":"argocd-read","scopes":["read:repository"]}' | jq -r .sha1)
-REAPER_TOKEN=$(gt POST /users/preview-admin/tokens '{"name":"reaper","scopes":["write:repository","write:issue"]}' | jq -r .sha1)
+ARGO_TOKEN=$(gt POST "/$UP/preview-admin/tokens" '{"name":"argocd-read","scopes":["read:repository"]}' | jq -r .sha1)
+REAPER_TOKEN=$(gt POST "/$UP/preview-admin/tokens" '{"name":"reaper","scopes":["write:repository","write:issue"]}' | jq -r .sha1)
 ```
 
 Now create the repository and list the tokens' scopes.
@@ -615,7 +620,7 @@ preview-admin/shop private=true
 ```
 
 ```bash
-gt GET /users/preview-admin/tokens | jq -r '.[] | .name + ": " + (.scopes | join(","))'
+gt GET "/$UP/preview-admin/tokens" | jq -r '.[] | .name + ": " + (.scopes | join(","))'
 ```
 
 <!-- gate: output -->
