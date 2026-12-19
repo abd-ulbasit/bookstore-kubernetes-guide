@@ -259,7 +259,7 @@ the transcript shows.
 - Gitea 1.27.0 (chart 12.7.0, rootless image digest
   sha256:414ba5b2...), agnhost 2.56.
 - Recorded on a GitHub-hosted runner with 4 vCPU, about 16 GiB of memory and
-  amd64, in [run 50342725242][run], attempt 1. The lab step took about 10
+  amd64, in [run 50454031362][run], attempt 1. The lab step took about 10
   minutes.
 
 The transcript header says the kind cluster has 0 nodes. The script deletes
@@ -268,9 +268,9 @@ the host after the run, not during it.
 
 Measured footprint, from the same run (steps 9, 13 and 25):
 
-- Part A: one node container at 1.296 GiB. Each preview Pod's working set was
-  6 MiB.
-- Part B: the hub at 1.24 GiB and cluster b at 600.6 MiB, about 1.8 GiB
+- Part A: one node container at 1.292 GiB. Each preview Pod's working set was
+  5 or 6 MiB.
+- Part B: the hub at 1.18 GiB and cluster b at 611.3 MiB, about 1.8 GiB
   together.
 - Memory pressure (`some avg10`) read 0.00 both times.
 
@@ -540,7 +540,7 @@ helm install gitea charts/gitea.tgz -n p07-07-gitea -f gitea-values.yaml --wait 
 <!-- gate: output -->
 ```text
 NAME: gitea
-LAST DEPLOYED: Fri Dec 18 16:53:13 2026
+LAST DEPLOYED: Sat Dec 19 06:24:23 2026
 NAMESPACE: p07-07-gitea
 ```
 
@@ -551,7 +551,7 @@ kubectl -n p07-07-gitea get pods
 <!-- gate: output -->
 ```text
 NAME                     READY   STATUS    RESTARTS   AGE
-gitea-68494545d9-m62js   1/1     Running   0          30s
+gitea-68494545d9-w4hd2   1/1     Running   0          28s
 ```
 
 ```bash
@@ -937,7 +937,7 @@ install prints the head of its report.
 Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
 Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
 NAME: argocd
-LAST DEPLOYED: Fri Dec 18 16:53:51 2026
+LAST DEPLOYED: Sat Dec 19 06:25:01 2026
 NAMESPACE: p07-07-argocd
 ```
 
@@ -948,11 +948,11 @@ kubectl -n p07-07-argocd get pods
 <!-- gate: output -->
 ```text
 NAME                                               READY   STATUS      RESTARTS   AGE
-argocd-application-controller-0                    1/1     Running     0          14s
-argocd-applicationset-controller-55c5c9fb4-t2j7v   1/1     Running     0          14s
-argocd-redis-564c45459f-b6zbq                      1/1     Running     0          14s
-argocd-redis-secret-init-wj24m                     0/1     Completed   0          26s
-argocd-repo-server-dbcbc8696-d9mt5                 1/1     Running     0          14s
+argocd-application-controller-0                    1/1     Running     0          15s
+argocd-applicationset-controller-55c5c9fb4-9487k   1/1     Running     0          15s
+argocd-redis-564c45459f-w2nrw                      1/1     Running     0          15s
+argocd-redis-secret-init-9gvbr                     0/1     Completed   0          23s
+argocd-repo-server-dbcbc8696-zmffn                 1/1     Running     0          15s
 ```
 
 The allow-list must name only the Gitea service, and strict mode must be on:
@@ -1299,9 +1299,9 @@ kubectl get ns -l preview.guide/managed=true -L pod-security.kubernetes.io/enfor
 <!-- gate: output -->
 ```text
 NAME          STATUS   AGE   ENFORCE
-p07-07-pr-1   Active   6s    restricted
-p07-07-pr-2   Active   6s    restricted
-p07-07-pr-3   Active   6s    restricted
+p07-07-pr-1   Active   5s    restricted
+p07-07-pr-2   Active   5s    restricted
+p07-07-pr-3   Active   5s    restricted
 ```
 
 Look inside the first namespace. It holds the Deployment, the quota, the
@@ -1314,16 +1314,16 @@ kubectl -n p07-07-pr-1 get deploy,quota,limitrange,networkpolicy
 <!-- gate: output -->
 ```text
 NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/web   1/1     1            1           5s
+deployment.apps/web   1/1     1            1           4s
 
 NAME                    REQUEST                                                          LIMIT                       AGE
-resourcequota/preview   pods: 1/4, requests.cpu: 10m/200m, requests.memory: 64Mi/256Mi   limits.memory: 64Mi/512Mi   6s
+resourcequota/preview   pods: 1/4, requests.cpu: 10m/200m, requests.memory: 64Mi/256Mi   limits.memory: 64Mi/512Mi   4s
 
 NAME                 CREATED AT
-limitrange/preview   2026-12-18T16:54:43Z
+limitrange/preview   2026-12-19T06:25:48Z
 
 NAME                                           POD-SELECTOR   AGE
-networkpolicy.networking.k8s.io/default-deny   <none>         6s
+networkpolicy.networking.k8s.io/default-deny   <none>         4s
 ```
 
 The quota is the reason the next step fails, so read its row closely. Preview
@@ -1343,7 +1343,7 @@ kubectl -n p07-07-pr-2 get deploy web -o jsonpath='{.metadata.annotations.previe
 
 <!-- gate: output -->
 ```text
-feature/footer d1228394
+feature/footer 856a7133
 ```
 
 <!-- gate: output -->
@@ -1396,7 +1396,7 @@ kubectl -n p07-07-pr-3 get rs -o jsonpath='{range .items[*]}{.status.conditions[
 
 <!-- gate: output -->
 ```text
-pods "web-78f6ddbc-6qwh8" is forbidden: exceeded quota: preview, requested: pods=1,requests.memory=64Mi, used: pods=4,requests.memory=256Mi, limited: pods=4,requests.memory=256Mi
+pods "web-9f8df5f7b-bflbf" is forbidden: exceeded quota: preview, requested: pods=1,requests.memory=64Mi, used: pods=4,requests.memory=256Mi, limited: pods=4,requests.memory=256Mi
 ```
 
 Now the Application:
@@ -1480,7 +1480,7 @@ docker exec p07-07-a-control-plane crictl stats --output json | jq -r '.stats[] 
 <!-- gate: output -->
 ```
 p07-07-pr-1 6 MiB
-p07-07-pr-2 6 MiB
+p07-07-pr-2 5 MiB
 p07-07-pr-2 6 MiB
 p07-07-pr-3 6 MiB
 p07-07-pr-3 6 MiB
@@ -1488,9 +1488,9 @@ p07-07-pr-3 6 MiB
 p07-07-pr-3 6 MiB
 ```
 
-Each Pod uses 6 MiB of working set. Each Pod reserves 64Mi of requests.
+Each Pod uses 5 or 6 MiB of working set. Each Pod reserves 64Mi of requests.
 That gap is the point of the quota. The scheduler plans around the reserved
-64Mi, not around the 6 MiB a Pod uses today.
+64Mi, not around the 5 or 6 MiB a Pod uses today.
 
 The arithmetic is simple. At the ceiling, one preview reserves 256Mi of
 requests, which is the namespace's `requests.memory` limit. Ten previews at
@@ -1752,7 +1752,7 @@ job.batch/reaper-now condition met
 
 <!-- gate: output -->
 ```text
-closing open pull requests not updated since 2026-12-18T16:55:49Z
+closing open pull requests not updated since 2026-12-19T06:26:54Z
 closed #3
 closed #2
 done: 2 closed
@@ -1890,16 +1890,16 @@ cat /proc/pressure/memory
 <!-- gate: output -->
 ```text
 NAME                     MEM USAGE / LIMIT     CPU %
-p07-07-a-control-plane   1.296GiB / 15.61GiB   13.54%
+p07-07-a-control-plane   1.292GiB / 15.33GiB   8.77%
 ```
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=12153
-full avg10=0.00 avg60=0.00 avg300=0.00 total=9910
+some avg10=0.00 avg60=0.00 avg300=0.00 total=6936
+full avg10=0.00 avg60=0.00 avg300=0.00 total=6523
 ```
 
-The single node used 1.296 GiB. The `LIMIT` column is the limit that
+The single node used 1.292 GiB. The `LIMIT` column is the limit that
 `docker stats` reports for the container, not a figure this chapter asks you
 to meet. The pressure file exists on Linux only, so read it on the machine
 that runs Docker, a Linux host or VM. Every average reads `0.00`, which means
@@ -2053,7 +2053,7 @@ helm install argocd charts/argo-cd-10.11.6.tgz -n p07-07-argocd -f argo-values.y
 Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
 Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
 NAME: argocd
-LAST DEPLOYED: Fri Dec 18 16:59:04 2026
+LAST DEPLOYED: Sat Dec 19 06:30:01 2026
 NAMESPACE: p07-07-argocd
 ```
 
@@ -2307,7 +2307,7 @@ release v1 8080 'release v1'
 
 <!-- gate: output -->
 ```text
-0645d2d release v1
+7af6b93 release v1
 ```
 
 **Step 17: register cluster b, with a token that works in one namespace.**
@@ -2666,12 +2666,12 @@ Application is Healthy. The script runs `track` until both are `Synced` and
 
 <!-- gate: output -->
 ```text
-t=  1s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v1 b=v1
+t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v1 b=v1
 ```
 
 The order is in the `ops` output. The hub's operation started at
-`2026-12-18T17:00:33Z` and finished at `17:00:33Z`. Cluster b's started at
-`17:00:36Z`, three seconds after the hub's finished.
+`2026-12-19T06:31:27Z` and finished at `06:31:27Z`. Cluster b's started at
+`06:31:29Z`, two seconds after the hub's finished.
 
 ```bash
 ops
@@ -2680,8 +2680,8 @@ ops
 <!-- gate: output -->
 ```text
 NAME      WAVE     STARTED                FINISHED
-web-b     rest     2026-12-18T17:00:36Z   2026-12-18T17:00:37Z
-web-hub   canary   2026-12-18T17:00:33Z   2026-12-18T17:00:33Z
+web-b     rest     2026-12-19T06:31:29Z   2026-12-19T06:31:29Z
+web-hub   canary   2026-12-19T06:31:27Z   2026-12-19T06:31:27Z
 ```
 
 <!-- gate: output -->
@@ -2714,17 +2714,17 @@ release v2 8080 'release v2'
 
 <!-- gate: output -->
 ```text
-a6c6e2a release v2
+20d41e6 release v2
 
-t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Waiting web-hub=Waiting  live: hub=v1 b=v1
+t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v1 b=v1
 t=  3s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
 ```
 
-At t=0s both clusters still run v1, and the set shows both Applications as
-Waiting for their turn. At t=3s both are Healthy on v2. The `track` helper
-prints a line only when the state changes, so the moment between the two
-lines is not in the transcript. The `ops` helper prints when each Application
-started its sync, and that is where the order shows:
+At t=0s both clusters still run v1, and both Applications are Healthy. At
+t=3s both are Healthy on v2. The `track` helper prints a line only when the
+state changes, so the moment between the two lines is not in the transcript.
+The `ops` helper prints when each Application started its sync, and that is
+where the order shows:
 
 ```bash
 ops
@@ -2733,12 +2733,12 @@ ops
 <!-- gate: output -->
 ```text
 NAME      WAVE     STARTED                FINISHED
-web-b     rest     2026-12-18T17:00:49Z   2026-12-18T17:00:49Z
-web-hub   canary   2026-12-18T17:00:47Z   2026-12-18T17:00:47Z
+web-b     rest     2026-12-19T06:31:43Z   2026-12-19T06:31:43Z
+web-hub   canary   2026-12-19T06:31:42Z   2026-12-19T06:31:42Z
 ```
 
-The canary's sync started at 17:00:47 and cluster b's at 17:00:49. This step
-shows the order and does not show a soak. The two starts are two seconds apart,
+The canary's sync started at 06:31:42 and cluster b's at 06:31:43. This step
+shows the order and does not show a soak. The two starts are one second apart,
 so the run is not a test of how long a canary should wait.
 
 <!-- gate: output -->
@@ -2760,19 +2760,19 @@ release v3 8081 'release v3: a readiness probe on a port nothing listens on'
 
 <!-- gate: output -->
 ```text
-478d783 release v3: a readiness probe on a port nothing listens on
+d4511e2 release v3: a readiness probe on a port nothing listens on
 
-t=  1s hub=Synced/Healthy b=Synced/Healthy set: web-b=Waiting web-hub=Waiting  live: hub=v2 b=v2
-t=  4s hub=Synced/Progressing b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
-t= 34s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
+t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
+t=  3s hub=Synced/Progressing b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
+t= 32s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
 ```
 
-At t=4s the hub is Synced and Progressing on v3, and cluster b is OutOfSync
+At t=3s the hub is Synced and Progressing on v3, and cluster b is OutOfSync
 and still on v2. RollingSync turns autosync off for every Application it
 generates, so b does not follow the new commit on its own. The strategy moves
 b only after wave 1 is Healthy, and wave 1 is not.
 
-At t=34s, about the 30 seconds of `progressDeadlineSeconds` later, the hub
+At t=32s, about the 30 seconds of `progressDeadlineSeconds` later, the hub
 reads Synced/Degraded. Argo CD reports a Deployment as Degraded once its
 Progressing condition has the reason `ProgressDeadlineExceeded`, which
 Kubernetes sets when the Deployment does not finish its rollout within the
@@ -2799,7 +2799,7 @@ update the next group." The canary is Degraded, so b stays on v2 and stays
 OutOfSync. Nothing in this run changed b.
 
 The `waves` helper prints the set's own view of each Application, and `ops`
-prints the start times. The hub's operation started at 17:00:51 for v3, and
+prints the start times. The hub's operation started at 06:31:46 for v3, and
 b's last operation is still the one for v2:
 
 ```bash
@@ -2818,8 +2818,8 @@ ops
 <!-- gate: output -->
 ```text
 NAME      WAVE     STARTED                FINISHED
-web-b     rest     2026-12-18T17:00:49Z   2026-12-18T17:00:49Z
-web-hub   canary   2026-12-18T17:00:51Z   2026-12-18T17:00:51Z
+web-b     rest     2026-12-19T06:31:43Z   2026-12-19T06:31:43Z
+web-hub   canary   2026-12-19T06:31:46Z   2026-12-19T06:31:46Z
 ```
 
 The live release on each cluster shows the same split:
@@ -2844,8 +2844,8 @@ kubectl -n p07-07-app get pods --no-headers
 
 <!-- gate: output -->
 ```text
-web-688958dcb7-xqmth   1/1   Running   0     84s
-web-6cc8b744c9-rffl7   0/1   Running   0     79s
+web-688958dcb7-l4fpt   1/1   Running   0     81s
+web-6cc8b744c9-ldv5z   0/1   Running   0     77s
 ```
 
 ```bash
@@ -2885,13 +2885,13 @@ release v2 8080 'revert release v3'
 
 <!-- gate: output -->
 ```text
-baa6c91 revert release v3
+6f2f0e4 revert release v3
 
-t=  1s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Healthy web-hub=Pending  live: hub=v3 b=v2
-t=  4s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
+t=  0s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
+t=  3s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
 ```
 
-At t=4s the hub is Synced and Healthy on v2. Cluster b reads Synced and
+At t=3s the hub is Synced and Healthy on v2. Cluster b reads Synced and
 Healthy as well, and no sync was run on it. It was running v2 all along, so
 once Git said v2 again there was nothing for b to change.
 
@@ -2934,18 +2934,18 @@ release v4 8080 'release v4: good everywhere in Git'
 
 <!-- gate: output -->
 ```text
-2115c53 release v4: good everywhere in Git
+cff16e1 release v4: good everywhere in Git
 
-t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Waiting web-hub=Waiting  live: hub=v2 b=v2
-t=  4s hub=Synced/Healthy b=Synced/Progressing set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
-t= 35s hub=Synced/Healthy b=Synced/Degraded set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
+t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
+t=  3s hub=Synced/Healthy b=Synced/Progressing set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
+t= 36s hub=Synced/Healthy b=Synced/Degraded set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
 ```
 
 The canary finished on v4 and is Healthy. Cluster b's rollout needs a second
 Pod while it replaces the first: the Deployment's `maxSurge` defaults to 25%,
 which rounds up to one Pod ([Deployments][k8sdeploy]). The quota allows one
 Pod in all, so the new Pod is refused and the rollout stops. The script waited
-for b to be Degraded, 35 seconds after the commit. Here is the state of the
+for b to be Degraded, 36 seconds after the commit. Here is the state of the
 two Applications:
 
 ```bash
@@ -3005,8 +3005,8 @@ kubectl --context kind-p07-07-b -n p07-07-app delete quota only-one-pod
 ```text
 resourcequota "only-one-pod" deleted from p07-07-app namespace
 
-t=  1s hub=Synced/Healthy b=Synced/Degraded set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
-t= 11s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v4 b=v4
+t=  0s hub=Synced/Healthy b=Synced/Degraded set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
+t= 10s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v4 b=v4
 ```
 
 <!-- gate: output -->
@@ -3033,11 +3033,11 @@ names=$(docker ps --format '{{.Names}}' | grep '^p07-07-' | tr '\n' ' ')
 <!-- gate: output -->
 ```text
 NAME                       MEM USAGE / LIMIT     CPU %
-p07-07-b-control-plane     600.6MiB / 15.61GiB   29.96%
-p07-07-hub-control-plane   1.24GiB / 15.61GiB    14.95%
+p07-07-b-control-plane     611.3MiB / 15.33GiB   5.77%
+p07-07-hub-control-plane   1.18GiB / 15.33GiB    8.04%
 ```
 
-The hub uses 1.24 GiB and cluster b uses 600.6 MiB. The hub holds more
+The hub uses 1.18 GiB and cluster b uses 611.3 MiB. The hub holds more
 because it also runs the Git server and Argo CD. The figures are one sample
 from this run, and they are not a per-cluster budget.
 
@@ -3051,8 +3051,8 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=41471
-full avg10=0.00 avg60=0.00 avg300=0.00 total=34131
+some avg10=0.00 avg60=0.00 avg300=0.00 total=26809
+full avg10=0.00 avg60=0.00 avg300=0.00 total=22982
 ```
 
 Step 26 deletes both clusters and checks that no containers are left:
@@ -3531,7 +3531,7 @@ Checklist before you turn a preview or a rollout on:
 - The [Gitea Helm chart index][giteachart].
 - The [git-daemon manual][gitdaemon].
 
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50342725242
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50454031362
 [prgen]: https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/
 [scmallow]: https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Appset-Any-Namespace/
 [progsync]: https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/
