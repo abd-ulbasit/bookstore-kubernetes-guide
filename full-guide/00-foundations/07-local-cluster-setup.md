@@ -87,7 +87,8 @@ and each node is a container you can inspect with `docker exec` (see
 [ch.05](05-node-components.md)). Other distributions exist, k3d and minikube
 among them. This guide does not test them, and nothing later depends on them.
 To work inside a kind node, read [Part
-19](../19-running-kubernetes-yourself/README.md), whose labs run on kind nodes.
+19](../19-running-kubernetes-yourself/README.md) after Part 08. Its labs run on
+kind nodes.
 
 ## Why `restricted` is the cluster default
 

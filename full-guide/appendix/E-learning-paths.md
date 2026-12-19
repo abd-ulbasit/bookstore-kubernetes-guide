@@ -151,7 +151,7 @@ Read those first, or skip the ten.
 | 27 | [07-delivery/04 - GitOps with Argo CD](../07-delivery/04-gitops-argocd.md) | The cluster *is* the repo |
 | 28 | [07-delivery/05 - Progressive delivery](../07-delivery/05-progressive-delivery.md) | Metric-gated rollouts |
 | 29 | [07-delivery/06 - Flux in practice](../07-delivery/06-flux-in-practice.md) | The second GitOps engine: signed OCI artifacts, a HelmRelease that rolls back, and tenant lockdown |
-| 30 | [07-delivery/07 - Preview environments and upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) | A preview per pull request, and a change rolled through fleet waves that a canary can hold |
+| 30 | [07-delivery/07 - Preview environments and fleet upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) | A preview per pull request, and a change rolled through fleet waves that a canary can hold |
 | 31 | [08-day-2-operations/01 - Cluster lifecycle](../08-day-2-operations/01-cluster-lifecycle.md) | Upgrades, version skew, node maintenance |
 | 32 | [08-day-2-operations/02 - Backup and DR](../08-day-2-operations/02-backup-and-dr.md) | etcd/PV backup, a rehearsed restore |
 | 33 | [08-day-2-operations/03 - Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) | The incident method + distroless debug |
@@ -191,18 +191,22 @@ pipelines and MLOps) apart from the six chapters named above, which the last
 ten assume. 07.07 assumes
 [11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md)'s
 cluster registration, which this track does not list. Read 11.06 first or skip
-07.07.
+07.07. 19.08 also assumes
+[10.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md), for the
+Cluster API object table, and
+[10.08](../10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md),
+for why a management cluster is the most sensitive cluster you run. This track
+lists neither, so read them first, or use 19.08's own explanations.
 
 **Going down a layer.** Items 38 to 45 are [Part
 19](../19-running-kubernetes-yourself/README.md), which works on the kubelet,
 cgroups, the container runtime, node maintenance, control-plane failures, etcd
 restores and upgrades, on kind nodes, and then Cluster API. The Part's
-overview says the nodes are yours on a managed service too, so 19.01 to
-19.04 apply there. 19.05 to 19.07
-are for a control plane you run yourself. 19.08 turns the node replacement of
-19.04 and the upgrade of 19.07 into objects; its lab uses the Docker provider,
-which is for development only. Read them after the day-2 chapters and before
-the end-to-end Bookstore.
+overview says the nodes are yours on a managed service too, so 19.01 to 19.04
+apply there. 19.05 to 19.07 are for a control plane you run yourself. 19.08
+turns the node replacement of 19.04 and the upgrade of 19.07 into objects; its
+lab uses the Docker provider, which is for development only. Read them after
+the day-2 chapters and before the end-to-end Bookstore.
 
 **GPU nodes and inference.** Items 46 to 55 are chapters 11 to 20 of Part 12.
 Read them after Part 19, the layer under the API, because 12.11 is about what
