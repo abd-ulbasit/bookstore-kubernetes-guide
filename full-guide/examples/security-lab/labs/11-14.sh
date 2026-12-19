@@ -10,7 +10,7 @@
 # manifests offline with kubeconform, including two deliberate failures.
 #
 # Part B makes its own one-node kind cluster, p11-14-ctl, builds three images of
-# the controller (v1, v2, and v2 with the bug), loads them, and runs Chainsaw:
+# the controller from its multi-stage Dockerfile (v1, v2, and v2 with the bug), loads them, and runs Chainsaw:
 # an upgrade test (v1 objects adopted by v2), the pass tests, and the planted bug
 # caught. It then shows leader handover with and without release-on-cancel
 # (both are clean exits; no crash is simulated), the secure metrics endpoint
@@ -73,7 +73,7 @@ case "$os-$arch" in
 esac
 
 work=$(mktemp -d) && cd "$work" || exit 1
-mkdir bin dl img
+mkdir bin dl
 export KUBECONFIG="$work/kubeconfig" PATH="$work/bin:$PATH"
 export GOROOT="$work/go" GOPATH="$work/gopath" GOBIN="$work/bin" GOCACHE="$work/gocache" GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=https://proxy.golang.org
 export PATH="$GOROOT/bin:$PATH"
@@ -211,9 +211,7 @@ echo
 echo '## step 8: build three images of the controller (v1, v2, v2 with the bug) and load them'
 for v in v1:v1 v2: v2-bug:bug; do
   tag=${v%%:*}; tags=${v#*:}
-  mkdir -p img/$tag && cp src/Dockerfile img/$tag/
-  (cd src && CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go build -trimpath -ldflags='-s -w' ${tags:+-tags $tags} -o "$work/img/$tag/shelf-controller" ./cmd/shelf-controller)
-  docker build -q -t shelf-controller:$tag img/$tag >/dev/null && kind load docker-image shelf-controller:$tag --name "$CLUSTER" >/dev/null 2>&1
+  docker build -q -t shelf-controller:$tag ${tags:+--build-arg TAGS=$tags} src >/dev/null && kind load docker-image shelf-controller:$tag --name "$CLUSTER" >/dev/null 2>&1
 done
 run <<'CMD'
 docker images shelf-controller --format '{{.Repository}}:{{.Tag}} {{.Size}}' | sort

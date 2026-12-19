@@ -6,7 +6,7 @@
 > verified, and an upgrade that has to work on objects that already exist.
 
 **Estimated time:** about 45 min read · about 40 min hands-on. The scripted
-run took about 7.5 minutes on the runner.
+run took about 12 minutes on the runner.
 
 **Prerequisites:** [Part 11
 ch.02](../11-advanced-production-patterns/02-operator-development.md): the
@@ -51,10 +51,10 @@ Its tests pass against a fake that never fails the way a real cluster does. A
 unit test of the reconcile function alone catches none of the three.
 
 Cache lag is not a theory. One lab test creates an object and reads it back
-from the cache 300 times, straight after the write. In the recorded run, 19 of
+from the cache 300 times, straight after the write. In the recorded run, 26 of
 the 300 reads missed the object with read-your-writes off, and none missed
 with it on. The count changes with the host and the run: it was 7 to 29 across
-six runner runs (7, 14, 29, 16, 19 and 19 in the recorded one), and 56 in one
+seven runner runs (7, 14, 29, 16, 19, 19 and 26 in the recorded one), and 56 in one
 development run of an earlier revision on an Apple Silicon Mac that is not
 committed.
 
@@ -424,14 +424,14 @@ Step 3 of the lab measures this. The unit tests run against a real API server,
 and one test creates an object and then reads it 300 times, three ways: from
 the cache with read-your-writes off, from the cache with it on, and straight
 from the API server. In the recorded run the cache with the option off missed
-the object in 19 of the 300 reads. With the option on it missed 0 times, and a
+the object in 26 of the 300 reads. With the option on it missed 0 times, and a
 direct read never missed. The option only covers writes made by the same
 client, so it does not hide changes that another client makes. The first draft
 of the test wrote with one client and read with another, and it still missed
 reads with the option on.
 
-The count changes from run to run. Across six runner runs it was 7, 14, 29, 16,
-19 and 19, and the last one is the recorded run. A development run of an earlier revision on a Mac gave
+The count changes from run to run. Across seven runner runs it was 7, 14, 29, 16,
+19, 19 and 26, and the last one is the recorded run. A development run of an earlier revision on a Mac gave
 56. That run is not committed, so the recorded run is the one the chapter
 quotes.
 
@@ -481,7 +481,7 @@ container, with the token of the `metrics-reader` ServiceAccount that step 9
 authorised for `/metrics`. In the recorded output every gate reads `BETA` and
 `1`: `AtomicFIFO`, `UnlockWhileProcessingFIFO` and the five
 `StaleControllerConsistency` gates for DaemonSet, HPA, Job, ReplicaSet and
-StatefulSet. The ReplicaSet controller had skipped 5 syncs and no other
+StatefulSet. The ReplicaSet controller had skipped 4 syncs and no other
 controller printed a skip counter. Which controllers show a counter, and how
 many skips, changes from run to run.
 
@@ -552,7 +552,7 @@ An informer caches every object it watches, so the cheapest informer is the
 one with the smallest scope. Set `cache.Options` `DefaultNamespaces` to the
 namespaces the controller serves, and give its ServiceAccount a Role in those
 namespaces only. The controller then lists and watches only those namespaces.
-In the recorded run the controller used 47 MiB resident (step 13). The
+In the recorded run the controller used 48 MiB resident (step 13). The
 [API priority and fairness chapter](03-api-priority-and-fairness.md) covers
 how the API server limits what a client may send.
 
@@ -620,7 +620,7 @@ Read `workqueue_depth` by its `priority` label. In controller-runtime v0.25.3
 the work queue is a priority queue, and the lab shows priorities -100 and 0. In
 the recorded run the Shelf controller had 5 successful reconciles, 1
 `requeue_after` (the Secret that did not exist yet), no errors and 1 retry,
-which is that same requeue (step 13 says why). It had 47 MiB resident, and its
+which is that same requeue (step 13 says why). It had 48 MiB resident, and its
 log held no error lines.
 
 Two shapes help you tell a problem from normal load. The lab did not produce
@@ -719,7 +719,7 @@ controller:
   the Shelf lives, and that after the delete the Shelf is gone and the receipt
   the finalizer wrote is there.
 - `TestStaleReadAfterWrite` counts reads made straight after a write that
-  returned NotFound. In the recorded run, 19 of 300 reads missed with
+  returned NotFound. In the recorded run, 26 of 300 reads missed with
   `EnableReadYourWritesConsistency` off, and none missed with it on or with a
   direct read. The option is experimental and off by default in
   [controller-runtime v0.25.3][cr-client].
@@ -1068,10 +1068,10 @@ leaves every number the tests log as it is.
 --- PASS: TestLevelTriggeredAndIdempotent (Ns)
 === RUN   TestFinalizerRunsBeforeDelete
     shelf_test.go:195: finalizers while alive: [lab.bookstore.example/receipt]
-    shelf_test.go:210: Shelf is gone and the receipt says map[deleted:dune uid:450037ea-814d-4eee-a7e6-1e7508d602fd]
+    shelf_test.go:210: Shelf is gone and the receipt says map[deleted:dune uid:5c5b20ae-1c12-4788-bfa8-3b9de36102cf]
 --- PASS: TestFinalizerRunsBeforeDelete (Ns)
 === RUN   TestStaleReadAfterWrite
-    shelf_test.go:234: cache, read-your-writes off : 19 of 300 reads right after a write saw NotFound
+    shelf_test.go:234: cache, read-your-writes off : 26 of 300 reads right after a write saw NotFound
     shelf_test.go:234: cache, read-your-writes on  : 0 of 300 reads right after a write saw NotFound
     shelf_test.go:234: direct read                 : 0 of 300 reads right after a write saw NotFound
 --- PASS: TestStaleReadAfterWrite (Ns)
@@ -1080,7 +1080,7 @@ ok (package)
 ```
 
 The tests are described in the envtest section above. In the recorded run the
-last one saw 19 of 300 reads miss with the option off. The stale-cache section
+last one saw 26 of 300 reads miss with the option off. The stale-cache section
 explains why that count changes from host to host.
 
 #### Step 4 (deliberate): the planted bug
@@ -1097,10 +1097,10 @@ is run. It has to fail, and it does.
 ```
 === RUN   TestSecretArrivesLater
     shelf_test.go:138: before the Secret: Ready=False reason=SecretMissing
-    shelf_test.go:141: Shelf t-nw5mz/dune is not Ready=True after 20s: {ObservedGeneration:1 ConfigMapName: Conditions:[{Type:Ready Status:False ObservedGeneration:1 LastTransitionTime:2026-12-18 16:45:12 +0000
+    shelf_test.go:141: Shelf t-knbkr/dune is not Ready=True after 20s: {ObservedGeneration:1 ConfigMapName: Conditions:[{Type:Ready Status:False ObservedGeneration:1 LastTransitionTime:2026-12-19 05:59:17 +0000
 --- FAIL: TestSecretArrivesLater (22.32s)
 FAIL
-FAIL    bookstore.example/controller-engineering/internal/shelf 26.383s
+FAIL    bookstore.example/controller-engineering/internal/shelf 25.911s
 FAIL
 ```
 
@@ -1275,23 +1275,27 @@ you run anything else, so that no command reaches a cluster you did not create.
 
 #### Step 8: build and load three images
 
-The controller is built as three images, each `FROM scratch` from a static
+The controller is built as three images, each `FROM scratch` with one static
 binary. The tags are `v1` for the old controller, `v2` for the new one, and
-`v2-bug` for the new one with a planted bug. Step 12 uses the bug. Each image
-is about 71 MB. The lab loads all three into the kind node with `kind load`,
-so the cluster does not need a registry for them.
+`v2-bug` for the new one with a planted bug. Step 12 uses the bug. The lab
+loads all three into the kind node with `kind load`, so the cluster does not
+need a registry for them.
 
-For each of the three tags the script copies `src/Dockerfile` into `img/TAG`,
-builds the static binary into the same directory, builds the image and loads it
-into the node. `v1` builds with `-tags v1` and `v2-bug` with `-tags bug`; `v2`
-has no tag. Here it is for `v2`, run from the copy of the example in `src`:
+The Dockerfile is a multi-stage build. Its first stage is the pinned
+`golang:1.26.12-alpine` builder, which downloads the modules and compiles the
+binary with `CGO_ENABLED=0`; its last stage is `FROM scratch` and copies in that
+one file. A build argument `TAGS` passes Go build tags to the compile: `v1`
+builds with `-tags v1`, `v2-bug` with `-tags bug`, and `v2` has no tag. The
+build runs inside Docker, so the host needs no Go toolchain for this step. Here
+it is for `v2`, run from the copy of the example in `src`:
 
 ```bash
-mkdir -p img/v2 && cp src/Dockerfile img/v2/
-(cd src && CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go build -trimpath -ldflags='-s -w' -o ../img/v2/shelf-controller ./cmd/shelf-controller)
-docker build -q -t shelf-controller:v2 img/v2
+docker build -q -t shelf-controller:v2 src
 kind load docker-image shelf-controller:v2 --name p11-14-ctl
 ```
+
+For the other two tags the script adds `--build-arg TAGS=v1` or
+`--build-arg TAGS=bug` to the `docker build`.
 
 The step ends by listing the images:
 
@@ -1301,9 +1305,9 @@ docker images shelf-controller --format '{{.Repository}}:{{.Tag}} {{.Size}}' | s
 
 <!-- gate: output -->
 ```text
-shelf-controller:v1 71.2MB
-shelf-controller:v2 71.2MB
-shelf-controller:v2-bug 71.2MB
+shelf-controller:v1 71.4MB
+shelf-controller:v2 71.4MB
+shelf-controller:v2-bug 71.4MB
 ```
 
 #### Step 9: install the CRD and the old controller
@@ -1672,7 +1676,7 @@ Running tests...
         (rollout progress)
         deployment "shelf-controller" successfully rolled out
         configmap/old-shelf condition met
-        ConfigMap uid before/after: 233a5bf4-d0ca-46df-98a0-1e92cddde99f 233a5bf4-d0ca-46df-98a0-1e92cddde99f
+        ConfigMap uid before/after: 5caab55d-f34b-40c9-acae-4fc1cadc5c5a 5caab55d-f34b-40c9-acae-4fc1cadc5c5a
         observedGeneration before/after: 1 1
 # ...
 --- PASS: chainsaw (Ns)
@@ -1986,11 +1990,11 @@ kubectl -n p11-14-ctl logs "$pod" | grep -c '"level":"error"' | sed 's/^/error l
 
 <!-- gate: output -->
 ```text
-resident memory: 47 MiB
+resident memory: 48 MiB
 error log lines: 0
 ```
 
-The controller's resident memory was 47 MiB, and its error log had no lines.
+The controller's resident memory was 48 MiB, and its error log had no lines.
 
 The last check of the step asks the API server what the controller's Role
 lets it do with Secrets. `kubectl auth can-i` impersonates the ServiceAccount
@@ -2041,12 +2045,12 @@ kubernetes_feature_enabled{name="StaleControllerConsistencyJob",stage="BETA"} 1
 kubernetes_feature_enabled{name="StaleControllerConsistencyReplicaSet",stage="BETA"} 1
 kubernetes_feature_enabled{name="StaleControllerConsistencyStatefulSet",stage="BETA"} 1
 kubernetes_feature_enabled{name="UnlockWhileProcessingFIFO",stage="BETA"} 1
-informer_store_resource_version{group="",name="kube-controller-manager",resource="pods",version="v1"} 929
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="daemonsets",version="v1"} 643
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="replicasets",version="v1"} 922
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="statefulsets",version="v1"} 647
-informer_store_resource_version{group="batch",name="kube-controller-manager",resource="jobs",version="v1"} 683
-replicaset_controller_stale_sync_skips_total{group="apps",resource="replicasets"} 5
+informer_store_resource_version{group="",name="kube-controller-manager",resource="pods",version="v1"} 1282
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="daemonsets",version="v1"} 1191
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="replicasets",version="v1"} 1271
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="statefulsets",version="v1"} 971
+informer_store_resource_version{group="batch",name="kube-controller-manager",resource="jobs",version="v1"} 1286
+replicaset_controller_stale_sync_skips_total{group="apps",resource="replicasets"} 4
 ```
 
 The `-k` flag is there again because the call is on loopback inside the node
@@ -2104,7 +2108,7 @@ gives the Lease up itself, so the other replica takes over at once:
 
 <!-- gate: output -->
 ```text
-leader shelf-controller-664d7bb58d-8cdsw deleted; new leader shelf-controller-664d7bb58d-26ksq after 1 s
+leader shelf-controller-664d7bb58d-g84pt deleted; new leader shelf-controller-664d7bb58d-vqvcm after 1 s
 ```
 
 The second runs with `--release-on-cancel=false`, which is the
@@ -2113,7 +2117,7 @@ other replica has to wait for the Lease to run out:
 
 <!-- gate: output -->
 ```text
-leader shelf-controller-6bcc58b66-l97m6 deleted; new leader shelf-controller-6bcc58b66-9s7lm after 16 s
+leader shelf-controller-6bcc58b66-g4dbh deleted; new leader shelf-controller-6bcc58b66-tcqjs after 16 s
 ```
 
 That is 1 second against 16 seconds. The 16 seconds is the Lease expiring. The
@@ -2184,7 +2188,7 @@ shelfctl apply p11-14-apps tool "Go Programming" tool-isbn
 
 <!-- gate: output -->
 ```text
-applied shelf/tool generation=1 resourceVersion=1218
+applied shelf/tool generation=1 resourceVersion=1569
 ```
 
 Next, start a watch. The tool uses a streaming list. The initial state comes
@@ -2225,7 +2229,7 @@ kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedField
 
 <!-- gate: output -->
 ```text
-applied shelf/tool generation=1 resourceVersion=1277
+applied shelf/tool generation=1 resourceVersion=1625
 shelf tool       generation=1 ready=True
 configmap tool-shelf      data=map[controller:v2 isbn:9780000000033 title:Go Programming]
 shelfctl Apply
@@ -2253,7 +2257,7 @@ kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedField
 
 <!-- gate: output -->
 ```text
-applied shelf/tool generation=2 resourceVersion=1288
+applied shelf/tool generation=2 resourceVersion=1636
 shelf tool       generation=2 ready=True
 configmap tool-shelf      data={'controller': 'v2', 'isbn': '9780000000033', 'title': 'Python Programming'}
 shelfctl Apply
@@ -2291,22 +2295,22 @@ cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this
 
 <!-- gate: output -->
 ```text
-p11-14-ctl-control-plane 615.6MiB / 15.61GiB
-node cgroup memory.peak: 1449 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=802
-full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+p11-14-ctl-control-plane 634.5MiB / 15.61GiB
+node cgroup memory.peak: 1467 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=11
+full avg10=0.00 avg60=0.00 avg300=0.00 total=11
 ```
 
-The node container used 616 MiB at the end. Its cgroup peak was 1449 MiB,
+The node container used 635 MiB at the end. Its cgroup peak was 1467 MiB,
 which includes the image loads. Memory pressure stayed near zero: the `total`
-stall time was 802 microseconds for `some` and 3 for `full`. These are one
+stall time was 11 microseconds for `some` and 11 for `full`. These are one
 recorded run, so treat them as the scale of the cost, not a budget. The
-controller itself used 47 MiB, as step 13 shows. Step 19 of the lab deletes
+controller itself used 48 MiB, as step 13 shows. Step 19 of the lab deletes
 the cluster when the script exits.
 
 #### What did not work the first time
 
-The recorded run is the sixth of the lab's runner runs. These are the
+The recorded run is the seventh of the lab's runner runs. These are the
 failures that sent the lab back to the script, and each one is fixed:
 
 - The harness leak check read `setup-envtest@v0.25.3` as an email address. The
@@ -2340,7 +2344,15 @@ failures that sent the lab back to the script, and each one is fixed:
   valid token without the `/metrics` grant, and `kubectl auth can-i` for
   Secrets in two namespaces. The script now runs both, and refuses to start if
   an image tagged `shelf-controller:v1`, `:v2` or `:v2-bug` already exists.
-  The sixth run is the recording.
+- The pull request's CI then failed three checks that the lab could not show.
+  The Dockerfile copied a binary built on the host, so the CI image job, which
+  builds every Dockerfile from its own directory, found no binary to copy. The
+  Dockerfile is now a multi-stage build and step 8 builds inside Docker. The
+  module scan and Trivy found advisories in indirect dependencies (`grpc`,
+  `x/net`, `x/text` and the OpenTelemetry modules), so `go.mod` moves them to
+  the fixed releases and `govulncheck` reports none for the module. The lab was
+  run again with both changes.
+  The seventh run is the recording.
 
 The envtest part, the API server and etcd from step 2, was not measured for
 memory. Only the Part B footprint above has numbers.
@@ -2428,8 +2440,8 @@ data.
 
 The 1.36 skip rule and the experimental read-your-writes option are two
 answers to the same problem, and the stale-cache section above shows both
-with the lab's numbers: 5 skips counted by the ReplicaSet controller (step
-13b), and 19 of 300 reads missing without the option against 0 with it (step
+with the lab's numbers: 4 skips counted by the ReplicaSet controller (step
+13b), and 26 of 300 reads missing without the option against 0 with it (step
 3).
 
 ## Production notes
@@ -2689,5 +2701,5 @@ The checklist before you merge a controller:
 [krew]: https://krew.sigs.k8s.io/
 [envtest-index]: https://raw.githubusercontent.com/kubernetes-sigs/controller-tools/master/envtest-releases.yaml
 [cs-test]: https://kyverno.github.io/chainsaw/latest/reference/commands/chainsaw_test/
-[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50340891071
+[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50451524665
 [cr-consistency]: https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.3/pkg/client/consistency.go
