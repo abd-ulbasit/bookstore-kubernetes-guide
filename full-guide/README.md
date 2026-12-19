@@ -236,6 +236,11 @@ Markdown source is authoritative.
 > chapters.
 
 ### Part 00: Foundations
+
+> Chapters 04 and 05 stay at the level of what the control plane and the node
+> components do. [Part 19](19-running-kubernetes-yourself/README.md) opens them
+> on kind nodes; read it after Part 08.
+
 - [01: Why Kubernetes](00-foundations/01-why-kubernetes.md)
 - [02: Containers and images](00-foundations/02-containers-and-images.md)
 - [03: Architecture overview](00-foundations/03-architecture-overview.md)
@@ -312,6 +317,11 @@ Markdown source is authoritative.
 - [07: Preview environments and upgrade waves](07-delivery/07-preview-environments-and-upgrade-waves.md)
 
 ### Part 08: Day-2 Operations
+
+> [Part 19](19-running-kubernetes-yourself/README.md) goes down a layer from
+> these chapters: node maintenance, control-plane failure drills, etcd restores,
+> upgrades you run, and clusters as Cluster API objects.
+
 - [01: Cluster lifecycle](08-day-2-operations/01-cluster-lifecycle.md)
 - [02: Backup and disaster recovery](08-day-2-operations/02-backup-and-dr.md)
 - [03: Troubleshooting playbook](08-day-2-operations/03-troubleshooting-playbook.md)

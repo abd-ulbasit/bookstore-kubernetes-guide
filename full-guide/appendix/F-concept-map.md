@@ -937,7 +937,7 @@ AWS-specific top to bottom.
 | # | Chapter | Why here |
 |---|---|---|
 | 1 | [10.01: The managed Kubernetes model](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md) | What "managed" actually means; cross-cloud baseline |
-| 2 | [10.02: Provisioning and infrastructure-as-code](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md) | Provider CLIs vs Terraform vs Cluster API trade-offs; remote state; node-group upgrades; teardown |
+| 2 | [10.02: Provisioning and infrastructure-as-code](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md) | Provider CLIs vs Terraform vs Cluster API trade-offs; remote state; node-group upgrades; teardown; state split, module pins and plan cost at scale |
 | 3 | [10.03: Cloud identity for workloads](../10-cloud-and-managed-kubernetes/03-cloud-identity.md) | IRSA / Workload Identity / AAD-pod-identity |
 | 4 | [10.04: Cloud networking and load balancing](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md) | NLB vs ALB; VPC-CNI; Cilium on cloud |
 | 5 | [10.05: Cloud storage and data](../10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md) | EBS vs EFS vs S3 + CSI drivers |

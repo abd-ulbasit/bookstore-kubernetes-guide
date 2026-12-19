@@ -741,6 +741,9 @@ longer in the loop.
 
 ### 3. Strategy B: Skaffold (file-watch-rebuild-deploy)
 
+Chapter [07.03][c-07-03] runs this loop on kind with a local registry, once as
+a rebuild and once with file sync, and times both.
+
 #### 3.1 Author a skaffold.yaml
 
 In `app/payments-gateway/`, save as `skaffold.yaml`. It builds the
@@ -1259,3 +1262,5 @@ Developer-experience checklist (the platform is delivering DX when all six are y
   [`../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md`](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md),
   the "5-minute onboarding" pattern is built on the scaffolder
   template introduced there.
+
+[c-07-03]: ../07-delivery/03-cicd-pipeline.md#before-the-pipeline-the-inner-loop

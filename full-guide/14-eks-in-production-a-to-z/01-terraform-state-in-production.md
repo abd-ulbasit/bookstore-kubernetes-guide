@@ -74,7 +74,9 @@ Platform itself was introduced in
 its single-region EKS substrate sits under
 [`../examples/bookstore-platform/terraform/`](../examples/bookstore-platform/terraform/).
 The example tree ships `bootstrap-state.sh` and `backend-s3.tf.example`
-as artifacts; this chapter walks through them.
+as artifacts; this chapter walks through them. For the next step, with no
+cloud account, [10.02][c-10-02] splits one state by blast radius, pins module
+refs and counts what a plan costs.
 
 ## Mental model
 
@@ -819,3 +821,5 @@ State-backend checklist (the migration is done when all eight are yes):
   <https://docs.aws.amazon.com/wellarchitected/latest/operational-excellence-pillar/welcome.html>;
   the design principles this chapter's "state as canonical source of
   truth" reflects.
+
+[c-10-02]: ../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md#2a-terraform-at-scale-split-the-state-version-the-modules-count-the-plan
