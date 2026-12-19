@@ -2155,7 +2155,7 @@ the chart's defaults satisfy that level. `chart_fetch` is a function of the
 script. It runs `helm pull`, reads the digest that the chart repository
 publishes in its index, and stops unless the tarball matches both that digest
 and the one pinned in the script. On a mismatch it deletes the tarball, so
-nothing installs.
+nothing installs, and the script stops after that step.
 
 ```bash
 kubectl apply -f kyverno-ns.yaml

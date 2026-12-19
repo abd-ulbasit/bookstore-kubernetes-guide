@@ -370,7 +370,9 @@ for each asset on the release page. They are written into the script. The
 helpers `fetch` and `provider_file` are defined in `labs/19-08.sh`. Each file
 prints a
 `verified` line with the first twelve characters of its digest. The first line
-also runs the binary, so you see its version at the same time.
+also runs the binary, so you see its version at the same time. A file that
+fails its check is deleted, and the script stops before `clusterctl init` can
+read it.
 
 ```bash
 fetch "https://github.com/kubernetes-sigs/cluster-api/releases/download/v1.15.1/clusterctl-linux-amd64" "861c8f60bf400fe1a809ea055cbeff8684d842675df43146d540b15cf4c8591b" bin/clusterctl && chmod +x bin/clusterctl && clusterctl version -o short
