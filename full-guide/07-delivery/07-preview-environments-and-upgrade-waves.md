@@ -3106,7 +3106,7 @@ chapter 19.08 <!-- link-later: 19.08 -->. The lifecycle of a cluster and the
 version-skew order are in
 [08.01](../08-day-2-operations/01-cluster-lifecycle.md).
 
-The Flux version of this pattern is chapter 07.06 <!-- link-later: 07.06 -->.
+The Flux version of this pattern is chapter [07.06](06-flux-in-practice.md).
 The manifests in this chapter are Argo CD's, and the chapter makes no claim
 about Flux.
 
@@ -3289,7 +3289,7 @@ the item.
   written.
 - **Per-preview DNS, TLS, seeded data and secrets, and a price per day.** None
   is run. No price is given because none was measured.
-- **The Flux comparison.** It belongs to 07.06 <!-- link-later: 07.06 -->, and
+- **The Flux comparison.** It belongs to [07.06](06-flux-in-practice.md), and
   this chapter claims nothing about Flux.
 
 ## Quick Reference
