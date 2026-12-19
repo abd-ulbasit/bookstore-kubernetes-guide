@@ -200,10 +200,11 @@ cleanup() {
 trap cleanup EXIT
 
 # fetch URL SHA256 FILE: download, then check the SHA-256 GitHub publishes.
+# A file that fails either step is deleted, so nothing later can use it.
 fetch() {
   mkdir -p "$(dirname "$3")"
-  curl -fsSL --retry 3 -o "$3" "$1" || { echo "download failed: $1" >&2; return 1; }
-  echo "$2  $3" | $SHA -c - >/dev/null 2>&1 || { echo "checksum mismatch: $3" >&2; return 1; }
+  curl -fsSL --retry 3 -o "$3" "$1" || { echo "download failed: $1" >&2; rm -f "$3"; return 1; }
+  echo "$2  $3" | $SHA -c - >/dev/null 2>&1 || { echo "checksum mismatch: $3" >&2; rm -f "$3"; return 1; }
   echo "verified $(basename "$3") sha256:${2:0:12}"
 }
 # provider_file DIR FILE SHA: one provider's components file or metadata.yaml.
@@ -424,6 +425,18 @@ for p in cluster-api bootstrap-kubeadm control-plane-kubeadm infrastructure-dock
 fetch https://github.com/cert-manager/cert-manager/releases/download/$CERT_V/cert-manager.yaml c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74 overrides/cert-manager/$CERT_V/cert-manager.yaml
 kind version; kubectl version --client | head -1; docker version --format 'Docker engine {{.Server.Version}}'; jq --version
 CMD
+# Silent gate: fetch runs inside the block above under set +e and deletes a
+# file that fails its SHA-256 check. Stop here if clusterctl, a provider file or
+# cert-manager is missing, before clusterctl init reads the overrides folder.
+for f in bin/clusterctl \
+  overrides/cluster-api/$CAPI_V/core-components.yaml \
+  overrides/bootstrap-kubeadm/$CAPI_V/bootstrap-components.yaml \
+  overrides/control-plane-kubeadm/$CAPI_V/control-plane-components.yaml \
+  overrides/infrastructure-docker/$CAPI_V/infrastructure-components-development.yaml \
+  overrides/{cluster-api,bootstrap-kubeadm,control-plane-kubeadm,infrastructure-docker}/$CAPI_V/metadata.yaml \
+  overrides/cert-manager/$CERT_V/cert-manager.yaml; do
+  [ -s "$f" ] || { echo "$f is missing or failed its SHA-256 check; stopping" >&2; exit 2; }
+done
 
 echo '## step 2: a one-node kind cluster that owns the Docker socket mount'
 run <<CMD

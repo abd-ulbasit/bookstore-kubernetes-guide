@@ -190,6 +190,10 @@ chart_fetch https://kyverno.github.io/kyverno/ kyverno $KYVERNO_CHART $KYVERNO_S
 helm upgrade --install kyverno ./kyverno-$KYVERNO_CHART.tgz --namespace $NS_KY -f kyverno-values.yaml --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION)'
 kubectl -n $NS_KY get deploy
 CMD
+# Silent gate: chart_fetch ran inside the block above under set +e and deleted
+# the chart when it failed a digest check. Stop the lab rather than go on
+# without Kyverno; the exit trap removes what the block created.
+[ -f "kyverno-$KYVERNO_CHART.tgz" ] || { echo "the Kyverno chart did not pass its digest checks; stopping" >&2; exit 1; }
 check 'the admission and reports controllers are available' '[ "$(kubectl -n p11-10-kyverno get deploy -o json | jq "[.items[] | select(.status.availableReplicas == 1)] | length")" = 2 ]'
 run <<'CMD'
 kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io|openreports\.io' | sed 's#customresourcedefinition.apiextensions.k8s.io/##' | sort
