@@ -3107,7 +3107,7 @@ upgrade a control plane or a node, so the Kubernetes minor upgrade itself is a
 cluster-side job. The kubeadm minor upgrade, with the skew rules, is in
 [19.07][c1907].
 Clusters as objects, where a fleet's clusters are themselves declared, are
-chapter 19.08 <!-- link-later: 19.08 -->. The lifecycle of a cluster and the
+chapter [19.08][c1908]. The lifecycle of a cluster and the
 version-skew order are in
 [08.01](../08-day-2-operations/01-cluster-lifecycle.md).
 
@@ -3290,8 +3290,8 @@ the item.
   here.
 - **A Kubernetes minor upgrade of a fleet, in waves.** This lab runs no
   cluster upgrade. [19.07][c1907]
-  runs one kubeadm cluster, and 19.08 <!-- link-later: 19.08 --> is not yet
-  written.
+  upgrades one kubeadm cluster by hand, and [19.08][c1908] upgrades one Cluster
+  API workload cluster with one edit. Neither is a fleet in waves.
 - **Per-preview DNS, TLS, seeded data and secrets, and a price per day.** None
   is run. No price is given because none was measured.
 - **The Flux comparison.** It belongs to [07.06](06-flux-in-practice.md), and
@@ -3553,4 +3553,5 @@ Checklist before you turn a preview or a rollout on:
 [c1106]: ../11-advanced-production-patterns/06-multi-cluster-and-fleet.md
 [t0804]: ../08-day-2-operations/04-multi-tenancy-and-namespaces.md
 [c1907]: ../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md
+[c1908]: ../19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md
 [c1505]: ../15-day-to-day-production-ops/05-production-secrets-vault-eso.md
