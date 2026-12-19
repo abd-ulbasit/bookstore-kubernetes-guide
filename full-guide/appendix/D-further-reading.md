@@ -218,7 +218,8 @@ Official docs:
 
 ## Part 07: Delivery
 
-Helm, Kustomize, CI/CD, GitOps with Argo CD, progressive delivery.
+Helm, Kustomize, CI/CD, GitOps with Argo CD, progressive delivery, Flux, and
+previews and upgrade waves with an ApplicationSet.
 
 | Guide chapter | Primary | Secondary |
 |---|---|---|
@@ -227,6 +228,8 @@ Helm, Kustomize, CI/CD, GitOps with Argo CD, progressive delivery.
 | [03: CI/CD pipeline](../07-delivery/03-cicd-pipeline.md) | D (CI/CD pipeline shape) | R ch.15 (Software Supply Chain) |
 | [04: GitOps with Argo CD](../07-delivery/04-gitops-argocd.md) | A ch.1–10 (the whole book: primary) | R ch.11 (Building Platform Services) |
 | [05: Progressive delivery](../07-delivery/05-progressive-delivery.md) | R ch.14 (Application Considerations) | A ch.5 (Synchronizing Applications); official docs (Argo Rollouts) |
+| [06: Flux in practice](../07-delivery/06-flux-in-practice.md) | R ch.11 (Building Platform Services) | official docs (Flux: OCIRepository, Kustomization, HelmRelease, multitenancy, SOPS, image update) |
+| [07: Preview environments and fleet upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) | R ch.11 (Building Platform Services) | official docs (Argo CD: progressive syncs, the pull request generator, declarative setup) |
 
 > *Argo CD Up & Running* chapter anchors: ch.1 Introduction · ch.2 Installing ·
 > ch.3 Core Concepts (App/Project/sync) · ch.4 Managing Applications · ch.5
@@ -239,6 +242,8 @@ Official docs:
 - Helm: <https://helm.sh/docs/> (charts, hooks, best practices)
 - Kustomize: <https://kubectl.docs.kubernetes.io/references/kustomize/> · <https://kustomize.io>
 - Argo CD: <https://argo-cd.readthedocs.io/> · Argo Rollouts: <https://argo-rollouts.readthedocs.io/>
+- Flux: <https://fluxcd.io/flux/> · multitenancy <https://fluxcd.io/flux/installation/configuration/multitenancy/> · image update <https://fluxcd.io/flux/guides/image-update/>
+- Argo CD ApplicationSet, for previews and waves: progressive syncs <https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/> · pull request generator <https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/> · declarative setup <https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/>
 
 ---
 
@@ -323,7 +328,8 @@ Standout articles:
 Admission webhooks, operator development (build, not consume), APF, service
 mesh, secrets at scale, multi-cluster fleets, chaos engineering, HA control
 plane / etcd ops, performance & scalability, platform engineering, secret
-delivery patterns, and PKI and workload identity.
+delivery patterns, PKI and workload identity, a CRD API that lasts, controller
+engineering and testing, and the platform API with compositions and kro.
 
 | Guide chapter | Primary | Secondary |
 |---|---|---|
@@ -339,6 +345,9 @@ delivery patterns, and PKI and workload identity.
 | [10: Platform engineering](../11-advanced-production-patterns/10-platform-engineering.md) | R ch.11 (Building Platform Services) | KP ch.28 (Operator); Crossplane / Backstage docs |
 | [11: Secret delivery patterns: SOPS, Sealed Secrets, CSI, Transit](../11-advanced-production-patterns/11-secret-delivery-patterns.md) | R ch.7 (Secret Management) | KP ch.25 (Secure Configuration); SOPS, Sealed Secrets, Secrets Store CSI and Vault Transit docs |
 | [12: PKI and workload identity: cert-manager, SPIFFE and SPIRE](../11-advanced-production-patterns/12-pki-and-workload-identity.md) | official docs (cert-manager, SPIRE) | X509-SVID and JWT-SVID standards; PodCertificateRequest reference; OWASP Non-Human Identities Top 10 |
+| [13: A CRD API that lasts: validation, versions and storage migration](../11-advanced-production-patterns/13-crd-validation-versions-and-storage-migration.md) | official docs (CustomResourceDefinitions, CRD versioning, storage version migration) | R ch.11 (Building Platform Services); KEP-4008 and KEP-4192; Kubernetes API conventions |
+| [14: Controller engineering and testing](../11-advanced-production-patterns/14-controller-engineering-and-testing.md) | Kubebuilder Book; controller-runtime | official docs and READMEs (Chainsaw, kubeconform, setup-envtest, client-go); Kubernetes blog on controller staleness |
+| [15: The platform API: compositions, kro and self-service inference](../11-advanced-production-patterns/15-platform-api-compositions-and-kro.md) | KP ch.27 (Controller) + KP ch.28 (Operator) | Crossplane, kro and Score docs; CNCF Platforms White Paper |
 
 Official docs:
 - Admission control: <https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/> · Dynamic admission webhooks: <https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/> · ValidatingAdmissionPolicy: <https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/>
@@ -351,6 +360,9 @@ Official docs:
 - Chaos Mesh: <https://chaos-mesh.org/docs/> · Litmus: <https://docs.litmuschaos.io/> · Principles of Chaos Engineering: <https://principlesofchaos.org/>
 - etcd operations: <https://etcd.io/docs/latest/op-guide/> · etcd backup/restore: <https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/>
 - Cilium: <https://docs.cilium.io/> · kube-proxy IPVS: <https://kubernetes.io/docs/reference/networking/virtual-ips/> · API server scalability: <https://kubernetes.io/docs/setup/best-practices/cluster-large/>
+- CRDs: <https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/> · CRD versioning <https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/> · storage version migration <https://kubernetes.io/docs/tasks/manage-kubernetes-objects/storage-version-migration/>
+- Controller testing: Chainsaw <https://kyverno.github.io/chainsaw/latest/> · kubeconform <https://github.com/yannh/kubeconform/blob/v0.8.0/Readme.md> · setup-envtest <https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.3/tools/setup-envtest/README.md> · client-go <https://github.com/kubernetes/client-go>
+- Platform APIs: Crossplane compositions <https://docs.crossplane.io/latest/composition/compositions/> · kro <https://github.com/kubernetes-sigs/kro> · Score <https://docs.score.dev/> · CNCF Platforms White Paper <https://tag-app-delivery.cncf.io/whitepapers/platforms/>
 - Crossplane: <https://docs.crossplane.io/> · Backstage: <https://backstage.io/docs/overview/what-is-backstage> · Team Topologies: <https://teamtopologies.com/>
 - SOPS: <https://github.com/getsops/sops> · age <https://github.com/FiloSottile/age/blob/main/README.md> · Sealed Secrets <https://github.com/bitnami/sealed-secrets/blob/main/README.md> · Encryption at rest <https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/> · Secrets Store CSI sync <https://secrets-store-csi-driver.sigs.k8s.io/topics/sync-as-kubernetes-secret> · Vault Transit <https://developer.hashicorp.com/vault/docs/secrets/transit>
 - cert-manager: <https://cert-manager.io/docs/> · SPIRE concepts <https://spiffe.io/docs/latest/spire-about/spire-concepts/> · X509-SVID <https://github.com/spiffe/spiffe/blob/main/standards/X509-SVID.md> · JWT-SVID <https://github.com/spiffe/spiffe/blob/main/standards/JWT-SVID.md> · PodCertificateRequest v1 <https://kubernetes.io/docs/reference/kubernetes-api/certificates/pod-certificate-request-v1/> · OWASP Non-Human Identities Top 10 <https://owasp.github.io/www-project-non-human-identities-top-10/2025/top-10-2025>
@@ -651,7 +663,8 @@ Official docs and standards:
 ## Part 19: Running Kubernetes yourself
 
 The kubelet, cgroups, the container runtime, node maintenance, control-plane
-failures, etcd backup and restore, and upgrades you run, worked on kind nodes.
+failures, etcd backup and restore, upgrades you run, and clusters as Cluster API objects,
+worked on kind nodes.
 Part 19 cites the Kubernetes reference pages, the kernel documentation and the
 etcd and containerd projects more than the library, so its primary sources are
 those, and the books it cites are named in the table. Each chapter ends with its
@@ -667,6 +680,7 @@ own full list. Start with the
 | [05: Control-plane failure drills](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md) | official docs (kubeadm certificates, health checks, etcd maintenance) | R ch.9 (Observability); component z-pages (KEP-4827, KEP-4828) |
 | [06: etcd and control-plane state: keyspace, backup, restore and rebuild](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md) | R ch.2 (Deployment Models); official docs (operating etcd clusters, etcd recovery) | official docs (encrypting data at rest); age README |
 | [07: Upgrades you run: kubeadm, certificates, skew and removed APIs](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md) | R ch.2 (Deployment Models); official docs (version skew policy, upgrading kubeadm clusters) | official docs (compatibility version, deprecated API migration guide); pluto and kube-no-trouble |
+| [08: Clusters as objects: Cluster API and ClusterClass](../19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md) | R ch.2 (Deployment Models); official docs (The Cluster API Book, quick start) | official docs (operating a ClusterClass-based cluster, cluster autoscaling, health checking, upgrading a cluster) |
 
 Official docs:
 - Kubelet and node resources: <https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/> · <https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/> · <https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/> · <https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/>
@@ -675,6 +689,7 @@ Official docs:
 - Node maintenance: node shutdown <https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/> · API-initiated eviction <https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/> · kured <https://kured.dev/docs/>
 - Control plane and etcd: kubeadm certificates <https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/> · health checks <https://kubernetes.io/docs/reference/using-api/health-checks/> · operating etcd clusters <https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/> · etcd recovery <https://etcd.io/docs/v3.7/op-guide/recovery/>
 - Upgrades: version skew policy <https://kubernetes.io/releases/version-skew-policy/> · upgrading kubeadm clusters <https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/> · compatibility version <https://kubernetes.io/docs/concepts/cluster-administration/compatibility-version/> · deprecated API migration guide <https://kubernetes.io/docs/reference/using-api/deprecation-guide/> · pluto <https://github.com/FairwindsOps/pluto> · kube-no-trouble <https://github.com/doitintl/kube-no-trouble>
+- Cluster API: the book <https://cluster-api.sigs.k8s.io/> · quick start <https://cluster-api.sigs.k8s.io/user/quick-start> · operating a ClusterClass-based cluster <https://cluster-api.sigs.k8s.io/user/guide/configuration/cluster-class/operate-cluster.html> · cluster autoscaling <https://cluster-api.sigs.k8s.io/user/guide/lifecycle/autoscaling.html> · health checking <https://cluster-api.sigs.k8s.io/user/guide/lifecycle/healthchecking.html> · upgrading a cluster <https://cluster-api.sigs.k8s.io/user/guide/lifecycle/upgrades.html>
 
 ---
 
