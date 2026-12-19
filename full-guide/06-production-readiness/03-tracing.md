@@ -2088,8 +2088,9 @@ Where it ran: a GitHub-hosted runner, in [run
 50331599261](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50331599261),
 attempt 1, in a cluster named `p06-03-collector` with two nodes, a control
 plane and a worker. The harness used `cluster=none`, so its own header says
-"a kind cluster of 0 nodes"; the script made its own cluster. The lab has two nodes by design, a sender and an agent on each, and
-the two node containers used 0.9 GiB after the lab (step 9h).
+"a kind cluster of 0 nodes"; the script made its own cluster. The lab has
+two nodes by design, a sender and an agent on each, and the two node
+containers used 0.9 GiB after the lab (step 9h).
 
 The lab's kind config gives etcd `unsafe-no-fsync`, which skips fsync and is
 for throwaway clusters only. Do not copy it into a cluster you keep. The
