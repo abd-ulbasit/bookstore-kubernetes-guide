@@ -663,12 +663,11 @@ Official docs and standards:
 ## Part 19: Running Kubernetes yourself
 
 The kubelet, cgroups, the container runtime, node maintenance, control-plane
-failures, etcd backup and restore, upgrades you run, and clusters as Cluster API objects,
-worked on kind nodes.
-Part 19 cites the Kubernetes reference pages, the kernel documentation and the
-etcd and containerd projects more than the library, so its primary sources are
-those, and the books it cites are named in the table. Each chapter ends with its
-own full list. Start with the
+failures, etcd backup and restore, upgrades you run, and clusters as Cluster
+API objects, worked on kind nodes. Part 19 cites the Kubernetes reference
+pages, the kernel documentation and the etcd and containerd projects more than
+the library, so its primary sources are those, and the books it cites are
+named in the table. Each chapter ends with its own full list. Start with the
 [Part 19 overview](../19-running-kubernetes-yourself/README.md).
 
 | Guide chapter | Primary | Secondary |
