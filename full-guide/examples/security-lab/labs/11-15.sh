@@ -24,8 +24,8 @@
 # after each and the peak of a sampler that ran from the start.
 #
 # Tools. The crossplane CLI and score-k8s are downloaded at a pinned release and checked
-# against the SHA-256 the project publishes. Gateway API, the ServiceMonitor CRD and
-# the Kueue chart are checked against pinned SHA-256 values. The kro chart is pulled by
+# against the SHA-256 the project publishes. Gateway API, the ServiceMonitor CRD, the
+# Kueue chart and the Crossplane chart are checked against pinned SHA-256 values. The kro chart is pulled by
 # version and its OCI digest compared with the pin. Images and function packages are
 # pinned by digest. Steps that fail on purpose are labelled "deliberate". The exit
 # status only says the script reached its end: read the transcript to see each step.
@@ -49,6 +49,7 @@ check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then echo "check: $d: ok";
 wait_until() { local limit=$1 t0=$SECONDS; shift; until "$@" >/dev/null 2>&1; do [ $((SECONDS-t0)) -ge "$limit" ] && return 1; sleep 2; done; }
 
 XP_CHART=2.5.0
+XP_CHART_SHA=bba8762b21d33c766fb32f23a18c4af34fabeeb59e90a8e7f2a3f3c55ca1e882
 XP_IMAGE_TAG='v2.5.0@sha256:c94d330a1a9db1d407ee3d8f163d8ac3bd9ae0872a3fa3e81381575fe6e05957' # core v2.5.0, index digest
 XP_CLI=v2.5.1
 GOTPL=xpkg.crossplane.io/crossplane-contrib/function-go-templating:v0.13.3@sha256:583ec9f23a14bc4834e4dd4db9ea97fbe92b44828c30f7c79ed6443bca06008b
@@ -84,6 +85,9 @@ cleanup() {
     kubectl delete resourcegraphdefinition inferenceendpoints.kro.bookstore.example.com --ignore-not-found --wait=false >/dev/null 2>&1
     kubectl delete xrd inferenceendpoints.platform.bookstore.example.com --ignore-not-found --wait=false >/dev/null 2>&1
     kubectl delete compositions inferenceendpoint-alpha inferenceendpoint-beta --ignore-not-found >/dev/null 2>&1
+    kubectl delete usages.protection.crossplane.io --all-namespaces --all --ignore-not-found --timeout=60s >/dev/null 2>&1
+    kubectl delete functions.pkg.crossplane.io --all --ignore-not-found --timeout=60s >/dev/null 2>&1
+    kubectl delete deploymentruntimeconfigs.pkg.crossplane.io p11-15-restricted --ignore-not-found >/dev/null 2>&1
     helm uninstall crossplane -n p11-15-crossplane >/dev/null 2>&1
     helm uninstall kro -n p11-15-kro >/dev/null 2>&1
     kubectl delete clusterqueue p11-15-gpus --ignore-not-found --timeout=60s >/dev/null 2>&1 # before Kueue goes: its finalizer needs the controller
@@ -214,9 +218,9 @@ kubectl apply -f platform.yaml
 CMD
 
 echo '## step 3: Crossplane v2.5.0 at the restricted level, and two functions'
+get "Crossplane chart $XP_CHART" "https://charts.crossplane.io/stable/crossplane-$XP_CHART.tgz" "$XP_CHART_SHA" - crossplane-chart.tgz || exit 2
 run <<CMD
-helm repo add crossplane-stable https://charts.crossplane.io/stable >/dev/null && helm repo update crossplane-stable >/dev/null
-helm install crossplane crossplane-stable/crossplane --namespace p11-15-crossplane --version 2.5.0 --wait --timeout 8m \
+helm install crossplane ./crossplane-chart.tgz --namespace p11-15-crossplane --wait --timeout 8m \
   --set rbacManager.deploy=false --set image.tag="$XP_IMAGE_TAG" \
   --set-json 'podSecurityContextCrossplane={"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}' \
   --set-json 'securityContextCrossplane={"runAsUser":65532,"runAsGroup":65532,"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}' | grep -E '^(NAME|STATUS)'
