@@ -402,10 +402,87 @@ func TestFinalizeIsIdempotent(t *testing.T) {
 	}
 }
 
-// writeConfigMap reads the ConfigMap and then applies it with the
-// resourceVersion it read. This shows why: if the ConfigMap is deleted and
-// someone else makes one with the same name in between, the apply is refused
-// with 409 and the new ConfigMap is not written.
+// When the Shelf's namespace is terminating, the API server refuses to create
+// the receipt. The finalizer must clear anyway. envtest has no namespace
+// controller, so the namespace stays Terminating once it is deleted.
+func TestFinalizerClearsInATerminatingNamespace(t *testing.T) {
+	n := ns(t)
+	secret(t, n, "isbn")
+	s := shelf(t, n, "dune")
+	key := client.ObjectKeyFromObject(s)
+	got := ready(t, key, metav1.ConditionTrue, 20*time.Second)
+	if err := c.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: n}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, key)
+	if rs := receipts(t, n, got.UID); len(rs) != 0 {
+		t.Fatalf("expected no receipt in a terminating namespace, got %d", len(rs))
+	}
+	t.Logf("the namespace was terminating: the Shelf is gone and no receipt was written")
+}
+
+// afterGet runs hook once, right after the first Get, whatever it returned.
+type afterGet struct {
+	client.Reader
+	hook func()
+}
+
+func (a *afterGet) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	err := a.Reader.Get(ctx, key, obj, opts...)
+	if h := a.hook; h != nil {
+		a.hook = nil
+		h()
+	}
+	return err
+}
+
+// writeConfigMap itself must close the window between its read and its write.
+// In each case someone else takes the name just after the read. If the Shelf's
+// ConfigMap was read, it is deleted and replaced, and the apply must be
+// refused with 409. If nothing was read, the create must be refused with
+// AlreadyExists. Either way the new ConfigMap is left as it was made.
+func TestWriteConfigMapRefusesAConfigMapReplacedAfterTheRead(t *testing.T) {
+	n := ns(t)
+	owner := &Shelf{ObjectMeta: metav1.ObjectMeta{Namespace: n, Name: "dune", UID: "11111111-2222-3333-4444-555555555555"}}
+	data := map[string]string{"title": "Dune"}
+	mine := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: n, Name: "dune-shelf",
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(owner, GroupVersion.WithKind("Shelf"))}}, Data: data}
+	if err := c.Create(ctx, mine); err != nil {
+		t.Fatal(err)
+	}
+	var replacement *corev1.ConfigMap
+	r := &Reconciler{Client: c, APIReader: &afterGet{Reader: c, hook: func() {
+		if err := c.Delete(ctx, mine); err != nil {
+			t.Fatal(err)
+		}
+		replacement = foreignConfigMap(t, n, "dune-shelf")
+	}}}
+	conflict, err := r.writeConfigMap(ctx, owner, "dune-shelf", data)
+	if !apierrors.IsConflict(err) {
+		t.Fatalf("applied over a replaced ConfigMap: conflict=%v, expected 409, got %v", conflict, err)
+	}
+	untouched(t, replacement)
+	t.Logf("the ConfigMap was replaced after the read: %v", err)
+
+	r = &Reconciler{Client: c, APIReader: &afterGet{Reader: c, hook: func() {
+		replacement = foreignConfigMap(t, n, "dune-new-shelf")
+	}}}
+	_, err = r.writeConfigMap(ctx, owner, "dune-new-shelf", data)
+	if !apierrors.IsAlreadyExists(err) {
+		t.Fatalf("created over a ConfigMap made after the read: expected AlreadyExists, got %v", err)
+	}
+	untouched(t, replacement)
+	t.Logf("the name was taken after the read: %v", err)
+}
+
+// This shows the API server's side of it, with no controller code: an apply
+// that carries the resourceVersion that was read. If the ConfigMap is deleted
+// and someone else makes one with the same name in between, the apply is
+// refused with 409 and the new ConfigMap is not written. The test above
+// checks that writeConfigMap sends that resourceVersion.
 func TestApplyWithAStaleResourceVersionIsRefused(t *testing.T) {
 	n := ns(t)
 	mine := foreignConfigMap(t, n, "dune-shelf") // stands for the controller's own, as read
