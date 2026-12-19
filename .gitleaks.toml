@@ -257,3 +257,18 @@ regexTarget = "line"
 regexes = [
   '''(?m)^\{"leaderworkerset\.sigs\.k8s\.io/group-index":"0","leaderworkerset\.sigs\.k8s\.io/group-key":"1031666798fed65ea25af8fa33ca4176f3cf7346","leaderworkerset\.sigs\.k8s\.io/name":"stub","leaderworkerset\.sigs\.k8s\.io/template-revision-hash":"78767d54db","leaderworkerset\.sigs\.k8s\.io/worker-index":"0"\}$''',
 ]
+
+[[allowlists]]
+description = """11.15's lab transcript header names the Git commit the runner \
+checked out (the line `# Commit: <40 hex digits>`, a public commit id on a \
+throwaway lab-tmp branch). The sourcegraph-access-token rule matches any 40 \
+hex digits when the file also contains its keyword, and the transcript does: \
+"ResourceGraphDefinition" holds the letters sourcegraph, case-folded. The full-history scan \
+flags the value that the transcript's first commit carried; later values were \
+not flagged. Pinned to the rule, the transcript and the one \
+exact line."""
+targetRules = ["sourcegraph-access-token"]
+condition = "AND"
+paths = ['''^full-guide/examples/security-lab/evidence/11-15\.txt$''']
+regexTarget = "line"
+regexes = ['''(?m)^# Commit: 70c5f758c5f03aeac2a59fe15805ab028fc6bee2$''']
