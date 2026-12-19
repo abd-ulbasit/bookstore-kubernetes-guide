@@ -1,7 +1,7 @@
-# Runner recording for 07-delivery/07-preview-environments-and-fleet-waves.md.
+# Runner recording for 07-delivery/07-preview-environments-and-upgrade-waves.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50323882600 (attempt 1)
-# Commit: dbf0a80b1850c3ba19c00d909c99ff42cfbd1175
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50342725242 (attempt 1)
+# Commit: 38ef7d33241190dde57867cf37c7248f4d043b50
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -43,17 +43,27 @@ chart sha256 5881ef9c59400bee2d5547e77c4cd0efb925143c2f5d93fb4f38446db76b0167, p
 
 $ helm install gitea charts/gitea.tgz -n p07-07-gitea -f gitea-values.yaml --wait --timeout 8m | head -3
 NAME: gitea
-LAST DEPLOYED: Fri Dec 18 15:14:42 2026
+LAST DEPLOYED: Fri Dec 18 16:53:13 2026
 NAMESPACE: p07-07-gitea
 
 $ kubectl -n p07-07-gitea get pods
 NAME                     READY   STATUS    RESTARTS   AGE
-gitea-6d5dff6bc5-cr5r6   1/1     Running   0          34s
+gitea-68494545d9-m62js   1/1     Running   0          30s
 
 $ kubectl -n p07-07-gitea get pods -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}'
 docker.gitea.com/gitea:1.27.0-rootless@sha256:414ba5b2b1163480e9ed4213a989cd798579cfa88582a2359303273009b2b852
 
+$ kubectl -n p07-07-gitea get pods -o jsonpath='serviceAccountName={.items[0].spec.serviceAccountName}{"\n"}{range .items[0].spec.volumes[*]}volume={.name}{"\n"}{end}'
+serviceAccountName=gitea
+volume=init
+volume=config
+volume=inline-config-sources
+volume=temp
+volume=data
+
 check: PASS Gitea is Ready and runs the pinned image
+
+check: PASS Gitea runs as its own ServiceAccount with no token volume
 
 ## step 4: the repository, a token for Argo CD that can only read, a token for the reaper
 $ gt POST /user/repos '{"name":"shop","default_branch":"main","private":true}' | jq -r '.full_name + " private=" + (.private|tostring)'
@@ -75,19 +85,22 @@ $ helm install argocd (the chart digest is checked first), then kubectl apply th
 Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
 Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
 NAME: argocd
-LAST DEPLOYED: Fri Dec 18 15:15:25 2026
+LAST DEPLOYED: Fri Dec 18 16:53:51 2026
 NAMESPACE: p07-07-argocd
 
 $ kubectl -n p07-07-argocd get pods
-NAME                                                READY   STATUS      RESTARTS   AGE
-argocd-application-controller-0                     1/1     Running     0          16s
-argocd-applicationset-controller-6865d77665-l7tkg   1/1     Running     0          16s
-argocd-redis-564c45459f-z2qz6                       1/1     Running     0          16s
-argocd-redis-secret-init-whv2q                      0/1     Completed   0          29s
-argocd-repo-server-66d9d89c-sz82v                   1/1     Running     0          16s
+NAME                                               READY   STATUS      RESTARTS   AGE
+argocd-application-controller-0                    1/1     Running     0          14s
+argocd-applicationset-controller-55c5c9fb4-t2j7v   1/1     Running     0          14s
+argocd-redis-564c45459f-b6zbq                      1/1     Running     0          14s
+argocd-redis-secret-init-wj24m                     0/1     Completed   0          26s
+argocd-repo-server-dbcbc8696-d9mt5                 1/1     Running     0          14s
 
 $ echo "allowed SCM providers: $(kubectl -n p07-07-argocd get cm argocd-cmd-params-cm -o jsonpath='{.data.applicationsetcontroller\.allowed\.scm\.providers}')"
 allowed SCM providers: http://gitea-http.p07-07-gitea.svc.cluster.local:3000/
+
+$ echo "tokenRef strict mode: $(kubectl -n p07-07-argocd get cm argocd-cmd-params-cm -o jsonpath='{.data.applicationsetcontroller\.enable\.tokenref\.strict\.mode}')"
+tokenRef strict mode: true
 
 $ kubectl apply -f netpol-a.yaml -f argo-a.yaml
 networkpolicy.networking.k8s.io/default-deny created
@@ -122,23 +135,23 @@ $ kubectl get ns -l preview.guide/managed=true -L pod-security.kubernetes.io/enf
 NAME          STATUS   AGE   ENFORCE
 p07-07-pr-1   Active   6s    restricted
 p07-07-pr-2   Active   6s    restricted
-p07-07-pr-3   Active   5s    restricted
+p07-07-pr-3   Active   6s    restricted
 
 $ kubectl -n p07-07-pr-1 get deploy,quota,limitrange,networkpolicy
 NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
 deployment.apps/web   1/1     1            1           5s
 
 NAME                    REQUEST                                                          LIMIT                       AGE
-resourcequota/preview   pods: 1/4, requests.cpu: 10m/200m, requests.memory: 64Mi/256Mi   limits.memory: 64Mi/512Mi   5s
+resourcequota/preview   pods: 1/4, requests.cpu: 10m/200m, requests.memory: 64Mi/256Mi   limits.memory: 64Mi/512Mi   6s
 
 NAME                 CREATED AT
-limitrange/preview   2026-12-18T15:16:19Z
+limitrange/preview   2026-12-18T16:54:43Z
 
 NAME                                           POD-SELECTOR   AGE
-networkpolicy.networking.k8s.io/default-deny   <none>         5s
+networkpolicy.networking.k8s.io/default-deny   <none>         6s
 
 $ kubectl -n p07-07-pr-2 get deploy web -o jsonpath='{.metadata.annotations.preview\.guide/branch} {.metadata.annotations.preview\.guide/head-sha}{"\n"}'
-feature/footer b6e0f455
+feature/footer d1228394
 
 check: PASS preview 1 and preview 2 each have a namespace labelled restricted and a Ready Deployment
 
@@ -156,7 +169,7 @@ NAME   READY   UP-TO-DATE   AVAILABLE   AGE
 web    4/6     4            4           50s
 
 $ kubectl -n p07-07-pr-3 get rs -o jsonpath='{range .items[*]}{.status.conditions[*].message}{"\n"}{end}'
-pods "web-6446d995c5-cxtx7" is forbidden: exceeded quota: preview, requested: pods=1,requests.memory=64Mi, used: pods=4,requests.memory=256Mi, limited: pods=4,requests.memory=256Mi
+pods "web-78f6ddbc-6qwh8" is forbidden: exceeded quota: preview, requested: pods=1,requests.memory=64Mi, used: pods=4,requests.memory=256Mi, limited: pods=4,requests.memory=256Mi
 
 $ kubectl -n p07-07-argocd get application preview-3 -o jsonpath='{.status.sync.status} {.status.health.status}{"\n"}'
 Synced Degraded
@@ -170,7 +183,7 @@ pr-2 pods=2 requests.cpu=20m requests.memory=128Mi
 pr-3 pods=4 requests.cpu=40m requests.memory=256Mi
 
 $ docker exec p07-07-a-control-plane crictl stats --output json | jq -r '.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p07-07-pr-")) | [.attributes.labels["io.kubernetes.pod.namespace"], (.memory.workingSetBytes.value | tonumber / 1048576 | floor | tostring + " MiB")] | join(" ")' | sort
-p07-07-pr-1 5 MiB
+p07-07-pr-1 6 MiB
 p07-07-pr-2 6 MiB
 p07-07-pr-2 6 MiB
 p07-07-pr-3 6 MiB
@@ -208,7 +221,7 @@ $ kubectl -n p07-07-gitea wait --for=condition=complete job/reaper-now --timeout
 job.batch/reaper-now condition met
 
 $ kubectl -n p07-07-gitea logs job/reaper-now
-closing open pull requests not updated since 2026-12-18T15:17:26Z
+closing open pull requests not updated since 2026-12-18T16:55:49Z
 closed #3
 closed #2
 done: 2 closed
@@ -239,13 +252,13 @@ $ kubectl -n p07-07-argocd get applications -o name | grep -c evil
 check: PASS the disallowed API URL gave an error condition and no Application
 
 ## step 13, part A: the footprint, measured
-$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --format '{{.Names}}' | grep '^p07-07-')
-NAME                     MEM USAGE / LIMIT    CPU %
-p07-07-a-control-plane   1.27GiB / 15.61GiB   13.84%
+$ [ -n "$names" ] && docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $names
+NAME                     MEM USAGE / LIMIT     CPU %
+p07-07-a-control-plane   1.296GiB / 15.61GiB   13.54%
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=12725
-full avg10=0.00 avg60=0.00 avg300=0.00 total=12196
+some avg10=0.00 avg60=0.00 avg300=0.00 total=12153
+full avg10=0.00 avg60=0.00 avg300=0.00 total=9910
 
 ## step 14: delete the Part A cluster
 $ kind delete cluster --name p07-07-a 
@@ -273,7 +286,7 @@ $ helm install argocd (the chart digest is checked first), with resource.inclusi
 Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
 Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
 NAME: argocd
-LAST DEPLOYED: Fri Dec 18 15:20:43 2026
+LAST DEPLOYED: Fri Dec 18 16:59:04 2026
 NAMESPACE: p07-07-argocd
 
 $ kubectl apply -f gitd.yaml
@@ -291,7 +304,7 @@ $ echo "progressive syncs flag: [$(kubectl -n p07-07-argocd get cm argocd-cmd-pa
 progressive syncs flag: []
 
 $ release v1 8080 'release v1'
-fec569a release v1
+0645d2d release v1
 
 ## step 17: register cluster b by its name on the Docker network, with a token that works in one namespace only
 $ kubectl apply -f fleet-argo.yaml | sed 's/ created$//'
@@ -334,37 +347,36 @@ Waiting for deployment "argocd-applicationset-controller" rollout to finish: 1 o
 deployment "argocd-applicationset-controller" successfully rolled out
 
 ## step 20: the first rollout: wave 1 (the hub, the canary) and, only when it is Healthy, wave 2
-t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v1 b=v1
+t=  1s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v1 b=v1
 
 $ ops
 NAME      WAVE     STARTED                FINISHED
-web-b     rest     2026-12-18T15:22:18Z   2026-12-18T15:22:18Z
-web-hub   canary   2026-12-18T15:22:14Z   2026-12-18T15:22:15Z
+web-b     rest     2026-12-18T17:00:36Z   2026-12-18T17:00:37Z
+web-hub   canary   2026-12-18T17:00:33Z   2026-12-18T17:00:33Z
 
 check: PASS both Applications are Synced and Healthy and both clusters run v1
 
 ## step 21: a good change, release v2, rolls through both waves in order
 $ release v2 8080 'release v2'
-23835b8 release v2
+a6c6e2a release v2
 
-t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v1 b=v1
-t=  4s hub=Synced/Healthy b=Synced/Progressing set: web-b=Progressing web-hub=Healthy  live: hub=v2 b=v2
-t=  7s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
+t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Waiting web-hub=Waiting  live: hub=v1 b=v1
+t=  3s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
 
 $ ops
 NAME      WAVE     STARTED                FINISHED
-web-b     rest     2026-12-18T15:22:31Z   2026-12-18T15:22:31Z
-web-hub   canary   2026-12-18T15:22:30Z   2026-12-18T15:22:30Z
+web-b     rest     2026-12-18T17:00:49Z   2026-12-18T17:00:49Z
+web-hub   canary   2026-12-18T17:00:47Z   2026-12-18T17:00:47Z
 
 check: PASS release v2 reached the hub first and then cluster b
 
 ## step 22: deliberate: release v3 probes a port nothing listens on; the canary degrades and wave 2 is held
 $ release v3 8081 'release v3: a readiness probe on a port nothing listens on'
-d048706 release v3: a readiness probe on a port nothing listens on
+478d783 release v3: a readiness probe on a port nothing listens on
 
-t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
-t=  3s hub=Synced/Progressing b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
-t= 33s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
+t=  1s hub=Synced/Healthy b=Synced/Healthy set: web-b=Waiting web-hub=Waiting  live: hub=v2 b=v2
+t=  4s hub=Synced/Progressing b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
+t= 34s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
 
 $ apps
 NAME      WAVE     SYNC        HEALTH
@@ -376,26 +388,26 @@ web-b=Waiting web-hub=Progressing
 
 $ ops
 NAME      WAVE     STARTED                FINISHED
-web-b     rest     2026-12-18T15:22:31Z   2026-12-18T15:22:31Z
-web-hub   canary   2026-12-18T15:22:38Z   2026-12-18T15:22:38Z
+web-b     rest     2026-12-18T17:00:49Z   2026-12-18T17:00:49Z
+web-hub   canary   2026-12-18T17:00:51Z   2026-12-18T17:00:51Z
 
 $ echo "live release: hub=$(rel hub) b=$(rel b)"
 live release: hub=v3 b=v2
 
 $ kubectl -n p07-07-app get pods --no-headers
-web-688958dcb7-shlrh   1/1   Running   0     87s
-web-6cc8b744c9-4qlbs   0/1   Running   0     79s
+web-688958dcb7-xqmth   1/1   Running   0     84s
+web-6cc8b744c9-rffl7   0/1   Running   0     79s
 
 $ kubectl --context kind-p07-07-b -n p07-07-app get deploy web --no-headers
-web   1/1   1     1     99s
+web   1/1   1     1     94s
 
 check: PASS the canary is Degraded on v3 and cluster b is still on v2
 
 ## step 23: the strategy did not undo the canary; the way back is a commit
 $ release v2 8080 'revert release v3'
-3448622 revert release v3
+baa6c91 revert release v3
 
-t=  0s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Healthy web-hub=Waiting  live: hub=v3 b=v2
+t=  1s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Healthy web-hub=Pending  live: hub=v3 b=v2
 t=  4s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
 
 check: PASS the revert commit brought the canary back to v2, Healthy, and cluster b needed no sync
@@ -405,9 +417,9 @@ $ kubectl --context kind-p07-07-b -n p07-07-app create quota only-one-pod --hard
 resourcequota/only-one-pod created
 
 $ release v4 8080 'release v4: good everywhere in Git'
-a07661e release v4: good everywhere in Git
+2115c53 release v4: good everywhere in Git
 
-t=  1s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
+t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Waiting web-hub=Waiting  live: hub=v2 b=v2
 t=  4s hub=Synced/Healthy b=Synced/Progressing set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
 t= 35s hub=Synced/Healthy b=Synced/Degraded set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
 
@@ -428,20 +440,20 @@ check: PASS wave 1 finished v4 and stays on it while wave 2 is Degraded
 $ kubectl --context kind-p07-07-b -n p07-07-app delete quota only-one-pod
 resourcequota "only-one-pod" deleted from p07-07-app namespace
 
-t=  0s hub=Synced/Healthy b=Synced/Degraded set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
-t= 10s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v4 b=v4
+t=  1s hub=Synced/Healthy b=Synced/Degraded set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
+t= 11s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v4 b=v4
 
 check: PASS cluster b finished v4 once its cause was removed
 
 ## step 25, part B: the footprint, measured
-$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --format '{{.Names}}' | grep '^p07-07-')
+$ [ -n "$names" ] && docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $names
 NAME                       MEM USAGE / LIMIT     CPU %
-p07-07-b-control-plane     609.2MiB / 15.61GiB   11.47%
-p07-07-hub-control-plane   1.208GiB / 15.61GiB   15.31%
+p07-07-b-control-plane     600.6MiB / 15.61GiB   29.96%
+p07-07-hub-control-plane   1.24GiB / 15.61GiB    14.95%
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=29046
-full avg10=0.00 avg60=0.00 avg300=0.00 total=26364
+some avg10=0.00 avg60=0.00 avg300=0.00 total=41471
+full avg10=0.00 avg60=0.00 avg300=0.00 total=34131
 
 ## step 26: delete both clusters
 $ kind delete cluster --name p07-07-hub 
