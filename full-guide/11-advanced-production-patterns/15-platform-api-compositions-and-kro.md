@@ -60,9 +60,8 @@ workload side. Each one has a request, an expansion, a status and a version
 history. The threats are the same for the two builds, and the chapter says
 where they differ.
 
-Two chapters that follow take the questions further: 11.13
-<!-- link-later: 11.13 --> on a CRD API that lasts, and 11.14
-<!-- link-later: 11.14 --> on controller engineering.
+Two chapters that follow take the questions further: [11.13][c1113] on a CRD
+API that lasts, and [11.14][c1114] on controller engineering.
 
 ## Mental model
 
@@ -104,7 +103,7 @@ request looks correct while the platform's guarantee has already broken.
 |---|---|---|
 | The controller that writes the children holds more rights than the request needs | Grant the controller only the kinds its expansion creates, and check the grant with `can-i` | [11.10](10-platform-engineering.md), [05.07][c0507] |
 | A bad Composition edit reaches every live request | Revisions, a Manual update policy where a change must roll out slowly, and a render diff in CI | [Step 6](#step-6-composition-revisions-one-rollout-one-request-held-back) |
-| A version change strands requests that are already running | Keep the old version served until requests move, and move them on purpose | [Step 5](#step-5-a-second-api-version-with-the-old-request-kept); 11.13 <!-- link-later: 11.13 --> |
+| A version change strands requests that are already running | Keep the old version served until requests move, and move them on purpose | [Step 5](#step-5-a-second-api-version-with-the-old-request-kept); [11.13][c1113] |
 | A caller deletes a child that another request still needs | A Usage object that refuses the delete and shows who depends on the child | [Step 8](#step-8-a-usage-refuses-a-delete) |
 | One request drains the shared GPU quota | A ResourceQuota per tenant namespace, owned by the platform and not by the team | [12.16][c1216] |
 | A workload spec has no security context | The expansion, or a patch template, writes the baseline into every Pod it creates | [05.02][c0502] |
@@ -238,7 +237,7 @@ The matrix below finishes the composition-versus-operator comparison that
 |---|---|---|---|---|---|
 | Raw manifests | The application team, by hand | Git history of each file | Schema check and a server-side dry run | Drift, and each team copies the baseline by hand | One or two objects, and no rules shared across teams |
 | Helm values | The application team, from a chart the platform owns | Chart version and values file | `helm template` output reviewed in CI | Values set what the chart does not check | Many teams need the same objects with small changes |
-| CRD plus controller ([11.02][c1102]; 11.14 <!-- link-later: 11.14 -->) | The platform team, as code | The CRD's served versions and the controller release | Controller tests against a cluster | A bug in the controller changes every object it owns | The logic is more than templates can express, and a team owns the controller |
+| CRD plus controller ([11.02][c1102]; [11.14][c1114]) | The platform team, as code | The CRD's served versions and the controller release | Controller tests against a cluster | A bug in the controller changes every object it owns | The logic is more than templates can express, and a team owns the controller |
 | Crossplane composition | The platform team, as an XRD and a Composition | XRD versions and Composition revisions | `crossplane composition render` offline, then Usage and `resource trace` at run time | An Automatic policy moves every request to a new revision at once | A platform API is needed and Crossplane already runs |
 | kro ResourceGraphDefinition | The platform team, as one RGD | The instance CRD's versions, and kro's own API, which is v1alpha1 | CEL is checked against the real schemas when the RGD is applied | kro may introduce breaking changes to its API | You want a shorter definition and accept an alpha API |
 | Kyverno generate or ApplicationSet | Policy authors for Kyverno, the GitOps team for ApplicationSet | With the policy, or with the template that generates the object | The policy's own tests, and the sync result for ApplicationSet | A generated object drifts from the rule or template that made it | The need is to create or check objects, not to define a new API |
@@ -1399,7 +1398,7 @@ v1beta1 served=true storage=true
 ```
 
 The storage version is now `v1beta1`. Moving objects already stored in another
-version is a storage migration, which chapter 11.13 <!-- link-later: 11.13 -->
+version is a storage migration, which chapter [11.13][c1113]
 covers.
 
 The XRD page says: "Changing or expanding the XRD schema requires restarting
@@ -3503,6 +3502,8 @@ spec:
 [c0509]: ../05-security/09-running-security-on-a-platform-team.md
 [c1102]: 02-operator-development.md
 [c1110]: 10-platform-engineering.md
+[c1113]: 13-crd-validation-versions-and-storage-migration.md
+[c1114]: 14-controller-engineering-and-testing.md
 [c1206]: ../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md
 [c1208]: ../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md
 [c1213]: ../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md
