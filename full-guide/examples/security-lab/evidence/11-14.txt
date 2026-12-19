@@ -1,11 +1,11 @@
 # Runner recording for 11-advanced-production-patterns/14-controller-engineering-and-testing.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50459917340 (attempt 1)
-# Commit: 0810282f00dcf7f5e09b57d4c38b205f98f006ec
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50462471654 (attempt 1)
+# Commit: 2331906f4348818a43d3f634e8e51cdac4533826
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/11-14.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -64,7 +64,7 @@ $ (cd src && go test ./internal/shelf/ -v -count=1 2>&1 | grep -E '^(=== RUN|---
 --- PASS: TestLevelTriggeredAndIdempotent (Ns)
 === RUN   TestFinalizerRunsBeforeDelete
     shelf_test.go:255: finalizers while alive: [lab.bookstore.example/receipt]
-    shelf_test.go:270: Shelf is gone and the receipt dune-receipt-hhqbh says map[deleted:dune uid:ff8e7d5d-d5af-4487-83dd-499fe775c683]
+    shelf_test.go:270: Shelf is gone and the receipt dune-receipt-9ntll says map[deleted:dune uid:20eec56c-4799-4994-a08b-c9972d79e91b]
 --- PASS: TestFinalizerRunsBeforeDelete (Ns)
 === RUN   TestUnlabelledSecretIsRefused
     shelf_test.go:283: Ready=False reason=SecretNotAllowed: Secret "isbn" does not carry the label lab.bookstore.example/shelf-input="true", so the controller does not read it
@@ -78,17 +78,24 @@ $ (cd src && go test ./internal/shelf/ -v -count=1 2>&1 | grep -E '^(=== RUN|---
 === RUN   TestConflictClearsWhenTheOtherConfigMapGoes
 --- PASS: TestConflictClearsWhenTheOtherConfigMapGoes (Ns)
 === RUN   TestReceiptNameCollisionDoesNotBlockDeletion
-    shelf_test.go:380: the Shelf is gone; receipt dune-receipt-rklcp written; ConfigMap dune-receipt untouched
+    shelf_test.go:380: the Shelf is gone; receipt dune-receipt-zwp6t written; ConfigMap dune-receipt untouched
 --- PASS: TestReceiptNameCollisionDoesNotBlockDeletion (Ns)
 === RUN   TestFinalizeIsIdempotent
 --- PASS: TestFinalizeIsIdempotent (Ns)
+=== RUN   TestFinalizerClearsInATerminatingNamespace
+    shelf_test.go:424: the namespace was terminating: the Shelf is gone and no receipt was written
+--- PASS: TestFinalizerClearsInATerminatingNamespace (Ns)
+=== RUN   TestWriteConfigMapRefusesAConfigMapReplacedAfterTheRead
+    shelf_test.go:468: the ConfigMap was replaced after the read: Operation cannot be fulfilled on configmaps "dune-shelf": the object has been modified; please apply your changes to the latest version and try again
+    shelf_test.go:478: the name was taken after the read: configmaps "dune-new-shelf" already exists
+--- PASS: TestWriteConfigMapRefusesAConfigMapReplacedAfterTheRead (Ns)
 === RUN   TestApplyWithAStaleResourceVersionIsRefused
-    shelf_test.go:423: apply with the old resourceVersion: Operation cannot be fulfilled on configmaps "dune-shelf": the object has been modified; please apply your changes to the latest version and try again
+    shelf_test.go:500: apply with the old resourceVersion: Operation cannot be fulfilled on configmaps "dune-shelf": the object has been modified; please apply your changes to the latest version and try again
 --- PASS: TestApplyWithAStaleResourceVersionIsRefused (Ns)
 === RUN   TestStaleReadAfterWrite
-    shelf_test.go:447: cache, read-your-writes off : 18 of 300 reads right after a write saw NotFound
-    shelf_test.go:447: cache, read-your-writes on  : 0 of 300 reads right after a write saw NotFound
-    shelf_test.go:447: direct read                 : 0 of 300 reads right after a write saw NotFound
+    shelf_test.go:524: cache, read-your-writes off : 10 of 300 reads right after a write saw NotFound
+    shelf_test.go:524: cache, read-your-writes on  : 0 of 300 reads right after a write saw NotFound
+    shelf_test.go:524: direct read                 : 0 of 300 reads right after a write saw NotFound
 --- PASS: TestStaleReadAfterWrite (Ns)
 PASS
 ok (package)
@@ -97,10 +104,10 @@ ok (package)
 $ (cd src && go test -tags bug ./internal/shelf/ -run 'TestSecretArrivesLater' -v -count=1 2>&1 | grep -E '^(=== RUN|--- |    shelf_test|FAIL|ok)' | cut -c1-210)
 === RUN   TestSecretArrivesLater
     shelf_test.go:198: before the Secret: Ready=False reason=SecretMissing
-    shelf_test.go:201: Shelf t-t8f4m/dune is not Ready=True after 20s: {ObservedGeneration:1 ConfigMapName: Conditions:[{Type:Ready Status:False ObservedGeneration:1 LastTransitionTime:2026-12-19 07:30:12 +0000
---- FAIL: TestSecretArrivesLater (22.27s)
+    shelf_test.go:201: Shelf t-lxzns/dune is not Ready=True after 20s: {ObservedGeneration:1 ConfigMapName: Conditions:[{Type:Ready Status:False ObservedGeneration:1 LastTransitionTime:2026-12-19 07:59:15 +0000
+--- FAIL: TestSecretArrivesLater (22.28s)
 FAIL
-FAIL    bookstore.example/controller-engineering/internal/shelf 25.607s
+FAIL    bookstore.example/controller-engineering/internal/shelf 26.022s
 FAIL
 
 ## step 5: kubeconform checks the manifests offline against the Kubernetes 1.37.2 schemas
@@ -184,7 +191,7 @@ Running tests...
         (rollout progress)
         deployment "shelf-controller" successfully rolled out
         configmap/old-shelf condition met
-        ConfigMap uid before/after: dd08e22e-92db-4ad3-a54e-5e124d2bb65f dd08e22e-92db-4ad3-a54e-5e124d2bb65f
+        ConfigMap uid before/after: 097614d7-8d93-44b2-93eb-c3ee2b68fa63 097614d7-8d93-44b2-93eb-c3ee2b68fa63
         observedGeneration before/after: 1 1
     | upgrade | step #2   | SCRIPT                  | DONE                |
     | upgrade | step #2   | ASSERT                  | DONE                | v1/ConfigMap @ p11-14-apps/old-shelf
@@ -431,7 +438,7 @@ workqueue_retries_total{controller="shelf",name="shelf"} 3
 
 $ awk '/^process_resident_memory_bytes /{printf "resident memory: %.0f MiB\n", $2/1048576}' metrics.txt
 kubectl -n p11-14-ctl logs "$pod" | grep -c '"level":"error"' | sed 's/^/error log lines: /'
-resident memory: 49 MiB
+resident memory: 50 MiB
 error log lines: 0
 
 ## step 13, what the controller's Role allows: Secrets in its own namespace, nowhere else
@@ -449,12 +456,12 @@ kubernetes_feature_enabled{name="StaleControllerConsistencyJob",stage="BETA"} 1
 kubernetes_feature_enabled{name="StaleControllerConsistencyReplicaSet",stage="BETA"} 1
 kubernetes_feature_enabled{name="StaleControllerConsistencyStatefulSet",stage="BETA"} 1
 kubernetes_feature_enabled{name="UnlockWhileProcessingFIFO",stage="BETA"} 1
-informer_store_resource_version{group="",name="kube-controller-manager",resource="pods",version="v1"} 1152
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="daemonsets",version="v1"} 1149
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="replicasets",version="v1"} 1142
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="statefulsets",version="v1"} 1144
-informer_store_resource_version{group="batch",name="kube-controller-manager",resource="jobs",version="v1"} 1152
-replicaset_controller_stale_sync_skips_total{group="apps",resource="replicasets"} 1
+informer_store_resource_version{group="",name="kube-controller-manager",resource="pods",version="v1"} 1222
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="daemonsets",version="v1"} 1198
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="replicasets",version="v1"} 1256
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="statefulsets",version="v1"} 1211
+informer_store_resource_version{group="batch",name="kube-controller-manager",resource="jobs",version="v1"} 1226
+replicaset_controller_stale_sync_skips_total{group="apps",resource="replicasets"} 3
 
 ## step 14: leader election, two replicas and one Lease
 $ kubectl -n p11-14-ctl scale deploy/shelf-controller --replicas=2 && kubectl -n p11-14-ctl rollout status deploy/shelf-controller --timeout=120s | tail -1
@@ -464,10 +471,10 @@ deployment "shelf-controller" successfully rolled out
 leaseDurationSeconds=15
 
 $ delete the leader Pod; --release-on-cancel=true, so the manager gives the Lease up on SIGTERM
-leader shelf-controller-664d7bb58d-2l7bm deleted; new leader shelf-controller-664d7bb58d-wwkt8 after 1 s
+leader shelf-controller-664d7bb58d-d9qb4 deleted; new leader shelf-controller-664d7bb58d-ql2x2 after 0 s
 
 $ the same with --release-on-cancel=false (controller-runtime's default): the Lease must run out
-leader shelf-controller-6bcc58b66-8rtdw deleted; new leader shelf-controller-6bcc58b66-fktt9 after 15 s
+leader shelf-controller-6bcc58b66-qbldm deleted; new leader shelf-controller-6bcc58b66-2ld5l after 15 s
 
 ## step 15: a stale write is refused with 409 Conflict (deliberate)
 $ kubectl -n p11-14-apps apply -f - <<'YAML' >/dev/null
@@ -495,7 +502,7 @@ stringData:
   isbn: "9780000000033"
 YAML
 shelfctl apply p11-14-apps tool "Go Programming" tool-isbn
-applied shelf/tool generation=1 resourceVersion=1509
+applied shelf/tool generation=1 resourceVersion=1517
 
 $ shelfctl watch  (the events that arrived while the two commands above and a delete ran)
 ADDED     tool       rv=N ready=True
@@ -509,7 +516,7 @@ $ shelfctl apply p11-14-apps tool "Go Programming" tool-isbn
 sleep 3
 shelfctl list p11-14-apps
 kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedFields[*]}{.manager}{" "}{.operation}{"\n"}{end}'
-applied shelf/tool generation=1 resourceVersion=1568
+applied shelf/tool generation=1 resourceVersion=1577
 shelf tool       generation=1 ready=True
 configmap tool-shelf      data=map[controller:v2 isbn:9780000000033 title:Go Programming]
 shelfctl Apply
@@ -521,7 +528,7 @@ $ ./venv/bin/python src/python/shelfctl.py apply p11-14-apps tool "Python Progra
 sleep 3
 ./venv/bin/python src/python/shelfctl.py list p11-14-apps
 kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedFields[*]}{.manager}{" "}{.operation}{"\n"}{end}'
-applied shelf/tool generation=2 resourceVersion=1582
+applied shelf/tool generation=2 resourceVersion=1589
 shelf tool       generation=2 ready=True
 configmap tool-shelf      data={'controller': 'v2', 'isbn': '9780000000033', 'title': 'Python Programming'}
 shelfctl Apply
@@ -536,9 +543,9 @@ ADDED     tool       rv=N ready=True
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' p11-14-ctl-control-plane
 docker exec p11-14-ctl-control-plane sh -c 'echo "node cgroup memory.peak: $(( $(cat /sys/fs/cgroup/memory.peak) / 1048576 )) MiB"' 2>/dev/null || echo "node cgroup memory.peak: not available on this host"
 cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
-p11-14-ctl-control-plane 631.2MiB / 15.61GiB
-node cgroup memory.peak: 1464 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=42
-full avg10=0.00 avg60=0.00 avg300=0.00 total=21
+p11-14-ctl-control-plane 627.8MiB / 15.33GiB
+node cgroup memory.peak: 1457 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=94
+full avg10=0.00 avg60=0.00 avg300=0.00 total=90
 
 ## step 19: cleanup, the cluster is deleted when the script exits

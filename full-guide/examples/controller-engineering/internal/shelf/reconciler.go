@@ -189,6 +189,14 @@ func (r *Reconciler) setReady(ctx context.Context, s *Shelf, st metav1.Condition
 // can never collide with a ConfigMap someone else made, and a pass that
 // already wrote it is recognised by the label and writes nothing more. The
 // finalizer is removed whether or not the name a person would guess is taken.
+//
+// Two limits, both accepted here because the receipt is a lab marker. If the
+// namespace is terminating, the API server refuses every create in it, so no
+// receipt is written and the finalizer is removed anyway: the namespace and
+// the receipt would go together. And the label is free text: anyone who can
+// create ConfigMaps and read the Shelf's UID can put a ConfigMap with this
+// label in the namespace, and then no receipt is written. A receipt that
+// stands for real work needs a record that only the controller can write.
 func (r *Reconciler) finalize(ctx context.Context, s *Shelf) error {
 	if !controllerutil.ContainsFinalizer(s, finalizer) {
 		return nil
@@ -204,13 +212,21 @@ func (r *Reconciler) finalize(ctx context.Context, s *Shelf) error {
 				Labels: map[string]string{receiptLabel: string(s.UID)}},
 			Data: map[string]string{"deleted": s.Name, "uid": string(s.UID)},
 		}
-		if err := r.Create(ctx, receipt, client.FieldOwner(fieldOwner)); err != nil {
+		// A terminating namespace refuses the create, and a Shelf that
+		// waited for it would never be deleted.
+		if err := r.Create(ctx, receipt, client.FieldOwner(fieldOwner)); err != nil && !namespaceTerminating(err) {
 			return err
 		}
 	}
 	base := s.DeepCopy()
 	controllerutil.RemoveFinalizer(s, finalizer)
 	return r.Patch(ctx, s, client.MergeFrom(base))
+}
+
+// namespaceTerminating reports whether the API server refused a create
+// because its namespace is being deleted.
+func namespaceTerminating(err error) bool {
+	return apierrors.IsForbidden(err) && apierrors.HasStatusCause(err, corev1.NamespaceTerminatingCause)
 }
 
 var _ runtime.Object = &Shelf{}
