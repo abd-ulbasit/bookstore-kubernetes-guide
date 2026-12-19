@@ -12,18 +12,24 @@ import (
 
 const Version = "v2"
 
-// inputs reads the ISBN from the Secret the Shelf names. found is false while
-// the Secret does not exist.
-func (r *Reconciler) inputs(ctx context.Context, s *Shelf) (isbn string, found bool, err error) {
+// inputs reads the ISBN from the Secret the Shelf names, but only when that
+// Secret carries the opt-in label. The author of a Shelf chooses the name, so
+// without the label the controller would hand any Secret's isbn key to anyone
+// who can create a Shelf and read ConfigMaps. A Secret that has not opted in
+// is refused before its data is looked at.
+func (r *Reconciler) inputs(ctx context.Context, s *Shelf) (isbn string, st inputState, err error) {
 	var sec corev1.Secret
 	err = r.Get(ctx, client.ObjectKey{Namespace: s.Namespace, Name: s.Spec.IsbnSecret}, &sec)
 	if apierrors.IsNotFound(err) {
-		return "", false, nil
+		return "", inputsMissing, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", inputsOK, err
 	}
-	return string(sec.Data["isbn"]), true, nil
+	if sec.Labels[InputLabel] != "true" {
+		return "", inputsRefused, nil
+	}
+	return string(sec.Data["isbn"]), inputsOK, nil
 }
 
 func render(s *Shelf, isbn string) map[string]string {
