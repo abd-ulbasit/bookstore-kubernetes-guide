@@ -60,7 +60,7 @@ what may it refer to. The rest of the chapter follows one artifact through
 those three questions.
 
 Preview environments and fleet upgrade waves, which build on a pull engine,
-are in chapter 07.07 <!-- link-later: 07.07 -->.
+are in chapter [07.07](07-preview-environments-and-upgrade-waves.md).
 
 ## Mental model
 
