@@ -1,7 +1,7 @@
 # Runner recording for 19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50333147257 (attempt 1)
-# Commit: 2c31717c43e0df88d8566e880c0275f5b2b0bff7
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50450818884 (attempt 1)
+# Commit: 1bed3ce2dd488f3dd9ada4ca84240e48a46111d8
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -48,8 +48,8 @@ $ grep -n -B1 -A1 'docker.sock\|unsafe-no-fsync' mgmt-kind.yaml
 22-                value: "true"
 $ kind create cluster --config mgmt-kind.yaml --kubeconfig "$KUBECONFIG" --wait 180s 2>&1 | grep -v '^ *$' | tail -3
 You can now use your cluster with:
-kubectl cluster-info --context kind-p19-08-mgmt --kubeconfig /tmp/tmp.d3sxGIv3oy/mgmt.kubeconfig
-Have a nice day! 👋
+kubectl cluster-info --context kind-p19-08-mgmt --kubeconfig /tmp/tmp.dMfUhdrqvy/mgmt.kubeconfig
+Thanks for using kind! 😊
 
 kubectl context: kind-p19-08-mgmt
 
@@ -79,13 +79,25 @@ You can now create your first workload cluster by running the following:
 ## step 4: what init installed, and the one namespace that needs privileged
 $ kubectl get ns -L pod-security.kubernetes.io/enforce | grep -E '^(NAME|cert-manager|capi|capd)'
 NAME                                STATUS   AGE   ENFORCE
-capd-system                         Active   5s    privileged
-capi-kubeadm-bootstrap-system       Active   7s    
-capi-kubeadm-control-plane-system   Active   6s    
-capi-system                         Active   8s    
-cert-manager                        Active   19s   
+capd-system                         Active   6s    privileged
+capi-kubeadm-bootstrap-system       Active   8s    
+capi-kubeadm-control-plane-system   Active   7s    
+capi-system                         Active   9s    
+cert-manager                        Active   20s   
 $ kubectl label ns capd-system pod-security.kubernetes.io/enforce=privileged pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted --overwrite
 namespace/capd-system labeled
+$ kubectl label ns capi-system capi-kubeadm-bootstrap-system capi-kubeadm-control-plane-system cert-manager pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted --overwrite
+namespace/capi-system labeled
+namespace/capi-kubeadm-bootstrap-system labeled
+namespace/capi-kubeadm-control-plane-system labeled
+namespace/cert-manager labeled
+$ kubectl get ns -L pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/audit,pod-security.kubernetes.io/warn | grep -E '^(NAME|cert-manager|capi|capd)'
+NAME                                STATUS   AGE   ENFORCE      AUDIT        WARN
+capd-system                         Active   6s    privileged   restricted   restricted
+capi-kubeadm-bootstrap-system       Active   8s    restricted   restricted   restricted
+capi-kubeadm-control-plane-system   Active   7s    restricted   restricted   restricted
+capi-system                         Active   9s    restricted   restricted   restricted
+cert-manager                        Active   20s   restricted   restricted   restricted
 $ kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.spec.containers[*].image}{"\n"}{end}' | grep -E '^(cert-manager|capi|capd)' | sed -E 's#sha256:([0-9a-f]{12})[0-9a-f]*#sha256:\1...#'
 capd-system gcr.io/k8s-staging-cluster-api/capd-manager:v1.15.1@sha256:936ff90df190...
 capi-kubeadm-bootstrap-system registry.k8s.io/cluster-api/kubeadm-bootstrap-controller:v1.15.1@sha256:1fc575e7c4fe...
@@ -140,49 +152,50 @@ The Cluster "p19-08-wl" is invalid: spec.topology.variables[podSecurityStandard]
 $ kubectl apply -f cluster.yaml
 cluster.cluster.x-k8s.io/p19-08-wl created
 
-control plane available after 66s
+control plane available after 81s
 $ clusterctl describe cluster p19-08-wl -n p19-08-clusters | cut -c1-140 | sed 's/ *$//'
 NAME                                                                     REPLICAS AVAILABLE READY UP TO DATE STATUS REASON        SINCE MESS
-Cluster p19-08-clusters/p19-08-wl, v1.36.4                               2/2      0         0     2          False  NotAvailable  64s   * Wo
+Cluster p19-08-clusters/p19-08-wl, v1.36.4                               2/2      0         0     2          False  NotAvailable  79s   * Wo
 │                                                                                                                                         *
 │
-├─DevCluster p19-08-clusters/p19-08-wl-q5smv                                                                 True   Ready         59s
-├─KubeadmControlPlane p19-08-clusters/p19-08-wl-dvqrt, v1.36.4           1/1      0         0     1          True   Available     6s
-│ └─Machine p19-08-clusters/p19-08-wl-dvqrt-rrdwf, v1.36.4               1        0         0     1          False  NotReady      21s   * No
+├─DevCluster p19-08-clusters/p19-08-wl-mdsb9                                                                 True   Ready         73s
+├─KubeadmControlPlane p19-08-clusters/p19-08-wl-dsj4l, v1.36.4           1/1      0         0     1          True   Available     1s
+│ └─Machine p19-08-clusters/p19-08-wl-dsj4l-zrftm, v1.36.4               1        0         0     1          False  NotReady      2s    * No
 │                                                                                                                                         *
 │
 └─Workers
-  └─MachineDeployment p19-08-clusters/p19-08-wl-md-0-fmg9q, v1.36.4      1/1      0         0     1          False  NotAvailable  61s   0 av
+  └─MachineDeployment p19-08-clusters/p19-08-wl-md-0-qj89c, v1.36.4      1/1      0         0     1          False  NotAvailable  76s   0 av
     │                                                                                                                                   is 1
-    └─Machine p19-08-clusters/p19-08-wl-md-0-fmg9q-nxhv2-jkvff, v1.36.4  1        0         0     1          False  NotReady      44s   * No
+    └─Machine p19-08-clusters/p19-08-wl-md-0-qj89c-p8gpp-lfdbc, v1.36.4  1        0         0     1          False  NotReady      59s   * In
                                                                                                                                           *
-
-
+                                                                                                                                          *
+                                                                                                                                          *
+                                                                                                                                          *
+                                                                                                                                        * No
 $ kubectl -n p19-08-clusters get cluster,kubeadmcontrolplane,machinedeployment,machineset,machine
 NAME                                 CLUSTERCLASS   AVAILABLE   CP DESIRED   CP AVAILABLE   CP UP-TO-DATE   W DESIRED   W AVAILABLE   W UP-TO-DATE   PHASE         AGE   VERSION
-cluster.cluster.x-k8s.io/p19-08-wl   p19-08-class   False       1            0              1               1           0             1              Provisioned   66s   v1.36.4
+cluster.cluster.x-k8s.io/p19-08-wl   p19-08-class   False       1            0              1               1           0             1              Provisioned   81s   v1.36.4
 
 NAME                                                                CLUSTER     AVAILABLE   DESIRED   CURRENT   READY   AVAILABLE   UP-TO-DATE   INITIALIZED   AGE   VERSION
-kubeadmcontrolplane.controlplane.cluster.x-k8s.io/p19-08-wl-dvqrt   p19-08-wl   True        1         1         0       0           1            true          66s   v1.36.4
+kubeadmcontrolplane.controlplane.cluster.x-k8s.io/p19-08-wl-dsj4l   p19-08-wl   True        1         1         0       0           1            true          81s   v1.36.4
 
 NAME                                                      CLUSTER     AVAILABLE   DESIRED   CURRENT   READY   AVAILABLE   UP-TO-DATE   PHASE     AGE   VERSION
-machinedeployment.cluster.x-k8s.io/p19-08-wl-md-0-fmg9q   p19-08-wl   False       1         1         0       0           1            Running   66s   v1.36.4
+machinedeployment.cluster.x-k8s.io/p19-08-wl-md-0-qj89c   p19-08-wl   False       1         1         0       0           1            Running   81s   v1.36.4
 
 NAME                                                     CLUSTER     DESIRED   CURRENT   READY   AVAILABLE   UP-TO-DATE   AGE   VERSION
-machineset.cluster.x-k8s.io/p19-08-wl-md-0-fmg9q-nxhv2   p19-08-wl   1         1         0       0           1            64s   v1.36.4
+machineset.cluster.x-k8s.io/p19-08-wl-md-0-qj89c-p8gpp   p19-08-wl   1         1         0       0           1            79s   v1.36.4
 
-NAME                                                        CLUSTER     NODE NAME                          FAILURE DOMAIN   READY   AVAILABLE   UP-TO-DATE   PHASE     AGE   VERSION
-machine.cluster.x-k8s.io/p19-08-wl-dvqrt-rrdwf              p19-08-wl   p19-08-wl-dvqrt-rrdwf                               False   False       True         Running   58s   v1.36.4
-machine.cluster.x-k8s.io/p19-08-wl-md-0-fmg9q-nxhv2-jkvff   p19-08-wl   p19-08-wl-md-0-fmg9q-nxhv2-jkvff                    False   False       True         Running   45s   v1.36.4
+NAME                                                        CLUSTER     NODE NAME               FAILURE DOMAIN   READY   AVAILABLE   UP-TO-DATE   PHASE          AGE   VERSION
+machine.cluster.x-k8s.io/p19-08-wl-dsj4l-zrftm              p19-08-wl   p19-08-wl-dsj4l-zrftm                    False   False       True         Running        70s   v1.36.4
+machine.cluster.x-k8s.io/p19-08-wl-md-0-qj89c-p8gpp-lfdbc   p19-08-wl                                            False   False       True         Provisioning   60s   v1.36.4
 $ kubectl -n p19-08-clusters get devcluster,devmachine
 NAME                                                         CLUSTER     AGE
-devcluster.infrastructure.cluster.x-k8s.io/p19-08-wl-q5smv   p19-08-wl   66s
+devcluster.infrastructure.cluster.x-k8s.io/p19-08-wl-mdsb9   p19-08-wl   81s
 
 NAME                                                                          CLUSTER     FAILURE DOMAIN   PROVISIONED   AGE
-devmachine.infrastructure.cluster.x-k8s.io/p19-08-wl-dvqrt-rrdwf              p19-08-wl                    true          58s
-devmachine.infrastructure.cluster.x-k8s.io/p19-08-wl-md-0-fmg9q-nxhv2-jkvff   p19-08-wl                    true          45s
+devmachine.infrastructure.cluster.x-k8s.io/p19-08-wl-dsj4l-zrftm              p19-08-wl                    true          70s
+devmachine.infrastructure.cluster.x-k8s.io/p19-08-wl-md-0-qj89c-p8gpp-lfdbc   p19-08-wl                                  60s
 $ docker ps --format '{{.Image}} {{.Names}}' | grep -E 'p19-08-wl' | sed -E 's#@sha256:([0-9a-f]{12})[0-9a-f]*#@sha256:\1...#; s#p19-08-wl-(md-0-)?[a-z0-9]{5}(-[a-z0-9]{5})+#<machine>#'
-kindest/node:v1.36.4 <machine>
 kindest/node:v1.36.4 <machine>
 kindest/haproxy:v20230606-42a2262b p19-08-wl-lb
 
@@ -200,13 +213,13 @@ https://<ip>:6443
 
 $ wk get nodes
 NAME                               STATUS     ROLES           AGE   VERSION
-p19-08-wl-dvqrt-rrdwf              NotReady   control-plane   34s   v1.36.4
-p19-08-wl-md-0-fmg9q-nxhv2-jkvff   NotReady   <none>          9s    v1.36.4
+p19-08-wl-dsj4l-zrftm              NotReady   control-plane   49s   v1.36.4
+p19-08-wl-md-0-qj89c-p8gpp-lfdbc   NotReady   <none>          1s    v1.36.4
 $ wk auth whoami
 ATTRIBUTE                                           VALUE
 Username                                            kubernetes-admin
 Groups                                              [system:masters system:authenticated]
-Extra: authentication.kubernetes.io/credential-id   [X509SHA256=89c3dcfad7cc9bfe38718746de179f70e36e161965450b7265f2762d482c8d31]
+Extra: authentication.kubernetes.io/credential-id   [X509SHA256=64051bc58a6a2a20abe0babaee73cd9fbd85b862f3de24d02e87182b573e36d0]
 
 ## step 8: a CNI, taken from the node image that already carries it
 $ CP=$(kubectl -n p19-08-clusters get machines -l cluster.x-k8s.io/control-plane -o jsonpath='{.items[0].metadata.name}')
@@ -224,19 +237,19 @@ daemonset.apps/kindnet created
 
 $ wk get nodes
 NAME                               STATUS   ROLES           AGE   VERSION
-p19-08-wl-dvqrt-rrdwf              Ready    control-plane   49s   v1.36.4
-p19-08-wl-md-0-fmg9q-nxhv2-jkvff   Ready    <none>          24s   v1.36.4
+p19-08-wl-dsj4l-zrftm              Ready    control-plane   95s   v1.36.4
+p19-08-wl-md-0-qj89c-p8gpp-lfdbc   Ready    <none>          47s   v1.36.4
 $ wk -n kube-system get pods --no-headers | awk '{print $1, $2, $3}' | sed -E 's/-[a-z0-9]{5}( |$)/-xxxxx\1/' | sort
-coredns-589f44dc88-xxxxx 0/1 Running
 coredns-589f44dc88-xxxxx 1/1 Running
-etcd-p19-08-wl-dvqrt-xxxxx 1/1 Running
+coredns-589f44dc88-xxxxx 1/1 Running
+etcd-p19-08-wl-dsj4l-xxxxx 1/1 Running
 kindnet-xxxxx 1/1 Running
 kindnet-xxxxx 1/1 Running
-kube-apiserver-p19-08-wl-dvqrt-xxxxx 1/1 Running
-kube-controller-manager-p19-08-wl-dvqrt-xxxxx 1/1 Running
+kube-apiserver-p19-08-wl-dsj4l-xxxxx 1/1 Running
+kube-controller-manager-p19-08-wl-dsj4l-xxxxx 1/1 Running
 kube-proxy-xxxxx 1/1 Running
 kube-proxy-xxxxx 1/1 Running
-kube-scheduler-p19-08-wl-dvqrt-xxxxx 1/1 Running
+kube-scheduler-p19-08-wl-dsj4l-xxxxx 1/1 Running
 
 ## step 9: the class sets the workload cluster's Pod Security default (a deliberate refusal)
 $ wk apply -f privileged-pod.yaml
@@ -245,86 +258,87 @@ Error from server (Forbidden): error when creating "privileged-pod.yaml": pods "
 ## step 10: memory with the management cluster and the workload cluster up
 $ footprint
 NAME                               MEM USAGE / LIMIT     CPU %
-p19-08-wl-md-0-fmg9q-nxhv2-jkvff   153.4MiB / 15.61GiB   1.79%
-p19-08-wl-dvqrt-rrdwf              445.5MiB / 15.61GiB   6.79%
-p19-08-wl-lb                       15.85MiB / 15.61GiB   0.01%
-p19-08-mgmt-control-plane          1.171GiB / 15.61GiB   15.02%
-total: 1821 MiB in 4 containers
-some avg10=0.00 avg60=0.00 avg300=0.00 total=4
-full avg10=0.00 avg60=0.00 avg300=0.00 total=4
+p19-08-wl-md-0-qj89c-p8gpp-lfdbc   114.3MiB / 15.61GiB   1.29%
+p19-08-wl-dsj4l-zrftm              493.3MiB / 15.61GiB   9.85%
+p19-08-wl-lb                       15.85MiB / 15.61GiB   0.14%
+p19-08-mgmt-control-plane          1.174GiB / 15.61GiB   12.96%
+total: 1827 MiB in 4 containers
+some avg10=0.00 avg60=0.00 avg300=0.00 total=2
+full avg10=0.00 avg60=0.00 avg300=0.00 total=2
 
 ## part 3: a Kubernetes version bump through the topology
 ## step 11: change spec.topology.version from v1.36.4 to v1.37.0, and the worker rollout to maxSurge 0
 $ kubectl -n p19-08-clusters patch cluster p19-08-wl --type json -p '[{"op":"replace","path":"/spec/topology/version","value":"v1.37.0"},{"op":"add","path":"/spec/topology/workers/machineDeployments/0/rollout","value":{"strategy":{"type":"RollingUpdate","rollingUpdate":{"maxSurge":0,"maxUnavailable":1}}}}]'
 cluster.cluster.x-k8s.io/p19-08-wl patched
 $ timeline machine_snap 1500 'machines_ok 2 v1.37.0'
-+1s dvqrt-rrdwf v1.36.4 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+5s dvqrt-2wsgf v1.37.0 Pending | dvqrt-rrdwf v1.36.4 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+9s dvqrt-2wsgf v1.37.0 Provisioning | dvqrt-rrdwf v1.36.4 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+13s dvqrt-2wsgf v1.37.0 Provisioned | dvqrt-rrdwf v1.36.4 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+38s dvqrt-2wsgf v1.37.0 Running | dvqrt-rrdwf v1.36.4 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+42s dvqrt-2wsgf v1.37.0 Running | dvqrt-rrdwf v1.36.4 Deleting | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+46s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+50s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Deleting
-+71s dvqrt-2wsgf v1.37.0 Running
-+75s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-htdhb v1.37.0 Pending
-+79s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-htdhb v1.37.0 Provisioning
-+88s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-htdhb v1.37.0 Running
-done after 88s
++0s dsj4l-zrftm v1.36.4 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++4s dsj4l-zdsqp v1.37.0 Pending | dsj4l-zrftm v1.36.4 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++8s dsj4l-zdsqp v1.37.0 Provisioning | dsj4l-zrftm v1.36.4 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++17s dsj4l-zdsqp v1.37.0 Provisioned | dsj4l-zrftm v1.36.4 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++38s dsj4l-zdsqp v1.37.0 Running | dsj4l-zrftm v1.36.4 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++46s dsj4l-zdsqp v1.37.0 Running | dsj4l-zrftm v1.36.4 Deleting | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++71s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++75s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Deleting
++100s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-qpc99 v1.37.0 Pending
++104s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-qpc99 v1.37.0 Provisioning
++117s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-qpc99 v1.37.0 Running
+done after 117s
 
 $ kubectl -n p19-08-clusters get machines
-NAME                               CLUSTER     NODE NAME                          FAILURE DOMAIN   READY   AVAILABLE   UP-TO-DATE   PHASE     AGE   VERSION
-p19-08-wl-dvqrt-2wsgf              p19-08-wl   p19-08-wl-dvqrt-2wsgf                               True    True        True         Running   86s   v1.37.0
-p19-08-wl-md-0-fmg9q-vblsd-htdhb   p19-08-wl   p19-08-wl-md-0-fmg9q-vblsd-htdhb                    False   False       True         Running   17s   v1.37.0
+NAME                               CLUSTER     NODE NAME                          FAILURE DOMAIN   READY   AVAILABLE   UP-TO-DATE   PHASE     AGE     VERSION
+p19-08-wl-dsj4l-zdsqp              p19-08-wl   p19-08-wl-dsj4l-zdsqp                               True    True        True         Running   2m36s   v1.37.0
+p19-08-wl-md-0-qj89c-bf4gw-qpc99   p19-08-wl   p19-08-wl-md-0-qj89c-bf4gw-qpc99                    True    True        True         Running   60s     v1.37.0
 $ kubectl -n p19-08-clusters get kubeadmcontrolplane -o custom-columns=NAME:.metadata.name,VERSION:.spec.version,REPLICAS:.status.replicas,UPDATED:.status.upToDateReplicas,MAXSURGE:.spec.rollout.strategy.rollingUpdate.maxSurge
 NAME              VERSION   REPLICAS   UPDATED   MAXSURGE
-p19-08-wl-dvqrt   v1.37.0   1          1         1
+p19-08-wl-dsj4l   v1.37.0   1          1         1
 $ kubectl -n p19-08-clusters get machinedeployment -o custom-columns=NAME:.metadata.name,VERSION:.spec.template.spec.version,MAXSURGE:.spec.rollout.strategy.rollingUpdate.maxSurge,MAXUNAVAILABLE:.spec.rollout.strategy.rollingUpdate.maxUnavailable
 NAME                   VERSION   MAXSURGE   MAXUNAVAILABLE
-p19-08-wl-md-0-fmg9q   v1.37.0   0          1
+p19-08-wl-md-0-qj89c   v1.37.0   0          1
 $ wk get nodes
-NAME                               STATUS     ROLES           AGE   VERSION
-p19-08-wl-dvqrt-2wsgf              Ready      control-plane   54s   v1.37.0
-p19-08-wl-md-0-fmg9q-vblsd-htdhb   NotReady   <none>          1s    v1.37.0
+NAME                               STATUS   ROLES           AGE    VERSION
+p19-08-wl-dsj4l-zdsqp              Ready    control-plane   2m3s   v1.37.0
+p19-08-wl-md-0-qj89c-bf4gw-qpc99   Ready    <none>          43s    v1.37.0
 
 ## part 4: a MachineHealthCheck replaces a stopped worker
 ## step 12: the class made the MachineHealthChecks; shorten the worker timeout to 60 seconds for the lab
 $ kubectl -n p19-08-clusters get machinehealthcheck
 NAME                   CLUSTER     REPLICAS   HEALTHY   AGE
-p19-08-wl-dvqrt        p19-08-wl   1          1         2m54s
-p19-08-wl-md-0-fmg9q   p19-08-wl   1          0         2m54s
+p19-08-wl-dsj4l        p19-08-wl   1          1         5m1s
+p19-08-wl-md-0-qj89c   p19-08-wl   1          1         5m1s
 $ kubectl -n p19-08-clusters patch cluster p19-08-wl --type json -p '[{"op":"add","path":"/spec/topology/workers/machineDeployments/0/healthCheck","value":{"checks":{"unhealthyNodeConditions":[{"type":"Ready","status":"Unknown","timeoutSeconds":60},{"type":"Ready","status":"False","timeoutSeconds":60}]}}}]'
 cluster.cluster.x-k8s.io/p19-08-wl patched
 
 $ kubectl -n p19-08-clusters get machinehealthcheck -o json | jq -r '.items[] | .metadata.name + " " + (.spec.selector.matchLabels | tostring) + " " + (.spec.checks.unhealthyNodeConditions | map(.type + "=" + .status + " for " + (.timeoutSeconds | tostring) + "s") | join(", "))' | sed -E 's/^p19-08-wl-//'
-dvqrt {"cluster.x-k8s.io/control-plane":"","topology.cluster.x-k8s.io/owned":""} Ready=Unknown for 300s, Ready=False for 300s
-md-0-fmg9q {"topology.cluster.x-k8s.io/deployment-name":"md-0","topology.cluster.x-k8s.io/owned":""} Ready=Unknown for 60s, Ready=False for 60s
+dsj4l {"cluster.x-k8s.io/control-plane":"","topology.cluster.x-k8s.io/owned":""} Ready=Unknown for 300s, Ready=False for 300s
+md-0-qj89c {"topology.cluster.x-k8s.io/deployment-name":"md-0","topology.cluster.x-k8s.io/owned":""} Ready=Unknown for 60s, Ready=False for 60s
 
 ## step 13: stop the worker's container (the infrastructure failing), then wait for the replacement
-$ docker stop p19-08-wl-md-0-fmg9q-vblsd-htdhb
-p19-08-wl-md-0-fmg9q-vblsd-htdhb
+$ OLD=$(kubectl -n p19-08-clusters get machines -o name | grep -- -md-0- | cut -d/ -f2)
+$ docker stop "$OLD"
+p19-08-wl-md-0-qj89c-bf4gw-qpc99
 $ timeline machine_snap 900 machine_replaced
-+0s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-htdhb v1.37.0 Running
-+115s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-htdhb v1.37.0 Deleting
-+120s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-cpft4 v1.37.0 Pending
-+124s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-cpft4 v1.37.0 Provisioning
-+136s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-cpft4 v1.37.0 Running
-done after 136s
++0s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-qpc99 v1.37.0 Running
++112s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-qpc99 v1.37.0 Deleting
++116s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-vmbzw v1.37.0 Pending
++120s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-vmbzw v1.37.0 Provisioning
++132s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-vmbzw v1.37.0 Running
+done after 132s
 
 $ kubectl -n p19-08-clusters get events --field-selector reason=MachineMarkedUnhealthy -o custom-columns=REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message | cut -c1-170
 REASON                   OBJECT                             MESSAGE
-MachineMarkedUnhealthy   p19-08-wl-md-0-fmg9q-vblsd-htdhb   Machine p19-08-clusters/p19-08-wl-md-0-fmg9q-vblsd-htdhb has been marked as unhealthy by p19-08-clusters/p19-0
+MachineMarkedUnhealthy   p19-08-wl-md-0-qj89c-bf4gw-qpc99   Machine p19-08-clusters/p19-08-wl-md-0-qj89c-bf4gw-qpc99 has been marked as unhealthy by p19-08-clusters/p19-0
 $ kubectl -n p19-08-clusters get machines
 NAME                               CLUSTER     NODE NAME                          FAILURE DOMAIN   READY   AVAILABLE   UP-TO-DATE   PHASE     AGE     VERSION
-p19-08-wl-dvqrt-2wsgf              p19-08-wl   p19-08-wl-dvqrt-2wsgf                               True    True        True         Running   3m54s   v1.37.0
-p19-08-wl-md-0-fmg9q-vblsd-cpft4   p19-08-wl   p19-08-wl-md-0-fmg9q-vblsd-cpft4                    False   False       True         Running   18s     v1.37.0
+p19-08-wl-dsj4l-zdsqp              p19-08-wl   p19-08-wl-dsj4l-zdsqp                               True    True        True         Running   5m40s   v1.37.0
+p19-08-wl-md-0-qj89c-bf4gw-vmbzw   p19-08-wl   p19-08-wl-md-0-qj89c-bf4gw-vmbzw                    True    True        True         Running   59s     v1.37.0
 $ wk get nodes
-NAME                               STATUS     ROLES           AGE     VERSION
-p19-08-wl-dvqrt-2wsgf              Ready      control-plane   3m22s   v1.37.0
-p19-08-wl-md-0-fmg9q-vblsd-cpft4   NotReady   <none>          3s      v1.37.0
+NAME                               STATUS   ROLES           AGE    VERSION
+p19-08-wl-dsj4l-zdsqp              Ready    control-plane   5m7s   v1.37.0
+p19-08-wl-md-0-qj89c-bf4gw-vmbzw   Ready    <none>          43s    v1.37.0
 
 ## part 5: cluster-autoscaler with the clusterapi provider
 ## step 14: its own identity in the workload cluster, then install it in its own namespace
+$ (umask 077; clusterctl get kubeconfig p19-08-wl -n p19-08-clusters > wl-secret.kubeconfig)
 $ wk apply -f autoscaler-workload.yaml
 serviceaccount/cluster-autoscaler-lab created
 clusterrole.rbac.authorization.k8s.io/p19-08-cluster-autoscaler-workload created
@@ -376,10 +390,10 @@ $ kubectl -n p19-08-clusters get machinedeployment -o json | jq -r '.items[] | "
 replicas=1 min=1 max=2
 
 $ kubectl -n p19-08-autoscaler logs deployment/cluster-autoscaler | grep -iE 'node group|clusterapi' | head -4 | cut -c1-200
-I1218 16:09:32.729257       1 cloud_provider_builder.go:31] Building clusterapi cloud provider.
-I1218 16:09:32.739273       1 clusterapi_controller.go:468] Using version "v1beta2" for API group "cluster.x-k8s.io"
-I1218 16:09:32.740516       1 clusterapi_controller.go:586] Resource "machinesets" available
-I1218 16:09:32.740530       1 clusterapi_controller.go:586] Resource "machinesets/status" available
+I1219 05:58:10.251637       1 cloud_provider_builder.go:31] Building clusterapi cloud provider.
+I1219 05:58:10.259932       1 clusterapi_controller.go:468] Using version "v1beta2" for API group "cluster.x-k8s.io"
+I1219 05:58:10.260917       1 clusterapi_controller.go:586] Resource "machines" available
+I1219 05:58:10.260929       1 clusterapi_controller.go:586] Resource "machines/status" available
 
 ## step 16: a Deployment of two Pods that cannot both fit on the worker (each asks for 60 percent of its CPU)
 worker allocatable CPU 4000m, each Pod requests 2400m
@@ -392,26 +406,25 @@ deployment.apps/burst created
 $ clusterctl move --namespace p19-08-clusters --to-directory refused --config clusterctl.yaml
 Moving to directory...
 Discovering Cluster API objects
-Error: failed to get object graph: failed to check for provisioned infrastructure: cannot start the move operation while "/, Kind=" p19-08-clusters/p19-08-wl-md-0-fmg9q-vblsd-w7swc is still provisioning the node
+Error: failed to get object graph: failed to check for provisioned infrastructure: cannot start the move operation while "/, Kind=" p19-08-clusters/p19-08-wl-md-0-qj89c-bf4gw-lqn79 is still provisioning the node
 
 $ timeline scale_snap 900 burst_done
-+0s md.replicas=2 machines=3 nodes=2 pods= 1 Pending, 1 Running,
-+13s md.replicas=2 machines=3 nodes=3 pods= 1 Pending, 1 Running,
-+56s md.replicas=2 machines=3 nodes=3 pods= 2 Running,
-done after 56s
++16s md.replicas=2 machines=3 nodes=2 pods= 1 Pending, 1 Running,
++34s md.replicas=2 machines=3 nodes=3 pods= 1 Pending, 1 Running,
++77s md.replicas=2 machines=3 nodes=3 pods= 2 Running,
+done after 77s
 
 $ wk -n p19-08-demo get pods -o wide --no-headers | awk '{print $1, $3, $7}' | sed -E 's/-[a-z0-9]{5,10}-[a-z0-9]{5}/-<hash>/'
-burst-<hash> Running p19-08-wl-md-0-fmg9q-vblsd-cpft4
-burst-<hash> Running p19-08-wl-md-0-fmg9q-vblsd-w7swc
+burst-<hash> Running p19-08-wl-md-0-qj89c-bf4gw-lqn79
+burst-<hash> Running p19-08-wl-md-0-qj89c-bf4gw-vmbzw
 $ wk -n p19-08-demo get events -o custom-columns=REASON:.reason,MESSAGE:.message --no-headers | grep -E 'TriggeredScaleUp|FailedScheduling' | sort -u | cut -c1-200
 FailedScheduling       0/2 nodes are available: 1 Insufficient cpu, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 1 No preemption victims found for incoming pod, 1 Preemptio
-FailedScheduling       0/2 nodes are available: 2 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
 FailedScheduling       0/3 nodes are available: 1 Insufficient cpu, 2 node(s) had untolerated taint(s). preemption: 0/3 nodes are available: 1 No preemption victims found for incoming pod, 2 Preemptio
-TriggeredScaleUp       pod triggered scale-up: [{MachineDeployment/p19-08-clusters/p19-08-wl-md-0-fmg9q 1->2 (max: 2)}]
+TriggeredScaleUp       pod triggered scale-up: [{MachineDeployment/p19-08-clusters/p19-08-wl-md-0-qj89c 1->2 (max: 2)}]
 $ kubectl -n p19-08-autoscaler logs deployment/cluster-autoscaler | grep -iE 'scale-up|scale up' | head -3 | cut -c1-220
-I1218 16:10:08.586458       1 orchestrator.go:168] "Final scale-up plan" iterationId="d2b070f3-3" scaleUpInfos="[{MachineDeployment/p19-08-clusters/p19-08-wl-md-0-fmg9q 1->2 (max: 2)}]"
-I1218 16:10:08.586486       1 executor.go:148] "Scale-up: setting group size" iterationId="d2b070f3-3" nodeGroupId="MachineDeployment/p19-08-clusters/p19-08-wl-md-0-fmg9q" size=2
-I1218 16:10:09.785055       1 trigger.go:142] Autoscaler loop triggered immediately after a scale up
+I1219 05:58:42.841927       1 orchestrator.go:168] "Final scale-up plan" iterationId="5db3b4eb-2" scaleUpInfos="[{MachineDeployment/p19-08-clusters/p19-08-wl-md-0-qj89c 1->2 (max: 2)}]"
+I1219 05:58:42.841964       1 executor.go:148] "Scale-up: setting group size" iterationId="5db3b4eb-2" nodeGroupId="MachineDeployment/p19-08-clusters/p19-08-wl-md-0-qj89c" size=2
+I1219 05:58:44.041711       1 trigger.go:142] Autoscaler loop triggered immediately after a scale up
 
 ## step 18: delete the Deployment; the node is unneeded, and the autoscaler scales the MachineDeployment back to 1
 $ wk -n p19-08-demo delete deployment burst
@@ -419,30 +432,30 @@ deployment.apps "burst" deleted from p19-08-demo namespace
 $ timeline scale_snap 900 'kubectl -n p19-08-clusters get machinedeployment -o jsonpath="{.items[0].spec.replicas}" | grep -qx 1 && machines_ok 2 v1.37.0'
 +1s md.replicas=2 machines=3 nodes=3 pods= 2 Completed,
 +5s md.replicas=2 machines=3 nodes=3 pods=
-+82s md.replicas=1 machines=3 nodes=3 pods=
-+87s md.replicas=1 machines=2 nodes=2 pods=
-done after 87s
++87s md.replicas=1 machines=3 nodes=3 pods=
++91s md.replicas=1 machines=2 nodes=2 pods=
+done after 91s
 
 $ kubectl -n p19-08-autoscaler logs deployment/cluster-autoscaler | grep -iE 'scale-down|scale down|removing' | head -3 | cut -c1-220
-I1218 16:12:21.045969       1 klogx.go:87] Considering node p19-08-wl-md-0-fmg9q-vblsd-w7swc for standard scale down
-I1218 16:12:21.054267       1 actuator.go:176] "Scale-down: removing empty node" iterationId="d2b070f3-16" node="p19-08-wl-md-0-fmg9q-vblsd-w7swc"
-I1218 16:12:21.054701       1 actuator.go:307] "Scale-down: waiting before trying to delete nodes" iterationId="d2b070f3-16" delay="5s"
+I1219 06:01:06.710323       1 klogx.go:87] Considering node p19-08-wl-md-0-qj89c-bf4gw-vmbzw for standard scale down
+I1219 06:01:06.716075       1 actuator.go:176] "Scale-down: removing empty node" iterationId="5db3b4eb-16" node="p19-08-wl-md-0-qj89c-bf4gw-vmbzw"
+I1219 06:01:06.716605       1 actuator.go:307] "Scale-down: waiting before trying to delete nodes" iterationId="5db3b4eb-16" delay="5s"
 $ kubectl -n p19-08-clusters get machines
 NAME                               CLUSTER     NODE NAME                          FAILURE DOMAIN   READY   AVAILABLE   UP-TO-DATE   PHASE     AGE     VERSION
-p19-08-wl-dvqrt-2wsgf              p19-08-wl   p19-08-wl-dvqrt-2wsgf                               True    True        True         Running   7m      v1.37.0
-p19-08-wl-md-0-fmg9q-vblsd-cpft4   p19-08-wl   p19-08-wl-md-0-fmg9q-vblsd-cpft4                    True    True        True         Running   3m24s   v1.37.0
+p19-08-wl-dsj4l-zdsqp              p19-08-wl   p19-08-wl-dsj4l-zdsqp                               True    True        True         Running   8m52s   v1.37.0
+p19-08-wl-md-0-qj89c-bf4gw-lqn79   p19-08-wl   p19-08-wl-md-0-qj89c-bf4gw-lqn79                    True    True        True         Running   2m34s   v1.37.0
 
 ## part 6: clusterctl move
 ## step 19: move to a directory (the objects, and every Secret the cluster owns, as plain files)
 $ clusterctl describe cluster p19-08-wl -n p19-08-clusters | cut -c1-140 | sed 's/ *$//'
 NAME                                                                     REPLICAS AVAILABLE READY UP TO DATE STATUS REASON     SINCE  MESSAG
-Cluster p19-08-clusters/p19-08-wl, v1.37.0                               2/2      2         2     2          True   Available  2m23s
-├─DevCluster p19-08-clusters/p19-08-wl-q5smv                                                                 True   Ready      8m21s
-├─KubeadmControlPlane p19-08-clusters/p19-08-wl-dvqrt, v1.37.0           1/1      1         1     1          True   Available  6m20s
-│ └─Machine p19-08-clusters/p19-08-wl-dvqrt-2wsgf, v1.37.0               1        1         1     1          True   Ready      5m44s
+Cluster p19-08-clusters/p19-08-wl, v1.37.0                               3/2      2         2     3          True   Available  7m46s
+├─DevCluster p19-08-clusters/p19-08-wl-mdsb9                                                                 True   Ready      11m
+├─KubeadmControlPlane p19-08-clusters/p19-08-wl-dsj4l, v1.37.0           1/1      1         1     1          True   Available  7m47s
+│ └─Machine p19-08-clusters/p19-08-wl-dsj4l-zdsqp, v1.37.0               1        1         1     1          True   Ready      7m37s
 └─Workers
-  └─MachineDeployment p19-08-clusters/p19-08-wl-md-0-fmg9q, v1.37.0      1/1      1         1     1          True   Available  2m23s
-    └─Machine p19-08-clusters/p19-08-wl-md-0-fmg9q-vblsd-cpft4, v1.37.0  1        1         1     1          True   Ready      2m25s
+  └─MachineDeployment p19-08-clusters/p19-08-wl-md-0-qj89c, v1.37.0      1/1      1         1     1          True   Available  9m1s
+    └─Machine p19-08-clusters/p19-08-wl-md-0-qj89c-bf4gw-lqn79, v1.37.0  1        1         1     1          True   Ready      94s
 $ (umask 077; mkdir moved; clusterctl move --namespace p19-08-clusters --to-directory moved --config clusterctl.yaml)
 Moving to directory...
 Discovering Cluster API objects
@@ -477,25 +490,24 @@ spec.paused=
 ## step 20: the footprint at the end, and the peak of each phase
 $ footprint
 NAME                               MEM USAGE / LIMIT     CPU %
-p19-08-wl-md-0-fmg9q-vblsd-cpft4   117.4MiB / 15.61GiB   0.81%
-p19-08-wl-dvqrt-2wsgf              561.4MiB / 15.61GiB   13.68%
-p19-08-wl-lb                       30.47MiB / 15.61GiB   0.16%
-p19-08-mgmt-control-plane          1.299GiB / 15.61GiB   17.03%
-total: 2037 MiB in 4 containers
-some avg10=0.00 avg60=0.00 avg300=0.00 total=231
-full avg10=0.00 avg60=0.00 avg300=0.00 total=172
+p19-08-wl-md-0-qj89c-bf4gw-lqn79   119.8MiB / 15.61GiB   1.27%
+p19-08-wl-dsj4l-zdsqp              569.8MiB / 15.61GiB   9.90%
+p19-08-wl-lb                       30.59MiB / 15.61GiB   0.24%
+p19-08-mgmt-control-plane          1.299GiB / 15.61GiB   17.45%
+total: 2049 MiB in 4 containers
+some avg10=0.00 avg60=0.00 avg300=0.00 total=116
+full avg10=0.00 avg60=0.00 avg300=0.00 total=83
 $ peaks
-start         peak   461 MiB in 1 containers, memory pressure some avg10 max 0.00
-init          peak  1186 MiB in 1 containers, memory pressure some avg10 max 0.00
-workload-up   peak  1814 MiB in 4 containers, memory pressure some avg10 max 0.00
-version-bump  peak  2254 MiB in 5 containers, memory pressure some avg10 max 0.00
-mhc           peak  1890 MiB in 4 containers, memory pressure some avg10 max 0.00
-autoscaler    peak  1948 MiB in 4 containers, memory pressure some avg10 max 0.00
-scale-up      peak  2112 MiB in 5 containers, memory pressure some avg10 max 0.00
-scale-down    peak  2151 MiB in 5 containers, memory pressure some avg10 max 0.00
-move          peak  2031 MiB in 4 containers, memory pressure some avg10 max 0.00
-end           peak  2041 MiB in 4 containers, memory pressure some avg10 max 0.00
-whole run     peak  2254 MiB
+start         peak   451 MiB in 1 containers, memory pressure some avg10 max 0.00
+init          peak  1103 MiB in 1 containers, memory pressure some avg10 max 0.00
+workload-up   peak  1827 MiB in 4 containers, memory pressure some avg10 max 0.00
+version-bump  peak  2354 MiB in 5 containers, memory pressure some avg10 max 0.00
+mhc           peak  1940 MiB in 4 containers, memory pressure some avg10 max 0.00
+autoscaler    peak  1988 MiB in 4 containers, memory pressure some avg10 max 0.00
+scale-up      peak  2147 MiB in 5 containers, memory pressure some avg10 max 0.00
+scale-down    peak  2156 MiB in 5 containers, memory pressure some avg10 max 0.00
+end           peak  2049 MiB in 4 containers, memory pressure some avg10 max 0.00
+whole run     peak  2354 MiB
 
 ## step 21: delete the workload cluster; the Machines and their containers go with it
 $ kubectl -n p19-08-clusters delete cluster p19-08-wl --wait=true --timeout=300s

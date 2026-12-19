@@ -37,7 +37,7 @@
 # the kindnet image is not pulled, the digest-pinned node image holds it. The
 # autoscaler reaches the workload cluster with a ServiceAccount token of its
 # own, never the admin kubeconfig. Needs docker (a local engine), kind,
-# kubectl, jq, curl and about 4.4 GiB of free memory (twice the measured peak,
+# kubectl, jq, curl and about 4.6 GiB of free memory (twice the measured peak,
 # as headroom for the host).
 set +e
 
@@ -93,9 +93,12 @@ machine_snap() {
   kubectl -n "$NS" get machines -o json | jq -r '[.items[] | (.metadata.name | sub("^p19-08-wl-"; "")) + " " + .spec.version + " " + (.status.phase // "?")] | sort | join(" | ")'
 }
 # timeline SNAPSHOT_FUNCTION SECONDS 'test': print the snapshot whenever it
-# changes until the test passes or the time is up.
+# changes until the test passes or the time is up. The clock starts when the
+# function is called, or at the value of TL_T0 (a $SECONDS reading) when the
+# caller set it; TL_T0 is cleared after use.
 timeline() {
-  local t0=$SECONDS last="" cur
+  local t0=${TL_T0:-$SECONDS} last="" cur
+  unset TL_T0
   while [ $((SECONDS - t0)) -lt "$2" ]; do
     cur=$($1)
     [ "$cur" != "$last" ] && { printf '+%ss %s\n' "$((SECONDS - t0))" "$cur"; last=$cur; }
@@ -138,6 +141,11 @@ footprint() {
   if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "no /proc/pressure/memory on this host"; fi
 }
 
+# nodes_ready_wait: both workload Nodes Ready (up to five minutes), so the
+# kubectl get nodes that follows shows the end state, not a Node still joining.
+nodes_ready_wait() {
+  wait_for "wk get nodes --no-headers | awk '\$2 == \"Ready\"' | wc -l | grep -qx 2" 60 5 || echo "the two Nodes were not both Ready after 300 seconds" >&2
+}
 # class_ready: the ClusterClass has reconciled (references and variables valid).
 class_ready() {
   kubectl -n "$NS" get clusterclass p19-08-class -o json | jq -e '[.status.conditions[]? | select((.type == "VariablesReady" or .type == "RefVersionsUpToDate") and .status == "True")] | length == 2'
@@ -457,10 +465,14 @@ CMD
 echo '## step 4: what init installed, and the one namespace that needs privileged'
 # capd-system arrives labelled privileged at all three modes. The Docker
 # provider's Pod is privileged and mounts the Docker socket; the label stays
-# at privileged for enforce only, and audit and warn go back to restricted.
+# at privileged for enforce only, and audit and warn go back to restricted. The
+# other four namespaces run under the cluster-wide restricted default already;
+# the labels make that explicit, so the namespaces keep it if the default moves.
 run <<'CMD'
 kubectl get ns -L pod-security.kubernetes.io/enforce | grep -E '^(NAME|cert-manager|capi|capd)'
 kubectl label ns capd-system pod-security.kubernetes.io/enforce=privileged pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted --overwrite
+kubectl label ns capi-system capi-kubeadm-bootstrap-system capi-kubeadm-control-plane-system cert-manager pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted --overwrite
+kubectl get ns -L pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/audit,pod-security.kubernetes.io/warn | grep -E '^(NAME|cert-manager|capi|capd)'
 kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.spec.containers[*].image}{"\n"}{end}' | grep -E '^(cert-manager|capi|capd)' | sed -E 's#sha256:([0-9a-f]{12})[0-9a-f]*#sha256:\1...#'
 kubectl get crd -o name | grep -c 'cluster.x-k8s.io'
 kubectl get crd -o name | grep -cE '/[a-z]+\.cluster\.x-k8s\.io$'
@@ -560,6 +572,7 @@ run <<CMD
 kubectl -n $NS patch cluster $WL --type json -p '[{"op":"replace","path":"/spec/topology/version","value":"$TO_V"},{"op":"add","path":"/spec/topology/workers/machineDeployments/0/rollout","value":{"strategy":{"type":"RollingUpdate","rollingUpdate":{"maxSurge":0,"maxUnavailable":1}}}}]'
 timeline machine_snap 1500 'machines_ok 2 $TO_V'
 CMD
+nodes_ready_wait
 run <<'CMD'
 kubectl -n p19-08-clusters get machines
 kubectl -n p19-08-clusters get kubeadmcontrolplane -o custom-columns=NAME:.metadata.name,VERSION:.spec.version,REPLICAS:.status.replicas,UPDATED:.status.upToDateReplicas,MAXSURGE:.spec.rollout.strategy.rollingUpdate.maxSurge
@@ -580,11 +593,12 @@ kubectl -n p19-08-clusters get machinehealthcheck -o json | jq -r '.items[] | .m
 CMD
 
 echo '## step 13: stop the worker'"'"'s container (the infrastructure failing), then wait for the replacement'
-OLD=$(kubectl -n "$NS" get machines -o json | jq -r '.items[] | select(.metadata.name | test("-md-0-")) | .metadata.name')
-run <<CMD
-docker stop $OLD
+run <<'CMD'
+OLD=$(kubectl -n p19-08-clusters get machines -o name | grep -- -md-0- | cut -d/ -f2)
+docker stop "$OLD"
 timeline machine_snap 900 machine_replaced
 CMD
+nodes_ready_wait
 run <<'CMD'
 kubectl -n p19-08-clusters get events --field-selector reason=MachineMarkedUnhealthy -o custom-columns=REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message | cut -c1-170
 kubectl -n p19-08-clusters get machines
@@ -668,9 +682,11 @@ spec:
         - {name: tmp, emptyDir: {}}
 YAML
 # The autoscaler's own identity in the workload cluster: a ServiceAccount, the
-# reads and writes the autoscaler needs there (upstream's example ClusterRole,
-# without the leader election, status ConfigMap and endpoints rules, which the
-# flags below switch off), and a token. Never the admin kubeconfig.
+# reads and writes the autoscaler needs there (the cluster-autoscaler-workload
+# ClusterRole of upstream's clusterapi example, examples/deployment.yaml at tag
+# cluster-autoscaler-1.37.0, without its configmaps and leases rules, which the
+# flags --leader-elect=false and --write-status-configmap=false switch off),
+# and a token. Never the admin kubeconfig.
 cat >autoscaler-workload.yaml <<YAML
 apiVersion: v1
 kind: ServiceAccount
@@ -682,35 +698,32 @@ kind: ClusterRole
 metadata: {name: p19-08-cluster-autoscaler-workload}
 rules:
   - apiGroups: [""]
-    resources: [events]
-    verbs: [create, patch]
+    resources: [namespaces, persistentvolumeclaims, persistentvolumes, pods, replicationcontrollers, services]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, update, watch]
   - apiGroups: [""]
     resources: [pods/eviction]
     verbs: [create]
-  - apiGroups: [""]
-    resources: [pods/status]
-    verbs: [update]
-  - apiGroups: [""]
-    resources: [nodes]
-    verbs: [watch, list, get, update]
-  - apiGroups: [""]
-    resources: [namespaces, pods, services, replicationcontrollers, persistentvolumeclaims, persistentvolumes]
-    verbs: [watch, list, get]
-  - apiGroups: [apps, extensions]
-    resources: [statefulsets, replicasets, daemonsets]
-    verbs: [watch, list, get]
   - apiGroups: [policy]
     resources: [poddisruptionbudgets]
-    verbs: [watch, list]
-  - apiGroups: [resource.k8s.io]
-    resources: [deviceclasses, resourceslices, resourceclaims]
-    verbs: [watch, list, get]
+    verbs: [list, watch]
   - apiGroups: [storage.k8s.io]
-    resources: [storageclasses, csinodes, csidrivers, csistoragecapacities, volumeattachments]
-    verbs: [watch, list, get]
-  - apiGroups: [batch, extensions]
+    resources: [csinodes, storageclasses, csidrivers, csistoragecapacities, volumeattachments]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
     resources: [jobs]
-    verbs: [get, list, watch, patch]
+    verbs: [list, watch]
+  - apiGroups: [apps]
+    resources: [daemonsets, replicasets, statefulsets]
+    verbs: [list, watch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [resource.k8s.io]
+    resources: [resourceslices, deviceclasses, resourceclaims]
+    verbs: [watch, list, get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -721,8 +734,8 @@ YAML
 # The Secret's own kubeconfig gives the server address and the CA, never the
 # kind get kubeconfig one: the Pod reaches the load balancer by its Docker
 # address. Its admin credential is not copied.
-clusterctl get kubeconfig "$WL" -n "$NS" >wl-secret.kubeconfig
 run <<'CMD'
+(umask 077; clusterctl get kubeconfig p19-08-wl -n p19-08-clusters > wl-secret.kubeconfig)
 wk apply -f autoscaler-workload.yaml
 (umask 077; wk -n kube-system create token cluster-autoscaler-lab --duration=2h >as.token)
 SERVER=$(kubectl --kubeconfig wl-secret.kubeconfig config view --minify -o jsonpath='{.clusters[0].cluster.server}')
@@ -796,6 +809,9 @@ echo "worker allocatable CPU ${ALLOC}m, each Pod requests ${REQ}m"
 run <<'CMD'
 wk apply -f burst.yaml
 CMD
+# The scale-up clock starts here, at the apply: the timeline below counts the
+# autoscaler's detection and the Machine's creation too.
+TL_T0=$SECONDS
 echo '## step 17: the second Pod is Pending, the autoscaler raises the MachineDeployment to 2, a Machine and a Node follow'
 # While the new Machine is provisioning, clusterctl move refuses (deliberate).
 wait_for "kubectl -n $NS get machines --no-headers | grep -c . | grep -qx 3" 40 3

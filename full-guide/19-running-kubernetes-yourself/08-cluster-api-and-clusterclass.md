@@ -209,6 +209,7 @@ Pod Security are in the chapters the last column names.
 | A workload cluster's admin kubeconfig Secret authenticates as `kubernetes-admin` in `system:masters` | Do not hand the admin kubeconfig to any workload. Give each workload its own identity with the RBAC it needs. The lab gives the autoscaler a ServiceAccount token and a ClusterRole in the workload cluster, and shows what that identity cannot do (step 14). | [authn and RBAC][c0501] |
 | The cluster-autoscaler, with the `clusterapi` provider, is a controller with write access to MachineDeployments | A namespaced Role is not enough for the provider: it needs cluster-wide reads on some kinds. Scope the grant to the kinds it uses, give it a Pod identity of its own in the management cluster, and a ServiceAccount token, not the admin kubeconfig, in the workload cluster. | [autoscaling triage][c0404] |
 | A MachineHealthCheck with no brake can delete the whole fleet at once | Set `remediation.triggerIf.unhealthyLessThanOrEqualTo` below 100 percent, for a set of several Machines. The default is 100 percent, so with no setting the check remediates every unhealthy Machine. | [healthchecking][hc] |
+| One edit to a shared ClusterClass rolls Machines in every Cluster that uses it | Prefer a new, versioned ClusterClass and rebase one Cluster at a time, so the change reaches the fleet in steps. Edit a class in place only when you want every Cluster to move now. Cited, not run. | [change a ClusterClass][change-cc] |
 | A v1beta1 manifest that works today stops being served | Write v1beta2 objects. v1beta1 is deprecated from v1.11 and is not served from v1.16 (April 2027). | [19.07][c1907] for the same audit on Kubernetes APIs |
 
 ## Diagrams
@@ -262,7 +263,7 @@ upgrade workers ahead of the control plane, and the
 
 ```mermaid
 flowchart TD
-    A["1. Edit spec.topology.version"] --> B["2. Topology controller patches<br/>the KubeadmControlPlane and the<br/>MachineDeployment"]
+    A["1. Edit spec.topology.version"] --> B["2. Topology controller patches<br/>the KubeadmControlPlane; the<br/>MachineDeployment follows once the<br/>control plane is on the new version"]
     B --> C["3. KCP surges a new control plane<br/>Machine (maxSurge 1)"]
     C --> D["4. New Machine Running; old one deleted"]
     D --> E["5. MachineDeployment replaces its worker<br/>(lab sets maxSurge 0)"]
@@ -318,14 +319,14 @@ workload in step 16.
   (the upgrade step later in the lab moves it to v1.37.0) and
   cluster-autoscaler v1.37.0.
 - **Recorded on** a GitHub-hosted runner: Ubuntu 26.04.1, 4 vCPU, 16 GiB,
-  Docker 29.4.2. The run is [50333147257][50333147257].
+  Docker 29.4.2. The run is [50450818884][50450818884].
 - **Files.** The script is [labs/19-08.sh][labs-19-08-sh]. Its recorded output
   is [evidence/19-08.txt][evidence-19-08-txt].
-- **Memory.** The lab's containers peaked at 2,254 MiB, about 2.2 GiB, across
+- **Memory.** The lab's containers peaked at 2,354 MiB, about 2.3 GiB, across
   five containers during the version bump, when the control plane surges a
-  second Machine. With both clusters up they used 1,814 MiB, and memory
+  second Machine. With both clusters up they peaked at 1,827 MiB, and memory
   pressure (PSI) stayed at `some avg10=0.00`. The script header asks for about
-  4.4 GiB of free memory. That figure is twice the measured peak, taken as
+  4.6 GiB of free memory. That figure is twice the measured peak, taken as
   headroom for the host. The script does not check it.
 - **Cleanup.** The script removes everything it names `p19-08-` when it exits.
 - **Safety.** A kind node and a Cluster API Docker machine are containers that
@@ -352,10 +353,11 @@ workload in step 16.
     and with the Docker provider it also needed `devmachinetemplates` and
     `selfsubjectaccessreviews`. This also came from the local prototype.
   - `clusterctl move --to-directory` needs the directory to exist. This
-    failed in an earlier harness run (run 1).
+    failed in an earlier attempt, which is not recorded here.
   - A Cluster applied before its ClusterClass had reconciled stayed Pending
     for seven minutes, and the server-side dry run of the refused Cluster was
-    admitted with a warning instead of refused (run 2, which was cancelled).
+    admitted with a warning instead of refused (a cancelled attempt that is
+    not recorded here).
     The script now applies the templates first and waits for the class to
     show `VARIABLES READY True`.
 
@@ -487,8 +489,8 @@ kind create cluster --config mgmt-kind.yaml --kubeconfig "$KUBECONFIG" --wait 18
 <!-- gate: output -->
 ```
 You can now use your cluster with:
-kubectl cluster-info --context kind-p19-08-mgmt --kubeconfig /tmp/tmp.d3sxGIv3oy/mgmt.kubeconfig
-Have a nice day! 👋
+kubectl cluster-info --context kind-p19-08-mgmt --kubeconfig /tmp/tmp.dMfUhdrqvy/mgmt.kubeconfig
+Thanks for using kind! 😊
 ```
 
 The script sets its own kubeconfig, so it never touches your default one. The
@@ -501,6 +503,27 @@ Its `cert-manager` block names the verified cert-manager file. Its `images`
 block pins each provider image to a tag and a digest, which the output of step
 4 shows. The configuration keys are in the [clusterctl configuration
 reference][clusterctl-configuration].
+
+The digests in the `images` block are what pins each image. The script's
+`clusterctl.yaml` has one entry per provider and one per cert-manager image;
+this fragment shows the shape, with one provider and one cert-manager entry.
+`<tmp>` stands for the script's temporary directory. A `tag` that ends in
+`@sha256:...` makes clusterctl write `registry/name:tag@sha256:...` into the
+manifest. The load balancer image that CAPD runs in front of the control plane
+is pinned the same way, by digest, through `loadBalancer.imageTag` in the
+class's `DevClusterTemplate` (step 5).
+
+```yaml
+overridesFolder: <tmp>/overrides
+cert-manager:
+  url: <tmp>/overrides/cert-manager/v1.21.3/cert-manager.yaml
+  version: v1.21.3
+images:
+  infrastructure-docker:
+    tag: v1.15.1@sha256:936ff90df1907450aa9be1e402177e1de88f0b9203eba72ae5b63efb515bf749
+  cert-manager/cert-manager-controller:
+    tag: v1.21.3@sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc
+```
 
 ```bash
 clusterctl init --config clusterctl.yaml --core cluster-api:v1.15.1 --bootstrap kubeadm:v1.15.1 --control-plane kubeadm:v1.15.1 --infrastructure docker:v1.15.1 --wait-providers
@@ -536,7 +559,8 @@ of them needs privilege. `capd-system` arrives from the provider manifest with
 its `enforce` label set to `privileged`. The Docker provider's controller,
 `capd-manager`, runs privileged and mounts the Docker socket as a host path,
 so its namespace has to allow that. The other namespaces carry no `enforce`
-label, so they admit under the cluster default, which is `restricted`. The
+label as they arrive, so they admit under the cluster default, which is
+`restricted`. The
 lab's kind config sets that default, as [00.07][c0007] explains.
 
 ```bash
@@ -546,11 +570,11 @@ kubectl get ns -L pod-security.kubernetes.io/enforce | grep -E '^(NAME|cert-mana
 <!-- gate: output -->
 ```
 NAME                                STATUS   AGE   ENFORCE
-capd-system                         Active   5s    privileged
-capi-kubeadm-bootstrap-system       Active   7s    
-capi-kubeadm-control-plane-system   Active   6s    
-capi-system                         Active   8s    
-cert-manager                        Active   19s   
+capd-system                         Active   6s    privileged
+capi-kubeadm-bootstrap-system       Active   8s
+capi-kubeadm-control-plane-system   Active   7s
+capi-system                         Active   9s
+cert-manager                        Active   20s
 ```
 
 The exception should stay as narrow as it can. The label below sets `enforce`
@@ -566,6 +590,42 @@ kubectl label ns capd-system pod-security.kubernetes.io/enforce=privileged pod-s
 <!-- gate: output -->
 ```
 namespace/capd-system labeled
+```
+
+The other four namespaces admit their Pods under the cluster default only. The
+default is the last line of defence, so give each namespace its own labels
+too, at the lowest level that works. These four run unprivileged, so they get
+`restricted` for `enforce`, `audit` and `warn`. Their Pods already run under
+that default, so the labels change nothing today. They keep the level if the
+cluster default is ever relaxed:
+
+```bash
+kubectl label ns capi-system capi-kubeadm-bootstrap-system capi-kubeadm-control-plane-system cert-manager pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted --overwrite
+```
+
+<!-- gate: output -->
+```
+namespace/capi-system labeled
+namespace/capi-kubeadm-bootstrap-system labeled
+namespace/capi-kubeadm-control-plane-system labeled
+namespace/cert-manager labeled
+```
+
+Read the labels back. Only `capd-system` enforces `privileged`, and all five
+namespaces audit and warn at `restricted`:
+
+```bash
+kubectl get ns -L pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/audit,pod-security.kubernetes.io/warn | grep -E '^(NAME|cert-manager|capi|capd)'
+```
+
+<!-- gate: output -->
+```
+NAME                                STATUS   AGE   ENFORCE      AUDIT        WARN
+capd-system                         Active   6s    privileged   restricted   restricted
+capi-kubeadm-bootstrap-system       Active   8s    restricted   restricted   restricted
+capi-kubeadm-control-plane-system   Active   7s    restricted   restricted   restricted
+capi-system                         Active   9s    restricted   restricted   restricted
+cert-manager                        Active   20s   restricted   restricted   restricted
 ```
 
 The next command lists each Pod's images. The `sed` at the end shortens each
@@ -591,9 +651,9 @@ cert-manager quay.io/jetstack/cert-manager-webhook:v1.21.3@sha256:055ac8e9de6a..
 Init installs 24 CRDs whose API group ends in `cluster.x-k8s.io`. The count
 includes the provider groups, such as `bootstrap.cluster.x-k8s.io` and
 `infrastructure.cluster.x-k8s.io`. Eight of them are in the core group,
-`cluster.x-k8s.io` itself, and the second command counts those. The section
-uses six of the eight. The lab creates no `machinedrainrules` and no
-`machinepools`.
+`cluster.x-k8s.io` itself, and the second command counts those. The third
+lists their names. The section uses six of the eight. The lab creates no
+`machinedrainrules` and no `machinepools`.
 
 ```bash
 kubectl get crd -o name | grep -c 'cluster.x-k8s.io'
@@ -602,6 +662,15 @@ kubectl get crd -o name | grep -c 'cluster.x-k8s.io'
 <!-- gate: output -->
 ```
 24
+```
+
+```bash
+kubectl get crd -o name | grep -cE '/[a-z]+\.cluster\.x-k8s\.io$'
+```
+
+<!-- gate: output -->
+```
+8
 ```
 
 ```bash
@@ -692,8 +761,10 @@ spec:
 ```
 
 Apply the templates first and the class last. Wait until the class reports
-`VARIABLES READY True` before you create a Cluster. Run 2 showed why: a
-Cluster that arrives before its class has reconciled stays Pending.
+`VARIABLES READY True` before you create a Cluster. The admission webhook
+warns when a Cluster refers to a class that has not reconciled ("this
+ClusterClass hasn't been successfully reconciled"), and an earlier attempt,
+which is not recorded here, left such a Cluster Pending for seven minutes.
 
 ```bash
 kubectl apply -f class.yaml
@@ -792,7 +863,7 @@ A Cluster author can now choose `baseline` or `restricted`, and cannot weaken
 the default below `baseline`.
 
 Now apply the Cluster that sets the variable. The control plane was available
-66 seconds after the apply.
+81 seconds after the apply.
 
 ```bash
 kubectl apply -f cluster.yaml
@@ -802,7 +873,7 @@ kubectl apply -f cluster.yaml
 ```
 cluster.cluster.x-k8s.io/p19-08-wl created
 
-control plane available after 66s
+control plane available after 81s
 ```
 
 `clusterctl describe` shows the tree the class built: one DevCluster, one
@@ -817,19 +888,23 @@ clusterctl describe cluster p19-08-wl -n p19-08-clusters | cut -c1-140 | sed 's/
 <!-- gate: output -->
 ```
 NAME                                                                     REPLICAS AVAILABLE READY UP TO DATE STATUS REASON        SINCE MESS
-Cluster p19-08-clusters/p19-08-wl, v1.36.4                               2/2      0         0     2          False  NotAvailable  64s   * Wo
+Cluster p19-08-clusters/p19-08-wl, v1.36.4                               2/2      0         0     2          False  NotAvailable  79s   * Wo
 │                                                                                                                                         *
 │
-├─DevCluster p19-08-clusters/p19-08-wl-q5smv                                                                 True   Ready         59s
-├─KubeadmControlPlane p19-08-clusters/p19-08-wl-dvqrt, v1.36.4           1/1      0         0     1          True   Available     6s
-│ └─Machine p19-08-clusters/p19-08-wl-dvqrt-rrdwf, v1.36.4               1        0         0     1          False  NotReady      21s   * No
+├─DevCluster p19-08-clusters/p19-08-wl-mdsb9                                                                 True   Ready         73s
+├─KubeadmControlPlane p19-08-clusters/p19-08-wl-dsj4l, v1.36.4           1/1      0         0     1          True   Available     1s
+│ └─Machine p19-08-clusters/p19-08-wl-dsj4l-zrftm, v1.36.4               1        0         0     1          False  NotReady      2s    * No
 │                                                                                                                                         *
 │
 └─Workers
-  └─MachineDeployment p19-08-clusters/p19-08-wl-md-0-fmg9q, v1.36.4      1/1      0         0     1          False  NotAvailable  61s   0 av
+  └─MachineDeployment p19-08-clusters/p19-08-wl-md-0-qj89c, v1.36.4      1/1      0         0     1          False  NotAvailable  76s   0 av
     │                                                                                                                                   is 1
-    └─Machine p19-08-clusters/p19-08-wl-md-0-fmg9q-nxhv2-jkvff, v1.36.4  1        0         0     1          False  NotReady      44s   * No
+    └─Machine p19-08-clusters/p19-08-wl-md-0-qj89c-p8gpp-lfdbc, v1.36.4  1        0         0     1          False  NotReady      59s   * In
                                                                                                                                           *
+                                                                                                                                          *
+                                                                                                                                          *
+                                                                                                                                          *
+                                                                                                                                        * No
 ```
 
 ```bash
@@ -839,20 +914,20 @@ kubectl -n p19-08-clusters get cluster,kubeadmcontrolplane,machinedeployment,mac
 <!-- gate: output -->
 ```
 NAME                                 CLUSTERCLASS   AVAILABLE   CP DESIRED   CP AVAILABLE   CP UP-TO-DATE   W DESIRED   W AVAILABLE   W UP-TO-DATE   PHASE         AGE   VERSION
-cluster.cluster.x-k8s.io/p19-08-wl   p19-08-class   False       1            0              1               1           0             1              Provisioned   66s   v1.36.4
+cluster.cluster.x-k8s.io/p19-08-wl   p19-08-class   False       1            0              1               1           0             1              Provisioned   81s   v1.36.4
 
 NAME                                                                CLUSTER     AVAILABLE   DESIRED   CURRENT   READY   AVAILABLE   UP-TO-DATE   INITIALIZED   AGE   VERSION
-kubeadmcontrolplane.controlplane.cluster.x-k8s.io/p19-08-wl-dvqrt   p19-08-wl   True        1         1         0       0           1            true          66s   v1.36.4
+kubeadmcontrolplane.controlplane.cluster.x-k8s.io/p19-08-wl-dsj4l   p19-08-wl   True        1         1         0       0           1            true          81s   v1.36.4
 
 NAME                                                      CLUSTER     AVAILABLE   DESIRED   CURRENT   READY   AVAILABLE   UP-TO-DATE   PHASE     AGE   VERSION
-machinedeployment.cluster.x-k8s.io/p19-08-wl-md-0-fmg9q   p19-08-wl   False       1         1         0       0           1            Running   66s   v1.36.4
+machinedeployment.cluster.x-k8s.io/p19-08-wl-md-0-qj89c   p19-08-wl   False       1         1         0       0           1            Running   81s   v1.36.4
 
 NAME                                                     CLUSTER     DESIRED   CURRENT   READY   AVAILABLE   UP-TO-DATE   AGE   VERSION
-machineset.cluster.x-k8s.io/p19-08-wl-md-0-fmg9q-nxhv2   p19-08-wl   1         1         0       0           1            64s   v1.36.4
+machineset.cluster.x-k8s.io/p19-08-wl-md-0-qj89c-p8gpp   p19-08-wl   1         1         0       0           1            79s   v1.36.4
 
-NAME                                                        CLUSTER     NODE NAME                          FAILURE DOMAIN   READY   AVAILABLE   UP-TO-DATE   PHASE     AGE   VERSION
-machine.cluster.x-k8s.io/p19-08-wl-dvqrt-rrdwf              p19-08-wl   p19-08-wl-dvqrt-rrdwf                               False   False       True         Running   58s   v1.36.4
-machine.cluster.x-k8s.io/p19-08-wl-md-0-fmg9q-nxhv2-jkvff   p19-08-wl   p19-08-wl-md-0-fmg9q-nxhv2-jkvff                    False   False       True         Running   45s   v1.36.4
+NAME                                                        CLUSTER     NODE NAME               FAILURE DOMAIN   READY   AVAILABLE   UP-TO-DATE   PHASE          AGE   VERSION
+machine.cluster.x-k8s.io/p19-08-wl-dsj4l-zrftm              p19-08-wl   p19-08-wl-dsj4l-zrftm                    False   False       True         Running        70s   v1.36.4
+machine.cluster.x-k8s.io/p19-08-wl-md-0-qj89c-p8gpp-lfdbc   p19-08-wl                                            False   False       True         Provisioning   60s   v1.36.4
 ```
 
 ```bash
@@ -862,15 +937,18 @@ kubectl -n p19-08-clusters get devcluster,devmachine
 <!-- gate: output -->
 ```
 NAME                                                         CLUSTER     AGE
-devcluster.infrastructure.cluster.x-k8s.io/p19-08-wl-q5smv   p19-08-wl   66s
+devcluster.infrastructure.cluster.x-k8s.io/p19-08-wl-mdsb9   p19-08-wl   81s
 
 NAME                                                                          CLUSTER     FAILURE DOMAIN   PROVISIONED   AGE
-devmachine.infrastructure.cluster.x-k8s.io/p19-08-wl-dvqrt-rrdwf              p19-08-wl                    true          58s
-devmachine.infrastructure.cluster.x-k8s.io/p19-08-wl-md-0-fmg9q-nxhv2-jkvff   p19-08-wl                    true          45s
+devmachine.infrastructure.cluster.x-k8s.io/p19-08-wl-dsj4l-zrftm              p19-08-wl                    true          70s
+devmachine.infrastructure.cluster.x-k8s.io/p19-08-wl-md-0-qj89c-p8gpp-lfdbc   p19-08-wl                                  60s
 ```
 
 Each workload node is a `kindest/node:v1.36.4` container. The load balancer
-runs the `kindest/haproxy` image that CAPD uses by default.
+runs the `kindest/haproxy` image that CAPD uses by default. The worker's
+Machine was still Provisioning when the lab ran this command, so only the
+control plane's container exists yet. The `sed` replaces each Machine name with
+`<machine>`.
 
 ```bash
 docker ps --format '{{.Image}} {{.Names}}' | grep -E 'p19-08-wl' | sed -E 's#@sha256:([0-9a-f]{12})[0-9a-f]*#@sha256:\1...#; s#p19-08-wl-(md-0-)?[a-z0-9]{5}(-[a-z0-9]{5})+#<machine>#'
@@ -878,7 +956,6 @@ docker ps --format '{{.Image}} {{.Names}}' | grep -E 'p19-08-wl' | sed -E 's#@sh
 
 <!-- gate: output -->
 ```
-kindest/node:v1.36.4 <machine>
 kindest/node:v1.36.4 <machine>
 kindest/haproxy:v20230606-42a2262b p19-08-wl-lb
 ```
@@ -928,8 +1005,8 @@ wk get nodes
 <!-- gate: output -->
 ```
 NAME                               STATUS     ROLES           AGE   VERSION
-p19-08-wl-dvqrt-rrdwf              NotReady   control-plane   34s   v1.36.4
-p19-08-wl-md-0-fmg9q-nxhv2-jkvff   NotReady   <none>          9s    v1.36.4
+p19-08-wl-dsj4l-zrftm              NotReady   control-plane   49s   v1.36.4
+p19-08-wl-md-0-qj89c-p8gpp-lfdbc   NotReady   <none>          1s    v1.36.4
 ```
 
 Check who the kubeconfig authenticates as. The answer is the cluster admin,
@@ -1002,8 +1079,8 @@ wk get nodes
 <!-- gate: output -->
 ```
 NAME                               STATUS   ROLES           AGE   VERSION
-p19-08-wl-dvqrt-rrdwf              Ready    control-plane   49s   v1.36.4
-p19-08-wl-md-0-fmg9q-nxhv2-jkvff   Ready    <none>          24s   v1.36.4
+p19-08-wl-dsj4l-zrftm              Ready    control-plane   95s   v1.36.4
+p19-08-wl-md-0-qj89c-p8gpp-lfdbc   Ready    <none>          47s   v1.36.4
 ```
 
 ```bash
@@ -1012,16 +1089,16 @@ wk -n kube-system get pods --no-headers | awk '{print $1, $2, $3}' | sed -E 's/-
 
 <!-- gate: output -->
 ```
-coredns-589f44dc88-xxxxx 0/1 Running
 coredns-589f44dc88-xxxxx 1/1 Running
-etcd-p19-08-wl-dvqrt-xxxxx 1/1 Running
+coredns-589f44dc88-xxxxx 1/1 Running
+etcd-p19-08-wl-dsj4l-xxxxx 1/1 Running
 kindnet-xxxxx 1/1 Running
 kindnet-xxxxx 1/1 Running
-kube-apiserver-p19-08-wl-dvqrt-xxxxx 1/1 Running
-kube-controller-manager-p19-08-wl-dvqrt-xxxxx 1/1 Running
+kube-apiserver-p19-08-wl-dsj4l-xxxxx 1/1 Running
+kube-controller-manager-p19-08-wl-dsj4l-xxxxx 1/1 Running
 kube-proxy-xxxxx 1/1 Running
 kube-proxy-xxxxx 1/1 Running
-kube-scheduler-p19-08-wl-dvqrt-xxxxx 1/1 Running
+kube-scheduler-p19-08-wl-dsj4l-xxxxx 1/1 Running
 ```
 
 The [quick start][quickstart] has a Docker Desktop note: use `kind get
@@ -1059,10 +1136,10 @@ spec:
 ```
 
 The refusal comes from the workload cluster's API server, which applies the
-class's default. The management cluster is not involved. The default is also
-the most the class lets a Cluster ask for: step 6 showed that a Cluster
-cannot set it to `privileged`. A namespace in the workload cluster can still
-carry its own labels, as any namespace can.
+class's default. The management cluster is not involved. No Cluster can make
+the default weaker than `baseline` (step 6 showed the refusal of
+`privileged`), and `baseline` also refuses a privileged Pod. A namespace in the
+workload cluster can still carry its own labels, as any namespace can.
 
 ### Step 10: Memory with both clusters up
 
@@ -1076,20 +1153,19 @@ footprint
 <!-- gate: output -->
 ```
 NAME                               MEM USAGE / LIMIT     CPU %
-p19-08-wl-md-0-fmg9q-nxhv2-jkvff   153.4MiB / 15.61GiB   1.79%
-p19-08-wl-dvqrt-rrdwf              445.5MiB / 15.61GiB   6.79%
-p19-08-wl-lb                       15.85MiB / 15.61GiB   0.01%
-p19-08-mgmt-control-plane          1.171GiB / 15.61GiB   15.02%
-total: 1821 MiB in 4 containers
-some avg10=0.00 avg60=0.00 avg300=0.00 total=4
-full avg10=0.00 avg60=0.00 avg300=0.00 total=4
+p19-08-wl-md-0-qj89c-p8gpp-lfdbc   114.3MiB / 15.61GiB   1.29%
+p19-08-wl-dsj4l-zrftm              493.3MiB / 15.61GiB   9.85%
+p19-08-wl-lb                       15.85MiB / 15.61GiB   0.14%
+p19-08-mgmt-control-plane          1.174GiB / 15.61GiB   12.96%
+total: 1827 MiB in 4 containers
+some avg10=0.00 avg60=0.00 avg300=0.00 total=2
+full avg10=0.00 avg60=0.00 avg300=0.00 total=2
 ```
 
-The four containers add up to 1,821 MiB in this reading. The 1,814 MiB in the
-lab header is the highest value that a background sampler recorded in the same
-phase, from `docker stats` readings a few seconds apart. The two come
-from different readings, so they differ by 7 MiB. Read both as "about 1.8
-GiB". The `some` line is the share of time
+The four containers add up to 1,827 MiB in this reading. The `workload-up`
+peak in step 20 is also 1,827 MiB. That peak is the highest value that a
+background sampler recorded in the same phase, from `docker stats` readings a
+few seconds apart. Read both as "about 1.8 GiB". The `some` line is the share of time
 at least one task waited for memory, and `full` is the share of time all of
 them waited. Both are 0.00 here, so the host was not under memory pressure
 with two clusters running.
@@ -1122,8 +1198,12 @@ order, so the controllers carry it out. You change the version and the class
 does the rest. [Chapter 19.07][c1907] has the manual kubeadm steps that this
 replaces.
 
-The lab sampled the Machines every few seconds after the patch. The
-`timeline` helper in `labs/19-08.sh` printed one line per sample, with the
+The lab sampled the Machines every few seconds after the patch. The helpers
+`timeline`, `machine_snap`, `machines_ok`, `machine_replaced`, `scale_snap`,
+`burst_done` and `nodes_ready_wait` are shell functions defined in `labs/19-08.sh`, and the
+commands that call them run only inside that script. To follow along by hand,
+run `kubectl -n p19-08-clusters get machines --watch` instead. The
+`timeline` helper printed one line per sample, with the
 name, version and phase of each Machine that existed at that moment, until
 both Machines were Running at v1.37.0. The command and its output, verbatim:
 
@@ -1133,41 +1213,42 @@ timeline machine_snap 1500 'machines_ok 2 v1.37.0'
 
 <!-- gate: output -->
 ```
-+1s dvqrt-rrdwf v1.36.4 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+5s dvqrt-2wsgf v1.37.0 Pending | dvqrt-rrdwf v1.36.4 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+9s dvqrt-2wsgf v1.37.0 Provisioning | dvqrt-rrdwf v1.36.4 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+13s dvqrt-2wsgf v1.37.0 Provisioned | dvqrt-rrdwf v1.36.4 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+38s dvqrt-2wsgf v1.37.0 Running | dvqrt-rrdwf v1.36.4 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+42s dvqrt-2wsgf v1.37.0 Running | dvqrt-rrdwf v1.36.4 Deleting | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+46s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Running
-+50s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-nxhv2-jkvff v1.36.4 Deleting
-+71s dvqrt-2wsgf v1.37.0 Running
-+75s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-htdhb v1.37.0 Pending
-+79s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-htdhb v1.37.0 Provisioning
-+88s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-htdhb v1.37.0 Running
-done after 88s
++0s dsj4l-zrftm v1.36.4 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++4s dsj4l-zdsqp v1.37.0 Pending | dsj4l-zrftm v1.36.4 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++8s dsj4l-zdsqp v1.37.0 Provisioning | dsj4l-zrftm v1.36.4 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++17s dsj4l-zdsqp v1.37.0 Provisioned | dsj4l-zrftm v1.36.4 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++38s dsj4l-zdsqp v1.37.0 Running | dsj4l-zrftm v1.36.4 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++46s dsj4l-zdsqp v1.37.0 Running | dsj4l-zrftm v1.36.4 Deleting | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++71s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Running
++75s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-p8gpp-lfdbc v1.36.4 Deleting
++100s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-qpc99 v1.37.0 Pending
++104s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-qpc99 v1.37.0 Provisioning
++117s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-qpc99 v1.37.0 Running
+done after 117s
 ```
 
 Read the timeline in order.
 
-- **Control plane, at +5 s.** A second control plane Machine, `dvqrt-2wsgf`,
+- **Control plane, at +4 s.** A second control plane Machine, `dsj4l-zdsqp`,
   appears as Pending at once, at v1.37.0. The control plane has one replica.
   The KubeadmControlPlane's `maxSurge` defaults to 1, so the controller
   creates the new Machine before it removes the old one. The field accepts
   only 1 or 0. The lab ran with the default, 1. It did not run with 0, so
   the timeline says nothing about that setting.
 - **Control plane, old Machine out.** The new control plane Machine reached
-  Running at +38 s. The old one, `dvqrt-rrdwf`, went to Deleting at +42 s.
+  Running at +38 s. The old one, `dsj4l-zrftm`, went to Deleting at +46 s.
   The control plane was never without a Machine in this sample.
-- **Worker, the gap.** With `maxSurge: 0` the MachineDeployment removes the
-  old worker before it has a replacement. The old worker,
-  `md-0-fmg9q-nxhv2-jkvff`, went to Deleting at +50 s. The replacement was
-  first listed at +75 s and reached Running at +88 s. The time with no Ready
-  worker was not measured: the old Machine and its Node were still present for
-  part of that span, and the new Node was still NotReady when it was first
-  read. This lab has one worker, so any Pod scheduled on that worker lost its
-  node for some of those seconds. The lab did not sample Pods, so the outage
-  is what the rollout settings imply. It is not a measured result.
+- **Worker, the gap.** The worker roll started after the control plane roll:
+  the old control plane Machine was gone from the sample at +71 s, and the old
+  worker, `md-0-qj89c-p8gpp-lfdbc`, went to Deleting at +75 s. With
+  `maxSurge: 0` the MachineDeployment removes the old worker before it has a
+  replacement. The replacement was first listed at +100 s and reached Running at
+  +117 s. The time with no Ready worker was not measured: the old Machine and
+  its Node were still present for part of the span from +75 s to +100 s, and
+  the lab did not sample Node readiness during the roll. This lab has one
+  worker, so any Pod scheduled on that worker lost its node for some of those
+  seconds. The lab did not sample Pods, so the outage is what the rollout
+  settings imply. It is not a measured result.
 
 The lab then read the objects back. The Machines first:
 
@@ -1177,9 +1258,9 @@ kubectl -n p19-08-clusters get machines
 
 <!-- gate: output -->
 ```
-NAME                               CLUSTER     NODE NAME                          FAILURE DOMAIN   READY   AVAILABLE   UP-TO-DATE   PHASE     AGE   VERSION
-p19-08-wl-dvqrt-2wsgf              p19-08-wl   p19-08-wl-dvqrt-2wsgf                               True    True        True         Running   86s   v1.37.0
-p19-08-wl-md-0-fmg9q-vblsd-htdhb   p19-08-wl   p19-08-wl-md-0-fmg9q-vblsd-htdhb                    False   False       True         Running   17s   v1.37.0
+NAME                               CLUSTER     NODE NAME                          FAILURE DOMAIN   READY   AVAILABLE   UP-TO-DATE   PHASE     AGE     VERSION
+p19-08-wl-dsj4l-zdsqp              p19-08-wl   p19-08-wl-dsj4l-zdsqp                               True    True        True         Running   2m36s   v1.37.0
+p19-08-wl-md-0-qj89c-bf4gw-qpc99   p19-08-wl   p19-08-wl-md-0-qj89c-bf4gw-qpc99                    True    True        True         Running   60s     v1.37.0
 ```
 
 The KubeadmControlPlane next. Its `spec.version` is the version the control
@@ -1193,7 +1274,7 @@ kubectl -n p19-08-clusters get kubeadmcontrolplane -o custom-columns=NAME:.metad
 <!-- gate: output -->
 ```
 NAME              VERSION   REPLICAS   UPDATED   MAXSURGE
-p19-08-wl-dvqrt   v1.37.0   1          1         1
+p19-08-wl-dsj4l   v1.37.0   1          1         1
 ```
 
 Then the MachineDeployment, with the rollout settings the patch added:
@@ -1205,11 +1286,11 @@ kubectl -n p19-08-clusters get machinedeployment -o custom-columns=NAME:.metadat
 <!-- gate: output -->
 ```
 NAME                   VERSION   MAXSURGE   MAXUNAVAILABLE
-p19-08-wl-md-0-fmg9q   v1.37.0   0          1
+p19-08-wl-md-0-qj89c   v1.37.0   0          1
 ```
 
 And the nodes of the workload cluster. `wk` is the lab's wrapper around
-`kubectl` with the workload cluster's kubeconfig (`labs/19-08.sh`, line 81):
+`kubectl` with the workload cluster's kubeconfig (`labs/19-08.sh`, line 85):
 
 ```bash
 wk get nodes
@@ -1217,16 +1298,16 @@ wk get nodes
 
 <!-- gate: output -->
 ```
-NAME                               STATUS     ROLES           AGE   VERSION
-p19-08-wl-dvqrt-2wsgf              Ready      control-plane   54s   v1.37.0
-p19-08-wl-md-0-fmg9q-vblsd-htdhb   NotReady   <none>          1s    v1.37.0
+NAME                               STATUS   ROLES           AGE    VERSION
+p19-08-wl-dsj4l-zdsqp              Ready    control-plane   2m3s   v1.37.0
+p19-08-wl-md-0-qj89c-bf4gw-qpc99   Ready    <none>          43s    v1.37.0
 ```
 
-The control plane node is Ready. The new worker's node is listed one second
-after it appeared and is still NotReady in that snapshot. The transcript does
-not show when it became Ready, so do not read this table as the end state.
-Run the `get nodes` command again after the rollout settles and check that
-both nodes report `v1.37.0` and `Ready`.
+Both Nodes report `v1.37.0` and `Ready`. This is the end state of the upgrade.
+The script waits until both Nodes are Ready before it runs this command, with
+a helper, `nodes_ready_wait`, that polls `wk get nodes` every five seconds for
+up to five minutes. On your own cluster, run the command until both Nodes are
+Ready.
 
 The version choice is set by the images, not by the upgrade. Docker Hub has
 `kindest/node` tags for v1.36.4 and v1.37.0. It has no tag for v1.37.1 to
@@ -1253,14 +1334,13 @@ kubectl -n p19-08-clusters get machinehealthcheck
 <!-- gate: output -->
 ```
 NAME                   CLUSTER     REPLICAS   HEALTHY   AGE
-p19-08-wl-dvqrt        p19-08-wl   1          1         2m54s
-p19-08-wl-md-0-fmg9q   p19-08-wl   1          0         2m54s
+p19-08-wl-dsj4l        p19-08-wl   1          1         5m1s
+p19-08-wl-md-0-qj89c   p19-08-wl   1          1         5m1s
 ```
 
-There are two: one for the control plane, `p19-08-wl-dvqrt`, and one for the
-worker set `md-0`. The worker set shows 0 healthy. Step 11 left its new
-worker NotReady, which is the likely reason, but the transcript does not show
-that Node turning Ready. The class created both checks with its own timeouts.
+There are two: one for the control plane, `p19-08-wl-dsj4l`, and one for the
+worker set `md-0`. Both show one healthy Machine.
+The class created both checks with its own timeouts.
 The control plane check uses 300 seconds for `Ready=Unknown` and
 `Ready=False`, and the lab leaves it alone. The worker check is where the lab
 shortens the wait.
@@ -1292,8 +1372,8 @@ kubectl -n p19-08-clusters get machinehealthcheck -o json | jq -r '.items[] | .m
 
 <!-- gate: output -->
 ```
-dvqrt {"cluster.x-k8s.io/control-plane":"","topology.cluster.x-k8s.io/owned":""} Ready=Unknown for 300s, Ready=False for 300s
-md-0-fmg9q {"topology.cluster.x-k8s.io/deployment-name":"md-0","topology.cluster.x-k8s.io/owned":""} Ready=Unknown for 60s, Ready=False for 60s
+dsj4l {"cluster.x-k8s.io/control-plane":"","topology.cluster.x-k8s.io/owned":""} Ready=Unknown for 300s, Ready=False for 300s
+md-0-qj89c {"topology.cluster.x-k8s.io/deployment-name":"md-0","topology.cluster.x-k8s.io/owned":""} Ready=Unknown for 60s, Ready=False for 60s
 ```
 
 The control plane check still says 300 seconds. The worker check now says 60
@@ -1311,15 +1391,18 @@ the MHC is overwritten, so the override lives on the Cluster
 Stopping the worker's container stands in for an infrastructure failure. The
 Machine is a container here. On a real cluster the failure would show up as
 Node conditions, which is what the MHC watches. The lab stops the container
-and then waits to see what the MHC does:
+and then waits to see what the MHC does. The first command stores the name of
+the worker Machine, which is also the name of its container. The suffix is
+random, so it differs on every run. The second command stops that container:
 
 ```bash
-docker stop p19-08-wl-md-0-fmg9q-vblsd-htdhb
+OLD=$(kubectl -n p19-08-clusters get machines -o name | grep -- -md-0- | cut -d/ -f2)
+docker stop "$OLD"
 ```
 
 <!-- gate: output -->
 ```
-p19-08-wl-md-0-fmg9q-vblsd-htdhb
+p19-08-wl-md-0-qj89c-bf4gw-qpc99
 ```
 
 The Docker infrastructure provider does not restart the container. The local
@@ -1336,27 +1419,29 @@ timeline machine_snap 900 machine_replaced
 
 <!-- gate: output -->
 ```
-+0s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-htdhb v1.37.0 Running
-+115s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-htdhb v1.37.0 Deleting
-+120s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-cpft4 v1.37.0 Pending
-+124s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-cpft4 v1.37.0 Provisioning
-+136s dvqrt-2wsgf v1.37.0 Running | md-0-fmg9q-vblsd-cpft4 v1.37.0 Running
-done after 136s
++0s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-qpc99 v1.37.0 Running
++112s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-qpc99 v1.37.0 Deleting
++116s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-vmbzw v1.37.0 Pending
++120s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-vmbzw v1.37.0 Provisioning
++132s dsj4l-zdsqp v1.37.0 Running | md-0-qj89c-bf4gw-vmbzw v1.37.0 Running
+done after 132s
 ```
 
 Read it in order. At +0 s the container is stopped and the Machine still
 shows Running, because nothing has noticed yet. The MHC waits out the 60
 second timeout on the bad Node conditions. The Machine is then marked
-unhealthy and deleted, and it is in Deleting at +115 s. The transcript does
+unhealthy and deleted, and it is in Deleting at +112 s. The transcript does
 not separate the time spent waiting for the Node's Ready condition to change
-from the timeout itself, so read the 115 seconds as the whole path to
-deletion. Most of it is not the 60 second timeout. Before that count can
-start, kube-controller-manager has to set the stopped Node's Ready condition
-to Unknown, which it does after its `node-monitor-grace-period`. The default
-is 40 seconds. That is cited, not measured here, so expect roughly the
-timeout plus that grace plus the sampling interval, and tune the right knob.
-The replacement, `md-0-fmg9q-vblsd-cpft4`, appears at +120 s, Provisioning at
-+124 s, and Running at +136 s. Its Node is the new one.
+from the timeout itself, so read the 112 seconds as the whole path to
+deletion. About half of it is the 60 second timeout. The rest is the Node
+going Unknown, plus the MHC's requeue and the 4 second sampling. Before the
+timeout count can start, kube-controller-manager has to set the stopped Node's
+Ready condition to Unknown, which it does after its
+`node-monitor-grace-period`. The default is 40 seconds. That is cited, not
+measured here, so expect roughly that grace plus the timeout plus the requeue
+and the sampling interval, and tune the right knob. The replacement,
+`md-0-qj89c-bf4gw-vmbzw`, appears at +116 s, Provisioning at +120 s, and
+Running at +132 s. Its Node is the new one.
 
 The event that records the decision is `MachineMarkedUnhealthy`. Read the
 events for the reason:
@@ -1368,7 +1453,7 @@ kubectl -n p19-08-clusters get events --field-selector reason=MachineMarkedUnhea
 <!-- gate: output -->
 ```
 REASON                   OBJECT                             MESSAGE
-MachineMarkedUnhealthy   p19-08-wl-md-0-fmg9q-vblsd-htdhb   Machine p19-08-clusters/p19-08-wl-md-0-fmg9q-vblsd-htdhb has been marked as unhealthy by p19-08-clusters/p19-0
+MachineMarkedUnhealthy   p19-08-wl-md-0-qj89c-bf4gw-qpc99   Machine p19-08-clusters/p19-08-wl-md-0-qj89c-bf4gw-qpc99 has been marked as unhealthy by p19-08-clusters/p19-0
 ```
 
 The message is cut at 170 columns by the command. The event names the
@@ -1384,8 +1469,8 @@ kubectl -n p19-08-clusters get machines
 <!-- gate: output -->
 ```
 NAME                               CLUSTER     NODE NAME                          FAILURE DOMAIN   READY   AVAILABLE   UP-TO-DATE   PHASE     AGE     VERSION
-p19-08-wl-dvqrt-2wsgf              p19-08-wl   p19-08-wl-dvqrt-2wsgf                               True    True        True         Running   3m54s   v1.37.0
-p19-08-wl-md-0-fmg9q-vblsd-cpft4   p19-08-wl   p19-08-wl-md-0-fmg9q-vblsd-cpft4                    False   False       True         Running   18s     v1.37.0
+p19-08-wl-dsj4l-zdsqp              p19-08-wl   p19-08-wl-dsj4l-zdsqp                               True    True        True         Running   5m40s   v1.37.0
+p19-08-wl-md-0-qj89c-bf4gw-vmbzw   p19-08-wl   p19-08-wl-md-0-qj89c-bf4gw-vmbzw                    True    True        True         Running   59s     v1.37.0
 ```
 
 And the nodes:
@@ -1396,13 +1481,13 @@ wk get nodes
 
 <!-- gate: output -->
 ```
-NAME                               STATUS     ROLES           AGE     VERSION
-p19-08-wl-dvqrt-2wsgf              Ready      control-plane   3m22s   v1.37.0
-p19-08-wl-md-0-fmg9q-vblsd-cpft4   NotReady   <none>          3s      v1.37.0
+NAME                               STATUS   ROLES           AGE    VERSION
+p19-08-wl-dsj4l-zdsqp              Ready    control-plane   5m7s   v1.37.0
+p19-08-wl-md-0-qj89c-bf4gw-vmbzw   Ready    <none>          43s    v1.37.0
 ```
 
-The replacement Node was three seconds old and NotReady in this snapshot, the
-same as the Node in Step 11. The table does not show when it became Ready.
+The script waited until both Nodes were Ready before this command, so the
+table is the end state: the replacement Node is Ready at `v1.37.0`.
 The replacement is a new Machine with a new container and a new Node, not the
 old one brought back. The remediation deletes the unhealthy Machine and lets
 the MachineDeployment create another. That is the whole remedy. Nothing
@@ -1449,10 +1534,13 @@ workload cluster, every Secret in it included. The threats table says not to,
 so the lab does not. It first gives the autoscaler an identity of its own in
 the workload cluster: a ServiceAccount, a ClusterRole with the reads and
 writes the autoscaler needs there, and a token. The ClusterRole is the
-upstream example manifest's, without the rules for leader election and the
-status ConfigMap, which two flags below switch off. It has no rule for
-Secrets or for RBAC objects. The operator applies it with the admin
-kubeconfig, once.
+`cluster-autoscaler-workload` role of the clusterapi provider's example
+manifest ([`examples/deployment.yaml` at tag `cluster-autoscaler-1.37.0`][ca-example]),
+without its rules for ConfigMaps and Leases, which the two flags
+`--leader-elect=false` and `--write-status-configmap=false` below switch off.
+The rules are the example's own, so the role does not update Pod status and
+does not patch Jobs. It has no rule for Secrets or for RBAC objects. The
+operator applies it with the admin kubeconfig, once.
 
 ```yaml
 apiVersion: v1
@@ -1465,35 +1553,32 @@ kind: ClusterRole
 metadata: {name: p19-08-cluster-autoscaler-workload}
 rules:
   - apiGroups: [""]
-    resources: [events]
-    verbs: [create, patch]
+    resources: [namespaces, persistentvolumeclaims, persistentvolumes, pods, replicationcontrollers, services]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, update, watch]
   - apiGroups: [""]
     resources: [pods/eviction]
     verbs: [create]
-  - apiGroups: [""]
-    resources: [pods/status]
-    verbs: [update]
-  - apiGroups: [""]
-    resources: [nodes]
-    verbs: [watch, list, get, update]
-  - apiGroups: [""]
-    resources: [namespaces, pods, services, replicationcontrollers, persistentvolumeclaims, persistentvolumes]
-    verbs: [watch, list, get]
-  - apiGroups: [apps, extensions]
-    resources: [statefulsets, replicasets, daemonsets]
-    verbs: [watch, list, get]
   - apiGroups: [policy]
     resources: [poddisruptionbudgets]
-    verbs: [watch, list]
-  - apiGroups: [resource.k8s.io]
-    resources: [deviceclasses, resourceslices, resourceclaims]
-    verbs: [watch, list, get]
+    verbs: [list, watch]
   - apiGroups: [storage.k8s.io]
-    resources: [storageclasses, csinodes, csidrivers, csistoragecapacities, volumeattachments]
-    verbs: [watch, list, get]
-  - apiGroups: [batch, extensions]
+    resources: [csinodes, storageclasses, csidrivers, csistoragecapacities, volumeattachments]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
     resources: [jobs]
-    verbs: [get, list, watch, patch]
+    verbs: [list, watch]
+  - apiGroups: [apps]
+    resources: [daemonsets, replicasets, statefulsets]
+    verbs: [list, watch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [resource.k8s.io]
+    resources: [resourceslices, deviceclasses, resourceclaims]
+    verbs: [watch, list, get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -1502,7 +1587,20 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: p19-08-c
 subjects: [{kind: ServiceAccount, name: cluster-autoscaler-lab, namespace: kube-system}]
 ```
 
-Apply it to the workload cluster:
+The Pod will need the workload cluster's server address and CA certificate,
+and the Secret that Cluster API keeps for the Cluster holds both. Write that
+kubeconfig to a file of its own, `wl-secret.kubeconfig`, and keep it apart from
+`wl.kubeconfig` of step 7. `wl.kubeconfig` can be the `kind get kubeconfig`
+fallback, whose address is the host's and not the Docker-network address that
+the autoscaler Pod needs. The file holds the admin credential, so the umask
+makes it private, and the lab reads only the address and the CA from it:
+
+```bash
+(umask 077; clusterctl get kubeconfig p19-08-wl -n p19-08-clusters > wl-secret.kubeconfig)
+```
+
+The command prints nothing. Apply the ServiceAccount and the role to the
+workload cluster:
 
 ```bash
 wk apply -f autoscaler-workload.yaml
@@ -1817,18 +1915,6 @@ the Docker network, which is why the kubeconfig uses the Secret's address. The
 [RBAC documentation][ref4] covers the roles that make a scoped credential
 like this one possible.
 
-Check that the Deployment rolled out:
-
-```bash
-kubectl -n p19-08-autoscaler rollout status deployment/cluster-autoscaler --timeout=300s
-```
-
-<!-- gate: output -->
-```
-Waiting for deployment "cluster-autoscaler" rollout to finish: 0 of 1 updated replicas are available...
-deployment "cluster-autoscaler" successfully rolled out
-```
-
 Step 15 gives the worker count to the autoscaler. The Cluster's topology sets
 the replica count of each MachineDeployment, and the autoscaler cannot change
 a count that the topology keeps setting. So the lab removes `replicas` from
@@ -1847,6 +1933,19 @@ kubectl -n p19-08-clusters patch cluster p19-08-wl --type json -p '[{"op":"remov
 cluster.cluster.x-k8s.io/p19-08-wl patched
 ```
 
+The script ran the next command after this patch, and it can run any time
+after `kubectl apply`. It checks that the autoscaler Deployment rolled out:
+
+```bash
+kubectl -n p19-08-autoscaler rollout status deployment/cluster-autoscaler --timeout=300s
+```
+
+<!-- gate: output -->
+```
+Waiting for deployment "cluster-autoscaler" rollout to finish: 0 of 1 updated replicas are available...
+deployment "cluster-autoscaler" successfully rolled out
+```
+
 Read the MachineDeployment back, then the autoscaler's first log lines:
 
 ```bash
@@ -1861,10 +1960,10 @@ replicas=1 min=1 max=2
 
 <!-- gate: output -->
 ```
-I1218 16:09:32.729257       1 cloud_provider_builder.go:31] Building clusterapi cloud provider.
-I1218 16:09:32.739273       1 clusterapi_controller.go:468] Using version "v1beta2" for API group "cluster.x-k8s.io"
-I1218 16:09:32.740516       1 clusterapi_controller.go:586] Resource "machinesets" available
-I1218 16:09:32.740530       1 clusterapi_controller.go:586] Resource "machinesets/status" available
+I1219 05:58:10.251637       1 cloud_provider_builder.go:31] Building clusterapi cloud provider.
+I1219 05:58:10.259932       1 clusterapi_controller.go:468] Using version "v1beta2" for API group "cluster.x-k8s.io"
+I1219 05:58:10.260917       1 clusterapi_controller.go:586] Resource "machines" available
+I1219 05:58:10.260929       1 clusterapi_controller.go:586] Resource "machines/status" available
 ```
 
 The log line `Using version "v1beta2" for API group "cluster.x-k8s.io"` confirms
@@ -1973,11 +2072,15 @@ clusterctl move --namespace p19-08-clusters --to-directory refused --config clus
 ```
 Moving to directory...
 Discovering Cluster API objects
-Error: failed to get object graph: failed to check for provisioned infrastructure: cannot start the move operation while "/, Kind=" p19-08-clusters/p19-08-wl-md-0-fmg9q-vblsd-w7swc is still provisioning the node
+Error: failed to get object graph: failed to check for provisioned infrastructure: cannot start the move operation while "/, Kind=" p19-08-clusters/p19-08-wl-md-0-qj89c-bf4gw-lqn79 is still provisioning the node
 ```
 
 The timeline helper samples the Machines, Nodes and Pods over time until the
-burst is done. It is a lab helper from the script, not a kubectl command:
+burst is done. It is a lab helper from the script, not a kubectl command. Its
+clock starts when the Deployment is applied, so the times below include the
+autoscaler noticing the Pending Pod and the creation of the new Machine. The
+first sample is at +16 s because the script first waited for the third Machine
+to exist and tried the move above:
 
 ```bash
 timeline scale_snap 900 burst_done
@@ -1985,34 +2088,17 @@ timeline scale_snap 900 burst_done
 
 <!-- gate: output -->
 ```
-+0s md.replicas=2 machines=3 nodes=2 pods= 1 Pending, 1 Running,
-+13s md.replicas=2 machines=3 nodes=3 pods= 1 Pending, 1 Running,
-+56s md.replicas=2 machines=3 nodes=3 pods= 2 Running,
-done after 56s
++16s md.replicas=2 machines=3 nodes=2 pods= 1 Pending, 1 Running,
++34s md.replicas=2 machines=3 nodes=3 pods= 1 Pending, 1 Running,
++77s md.replicas=2 machines=3 nodes=3 pods= 2 Running,
+done after 77s
 ```
 
-The MachineDeployment went from one replica to two, a Machine was created, and
-a Node joined. Both Pods were Running after 56 seconds. The events show why:
-
-```bash
-wk -n p19-08-demo get events -o custom-columns=REASON:.reason,MESSAGE:.message --no-headers | grep -E 'TriggeredScaleUp|FailedScheduling' | sort -u | cut -c1-200
-```
-
-<!-- gate: output -->
-```
-FailedScheduling       0/2 nodes are available: 1 Insufficient cpu, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 1 No preemption victims found for incoming pod, 1 Preemptio
-FailedScheduling       0/2 nodes are available: 2 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
-FailedScheduling       0/3 nodes are available: 1 Insufficient cpu, 2 node(s) had untolerated taint(s). preemption: 0/3 nodes are available: 1 No preemption victims found for incoming pod, 2 Preemptio
-TriggeredScaleUp       pod triggered scale-up: [{MachineDeployment/p19-08-clusters/p19-08-wl-md-0-fmg9q 1->2 (max: 2)}]
-```
-
-The `FailedScheduling` events with `Insufficient cpu` are the signal the
-autoscaler acts on: one node had no room for the second Pod. Nodes with an
-untolerated taint are nodes the Pods cannot use at all, such as the control
-plane. The transcript does not say which node carried which taint, so read the
-three lines as the Pod being tried again while the cluster changed from two
-nodes to three. The `TriggeredScaleUp` event names the MachineDeployment and
-the change, `1->2`, capped by the maximum of 2.
+The MachineDeployment had already gone from one replica to two, and the third
+Machine existed, at the first sample (+16 s). The third Node was listed by the
++34 s sample. Both Pods were Running at +77 s, counted from the apply of the
+Deployment. That is the whole path: detection, the new Machine, its Node
+joining, and the Pod starting. It is one run on one runner.
 
 Which Pod landed on which Node:
 
@@ -2022,9 +2108,30 @@ wk -n p19-08-demo get pods -o wide --no-headers | awk '{print $1, $3, $7}' | sed
 
 <!-- gate: output -->
 ```
-burst-<hash> Running p19-08-wl-md-0-fmg9q-vblsd-cpft4
-burst-<hash> Running p19-08-wl-md-0-fmg9q-vblsd-w7swc
+burst-<hash> Running p19-08-wl-md-0-qj89c-bf4gw-lqn79
+burst-<hash> Running p19-08-wl-md-0-qj89c-bf4gw-vmbzw
 ```
+
+The events show why the Pods waited:
+
+```bash
+wk -n p19-08-demo get events -o custom-columns=REASON:.reason,MESSAGE:.message --no-headers | grep -E 'TriggeredScaleUp|FailedScheduling' | sort -u | cut -c1-200
+```
+
+<!-- gate: output -->
+```
+FailedScheduling       0/2 nodes are available: 1 Insufficient cpu, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 1 No preemption victims found for incoming pod, 1 Preemptio
+FailedScheduling       0/3 nodes are available: 1 Insufficient cpu, 2 node(s) had untolerated taint(s). preemption: 0/3 nodes are available: 1 No preemption victims found for incoming pod, 2 Preemptio
+TriggeredScaleUp       pod triggered scale-up: [{MachineDeployment/p19-08-clusters/p19-08-wl-md-0-qj89c 1->2 (max: 2)}]
+```
+
+The `FailedScheduling` events with `Insufficient cpu` are the signal the
+autoscaler acts on: one node had no room for the second Pod. Nodes with an
+untolerated taint are nodes the Pods cannot use at all, such as the control
+plane. The transcript does not say which node carried which taint, so read the
+two `FailedScheduling` lines as the Pod being tried again while the cluster
+changed from two nodes to three. The `TriggeredScaleUp` event names the
+MachineDeployment and the change, `1->2`, capped by the maximum of 2.
 
 The autoscaler's own log records the decision:
 
@@ -2034,14 +2141,14 @@ kubectl -n p19-08-autoscaler logs deployment/cluster-autoscaler | grep -iE 'scal
 
 <!-- gate: output -->
 ```
-I1218 16:10:08.586458       1 orchestrator.go:168] "Final scale-up plan" iterationId="d2b070f3-3" scaleUpInfos="[{MachineDeployment/p19-08-clusters/p19-08-wl-md-0-fmg9q 1->2 (max: 2)}]"
-I1218 16:10:08.586486       1 executor.go:148] "Scale-up: setting group size" iterationId="d2b070f3-3" nodeGroupId="MachineDeployment/p19-08-clusters/p19-08-wl-md-0-fmg9q" size=2
-I1218 16:10:09.785055       1 trigger.go:142] Autoscaler loop triggered immediately after a scale up
+I1219 05:58:42.841927       1 orchestrator.go:168] "Final scale-up plan" iterationId="5db3b4eb-2" scaleUpInfos="[{MachineDeployment/p19-08-clusters/p19-08-wl-md-0-qj89c 1->2 (max: 2)}]"
+I1219 05:58:42.841964       1 executor.go:148] "Scale-up: setting group size" iterationId="5db3b4eb-2" nodeGroupId="MachineDeployment/p19-08-clusters/p19-08-wl-md-0-qj89c" size=2
+I1219 05:58:44.041711       1 trigger.go:142] Autoscaler loop triggered immediately after a scale up
 ```
 
 Step 18 removes the load and watches the way back. Deleting the Deployment
-leaves the second Node empty, and the autoscaler removes it once it has been
-unneeded for the one-minute setting:
+leaves both workers empty, and the autoscaler removes one of them, down to the
+minimum of one, once it has been unneeded for the one-minute setting:
 
 ```bash
 wk -n p19-08-demo delete deployment burst
@@ -2060,9 +2167,9 @@ timeline scale_snap 900 'kubectl -n p19-08-clusters get machinedeployment -o jso
 ```
 +1s md.replicas=2 machines=3 nodes=3 pods= 2 Completed,
 +5s md.replicas=2 machines=3 nodes=3 pods=
-+82s md.replicas=1 machines=3 nodes=3 pods=
-+87s md.replicas=1 machines=2 nodes=2 pods=
-done after 87s
++87s md.replicas=1 machines=3 nodes=3 pods=
++91s md.replicas=1 machines=2 nodes=2 pods=
+done after 91s
 ```
 
 ```bash
@@ -2071,13 +2178,14 @@ kubectl -n p19-08-autoscaler logs deployment/cluster-autoscaler | grep -iE 'scal
 
 <!-- gate: output -->
 ```
-I1218 16:12:21.045969       1 klogx.go:87] Considering node p19-08-wl-md-0-fmg9q-vblsd-w7swc for standard scale down
-I1218 16:12:21.054267       1 actuator.go:176] "Scale-down: removing empty node" iterationId="d2b070f3-16" node="p19-08-wl-md-0-fmg9q-vblsd-w7swc"
-I1218 16:12:21.054701       1 actuator.go:307] "Scale-down: waiting before trying to delete nodes" iterationId="d2b070f3-16" delay="5s"
+I1219 06:01:06.710323       1 klogx.go:87] Considering node p19-08-wl-md-0-qj89c-bf4gw-vmbzw for standard scale down
+I1219 06:01:06.716075       1 actuator.go:176] "Scale-down: removing empty node" iterationId="5db3b4eb-16" node="p19-08-wl-md-0-qj89c-bf4gw-vmbzw"
+I1219 06:01:06.716605       1 actuator.go:307] "Scale-down: waiting before trying to delete nodes" iterationId="5db3b4eb-16" delay="5s"
 ```
 
-The MachineDeployment is back to one replica after 87 seconds, and the Machine
-of the empty Node is gone. The log line `Scale-down: removing empty node` is
+The MachineDeployment is back to one replica at +87 s, and the Machine
+of the removed Node is gone at +91 s. The autoscaler removed
+`md-0-qj89c-bf4gw-vmbzw`, and `md-0-qj89c-bf4gw-lqn79` stayed. The log line `Scale-down: removing empty node` is
 the decision. Read this step next to the autoscaling triage table in
 [04.04, section 14][c0404]. The cluster-autoscaler column of that table names
 the Pod event, the node group size and the unneeded time. Here the Pod event
@@ -2197,7 +2305,9 @@ steps are cited, not run.
 The footprint is the memory and CPU each container uses, sampled at the end of
 the run. The peaks are the highest value of each phase, sampled through the
 whole run. The lab runs the phases in this order: start, init, workload-up,
-version-bump, mhc, autoscaler, scale-up, scale-down, move and end.
+version-bump, mhc, autoscaler, scale-up, scale-down, move and end. A phase
+appears in the peaks only if the sampler took at least one reading in it. The
+move phase was too short for that in this run, so it has no row.
 
 ```bash
 footprint
@@ -2206,13 +2316,13 @@ footprint
 <!-- gate: output -->
 ```
 NAME                               MEM USAGE / LIMIT     CPU %
-p19-08-wl-md-0-fmg9q-vblsd-cpft4   117.4MiB / 15.61GiB   0.81%
-p19-08-wl-dvqrt-2wsgf              561.4MiB / 15.61GiB   13.68%
-p19-08-wl-lb                       30.47MiB / 15.61GiB   0.16%
-p19-08-mgmt-control-plane          1.299GiB / 15.61GiB   17.03%
-total: 2037 MiB in 4 containers
-some avg10=0.00 avg60=0.00 avg300=0.00 total=231
-full avg10=0.00 avg60=0.00 avg300=0.00 total=172
+p19-08-wl-md-0-qj89c-bf4gw-lqn79   119.8MiB / 15.61GiB   1.27%
+p19-08-wl-dsj4l-zdsqp              569.8MiB / 15.61GiB   9.90%
+p19-08-wl-lb                       30.59MiB / 15.61GiB   0.24%
+p19-08-mgmt-control-plane          1.299GiB / 15.61GiB   17.45%
+total: 2049 MiB in 4 containers
+some avg10=0.00 avg60=0.00 avg300=0.00 total=116
+full avg10=0.00 avg60=0.00 avg300=0.00 total=83
 ```
 
 The phase peaks, from the same run:
@@ -2223,25 +2333,24 @@ peaks
 
 <!-- gate: output -->
 ```
-start         peak   461 MiB in 1 containers, memory pressure some avg10 max 0.00
-init          peak  1186 MiB in 1 containers, memory pressure some avg10 max 0.00
-workload-up   peak  1814 MiB in 4 containers, memory pressure some avg10 max 0.00
-version-bump  peak  2254 MiB in 5 containers, memory pressure some avg10 max 0.00
-mhc           peak  1890 MiB in 4 containers, memory pressure some avg10 max 0.00
-autoscaler    peak  1948 MiB in 4 containers, memory pressure some avg10 max 0.00
-scale-up      peak  2112 MiB in 5 containers, memory pressure some avg10 max 0.00
-scale-down    peak  2151 MiB in 5 containers, memory pressure some avg10 max 0.00
-move          peak  2031 MiB in 4 containers, memory pressure some avg10 max 0.00
-end           peak  2041 MiB in 4 containers, memory pressure some avg10 max 0.00
-whole run     peak  2254 MiB
+start         peak   451 MiB in 1 containers, memory pressure some avg10 max 0.00
+init          peak  1103 MiB in 1 containers, memory pressure some avg10 max 0.00
+workload-up   peak  1827 MiB in 4 containers, memory pressure some avg10 max 0.00
+version-bump  peak  2354 MiB in 5 containers, memory pressure some avg10 max 0.00
+mhc           peak  1940 MiB in 4 containers, memory pressure some avg10 max 0.00
+autoscaler    peak  1988 MiB in 4 containers, memory pressure some avg10 max 0.00
+scale-up      peak  2147 MiB in 5 containers, memory pressure some avg10 max 0.00
+scale-down    peak  2156 MiB in 5 containers, memory pressure some avg10 max 0.00
+end           peak  2049 MiB in 4 containers, memory pressure some avg10 max 0.00
+whole run     peak  2354 MiB
 ```
 
-The whole run peaked at 2,254 MiB, about 2.2 GiB, during the version bump.
+The whole run peaked at 2,354 MiB, about 2.3 GiB, during the version bump.
 That phase had five containers, because the upgrade surged a second control
 plane Machine beside the first. The autoscaler's second worker also made five
-containers, and the scale-up and scale-down phases peaked at 2,112 and 2,151
-MiB. About 2.2 GiB is the measured figure. The script header asks for about
-4.4 GiB of free memory, which is twice that peak, as headroom for the host.
+containers, and the scale-up and scale-down phases peaked at 2,147 and 2,156
+MiB. About 2.3 GiB is the measured figure. The script header asks for about
+4.6 GiB of free memory, which is twice that peak, as headroom for the host.
 Nothing in the script checks it.
 
 The footprint counts containers, not Pods. Each Node in this lab is a
@@ -2306,7 +2415,10 @@ Their status differs, so check each project page before you choose one.
 - **Metal3** is a CNCF project at the Incubating maturity level, since
   2025-08-14 ([project page][cncf-metal3]). Its Cluster API provider is CAPM3.
   The latest release is v1.14.4, published 2026-12-17
-  ([releases][capm3-rel]).
+  ([releases][capm3-rel]). A provider release pairs with a Cluster API
+  minor: CAPM3 v1.14.4 builds against Cluster API v1.14.5, and a v1.15 release of
+  CAPM3 was still a release candidate on 2026-12-18, so it does not pair with
+  the v1.15.1 this chapter pins.
 - **Tinkerbell** is a CNCF Sandbox project, accepted on 2020-11-10
   ([project page][cncf-tinkerbell]). Its Cluster API provider is CAPT, and
   the latest release, v0.7.0, was published on 2026-04-27
@@ -2314,7 +2426,8 @@ Their status differs, so check each project page before you choose one.
 - **Sidero Metal** is a provider whose README says Sidero Labs is no longer
   actively developing it. The README points to Omni's bare-metal
   infrastructure provider. Support comes from the community unless a contract
-  covers it. The latest release is v0.6.15, published 2026-09-22
+  covers it. Its README's compatibility table stops at the v1beta1 contract,
+  which Cluster API stops serving in v1.16. The latest release is v0.6.15, published 2026-09-22
   ([repository][sidero]).
 
 The Talos providers, CABPT and CACPPT, moved to community maintenance on
@@ -2368,6 +2481,10 @@ has its source.
   the recording. Source: [the quick start][quickstart].
 - **Bare-metal providers.** Metal3, Tinkerbell and Sidero, above, with their
   sources.
+- **Changing a ClusterClass.** An in-place edit reaches every Cluster that
+  uses the class, and rotating a template or rebasing one Cluster at a time
+  limits the blast radius. The lab changed no class after it created the
+  Cluster. Source: [the page on changing a ClusterClass][change-cc].
 - **Upgrading the providers.** `clusterctl upgrade plan` and `clusterctl
   upgrade apply` move the installed providers, and upgrade cert-manager when
   needed. They do not upgrade Cluster API objects. Source: [the upgrade
@@ -2382,19 +2499,26 @@ step where you can see it.
 Cluster holds the topology: its version, its control plane, its workers and
 its variables. The controller renders the class patches for each Cluster,
 using the built-in variables, and writes the result into the objects the
-Cluster owns. When you change a template in the class, the controller does not
-edit the old object. It clones the template into a new, immutable object and
-points the control plane or the MachineDeployment at it. That starts a
-rollout. [The operating guide][operate] describes the fields.
+Cluster owns. [The operating guide][operate] describes the fields.
+
+A change to the class reaches every Cluster that uses it. The
+[page on changing a ClusterClass][change-cc] names two strategies. One is a
+new ClusterClass with the change in it, and a rebase of the Clusters one at a
+time, which works like a canary. The other is an in-place edit, which "is
+immediately propagated to all the Clusters already using the modified
+ClusterClass". A change to a machine template's spec rolls the Machines of
+every Cluster that picks it up, and the page's recommended way to change a
+template is rotation: create a new template and point the class at it. This
+chapter did not run a class change.
 
 The class has to reconcile before a Cluster can use it. Step 5 applied the
 templates and then the class, and the class reported `VARIABLES READY True`
-after three seconds. In harness run 2 the Cluster was applied before its class
-had reconciled. It stayed Pending for the seven minutes the script waited, and
-the server-side dry run of the refused Cluster was admitted with the warning
-"this ClusterClass hasn't been successfully reconciled". That run was
-cancelled and is not the recorded run. The class also checks its variables
-when a Cluster uses it, which is the refusal in step 6.
+after three seconds. In an earlier attempt, which is not recorded here, the
+Cluster was applied before its class had reconciled. It stayed Pending for the
+seven minutes the script waited, and the server-side dry run of the refused
+Cluster was admitted with the warning "this ClusterClass hasn't been
+successfully reconciled". The class also checks its variables when a Cluster
+uses it, which is the refusal in step 6.
 
 **How CAPD builds a Machine.** CAPD is the Docker infrastructure provider. It
 is for development only, as the quick start says. For each DevMachine, it runs
@@ -2424,7 +2548,7 @@ stops remediation when too many Machines are unhealthy at once, and its
 default is 100 percent, which never stops it ([health checking][hc]).
 
 Step 13 stopped the worker's container. The Machine was marked unhealthy and
-deleted at about +115 seconds. Its replacement was Running at +136 seconds.
+deleted at about +112 seconds. Its replacement was Running at +132 seconds.
 The time before the Node's Ready condition changed was not measured. CAPD does
 not restart a stopped container, so the DevMachine stays Exited until
 remediation replaces it.
@@ -2442,8 +2566,10 @@ autoscaler manages. A value in the topology is the number the Cluster asks
 for, and the topology controller would write it back over the autoscaler's
 changes ([autoscaling guide][ref5]). Step 15 removed the value and added the
 annotations. The MachineDeployment then stayed at one replica, which is its
-minimum. Steps 16 to 18 show both directions: one to two in 56 seconds, and
-back to one in 87 seconds, with `--scale-down-unneeded-time` at 1m.
+minimum. Steps 16 to 18 show both directions: one to two in 77 seconds, counted from
+the apply of the Deployment, so it includes the autoscaler's detection and the
+creation of the Machine, and back to one in 87 seconds, with
+`--scale-down-unneeded-time` at 1m.
 
 ## Production notes
 
@@ -2574,9 +2700,12 @@ metadata:
 - **Verify.** Before you run a downloaded `clusterctl` or manifest, check
   its SHA-256 against the digest that GitHub publishes for the release. The
   [v1.15.1 release page][rel1151] lists the assets.
-- **Label.** Give every namespace its Pod Security labels. The provider
-  manifest labels `capd-system` as `privileged`, and no other namespace
-  should carry that label.
+- **Label.** Give every namespace its Pod Security labels, at the lowest
+  level that works. The provider manifest labels `capd-system` as
+  `privileged`, and no other namespace should carry that label. The lab
+  relabels `capd-system` to keep `audit` and `warn` at `restricted`, and labels
+  the other four namespaces that `clusterctl init` creates `restricted` for
+  all three modes (step 4).
 - **Scope.** Give each identity the narrowest scope it needs. Give the
   autoscaler a ClusterRole in the management cluster for the Cluster API kinds
   it uses, and a ServiceAccount token with a ClusterRole of its own in the
@@ -2649,7 +2778,7 @@ metadata:
    With `maxSurge: 0` and `maxUnavailable: 1`, the one worker is deleted
    before its replacement is created, so the cluster has no worker for the
    time the swap takes. In the recorded run the old worker went to Deleting at
-   +50 s and the replacement was first listed at +75 s. The time with no Ready
+   +75 s and the replacement was first listed at +100 s. The time with no Ready
    worker was not measured. Pods that need a worker wait for the
    replacement. The default surge of 1 creates the new Machine first and
    keeps capacity, at the price of one more Machine's memory for a while.
@@ -2734,7 +2863,7 @@ metadata:
 [further-reading]: ../appendix/D-further-reading.md
 [labs-19-08-sh]: ../examples/security-lab/labs/19-08.sh
 [evidence-19-08-txt]: ../examples/security-lab/evidence/19-08.txt
-[50333147257]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50333147257
+[50450818884]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50450818884
 [capi-book]: https://cluster-api.sigs.k8s.io/
 [concepts]: https://cluster-api.sigs.k8s.io/user/concepts
 [quickstart]: https://cluster-api.sigs.k8s.io/user/quick-start
@@ -2744,12 +2873,14 @@ metadata:
 [hc]: https://cluster-api.sigs.k8s.io/user/guide/lifecycle/healthchecking.html
 [upgrades]: https://cluster-api.sigs.k8s.io/user/guide/lifecycle/upgrades.html
 [operate]: https://cluster-api.sigs.k8s.io/user/guide/configuration/cluster-class/operate-cluster.html
+[change-cc]: https://cluster-api.sigs.k8s.io/user/guide/configuration/cluster-class/change-clusterclass.html
 [clusterctl-configuration]: https://cluster-api.sigs.k8s.io/reference/clusterctl/configuration.html
 [kcp-crd]: https://github.com/kubernetes-sigs/cluster-api/releases/download/v1.15.1/control-plane-components.yaml
 [mapper]: https://github.com/kubernetes-sigs/cluster-api/blob/v1.15.1/test/infrastructure/kind/mapper.go
 [skew]: https://kubernetes.io/releases/version-skew-policy/
 [ref3]: https://github.com/kubernetes/autoscaler/blob/cluster-autoscaler-1.37.0/cluster-autoscaler/cloudprovider/clusterapi/README.md
 [ca-controller]: https://github.com/kubernetes/autoscaler/blob/cluster-autoscaler-1.37.0/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_controller.go
+[ca-example]: https://github.com/kubernetes/autoscaler/blob/cluster-autoscaler-1.37.0/cluster-autoscaler/cloudprovider/clusterapi/examples/deployment.yaml
 [ref4]: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
 [ref5]: https://cluster-api.sigs.k8s.io/user/guide/lifecycle/autoscaling.html
 [ref8]: https://cluster-api.sigs.k8s.io/reference/clusterctl/commands/move.html
