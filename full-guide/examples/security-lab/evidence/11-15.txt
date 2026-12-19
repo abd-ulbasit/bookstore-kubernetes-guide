@@ -1,7 +1,7 @@
-# Runner recording for 11-advanced-production-patterns/15-the-platform-api.md.
+# Runner recording for 11-advanced-production-patterns/15-platform-api-compositions-and-kro.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50331457562 (attempt 1)
-# Commit: 70c5f758c5f03aeac2a59fe15805ab028fc6bee2
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50452000387 (attempt 1)
+# Commit: 2f5aaae41cc9021400b625ee5a028511b392313b
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -57,8 +57,8 @@ resourcequota/gpus created
 networkpolicy.networking.k8s.io/default-deny created
 
 ## step 3: Crossplane v2.5.0 at the restricted level, and two functions
-$ helm repo add crossplane-stable https://charts.crossplane.io/stable >/dev/null && helm repo update crossplane-stable >/dev/null
-$ helm install crossplane crossplane-stable/crossplane --namespace p11-15-crossplane --version 2.5.0 --wait --timeout 8m   --set rbacManager.deploy=false --set image.tag="v2.5.0@sha256:c94d330a1a9db1d407ee3d8f163d8ac3bd9ae0872a3fa3e81381575fe6e05957"   --set-json 'podSecurityContextCrossplane={"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}'   --set-json 'securityContextCrossplane={"runAsUser":65532,"runAsGroup":65532,"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}' | grep -E '^(NAME|STATUS)'
+Crossplane chart 2.5.0: sha256 bba8762b21d33c76... matches the pin only
+$ helm install crossplane ./crossplane-chart.tgz --namespace p11-15-crossplane --wait --timeout 8m   --set rbacManager.deploy=false --set image.tag="v2.5.0@sha256:c94d330a1a9db1d407ee3d8f163d8ac3bd9ae0872a3fa3e81381575fe6e05957"   --set-json 'podSecurityContextCrossplane={"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}'   --set-json 'securityContextCrossplane={"runAsUser":65532,"runAsGroup":65532,"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}' | grep -E '^(NAME|STATUS)'
 NAME: crossplane
 NAMESPACE: p11-15-crossplane
 STATUS: deployed
@@ -84,7 +84,7 @@ inferenceendpoint.platform.bookstore.example.com/chat-alpha created
 
 $ kubectl -n p11-15-xp get inferenceendpoints.v1alpha1.platform.bookstore.example.com
 NAME         SYNCED   READY   RESPONSIVE   COMPOSITION               AGE
-chat-alpha   True     True    True         inferenceendpoint-alpha   3s
+chat-alpha   True     True    True         inferenceendpoint-alpha   4s
 $ kubectl -n p11-15-xp get deployments,poddisruptionbudgets,servicemonitors,httproutes,localqueues -l crossplane.io/composite=chat-alpha
 NAME                         READY   UP-TO-DATE   AVAILABLE   AGE
 deployment.apps/chat-alpha   1/1     1            1           4s
@@ -166,7 +166,7 @@ check: step 5: both versions are served and both requests are Ready: ok
 ## step 6: Composition revisions, one rollout, one request held back
 $ kubectl get compositionrevisions -l crossplane.io/composition-name=inferenceendpoint-beta
 NAME                             REVISION   XR-KIND             XR-APIVERSION                            AGE
-inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   4s
+inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   5s
 $ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com -o custom-columns=NAME:.metadata.name,POLICY:.spec.crossplane.compositionUpdatePolicy,REVISION:.spec.crossplane.compositionRevisionRef.name
 NAME         POLICY      REVISION
 chat-alpha   Automatic   inferenceendpoint-beta-bd22c25
@@ -178,8 +178,8 @@ composition.apiextensions.crossplane.io/inferenceendpoint-beta configured
 
 $ kubectl get compositionrevisions -l crossplane.io/composition-name=inferenceendpoint-beta
 NAME                             REVISION   XR-KIND             XR-APIVERSION                            AGE
-inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   7s
-inferenceendpoint-beta-ccb7937   2          InferenceEndpoint   platform.bookstore.example.com/v1beta1   3s
+inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   5s
+inferenceendpoint-beta-ccb7937   2          InferenceEndpoint   platform.bookstore.example.com/v1beta1   0s
 $ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com -o custom-columns=NAME:.metadata.name,POLICY:.spec.crossplane.compositionUpdatePolicy,REVISION:.spec.crossplane.compositionRevisionRef.name
 NAME         POLICY      REVISION
 chat-alpha   Automatic   inferenceendpoint-beta-ccb7937
@@ -249,7 +249,7 @@ InferenceEndpoint/chat-big (p11-15-xp)        True     False   Creating: Unready
 ├─ PodDisruptionBudget/chat-big (p11-15-xp)   -        -       
 └─ Service/chat-big (p11-15-xp)               -        -       
 $ kubectl -n p11-15-xp get deploy chat-big -o jsonpath='{.status.conditions[?(@.type=="ReplicaFailure")].message}{"\n"}'
-pods "chat-big-878c96d9f-xkqnn" is forbidden: exceeded quota: gpus, requested: requests.nvidia.com/gpu=2, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=2
+pods "chat-big-878c96d9f-m9lrc" is forbidden: exceeded quota: gpus, requested: requests.nvidia.com/gpu=2, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=2
 
 # The fix is in the request: two GPUs become one, which the quota (2, with chat-beta holding 1) allows.
 $ kubectl -n p11-15-xp patch inferenceendpoints.v1beta1.platform.bookstore.example.com chat-big --type=merge -p '{"spec":{"gpus":1}}'
@@ -257,9 +257,9 @@ inferenceendpoint.platform.bookstore.example.com/chat-big patched
 
 $ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com
 NAME         SYNCED   READY   RESPONSIVE   COMPOSITION              AGE
-chat-alpha   True     True    True         inferenceendpoint-beta   35s
+chat-alpha   True     True    False        inferenceendpoint-beta   35s
 chat-beta    True     True    True         inferenceendpoint-beta   20s
-chat-big     True     True    True         inferenceendpoint-beta   4s
+chat-big     True     True    True         inferenceendpoint-beta   3s
 $ kubectl -n p11-15-xp describe resourcequota gpus | grep -E 'requests.nvidia.com/gpu'
 requests.nvidia.com/gpu  2     2
 
@@ -309,7 +309,7 @@ NAMESPACE: p11-15-kro
 STATUS: deployed
 $ kubectl -n p11-15-kro get pods
 NAME                   READY   STATUS    RESTARTS   AGE
-kro-5549698f7d-dd68n   1/1     Running   0          14s
+kro-5549698f7d-k865m   1/1     Running   0          14s
 $ kubectl get crd resourcegraphdefinitions.kro.run -o jsonpath='{range .spec.versions[*]}{.name} served={.served}{"\n"}{end}'
 v1alpha1 served=true
 
@@ -347,24 +347,24 @@ inferenceendpoint.kro.bookstore.example.com/chat-kro-cpu created
 
 $ kubectl -n p11-15-kro-demo get inferenceendpoints.kro.bookstore.example.com
 NAME           STATE    READY   AGE
-chat-kro       ACTIVE   True    3s
-chat-kro-cpu   ACTIVE   True    3s
+chat-kro       ACTIVE   True    4s
+chat-kro-cpu   ACTIVE   True    4s
 $ kubectl -n p11-15-kro-demo get deployments,poddisruptionbudgets,servicemonitors,httproutes,localqueues
 NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/chat-kro       1/1     1            1           3s
-deployment.apps/chat-kro-cpu   1/1     1            1           2s
+deployment.apps/chat-kro       1/1     1            1           4s
+deployment.apps/chat-kro-cpu   1/1     1            1           3s
 
 NAME                                      MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
-poddisruptionbudget.policy/chat-kro       N/A             1                 1                     2s
-poddisruptionbudget.policy/chat-kro-cpu   N/A             1                 1                     2s
+poddisruptionbudget.policy/chat-kro       N/A             1                 1                     4s
+poddisruptionbudget.policy/chat-kro-cpu   N/A             1                 1                     3s
 
 NAME                                                AGE
-servicemonitor.monitoring.coreos.com/chat-kro       2s
-servicemonitor.monitoring.coreos.com/chat-kro-cpu   2s
+servicemonitor.monitoring.coreos.com/chat-kro       4s
+servicemonitor.monitoring.coreos.com/chat-kro-cpu   3s
 
 NAME                                               HOSTNAMES   AGE
-httproute.gateway.networking.k8s.io/chat-kro                   2s
-httproute.gateway.networking.k8s.io/chat-kro-cpu               2s
+httproute.gateway.networking.k8s.io/chat-kro                   3s
+httproute.gateway.networking.k8s.io/chat-kro-cpu               3s
 
 NAME                                 CLUSTERQUEUE   PENDING WORKLOADS   ADMITTED WORKLOADS
 localqueue.kueue.x-k8s.io/chat-kro   p11-15-gpus    0                   0
@@ -407,30 +407,30 @@ deployment.apps/chat-score created (server dry run)
 ## step 13: the footprint
 $ for f in mem-crossplane-installed mem-crossplane-loaded top-crossplane mem-kro-loaded top-kro; do printf '%s: ' "$f"; echo; cat $f.txt; done
 mem-crossplane-installed: 
-bookstore-control-plane memory 1.019GiB / 15.61GiB
+bookstore-control-plane memory 996.4MiB / 15.61GiB
 mem-crossplane-loaded: 
-bookstore-control-plane memory 1.254GiB / 15.61GiB
+bookstore-control-plane memory 1.274GiB / 15.61GiB
 top-crossplane: 
-619 MiB kube-system/kube-apiserver
-67 MiB kube-system/etcd
-67 MiB kube-system/kube-controller-manager
-63 MiB p11-15-crossplane/crossplane
-55 MiB p11-15-kueue/manager
-outside kube-system: 188 MiB
+644 MiB kube-system/kube-apiserver
+66 MiB kube-system/etcd
+65 MiB kube-system/kube-controller-manager
+61 MiB p11-15-crossplane/crossplane
+59 MiB p11-15-kueue/manager
+outside kube-system: 191 MiB
 mem-kro-loaded: 
-bookstore-control-plane memory 1.172GiB / 15.61GiB
+bookstore-control-plane memory 1.202GiB / 15.61GiB
 top-kro: 
-616 MiB kube-system/kube-apiserver
-80 MiB kube-system/kube-controller-manager
-71 MiB kube-system/etcd
-56 MiB p11-15-kueue/manager
-36 MiB p11-15-kro/kro
-outside kube-system: 119 MiB
+645 MiB kube-system/kube-apiserver
+81 MiB kube-system/kube-controller-manager
+70 MiB kube-system/etcd
+59 MiB p11-15-kueue/manager
+34 MiB p11-15-kro/kro
+outside kube-system: 121 MiB
 
-peak memory of the node container over the whole run: 1283 MiB
+peak memory of the node container over the whole run: 1304 MiB
 $ [ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this host"
-some avg10=0.00 avg60=0.00 avg300=0.00 total=12
-full avg10=0.00 avg60=0.00 avg300=0.00 total=12
+some avg10=0.00 avg60=0.00 avg300=0.00 total=247
+full avg10=0.00 avg60=0.00 avg300=0.00 total=8
 
 ## step 14: clean up
 $ kubectl -n p11-15-kro-demo delete inferenceendpoints.kro.bookstore.example.com --all --timeout=180s

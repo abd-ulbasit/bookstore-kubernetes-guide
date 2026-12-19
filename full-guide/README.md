@@ -358,6 +358,7 @@ Markdown source is authoritative.
 - [10: Platform engineering](11-advanced-production-patterns/10-platform-engineering.md): Internal Developer Platforms, **Crossplane** (XRD/Composition/claim), **Backstage**, golden paths.
 - [11: Secret delivery patterns](11-advanced-production-patterns/11-secret-delivery-patterns.md): four ways one Bookstore secret reaches a Pod, **SOPS**, **Sealed Secrets**, the **CSI** driver and **Transit**, and what each one leaves behind on the way.
 - [12: PKI and workload identity](11-advanced-production-patterns/12-pki-and-workload-identity.md): a CA hierarchy, **cert-manager** and trust-manager, ACME against Pebble, a `PodCertificateRequest` signer, **SPIFFE/SPIRE**, an **istio-csr** SVID in Istio ambient, and a non-human identity inventory.
+- [15: The platform API: compositions, kro and self-service inference](11-advanced-production-patterns/15-platform-api-compositions-and-kro.md): one self-service `InferenceEndpoint` built twice, as a **Crossplane** v2 composition and as a **kro** graph, with revisions, a **Usage** guard, an offline render check, and **Score** with a security patch.
 
 ### Part 12: Kubernetes for Machine Learning
 

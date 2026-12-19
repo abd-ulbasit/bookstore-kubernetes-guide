@@ -8,8 +8,8 @@
 > writes the children, the Composition that says what they are, and the
 > version history that every live request depends on.
 
-**Estimated time:** ~45 min read · ~25 min hands-on (the lab is scripted and
-took about 8 min on a runner)
+**Estimated time:** ~45 min read · ~25 min hands-on (the lab is scripted: in the
+recorded run the lab step took about 2 min and the whole job about 4 min)
 **Prerequisites:** [11.10](10-platform-engineering.md): the Crossplane install
 and the paved road, which this chapter does not repeat ·
 [11.02](02-operator-development.md): controllers and reconcile loops ·
@@ -103,12 +103,12 @@ request looks correct while the platform's guarantee has already broken.
 | Threat | Control this chapter teaches | Where it goes deeper |
 |---|---|---|
 | The controller that writes the children holds more rights than the request needs | Grant the controller only the kinds its expansion creates, and check the grant with `can-i` | [11.10](10-platform-engineering.md), [05.07][c0507] |
-| A bad Composition edit reaches every live request | Revisions, a Manual update policy where a change must roll out slowly, and a render diff in CI | [11.10](10-platform-engineering.md) |
-| A version change strands requests that are already running | Keep the old version served until requests move, and move them on purpose | [11.10](10-platform-engineering.md) |
-| A caller deletes a child that another request still needs | A Usage object that refuses the delete and shows who depends on the child | [11.10](10-platform-engineering.md) |
+| A bad Composition edit reaches every live request | Revisions, a Manual update policy where a change must roll out slowly, and a render diff in CI | [Step 6](#step-6-composition-revisions-one-rollout-one-request-held-back) |
+| A version change strands requests that are already running | Keep the old version served until requests move, and move them on purpose | [Step 5](#step-5-a-second-api-version-with-the-old-request-kept); 11.13 <!-- link-later: 11.13 --> |
+| A caller deletes a child that another request still needs | A Usage object that refuses the delete and shows who depends on the child | [Step 8](#step-8-a-usage-refuses-a-delete) |
 | One request drains the shared GPU quota | A ResourceQuota per tenant namespace, owned by the platform and not by the team | [12.16][c1216] |
 | A workload spec has no security context | The expansion, or a patch template, writes the baseline into every Pod it creates | [05.02][c0502] |
-| An alpha API changes under the platform | Pin each version, and turn an alpha flag on only with a recorded reason | [11.10](10-platform-engineering.md) |
+| An alpha API changes under the platform | Pin each version, and turn an alpha flag on only with a recorded reason | [What alpha means for adopting kro](#what-alpha-means-for-adopting-kro) |
 
 Each threat, with its evidence, follows.
 
@@ -136,7 +136,16 @@ revisions according to its `compositionUpdatePolicy`, which defaults to
 `Automatic`. Set `Manual` on a request when a change should reach that request
 only when someone moves it. Selecting revisions by label, with
 `compositionRevisionSelector`, lets a group of requests move together. The
-docs describe that, and the lab does not run it. Render the Composition in CI
+docs describe that, and the lab does not run it. These fields sit under
+`spec.crossplane` on the request, so anyone who can write the request can set
+them, whether to pin a revision with a known flaw or to name another
+Composition. A control the requester can edit is a convenience, not a
+boundary. The [XRD page][xrd] documents `enforcedCompositionRef`,
+`defaultCompositionRef` and `defaultCompositionUpdatePolicy` as XRD settings,
+and a platform that must hold the choice sets `enforcedCompositionRef`, or
+limits who may write the request with RBAC. The lab does not run either, and
+the XRD page shows them in its v1 examples, so check the v2 field path before
+you rely on one. Render the Composition in CI
 with `crossplane composition render`, and review the diff against the version
 on the main branch before it merges. Revision garbage collection is an alpha
 feature behind a flag.
@@ -373,20 +382,41 @@ a Composition, so the chapter makes no comparison.
 This part runs the platform API on a one-node kind cluster. The lab is
 [labs/11-15.sh][lab-script], and every output block below is copied from its
 recording, [evidence/11-15.txt][lab-evidence], in the order the recording shows
-it. A line that reads `# ...` marks lines left out. Commands you run are in
-`bash` blocks. A step that fails on purpose is labelled deliberate, in the
-script and here.
+it, except the memory block in the lab header, which step 13 prints. A line
+that reads `# ...` marks lines left out. Commands you run are in `bash`
+blocks. A step that fails on purpose is labelled deliberate, in the script and
+here.
 
-The script is 1,009 lines, and about two thirds of it is manifests: the
-Composition, the RGD, the XRDs and the ClusterRoles. The script writes each
-manifest to a file and applies it. This part prints every manifest that a step
-applies, in full, where the step applies it, so no step relies on a file you
-cannot see here. A fence without a `kind:` line is a fragment or a values file.
+The script is 1,013 lines, and about half of it is manifests (533 of the 1,013
+lines): the Composition, the RGD, the XRDs and the ClusterRoles. The script
+writes each manifest to a file and applies it. This part prints a manifest in
+full where a step first applies it. Five files are not printed again. Four
+Compositions are derived from a printed one, and the typo RGD is derived from
+the RGD, each by the change that its step states. The downloads, which are the
+Gateway API and ServiceMonitor manifests, the Kueue chart, the Crossplane
+chart and the two tool binaries, are not printed, and their URLs and SHA-256
+values are in the script. A fence without a `kind:` line is a fragment or a
+values file.
+
+**To run it yourself.** Create the guide's kind cluster, as the header of
+[cluster-restricted-default.yaml][kind-config]
+says, from the `full-guide/` directory. Then run the script from the
+repository root, with that cluster as the current kubectl context:
+
+```bash
+bash full-guide/examples/security-lab/labs/11-15.sh
+```
+
+The script refuses any context whose name does not start with `kind-`. It
+needs a local Docker engine, because `crossplane composition render` runs its
+functions in Docker, and it refuses a remote one. It also needs `kubectl`,
+`helm`, `curl`, `jq` and `tar`. The script installs and removes everything
+itself, and it fetches the two tool binaries into a temporary directory.
 
 ### Lab header
 
 **Lab tier:** A (kind). **Recording:** a runner recording, not the lab host:
-[run 50331457562][run-url]. Run it only against a kind cluster that you own.
+[run 50452000387][run-url]. Run it only against a kind cluster that you own.
 
 - Cluster: kind v0.33.0 with one node, on the `kindest/node` image for
   Kubernetes v1.37.0, pinned by the digest in the block after this list.
@@ -396,16 +426,18 @@ cannot see here. A fence without a `kind:` line is a fragment or a values file.
 - kro 0.10.0 (alpha), Kueue 0.21.1, Gateway API v1.7.0, score-k8s 0.25.0.
 - The runner was `ubuntu-latest` with 4 vCPU and about 16 GiB of memory, and
   the job went through `lab-on-runner.yml`.
-- Cleanup: step 14 of the script is the cleanup. The Crossplane and kro CRDs
-  go with the cluster.
+- Cleanup: step 14 of the script is the cleanup, and an exit trap removes the
+  rest. The CRDs of Gateway API, the ServiceMonitor, Kueue, Crossplane and kro
+  stay in the cluster, so delete the kind cluster when you are done.
 
 ```text
 kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 ```
 
-The kind node is a container. A run takes about 8 minutes on the runner. The
-render check in step 7 runs its function containers on the host's Docker, so
-the script refuses a remote Docker engine.
+The kind node is a container. In the recorded run the lab step took about 2
+minutes, and the whole job about 4 minutes, on the runner. The render check in
+step 7 runs its function containers on the host's Docker, so the script
+refuses a remote Docker engine.
 
 **Memory,** measured on the node container with `docker stats`, control plane
 included. Step 13 of the script prints it at the end:
@@ -416,25 +448,25 @@ for f in mem-crossplane-installed mem-crossplane-loaded top-crossplane mem-kro-l
 
 <!-- gate: output -->
 ```text
-bookstore-control-plane memory 1.019GiB / 15.61GiB
+bookstore-control-plane memory 996.4MiB / 15.61GiB
 # ...
-bookstore-control-plane memory 1.254GiB / 15.61GiB
+bookstore-control-plane memory 1.274GiB / 15.61GiB
 # ...
-outside kube-system: 188 MiB
+outside kube-system: 191 MiB
 # ...
-bookstore-control-plane memory 1.172GiB / 15.61GiB
+bookstore-control-plane memory 1.202GiB / 15.61GiB
 # ...
-outside kube-system: 119 MiB
+outside kube-system: 121 MiB
 
-peak memory of the node container over the whole run: 1283 MiB
+peak memory of the node container over the whole run: 1304 MiB
 ```
 
-The node container used 1.019 GiB after the Crossplane install, 1.254 GiB with
-three endpoints, and 1.172 GiB with kro and its endpoints, Kueue included. The
-sampled peak was 1283 MiB. The workloads outside `kube-system` used 188 MiB
-with Crossplane, and 119 MiB with kro. The memory pressure counter that the
-script read from `/proc/pressure/memory` stood at 12 microseconds in total
-for both `some` and `full`. All of that is under the 4.4 GiB that
+The node container used 996.4 MiB after the Crossplane install, 1.274 GiB with
+three endpoints, and 1.202 GiB with kro and its endpoints, Kueue included. The
+sampled peak was 1304 MiB. The workloads outside `kube-system` used 191 MiB
+with Crossplane, and 121 MiB with kro. The memory pressure counter that the
+script read from `/proc/pressure/memory` stood at 247 microseconds in total
+for `some` and 8 for `full`. All of that is under the 4.4 GiB that
 [12.20][c1220] counts as free on a 7 GiB laptop. The figures leave out Docker's
 own overhead and the containers that `crossplane composition render` starts,
 which the lab did not measure.
@@ -661,6 +693,20 @@ resourcequota/gpus created
 networkpolicy.networking.k8s.io/default-deny created
 ```
 
+The baseline in [02.06](../02-networking/06-network-policies.md) asks for a
+default-deny NetworkPolicy and explicit allow rules in every namespace. This
+lab does not meet it in full, and the gaps are these. The four namespaces
+`p11-15-crossplane`, `p11-15-kueue`, `p11-15-kro` and `p11-15-score` carry no
+NetworkPolicy. For the Crossplane and Kueue namespaces the reason is that the
+API server calls their webhooks from an address that a policy cannot select
+by label, and the lab left them without a policy for that reason. The lab
+wrote no policy for kro or for the Score namespace, and it tested no network
+path in either. The two endpoint namespaces are default-deny with no allow
+rule at all, so the paths that Prometheus uses to scrape an endpoint and that
+a Gateway uses to route to it are blocked. The lab never sent traffic to an
+endpoint, so the block did not show. A real expansion would add allow rules
+for scrape and route, and the Cited, not run list has them.
+
 An `InferenceEndpoint` expands to six child objects: a Deployment, a Service, a
 PodDisruptionBudget, a ServiceMonitor, an HTTPRoute and a LocalQueue. Step 4
 shows them created by one request.
@@ -674,9 +720,20 @@ this lab adds. The image tag takes the index digest of the v2.5.0 core image.
 The RBAC manager is turned off, and the two `--set-json` flags set the pod and
 container security contexts that the chart exposes.
 
+The chart is the one download that gets its own check here. The script
+fetches `crossplane-2.5.0.tgz` from the chart repository, compares it with a
+pinned SHA-256, and installs from the file, so a changed file in the
+repository cannot reach the cluster. The pin matches the digest that the
+repository index lists for 2.5.0. The script compares the file with the pin
+only.
+
+<!-- gate: output -->
+```text
+Crossplane chart 2.5.0: sha256 bba8762b21d33c76... matches the pin only
+```
+
 ```bash
-helm repo add crossplane-stable https://charts.crossplane.io/stable >/dev/null && helm repo update crossplane-stable >/dev/null
-helm install crossplane crossplane-stable/crossplane --namespace p11-15-crossplane --version 2.5.0 --wait --timeout 8m \
+helm install crossplane ./crossplane-chart.tgz --namespace p11-15-crossplane --wait --timeout 8m \
   --set rbacManager.deploy=false --set image.tag="v2.5.0@sha256:c94d330a1a9db1d407ee3d8f163d8ac3bd9ae0872a3fa3e81381575fe6e05957" \
   --set-json 'podSecurityContextCrossplane={"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}' \
   --set-json 'securityContextCrossplane={"runAsUser":65532,"runAsGroup":65532,"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}' | grep -E '^(NAME|STATUS)'
@@ -1100,6 +1157,13 @@ The HTTPRoute names a Gateway, `inference` in `p11-15-gateway`, that the lab
 does not install. The route is accepted and routes nothing. Routing belongs to
 [12.15][c1215].
 
+The template sets no `serviceAccountName`, so the endpoint's Pod runs as the
+namespace's `default` ServiceAccount. The baseline in [05.02][c0502] asks for
+a ServiceAccount of its own. The lab keeps `default` to stay small, and it
+mounts no token into the Pod (`automountServiceAccountToken: false`), so the
+Pod holds no credential for the API server. A real expansion would add a
+ServiceAccount child per endpoint.
+
 #### One request
 
 The request is an `InferenceEndpoint` named `chat-alpha` in `p11-15-xp`. It
@@ -1135,7 +1199,7 @@ kubectl -n p11-15-xp get inferenceendpoints.v1alpha1.platform.bookstore.example.
 <!-- gate: output -->
 ```text
 NAME         SYNCED   READY   RESPONSIVE   COMPOSITION               AGE
-chat-alpha   True     True    True         inferenceendpoint-alpha   3s
+chat-alpha   True     True    True         inferenceendpoint-alpha   4s
 ```
 
 The children carry the label `crossplane.io/composite`, set to the request
@@ -1173,6 +1237,12 @@ kubectl -n p11-15-xp get services -l crossplane.io/composite=chat-alpha -o custo
 NAME         PORT   TARGET
 chat-alpha   8000   http
 ```
+
+The PodDisruptionBudget shows `ALLOWED DISRUPTIONS 1` on an endpoint with one
+replica. `maxUnavailable: 1` lets a drain evict the only Pod, so at the
+default replica count this budget protects nothing. A real expansion would tie
+the budget to the replicas, for example with `minAvailable`. The lab keeps the
+simple form.
 
 The request writes its URL to its status. The Service name and port in the URL
 match the Service child. A check at the end of step 4 confirms that the request
@@ -1318,8 +1388,9 @@ kubectl apply -f comp-alpha-edited.yaml
 The Composition "inferenceendpoint-alpha" is invalid: spec.compositeTypeRef: Invalid value: Value is immutable
 ```
 
-The request written before the change can no longer use that Composition.
-Its `Synced` condition shows why:
+The refused edit changed nothing. The XRD's move of the referenceable version
+to `v1beta1`, in the apply above, is what left the request on a Composition for
+`v1alpha1`, and its `Synced` condition shows it:
 
 ```bash
 kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com chat-alpha -o jsonpath='{range .status.conditions[?(@.type=="Synced")]}{.status} {.reason} {.message}{"\n"}{end}'
@@ -1473,8 +1544,18 @@ field.
 Only one version can be referenceable at a time. The XRD moved that role to
 `v1beta1`, so every Composition has to name the version it composes. The `None`
 conversion strategy only rewrites `apiVersion` when serving a different
-version ([CRD versioning][crdver]). That fits the `v1alpha1` view above, which
-shows no `gpus` value.
+version, and it does not carry fields across ([CRD versioning][crdver]). The
+`v1alpha1` view above shows no `gpus` value because the `v1alpha1` schema does
+not define the field, and the structural schema prunes a field that a version
+does not define.
+
+That leaves a hazard for the people who run the platform. A client or tool
+that reads `chat-beta` through `v1alpha1` and writes it back through
+`v1alpha1` sends an object with no `gpus`, so the write silently removes the
+new field. Move clients to the newest served version before a field that
+matters is added. The lab did not run that read-modify-write, and it did not
+add a field with a default. That case is not recorded, so the chapter makes
+no claim about it.
 
 A change that is not an addition is a breaking change. The XRD page points to
 two options: a conversion webhook for a schema change, or a new XRD, which it
@@ -1499,7 +1580,7 @@ kubectl get compositionrevisions -l crossplane.io/composition-name=inferenceendp
 <!-- gate: output -->
 ```text
 NAME                             REVISION   XR-KIND             XR-APIVERSION                            AGE
-inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   4s
+inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   5s
 ```
 
 ```bash
@@ -1541,8 +1622,8 @@ kubectl get compositionrevisions -l crossplane.io/composition-name=inferenceendp
 <!-- gate: output -->
 ```text
 NAME                             REVISION   XR-KIND             XR-APIVERSION                            AGE
-inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   7s
-inferenceendpoint-beta-ccb7937   2          InferenceEndpoint   platform.bookstore.example.com/v1beta1   3s
+inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   5s
+inferenceendpoint-beta-ccb7937   2          InferenceEndpoint   platform.bookstore.example.com/v1beta1   0s
 ```
 
 ```bash
@@ -1598,6 +1679,13 @@ with `spec.crossplane.compositionRevisionSelector.matchLabels`, and the
 [docs][rev] use a `channel` label for that. Revision garbage collection is
 alpha in v2.5.0, behind the `--enable-composition-revision-gc` flag
 ([release notes][v250]).
+
+Read the patch above as the requester's power, not the platform's. The
+`compositionUpdatePolicy` and `compositionRevisionRef` fields are on the
+request, so a team that can write its request can pin it to an old revision or
+unpin it. The platform holds the choice with `enforcedCompositionRef` on the
+XRD, or with RBAC on the request. The lab ran neither, so this is cited, not
+run.
 
 ### Step 7: crossplane composition render as a CI check
 
@@ -1865,7 +1953,7 @@ kubectl -n p11-15-xp get deploy chat-big -o jsonpath='{.status.conditions[?(@.ty
 
 <!-- gate: output -->
 ```
-pods "chat-big-878c96d9f-xkqnn" is forbidden: exceeded quota: gpus, requested: requests.nvidia.com/gpu=2, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=2
+pods "chat-big-878c96d9f-m9lrc" is forbidden: exceeded quota: gpus, requested: requests.nvidia.com/gpu=2, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=2
 ```
 
 The fix belongs in the request. Two GPUs become one, which fits the quota with
@@ -1880,7 +1968,10 @@ kubectl -n p11-15-xp patch inferenceendpoints.v1beta1.platform.bookstore.example
 inferenceendpoint.platform.bookstore.example.com/chat-big patched
 ```
 
-The three endpoints are now Ready, and the quota table shows 2 of 2 held:
+The three endpoints are now Ready, and the quota table shows 2 of 2 held.
+The `RESPONSIVE` column of `chat-alpha` reads `False` in this run, while
+`SYNCED` and `READY` stay `True`. The run did not record why, so the chapter
+makes no claim about the cause:
 
 ```bash
 kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com
@@ -1889,9 +1980,9 @@ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.c
 <!-- gate: output -->
 ```
 NAME         SYNCED   READY   RESPONSIVE   COMPOSITION              AGE
-chat-alpha   True     True    True         inferenceendpoint-beta   35s
+chat-alpha   True     True    False        inferenceendpoint-beta   35s
 chat-beta    True     True    True         inferenceendpoint-beta   20s
-chat-big     True     True    True         inferenceendpoint-beta   4s
+chat-big     True     True    True         inferenceendpoint-beta   3s
 ```
 
 ```bash
@@ -2145,7 +2236,7 @@ kubectl -n p11-15-kro get pods
 <!-- gate: output -->
 ```
 NAME                   READY   STATUS    RESTARTS   AGE
-kro-5549698f7d-dd68n   1/1     Running   0          14s
+kro-5549698f7d-k865m   1/1     Running   0          14s
 ```
 
 ```bash
@@ -2468,8 +2559,8 @@ kubectl -n p11-15-kro-demo get inferenceendpoints.kro.bookstore.example.com
 <!-- gate: output -->
 ```
 NAME           STATE    READY   AGE
-chat-kro       ACTIVE   True    3s
-chat-kro-cpu   ACTIVE   True    3s
+chat-kro       ACTIVE   True    4s
+chat-kro-cpu   ACTIVE   True    4s
 ```
 
 The instances' children are a Deployment, a PodDisruptionBudget, a
@@ -2484,8 +2575,8 @@ kubectl -n p11-15-kro-demo get deployments,poddisruptionbudgets,servicemonitors,
 <!-- gate: output -->
 ```
 NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/chat-kro       1/1     1            1           3s
-deployment.apps/chat-kro-cpu   1/1     1            1           2s
+deployment.apps/chat-kro       1/1     1            1           4s
+deployment.apps/chat-kro-cpu   1/1     1            1           3s
 # ...
 NAME                                 CLUSTERQUEUE   PENDING WORKLOADS   ADMITTED WORKLOADS
 localqueue.kueue.x-k8s.io/chat-kro   p11-15-gpus    0                   0
@@ -2727,8 +2818,10 @@ removes what the run made. It deletes the two kro endpoints, the kro graph
 definition and three namespaces. An exit trap in the script removes the rest:
 the Helm releases for Crossplane, kro and Kueue, the ClusterQueue and the
 ResourceFlavor, the two ClusterRoles and the fake GPU on the node, and the
-remaining namespaces. The Gateway API, ServiceMonitor, Crossplane and kro CRDs
-go with the cluster.
+remaining namespaces, and the Crossplane Function, DeploymentRuntimeConfig and
+Usage objects. The trap does not remove the Gateway API, ServiceMonitor,
+Kueue, Crossplane and kro CRDs. A kind cluster that you keep still holds them,
+so delete the kind cluster when you are done.
 
 ```bash
 kubectl -n p11-15-kro-demo delete inferenceendpoints.kro.bookstore.example.com --all --timeout=180s
@@ -2805,6 +2898,14 @@ did not run them, so each has a source and no output here.
 - **Label-selected revisions.** A request can pick its Composition revision
   with `spec.crossplane.compositionRevisionSelector.matchLabels`. The docs use
   a `channel` label as the example ([docs][rev]).
+- **Allow rules for scrape and route.** The two endpoint namespaces are
+  default-deny with no allow rule, and no request was sent to an endpoint. A
+  real expansion adds an allow rule for Prometheus to scrape the Pod and one
+  for the Gateway to route to it.
+- **Who may choose the Composition.** `enforcedCompositionRef`,
+  `defaultCompositionRef` and `defaultCompositionUpdatePolicy` on the XRD, and
+  RBAC on the request, keep a team from pinning or choosing a revision itself
+  ([XRD page][xrd]). The lab ran none of them.
 - **A real Gateway.** Routing through a Gateway is outside this chapter. The
   Gateway API release this guide pins is v1.7.0 ([release][gwrel]). The lab's
   HTTPRoute points at a Gateway that does not exist, and [12.15][c1215] covers
@@ -2930,7 +3031,11 @@ backup and audit treat these objects as data, and an operator can answer
 > Composition in CI with `crossplane composition render` and diff the output
 > against a committed golden file, as step 7 does. A diff that changes a
 > workload fails the check, and a reviewer reads the change before the golden
-> file is updated.
+> file is updated. The revision fields on a request (`compositionRef`,
+> `compositionRevisionRef` and `compositionUpdatePolicy`) are writable by
+> whoever can write the request, so the platform sets `enforcedCompositionRef`
+> on the XRD, or limits RBAC on the request, to hold the choice. The [XRD
+> page][xrd] documents it. The lab did not run it.
 
 > **In production: upgrade one minor at a time, and pin functions by digest.**
 > Upgrade Crossplane one minor version at a time. The v2.5.0 release notes
@@ -3283,7 +3388,8 @@ spec:
 [c1302]: ../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md
 [lab-script]: ../examples/security-lab/labs/11-15.sh
 [lab-evidence]: ../examples/security-lab/evidence/11-15.txt
-[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50331457562
+[kind-config]: ../examples/security-lab/kind/cluster-restricted-default.yaml
+[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50452000387
 [pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
 [psa]: https://kubernetes.io/docs/concepts/security/pod-security-admission/
 [crdver]: https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/
