@@ -8,7 +8,9 @@ import "context"
 // Secret. The upgrade test runs it first, then replaces it with the default build.
 const Version = "v1"
 
-func (r *Reconciler) inputs(_ context.Context, _ *Shelf) (string, bool, error) { return "", true, nil }
+func (r *Reconciler) inputs(_ context.Context, _ *Shelf) (string, inputState, error) {
+	return "", inputsOK, nil
+}
 
 func render(s *Shelf, _ string) map[string]string {
 	return map[string]string{"title": s.Spec.Title, "controller": Version}

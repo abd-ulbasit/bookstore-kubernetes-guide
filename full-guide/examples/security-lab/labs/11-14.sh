@@ -15,7 +15,10 @@
 # caught. It then shows leader handover with and without release-on-cancel
 # (both are clean exits; no crash is simulated), the secure metrics endpoint
 # (refused without a token), a client-go tool and the same tool in Python, and
-# a stale write refused with 409. It refuses to start if an image tagged
+# a stale write refused with 409. Two steps show the controller refusing to be
+# a confused deputy: a Shelf that names a Secret that has not opted in (step
+# 12b), and a Shelf named after a ConfigMap that it does not control, deleted
+# while the ConfigMap stays (step 12c). It refuses to start if an image tagged
 # shelf-controller:v1, :v2 or :v2-bug is already in the local Docker image store,
 # and on exit it removes those three images it built.
 #
@@ -87,6 +90,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# fail MESSAGE: a silent check that does not hold stops the script here, before
+# the artefact is used. The EXIT trap above still cleans up.
+fail() { echo "FAILED: $*" >&2; exit 1; }
+
 # fetch URL FILE SHA256: download, check, say so.
 fetch() {
   curl -fsSL --retry 3 -o "$2" "$1" || { echo "download failed: $1" >&2; exit 2; }
@@ -111,6 +118,7 @@ cp -R "$EX" src
 run <<'CMD'
 (cd src && go mod verify)
 CMD
+(cd src && go mod verify) >/dev/null 2>&1 || fail "go mod verify: a module does not match go.sum"
 
 echo '## part A: envtest, no cluster'
 echo '## step 2: setup-envtest lists Kubernetes 1.37 binaries for darwin-arm64 (a Mac) and fetches this host'"'"'s'
@@ -125,6 +133,7 @@ if [ "$index" = "$ENVTEST_SHA512" ]; then echo "envtest-releases.yaml: the index
 else echo "envtest-releases.yaml: HASH MISMATCH" >&2; exit 2; fi
 echo
 export KUBEBUILDER_ASSETS=$(setup-envtest use "$ENVTEST_K8S" --bin-dir "$work/envtest" -p path 2>/dev/null)
+[ -x "$KUBEBUILDER_ASSETS/kube-apiserver" ] || fail "setup-envtest did not leave a checked kube-apiserver at $KUBEBUILDER_ASSETS"
 run <<'CMD'
 ls "$KUBEBUILDER_ASSETS" && "$KUBEBUILDER_ASSETS/kube-apiserver" --version
 CMD
@@ -167,6 +176,9 @@ echo '## step 6: the Python client from hash-pinned requirements'
 run <<'CMD'
 python3 --version && python3 -m venv venv && ./venv/bin/pip install --quiet --disable-pip-version-check --require-hashes -r src/python/requirements.txt && ./venv/bin/pip list 2>/dev/null | grep -i '^kubernetes '
 CMD
+# Silent guard: the install above must have passed --require-hashes. Running it
+# again changes nothing when it did, and fails when it did not.
+./venv/bin/pip install --quiet --disable-pip-version-check --require-hashes -r src/python/requirements.txt >/dev/null 2>&1 || fail "the Python requirements did not install against their hashes"
 
 echo '## part B: a one-node kind cluster of this lab'"'"'s own'
 cat > kind.yaml <<YAML
@@ -253,6 +265,68 @@ echo '## step 12, the fix: back to v2, the same test passes'
 run <<CMD
 kubectl -n $CTL set image deploy/shelf-controller manager=shelf-controller:v2 && kubectl -n $CTL rollout status deploy/shelf-controller --timeout=120s | tail -1
 cs --test-dir src/tests/chainsaw/secret-later
+CMD
+
+echo '## step 12b (deliberate): a Shelf names a Secret that has not opted in; the controller refuses it'
+run <<CMD
+kubectl -n $APPS apply -f - <<'YAML' >/dev/null
+apiVersion: v1
+kind: Secret
+metadata:
+  name: private-isbn
+stringData:
+  isbn: "9780000000099"
+---
+apiVersion: lab.bookstore.example/v1alpha1
+kind: Shelf
+metadata:
+  name: peek
+spec: {title: Peek, isbnSecret: private-isbn}
+YAML
+kubectl -n $APPS wait shelf/peek --for=jsonpath='{.status.conditions[0].reason}'=SecretNotAllowed --timeout=60s
+kubectl -n $APPS get shelf peek -o jsonpath='{.status.conditions[0].status}{" "}{.status.conditions[0].reason}{": "}{.status.conditions[0].message}{"\n"}'
+kubectl -n $APPS get configmap peek-shelf
+echo "ConfigMaps in the namespace that hold the Secret's ISBN: \$(kubectl -n $APPS get configmap -o json | grep -c 9780000000099)"
+CMD
+echo '## step 12b, the Secret opts in with a label and the same Shelf becomes Ready'
+run <<CMD
+kubectl -n $APPS label secret private-isbn lab.bookstore.example/shelf-input=true
+kubectl -n $APPS wait shelf/peek --for=jsonpath='{.status.conditions[0].reason}'=Reconciled --timeout=90s
+kubectl -n $APPS get configmap peek-shelf -o jsonpath='{.data.isbn}{"\n"}'
+kubectl -n $APPS delete shelf peek --wait=true && kubectl -n $APPS delete secret private-isbn
+CMD
+
+echo '## step 12c (deliberate): a Shelf named after a ConfigMap it does not control; the controller leaves it alone'
+run <<CMD
+kubectl -n $APPS create configmap clash-shelf --from-literal=owner="another team" >/dev/null
+kubectl -n $APPS create configmap clash-receipt --from-literal=owner="another team" >/dev/null
+kubectl -n $APPS apply -f - <<'YAML' >/dev/null
+apiVersion: v1
+kind: Secret
+metadata:
+  name: clash-isbn
+  labels: {lab.bookstore.example/shelf-input: "true"}
+stringData:
+  isbn: "9780000000101"
+---
+apiVersion: lab.bookstore.example/v1alpha1
+kind: Shelf
+metadata:
+  name: clash
+spec: {title: Clash, isbnSecret: clash-isbn}
+YAML
+kubectl -n $APPS wait shelf/clash --for=jsonpath='{.status.conditions[0].reason}'=ConfigMapConflict --timeout=60s
+kubectl -n $APPS get shelf clash -o jsonpath='{.status.conditions[0].status}{" "}{.status.conditions[0].reason}{": "}{.status.conditions[0].message}{"\n"}'
+kubectl -n $APPS get configmap clash-shelf -o jsonpath='{.data}{" ownerReferences="}{.metadata.ownerReferences}{"\n"}'
+CMD
+echo '## step 12c, delete the Shelf: the deletion completes and both foreign ConfigMaps are still there'
+run <<CMD
+kubectl -n $APPS delete shelf clash --wait=true --timeout=60s
+sleep 15
+kubectl -n $APPS get configmap clash-shelf clash-receipt -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.data}{"\n"}{end}'
+kubectl -n $APPS get configmap -o name | grep clash | sed -E 's/receipt-[a-z0-9]{5}\$/receipt-xxxxx/'
+kubectl -n $APPS get configmap -o name | grep 'clash-receipt-' | xargs kubectl -n $APPS delete >/dev/null
+kubectl -n $APPS delete configmap clash-shelf clash-receipt >/dev/null && kubectl -n $APPS delete secret clash-isbn
 CMD
 
 LEASE=shelf-controller.lab.bookstore.example
@@ -350,6 +424,7 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: tool-isbn
+  labels: {lab.bookstore.example/shelf-input: "true"}
 stringData:
   isbn: "9780000000033"
 YAML
