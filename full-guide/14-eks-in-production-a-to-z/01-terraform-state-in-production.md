@@ -74,9 +74,9 @@ Platform itself was introduced in
 its single-region EKS substrate sits under
 [`../examples/bookstore-platform/terraform/`](../examples/bookstore-platform/terraform/).
 The example tree ships `bootstrap-state.sh` and `backend-s3.tf.example`
-as artifacts; this chapter walks through them. For the next step, with no
-cloud account, [10.02][c-10-02] splits one state by blast radius, pins module
-refs and counts what a plan costs.
+as artifacts; this chapter walks through them. For the same ideas with no
+cloud account, see [10.02][c-10-02], which splits one state by blast radius,
+pins module refs and counts what a plan costs.
 
 ## Mental model
 

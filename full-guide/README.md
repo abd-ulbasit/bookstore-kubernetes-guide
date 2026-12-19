@@ -314,7 +314,7 @@ Markdown source is authoritative.
 - [04: GitOps with Argo CD](07-delivery/04-gitops-argocd.md)
 - [05: Progressive delivery](07-delivery/05-progressive-delivery.md)
 - [06: Flux in practice](07-delivery/06-flux-in-practice.md)
-- [07: Preview environments and upgrade waves](07-delivery/07-preview-environments-and-upgrade-waves.md)
+- [07: Preview environments and fleet upgrade waves](07-delivery/07-preview-environments-and-upgrade-waves.md)
 
 ### Part 08: Day-2 Operations
 
@@ -483,7 +483,7 @@ Markdown source is authoritative.
 - [08: Feature flags and dark launches](15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md): decoupling deploy from release: a binary ships dark (new code in production, disabled by a flag), then a targeted flag flip rolls the feature to a cohort, then wider, then 100%; the four flag use-cases (dark launch / canary by cohort / A-B / kill switch); Flagsmith vs LaunchDarkly vs Unleash vs OpenFeature.
 - [09: Hotfix workflow and breakglass](15-day-to-day-production-ops/09-hotfix-workflow-and-breakglass.md): the emergency lane when normal CI/CD is too slow to mitigate a P0: branch-protection bypass via repo admin, CI fast-path that keeps `scan` but skips slow integration suites, a breakglass IAM role with 1-hour TTL + every action audited to CloudTrail, and the post-incident cleanup.
 - [10: Incident response & on-call](15-day-to-day-production-ops/10-incident-response-and-on-call.md): the full lifecycle (detect → triage → resolve → learn), each phase with its operationalising artefact (Alertmanager → PagerDuty, severity matrix, runbook + IC discipline, blameless postmortem); the three production traps: alerts without runbooks, services without owners, and the "we'll write the postmortem next week" trap.
-- [11: Day-to-day production operations](15-day-to-day-production-ops/11-day-to-day-production-ops.md): the weekly / monthly / quarterly cadence that turns "we ship code" into "we own production": cost reviews every Monday, capacity reviews bi-weekly Friday, on-call reviews weekly, postmortem reviews monthly; scaling decisions, the 90-day check-in, and three production traps; plus one guarded auto-remediation started by an alert, and toil counted from the alert history.
+- [11: Day-to-day production operations](15-day-to-day-production-ops/11-day-to-day-production-ops.md): the weekly / monthly / quarterly cadence that turns "we ship code" into "we own production": cost reviews every Monday, capacity reviews bi-weekly Friday, on-call reviews weekly, postmortem reviews monthly; scaling decisions, the 90-day check-in, and three production traps; plus guarded auto-remediation started by an alert (dry-run, rate limit, kill switch, one-run approval, audit record), and toil counted from the alert history.
 - [12: Capstone: the first 90 days running production](15-day-to-day-production-ops/12-capstone-first-90-days.md): synthesising chapters 15.01–15.11 into a structured 90-day plan for a team taking over a production Bookstore Platform v2: weeks 1–4 (orient + on-call shadowing), weeks 5–8 (own the change discipline), weeks 9–12 (own production), with explicit checkpoints, deliverables, and the readiness scorecard.
 
 ### Appendix

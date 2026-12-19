@@ -428,7 +428,6 @@ future tooling but don't help indexing.
 
 **`autoscaling`** (7): [02.03: DNS and service discovery](../02-networking/03-dns-and-discovery.md) · [06.04: Autoscaling](../06-production-readiness/04-autoscaling.md) · [06.06: Capacity and cost](../06-production-readiness/06-capacity-and-cost.md) · [10.06: Node autoscaling, cost & multi-cloud](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) · [12.06: Model serving and inference](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md) · [12.14: Autoscaling and cold start for inference](../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md) · [15.11: Day-to-day production operations](../15-day-to-day-production-ops/11-day-to-day-production-ops.md)
 
-
 #### B
 
 **`backstage`** (2): [11.10: Platform engineering](../11-advanced-production-patterns/10-platform-engineering.md) · [13.11, Developer portal: Backstage scaffolder + software catalog + tech docs](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md)
@@ -438,7 +437,6 @@ future tooling but don't help indexing.
 **`batch`** (4): [01.07: Jobs and CronJobs](../01-core-workloads/07-jobs-and-cronjobs.md) · [12.03: Batch and gang scheduling](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md) · [12.04: Distributed training](../12-kubernetes-for-machine-learning/04-distributed-training.md) · [12.07: ML pipelines and workflows](../12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md)
 
 **`bookstore-v2`** (12): [13.01, Bookstore 2.0: from toy to platform](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md) · [13.02: Tenancy model and onboarding via Crossplane](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md) · [13.03: Multi-region active-active](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md) · [13.04, Real auth: Keycloak OIDC + IRSA + Istio JWT](../13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md) · [13.05: Search and product discovery](../13-grand-capstone-bookstore-platform/05-search-and-product-discovery.md) · [13.06: Payments and event sourcing](../13-grand-capstone-bookstore-platform/06-payments-and-event-sourcing.md) · [13.07, Edge: Istio Gateway + Coraza WAF + per-tenant rate limiting](../13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md) · [13.08, Real ML loop: training -> registry -> serving -> drift -> retrain](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md) · [13.09, Observability: OpenTelemetry traces + Loki logs + Prometheus metrics + Grafana dashboards](../13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md) · [13.10, Cost: OpenCost per-tenant, per-cluster, per-region](../13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md) · [13.11, Developer portal: Backstage scaffolder + software catalog + tech docs](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md) · [13.12, Day-2: runbook + on-call playbook + DR drill + chaos game-day](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)
-
 
 #### C
 
@@ -486,7 +484,6 @@ future tooling but don't help indexing.
 
 **`cvss`** (2): [18.01: Threat modelling as a method](../18-devsecops-practice/01-threat-modelling-as-a-method.md) · [18.04: Vulnerability management at scale](../18-devsecops-practice/04-vulnerability-management-at-scale.md)
 
-
 #### D
 
 **`day-2`** (48) - [05.00 - The attacker's view](../05-security/00-the-attackers-view.md) · [05.01 - Authentication, authorization, RBAC](../05-security/01-authn-authz-rbac.md) · [05.02 - Pod security](../05-security/02-pod-security.md) · [05.03 - Supply chain security](../05-security/03-supply-chain.md) · [05.04 - Secrets at rest and in use](../05-security/04-secrets-and-cluster-hardening.md) · [05.06 - Control plane and node hardening](../05-security/06-control-plane-and-node-hardening.md) · [06.01 - Observability: metrics](../06-production-readiness/01-observability-metrics.md) · [06.02 - Logging](../06-production-readiness/02-logging.md) · [06.03 - Tracing](../06-production-readiness/03-tracing.md) · [06.04 - Autoscaling](../06-production-readiness/04-autoscaling.md) · [06.05 - Reliability and disruptions](../06-production-readiness/05-reliability-and-disruptions.md) · [06.06 - Capacity and cost](../06-production-readiness/06-capacity-and-cost.md) · [08.01 - Cluster lifecycle](../08-day-2-operations/01-cluster-lifecycle.md) · [08.02 - Backup and disaster recovery](../08-day-2-operations/02-backup-and-dr.md) · [08.03 - Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) · [08.04 - Multi-tenancy and namespaces](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) · [08.05 - Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) · [09.01 - Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) · [10.01 - The managed Kubernetes model](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md) · [10.02 - Provisioning and infrastructure-as-code](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md) · [10.05 - Cloud storage and data](../10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md) · [10.06 - Node autoscaling, cost & multi-cloud](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) · [11.01 - Admission webhooks](../11-advanced-production-patterns/01-admission-webhooks.md) · [11.02 - Operator development](../11-advanced-production-patterns/02-operator-development.md) · [11.03 - API Priority and Fairness](../11-advanced-production-patterns/03-api-priority-and-fairness.md) · [11.07 - Chaos engineering](../11-advanced-production-patterns/07-chaos-engineering.md) · [11.08 - HA control plane and etcd](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md) · [11.09 - Performance and scalability](../11-advanced-production-patterns/09-performance-and-scalability.md) · [11.13: A CRD API that lasts: validation, versions and storage migration](../11-advanced-production-patterns/13-crd-validation-versions-and-storage-migration.md) · [13.03 - Multi-region active-active](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md) · [13.12 - Day-2: runbook + on-call playbook + DR drill + chaos game-day](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md) · [14.01 - Production-grade Terraform state](../14-eks-in-production-a-to-z/01-terraform-state-in-production.md) · [14.02 - EKS cluster lifecycle](../14-eks-in-production-a-to-z/02-eks-cluster-lifecycle.md) · [14.04 - Storage classes & EBS in production](../14-eks-in-production-a-to-z/04-storage-classes-and-ebs.md) · [14.05 - Logging & metrics cost discipline](../14-eks-in-production-a-to-z/05-logging-and-metrics-cost.md) · [14.06 - Cost guardrails](../14-eks-in-production-a-to-z/06-cost-guardrails.md) · [14.13 - Runtime defense & container security](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md) · [14.14 - Backup and restore with Velero](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md) · [14.17 - Cross-region DR + AWS account baseline + 90-day production-readiness runbook](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md) · [15.01 - The PR-to-production lifecycle](../15-day-to-day-production-ops/01-pr-to-production-lifecycle.md) · [15.05 - Production secrets: Vault + ESO + rotation](../15-day-to-day-production-ops/05-production-secrets-vault-eso.md) · [15.06 - Progressive delivery in production](../15-day-to-day-production-ops/06-progressive-delivery-in-production.md) · [15.07 - Rollback playbook](../15-day-to-day-production-ops/07-rollback-playbook.md) · [15.08 - Feature flags and dark launches](../15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md) · [15.09 - Hotfix workflow and breakglass](../15-day-to-day-production-ops/09-hotfix-workflow-and-breakglass.md) · [15.10 - Incident response & on-call](../15-day-to-day-production-ops/10-incident-response-and-on-call.md) · [15.11 - Day-to-day production operations](../15-day-to-day-production-ops/11-day-to-day-production-ops.md) · [15.12 - Capstone: the first 90 days running production](../15-day-to-day-production-ops/12-capstone-first-90-days.md)
@@ -502,7 +499,6 @@ future tooling but don't help indexing.
 **`dra`** (2): [12.02: GPUs and accelerators](../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md) · [12.11: Dynamic Resource Allocation in depth and the device plugin API](../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md)
 
 **`drift`** (3): [07.04: GitOps with Argo CD](../07-delivery/04-gitops-argocd.md) · [08.01: Cluster lifecycle](../08-day-2-operations/01-cluster-lifecycle.md) · [14.07: Infrastructure CI/CD + drift detection](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md)
-
 
 #### E
 
@@ -522,7 +518,6 @@ future tooling but don't help indexing.
 
 **`exceptions`** (5) - [00.08 - Security foundations](../00-foundations/08-security-foundations.md) · [01.06 - DaemonSets](../01-core-workloads/06-daemonsets.md) · [05.09 - Running security on a platform team](../05-security/09-running-security-on-a-platform-team.md) · [18.02: The DevSecOps lifecycle and operating model](../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md) · [18.03: Maturity, drivers and metrics](../18-devsecops-practice/03-maturity-drivers-and-metrics.md)
 
-
 #### F
 
 **`falco`** (3) - [05.08 - Audit logs, runtime detection and incident response](../05-security/08-audit-detection-and-incident-response.md) · [14.13 - Runtime defense & container security](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md) · [18.12: Detection engineering and response drills](../18-devsecops-practice/12-detection-engineering-and-response-drills.md)
@@ -530,7 +525,6 @@ future tooling but don't help indexing.
 **`finops`** (13): [06.04: Autoscaling](../06-production-readiness/04-autoscaling.md) · [06.06: Capacity and cost](../06-production-readiness/06-capacity-and-cost.md) · [10.06: Node autoscaling, cost & multi-cloud](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) · [12.08: ML platform, cost, and MLOps capstone](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) · [12.19: Planning an LLM serving fleet: capacity, cost, start-up, engines and disaggregation](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) · [13.10, Cost: OpenCost per-tenant, per-cluster, per-region](../13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md) · [14.01: Production-grade Terraform state](../14-eks-in-production-a-to-z/01-terraform-state-in-production.md) · [14.05: Logging & metrics cost discipline](../14-eks-in-production-a-to-z/05-logging-and-metrics-cost.md) · [14.06: Cost guardrails](../14-eks-in-production-a-to-z/06-cost-guardrails.md) · [14.08: VPC endpoints & egress economics](../14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md) · [14.09: ARM/Graviton on EKS](../14-eks-in-production-a-to-z/09-arm-graviton-on-eks.md) · [14.17: Cross-region DR + AWS account baseline + 90-day production-readiness runbook](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md) · [15.11: Day-to-day production operations](../15-day-to-day-production-ops/11-day-to-day-production-ops.md)
 
 **`foundations`** (15) - [00.01 - Why Kubernetes](../00-foundations/01-why-kubernetes.md) · [00.02 - Containers and images](../00-foundations/02-containers-and-images.md) · [00.03 - Architecture overview](../00-foundations/03-architecture-overview.md) · [00.04 - Control plane deep dive](../00-foundations/04-control-plane-deep-dive.md) · [00.05 - Node components](../00-foundations/05-node-components.md) · [00.06 - The declarative API model](../00-foundations/06-declarative-api-model.md) · [00.07 - Local cluster setup](../00-foundations/07-local-cluster-setup.md) · [00.08 - Security foundations](../00-foundations/08-security-foundations.md) · [05.00 - The attacker's view](../05-security/00-the-attackers-view.md) · [05.01 - Authentication, authorization, RBAC](../05-security/01-authn-authz-rbac.md) · [08.01 - Cluster lifecycle](../08-day-2-operations/01-cluster-lifecycle.md) · [10.01 - The managed Kubernetes model](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md) · [11.08 - HA control plane and etcd](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md) · [12.01 - Why ML on Kubernetes](../12-kubernetes-for-machine-learning/01-why-ml-on-kubernetes.md) · [14.01 - Production-grade Terraform state](../14-eks-in-production-a-to-z/01-terraform-state-in-production.md)
-
 
 #### G
 
@@ -548,13 +542,11 @@ future tooling but don't help indexing.
 
 **`gvisor`** (2): [05.05: Kernel isolation: seccomp, AppArmor, SELinux, sandboxed runtimes](../05-security/05-kernel-isolation.md) · [12.10: Securing agents and MCP servers](../12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md)
 
-
 #### H
 
 **`ha`** (2): [00.04: Control plane deep dive](../00-foundations/04-control-plane-deep-dive.md) · [04.02: Affinity, taints, and topology](../04-scheduling/02-affinity-taints-topology.md)
 
 **`helm`** (2): [07.01: Packaging with Helm](../07-delivery/01-packaging-helm.md) · [07.06: Flux in practice](../07-delivery/06-flux-in-practice.md)
-
 
 #### I
 
@@ -567,7 +559,6 @@ future tooling but don't help indexing.
 **`irsa`** (3): [10.03: Cloud identity for workloads](../10-cloud-and-managed-kubernetes/03-cloud-identity.md) · [13.04, Real auth: Keycloak OIDC + IRSA + Istio JWT](../13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md) · [14.03: EKS add-on management discipline](../14-eks-in-production-a-to-z/03-eks-addon-management.md)
 
 **`istio`** (4): [11.04: Service mesh](../11-advanced-production-patterns/04-service-mesh.md) · [11.12: PKI and workload identity: cert-manager, SPIFFE and SPIRE](../11-advanced-production-patterns/12-pki-and-workload-identity.md) · [13.04, Real auth: Keycloak OIDC + IRSA + Istio JWT](../13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md) · [13.07, Edge: Istio Gateway + Coraza WAF + per-tenant rate limiting](../13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md)
-
 
 #### K
 
@@ -599,7 +590,6 @@ future tooling but don't help indexing.
 
 **`kyverno`** (3): [05.07: Admission control and policy as code](../05-security/07-admission-control-and-policy-as-code.md) · [18.02: The DevSecOps lifecycle and operating model](../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md) · [18.03: Maturity, drivers and metrics](../18-devsecops-practice/03-maturity-drivers-and-metrics.md)
 
-
 #### L
 
 **`l7`** (2): [02.04: Ingress](../02-networking/04-ingress.md) · [02.05: Gateway API](../02-networking/05-gateway-api.md)
@@ -611,7 +601,6 @@ future tooling but don't help indexing.
 **`llm-serving`** (5): [12.06: Model serving and inference](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md) · [12.09: Securing LLM serving and the model supply chain](../12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md) · [12.13: Operating an inference engine: vLLM, its metrics and load tests](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md) · [12.15: Inference routing under load and multi-host serving](../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md) · [12.19: Planning an LLM serving fleet: capacity, cost, start-up, engines and disaggregation](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md)
 
 **`load-testing`** (2): [06.06: Capacity and cost](../06-production-readiness/06-capacity-and-cost.md) · [12.13: Operating an inference engine: vLLM, its metrics and load tests](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md)
-
 
 #### M
 
@@ -629,7 +618,6 @@ future tooling but don't help indexing.
 
 **`multi-tenancy`** (12): [07.06: Flux in practice](../07-delivery/06-flux-in-practice.md) · [08.04: Multi-tenancy and namespaces](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) · [11.10: Platform engineering](../11-advanced-production-patterns/10-platform-engineering.md) · [12.03: Batch and gang scheduling](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md) · [12.05: Notebooks and interactive ML](../12-kubernetes-for-machine-learning/05-notebooks-and-interactive.md) · [13.02: Tenancy model and onboarding via Crossplane](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md) · [13.04: Real auth: Keycloak OIDC + IRSA + Istio JWT](../13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md) · [13.05: Search and product discovery](../13-grand-capstone-bookstore-platform/05-search-and-product-discovery.md) · [13.07: Edge: Istio Gateway + Coraza WAF + per-tenant rate limiting](../13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md) · [13.09: Observability: OpenTelemetry traces + Loki logs + Prometheus metrics + Grafana dashboards](../13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md) · [13.10: Cost: OpenCost per-tenant, per-cluster, per-region](../13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md) · [13.11: Developer portal: Backstage scaffolder + software catalog + tech docs](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md)
 
-
 #### N
 
 **`network-policy`** (2): [05.10: Capstone: attack and harden the bookstore](../05-security/10-capstone-attack-and-harden-the-bookstore.md) · [08.06: Restore drills: Velero, data movement and cluster migration](../08-day-2-operations/06-restore-drills-and-cluster-migration.md)
@@ -639,7 +627,6 @@ future tooling but don't help indexing.
 **`networkpolicy`** (5): [05.08: Audit logs, runtime detection and incident response](../05-security/08-audit-detection-and-incident-response.md) · [08.07: Database recovery with CloudNativePG](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) · [12.13: Operating an inference engine: vLLM, its metrics and load tests](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md) · [12.19: Planning an LLM serving fleet: capacity, cost, start-up, engines and disaggregation](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) · [18.09: Runners and repository governance on Kubernetes](../18-devsecops-practice/09-runners-and-repository-governance.md)
 
 **`nvidia`** (2): [12.12: GPU fleet operations: node health, multi-NIC Pods and all-reduce](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md) · [12.20: Bringing a GPU node into service: drivers, toolkit, acceptance and sharing](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md)
-
 
 #### O
 
@@ -656,7 +643,6 @@ future tooling but don't help indexing.
 **`opentelemetry`** (3): [06.02: Logging](../06-production-readiness/02-logging.md) · [06.03: Tracing](../06-production-readiness/03-tracing.md) · [13.09: Observability: OpenTelemetry traces + Loki logs + Prometheus metrics + Grafana dashboards](../13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md)
 
 **`operators`** (2): [03.05: Stateful data patterns](../03-config-and-storage/05-stateful-data-patterns.md) · [11.02: Operator development](../11-advanced-production-patterns/02-operator-development.md)
-
 
 #### P
 
@@ -682,7 +668,6 @@ future tooling but don't help indexing.
 
 **`psa-restricted`** (3): [05.02: Pod security](../05-security/02-pod-security.md) · [11.01: Admission webhooks](../11-advanced-production-patterns/01-admission-webhooks.md) · [12.05: Notebooks and interactive ML](../12-kubernetes-for-machine-learning/05-notebooks-and-interactive.md)
 
-
 #### R
 
 **`rbac`** (9) - [03.01 - ConfigMaps](../03-config-and-storage/01-configmaps.md) · [03.02 - Secrets](../03-config-and-storage/02-secrets.md) · [03.05 - Stateful data patterns](../03-config-and-storage/05-stateful-data-patterns.md) · [05.00 - The attacker's view](../05-security/00-the-attackers-view.md) · [05.01 - Authentication, authorization, RBAC](../05-security/01-authn-authz-rbac.md) · [05.10 - Capstone: attack and harden the bookstore](../05-security/10-capstone-attack-and-harden-the-bookstore.md) · [07.07: Preview environments and fleet upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) · [08.06: Restore drills: Velero, data movement and cluster migration](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) · [19.02: cgroups v2, CPU throttling and pressure stall information](../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md)
@@ -696,7 +681,6 @@ future tooling but don't help indexing.
 **`rollout`** (2): [06.05: Reliability and disruptions](../06-production-readiness/05-reliability-and-disruptions.md) · [12.18: Releasing and metering an LLM service: gated rollouts, adapters and token budgets](../12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md)
 
 **`runtimeclass`** (2): [05.05: Kernel isolation: seccomp, AppArmor, SELinux, sandboxed runtimes](../05-security/05-kernel-isolation.md) · [19.01: Kubelet configuration, eviction and node resource managers](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
-
 
 #### S
 
@@ -726,7 +710,6 @@ future tooling but don't help indexing.
 
 **`supply-chain`** (8) - [05.03 - Supply chain security](../05-security/03-supply-chain.md) · [05.06 - Control plane and node hardening](../05-security/06-control-plane-and-node-hardening.md) · [07.03 - CI/CD pipeline](../07-delivery/03-cicd-pipeline.md) · [07.07: Preview environments and fleet upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) · [14.12 - Supply chain security in production](../14-eks-in-production-a-to-z/12-supply-chain-security.md) · [15.02 - Application CI/CD pipelines](../15-day-to-day-production-ops/02-application-cicd-pipelines.md) · [15.03 - Image signing and provenance in CI](../15-day-to-day-production-ops/03-image-signing-and-provenance.md) · [18.05: Dependency attacks and update automation](../18-devsecops-practice/05-dependency-attacks-and-update-automation.md)
 
-
 #### T
 
 **`tcpdump`** (2): [02.07: The Service data path: kube-proxy, nftables, conntrack and packets](../02-networking/07-service-data-path.md) · [19.03: The Pod start path, the container runtime and node debugging](../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md)
@@ -739,11 +722,9 @@ future tooling but don't help indexing.
 
 **`troubleshooting`** (3): [04.01: The scheduler and nodes](../04-scheduling/01-scheduler-and-nodes.md) · [08.03: Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) · [19.05: Control-plane failure drills](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md)
 
-
 #### U
 
 **`upgrades`** (2): [19.07: Upgrades you run: kubeadm, certificates, skew and removed APIs](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md) · [19.08: Clusters as objects: Cluster API and ClusterClass](../19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md)
-
 
 #### V
 
@@ -969,7 +950,7 @@ golden-path / IDP story.
 | 3 | [11.02: Operator development](../11-advanced-production-patterns/02-operator-development.md) | When CRDs beat YAML templates |
 | 4 | [11.13: A CRD API that lasts](../11-advanced-production-patterns/13-crd-validation-versions-and-storage-migration.md) | Validate, version and migrate the API your platform's users depend on |
 | 5 | [11.14: Controller engineering and testing](../11-advanced-production-patterns/14-controller-engineering-and-testing.md) | Keep the controller behind that API correct, tested and upgradable |
-| 6 | [11.10: Platform engineering](../11-advanced-production-patterns/10-platform-engineering.md) | The framing chapter: golden paths, paved roads |
+| 6 | [11.10: Platform engineering](../11-advanced-production-patterns/10-platform-engineering.md) | The framing chapter for the platform API chapters that follow: golden paths, paved roads |
 | 7 | [11.15: The platform API: compositions, kro and self-service inference](../11-advanced-production-patterns/15-platform-api-compositions-and-kro.md) | One request that expands to seven objects, built as a Crossplane composition and as a kro graph (its LocalQueue comes from 12.16) |
 | 8 | [13.02: Tenancy and Crossplane onboarding](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md) | Self-service tenant provisioning via Crossplane |
 | 9 | [13.11: Backstage developer portal](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md) | The UI on top of the platform |

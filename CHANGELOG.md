@@ -494,9 +494,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Parts. Appendix E places 12.17 to 12.20 after 12.16 in the Platform/SRE/ops
   track and names 12.08 as a sixth chapter that the last ten assume.
 - Round 6: six chapters and ten extensions, each written after its lab ran
-  (PRs 152 to 167), and a first pass that made lab downloads fail closed (PR
-  151). The guide now has 172 chapters in 18 Parts that hold chapters, 152 of
-  them in Parts 00 to 15.
+  except the 13.09 extension, which is text only (PRs 152 to 167), and a
+  first pass that made lab downloads fail closed (PR 151). The guide now has
+  172 chapters in 18 Parts that hold chapters, 152 of them in Parts 00 to 15.
   - 11.13 A CRD API that lasts (PR 159): CEL rules and their cost budget,
     ratcheting a tighter schema under a live object, a second version with
     conversion `None`, `status.storedVersions`, and a StorageVersionMigration
@@ -622,7 +622,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   under Parts 00 and 08 points to Part 19; those Parts have no README of
   their own, and the site navigation is generated. The counts in the README,
   the about page, Appendix B, Appendix F and 15.12 are 172 chapters, 152 of
-  them in Parts 00 to 15. Appendix B has 40 more rows (head and tail
+  them in Parts 00 to 15. Appendix B has 39 more rows (head and tail
   sampling, the collector tiers, Helm chart tests, helm-unittest, `ct`,
   post-renderers, Kustomize `replacements` and KRM functions, kubeconform,
   Flux, `Kustomization`, `HelmRelease`, `OCIRepository`, previews and
@@ -637,8 +637,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its platform engineering path 11.13 to 11.15. Appendix D lists the six new
   chapters, using only the sources each cites. Appendix E places 07.06 and
   07.07 after 07.05 and 19.08 after 19.07 in the Platform/SRE/ops track, and
-  says 07.07 assumes 11.06. 14.01 points to 10.02, 14.16 to the 07.03 inner
-  loop, and 00.07 to Part 19.
+  says 07.07 assumes 11.06 and 19.08 assumes 10.02 and 10.08. 14.01 points
+  to 10.02, 14.16 to the 07.03 inner loop, and 00.07 to Part 19. The Part 17
+  overview gives Part 12's current word count, 304,110.
 
 ### Changed
 - Seven claims the role-fit review found unsupported are corrected (PR 98): a
