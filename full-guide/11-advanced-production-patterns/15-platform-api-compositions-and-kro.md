@@ -9,7 +9,7 @@
 > version history that every live request depends on.
 
 **Estimated time:** ~45 min read · ~25 min hands-on (the lab is scripted: in the
-recorded run the lab step took about 2 min and the whole job about 4 min)
+recorded run the lab step took about 2 min and the whole job about 3.5 min)
 **Prerequisites:** [11.10](10-platform-engineering.md): the Crossplane install
 and the paved road, which this chapter does not repeat ·
 [11.02](02-operator-development.md): controllers and reconcile loops ·
@@ -141,11 +141,18 @@ docs describe that, and the lab does not run it. These fields sit under
 them, whether to pin a revision with a known flaw or to name another
 Composition. A control the requester can edit is a convenience, not a
 boundary. The [XRD page][xrd] documents `enforcedCompositionRef`,
-`defaultCompositionRef` and `defaultCompositionUpdatePolicy` as XRD settings,
-and a platform that must hold the choice sets `enforcedCompositionRef`, or
-limits who may write the request with RBAC. The lab does not run either, and
-the XRD page shows them in its v1 examples, so check the v2 field path before
-you rely on one. Render the Composition in CI
+`defaultCompositionRef` and `defaultCompositionUpdatePolicy` as XRD settings.
+It says `enforcedCompositionRef` makes every composite resource use a specific
+Composition, and that `defaultCompositionUpdatePolicy` sets a default. Nothing
+cited says either one stops a requester from setting `Manual` or from naming
+an old revision of the enforced Composition, which is the threat above. Holding
+the revision choice needs a control on the request itself. RBAC grants verbs on
+a whole resource and not on a field, so it can only withhold write access to
+the request from the requester, for example when a pipeline creates requests on
+the team's behalf. A ValidatingAdmissionPolicy on the XR type ([05.07][c0507])
+can reject a request whose `spec.crossplane` sets a policy or a revision. The
+lab ran none of these, and the XRD page shows the XRD settings in its v1
+examples, so check the v2 field path before you rely on one. Render the Composition in CI
 with `crossplane composition render`, and review the diff against the version
 on the main branch before it merges. Revision garbage collection is an alpha
 feature behind a flag.
@@ -153,8 +160,9 @@ feature behind a flag.
 **3. A version change.** An XRD has one referenceable version, and a
 Composition names it in `compositeTypeRef`. That field is immutable on a
 Composition, so a move to a new referenceable version needs a new Composition,
-and the old one must still exist for the requests that use it. The lab showed
-both sides (step 5). Changing `compositeTypeRef` on an existing Composition
+and every existing request stops matching the old one once the XRD
+flips (step 5), so create the new Composition first and repoint
+`compositionRef` straight after. The lab showed both sides (step 5). Changing `compositeTypeRef` on an existing Composition
 was refused with `spec.compositeTypeRef: Invalid value: Value is immutable`.
 After the XRD moved its referenceable version to `v1beta1`, a request that
 still used the `v1alpha1` Composition showed `Synced=False`, with the message
@@ -172,8 +180,16 @@ protected was refused (step 8) by the admission webhook
 `nousages.protection.crossplane.io`. The Deployment also got the label
 `crossplane.io/in-use=true`, so anyone who lists it can see why. The chart's
 `webhooks.usage.failurePolicy` decides what happens when the webhook itself
-cannot answer. `Fail` refuses the delete, and `Ignore` lets it through. Choose
-`Fail` for a child the request cannot run without.
+cannot answer. The chart default is `Fail`, and it is one setting for the whole
+`crossplane-no-usages` webhook, not a choice per child. The chart's own comment
+on the value says the webhook has wildcard rules, and that `Ignore` exists for
+managed offerings that reject `Fail`-policy webhooks with wildcard rules, such
+as Azure AKS cluster stop. So under `Fail` an outage of the Crossplane pods can
+refuse deletes well beyond the protected objects. The lab did not read the
+webhook's rules, so run `kubectl get validatingwebhookconfiguration
+crossplane-no-usages -o yaml` on your cluster before you rely on the exact
+scope. `Ignore` trades that for a window in which a protected object can be
+deleted.
 
 **5. The shared GPU quota.** A request for more GPUs than its namespace allows
 is refused by the ResourceQuota. The Deployment then reports a `ReplicaFailure`
@@ -295,13 +311,13 @@ replace each other.
 
 ## Diagrams
 
-### Diagram A: a request becomes six children (Mermaid)
+### Diagram A: a request becomes seven children (Mermaid)
 
 The developer applies one request. The platform's composite resource, which
 the lab calls chat-alpha, runs a function pipeline. The pipeline first runs
 go-templating, which writes the children, and then auto-ready, which decides
 when the request is Ready. Every child carries the label
-crossplane.io/composite=chat-alpha, so one label query finds all six.
+crossplane.io/composite=chat-alpha, so one label query finds all seven.
 
 ```mermaid
 flowchart LR
@@ -309,6 +325,7 @@ flowchart LR
   X --> P["Pipeline step 1: go-templating"]
   P --> P2["Pipeline step 2: auto-ready"]
   P --> D["Deployment"]
+  P --> A["ServiceAccount"]
   P --> S["Service"]
   P --> B["PodDisruptionBudget"]
   P --> M["ServiceMonitor"]
@@ -316,9 +333,9 @@ flowchart LR
   P --> L["LocalQueue"]
 ```
 
-The six children are the Deployment, the Service, the PodDisruptionBudget,
-the ServiceMonitor, the HTTPRoute and the LocalQueue. Step 4 checks that the
-request is Ready and has all six of them. The Deployment is the only
+The seven children are the Deployment, the ServiceAccount, the Service, the
+PodDisruptionBudget, the ServiceMonitor, the HTTPRoute and the LocalQueue. Step
+4 checks that the request is Ready and has all seven of them. The Deployment is the only
 child with a Pod, and the template writes the baseline into it. Auto-ready
 only reports whether the children are up. It does not check their security.
 
@@ -337,8 +354,8 @@ XRD inferenceendpoints.platform.bookstore.example.com
   v1beta1    served, referenceable       storage, Composition target
 
 Composition inferenceendpoint-beta
-  revision 1   inferenceendpoint-beta-bd22c25   --max-num-seqs=4
-  revision 2   inferenceendpoint-beta-ccb7937   --max-num-seqs=8
+  revision 1   inferenceendpoint-beta-60fe6ef   --max-num-seqs=4
+  revision 2   inferenceendpoint-beta-bdc2161   --max-num-seqs=8
 
 Requests (v1beta1)
   chat-alpha   policy Automatic   follows the newest revision (2)
@@ -435,7 +452,7 @@ kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de
 ```
 
 The kind node is a container. In the recorded run the lab step took about 2
-minutes, and the whole job about 4 minutes, on the runner. The render check in
+minutes, and the whole job about 3.5 minutes, on the runner. The render check in
 step 7 runs its function containers on the host's Docker, so the script
 refuses a remote Docker engine.
 
@@ -448,25 +465,25 @@ for f in mem-crossplane-installed mem-crossplane-loaded top-crossplane mem-kro-l
 
 <!-- gate: output -->
 ```text
-bookstore-control-plane memory 996.4MiB / 15.61GiB
+bookstore-control-plane memory 1.014GiB / 15.61GiB
 # ...
-bookstore-control-plane memory 1.274GiB / 15.61GiB
+bookstore-control-plane memory 1.259GiB / 15.61GiB
 # ...
-outside kube-system: 191 MiB
+outside kube-system: 193 MiB
 # ...
-bookstore-control-plane memory 1.202GiB / 15.61GiB
+bookstore-control-plane memory 1.192GiB / 15.61GiB
 # ...
-outside kube-system: 121 MiB
+outside kube-system: 122 MiB
 
-peak memory of the node container over the whole run: 1304 MiB
+peak memory of the node container over the whole run: 1283 MiB
 ```
 
-The node container used 996.4 MiB after the Crossplane install, 1.274 GiB with
-three endpoints, and 1.202 GiB with kro and its endpoints, Kueue included. The
-sampled peak was 1304 MiB. The workloads outside `kube-system` used 191 MiB
-with Crossplane, and 121 MiB with kro. The memory pressure counter that the
-script read from `/proc/pressure/memory` stood at 247 microseconds in total
-for `some` and 8 for `full`. All of that is under the 4.4 GiB that
+The node container used 1.014 GiB after the Crossplane install, 1.259 GiB with
+three endpoints, and 1.192 GiB with kro and its endpoints, Kueue included. The
+sampled peak was 1283 MiB. The workloads outside `kube-system` used 193 MiB
+with Crossplane, and 122 MiB with kro. The memory pressure counter that the
+script read from `/proc/pressure/memory` stood at 26 microseconds in total
+for `some` and 23 for `full`. All of that is under the 4.4 GiB that
 [12.20][c1220] counts as free on a 7 GiB laptop. The figures leave out Docker's
 own overhead and the containers that `crossplane composition render` starts,
 which the lab did not measure.
@@ -697,18 +714,22 @@ The baseline in [02.06](../02-networking/06-network-policies.md) asks for a
 default-deny NetworkPolicy and explicit allow rules in every namespace. This
 lab does not meet it in full, and the gaps are these. The four namespaces
 `p11-15-crossplane`, `p11-15-kueue`, `p11-15-kro` and `p11-15-score` carry no
-NetworkPolicy. For the Crossplane and Kueue namespaces the reason is that the
-API server calls their webhooks from an address that a policy cannot select
-by label, and the lab left them without a policy for that reason. The lab
-wrote no policy for kro or for the Score namespace, and it tested no network
-path in either. The two endpoint namespaces are default-deny with no allow
+NetworkPolicy. The lab applied no policy to any of the four and tested no
+network path in them. For the Kueue namespace there is a reason to be careful:
+[12.20][c1220] recorded a default-deny policy in its Kueue namespace that
+blocked the controller's calls to the API server (`dial tcp 10.96.0.1:443: i/o
+timeout`), which is egress and not webhook ingress. A NetworkPolicy rule can
+select pods, namespaces or IP blocks ([NetworkPolicy docs][netpol]), so a
+policy for these namespaces needs its allow rules written and tested before
+it is applied. The two endpoint namespaces are default-deny with no allow
 rule at all, so the paths that Prometheus uses to scrape an endpoint and that
 a Gateway uses to route to it are blocked. The lab never sent traffic to an
 endpoint, so the block did not show. A real expansion would add allow rules
 for scrape and route, and the Cited, not run list has them.
 
-An `InferenceEndpoint` expands to six child objects: a Deployment, a Service, a
-PodDisruptionBudget, a ServiceMonitor, an HTTPRoute and a LocalQueue. Step 4
+An `InferenceEndpoint` expands to seven child objects: a Deployment, a
+ServiceAccount, a Service, a PodDisruptionBudget, a ServiceMonitor, an
+HTTPRoute and a LocalQueue. Step 4
 shows them created by one request.
 
 ### Step 3: Crossplane under restricted, two functions and one ClusterRole
@@ -752,7 +773,7 @@ RBAC manager, "you must manually grant Crossplane access to any kind of
 resource you wish to compose". See the [Compositions page][comp]. The lab
 grants those rights itself, in one ClusterRole of its own, and binds it to the
 `crossplane` service account with a ClusterRoleBinding. The role lists the XR
-resource, with `deletecollection` for the XRD deletion in step 10, and the six
+resource, with `deletecollection` for the XRD deletion in step 10, and the seven
 kinds the Composition creates. The documented alternative is a ClusterRole with
 the label `rbac.crossplane.io/aggregate-to-crossplane: "true"`, which the lab
 does not use.
@@ -830,6 +851,9 @@ rules:
     verbs: [get, list, watch, create, update, patch, delete]
   - apiGroups: ["apps"]
     resources: [deployments]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
     verbs: [get, list, watch, create, update, patch, delete]
   - apiGroups: ["policy"]
     resources: [poddisruptionbudgets]
@@ -952,10 +976,10 @@ compositeresourcedefinition.apiextensions.crossplane.io/inferenceendpoints.platf
 #### The Composition
 
 The Composition is one function pipeline. `function-go-templating` renders the
-six children from the request, and `function-auto-ready` decides when the
+seven children from the request, and `function-auto-ready` decides when the
 request is ready. The inline template reads the request from
 `.observed.composite.resource`. The Deployment child carries the whole
-baseline: no ServiceAccount token, `runAsNonRoot` with a numeric user and group,
+baseline: a ServiceAccount of its own with no token, `runAsNonRoot` with a numeric user and group,
 the `RuntimeDefault` seccomp profile, no privilege escalation, a read-only root
 filesystem with an `emptyDir` for `/tmp`, all capabilities dropped, and
 requests with a memory limit. The fields are explained in [01.01][c0101]. The
@@ -1025,6 +1049,7 @@ spec:
                   labels:
                     app.kubernetes.io/name: {{ $name }}
                 spec:
+                  serviceAccountName: {{ $name }}
                   automountServiceAccountToken: false
                   securityContext:
                     runAsNonRoot: true
@@ -1056,6 +1081,18 @@ spec:
                         - {name: tmp, mountPath: /tmp}
                   volumes:
                     - {name: tmp, emptyDir: {}}
+            ---
+            apiVersion: v1
+            kind: ServiceAccount
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: serviceaccount
+                {{- if hasKey $obs "serviceaccount" }}
+                gotemplating.fn.crossplane.io/ready: "True"
+                {{- end }}
+            automountServiceAccountToken: false
             ---
             apiVersion: v1
             kind: Service
@@ -1157,12 +1194,18 @@ The HTTPRoute names a Gateway, `inference` in `p11-15-gateway`, that the lab
 does not install. The route is accepted and routes nothing. Routing belongs to
 [12.15][c1215].
 
-The template sets no `serviceAccountName`, so the endpoint's Pod runs as the
-namespace's `default` ServiceAccount. The baseline in [05.02][c0502] asks for
-a ServiceAccount of its own. The lab keeps `default` to stay small, and it
-mounts no token into the Pod (`automountServiceAccountToken: false`), so the
-Pod holds no credential for the API server. A real expansion would add a
-ServiceAccount child per endpoint.
+Whoever owns the expansion owns the security context of every child, and the
+identity of the Pod is part of it. The template therefore writes a
+ServiceAccount child per endpoint, named after the request, and sets the
+Deployment's `serviceAccountName` to it. The ServiceAccount has
+`automountServiceAccountToken: false`, and so does the Pod, so the Pod holds no
+credential for the API server. The baseline in [05.02][c0502] and the Pod
+checklist in [01.01][c0101] ask for a ServiceAccount of its own, and the
+paved-road policy in [11.10][c1110] refuses a Pod template that names
+`default`. A Pod that ran as `default` would be refused by the guide's own
+road. The ServiceAccount child carries the readiness annotation the same way
+the PodDisruptionBudget does, because it has no status conditions for
+`function-auto-ready` to read.
 
 #### One request
 
@@ -1190,7 +1233,12 @@ inferenceendpoint.platform.bookstore.example.com/chat-alpha created
 ```
 
 The request reports its state. The resource name carries the `v1alpha1`
-version. Synced, Ready and Responsive are all `True` here.
+version. Synced, Ready and Responsive are all `True` here. `Responsive` is
+Crossplane's circuit-breaker condition for the request. If the request gets
+too many watch events, the condition goes `False` with the reason
+`WatchCircuitOpen`, and Crossplane throttles its reconciles. The defaults are
+a burst of 100 events, a refill of 1 per second and a cooldown of 5 minutes
+([Crossplane troubleshooting guide][xptsh]).
 
 ```bash
 kubectl -n p11-15-xp get inferenceendpoints.v1alpha1.platform.bookstore.example.com
@@ -1203,17 +1251,20 @@ chat-alpha   True     True    True         inferenceendpoint-alpha   4s
 ```
 
 The children carry the label `crossplane.io/composite`, set to the request
-name. The first command lists five of the six kinds by that label. The Service
+name. The first command lists six of the seven kinds by that label. The Service
 comes in the second.
 
 ```bash
-kubectl -n p11-15-xp get deployments,poddisruptionbudgets,servicemonitors,httproutes,localqueues -l crossplane.io/composite=chat-alpha
+kubectl -n p11-15-xp get deployments,serviceaccounts,poddisruptionbudgets,servicemonitors,httproutes,localqueues -l crossplane.io/composite=chat-alpha
 ```
 
 <!-- gate: output -->
 ```text
 NAME                         READY   UP-TO-DATE   AVAILABLE   AGE
 deployment.apps/chat-alpha   1/1     1            1           4s
+
+NAME                        AGE
+serviceaccount/chat-alpha   4s
 
 NAME                                    MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
 poddisruptionbudget.policy/chat-alpha   N/A             1                 1                     4s
@@ -1246,7 +1297,7 @@ simple form.
 
 The request writes its URL to its status. The Service name and port in the URL
 match the Service child. A check at the end of step 4 confirms that the request
-is Ready and has six children.
+is Ready and has seven children.
 
 ```bash
 kubectl -n p11-15-xp get inferenceendpoints.v1alpha1.platform.bookstore.example.com chat-alpha -o jsonpath='{.status.url}{"\n"}'
@@ -1256,7 +1307,7 @@ kubectl -n p11-15-xp get inferenceendpoints.v1alpha1.platform.bookstore.example.
 ```text
 http://chat-alpha.p11-15-xp.svc:8000
 
-check: step 4: the request is Ready and has six children: ok
+check: step 4: the request is Ready and has seven children: ok
 ```
 
 ### Step 5: a second API version, with the old request kept
@@ -1580,7 +1631,7 @@ kubectl get compositionrevisions -l crossplane.io/composition-name=inferenceendp
 <!-- gate: output -->
 ```text
 NAME                             REVISION   XR-KIND             XR-APIVERSION                            AGE
-inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   5s
+inferenceendpoint-beta-60fe6ef   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   4s
 ```
 
 ```bash
@@ -1590,8 +1641,8 @@ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.c
 <!-- gate: output -->
 ```text
 NAME         POLICY      REVISION
-chat-alpha   Automatic   inferenceendpoint-beta-bd22c25
-chat-beta    Manual      inferenceendpoint-beta-bd22c25
+chat-alpha   Automatic   inferenceendpoint-beta-60fe6ef
+chat-beta    Manual      inferenceendpoint-beta-60fe6ef
 ```
 
 Revision 2 of the Composition raises `--max-num-seqs` from 4 to 8. It is the
@@ -1622,8 +1673,8 @@ kubectl get compositionrevisions -l crossplane.io/composition-name=inferenceendp
 <!-- gate: output -->
 ```text
 NAME                             REVISION   XR-KIND             XR-APIVERSION                            AGE
-inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   5s
-inferenceendpoint-beta-ccb7937   2          InferenceEndpoint   platform.bookstore.example.com/v1beta1   0s
+inferenceendpoint-beta-60fe6ef   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   4s
+inferenceendpoint-beta-bdc2161   2          InferenceEndpoint   platform.bookstore.example.com/v1beta1   0s
 ```
 
 ```bash
@@ -1633,8 +1684,8 @@ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.c
 <!-- gate: output -->
 ```text
 NAME         POLICY      REVISION
-chat-alpha   Automatic   inferenceendpoint-beta-ccb7937
-chat-beta    Manual      inferenceendpoint-beta-bd22c25
+chat-alpha   Automatic   inferenceendpoint-beta-bdc2161
+chat-beta    Manual      inferenceendpoint-beta-60fe6ef
 ```
 
 ```bash
@@ -1652,7 +1703,7 @@ The `Automatic` request moved, and the `Manual` request stayed on revision 1.
 The lab pins `chat-beta` to revision 2 on purpose:
 
 ```bash
-kubectl -n p11-15-xp patch inferenceendpoints.v1beta1.platform.bookstore.example.com chat-beta --type=merge -p '{"spec":{"crossplane":{"compositionRevisionRef":{"name":"inferenceendpoint-beta-ccb7937"}}}}'
+kubectl -n p11-15-xp patch inferenceendpoints.v1beta1.platform.bookstore.example.com chat-beta --type=merge -p '{"spec":{"crossplane":{"compositionRevisionRef":{"name":"inferenceendpoint-beta-bdc2161"}}}}'
 ```
 
 <!-- gate: output -->
@@ -1683,9 +1734,12 @@ alpha in v2.5.0, behind the `--enable-composition-revision-gc` flag
 Read the patch above as the requester's power, not the platform's. The
 `compositionUpdatePolicy` and `compositionRevisionRef` fields are on the
 request, so a team that can write its request can pin it to an old revision or
-unpin it. The platform holds the choice with `enforcedCompositionRef` on the
-XRD, or with RBAC on the request. The lab ran neither, so this is cited, not
-run.
+unpin it. `enforcedCompositionRef` on the XRD fixes which Composition a
+request uses, but the XRD page does not say it stops a request pinning an old
+revision of that Composition. Holding the revision choice needs RBAC that
+withholds write access to the request, or a ValidatingAdmissionPolicy on the
+XR type that rejects `spec.crossplane` settings. The lab ran none of these,
+so this is cited, not run.
 
 ### Step 7: crossplane composition render as a CI check
 
@@ -1742,7 +1796,7 @@ crossplane composition render render-xr.yaml render-composition.yaml render-func
 exit=0
 ```
 
-The golden file holds the request and its six children. This command prints
+The golden file holds the request and its seven children. This command prints
 their kinds and names on one wrapped line, and the one after it counts the
 non-empty lines:
 
@@ -1753,7 +1807,8 @@ grep -E '^(kind|  name):' golden.yaml | paste -sd' ' | fold -w 150
 <!-- gate: output -->
 ```text
 kind: InferenceEndpoint   name: chat-render kind: Deployment   name: chat-render kind: HTTPRoute   name: chat-render kind: LocalQueue   name: chat-ren
-der kind: PodDisruptionBudget   name: chat-render kind: Service   name: chat-render kind: ServiceMonitor   name: chat-render
+der kind: PodDisruptionBudget   name: chat-render kind: Service   name: chat-render kind: ServiceAccount   name: chat-render kind: ServiceMonitor   na
+me: chat-render
 ```
 
 ```bash
@@ -1762,7 +1817,7 @@ grep -c . golden.yaml
 
 <!-- gate: output -->
 ```text
-232
+254
 ```
 
 The pull request changes `--max-num-seqs` from 8 to 16, so the Composition
@@ -1784,7 +1839,7 @@ diff golden.yaml candidate.yaml; echo "diff exit=$? (1 means the check fails the
 
 <!-- gate: output -->
 ```text
-77c77
+80c80
 <         - --max-num-seqs=8
 ---
 >         - --max-num-seqs=16
@@ -1900,8 +1955,9 @@ check: step 8: the Deployment survived the refused delete: ok
 
 The namespace has a ResourceQuota named `gpus`. It caps
 `requests.nvidia.com/gpu` at 2, and `chat-beta` holds one of those GPUs. The
-next request asks for two. The request is applied and the quota refuses the
-Pod, so the first sign of trouble is not in the request's own status:
+next request is a deliberate failure: it asks for two GPUs while one is
+already held, so the quota refuses its Pod. The request is applied, and the
+first sign of trouble is not in the request's own status:
 
 ```yaml
 apiVersion: platform.bookstore.example.com/v1beta1
@@ -1941,6 +1997,7 @@ InferenceEndpoint/chat-big (p11-15-xp)        True     False   Creating: Unready
 ├─ LocalQueue/chat-big (p11-15-xp)            -        -       
 ├─ ServiceMonitor/chat-big (p11-15-xp)        -        -       
 ├─ PodDisruptionBudget/chat-big (p11-15-xp)   -        -       
+├─ ServiceAccount/chat-big (p11-15-xp)        -        -       
 └─ Service/chat-big (p11-15-xp)               -        -       
 ```
 
@@ -1953,7 +2010,7 @@ kubectl -n p11-15-xp get deploy chat-big -o jsonpath='{.status.conditions[?(@.ty
 
 <!-- gate: output -->
 ```
-pods "chat-big-878c96d9f-m9lrc" is forbidden: exceeded quota: gpus, requested: requests.nvidia.com/gpu=2, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=2
+pods "chat-big-5b6f4c5767-vmzk8" is forbidden: exceeded quota: gpus, requested: requests.nvidia.com/gpu=2, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=2
 ```
 
 The fix belongs in the request. Two GPUs become one, which fits the quota with
@@ -1968,10 +2025,21 @@ kubectl -n p11-15-xp patch inferenceendpoints.v1beta1.platform.bookstore.example
 inferenceendpoint.platform.bookstore.example.com/chat-big patched
 ```
 
-The three endpoints are now Ready, and the quota table shows 2 of 2 held.
-The `RESPONSIVE` column of `chat-alpha` reads `False` in this run, while
-`SYNCED` and `READY` stay `True`. The run did not record why, so the chapter
-makes no claim about the cause:
+The three endpoints are now Ready, and the quota table shows 2 of 2 held. In
+this recording the `RESPONSIVE` column reads `True` for all three. In the
+previous recording of this lab, before the ServiceAccount child was added,
+`chat-alpha` read `False` at this point while `SYNCED` and `READY` stayed
+`True`. The Crossplane guide ties a `False` there to reconcile thrashing, so
+read it as a signal and not as noise. Neither recording captured the
+condition's reason or message, so the chapter cannot say whether it was
+`WatchCircuitOpen` or name the object whose events tripped the breaker. The command
+that reads the message is:
+
+```bash
+kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com chat-alpha -o jsonpath='{.status.conditions[?(@.type=="Responsive")]}'
+```
+
+The table of the three endpoints:
 
 ```bash
 kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com
@@ -1980,8 +2048,8 @@ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.c
 <!-- gate: output -->
 ```
 NAME         SYNCED   READY   RESPONSIVE   COMPOSITION              AGE
-chat-alpha   True     True    False        inferenceendpoint-beta   35s
-chat-beta    True     True    True         inferenceendpoint-beta   20s
+chat-alpha   True     True    True         inferenceendpoint-beta   30s
+chat-beta    True     True    True         inferenceendpoint-beta   15s
 chat-big     True     True    True         inferenceendpoint-beta   3s
 ```
 
@@ -2128,7 +2196,8 @@ creates the resources behind each instance. This section installs kro v0.10.0
 and serves an `InferenceEndpoint` kind in its own group, so the two versions
 do not collide. The [kro install docs][kroinst] give the install command. The
 chart is pulled by version, and its OCI digest is compared with the pin in
-this chapter before anything is installed:
+this chapter before anything is installed. A mismatch stops the script before
+`helm install`:
 
 ```bash
 helm pull oci://registry.k8s.io/kro/charts/kro --version 0.10.0 -d . 2>&1 | grep Digest
@@ -2165,6 +2234,9 @@ rules:
     verbs: [get, list, watch, create, update, patch, delete]
   - apiGroups: ["apps"]
     resources: [deployments]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
     verbs: [get, list, watch, create, update, patch, delete]
   - apiGroups: ["policy"]
     resources: [poddisruptionbudgets]
@@ -2236,7 +2308,7 @@ kubectl -n p11-15-kro get pods
 <!-- gate: output -->
 ```
 NAME                   READY   STATUS    RESTARTS   AGE
-kro-5549698f7d-k865m   1/1     Running   0          14s
+kro-5549698f7d-6qf6r   1/1     Running   0          14s
 ```
 
 ```bash
@@ -2281,8 +2353,8 @@ kro in aggregation mode cannot read Secrets cluster-wide. It can create
 Deployments in its demo namespace, and it cannot create Nodes.
 
 An RGD declares the new kind and its schema, then lists the resources kro
-creates for each instance. The whole RGD follows. It is 133 lines, and most of
-it is the six resources. The schema types the spec fields with
+creates for each instance. The whole RGD follows. It is 142 lines, and most of
+it is the seven resources. The schema types the spec fields with
 SimpleSchema markers such as `required`, `default`, `minimum`, `maximum`,
 `enum` and `pattern`. Its status fields are CEL expressions over the
 resources, and kro checks them when the RGD is created. Each resource has an
@@ -2312,6 +2384,14 @@ spec:
       url: http://${service.metadata.name}.${service.metadata.namespace}.svc:8000
       availableReplicas: ${deployment.status.availableReplicas}
   resources:
+    - id: serviceaccount
+      template:
+        apiVersion: v1
+        kind: ServiceAccount
+        metadata:
+          name: ${schema.metadata.name}
+          namespace: ${schema.metadata.namespace}
+        automountServiceAccountToken: false
     - id: deployment
       readyWhen:
         - ${deployment.status.availableReplicas == deployment.spec.replicas}
@@ -2333,6 +2413,7 @@ spec:
               labels:
                 app.kubernetes.io/name: ${schema.metadata.name}
             spec:
+              serviceAccountName: ${serviceaccount.metadata.name}
               automountServiceAccountToken: false
               securityContext:
                 runAsNonRoot: true
@@ -2431,7 +2512,7 @@ spec:
 ```
 
 The Deployment in the graph carries the same baseline as the Crossplane
-Composition's Deployment: no ServiceAccount token, the numeric user and group,
+Composition's Deployment: its own ServiceAccount with no token, the numeric user and group,
 `RuntimeDefault` seccomp, no privilege escalation, a read-only root filesystem
 with an `emptyDir` for `/tmp`, dropped capabilities, and requests with a memory
 limit. The `limits` line is a CEL conditional that adds `nvidia.com/gpu` only
@@ -2456,7 +2537,7 @@ kubectl get resourcegraphdefinitions
 <!-- gate: output -->
 ```
 NAME                                           APIVERSION   KIND                STATE    READY   AGE
-inferenceendpoints.kro.bookstore.example.com   v1alpha1     InferenceEndpoint   Active   True    2s
+inferenceendpoints.kro.bookstore.example.com   v1alpha1     InferenceEndpoint   Active   True    3s
 ```
 
 ```bash
@@ -2559,24 +2640,32 @@ kubectl -n p11-15-kro-demo get inferenceendpoints.kro.bookstore.example.com
 <!-- gate: output -->
 ```
 NAME           STATE    READY   AGE
-chat-kro       ACTIVE   True    4s
-chat-kro-cpu   ACTIVE   True    4s
+chat-kro       ACTIVE   True    2s
+chat-kro-cpu   ACTIVE   True    2s
 ```
 
-The instances' children are a Deployment, a PodDisruptionBudget, a
-ServiceMonitor, an HTTPRoute and a LocalQueue. Only the GPU endpoint has a
-LocalQueue, because the CPU instance's `includeWhen` is false. Rows that do
-not change the point are marked `# ...`:
+The instances' children are a Deployment, a ServiceAccount, a
+PodDisruptionBudget, a ServiceMonitor, an HTTPRoute and a LocalQueue. Only the GPU endpoint has a
+LocalQueue, because the CPU instance's `includeWhen` is false. Each endpoint
+has a ServiceAccount named after it. The namespace's own `default`
+ServiceAccount, which Kubernetes creates with the namespace, sits beside them,
+and no endpoint Pod uses it. Rows that do not change the
+point are marked `# ...`:
 
 ```bash
-kubectl -n p11-15-kro-demo get deployments,poddisruptionbudgets,servicemonitors,httproutes,localqueues
+kubectl -n p11-15-kro-demo get deployments,serviceaccounts,poddisruptionbudgets,servicemonitors,httproutes,localqueues
 ```
 
 <!-- gate: output -->
 ```
 NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/chat-kro       1/1     1            1           4s
-deployment.apps/chat-kro-cpu   1/1     1            1           3s
+deployment.apps/chat-kro       1/1     1            1           3s
+deployment.apps/chat-kro-cpu   1/1     1            1           2s
+
+NAME                          AGE
+serviceaccount/chat-kro       3s
+serviceaccount/chat-kro-cpu   2s
+serviceaccount/default        107s
 # ...
 NAME                                 CLUSTERQUEUE   PENDING WORKLOADS   ADMITTED WORKLOADS
 localqueue.kueue.x-k8s.io/chat-kro   p11-15-gpus    0                   0
@@ -2614,8 +2703,14 @@ project may introduce breaking changes. Read that as a statement about the API
 surface. It is not a release schedule, and it changes what a pin is for.
 
 v0.10.0 adds a Graph API, `graphs.kro.run`, and RGDs can run on it. The
-[release notes][kro-rel] name KREP-024 for it. Step 11 used the RGD path and
-did not use or test the Graph API.
+[release notes][kro-rel] name KREP-024 for it and list an item named "RGD on Graph",
+which they describe as unifying the composition engine, so the RGD path itself
+moved onto the graph engine in this release: re-test your RGDs on every kro upgrade. The chart's
+ClusterRole template gates the Graph kind behind the `GraphKind` feature gate
+(`config.featureGates`, empty by default), so it is off in a default install,
+and it says the RGD and instance path applies children under the controller's
+own identity, which is why the `rbac.mode` check in this step matters. Step 11
+used the RGD path and did not use or test the Graph API.
 
 The lab checked the RGD path only. It did not check whether kro has an
 equivalent of Crossplane's Usage, or of Composition revisions, so it does not
@@ -2738,11 +2833,25 @@ patch templates. A patch template is a Go template. It emits JSON patch
 operations over the generated manifests, each a `set` or a `delete` with a
 path and a value. The lab's template emits `set` operations for the baseline
 on every Deployment, and it adds the `/tmp` volume that a read-only root
-filesystem needs.
+filesystem needs. It also gives each Deployment a ServiceAccount of its own.
+A `set` with the path `-1` appends a new manifest to the list, and the lab uses
+that to add the ServiceAccount, with no token mounted, beside the Deployment.
+The namespace goes in the appended manifest by hand, because the `--namespace`
+flag had already been applied to the generated manifests when the patch ran.
 
 ```text
 {{ range $i, $m := .Manifests }}
 {{ if eq $m.kind "Deployment" }}
+- op: set
+  path: {{ $i }}.spec.template.spec.serviceAccountName
+  value: {{ $m.metadata.name }}
+- op: set
+  path: -1
+  value:
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata: {name: {{ $m.metadata.name }}, namespace: {{ $m.metadata.namespace }}}
+    automountServiceAccountToken: false
 - op: set
   path: {{ $i }}.spec.template.spec.automountServiceAccountToken
   value: false
@@ -2800,9 +2909,11 @@ kubectl apply --dry-run=server -f manifests.yaml 2>&1 | cut -c1-230
 ```text
 service/chat-score created (server dry run)
 deployment.apps/chat-score created (server dry run)
+serviceaccount/chat-score created (server dry run)
 ```
 
-Two lines now carry a security context, and the dry run prints no warning.
+Two lines now carry a security context, and the dry run prints no warning. The
+third object is the ServiceAccount the patch added.
 The template did the work once, and the spec did not change. The count of 2 is
 the pod-level and the container-level `securityContext` lines.
 
@@ -2818,8 +2929,8 @@ removes what the run made. It deletes the two kro endpoints, the kro graph
 definition and three namespaces. An exit trap in the script removes the rest:
 the Helm releases for Crossplane, kro and Kueue, the ClusterQueue and the
 ResourceFlavor, the two ClusterRoles and the fake GPU on the node, and the
-remaining namespaces, and the Crossplane Function, DeploymentRuntimeConfig and
-Usage objects. The trap does not remove the Gateway API, ServiceMonitor,
+remaining namespaces, and the two named Crossplane Functions, the
+DeploymentRuntimeConfig and the Usages in `p11-15-xp`. The trap does not remove the Gateway API, ServiceMonitor,
 Kueue, Crossplane and kro CRDs. A kind cluster that you keep still holds them,
 so delete the kind cluster when you are done.
 
@@ -2903,9 +3014,11 @@ did not run them, so each has a source and no output here.
   real expansion adds an allow rule for Prometheus to scrape the Pod and one
   for the Gateway to route to it.
 - **Who may choose the Composition.** `enforcedCompositionRef`,
-  `defaultCompositionRef` and `defaultCompositionUpdatePolicy` on the XRD, and
-  RBAC on the request, keep a team from pinning or choosing a revision itself
-  ([XRD page][xrd]). The lab ran none of them.
+  `defaultCompositionRef` and `defaultCompositionUpdatePolicy` on the XRD fix
+  or default the Composition ([XRD page][xrd]). The page does not say they stop
+  a team pinning a revision itself, so that needs RBAC on the request or a
+  ValidatingAdmissionPolicy on the XR type. The lab ran none of them, and the
+  v2 field path of the XRD settings is not checked.
 - **A real Gateway.** Routing through a Gateway is outside this chapter. The
   Gateway API release this guide pins is v1.7.0 ([release][gwrel]). The lab's
   HTTPRoute points at a Gateway that does not exist, and [12.15][c1215] covers
@@ -2958,7 +3071,7 @@ for every other kind, including PodDisruptionBudget. A function that marks a
 resource ready too early makes the XR ready too early, so the function version
 is part of the platform's review.
 
-Step 4 lists the six children of `chat-alpha` by the label
+Step 4 lists the seven children of `chat-alpha` by the label
 `crossplane.io/composite`, which ties each composed resource to its XR. Step 9
 walks that tree with `crossplane resource trace`. For the request that the
 quota refused, the trace reports the rollup and nothing more: "Unready
@@ -3033,9 +3146,11 @@ backup and audit treat these objects as data, and an operator can answer
 > workload fails the check, and a reviewer reads the change before the golden
 > file is updated. The revision fields on a request (`compositionRef`,
 > `compositionRevisionRef` and `compositionUpdatePolicy`) are writable by
-> whoever can write the request, so the platform sets `enforcedCompositionRef`
-> on the XRD, or limits RBAC on the request, to hold the choice. The [XRD
-> page][xrd] documents it. The lab did not run it.
+> whoever can write the request. `enforcedCompositionRef` on the XRD fixes the
+> Composition, but the [XRD page][xrd] does not say it stops a request pinning
+> an old revision, so hold that choice with RBAC that withholds write access to
+> the request or a ValidatingAdmissionPolicy on the XR type, and check the v2
+> field path of the XRD setting first. The lab ran none of these.
 
 > **In production: upgrade one minor at a time, and pin functions by digest.**
 > Upgrade Crossplane one minor version at a time. The v2.5.0 release notes
@@ -3045,12 +3160,15 @@ backup and audit treat these objects as data, and an operator can answer
 > tag. A new digest is new code that writes into every request, so bump it in a
 > reviewed change the same way as the core chart.
 
-> **In production: one Composition per XRD version, retired on time.** Keep
-> one Composition per XRD version, and retire the old one when every request
-> has moved. Step 5 moved the v1alpha1 request to a v1beta1 Composition by
-> setting its `compositionRef`, then deleted the old one. Two live
-> Compositions for one version make the choice a question of which name a
-> request happens to carry, and nobody reviews that.
+> **In production: one Composition per referenceable version, created before
+> you flip.** A Composition names one version in `compositeTypeRef`, and a
+> request matches it only while that version is the XRD's referenceable one.
+> Create the next Composition before you flip `referenceable`, repoint the
+> requests right after, then delete the old one. Step 5 did it in the other
+> order: the request on the old Composition went `Synced=False` once the
+> XRD flipped, and it was repointed and the old Composition deleted
+> afterwards. Two live Compositions for one version make the choice a question
+> of which name a request happens to carry, and nobody reviews that.
 
 > **In production: keep the composing ClusterRole narrow.** The lab turned off
 > the RBAC manager, so Crossplane may compose only the kinds that a ClusterRole
@@ -3064,11 +3182,17 @@ backup and audit treat these objects as data, and an operator can answer
 
 > **In production: choose the Usage webhook failure policy before you need
 > it.** On a managed cluster, decide `webhooks.usage.failurePolicy` in advance.
-> With `Fail`, a delete is refused while the webhook cannot answer. That keeps
-> protected objects safe, and it also blocks deletes during an outage of the
-> Crossplane pods. With `Ignore`, a delete goes through while the webhook is
-> down, so the protection is only as good as the webhook's uptime. Test the
-> chosen value in a drill on a non-production cluster.
+> The chart default is `Fail`, and the value is one setting for the whole
+> `crossplane-no-usages` webhook. With `Fail`, a delete is refused while the
+> webhook cannot answer. The chart's comment says the webhook has wildcard
+> rules, so an outage of the Crossplane pods can refuse deletes well beyond the
+> protected objects. Read the webhook's rules on your cluster to see how far
+> (`kubectl get validatingwebhookconfiguration crossplane-no-usages -o yaml`);
+> the lab did not. With `Ignore`, a delete goes through while the webhook is
+> down, so the protection is only as good as the webhook's uptime, and the
+> chart names `Ignore` for managed offerings that reject `Fail`-policy
+> wildcard webhooks, such as AKS cluster stop. Test the chosen value in a drill
+> on a non-production cluster.
 
 > **In production: a GPU quota per team namespace.** Give each team namespace
 > its own GPU quota. Step 9 found a request refused by the `gpus` quota, and
@@ -3118,7 +3242,7 @@ kubectl get compositionrevisions -l crossplane.io/composition-name=inferenceendp
 ### Pin a Manual request to a revision
 
 ```bash
-kubectl -n p11-15-xp patch inferenceendpoints.v1beta1.platform.bookstore.example.com chat-beta --type=merge -p '{"spec":{"crossplane":{"compositionRevisionRef":{"name":"inferenceendpoint-beta-ccb7937"}}}}'
+kubectl -n p11-15-xp patch inferenceendpoints.v1beta1.platform.bookstore.example.com chat-beta --type=merge -p '{"spec":{"crossplane":{"compositionRevisionRef":{"name":"inferenceendpoint-beta-bdc2161"}}}}'
 ```
 
 ### Ask the API server what a controller may do
@@ -3201,6 +3325,7 @@ spec:
               labels:
                 app.kubernetes.io/name: ${schema.metadata.name}
             spec:
+              serviceAccountName: ${serviceaccount.metadata.name}
               automountServiceAccountToken: false
               securityContext:
                 runAsNonRoot: true
@@ -3395,6 +3520,8 @@ spec:
 [crdver]: https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/
 [ext]: https://kubernetes.io/docs/tasks/administer-cluster/extended-resource-node/
 [xrd]: https://docs.crossplane.io/latest/composition/composite-resource-definitions/
+[netpol]: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+[xptsh]: https://docs.crossplane.io/latest/guides/troubleshoot-crossplane/
 [comp]: https://docs.crossplane.io/latest/composition/compositions/
 [rev]: https://docs.crossplane.io/latest/composition/composition-revisions/
 [usage]: https://docs.crossplane.io/latest/managed-resources/usages/

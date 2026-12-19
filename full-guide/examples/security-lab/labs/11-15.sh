@@ -12,8 +12,9 @@
 # and its two functions), p11-15-kueue, p11-15-kro, p11-15-xp (the endpoints Crossplane
 # serves), p11-15-kro-demo (the endpoints kro serves) and p11-15-score. The two endpoint
 # namespaces carry a default-deny NetworkPolicy and a GPU quota. The crossplane and kueue
-# namespaces carry no NetworkPolicy, because the API server calls their webhooks from an
-# address a policy cannot select by label. Cluster scope: the CRDs of Gateway API
+# namespaces carry no NetworkPolicy: the lab applied none to them and tested no network
+# path there (chapter 12.20 recorded a default-deny blocking the Kueue controller's
+# egress to the API server). Cluster scope: the CRDs of Gateway API
 # v1.7.0 and of the ServiceMonitor (the kinds the endpoint expands to), the Crossplane
 # and kro CRDs, one fake GPU on the node, one Kueue ClusterQueue, one XRD, two
 # Compositions, two ClusterRoles for the composing controllers, and one kro RGD. The
@@ -85,8 +86,8 @@ cleanup() {
     kubectl delete resourcegraphdefinition inferenceendpoints.kro.bookstore.example.com --ignore-not-found --wait=false >/dev/null 2>&1
     kubectl delete xrd inferenceendpoints.platform.bookstore.example.com --ignore-not-found --wait=false >/dev/null 2>&1
     kubectl delete compositions inferenceendpoint-alpha inferenceendpoint-beta --ignore-not-found >/dev/null 2>&1
-    kubectl delete usages.protection.crossplane.io --all-namespaces --all --ignore-not-found --timeout=60s >/dev/null 2>&1
-    kubectl delete functions.pkg.crossplane.io --all --ignore-not-found --timeout=60s >/dev/null 2>&1
+    kubectl -n p11-15-xp delete usages.protection.crossplane.io --all --ignore-not-found --timeout=60s >/dev/null 2>&1
+    kubectl delete functions.pkg.crossplane.io function-go-templating function-auto-ready --ignore-not-found --timeout=60s >/dev/null 2>&1
     kubectl delete deploymentruntimeconfigs.pkg.crossplane.io p11-15-restricted --ignore-not-found >/dev/null 2>&1
     helm uninstall crossplane -n p11-15-crossplane >/dev/null 2>&1
     helm uninstall kro -n p11-15-kro >/dev/null 2>&1
@@ -126,7 +127,8 @@ ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in kind-*) echo "kubectl context: $ctx" ;; *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;; esac
 READY=1
 NODE=$(kubectl get nodes -o name | head -1 | cut -d/ -f2)
-NODEC=$(docker ps --filter label=io.x-k8s.kind.role=control-plane --format '{{.Names}}' | head -1)
+NODEC="${ctx#kind-}-control-plane" # kind names the node container <cluster>-control-plane, so this is the cluster kubectl talks to
+docker inspect "$NODEC" >/dev/null 2>&1 || { echo "no node container named $NODEC for the context $ctx" >&2; exit 2; }
 # A sampler of the node container's memory, one line every 10 seconds; step 13 reads the peak.
 ( while true; do docker stats --no-stream --format '{{.MemUsage}}' "$NODEC" 2>/dev/null | cut -d/ -f1 >>"$work/mem.txt"; sleep 10; done ) &
 SAMPLER=$!
@@ -282,7 +284,7 @@ rules:
     resources: [inferenceendpoints, inferenceendpoints/status]
     verbs: [get, list, watch, create, update, patch, delete, deletecollection]
 YAML
-for r in ':services' 'apps:deployments' 'policy:poddisruptionbudgets' 'monitoring.coreos.com:servicemonitors' 'gateway.networking.k8s.io:httproutes' 'kueue.x-k8s.io:localqueues'; do
+for r in ':services' 'apps:deployments' ':serviceaccounts' 'policy:poddisruptionbudgets' 'monitoring.coreos.com:servicemonitors' 'gateway.networking.k8s.io:httproutes' 'kueue.x-k8s.io:localqueues'; do
   printf '  - apiGroups: ["%s"]\n    resources: [%s]\n    verbs: [get, list, watch, create, update, patch, delete]\n' "${r%%:*}" "${r##*:}"; done; }
 { printf 'apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: p11-15-crossplane-composes\n'; rules platform.bookstore.example.com
   printf -- '---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata:\n  name: p11-15-crossplane-composes\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: p11-15-crossplane-composes}\nsubjects:\n  - {kind: ServiceAccount, name: crossplane, namespace: p11-15-crossplane}\n'; } >xp-rbac.yaml
@@ -366,6 +368,7 @@ spec:
                   labels:
                     app.kubernetes.io/name: {{ $name }}
                 spec:
+                  serviceAccountName: {{ $name }}
                   automountServiceAccountToken: false
                   securityContext:
                     runAsNonRoot: true
@@ -397,6 +400,18 @@ spec:
                         - {name: tmp, mountPath: /tmp}
                   volumes:
                     - {name: tmp, emptyDir: {}}
+            ---
+            apiVersion: v1
+            kind: ServiceAccount
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: serviceaccount
+                {{- if hasKey $obs "serviceaccount" }}
+                gotemplating.fn.crossplane.io/ready: "True"
+                {{- end }}
+            automountServiceAccountToken: false
             ---
             apiVersion: v1
             kind: Service
@@ -505,11 +520,11 @@ CMD
 wait_until 400 eval "kubectl -n p11-15-xp wait --for=condition=Ready $XRA/chat-alpha --timeout=5s"
 run <<'CMD'
 kubectl -n p11-15-xp get inferenceendpoints.v1alpha1.platform.bookstore.example.com
-kubectl -n p11-15-xp get deployments,poddisruptionbudgets,servicemonitors,httproutes,localqueues -l crossplane.io/composite=chat-alpha
+kubectl -n p11-15-xp get deployments,serviceaccounts,poddisruptionbudgets,servicemonitors,httproutes,localqueues -l crossplane.io/composite=chat-alpha
 kubectl -n p11-15-xp get services -l crossplane.io/composite=chat-alpha -o custom-columns=NAME:.metadata.name,PORT:.spec.ports[0].port,TARGET:.spec.ports[0].targetPort
 kubectl -n p11-15-xp get inferenceendpoints.v1alpha1.platform.bookstore.example.com chat-alpha -o jsonpath='{.status.url}{"\n"}'
 CMD
-check "step 4: the request is Ready and has six children" test "$(kubectl -n p11-15-xp get deploy,svc,pdb,servicemonitor,httproute,localqueue -l crossplane.io/composite=chat-alpha -o name | wc -l | tr -d ' ')" = 6
+check "step 4: the request is Ready and has seven children" test "$(kubectl -n p11-15-xp get deploy,sa,svc,pdb,servicemonitor,httproute,localqueue -l crossplane.io/composite=chat-alpha -o name | wc -l | tr -d ' ')" = 7
 
 echo '## step 5: a second API version, with the old request kept'
 run <<'CMD'
@@ -720,7 +735,9 @@ echo '## step 11: kro v0.10.0 (alpha), the same API as a ResourceGraphDefinition
 run <<CMD
 helm pull oci://registry.k8s.io/kro/charts/kro --version $KRO_V -d . 2>&1 | grep Digest
 CMD
+F0=$FAILS
 check "step 11: the pulled chart is the pinned digest" bash -c "helm pull oci://registry.k8s.io/kro/charts/kro --version $KRO_V -d . 2>&1 | grep -q $KRO_CHART_DIGEST"
+[ "$FAILS" = "$F0" ] || { echo "kro chart digest mismatch: nothing was installed" >&2; exit 2; }
 cat >kro-values.yaml <<YAML
 image:
   tag: $KRO_IMAGE_TAG
@@ -773,6 +790,14 @@ spec:
       url: http://\${service.metadata.name}.\${service.metadata.namespace}.svc:8000
       availableReplicas: \${deployment.status.availableReplicas}
   resources:
+    - id: serviceaccount
+      template:
+        apiVersion: v1
+        kind: ServiceAccount
+        metadata:
+          name: \${schema.metadata.name}
+          namespace: \${schema.metadata.namespace}
+        automountServiceAccountToken: false
     - id: deployment
       readyWhen:
         - \${deployment.status.availableReplicas == deployment.spec.replicas}
@@ -794,6 +819,7 @@ spec:
               labels:
                 app.kubernetes.io/name: \${schema.metadata.name}
             spec:
+              serviceAccountName: \${serviceaccount.metadata.name}
               automountServiceAccountToken: false
               securityContext:
                 runAsNonRoot: true
@@ -929,7 +955,7 @@ CMD
 wait_until 400 eval "kubectl -n p11-15-kro-demo wait --for=condition=Ready inferenceendpoints.kro.bookstore.example.com --all --timeout=5s"
 run <<'CMD'
 kubectl -n p11-15-kro-demo get inferenceendpoints.kro.bookstore.example.com
-kubectl -n p11-15-kro-demo get deployments,poddisruptionbudgets,servicemonitors,httproutes,localqueues
+kubectl -n p11-15-kro-demo get deployments,serviceaccounts,poddisruptionbudgets,servicemonitors,httproutes,localqueues
 kubectl -n p11-15-kro-demo get services -o custom-columns=NAME:.metadata.name,PORT:.spec.ports[0].port,TARGET:.spec.ports[0].targetPort
 kubectl -n p11-15-kro-demo get inferenceendpoints.kro.bookstore.example.com chat-kro -o jsonpath='{.status.url} {.status.availableReplicas}{"\n"}'
 CMD
@@ -966,6 +992,16 @@ CMD
 cat >baseline.tpl <<'YAML'
 {{ range $i, $m := .Manifests }}
 {{ if eq $m.kind "Deployment" }}
+- op: set
+  path: {{ $i }}.spec.template.spec.serviceAccountName
+  value: {{ $m.metadata.name }}
+- op: set
+  path: -1
+  value:
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata: {name: {{ $m.metadata.name }}, namespace: {{ $m.metadata.namespace }}}
+    automountServiceAccountToken: false
 - op: set
   path: {{ $i }}.spec.template.spec.automountServiceAccountToken
   value: false
