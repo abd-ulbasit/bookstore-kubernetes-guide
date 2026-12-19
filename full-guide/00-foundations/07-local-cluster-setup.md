@@ -86,6 +86,8 @@ Kubernetes, so the API server, scheduler and kubelet are the real components,
 and each node is a container you can inspect with `docker exec` (see
 [ch.05](05-node-components.md)). Other distributions exist, k3d and minikube
 among them. This guide does not test them, and nothing later depends on them.
+To work inside a kind node, read [Part
+19](../19-running-kubernetes-yourself/README.md), whose labs run on kind nodes.
 
 ## Why `restricted` is the cluster default
 
