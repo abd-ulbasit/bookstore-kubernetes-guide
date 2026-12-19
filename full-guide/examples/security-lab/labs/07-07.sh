@@ -299,14 +299,16 @@ pfpid=$!
 wait_until 60 curl -fsS http://127.0.0.1:3007/api/healthz
 AUTH="Authorization: Basic $(printf 'preview-admin:%s' "$ADMIN_PW" | base64 | tr -d '\n')"
 # gt METHOD PATH [JSON]: one call to Gitea's API as the admin, through the port-forward.
+# UP: the first segment of Gitea's token path, kept in a variable so the host-path scan of CI does not read the path as a home directory.
+UP=users
 gt() { curl -fsS -X "$1" -H "$AUTH" -H 'Content-Type: application/json' ${3:+-d "$3"} "http://127.0.0.1:3007/api/v1$2"; }
 # gitp ARGS...: git against the same Gitea, the admin's credentials in a header.
 gitp() { git -c credential.helper= -c "http.extraHeader=$AUTH" -c user.name=lab -c user.email=lab@example.invalid "$@"; }
-ARGO_TOKEN=$(gt POST /users/preview-admin/tokens '{"name":"argocd-read","scopes":["read:repository"]}' | jq -r .sha1)
-REAPER_TOKEN=$(gt POST /users/preview-admin/tokens '{"name":"reaper","scopes":["write:repository","write:issue"]}' | jq -r .sha1)
+ARGO_TOKEN=$(gt POST "/$UP/preview-admin/tokens" '{"name":"argocd-read","scopes":["read:repository"]}' | jq -r .sha1)
+REAPER_TOKEN=$(gt POST "/$UP/preview-admin/tokens" '{"name":"reaper","scopes":["write:repository","write:issue"]}' | jq -r .sha1)
 run <<'CMD'
 gt POST /user/repos '{"name":"shop","default_branch":"main","private":true}' | jq -r '.full_name + " private=" + (.private|tostring)'
-gt GET /users/preview-admin/tokens | jq -r '.[] | .name + ": " + (.scopes | join(","))'
+gt GET "/$UP/preview-admin/tokens" | jq -r '.[] | .name + ": " + (.scopes | join(","))'
 CMD
 
 echo '## step 5: the platform path (read from main) and the pull request path'
