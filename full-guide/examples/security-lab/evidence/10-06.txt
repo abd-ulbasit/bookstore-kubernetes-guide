@@ -83,8 +83,8 @@ $ kubectl get nodes -o jsonpath='{.items[*].status.allocatable.cpu}{"\n"}'
 # Step 4a to 4i, recorded later by running examples/security-lab/labs/10-06-focus.sh
 # Runner recording: it ran on a GitHub-hosted runner (ubuntu-latest), not on a
 # lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50838958512 (attempt 1)
-# Commit: a1e2f4049f242c464dde30ef0777c60c44d6552f (the harness's temporary
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50895268279 (attempt 1)
+# Commit: 52a564092edab3483b927faad3dc8f328a44d790 (the harness's temporary
 # lab-tmp commit of the worktree that holds the script). Host: Ubuntu 26.04.1
 # LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory.
 # No cluster is involved. The harness header template says "a kind cluster of 0
@@ -185,13 +185,16 @@ GROUP BY 1 ORDER BY 3 DESC"
 ## step 4e: tagging coverage, the share of spend with no tag
 $ duckdb focus.duckdb -markdown -c "
 SELECT ProviderName, round(sum(BilledCost),2) AS billed_cost,
-  round(100 * coalesce(sum(BilledCost) FILTER (WHERE Tags IS NULL), 0) / sum(BilledCost), 1) AS pct_untagged
+  round(100 * coalesce(sum(BilledCost) FILTER (WHERE Tags IS NULL), 0) / sum(BilledCost), 1) AS pct_untagged,
+  round(100 * coalesce(sum(BilledCost) FILTER (WHERE
+    coalesce(json_extract_string(Tags, '\$.env'), json_extract_string(Tags, '\$.environment')) IS NULL), 0)
+    / sum(BilledCost), 1) AS pct_no_env_key
 FROM focus WHERE ChargeCategory='Usage' GROUP BY 1 ORDER BY 2 DESC"
-| ProviderName | billed_cost | pct_untagged |
-|--------------|------------:|-------------:|
-| AWS          | 2027.75     | 7.2          |
-| Microsoft    | 567.21      | 2.9          |
-| Oracle       | 19.42       | 0.0          |
+| ProviderName | billed_cost | pct_untagged | pct_no_env_key |
+|--------------|------------:|-------------:|---------------:|
+| AWS          | 2027.75     | 7.2          | 7.2            |
+| Microsoft    | 567.21      | 2.9          | 57.6           |
+| Oracle       | 19.42       | 0.0          | 0.0            |
 
 $ duckdb focus.duckdb -markdown -c "
 SELECT k AS tag_key, count(*) AS rows_with_key
@@ -305,7 +308,7 @@ FROM hourly, q GROUP BY p, level ORDER BY p"
 $ duckdb focus.duckdb -markdown -c "SELECT tag, round(memory_usage_bytes / 1048576.0, 1) AS memory_mib FROM duckdb_memory() ORDER BY 2 DESC LIMIT 3"
 du -sk bin focus.csv.gz focus.duckdb | awk '{printf "%s %.1f MiB\n", $2, $1 / 1024}'
 command -v free >/dev/null && free -m
-cat /proc/pressure/memory
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory
 |      tag       | memory_mib |
 |----------------|-----------:|
 | ALLOCATOR      | 0.9        |
@@ -315,10 +318,10 @@ bin 74.5 MiB
 focus.csv.gz 8.8 MiB
 focus.duckdb 8.5 MiB
                total        used        free      shared  buff/cache   available
-Mem:           15983        1794       12391          47        2149       14188
+Mem:           15983        1786       12375          47        2175       14196
 Swap:           3071           0        3071
-some avg10=0.00 avg60=0.00 avg300=0.00 total=149
-full avg10=0.00 avg60=0.00 avg300=0.00 total=60
+some avg10=0.00 avg60=0.00 avg300=0.00 total=57
+full avg10=0.00 avg60=0.00 avg300=0.00 total=11
 
 $ python3 -I -c 'import resource, subprocess, sys
 subprocess.run(sys.argv[1:], check=True, stdout=subprocess.DEVNULL)

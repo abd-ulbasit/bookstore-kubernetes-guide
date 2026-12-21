@@ -655,9 +655,8 @@ rather than leaving a flat overprovisioner sized for the peak.
 Section 5 described the cost loop. This section reads the bill, which is what
 the provider charges. It ran on a GitHub-hosted runner, not on a cluster, and
 it never reached a cloud account. The script is
-[`10-06-focus.sh`](../examples/security-lab/labs/10-06-focus.sh). The harness
-header template says "a kind cluster of 0 nodes". The recording's own header
-for steps 4a to 4i explains that the script did not start a cluster.
+[`10-06-focus.sh`](../examples/security-lab/labs/10-06-focus.sh). No cluster
+is involved; the recording's header says so.
 
 **The data.** The sample is the FinOps Foundation's
 [FOCUS-Sample-Data][focus-sample] repository, directory `FOCUS-1.0`, licensed
@@ -722,9 +721,18 @@ gives four providers, all in USD (step 4b):
 | Google Cloud | 2     | 2024-03-21 | 2024-03-21 | USD      |
 ```
 
+The queries use these columns: `ProviderName`, `ServiceName`,
+`SubAccountName`, `ChargeCategory`, `ChargeDescription`, `ChargePeriodStart`,
+`BilledCost`, `EffectiveCost`, `ListCost`, `ListUnitPrice`, `PricingUnit`,
+`ResourceType`, `BillingCurrency` and `Tags`. After the load the script counts
+them and stops if one is missing. The SQL of steps 4e, 4f and 4h is shown
+below exactly as the script runs it. Inside the double quotes, `\$` is a shell
+escape for `$`.
+
 **Which cost column to trust (step 4c).** [BilledCost][focus-billed] is the
-invoice basis. [EffectiveCost][focus-effective] is amortized, and it "may not
-match the invoiced amount". In this file, `EffectiveCost` is a whole number on
+invoice basis. [EffectiveCost][focus-effective] is amortized, and the spec says
+its total for a period "may not match the charge received on the invoice". In
+this file, `EffectiveCost` is a whole number on
 94,053 of the 94,060 AWS Usage rows. It is 0 on 61,446 rows that have a
 positive `ListCost`. So the lab uses `BilledCost` for breakdowns and
 `ListCost` for the commitment arithmetic. Check a column before building on
@@ -773,21 +781,39 @@ be grouped.
 | (no environment tag) | 30979 | 146.82      |
 ```
 
-**Tagging coverage (step 4e).** The share of billed Usage with no tags at all
-is 7.2% for AWS, 2.9% for Microsoft and 0.0% for Oracle. That is a different
-measure from the $146.82 above. The keys also drift. Microsoft rows carry
-`org`, `env`, ` org` (with a leading space), `CostCenter` and `Project`, so
-one idea has several keys. The [Tags page][focus-tags] says a provider MUST NOT
-alter user-defined keys. So the drift comes from how each tag was written, and
-a tag policy has to be enforced where tags are written.
+**Tagging coverage (step 4e).** The query reports two shares of billed
+Usage per provider: the share with no tags at all, and the share with neither
+an `env` key nor an `environment` key.
+
+```bash
+duckdb focus.duckdb -markdown -c "
+SELECT ProviderName, round(sum(BilledCost),2) AS billed_cost,
+  round(100 * coalesce(sum(BilledCost) FILTER (WHERE Tags IS NULL), 0) / sum(BilledCost), 1) AS pct_untagged,
+  round(100 * coalesce(sum(BilledCost) FILTER (WHERE
+    coalesce(json_extract_string(Tags, '\$.env'), json_extract_string(Tags, '\$.environment')) IS NULL), 0)
+    / sum(BilledCost), 1) AS pct_no_env_key
+FROM focus WHERE ChargeCategory='Usage' GROUP BY 1 ORDER BY 2 DESC"
+```
+
+The first share is 7.2% for AWS, 2.9% for Microsoft and 0.0% for Oracle. For
+AWS the two shares are the same, and the first is the same $146.82 as above
+(7.2% of $2,027.75), because every AWS row that has tags has an `environment`
+key. Microsoft shows the difference between "no tags" and "no useful key": 2.9%
+of its Usage has no tags, but 57.6% has neither key. The keys also drift.
+Microsoft rows carry `org`, `env`, ` org` (with a leading space), `CostCenter`
+and `Project`, so one idea has several keys. The [Tags page][focus-tags] says a
+provider MUST NOT alter user-defined keys. So the drift comes from how each tag
+was written, and a tag policy has to be enforced where tags are written. The
+[cost guardrails chapter][c-14-06] covers
+tag activation on AWS.
 
 <!-- gate: output -->
 ```text
-| ProviderName | billed_cost | pct_untagged |
-|--------------|------------:|-------------:|
-| AWS          | 2027.75     | 7.2          |
-| Microsoft    | 567.21      | 2.9          |
-| Oracle       | 19.42       | 0.0          |
+| ProviderName | billed_cost | pct_untagged | pct_no_env_key |
+|--------------|------------:|-------------:|---------------:|
+| AWS          | 2027.75     | 7.2          | 7.2            |
+| Microsoft    | 567.21      | 2.9          | 57.6           |
+| Oracle       | 19.42       | 0.0          | 0.0            |
 ```
 
 <!-- gate: output -->
@@ -805,11 +831,20 @@ a tag policy has to be enforced where tags are written.
 ```
 
 **A spike (step 4f).** The largest day-over-day rise is 2024-09-24: AWS billed
-cost rose $75.36, to $169.00. The next query drills into that day. Its top
-five rows are all in one sub-account, Atlas Orion: `c5.12xlarge` (+$24.01),
-`g5.4xlarge` (+$20.16) and three smaller types. Together the five sum to
-$63.59, which is 84% of the rise. That sum is derived here and is not printed.
-The next step is the owner of the sub-account, not a guess about the cause.
+cost rose $75.36, to $169.00. The first query below finds the day. The second
+drills into it. Its top five rows are all in one sub-account, Atlas Orion:
+`c5.12xlarge` (+$24.01), `g5.4xlarge` (+$20.16) and three smaller types.
+Together the five sum to $63.59, which is 84% of the rise. That sum is derived
+here and is not printed. The next step is the owner of the sub-account, not a
+guess about the cause.
+
+```bash
+duckdb focus.duckdb -markdown -c "
+WITH d AS (SELECT ChargePeriodStart::DATE AS day, sum(BilledCost) AS cost
+           FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage' GROUP BY 1)
+SELECT day, round(cost, 2) AS cost, round(cost - lag(cost) OVER (ORDER BY day), 2) AS rise
+FROM d ORDER BY rise DESC NULLS LAST LIMIT 3"
+```
 
 <!-- gate: output -->
 ```text
@@ -818,6 +853,22 @@ The next step is the owner of the sub-account, not a guess about the cause.
 | 2024-09-24 | 169.0  | 75.36 |
 | 2024-09-30 | 134.27 | 55.27 |
 | 2024-09-23 | 93.64  | 53.11 |
+```
+
+```bash
+spike=$(duckdb focus.duckdb -noheader -csv -c "
+WITH d AS (SELECT ChargePeriodStart::DATE AS day, sum(BilledCost) AS cost
+           FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage' GROUP BY 1)
+SELECT day FROM d ORDER BY cost - lag(cost) OVER (ORDER BY day) DESC NULLS LAST LIMIT 1")
+echo "largest rise: $spike"
+duckdb focus.duckdb -markdown -c "
+SELECT ServiceName, SubAccountName,
+  regexp_extract(ChargeDescription, '([a-z0-9]+\.[a-z0-9]+) Instance Hour', 1) AS instance_type,
+  round(sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike')
+      - sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike' - 1), 2) AS rise
+FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage'
+  AND ChargePeriodStart::DATE IN (DATE '$spike', DATE '$spike' - 1)
+GROUP BY ALL ORDER BY rise DESC NULLS LAST LIMIT 5"
 ```
 
 <!-- gate: output -->
@@ -838,7 +889,40 @@ of L list-price dollars per hour costs L x (1 - d) every hour, used or not. In
 an hour it saves min(usage, L) - L x (1 - d). So it pays only when the covered
 hours fill more than 1 - d of it. The lab sets d = 0.30 as its own assumption
 (`DISCOUNT`). AWS's "up to 66%" for Compute Savings Plans is a ceiling, not
-this number.
+this number. The first query builds one row per hour, with zero for an hour
+that has no usage. The second applies the `least()` rule at seven percentiles
+of the hourly series (`quantile_cont`). The shell fills `$DISCOUNT` in as
+0.30.
+
+```bash
+duckdb focus.duckdb -markdown -c "
+CREATE OR REPLACE TABLE hourly AS
+WITH span AS (SELECT min(ChargePeriodStart) AS a, max(ChargePeriodStart) AS b
+              FROM focus WHERE ProviderName='AWS'),
+h AS (SELECT unnest(generate_series(a, b, INTERVAL 1 HOUR)) AS t FROM span),
+u AS (SELECT ChargePeriodStart AS t, sum(ListCost) AS usage
+      FROM focus WHERE ProviderName='AWS' AND ServiceName='Amazon Elastic Compute Cloud'
+        AND ChargeCategory='Usage' AND ChargeDescription LIKE '%On Demand%Instance Hour%'
+      GROUP BY 1)
+SELECT h.t, coalesce(u.usage, 0) AS usage FROM h LEFT JOIN u USING (t);
+SELECT count(*) AS hours_, round(sum(usage),2) AS on_demand_total,
+  round(min(usage),3) AS lowest, round(quantile_cont(usage,0.10),3) AS p10,
+  round(quantile_cont(usage,0.25),3) AS p25, round(quantile_cont(usage,0.50),3) AS median,
+  round(avg(usage),3) AS mean, round(max(usage),3) AS highest
+FROM hourly"
+```
+
+```bash
+duckdb focus.duckdb -markdown -c "
+WITH q AS (SELECT unnest([0.10, 0.20, 0.25, 0.30, 0.40, 0.50, 0.75]) AS p,
+                  unnest(quantile_cont(usage, [0.10, 0.20, 0.25, 0.30, 0.40, 0.50, 0.75])) AS level
+           FROM hourly)
+SELECT 'p' || cast(round(p*100) AS INT) AS commitment_at, round(level,3) AS per_hour,
+  round(100 * sum(least(usage, level)) / (count(*) * level), 1) AS pct_used,
+  round(sum(least(usage, level)) - count(*) * level * (1 - $DISCOUNT), 2) AS saving,
+  round(100 * (sum(least(usage, level)) - count(*) * level * (1 - $DISCOUNT)) / (SELECT sum(usage) FROM hourly), 1) AS pct_of_total
+FROM hourly, q GROUP BY p, level ORDER BY p"
+```
 
 <!-- gate: output -->
 ```text
@@ -858,11 +942,15 @@ spend. p40 saves $12.62. p50 loses $41.04, and p75 loses $636.17. So commit to
 the low part of a spiky series, not to its mean. The model has limits. It uses
 one flat discount, although AWS applies a plan to the highest-savings usage
 first. An hour's commitment cannot carry over, as the [Savings Plans
-page][sp-applying] says. It covers only On Demand EC2 instance-hours, from a
+page][sp-applying] says. It covers only On Demand EC2 instance-hours, of every
+operating system (the filter also matches Windows and RHEL lines), from a
 sampled file. It is arithmetic, not a quote.
 
 **Footprint (step 4i).** The client took 74.5 MiB, the file 8.8 MiB and the
-database 8.5 MiB. A full read of the file peaked at 217 MiB resident.
+database 8.5 MiB. A full read of the file peaked at 217 MiB resident. These
+are the runner's Linux numbers. A run on a Mac, not recorded, gave a 128.7 MiB
+client (the universal binary) and a 247 MiB peak. The script skips the memory
+pressure read there, because only Linux has it.
 
 ### 5c. From the cluster to the bill
 
@@ -911,12 +999,16 @@ invoice, and this chapter does not supply one.
    has one line per instance and no split.
 2. Request against usage. OpenCost charges the larger of the two. The bill
    charges the instance, whatever its Pods request.
-3. Amortized against billed cost. In this sample, AWS Usage `EffectiveCost`
-   sums to 1,493.32 against 2,027.75 billed (step 4c).
+3. Amortized against billed cost. FOCUS defines `EffectiveCost` as amortized
+   and says its total may not match the invoice. In this sample the gap
+   (1,493.32 against 2,027.75) is not usable as an example, because
+   `EffectiveCost` in this file looks rounded (step 4c). Check the column in
+   your own export before reconciling.
 4. Credits. AWS Credit rows sum to -1,196.45 billed (step 4c). An allocation
-   that drops them will not match the invoice.
+   that drops them will not match the invoice. The charge types are covered in
+   the [cost guardrails chapter][c-14-06].
 5. Untagged spend. 7.2% of AWS billed Usage has no tags (step 4e), so no tag
-   rule can assign it.
+   rule can assign it. Tag activation is in the same chapter.
 6. The control-plane fee. It has no Pod or namespace (step 4g), so a
    per-workload split has to assign it by rule.
 
@@ -936,6 +1028,10 @@ Three failures look alike from a Pod's side, and each has its own fix:
 
 - A **quota** is a ceiling that stays until it is raised. EC2 reports
   `VcpuLimitExceeded` and `InstanceLimitExceeded` ([EC2 errors][ec2-errors]).
+  AKS reports `ManagedClusterCountExceedsQuotaLimit` when a subscription has
+  too many clusters ([AKS limits][aks-quotas]). Compute Engine fails a request
+  that passes a project's limit with a quota error "such as a `QUOTA_EXCEEDED`
+  error" ([resource usage][gce-resource]).
 - **Throttling** is a rate limit that clears with time, so the fix is backoff.
   EC2 reports `RequestLimitExceeded`, Route 53 reports `Throttling`, Azure
   Resource Manager returns HTTP 429 with `Retry-After`, and Compute Engine
@@ -953,29 +1049,37 @@ Three failures look alike from a Pod's side, and each has its own fix:
 | AWS | ENIs and private IPv4 addresses per instance | Per type: c8i.large 3 x 20; c8i.16xlarge 16 x 64 |
 | AWS | EBS gp3 storage per Region | 50 TiB in most Regions, 300 TiB in some |
 | AWS | EBS snapshots per Region | 100,000 |
+| AWS | EKS clusters per Region | 100, adjustable |
+| AWS | EKS managed node groups per cluster | 30, adjustable |
+| AWS | EKS nodes per managed node group | 450, adjustable |
 | GCP | CPUs, in-use IP addresses, SSD persistent disk | Per project and region; values not checked |
 | GKE | Nodes per Standard cluster | 65,000 |
 | GKE | Zonal and regional clusters | 100 per zone; 100 per region |
 | Azure | AKS nodes per cluster; per node pool | 5,000; 1,000 |
-| Azure | Clusters per subscription per region | 100 (Enterprise Agreement) or 10 |
+| Azure | AKS clusters per subscription per region | 100, 10 or 3, see below |
 | Azure | vCPU quota and IP addresses, used by an upgrade | Values not checked |
 
 The [EC2 quotas page][ec2-quotas] says instances that are pending, stopping,
 stopped or hibernated do not count toward vCPU quotas, and that EC2 raises
-quotas with use. The [EKS service quotas page][eks-sq] gives no numbers. The
-other rows come from the [ENI and IP page][eni-ip], the [EBS quotas
+quotas with use. The [EKS service quotas page][eks-sq] gives no numbers and
+sends the reader to the [General Reference][eks-gr], which gives the three EKS
+rows. The AKS row is the default for new subscriptions: 100 for Enterprise
+Agreement, 10 for pay-as-you-go and the other paid types the page lists, and 3
+for Free Trial and Azure for Students, which cannot raise it. The other rows
+come from the [ENI and IP page][eni-ip], the [EBS quotas
 page][ebs-quotas], the [GKE quotas page][gke-quotas], the [Compute Engine
 resource usage page][gce-resource] and the [AKS limits page][aks-quotas]. The
 AKS page also says an upgrade temporarily uses extra IP addresses and vCPU
 quota, and fails if there are too few.
 
-**API throttling.** Each API has token buckets. A call takes a token, and an
-empty bucket returns the error until it refills.
+**API throttling.** The AWS and Azure APIs below use token buckets. A call
+takes a token, and an empty bucket returns the error until it refills.
 
 | API | Bucket | Refill | Error |
 |---|---|---|---|
 | EC2, non-mutating calls | 100 | 20 per second | RequestLimitExceeded |
 | EC2, mutating calls | 50 | 5 per second | RequestLimitExceeded |
+| EC2 CreateFleet, requests | 50 | 5 per second | RequestLimitExceeded |
 | EC2 RunInstances, requests | 5 | 2 per second | RequestLimitExceeded |
 | EC2 RunInstances, instances | 1,000 | 2 per second | RequestLimitExceeded |
 | Route 53, requests | 50 | 10 per second | Throttling, "Rate exceeded" |
@@ -983,8 +1087,14 @@ empty bucket returns the error until it refills.
 | Azure Resource Manager, reads | 250 | 25 per second | HTTP 429, Retry-After |
 | Azure Resource Manager, writes | 200 | 10 per second | HTTP 429, Retry-After |
 | AKS, PUT ManagedCluster | 20 | 1 per minute | HTTP 429, Throttled, Retry-After |
-| GKE, API writes | 600 | per minute, per project | Not checked |
-| Compute Engine, rate quotas | Not checked | per minute, per project | HTTP 403, rateLimitExceeded |
+
+The `CreateFleet` row is not listed on the EC2 page. The page puts every
+mutating action that is not in its resource-intensive or uncategorized lists
+into the mutating bucket, 50 and 5, and `CreateFleet` is in neither list. Two
+Google Cloud limits are per-minute quotas, not buckets: GKE API writes, 600 per
+minute per project ([GKE quotas][gke-quotas]), and the Compute Engine rate
+quotas, enforced per minute per project. Exceeding a Compute Engine rate quota
+returns HTTP 403 with `rateLimitExceeded`. Its values were not checked.
 
 The numbers come from the [EC2 throttling page][ec2-throttle], the [Route 53
 page][r53-throttle], the [Azure Resource Manager page][arm-throttle], the [AKS
@@ -992,7 +1102,13 @@ limits page][aks-quotas], the [GKE quotas page][gke-quotas] and the [Compute
 Engine rate quota page][gce-api-quota].
 
 Under dynamic throttling, the [EC2 throttling page][ec2-throttle] says the
-RunInstances rate can rise, up to 20 per second for the M, C and R families.
+`RunInstances` and `StartInstances` limits can rise when the Availability Zone
+has spare launch capacity. The request bucket's refill rate can rise to 10
+times its value, up to 20 requests per second. The instance bucket's can rise
+to 10 times its value, up to 150 instances per second. It applies only when
+every instance in the request is from the M, C or R families, and, for the
+instance bucket, only to a request for 150 instances or fewer. The increase is
+not guaranteed.
 The [Route 53 page][r53-throttle] says the service "updated its API throttling
 behavior" and raised the request limit. The [ExternalDNS AWS
 tutorial][externaldns-aws] still says "5 API requests per second per account".
@@ -1011,8 +1127,14 @@ is quoted here.
 
 **What triggers it in a cluster.**
 
-- Node provisioning. Each launch is an EC2 call, so a burst of nodes can empty
-  the RunInstances buckets.
+- Node provisioning. Karpenter launches nodes with `CreateFleet`, and its
+  controller batches those calls ([Karpenter troubleshooting][karp-trouble]
+  names `CreateFleet`; the [batcher source][karp-createfleet] is in the
+  repository). By the category rule above, a burst of nodes draws on the
+  mutating bucket, 50 and 5 per second, per account per Region. Cluster
+  Autoscaler resizes Auto Scaling groups, which launch the instances. The
+  pages checked do not say which EC2 limits that path counts against, so the
+  `RunInstances` rows are the limits of that call and are not claimed for it.
 - ExternalDNS. Each sync calls Route 53. These flags control how often it syncs
   and how it batches and caches its work. The defaults are from the tutorial:
   `--interval` (1m), `--events` with `--min-event-sync-interval` (5s),
@@ -1028,27 +1150,45 @@ The pages checked do not say whether Karpenter retries a throttled call.
 [04.04 section 14](../04-scheduling/04-scheduler-configuration-and-scale-testing.md#14-autoscaling-triage).
 
 1. Find the provider's error text, and sort it into quota, throttling or
-   capacity.
-2. A quota error (`VcpuLimitExceeded`, `InstanceLimitExceeded`, or a GCE or
-   Azure quota error) needs a quota increase. Backoff does not clear it.
+   capacity. Each place below comes from a page cited in this section.
+   - AWS quotas: the Service Quotas console, and
+     `aws service-quotas list-aws-default-service-quotas --service-code eks`
+     for the EKS defaults ([EKS service quotas][eks-sq]). For On-Demand vCPU
+     use, the console, Trusted Advisor and CloudWatch alarms
+     ([EC2 quotas][ec2-quotas]).
+   - AWS throttling: the CloudWatch metrics for EC2 API requests, and the
+     Service Quotas console for the API limits ([EC2 throttling][ec2-throttle],
+     sections "Monitor API throttling" and "View your current API limits").
+   - Azure: the Quotas page in the portal ([AKS limits][aks-quotas]). For
+     throttling, the cluster's Diagnose and solve problems page, searching
+     for Azure Resource Request Throttling ([AKS throttling
+     page][aks-throttled]).
+   - Google Cloud: the Quotas page in the console ([resource
+     usage][gce-resource]).
+2. A quota error (`VcpuLimitExceeded`, `InstanceLimitExceeded`,
+   `ManagedClusterCountExceedsQuotaLimit` or `QUOTA_EXCEEDED`) needs a quota
+   increase. Backoff does not clear it.
 3. A throttling error (`RequestLimitExceeded`, Route 53 `Throttling`, HTTP 429,
    `rateLimitExceeded`) clears with time. Reduce the calls: the ExternalDNS
    flags above, and `WARM_IP_TARGET`.
 4. `InsufficientInstanceCapacity` means the instance types and zones the
    NodePool allows have no capacity now. Check the requirements in 04.04
    section 14.
-5. Go back to the Pod event in 04.04 section 14 to confirm which case it is.
+5. After a quota raise or a change to the flags above, check the Pod event in
+   04.04 section 14 again. If it stays, the cause was another one: go back to
+   step 1.
 
 Chapter 10.10 <!-- link-later: 10.10 --> covers accounts, addresses and
-private paths. Chapter 10.11 <!-- link-later: 10.11 --> covers GKE operations,
-and chapter 10.12 <!-- link-later: 10.12 --> covers AKS. None of the three is
-in this tree yet.
+private paths. Chapter 10.11 <!-- link-later: 10.11 --> covers GKE operations.
+[Chapter 10.12](12-aks-for-eks-engineers.md) covers AKS. Chapters 10.10 and
+10.11 are not in this tree yet.
 
 **Cited, not run.** This section did not check:
 
 - Real quota values of any account. They differ per account and rise with use.
 - Throttling observed in a real controller, or the log line it writes.
-- GCE and Azure per-resource quota errors and their error codes.
+- The Azure error code for a vCPU quota, and Compute Engine's error text
+  beyond `QUOTA_EXCEEDED`.
 - How Karpenter handles `RequestLimitExceeded`.
 - OpenCost run against a real CUR.
 - FOCUS 1.1 to 1.5 exports. No sample exists in the repository.
@@ -1553,6 +1693,9 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
 [eks-ip-opt]: https://docs.aws.amazon.com/eks/latest/best-practices/ip-opt.html
 [ebs-quotas]: https://docs.aws.amazon.com/general/latest/gr/ebs-service.html
 [eks-sq]: https://docs.aws.amazon.com/eks/latest/userguide/service-quotas.html
+[eks-gr]: https://docs.aws.amazon.com/general/latest/gr/eks.html
+[karp-createfleet]: https://github.com/aws/karpenter-provider-aws/blob/main/pkg/batcher/createfleet.go
+[c-14-06]: ../14-eks-in-production-a-to-z/06-cost-guardrails.md
 [r53-throttle]: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/throttling-api-requests.html
 [externaldns-aws]: https://kubernetes-sigs.github.io/external-dns/latest/docs/tutorials/aws/
 [karp-trouble]: https://karpenter.sh/docs/troubleshooting/

@@ -2310,6 +2310,7 @@ expected to go. Each cell names a place to look, not a certain cause.
 | Why a node stays | budgets, `consolidateAfter` | unneeded time, threshold |
 | Pod that blocks it | `do-not-disrupt` | `safe-to-evict: "false"` |
 | Shared blocker | PodDisruptionBudget | PodDisruptionBudget |
+| Cloud quota or throttling | provider error text | provider error text |
 
 A Pod that stays Pending, or a node that never arrives, can also come from a
 cloud quota or a throttled cloud API call. The provider's error text tells

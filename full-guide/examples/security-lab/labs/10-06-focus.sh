@@ -105,10 +105,11 @@ SELECT ProviderName, count(*) AS rows_,
   string_agg(DISTINCT BillingCurrency, ',') AS currency
 FROM focus GROUP BY 1 ORDER BY 2 DESC"
 CMD
-# Fail closed on the columns the later steps name: a file without one of them
-# is not the file this lab was written for.
-cols=$(duckdb focus.duckdb -noheader -csv -c "SELECT count(*) FROM information_schema.columns WHERE table_name='focus' AND column_name IN ('ProviderName','ServiceName','SubAccountName','ChargeCategory','ChargeDescription','ChargePeriodStart','BilledCost','EffectiveCost','ListCost','ListUnitPrice','PricingCategory','Tags')" 2>/dev/null)
-[ "$cols" = 12 ] || fail "the sample file lacks a column this lab queries ($cols of 12 found)"
+# Fail closed on the columns the later steps name (ContractedCost appears only
+# in the failing read of step 4b): a file without one of them is not the file
+# this lab was written for.
+cols=$(duckdb focus.duckdb -noheader -csv -c "SELECT count(*) FROM information_schema.columns WHERE table_name='focus' AND column_name IN ('ProviderName','ServiceName','SubAccountName','ChargeCategory','ChargeDescription','ChargePeriodStart','BilledCost','EffectiveCost','ListCost','ListUnitPrice','PricingUnit','ResourceType','BillingCurrency','Tags')" 2>/dev/null)
+[ "$cols" = 14 ] || fail "the sample file lacks a column this lab queries ($cols of 14 found)"
 
 echo '## step 4c: which cost column to trust, before using it'
 run <<'CMD'
@@ -144,7 +145,10 @@ echo '## step 4e: tagging coverage, the share of spend with no tag'
 run <<'CMD'
 duckdb focus.duckdb -markdown -c "
 SELECT ProviderName, round(sum(BilledCost),2) AS billed_cost,
-  round(100 * coalesce(sum(BilledCost) FILTER (WHERE Tags IS NULL), 0) / sum(BilledCost), 1) AS pct_untagged
+  round(100 * coalesce(sum(BilledCost) FILTER (WHERE Tags IS NULL), 0) / sum(BilledCost), 1) AS pct_untagged,
+  round(100 * coalesce(sum(BilledCost) FILTER (WHERE
+    coalesce(json_extract_string(Tags, '\$.env'), json_extract_string(Tags, '\$.environment')) IS NULL), 0)
+    / sum(BilledCost), 1) AS pct_no_env_key
 FROM focus WHERE ChargeCategory='Usage' GROUP BY 1 ORDER BY 2 DESC"
 CMD
 run <<'CMD'
@@ -195,11 +199,12 @@ FROM focus WHERE ProviderName='AWS' AND ServiceName='Amazon Elastic Compute Clou
 CMD
 
 echo '## step 4h: commitment sizing from the hourly on-demand baseline'
-# On-demand Linux instance hours of EC2, at list price, one value per hour of
-# the billing month; an hour with no row counts as zero. A commitment of L
-# dollars of list-price usage per hour costs L * (1 - DISCOUNT) every hour, used
-# or not. It saves min(usage, L) - L * (1 - DISCOUNT) in each hour, so it pays
-# only when the hours it covers fill at least 1 - DISCOUNT of it.
+# On-demand EC2 instance hours of every operating system, at list price, one
+# value per hour of the billing month; an hour with no row counts as zero. A
+# commitment of L dollars of list-price usage per hour costs L * (1 - DISCOUNT)
+# every hour, used or not. It saves min(usage, L) - L * (1 - DISCOUNT) in each
+# hour, so it pays only when the hours it covers fill at least 1 - DISCOUNT of
+# it.
 run <<'CMD'
 duckdb focus.duckdb -markdown -c "
 CREATE OR REPLACE TABLE hourly AS
@@ -234,7 +239,7 @@ run <<'CMD'
 duckdb focus.duckdb -markdown -c "SELECT tag, round(memory_usage_bytes / 1048576.0, 1) AS memory_mib FROM duckdb_memory() ORDER BY 2 DESC LIMIT 3"
 du -sk bin focus.csv.gz focus.duckdb | awk '{printf "%s %.1f MiB\n", $2, $1 / 1024}'
 command -v free >/dev/null && free -m
-cat /proc/pressure/memory
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory
 CMD
 # The peak resident memory of the DuckDB process while it reads the whole file
 # into a table (all columns as text, which is more than the lab keeps).
