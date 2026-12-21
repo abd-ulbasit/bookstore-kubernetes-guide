@@ -70,8 +70,8 @@ namespace "p10-03-bookstore" deleted
 # from the repository root on a GitHub-hosted runner (ubuntu-latest, 4 vCPU,
 # about 15 GiB of memory, Ubuntu 26.04.1 LTS, Docker 29.4.2), through the
 # generic job of lab-on-runner.yml. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50837726417 (attempt 1)
-# Commit: 49ae09d3a25997a10cbffcc1bb5eb455bf4952ad (the harness's temporary
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50908704740 (attempt 1)
+# Commit: 1ae60fd379bf52059d3a79cd556e743b014dcd93 (the harness's temporary
 # lab-tmp commit: the repository HEAD plus the lab files, deleted after the run).
 # A kind cluster of one node built from examples/security-lab/kind/cluster-restricted-default.yaml:
 # kind v0.33.0, Kubernetes v1.37.0, containerd 2.3.4, kubectl v1.37.2, jq 1.8.1,
@@ -138,25 +138,25 @@ $ decode token.jwt | jq -S 'del(.jti)'
   "aud": [
     "api://AzureADTokenExchange"
   ],
-  "exp": 1797868636,
-  "iat": 1797868036,
+  "exp": 1797891595,
+  "iat": 1797890995,
   "iss": "https://kubernetes.default.svc.cluster.local",
   "kubernetes.io": {
     "namespace": "p10-03-federation",
     "node": {
       "name": "bookstore-control-plane",
-      "uid": "f052044b-7087-46e5-9479-04db5a73d95c"
+      "uid": "c003ca5d-76fe-4cf3-92b5-1df2ac5fc652"
     },
     "pod": {
       "name": "token-probe",
-      "uid": "3d3f60f8-a6d3-4b13-a738-d16e9228e0b9"
+      "uid": "72a73d43-ff26-4994-8610-108917d8cbb8"
     },
     "serviceaccount": {
       "name": "token-probe-sa",
-      "uid": "b1bca5a6-526e-4be0-8015-044863f41107"
+      "uid": "fd349523-e1eb-4b9a-9d28-f37b6ca883d1"
     }
   },
-  "nbf": 1797868036,
+  "nbf": 1797890995,
   "sub": "system:serviceaccount:p10-03-federation:token-probe-sa"
 }
 $ decode token.jwt | jq -S '{iss, aud, sub, lifetime_seconds: (.exp - .iat)}'
@@ -177,8 +177,8 @@ $ kubectl apply -f sa.yaml
 serviceaccount/token-probe-sa created
 $ kubectl create token token-probe-sa -n $NS --audience api://AzureADTokenExchange > after.jwt
 $ for f in before after; do decode $f.jwt | jq -c '{sub, serviceaccount_uid: .["kubernetes.io"].serviceaccount.uid}'; done
-{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"b1bca5a6-526e-4be0-8015-044863f41107"}
-{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"6eb5ae0c-8291-4b7c-9056-208eb6fc9503"}
+{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"fd349523-e1eb-4b9a-9d28-f37b6ca883d1"}
+{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"e6f47b94-01d8-4211-b422-d3532cff739b"}
 
 ## step 2g: the discovery documents a cloud reads to find the keys
 $ kubectl get --raw /.well-known/openid-configuration | jq -S '{issuer, id_token_signing_alg_values_supported, subject_types_supported, jwks_uri_present: has("jwks_uri")}'
@@ -209,11 +209,11 @@ $ curl -sS --fail --max-time 30 https://token.actions.githubusercontent.com/.wel
 sub aud exp iat iss jti nbf ref sha repository repository_id repository_owner repository_owner_id enterprise enterprise_id run_id run_number run_attempt actor actor_id workflow workflow_ref workflow_sha head_ref base_ref event_name ref_type ref_protected environment environment_node_id job_workflow_ref job_workflow_sha repository_visibility runner_environment issuer_scope check_run_id
 
 ## step 2h: the footprint of this lab
-$ docker stats --no-stream --format 'node container: {{.Name}} {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
-node container: bookstore-control-plane 533.3MiB / 15.33GiB memory, 7.34% cpu
+$ ids=$(docker ps -q --filter "label=io.x-k8s.kind.cluster=${ctx#kind-}"); [ -n "$ids" ] && docker stats --no-stream --format 'node container: {{.Name}} {{.MemUsage}} memory, {{.CPUPerc}} cpu' $ids
+node container: bookstore-control-plane 533.7MiB / 15.61GiB memory, 9.32% cpu
 $ cat /proc/pressure/memory 2>/dev/null || true
-some avg10=0.00 avg60=0.00 avg300=0.00 total=5
-full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+some avg10=0.00 avg60=0.00 avg300=0.00 total=17
+full avg10=0.00 avg60=0.00 avg300=0.00 total=3
 
 ## done
 #
