@@ -22,6 +22,7 @@ provider "aws" {
   endpoints {
     s3  = var.endpoint
     iam = var.endpoint
+    kms = var.endpoint
     sts = var.endpoint
   }
 }
@@ -34,6 +35,24 @@ resource "aws_s3_bucket_versioning" "artifacts" {
   bucket = aws_s3_bucket.artifacts.id
   versioning_configuration {
     status = "Enabled"
+  }
+}
+
+# A customer-managed key for the bucket's default encryption. Moto stores the
+# setting and does not encrypt anything.
+resource "aws_kms_key" "artifacts" {
+  description             = "Default encryption key for the p10-09 artifacts bucket"
+  enable_key_rotation     = true
+  deletion_window_in_days = 7
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "artifacts" {
+  bucket = aws_s3_bucket.artifacts.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = aws_kms_key.artifacts.arn
+    }
   }
 }
 
