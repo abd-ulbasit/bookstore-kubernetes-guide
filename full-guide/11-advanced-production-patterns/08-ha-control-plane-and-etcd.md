@@ -26,9 +26,9 @@
 > and reads etcd's Raft metrics. The **Bookstore stays up because its data is
 > in the Postgres StatefulSet, not etcd** (cluster state ≠ app data).
 
-**Estimated time:** ~60 min read · ~120 min hands-on
+**Estimated time:** ~70 min read · ~140 min hands-on
 **Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): HA topology + quorum table this chapter operationalises · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): etcd snapshot save/restore basics this chapter deepens
-**You'll know after this:** • justify ≥3 control-plane nodes behind an API LB from the Raft quorum math · • run defragmentation, set the space quota, and recover from `NOSPACE` alarms · • restore etcd from a snapshot and explain "restore = a new logical cluster" · • diagnose a lost-quorum scenario and execute member-replace recovery · • separate cluster state (etcd) from app data (Postgres) in a DR plan
+**You'll know after this:** • justify ≥3 control-plane nodes behind an API LB from the Raft quorum math · • run defragmentation, set the space quota, and recover from `NOSPACE` alarms · • restore etcd from a snapshot and explain "restore = a new logical cluster" · • diagnose a lost-quorum scenario and execute member-replace recovery · • separate cluster state (etcd) from app data (Postgres) in a DR plan · • read etcd's Raft metrics while one member's traffic is delayed, and tell a slow network from a slow disk
 
 **Lab tier:** A (kind, and Docker). Run the labs only against a cluster you
 own. Sections 0 to 6 run on a kind cluster with one control-plane node, which
@@ -904,8 +904,8 @@ Unconditional patches and creates carry no such check, so they rely on
 idempotent reconciliation: controllers that write level-triggered state
 converge when two of them act briefly. Work outside the API server (cloud
 calls, an external database) is not covered. It needs its own fencing token
-or a conditional write. Running a fencing token is the subject of 11.16
-<!-- link-later: 11.16 -->.
+or a conditional write. Fencing tokens, and how to check a history under a
+pause, are the subject of 11.16 <!-- link-later: 11.16 -->.
 
 The lab's single control-plane node holds both leases. The output is:
 
@@ -1965,37 +1965,26 @@ p11-08-etcd3
 0
 ```
 
+### 10. Latency on one member, on three containers
+
 #### 10a. Metrics on, fsync on
 
 Steps 10a to 10h are a second script,
 [`labs/11-08-latency.sh`](../examples/security-lab/labs/11-08-latency.sh).
 It starts the same three members as [7b](#7b-three-members-on-one-network),
-with the same image and the same hardening flags, and differs in three ways.
-It uses a Docker network of its own, `p11-08-net`, and makes no kind cluster.
-Each member serves metrics on a loopback listener, and the metrics level is
-`extensive`, which adds the server-side gRPC histograms (both flags are on the
-[configuration page][etcd-config]). And the fsync stays on. The loop is the
-one of 7b with those flags at the end and `--unsafe-no-fsync` gone:
+with the same image, the same hardening flags and the same `docker run` loop,
+and differs in three ways:
 
-```sh
-for n in 1 2 3; do
-  mkdir -p "$work/data/p11-08-etcd$n"
-  docker run -d --name p11-08-etcd$n --network "$NET" $HARDEN \
-    -v "$work/pki:/pki:ro" -v "$work/data/p11-08-etcd$n:/data" "$IMG" \
-    /usr/local/bin/etcd --name p11-08-etcd$n --data-dir /data/etcd \
-    --listen-client-urls https://0.0.0.0:2379 --advertise-client-urls https://p11-08-etcd$n:2379 \
-    --listen-peer-urls https://0.0.0.0:2380 --initial-advertise-peer-urls https://p11-08-etcd$n:2380 \
-    --initial-cluster "$IC" --initial-cluster-state new --initial-cluster-token p11-08-latency \
-    --client-cert-auth --trusted-ca-file /pki/ca.crt --cert-file /pki/p11-08-etcd$n.crt --key-file /pki/p11-08-etcd$n.key \
-    --peer-client-cert-auth --peer-trusted-ca-file /pki/ca.crt --peer-cert-file /pki/p11-08-etcd$n.crt --peer-key-file /pki/p11-08-etcd$n.key \
-    --listen-metrics-urls http://127.0.0.1:2381 --metrics extensive >/dev/null
-done
-```
-
-`--unsafe-no-fsync` is left off on purpose. With it, etcd skips the
-fdatasync, and the WAL fsync histogram gets no observations
-([wal.go][etcd-wal], v3.7.0), so the disk latency could not be read. The
-cluster is still disposable, and its data directory is a temporary one.
+- It uses a Docker network of its own, `p11-08-net`, a cluster token of its
+  own, `--initial-cluster-token p11-08-latency`, and makes no kind cluster.
+- Each member serves metrics on a loopback listener and at the `extensive`
+  level, which adds the server-side gRPC histograms: `--listen-metrics-urls
+  http://127.0.0.1:2381 --metrics extensive` (both flags are on the
+  [configuration page][etcd-config]).
+- `--unsafe-no-fsync` is left off on purpose. With it, etcd skips the
+  fdatasync, and the WAL fsync histogram gets no observations
+  ([wal.go][etcd-wal], v3.7.0), so the disk latency could not be read. The
+  cluster is still disposable, and its data directory is a temporary one.
 
 The script needs a Linux host with GNU coreutils, a local Docker engine, jq,
 openssl and python3, and a kernel with the `sch_netem` qdisc (step 10b tries
@@ -2005,6 +1994,10 @@ kubectl, and it refuses to run as root. From the `full-guide` directory, run:
 ```sh
 bash examples/security-lab/labs/11-08-latency.sh
 ```
+
+Do not run it at the same time as `11-08-quorum.sh` on one Docker host. Both
+scripts name their members `p11-08-etcd1` to `p11-08-etcd3`, and each removes
+those names when it starts and when it exits.
 
 The recorded run is [run 50843956325][run-50843956325] on a GitHub-hosted
 runner (Ubuntu 26.04.1, 4 vCPU, about 16 GiB of memory, kernel
@@ -2050,8 +2043,9 @@ values were still falling from the first probe.
 The etcd image has no `tc`, and the members run with every capability dropped.
 So the delay is set from a helper container that joins one member's network
 namespace with `--network container:<name>` ([Docker
-networks][docker-network]). The helper image is Alpine 3.23 pinned by digest, with one package pinned by
-version, `iproute2-tc` 6.17.0-r0. The digest of that Alpine tag is:
+networks][docker-network]). The helper image is Alpine 3.23, pinned by
+digest, with one package pinned by version, `iproute2-tc` 6.17.0-r0. The
+digest of that Alpine tag is:
 
 ```text
 alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
@@ -2145,10 +2139,13 @@ the delay. The script did not trace that, so read it as a likely cause and not
 a measurement. The script then runs `tcm $S qdisc del dev eth0 root`, which
 puts the interface back as it was.
 
-A Pod version of this would need a sidecar or an ephemeral container with
-`NET_ADMIN`. That is a privileged exception, with an entry in the exceptions
-registry ([05.09](../05-security/09-running-security-on-a-platform-team.md)).
-It was not run.
+[Chapter 11.07](07-chaos-engineering.md) injects the same kind of netem delay
+with Chaos Mesh's `NetworkChaos`, which is the managed form of this drill.
+A Pod version of the helper here would need a sidecar or an ephemeral
+container with `NET_ADMIN`. That is a privileged exception, with an entry in
+the exceptions registry
+([05.09](../05-security/09-running-security-on-a-platform-team.md)). It was
+not run.
 
 #### 10c. The baseline, and what the histograms are
 
@@ -2178,7 +2175,10 @@ etcd_network_peer_round_trip_time_seconds_count{To="8ee6db1216bd6021"} 8
 
 The `To` labels are member IDs from the table in 10a: `8cfc3d295fc68b2` is
 etcd2 and `8ee6db1216bd6021` is etcd3. Five readings matter in the rest of
-this part. The names and types are from the [metrics page][etcd-metrics]:
+this part. The names and types are from the [metrics page][etcd-metrics],
+except the gRPC histogram, which that page only mentions as exposed through
+go-grpc-prometheus (the `--metrics extensive` flag is on the
+[configuration page][etcd-config]):
 
 - `etcd_server_leader_changes_seen_total` (counter): leader changes this
   member has seen.
@@ -2195,9 +2195,11 @@ this part. The names and types are from the [metrics page][etcd-metrics]:
 The RTT histogram is not a per-message timer. It observes a smoothed round
 trip, once per round of the peer status check, and a round waits 30 seconds
 while the peer is healthy ([rafthttp source][rafthttp-probing]). Two probers
-feed the same histogram, so a 35 second window holds two samples per peer
-here (`n=+2`), and a change shows up late. The metrics page gives no alert
-thresholds, and this chapter adds none.
+feed the same histogram, and each observes once per 30 second round. A 35
+second window therefore holds two to four samples per peer, depending on
+where the window falls in the 30 second cycle (`n=+2` in the baseline), and a
+change shows up late. The metrics page gives no alert thresholds, and this
+chapter adds none.
 
 Then the script takes a snapshot of every member's metrics, sends 20 writes
 through etcd1, waits 35 seconds, and takes a second snapshot. `sumry` is a
@@ -2279,9 +2281,11 @@ baseline. Writes through the slow follower take 151.0 ms. The leader needs
 acknowledgements from a quorum, 2 of 3. The leader and the other follower
 supply that, so the slow member is never waited for, and its own clients pay
 the delay of forwarding their write to the leader (a reading of the numbers,
-not a measurement). Leader changes, failed proposals and the WAL fsync do not
-move. Of the cluster's metrics, only the RTT histogram to the slow member
-does: its largest bucket is 409.6 ms on both other members.
+not a measurement). Of the metrics that do not measure the write itself
+(leader changes, failed proposals, WAL fsync), none moves. The only one that
+does is the RTT histogram to the slow member: its largest bucket is 409.6 ms
+on both other members. The server-side Put time on etcd3 moves too, because
+it is the slow write.
 
 The election timeout default is 1000 ms and the heartbeat default is 100 ms
 ([configuration page][etcd-config]). The [tuning guide][etcd-tuning] says the
@@ -2331,7 +2335,8 @@ commit notice that follows is late too, before the follower the client used
 applies the write. No leader changed, no proposal failed, and the fsync stays
 flat at 0.15 to 0.18 ms. Only the RTT to the leader moves: its largest bucket
 is 409.6 ms on one follower and 819.2 ms on the other. This window holds four
-samples per peer, not two, and the run does not say why.
+samples per peer, not two: the window caught a second round from both
+probers.
 
 So a slow leader looks like slow writes and a high RTT to one member, not like
 an election. Before blaming the disk, check the fsync histogram, the number
@@ -2426,12 +2431,26 @@ thresholds, and this chapter adds none:
   (`etcd_network_peer_round_trip_time_seconds`). The last item is this
   chapter's reading, not the page's.
 
-#### 10g. Footprint
+The page lists names, not queries. Counters need `rate()` or `increase()`,
+and histograms need `histogram_quantile()` over `rate()` of the `_bucket`
+series. These are shapes only, with no thresholds, and they were not run
+here. The RTT histogram gets a new sample every 30 seconds, so give its range
+at least 60 seconds:
 
-The three members used 20.28 to 21.07 MiB each, against a 384 MiB limit. These
-are the runner's numbers, not the lab host's. The helper containers live for
-one command each, so they are not in the list. The memory pressure totals are
-1 (some) and 1 (full), and every average is 0.00.
+```text
+increase(etcd_server_leader_changes_seen_total[15m])
+histogram_quantile(0.99, rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m]))
+histogram_quantile(0.99, sum by (To, le) (rate(etcd_network_peer_round_trip_time_seconds_bucket[2m])))
+```
+
+#### 10g and 10h. Footprint and clean up
+
+The three members used 20.28 to 21.07 MiB each, against a 384 MiB limit.
+These are the runner's numbers, not the lab host's. The helper containers
+live for one command each, so they are not in the list. The memory pressure
+totals are 1 (some) and 1 (full), and every average is 0.00. Step 10h
+removes the three members, the network and the helper image, and counts the
+containers left: 0.
 
 ```sh
 docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter name=p11-08 -q)
@@ -2448,29 +2467,7 @@ some avg10=0.00 avg60=0.00 avg300=0.00 total=1
 full avg10=0.00 avg60=0.00 avg300=0.00 total=1
 ```
 
-#### 10h. Clean up
-
-Clean up removes the three members, the network and the helper image, then
-counts the containers left (0):
-
-```sh
-docker rm -f p11-08-etcd1 p11-08-etcd2 p11-08-etcd3
-docker network rm "$NET"
-docker rmi "$HELPER" | head -1
-docker ps -a --filter name=p11-08 --format '{{.Names}}' | grep -c . || true
-```
-
-<!-- gate: output -->
-```text
-p11-08-etcd1
-p11-08-etcd2
-p11-08-etcd3
-p11-08-net
-Untagged: p11-08-nettools:local
-0
-```
-
-#### Cited, not run
+### Cited, not run
 
 These parts are cited from the documentation, or estimated, and were not run.
 The recorded run is one machine with containers, and these need more than that
@@ -2941,8 +2938,8 @@ Checklist:
 - [ ] **Odd** etcd (3 default / 5 large); **never even** (no tolerance gain);
       members spread across **failure domains** (no AZ holds the majority)
 - [ ] Apiservers **active-active behind an LB/VIP**; ctrl-mgr & scheduler
-      **`--leader-elect`** (redundant is safe: one active, and stale
-      writes are rejected by `resourceVersion`)
+      **`--leader-elect`** (redundant is safe: normally one active, and
+      stale writes are rejected by `resourceVersion`)
 - [ ] etcd on **fast low-jitter SSD**; `--heartbeat-interval`/`--election-
       timeout` matched to inter-member RTT
 - [ ] **Auto-compaction on**, **defrag scheduled one-member-at-a-time off-peak,
@@ -3075,11 +3072,12 @@ Checklist:
 
     It depends on which member is slow. If it is a follower (step 10d), only
     writes through that follower are slow (151.0 ms, against 0.9 ms through
-    the other follower), and only the peer RTT histogram to that member moves.
-    The leader and the other follower form a quorum without it. If it is the
-    leader (step 10e), every write through a follower is slow (301.0 ms), and
-    the RTT histogram to the leader moves. In both cases leader changes,
-    failed proposals and the fsync histogram stay flat. Only a delay longer
+    the other follower). The server-side Put time on that member and the peer
+    RTT histogram to it move. The leader and the other follower form a quorum
+    without it. If it is the leader (step 10e), every write through a follower
+    is slow (301.0 ms), and the Put time on that follower and the RTT
+    histogram to the leader move. In both cases leader changes, failed
+    proposals and the fsync histogram stay flat. Only a delay longer
     than the election timeout, 1500 ms in step 10f, changed the leader.
 
     </details>

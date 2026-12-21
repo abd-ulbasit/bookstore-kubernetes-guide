@@ -30,6 +30,10 @@
 # cloud. The only outbound traffic is the pull of the etcd and Alpine images
 # and the apk download of one package while the helper image is built.
 #
+# Do not run this script and 11-08-quorum.sh at the same time on one Docker
+# host: both name their members p11-08-etcd1 to p11-08-etcd3, and each one
+# removes those names when it starts and when it exits.
+#
 # No Pod runs here, so the Pod baseline has nothing to apply to; the etcd
 # containers get its Docker counterpart: a non-root user, a read-only root
 # filesystem, all capabilities dropped, no-new-privileges, the default seccomp
