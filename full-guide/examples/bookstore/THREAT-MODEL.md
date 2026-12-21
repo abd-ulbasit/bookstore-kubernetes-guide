@@ -94,6 +94,7 @@ guide yet). Part 00 ch.08 names the enforcer of each baseline field.
 | S6 | A Pod copies a label such as `app: storefront` and is trusted as that workload | Mesh authorization by SPIFFE identity from its ServiceAccount, with default-deny at the waypoint | later | 11.04 (`40-authz-default-deny.yaml`); workload X.509 identity 05.01 |
 | S8 | The hub holds a token for every member, so one leaked token reaches that member's API | One ServiceAccount per member in its own namespace, a Role in the workload namespace only, and a token that lasts 24 hours | review | 11.06, Fleet credentials |
 | S9 | A Pod logs in to the broker with the stock `guest` account, or with a login it was never given | No `guest` account: the broker's only user is the generated login in `db-credentials`, and orders and payments-worker read the URL by `secretKeyRef` | review | 03.02, `#the-broker-login` |
+| S10 | A cell router picks a tenant's cell from a header the caller sends, so a caller who forges it reaches another tenant's cell | None in the Bookstore, which has no cells. The 11.06 lab router trusts its `x-tenant` header as sent. A real router takes the key from a verified token or an issued host name and has no default cell | open | 11.06, section 10 (steps 10e and 10h) |
 
 ### Tampering
 

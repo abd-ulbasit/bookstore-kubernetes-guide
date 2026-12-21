@@ -674,8 +674,8 @@ clusters of this lab left:                            0
 # 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory, Docker
 # 29.4.2), not the lab host, through the workflow lab-on-runner.yml. The harness
 # header reads "Runner recording" and gives the run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50851129887 (attempt 1).
-# The runner committed the files on a temporary branch (commit f8b99fd21a9d,
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50897273320 (attempt 1).
+# The runner committed the files on a temporary branch (commit 26138869661e,
 # deleted after the run). The script is unchanged since this run.
 # Two kind clusters, p11-06-cell-a and p11-06-cell-b, one control-plane node
 # each, kind v0.33.0, node image kindest/node:v1.37.0 pinned by digest
@@ -953,13 +953,13 @@ tenant=t2 upstream=cell_b code=200 flags=- detail=via_upstream
 ## step 10p: the footprint of both cells and the router
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p11-06-')
 NAME                          MEM USAGE / LIMIT
-p11-06-router                 15.85MiB / 256MiB
-p11-06-cell-b-control-plane   476.5MiB / 15.61GiB
-p11-06-cell-a-control-plane   552.4MiB / 15.61GiB
+p11-06-router                 15.88MiB / 256MiB
+p11-06-cell-b-control-plane   476.7MiB / 15.61GiB
+p11-06-cell-a-control-plane   550.6MiB / 15.61GiB
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=7
-full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+some avg10=0.00 avg60=0.00 avg300=0.00 total=30
+full avg10=0.00 avg60=0.00 avg300=0.00 total=19
 
 ## step 10q: delete the router and both cells, then check the host for what they left behind
 $ docker rm -f $ROUTER

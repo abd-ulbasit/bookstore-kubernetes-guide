@@ -38,9 +38,9 @@
 # here reaches a cloud: the only outbound calls are the downloads of the pinned
 # tools and images.
 #
-# Memory. The footprint step records both node containers and the router (about
-# 1 GiB for the two nodes on a runner, 4 vCPU and 16 GiB, which is comfortable). Do not run it beside 11-06-clustermesh.sh: the two
-# together are heavy.
+# Memory. The footprint step records both node containers and the router. The
+# two nodes used about 1 GiB on a runner (4 vCPU, 16 GiB). Do not run this
+# script beside 11-06-clustermesh.sh: the two together are heavy.
 #
 # Tools. kind and kubectl are downloaded at pinned releases and checked against
 # the SHA-256 published beside each; the node image, the Envoy image and the
@@ -425,8 +425,9 @@ req() {
 code_is() { [ "$(curl -4 -s -m 3 -o /dev/null -w '%{http_code}' -H "x-tenant: $1" "http://localhost:$PORT/balance")" = "$2" ]; }
 nohealthy() { curl -4 -s -m 3 -H "x-tenant: $1" "http://localhost:$PORT/balance" | grep -q 'no healthy upstream'; }
 cell_is() { [ "$(curl -4 -s -m 3 -o /dev/null -w '%header{x-cell}' -H "x-tenant: $1" "http://localhost:$PORT/balance")" = "$2" ]; }
-# until_ok WHAT SECONDS COMMAND...: poll silently, stop the script if it never holds.
-# The polls are requests too: their access log lines are skipped once it holds.
+# until_ok WHAT SECONDS COMMAND...: poll silently, and stop the script if the
+# command never succeeds. The polls are requests too: their access log lines
+# are skipped once it holds.
 until_ok() { local what=$1 limit=$2 i=0; shift 2; while ! "$@" >/dev/null 2>&1; do i=$((i+1)); [ $i -ge "$limit" ] && fail "$what"; sleep 1; done; newlog >/dev/null 2>&1; }
 # The router's access log lines written since the last call.
 LOGN=0
@@ -458,7 +459,8 @@ req t2 /orders
 newlog
 CMD
 
-# A client Pod in a namespace of its own, with no policy, for the NetworkPolicy check.
+# A client Pod in a namespace of its own, with no policy, for the NetworkPolicy
+# check.
 probe() {
   cat <<YAML
 apiVersion: v1
