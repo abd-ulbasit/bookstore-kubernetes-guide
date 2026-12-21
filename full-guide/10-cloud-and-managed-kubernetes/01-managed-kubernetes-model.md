@@ -14,7 +14,7 @@
 
 **Estimated time:** ~45 min read · ~60 min hands-on
 **Prerequisites:** [Part 08 ch.01](../08-day-2-operations/01-cluster-lifecycle.md): cluster lifecycle baseline this chapter contrasts with · [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): control-plane components the provider now hides
-**You'll know after this:** • articulate the EKS/GKE/AKS shared-responsibility split in concrete terms · • compare managed control-plane upgrade flow against the self-managed kubeadm flow · • choose between managed and self-managed (kubeadm / Cluster API) for a given workload · • size a zonal vs regional control plane against an AZ-failure scenario · • read a cloud bill and separate control-plane fee from node spend
+**You'll know after this:** • articulate the EKS/GKE/AKS shared-responsibility split in concrete terms · • compare managed control-plane upgrade flow against the self-managed kubeadm flow · • choose between managed and self-managed (kubeadm / Cluster API) for a given workload · • size a zonal vs regional control plane against an AZ-failure scenario · • read a cloud bill and separate control-plane fee from node spend · • choose a managed compute mode and say which Pods it refuses and how you leave it
 
 <!-- tags: cloud, eks, gke, aks, foundations, day-2 -->
 
@@ -56,10 +56,14 @@ Production).
 > and an audit-log probe that used a throwaway namespace and Secret, deleted
 > afterwards. No EKS or AKS cluster was created for this Part, and the rest of
 > the provider behaviour is **cited, not run**: each claim links to the
-> provider's own documentation, checked on 2026-10-31. Cloud commands are
-> **illustrative** and are for clusters you own. Wherever a piece can still be
-> shown locally (the boundary reasoning, the Bookstore manifests that are
-> unchanged on cloud, a client dry-run) it is. No output is ever faked.
+> provider's own documentation, checked on 2026-10-31. The compute-modes
+> section under How it works under the hood was written on 2026-12-21 from
+> provider pages only. No Auto Mode, Fargate, Autopilot or Automatic cluster
+> was created, and the 2026-11-04 GKE run was a Standard cluster. Cloud
+> commands are **illustrative** and are for clusters you own. Wherever a piece
+> can still be shown locally (the boundary reasoning, the Bookstore manifests
+> that are unchanged on cloud, a client dry-run) it is. No output is ever
+> faked.
 
 ## Mental model
 
@@ -133,6 +137,9 @@ babysit etcd.
 Each provider draws the line in its own documentation. The matrix gives the
 default for each area, and the notes under it name the provider page behind
 each row. Checked 2026-10-31, and the GKE audit-logging cell 2026-11-04.
+The Node OS row is the default for node groups, node pools and Standard
+clusters. On EKS Auto Mode, GKE Autopilot and AKS Automatic the provider
+patches and replaces the nodes, so read the Node OS note below the matrix.
 
 ```
  AREA                     EKS            GKE                     AKS
@@ -169,6 +176,11 @@ each row. Checked 2026-10-31, and the GKE audit-logging cell 2026-11-04.
   deploy them. Self-managed nodes are entirely yours. GKE hardens and patches
   the node OS and expects Standard node pools to stay on automatic upgrades.
   AKS publishes node images weekly and expects them applied within 90 days.
+  That is the default for node groups, node pools and Standard clusters, as
+  the matrix row shows. On EKS Auto Mode, GKE Autopilot and AKS Automatic the
+  provider creates and replaces the nodes and patches them on its own
+  schedule, within the disruption settings you set. See "Managed compute
+  modes, decided" under How it works under the hood.
 - **Upgrades.** Shared on all three. You trigger or schedule them, and each
   provider upgrades a version that has run out of support (see
   [How it works](#how-it-works-under-the-hood)).
@@ -345,17 +357,28 @@ and Layers 2 (Git) + 3 (the Postgres PVC, via Velero/CSI snapshot) stay
 - **The three managed offerings, structurally.** **Amazon EKS** runs the
   control plane in an AWS-owned account across three AZs, exposed as an API
   endpoint that is public by default on new clusters (private access and
-  public CIDR limits are options); nodes are EC2 via *self-managed*,
-  *managed node groups*, or *Fargate* (serverless Pods). **Google GKE** has
-  two modes: **Standard** (you manage node pools) and **Autopilot** (Google
-  manages nodes too: you only declare Pods, billed per Pod resource; the
-  boundary shifts further toward the provider but the *app SLO is still
-  yours*). Both modes pay the same per-cluster management fee. **Azure AKS**
-  runs a managed control plane (free tier or an SLA-backed paid tier); nodes
-  are VM Scale Sets. In all three the
-  **control plane is the provider's and the API server is the seam**; the
-  differences (node modes, fee model, default CNI) are *below* the seam and
-  are the subject of [ch.02](02-provisioning-and-iac.md)–[ch.06](06-node-autoscaling-cost-multicloud.md).
+  public CIDR limits are options). Compute is one of five modes:
+  *self-managed* nodes, *managed node groups*, *Fargate* (serverless Pods),
+  *EKS Auto Mode* (AWS creates, patches and replaces the instances), or
+  *Karpenter* if you install it. DaemonSets run in every mode except
+  Fargate, which has none. **Google GKE** has two modes: **Standard**, with
+  optional node pool auto-creation, where you manage node pools; and
+  **Autopilot**, where Google manages the nodes too. You declare Pods, billed
+  per Pod resource, and the boundary shifts further toward the provider, but
+  the *app SLO is still yours*. A Standard cluster can run chosen workloads
+  in Autopilot mode through a compute class. Both modes pay the same
+  per-cluster management fee, and both run DaemonSets, though Autopilot
+  refuses privileged ones without a partner allowlist. **Azure AKS** runs a
+  managed control plane (free tier or an SLA-backed paid tier). Nodes are VM
+  Scale Set node pools on Standard, node auto-provisioning on Standard, or
+  **AKS Automatic**, where AKS manages the node pools. All of them run
+  DaemonSets, and Automatic enforces baseline Pod Security on them. In all
+  three the **control plane is the provider's and the API server is the
+  seam**. The node modes, the DaemonSet and privileged Pod rules, the fee
+  model and the default CNI are *below* the seam, and are the subject of
+  [ch.02](02-provisioning-and-iac.md)–[ch.06](06-node-autoscaling-cost-multicloud.md).
+  The per-mode rules are in "Managed compute modes, decided", at the end of
+  this section.
 - **Why you cannot `etcdctl` a managed cluster.** etcd lives in the provider's
   account, and you get no etcd endpoint to use, as [Part 08
   ch.02](../08-day-2-operations/02-backup-and-dr.md) describes. The provider
@@ -446,6 +469,182 @@ and Layers 2 (Git) + 3 (the Postgres PVC, via Velero/CSI snapshot) stay
   and **EBS/PD/Azure-Disk volumes** ([ch.05](05-cloud-storage-and-data.md)).
   The lesson: optimising the CP fee is pointless; optimising nodes is where
   FinOps lives.
+
+### Managed compute modes, decided
+
+Cited, not run; checked 2026-12-21. The provider pages are in Further
+reading.
+
+Below the API seam each provider offers a ladder of compute choices, from
+"you run the VMs" to "you declare Pods". Each mode answers four questions:
+who owns the node, what a Pod may ask of it, what the bill counts, and how
+you leave. The two rules that break most workloads first are DaemonSets and
+privileged Pods, so they get their own part below.
+
+Nothing in this section ran. The callout near the top of this chapter says
+that a few GKE checks ran on 2026-11-04, and the GKE note in
+[ch.03](03-cloud-identity.md) says that run was on a Standard cluster and
+that Autopilot was not tested. No EKS or AKS cluster was created, and no
+Auto Mode, Fargate, Autopilot or Automatic cluster was created for this
+section.
+
+The autoscalers are covered in [ch.06](06-node-autoscaling-cost-multicloud.md)
+and are not repeated here: Cluster Autoscaler, Karpenter, GKE node
+auto-provisioning and AKS node auto-provisioning. This section adds the node
+ownership and Pod admission side. EKS Auto Mode and the node provisioning in
+AKS Automatic are both Karpenter-based. GKE Autopilot is a mode of
+operation, and a Standard cluster can run chosen workloads in Autopilot mode
+through a compute class.
+
+GKE operations for engineers who know EKS (<!-- link-later: 10.11 -->10.11)
+and AKS (<!-- link-later: 10.12 -->10.12) get chapters of their own later in
+this Part. They are not written yet.
+
+What was not checked, and so is not claimed:
+
+- **Prices.** No per-instance Auto Mode rate, no Autopilot rate and no AKS
+  Automatic rate was read. The Azure pricing page showed placeholder values
+  for Automatic when it was read. The tables name the billing unit and
+  nothing more.
+- **Autopilot back to Standard.** The migration page describes a move to a
+  new cluster. No in-place conversion either way is described on the pages
+  read, and whether a documented path other than a new cluster exists for
+  Autopilot to Standard was not established.
+- **AKS Automatic system namespaces.** Deployment Safeguards says you can
+  exclude namespaces. Whether hostPath or privileged Pods are blocked in the
+  system namespaces was not established.
+- **Auto Mode and privileged Pods.** No AWS page read says in so many words
+  that Auto Mode supports privileged Pods. The tables say "not blocked by
+  the mode", which is what the security overview says about `securityContext`
+  and host mounts.
+
+#### The modes, provider by provider
+
+Sources for each table are in Further reading, under "Compute modes".
+
+**Amazon EKS**
+
+| Mode | Who patches nodes | DaemonSets | Privileged Pods | GPUs | Billing unit | Upgrade control | Way out |
+|---|---|---|---|---|---|---|---|
+| Managed node groups | AWS builds the patched AMI, you roll it | Yes | Your Pod Security level decides | Yes, in a GPU node group | EC2, EBS and cluster hours; no group fee | You start the update; PDBs respected | Migrate to Auto Mode |
+| Self-managed nodes | You | Yes | Your Pod Security level decides | Yes | EC2 prices | You, with the self-managed update steps | Not stated on the pages read |
+| Fargate | AWS patches Pods and may evict them | None; use a sidecar | Not supported | Not available | Per Pod vCPU and memory, per second | AWS; Pods can be deleted | Migrate to Auto Mode |
+| Auto Mode | AWS creates, patches and replaces nodes; 21-day maximum life | Yes | Not blocked by the mode; SELinux and read-only root still apply | Yes; drivers and plugins included | EC2 plus an Auto Mode charge | Auto Mode, within PDBs and NodePool budgets | Disabling is destructive |
+| Karpenter you install | You, through the AMI and NodePool | Yes; sizing counts them | Your Pod Security level decides | Yes; you deploy the device plugin | EC2 you own | NodePool disruption settings you set | Migrate to Auto Mode; AWS suggests running one of the two |
+
+**Google GKE**
+
+| Mode | Who patches nodes | DaemonSets | Privileged Pods | GPUs | Billing unit | Upgrade control | Way out |
+|---|---|---|---|---|---|---|---|
+| Standard | Shared, as in the matrix above | Yes | Allowed for Standard workloads | Yes; driver automatic from 1.32.2-gke.1297000 | Compute Engine instances and the cluster fee | Auto-upgrade on by default | A new Autopilot cluster, or a compute class for chosen workloads |
+| Standard with node pool auto-creation | GKE creates and manages the pools | Yes | Allowed for Standard workloads | Yes | Compute Engine instances and the cluster fee | Auto-upgrade on by default | Not stated on the pages read |
+| Autopilot | Google | Yes, non-privileged and within requests | Refused, unless the vendor has an allowlist, from 1.32.2-gke.1652000 | Yes, listed types; driver automatic | Pod resource requests; node-based for specific hardware | Release channel, default Regular | A new Standard cluster; no in-place conversion described |
+
+**Azure AKS**
+
+| Mode | Who patches nodes | DaemonSets | Privileged Pods | GPUs | Billing unit | Upgrade control | Way out |
+|---|---|---|---|---|---|---|---|
+| Node pools on VM Scale Sets (Standard) | You run the system pools; node image upgrades manual by default | Yes; no AKS limit found | Allowed by default; Pod Security default is Privileged | AKS-managed GPU pool, or your device plugin | VMs, plus the tier fee on a paid tier | You, with optional channels | To Automatic: preview, with a long requirements table |
+| Node auto-provisioning on Standard | NAP deploys and manages Karpenter; node image handling not read | Yes; no AKS limit found | Allowed by default, as on Standard | N-series NodePool; managed GPU in the AKSNodeClass | VMs | Node Kubernetes version follows the control plane | Back to Manual needs the autoprovisioned nodes removed first |
+| Automatic | AKS; NodeImage channel, cluster on the stable channel at N-1 | Yes, also on system nodes | Rejected by baseline Pod Security in Enforce, unless the namespace is excluded | Yes, as on Standard | VMs and the Standard tier; managed system pool VMs not billed to you | Maintenance window; deprecated API use stops an upgrade | To Standard: supported, with a self-managed system pool |
+
+Microsoft announced Automatic as generally available in September 2025.
+Standard to Automatic migration is in preview. The Automatic limits page says
+migration from the base SKU is not supported, while the migration page says it
+is supported in preview, so check both pages before you plan a move.
+
+#### DaemonSets and privileged Pods
+
+A DaemonSet runs one Pod on every node. That makes it the usual shape for a
+runtime detector, a log agent, or a storage or network agent, and the mode
+decides whether it may run at all.
+
+Fargate has no DaemonSets. AWS says: "Daemonsets aren't supported on Fargate.
+If your application requires a daemon, reconfigure that daemon to run as a
+sidecar container in your Pods." Every other mode in the tables above allows
+a DaemonSet, bounded by that mode's Pod rules.
+
+The Bookstore's runtime detector shows the trade. Chapter
+[05.08](../05-security/08-audit-detection-and-incident-response.md) says: "The
+DaemonSet still mounts host paths, and the lab does not test a lower Pod
+Security level for it, so Falco's namespace is labelled `privileged`." The
+cases below are a reading of the cited rules for that DaemonSet. Nothing was
+run in any of these modes.
+
+- **Fargate:** cannot run it. With no DaemonSets, a node-level probe has no
+  place to run.
+- **Autopilot:** privileged containers are refused unless a partner allowlist
+  covers the workload, and host paths are read-only and limited to
+  `/var/log`. The partner page lists many security vendors, among them
+  Sysdig, CrowdStrike Falcon and Wiz Runtime Sensor, and does not name Falco.
+  Ask Falco's vendor whether an allowlist exists before you plan on it.
+- **Automatic:** the DaemonSet runs on system and user nodes, but baseline
+  Pod Security in Enforce rejects privileged containers and host paths unless
+  the namespace is excluded. The `privileged` label on Falco's namespace
+  does not cover that. The namespace would also need an exclusion from the
+  safeguard, which is a second exception to record. Both points are a
+  reading of the pages, not something that ran.
+- **Auto Mode:** not blocked by the mode. The Pod may ask for privilege and
+  host paths, but SELinux and the read-only root file system still bound it.
+
+Node access follows the same line. Auto Mode nodes take no SSH or SSM, and
+you cannot install software on them. Autopilot blocks SSH to nodes. Node
+debugging on Auto Mode goes through Kubernetes: the NodeDiagnostic resource
+or a debug container. Auto Mode repairs nodes on its own, and repair deletes
+Pods with a minimal grace period and bypasses PodDisruptionBudgets, as
+[08.03](../08-day-2-operations/03-troubleshooting-playbook.md) describes.
+
+#### Choosing a mode, and leaving it
+
+Six questions decide most of the choice. Each one points to a mode and not to
+a recommendation from this guide.
+
+- **Does a DaemonSet need privileges or host paths?** Fargate cannot run one,
+  Autopilot needs a partner allowlist, and Automatic needs an excluded
+  namespace. Node groups, self-managed nodes, Standard, Karpenter and Auto
+  Mode allow it, within Pod Security
+  ([Part 05 ch.02](../05-security/02-pod-security.md)).
+- **Do you want the nodes off your on-call?** Auto Mode, Autopilot and
+  Automatic create, patch and replace nodes for you. Google marks Autopilot
+  "recommended" on its mode-choice page, and Microsoft calls Automatic "the
+  recommended default" for most production workloads. Those are the
+  providers' words.
+- **What does the bill count?** Autopilot bills the Pod resource requests of
+  general-purpose Pods, so requests are the cost lever. The other modes bill
+  the VMs, so the node count and its size are the lever.
+  [Ch.06](06-node-autoscaling-cost-multicloud.md) covers that lever in depth.
+- **Do you need GPUs?** Fargate has none. Auto Mode ships the drivers and
+  plugins. GKE installs drivers on GPU nodes. AKS offers a managed GPU pool
+  or your device plugin. Karpenter and self-managed nodes need your device
+  plugin DaemonSet.
+- **What stateful tier do you run?** Storage is in
+  [ch.05](05-cloud-storage-and-data.md). Auto Mode and the EBS add-on use
+  different CSI provisioners, and PVCs made with one cannot be mounted by the
+  other. Check that before a mode change.
+- **How do you leave?** The line for each mode is below.
+
+Exit, one line per mode:
+
+- **EKS Auto Mode:** disabling is destructive. EKS terminates the instances
+  Auto Mode runs and deletes the load balancers it runs, and it keeps the EBS
+  volumes. The compute, block storage and load balancing settings change in
+  the same request. The StorageClass and load balancer class do not port.
+- **GKE Autopilot:** no in-place conversion is described on the pages read.
+  The documented move is a new cluster. The preflight check,
+  `gcloud container clusters check-autopilot-compatibility`, reads an
+  existing cluster before the move.
+- **AKS Automatic:** to Standard is supported. Add a self-managed system node
+  pool, then change the cluster to the base SKU.
+- **Fargate:** to Auto Mode is a supported migration. A Fargate Pod has no
+  node to leave.
+
+For the Bookstore: the stateless tiers should fit any mode, and right-sizing
+is the lever
+([Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md)).
+`postgres-0` stays zone-bound, and its volume decides the mode more than the
+node does ([ch.05](05-cloud-storage-and-data.md)). Falco is the one workload
+here that forces the question, because it needs host access. The guide's own
+GKE steps ran on Standard, so the Autopilot path is untested here.
 
 ## Production notes
 
@@ -541,6 +740,17 @@ gcloud container clusters describe $CLUSTER_NAME --location $LOCATION \
 # The audit that is STILL yours on managed (Part 08 ch.01):
 kubectl api-versions | sort
 # pluto detect-files -d examples/bookstore/ ; kubent     # before any (forced) upgrade
+
+# Compute modes: cited, not run. None of these ran for this chapter.
+# EKS: Auto Mode nodes carry compute-type=auto (the label its examples select)
+kubectl get nodes -L eks.amazonaws.com/compute-type
+# AKS: the SKU of the cluster, Automatic or Base
+az aks show -g $RG -n $CLUSTER_NAME --query "sku" --output table
+# GKE: preflight for a move from Standard to Autopilot. On 1.31.6-gke.1027000
+# and later, turn on compatibility auditing first:
+gcloud container clusters update $CLUSTER_NAME --location=$LOCATION \
+  --enable-autopilot-compatibility-auditing
+gcloud container clusters check-autopilot-compatibility $CLUSTER_NAME
 ```
 
 There is **no manifest skeleton** for this chapter: the deliverable is the
@@ -581,6 +791,9 @@ Checklist:
       workload ([ch.06](06-node-autoscaling-cost-multicloud.md))
 - [ ] Lock-in is deliberate: portable layer kept portable, non-portable layer
       a conscious trade ([ch.06](06-node-autoscaling-cost-multicloud.md))
+- [ ] Compute mode chosen on purpose: DaemonSets and privileged Pods checked
+      against that mode, and the way out written down before the cluster is
+      created ("Managed compute modes, decided", under How it works)
 
 ## Test your understanding
 
@@ -652,6 +865,39 @@ Checklist:
 
    </details>
 
+7. **You move the Bookstore's Falco DaemonSet from node groups to Fargate, and
+   later from there to Autopilot. What happens each time, and what do you check
+   first?**
+   <details><summary>Show answer</summary>
+
+   On Fargate the DaemonSet cannot run at all, because Fargate has no
+   DaemonSets. The only option is a sidecar, and a sidecar sees one Pod, not
+   the node. On Autopilot, privileged containers are refused unless the
+   vendor has an allowlist, and host paths are read-only and limited to
+   `/var/log`. Before either move, check the exception on Falco's namespace
+   (the `privileged` label that
+   [05.08](../05-security/08-audit-detection-and-incident-response.md)
+   records), and check whether Falco's vendor has an allowlist for Autopilot.
+   This is a reading of the providers' pages, not a run.
+
+   </details>
+
+8. **You enabled EKS Auto Mode on a cluster that uses the EBS CSI add-on and
+   the AWS Load Balancer Controller. A year later you want out. What happens
+   when you disable it?**
+   <details><summary>Show answer</summary>
+
+   Disabling is destructive. EKS terminates the instances Auto Mode runs and
+   deletes the load balancers it runs. It does not delete the EBS volumes Auto
+   Mode provisioned, and compute, block storage and load balancing must all be
+   disabled in the same request. Volumes made with the add-on and with Auto
+   Mode use different provisioners, so a PVC made with one cannot be mounted
+   by the other. Moving load balancers from the AWS Load Balancer Controller
+   to Auto Mode is not supported in place; the migration page describes a
+   blue-green move with DNS shifting.
+
+   </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.2: Deployment Models**
@@ -701,3 +947,64 @@ Checklist:
 - Overviews: EKS <https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html>,
   GKE <https://cloud.google.com/kubernetes-engine/docs/concepts/kubernetes-engine-overview>,
   AKS <https://learn.microsoft.com/en-us/azure/aks/what-is-aks>.
+- Compute modes, provider sources, checked 2026-12-21 (cited, not run):
+  - EKS: Auto Mode
+    <https://docs.aws.amazon.com/eks/latest/userguide/automode.html>;
+    Auto Mode instances
+    <https://docs.aws.amazon.com/eks/latest/userguide/automode-learn-instances.html>;
+    accelerated instances
+    <https://docs.aws.amazon.com/eks/latest/userguide/auto-accelerated.html>;
+    disable Auto Mode
+    <https://docs.aws.amazon.com/eks/latest/userguide/auto-disable.html>;
+    migrate to Auto Mode
+    <https://docs.aws.amazon.com/eks/latest/userguide/migrate-auto.html>;
+    managed node groups
+    <https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html>;
+    self-managed nodes
+    <https://docs.aws.amazon.com/eks/latest/userguide/worker.html>;
+    Fargate
+    <https://docs.aws.amazon.com/eks/latest/userguide/fargate.html>;
+    Auto Mode data plane
+    <https://docs.aws.amazon.com/whitepapers/latest/security-overview-amazon-eks-auto-mode/eks-auto-mode-data-plane.html>;
+    Auto Mode workloads
+    <https://docs.aws.amazon.com/whitepapers/latest/security-overview-amazon-eks-auto-mode/workloads.html>;
+    pricing <https://aws.amazon.com/eks/pricing/>;
+    Karpenter scheduling
+    <https://karpenter.sh/docs/concepts/scheduling/>.
+  - GKE: choosing a mode
+    <https://docs.cloud.google.com/kubernetes-engine/docs/concepts/choose-cluster-mode>;
+    Autopilot overview
+    <https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-overview>;
+    Autopilot security
+    <https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-security>;
+    Autopilot resource requests
+    <https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-resource-requests>;
+    Autopilot partners
+    <https://docs.cloud.google.com/kubernetes-engine/docs/resources/autopilot-partners>;
+    node auto-provisioning
+    <https://docs.cloud.google.com/kubernetes-engine/docs/concepts/node-auto-provisioning>;
+    Autopilot GPUs
+    <https://docs.cloud.google.com/kubernetes-engine/docs/how-to/autopilot-gpus>;
+    migrating between modes
+    <https://docs.cloud.google.com/kubernetes-engine/docs/how-to/prepare-migrate-cluster-mode>;
+    pricing <https://cloud.google.com/kubernetes-engine/pricing>.
+  - AKS: Automatic
+    <https://learn.microsoft.com/en-us/azure/aks/intro-aks-automatic>;
+    Automatic system node pools
+    <https://learn.microsoft.com/en-us/azure/aks/automatic/aks-automatic-managed-system-node-pools-about>;
+    Standard to Automatic migration
+    <https://learn.microsoft.com/en-us/azure/aks/automatic/aks-automatic-sku-migration>;
+    deployment safeguards
+    <https://learn.microsoft.com/en-us/azure/aks/deployment-safeguards>;
+    node auto-provisioning
+    <https://learn.microsoft.com/en-us/azure/aks/node-auto-provisioning>;
+    node auto-provisioning node pools
+    <https://learn.microsoft.com/en-us/azure/aks/node-auto-provisioning-node-pools>;
+    NVIDIA GPUs
+    <https://learn.microsoft.com/en-us/azure/aks/use-nvidia-gpu>;
+    GPU best practices
+    <https://learn.microsoft.com/en-us/azure/aks/best-practices-gpu>;
+    pricing tiers
+    <https://learn.microsoft.com/en-us/azure/aks/free-standard-pricing-tiers>;
+    the general availability post
+    <https://techcommunity.microsoft.com/blog/linuxandopensourceblog/aks-automatic-with-azure-linux/4454284>.
