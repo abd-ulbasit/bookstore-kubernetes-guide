@@ -1393,10 +1393,12 @@ Sizing for scarcity, tied to these numbers:
 ### 12. A budget sized by quorum, on three etcd members
 
 A budget follows what the application needs to keep working. For etcd that
-is the quorum, `(n/2)+1` with integer division: three members tolerate the
-loss of 1, five tolerate 2 and seven tolerate 3. Four members tolerate 1,
-the same as three ([etcd FAQ][etcd-faq]). So `maxUnavailable` is the replicas
-minus the quorum: 1 for three members, 2 for five. Upstream offers
+is the quorum, `(n/2)+1` with integer division, so three members tolerate the
+loss of 1 and five tolerate 2 ([etcd FAQ][etcd-faq]; the failure-tolerance
+table is in
+[11.08](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md)).
+So `maxUnavailable` is the replicas minus the quorum: 1 for three members, 2
+for five. Upstream offers
 `maxUnavailable: 1`, which follows a set as it scales, or `minAvailable` at
 the quorum size, which "allows more disruptions at once" ([PDB
 task][k8s-pdb-task]). A Deployment habit of `minAvailable: 1` is wrong for a
@@ -1448,7 +1450,7 @@ The StatefulSet carries the baseline of
 [Part 01 ch.01](../01-core-workloads/01-pods.md). Four settings are specific
 to a quorum system. `publishNotReadyAddresses` lets the members find each
 other before any of them is Ready. `podManagementPolicy: Parallel` starts all
-three together, because a member is not Ready until a quorum exists, and the
+three together ([01.05](../01-core-workloads/05-statefulsets.md) teaches it), because a member is not Ready until a quorum exists, and the
 default `OrderedReady` starts the next member only after the last is Ready
 ([StatefulSet][k8s-statefulset]). The spread constraint is a preference
 (`ScheduleAnyway`), so the scheduler decides how many members share a node.
@@ -1593,7 +1595,7 @@ kubectl drain p06-05-q-worker2 --pod-selector=app=etcd --delete-emptydir-data --
 node/p06-05-q-worker2 cordoned
 evicting pod p06-05-q/etcd-2
 evicting pod p06-05-q/etcd-1
-error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
 # ...
 error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s
 error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s
@@ -1629,10 +1631,27 @@ spec:
 ```
 
 The status reads `desiredHealthy 1, disruptionsAllowed 2`, so the same two
-drains evict two members. The last member (`etcd-2` in this recording; the
-script reads the name from the Pod that is left, and which one survives
-depends on the order of the evictions) stops being Ready, and the default
-policy refuses its eviction too:
+drains evict two members. The drain of `p06-05-q-worker` takes its one member.
+The drain of `p06-05-q-worker2` evicts one of its two and then stops: the
+last member (`etcd-1` in this recording; the script reads the name from the
+Pod that is left, and which one survives depends on the order of the
+evictions) is no longer Ready by then, and the default policy refuses its
+eviction too:
+
+```bash
+kubectl drain p06-05-q-worker2 --pod-selector=app=etcd --delete-emptydir-data --timeout=20s; echo "exit status: $?"
+```
+<!-- gate: output -->
+```text
+node/p06-05-q-worker2 cordoned
+evicting pod p06-05-q/etcd-2
+evicting pod p06-05-q/etcd-1
+error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/etcd-2 evicted
+# ...
+error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s
+exit status: 1
+```
 
 ```bash
 kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
@@ -1641,15 +1660,15 @@ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-col
 ```text
 NAME     READY    PHASE     NODE
 etcd-0   <none>   Pending   <none>
-etcd-1   <none>   Pending   <none>
-etcd-2   False    Running   p06-05-q-worker2
+etcd-1   False    Running   p06-05-q-worker2
+etcd-2   <none>   Pending   <none>
 ```
 
 The status reads `currentHealthy 0`, and the write fails. Nothing here is a
 bug. The API server did what the numbers said, and the number was wrong.
 
 ```bash
-kubectl -n p06-05-q exec etcd-2 -- etcdctl put orders/4 lost 2>&1 | grep -v '^{"level"'; echo "exit status: ${PIPESTATUS[0]}"
+kubectl -n p06-05-q exec etcd-1 -- etcdctl put orders/4 lost 2>&1 | grep -v '^{"level"'; echo "exit status: ${PIPESTATUS[0]}"
 ```
 <!-- gate: output -->
 ```text
@@ -1669,14 +1688,16 @@ kubectl drain p06-05-q-worker2 --pod-selector=app=etcd --delete-emptydir-data --
 poddisruptionbudget.policy/etcd patched
 # ...
 node/p06-05-q-worker2 already cordoned
-evicting pod p06-05-q/etcd-2
-pod/etcd-2 evicted
+evicting pod p06-05-q/etcd-1
+pod/etcd-1 evicted
 node/p06-05-q-worker2 drained
 exit status: 0
 ```
 
 The default evicts a Running Pod that is not Ready only while
-`currentHealthy` is at least `desiredHealthy` ([upstream][k8s-pdb-unhealthy]).
+`currentHealthy` is at least `desiredHealthy` and `desiredHealthy` is above 0
+([upstream][k8s-pdb-unhealthy]; the second condition is in the
+[v1.37.0 eviction code][k8s-eviction-code], and upstream's prose omits it).
 It refuses only when the set is below that floor, which is when a broken Pod
 blocks a drain. `AlwaysAllow` never frees a Ready member: step 5ac ran with
 it and still refused the second drain. The policy is stable since 1.31
@@ -1724,15 +1745,19 @@ worker holds two of the three members. The node stopped here held one member,
 and two survived. Stopping `p06-05-q-worker2`, which held two, would have left
 one of three and stopped the writes, whatever the budget said. That case was
 not run. A deployment needs a hard spread (`DoNotSchedule` on the hostname
-label, or required anti-affinity) over at least as many failure domains as the
-quorum needs, which is three for three members. The lab uses `ScheduleAnyway`
-only because it has two workers.
+label, or required anti-affinity) so that no failure domain holds more members
+than the set can lose, which is replicas minus quorum: one member per domain,
+so three domains, for three members. Five members could sit 2, 2 and 1 over
+three domains. The lab uses `ScheduleAnyway` only because it has two workers.
 
 Limits. The members use plain HTTP and no authentication, which is a lab
 setting. Readiness is `/health` on 2379, with no liveness probe on purpose: a
 probe tied to the quorum would restart every member during a quorum loss and
 make the recovery harder. That is advice, not a measurement. etcd documents
-`/readyz` as its readiness endpoint ([etcd monitoring][etcd-monitoring]). The
+`/readyz` as its readiness endpoint and `/livez` as its liveness endpoint
+([etcd monitoring][etcd-monitoring]). `/livez` is a process check that does
+not wait for a quorum, so a liveness probe on it would not restart members
+during a quorum loss; this lab leaves liveness out all the same. The
 lab used `/health`, and step 5ad shows what it did without a quorum: Ready
 `False` on the member that was left. The budget also protects only the
 recovery window. Here the member stays down after the first drain because its
@@ -1829,7 +1854,7 @@ relies on instead.
   `minAvailable` so the floor is explicit and obvious from the manifest.
 - **The unhealthy-Pod deadlock.** The default policy (`IfHealthyBudget`)
   evicts a Running Pod that is not Ready only while `currentHealthy` is at
-  least `desiredHealthy`. Once the set is below that floor, a crashing Pod
+  least `desiredHealthy` (and `desiredHealthy` is above 0). Once the set is below that floor, a crashing Pod
   on a node you must drain cannot be evicted, and the drain **hangs
   indefinitely**. `unhealthyPodEvictionPolicy: AlwaysAllow` (GA since 1.31)
   permits evicting not-Ready Pods regardless of the budget, breaking the
@@ -2099,6 +2124,7 @@ Checklist:
 [etcd-faq]: https://etcd.io/docs/v3.7/faq/
 [etcd-failures]: https://etcd.io/docs/v3.7/op-guide/failures/
 [etcd-monitoring]: https://etcd.io/docs/v3.7/op-guide/monitoring/
+[k8s-eviction-code]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/registry/core/pod/storage/eviction.go#L248
 [k8s-pdb-unhealthy]: https://kubernetes.io/docs/tasks/run-application/configure-pdb/#unhealthy-pod-eviction-policy
 [k8s-api-eviction]: https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/
 [k8s-pv-affinity]: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#node-affinity

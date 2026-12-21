@@ -72,9 +72,9 @@ case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker 
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 for t in curl jq; do command -v $t >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
 
-# The work directory sits under $HOME by default: Colima and Docker Desktop
-# share only $HOME with the VM, and a kind bind mount from /tmp or /var/folders
-# shows up empty there. LAB_TMPDIR overrides it.
+# The work directory sits under $HOME by default: Colima shares only $HOME with
+# its VM, and a kind bind mount from /tmp or /var/folders shows up empty there.
+# LAB_TMPDIR overrides it.
 base=${LAB_TMPDIR:-$HOME/.cache}
 mkdir -p "$base" && work=$(mktemp -d "$base/p06-05-q.XXXXXX") && cd "$work" || exit 1
 mkdir bin
@@ -445,3 +445,4 @@ each <<'CMD'
 kind delete cluster --name "$CLUSTER"
 CMD
 have_cluster=0
+exit $((FAILS > 0))
