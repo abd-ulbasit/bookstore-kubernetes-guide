@@ -29,9 +29,10 @@
 # machine that runs kind, so the last step reads docker stats for it. Nothing
 # here reaches a cloud account.
 #
-# The cluster. The harness builds it from kind/cluster-restricted-default.yaml
-# with etcd running unsafe-no-fsync: the lab cluster is disposable, so the
-# fsync is skipped. Never set it on a cluster whose data you need. The script
+# The cluster. Build it from kind/cluster-restricted-default.yaml, which sets no
+# etcd flag, so etcd keeps its default fsync (the recorded runner run did the
+# same). A lab host with a slow disk may add etcd unsafe-no-fsync to a
+# disposable cluster. Never set it on a cluster whose data you need. The script
 # sets no etcd flag itself. NetworkPolicy here restricts ingress only; 02.06
 # owns egress policy.
 #

@@ -6,7 +6,7 @@
 
 **Estimated time:** one read, then the lab, which runs as a script. The
 script took about 14 minutes on the recording run. The second script,
-steps 20a to 20h, took about 4.5 minutes.
+steps 20a to 20h, took about 3 minutes on the recording run.
 
 **Tier:** A, a kind cluster on one machine. Run the lab only against a
 cluster you own. It refuses to run against a kubectl context that does not
@@ -306,8 +306,8 @@ own namespace, `p02-08-retries`. They were recorded later, on a GitHub-hosted
 runner with 4 vCPU and 16 GiB of memory ([run 50839183924][lab-run-retries]).
 The kubectl, kind and Kubernetes versions are the ones listed above. etcd ran
 with the default fsync: the runner's kind configuration does not set
-`unsafe-no-fsync`. There was no registry cache. The recorded job took about 4.5
-minutes. The script ran three times, and the first run failed one check at
+`unsafe-no-fsync`. There was no registry cache. The whole runner job, with the
+cluster build, took about 4 minutes 15 seconds. The script ran three times, and the first run failed one check at
 step 20d. The cause is in
 [What did not work the first time](#what-did-not-work-the-first-time).
 
@@ -1090,10 +1090,10 @@ failure below is now handled in the script:
   byte by byte, and a cut chunked body shows as
   `http_end=cut (IncompleteRead)` (see Part B).
 - The first run of `02-08-retries.sh`, a different script, hung the backend for
-  3 s in step 20d, the same as the 3 s per-try timeout of `apid0`. The backend
-  answered about as often as each try timed out, so the outcomes raced, and the
-  run recorded `busy=30.0 s` for the case with no deadline passed on. The hang
-  is now 5 s.
+  3 s in step 20d, the same as the 3 s per-try timeout of `apid0`. The first
+  try of every call was answered just as its timeout fired, so the backend
+  started 10 tries, not 30 (`started=10 busy=30.0 s`), and the check for 30
+  tries and about 90 s failed. The hang is now 5 s.
 
 ### Part A: a gRPC client pinned to one Pod
 
@@ -2373,6 +2373,11 @@ that fails every call. The backoff base is 1 s and the cap is 8 s. Full jitter
 means a wait drawn uniformly between 0 and min(cap, base x 2^n), where n is 0
 for the wait before the first retry, so that wait is drawn from 0 to base.
 This is the lab's own scheme, and it differs from Envoy's, described below.
+The script's function is one line:
+
+```python
+def full_jitter(base, cap, n): return random.uniform(0, min(cap, base * 2 ** n))
+```
 
 ```bash
 lg herd 60 5 1.0 8 nojitter
@@ -2425,6 +2430,15 @@ the header and tries three times, with 3 s per try. `apid1` (`PROPAGATE` 1)
 gives each try the time left less 100 ms, and it passes the rest on less 50
 ms. The backend stops at that time and answers 504. The backend hangs for 5 s,
 so without a stop time it works the full 5 s on every try.
+
+The per-try allowance is two lines of the second hop's code:
+
+```python
+rem = ddl - time.monotonic() - 0.1               # time left, less a 100 ms reserve
+tmo, h = min(per_try, rem), {"X-Deadline-Ms": str(int((min(per_try, rem) - 0.05) * 1000))}
+```
+
+If `rem` is 50 ms or less, the hop makes no further try and answers 504.
 
 The budget is arithmetic. The client's 1000 ms, less a 100 ms reserve, leaves
 about 900 ms for the first try. The trail below reports `allowed 899 ms`,
@@ -2508,8 +2522,7 @@ server does ([Addressing cascading failures][sre]).
 
 Three layers that each make three attempts give 3 x 3 x 3 = 27 requests at the
 bottom for one client request. Four attempts at each of three layers give
-4 x 4 x 4 = 64, which is the SRE book's example
-([Addressing cascading failures][sre]). The AWS Builders' Library describes a
+4 x 4 x 4 = 64, the SRE example of Step 16, here measured. The AWS Builders' Library describes a
 five-deep stack with three retries at each layer, which raises the load on the
 database 243 times, 3^5 ([Builders' Library][aws-builders]). The lab does not
 run five layers. A retry count is one less than the attempts: `numRetries: 2`
@@ -2605,6 +2618,17 @@ code. The SRE book's per-client budget is also 10 percent
 ([Handling overload][sre-overload]). gRPC's retry throttling uses a token
 count, and it is cited below and not run.
 
+The lab's budget rule is short. Each request deposits 0.1 token, up to 10
+saved, and each retry takes 1 token. A retry is allowed only while a whole
+token is available (the script also takes a lock, left out here):
+
+```python
+def deposit(s): s.tokens = min(10.0, s.tokens + s.ratio)    # once per request
+def take(s):                                                # once per retry
+    if s.tokens >= 1: s.tokens -= 1; return True
+    return False
+```
+
 ```bash
 lg load $GW:80 "/all3?delay=0.1&status=503" 100 20 3 0
 ```
@@ -2629,9 +2653,12 @@ Without budgets, 100 client requests make 2700 backend requests, which is
 27.00 each. With a budget at the client, at the second hop and at the gateway
 on the `bud` route, the same 100 requests make 150, which is 1.50 each. The
 ratio was about 1.5 in every run, between 1.47 and 1.55. The run did not
-remove the budgets one at a time, so it does not rank them. The 1.5 sits above
-the SRE book's 1.1 because each of three layers admits some extra attempts,
-and the gateway's `minRetryConcurrency` of 3 lets some retries through. Every
+remove the budgets one at a time, so it does not rank them. The run did not
+isolate which layer admits the extra requests. The client and second-hop
+budgets are ratios of 0.1, so each allows about 10 retries per 100 requests.
+The gateway budget is a cap on concurrent retries, not a ratio, so it can admit
+more. The SRE book's 1.1 is for one per-client budget and is not a
+like-for-like target. Every
 client request still got a 502. The budget does not repair the failing
 backend. It lowers the load that the failure puts on the backend.
 
@@ -3216,8 +3243,8 @@ lg load $GW:80 "/bud?delay=0.1&status=503" 100 20 3 0.1
 ```
 
 The transcript's run prints `backend requests=150 (1.50 per client request)`.
-The layers multiply: 3 x 3 x 3 = 27 and 4 x 4 x 4 = 64 requests at the bottom
-for one client request. The caller sends the time it has left in
+The layers multiply (3 x 3 x 3 = 27 and 4 x 4 x 4 = 64;
+[step 20e](#step-20e-deliberate-retries-at-three-layers) measures both). The caller sends the time it has left in
 `X-Deadline-Ms`, and each hop passes on less of it.
 
 ### Secure manifests
