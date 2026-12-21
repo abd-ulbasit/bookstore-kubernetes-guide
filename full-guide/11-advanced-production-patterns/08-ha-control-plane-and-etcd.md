@@ -21,9 +21,10 @@
 > show that port 2379 refuses a client with no certificate, and show that a
 > snapshot holds Secret values. The quorum and member drills run on three etcd
 > containers and a one-node kind cluster (steps 7a to 9d, a recorded run); the
-> narrated three-control-plane variant is marked not run. The **Bookstore stays
-> up because its data is in the Postgres StatefulSet, not etcd** (cluster state
-> ≠ app data).
+> narrated three-control-plane variant is marked not run. A second script
+> (steps 10a to 10h) adds network delay to one etcd member's outgoing traffic
+> and reads etcd's Raft metrics. The **Bookstore stays up because its data is
+> in the Postgres StatefulSet, not etcd** (cluster state ≠ app data).
 
 **Estimated time:** ~60 min read · ~120 min hands-on
 **Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): HA topology + quorum table this chapter operationalises · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): etcd snapshot save/restore basics this chapter deepens
@@ -41,9 +42,15 @@ each and the kind node 472 MiB. The script needs a Linux host with GNU
 coreutils (the run used Ubuntu) and Docker, and kind, kubectl, jq, openssl and
 python3 with PyYAML. On macOS the `date` timestamps and the
 `/proc/pressure/memory` read in step 9c do not work. The script also refuses
-to run as root. The run time was not recorded. The captured
+to run as root. The run time of that script was not recorded. The captured
 runs are in
 [`examples/security-lab/evidence/11-08.txt`](../examples/security-lab/evidence/11-08.txt).
+Steps 10a to 10h are a third recording, from
+[`labs/11-08-latency.sh`](../examples/security-lab/labs/11-08-latency.sh). It
+runs three etcd containers only, with no kind cluster and no kubectl, so it
+needs Docker, jq, openssl and python3 and a Linux kernel with the `sch_netem`
+qdisc (the runner's kernel had it). It also ran on a GitHub-hosted runner: the
+three members used about 21 MiB each, and the job took 4 minutes 38 seconds.
 
 <!-- tags: foundations, day-2, dr, observability, platform-engineering -->
 
@@ -897,7 +904,8 @@ Unconditional patches and creates carry no such check, so they rely on
 idempotent reconciliation: controllers that write level-triggered state
 converge when two of them act briefly. Work outside the API server (cloud
 calls, an external database) is not covered. It needs its own fencing token
-or a conditional write.
+or a conditional write. Running a fencing token is the subject of 11.16
+<!-- link-later: 11.16 -->.
 
 The lab's single control-plane node holds both leases. The output is:
 
@@ -1957,6 +1965,511 @@ p11-08-etcd3
 0
 ```
 
+#### 10a. Metrics on, fsync on
+
+Steps 10a to 10h are a second script,
+[`labs/11-08-latency.sh`](../examples/security-lab/labs/11-08-latency.sh).
+It starts the same three members as [7b](#7b-three-members-on-one-network),
+with the same image and the same hardening flags, and differs in three ways.
+It uses a Docker network of its own, `p11-08-net`, and makes no kind cluster.
+Each member serves metrics on a loopback listener, and the metrics level is
+`extensive`, which adds the server-side gRPC histograms (both flags are on the
+[configuration page][etcd-config]). And the fsync stays on. The loop is the
+one of 7b with those flags at the end and `--unsafe-no-fsync` gone:
+
+```sh
+for n in 1 2 3; do
+  mkdir -p "$work/data/p11-08-etcd$n"
+  docker run -d --name p11-08-etcd$n --network "$NET" $HARDEN \
+    -v "$work/pki:/pki:ro" -v "$work/data/p11-08-etcd$n:/data" "$IMG" \
+    /usr/local/bin/etcd --name p11-08-etcd$n --data-dir /data/etcd \
+    --listen-client-urls https://0.0.0.0:2379 --advertise-client-urls https://p11-08-etcd$n:2379 \
+    --listen-peer-urls https://0.0.0.0:2380 --initial-advertise-peer-urls https://p11-08-etcd$n:2380 \
+    --initial-cluster "$IC" --initial-cluster-state new --initial-cluster-token p11-08-latency \
+    --client-cert-auth --trusted-ca-file /pki/ca.crt --cert-file /pki/p11-08-etcd$n.crt --key-file /pki/p11-08-etcd$n.key \
+    --peer-client-cert-auth --peer-trusted-ca-file /pki/ca.crt --peer-cert-file /pki/p11-08-etcd$n.crt --peer-key-file /pki/p11-08-etcd$n.key \
+    --listen-metrics-urls http://127.0.0.1:2381 --metrics extensive >/dev/null
+done
+```
+
+`--unsafe-no-fsync` is left off on purpose. With it, etcd skips the
+fdatasync, and the WAL fsync histogram gets no observations
+([wal.go][etcd-wal], v3.7.0), so the disk latency could not be read. The
+cluster is still disposable, and its data directory is a temporary one.
+
+The script needs a Linux host with GNU coreutils, a local Docker engine, jq,
+openssl and python3, and a kernel with the `sch_netem` qdisc (step 10b tries
+it, and skips 10c to 10f if the kernel refuses). It needs no kind and no
+kubectl, and it refuses to run as root. From the `full-guide` directory, run:
+
+```sh
+bash examples/security-lab/labs/11-08-latency.sh
+```
+
+The recorded run is [run 50843956325][run-50843956325] on a GitHub-hosted
+runner (Ubuntu 26.04.1, 4 vCPU, about 16 GiB of memory, kernel
+7.0.0-1024-azure), with Docker engine 29.4.2 and etcd 3.7.0. It exited 0, and
+the job took 4 minutes 38 seconds. The first lines of the transcript list the
+members and each member's role and Raft term. `roles` is a function of the
+script that prints one line per endpoint, from `endpoint status`:
+
+```sh
+etcdctl member list -w table
+roles
+```
+
+<!-- gate: output -->
+```text
+┌──────────────────┬─────────┬──────────────┬───────────────────────────┬───────────────────────────┬────────────┐
+│        ID        │ STATUS  │     NAME     │        PEER ADDRS         │       CLIENT ADDRS        │ IS LEARNER │
+├──────────────────┼─────────┼──────────────┼───────────────────────────┼───────────────────────────┼────────────┤
+│  8cfc3d295fc68b2 │ started │ p11-08-etcd2 │ https://p11-08-etcd2:2380 │ https://p11-08-etcd2:2379 │      false │
+│ 5780dfff9d3a868a │ started │ p11-08-etcd1 │ https://p11-08-etcd1:2380 │ https://p11-08-etcd1:2379 │      false │
+│ 8ee6db1216bd6021 │ started │ p11-08-etcd3 │ https://p11-08-etcd3:2380 │ https://p11-08-etcd3:2379 │      false │
+└──────────────────┴─────────┴──────────────┴───────────────────────────┴───────────────────────────┴────────────┘
+```
+
+<!-- gate: output -->
+```text
+p11-08-etcd1 follower, term 2
+p11-08-etcd2 leader, term 2
+p11-08-etcd3 follower, term 2
+```
+
+etcd2 leads, at term 2. Which member leads is whatever member won the first
+election, so another run may differ. The script keeps the leader as `$L`, one
+follower as `$F` (the one the clients talk to, never delayed) and the other as
+`$S` (the one to slow down). Here `$F` is etcd1 and `$S` is etcd3. The
+certificates are from [7a](#7a-a-ca-and-a-certificate-per-member), made again
+by the same openssl commands. The script then waits 90 seconds before 10b so
+the peer probes settle: in an earlier run, with 60 seconds, the round-trip
+values were still falling from the first probe.
+
+#### 10b. tc in a helper, with one capability
+
+The etcd image has no `tc`, and the members run with every capability dropped.
+So the delay is set from a helper container that joins one member's network
+namespace with `--network container:<name>` ([Docker
+networks][docker-network]). The helper image is Alpine 3.23 pinned by digest, with one package pinned by
+version, `iproute2-tc` 6.17.0-r0. The digest of that Alpine tag is:
+
+```text
+alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+```
+
+The Dockerfile in the run, with the digest masked by the script, and the
+helper's `tc` version:
+
+```sh
+sed -E 's#@sha256:[0-9a-f]{12}[0-9a-f]*#@sha256:...#' "$work/Dockerfile"
+docker run --rm --entrypoint tc "$HELPER" -V
+```
+
+<!-- gate: output -->
+```text
+FROM alpine@sha256:...
+RUN apk add --no-cache iproute2-tc=6.17.0-r0
+tc utility, iproute2-6.17.0
+```
+
+The helper runs as root with every capability dropped except `NET_ADMIN`, the
+one `tc` needs. Docker suggests adding single capabilities like this rather
+than `--privileged` ([docker run][docker-run]). The rest of the hardening
+stays: a read-only root filesystem, `no-new-privileges`, a 32 MiB memory limit
+and a process limit. The container lives for one command. `tcm` is the
+capable helper, and `tc_plain` is the same helper as an ordinary user, without
+the capability:
+
+```sh
+NETSAFE="--rm --read-only --cap-drop ALL --security-opt no-new-privileges --memory 32m --pids-limit 32"
+tcm() { local m=$1; shift; docker run $NETSAFE --user 0:0 --cap-add NET_ADMIN --network container:$m "$HELPER" tc "$@"; }
+tc_plain() { local m=$1; shift; docker run $NETSAFE --user 65534:65534 --network container:$m "$HELPER" tc "$@"; }
+```
+
+The first `tc_plain` call is a deliberate failure: without `NET_ADMIN` the
+kernel refuses the qdisc.
+
+```sh
+# deliberate: without NET_ADMIN the helper is refused
+tc_plain $S qdisc add dev eth0 root netem delay 1ms
+```
+
+<!-- gate: output -->
+```text
+RTNETLINK answers: Operation not permitted
+```
+
+With `NET_ADMIN`, `tcm` adds 100 ms to etcd3. netem acts on egress, on what
+the member sends ([tc-netem][tc-netem]). The script checks endpoint health
+from a client in another member before and after, and shows the qdisc:
+
+```sh
+etcdctl endpoint health -w table
+tcm $S qdisc add dev eth0 root netem delay 100ms
+tcm $S -s qdisc show dev eth0
+etcdctl endpoint health -w table
+```
+
+<!-- gate: output -->
+```text
+┌───────────────────────────┬────────┬─────────────┬───────┐
+│         ENDPOINT          │ HEALTH │    TOOK     │ ERROR │
+├───────────────────────────┼────────┼─────────────┼───────┤
+│ https://p11-08-etcd2:2379 │   true │  8.748171ms │       │
+│ https://p11-08-etcd3:2379 │   true │  9.002651ms │       │
+│ https://p11-08-etcd1:2379 │   true │ 11.002889ms │       │
+└───────────────────────────┴────────┴─────────────┴───────┘
+```
+
+<!-- gate: output -->
+```text
+qdisc netem 8001: root refcnt 5 limit 1000 delay 100ms seed 5014861799217154281
+```
+
+<!-- gate: output -->
+```text
+┌───────────────────────────┬────────┬──────────────┬───────┐
+│         ENDPOINT          │ HEALTH │     TOOK     │ ERROR │
+├───────────────────────────┼────────┼──────────────┼───────┤
+│ https://p11-08-etcd2:2379 │   true │   6.998601ms │       │
+│ https://p11-08-etcd1:2379 │   true │   8.834706ms │       │
+│ https://p11-08-etcd3:2379 │   true │ 507.586206ms │       │
+└───────────────────────────┴────────┴──────────────┴───────┘
+```
+
+The qdisc is accepted, so `sch_netem` is in the runner's kernel. The slow
+member's row took 507.6 ms. The other two took 7.0 and 8.8 ms, against 8.7 to
+11.0 ms before. The slow row is more than 100 ms, probably because the health
+check opens a new TLS connection and several of that member's replies each pay
+the delay. The script did not trace that, so read it as a likely cause and not
+a measurement. The script then runs `tcm $S qdisc del dev eth0 root`, which
+puts the interface back as it was.
+
+A Pod version of this would need a sidecar or an ephemeral container with
+`NET_ADMIN`. That is a privileged exception, with an entry in the exceptions
+registry ([05.09](../05-security/09-running-security-on-a-platform-team.md)).
+It was not run.
+
+#### 10c. The baseline, and what the histograms are
+
+`metrics` is a script function. It reads one member's `/metrics` from a
+helper that shares the member's network namespace, because the listener is on
+that member's loopback and nothing else can reach it. (kubeadm's etcd Pod
+uses a loopback metrics listener the same way, as section 0 shows.) The raw
+lines for etcd1, the follower the clients use, show that the names exist on
+etcd 3.7.0:
+
+```sh
+metrics $F | grep -E '^(etcd_server_has_leader|etcd_server_leader_changes_seen_total|etcd_server_proposals_failed_total|etcd_server_proposals_committed_total) '
+metrics $F | grep -E '^etcd_network_peer_round_trip_time_seconds_(sum|count)'
+```
+
+<!-- gate: output -->
+```text
+etcd_server_has_leader 1
+etcd_server_leader_changes_seen_total 1
+etcd_server_proposals_committed_total 15
+etcd_server_proposals_failed_total 0
+etcd_network_peer_round_trip_time_seconds_sum{To="8cfc3d295fc68b2"} 0.036124259000000006
+etcd_network_peer_round_trip_time_seconds_count{To="8cfc3d295fc68b2"} 8
+etcd_network_peer_round_trip_time_seconds_sum{To="8ee6db1216bd6021"} 0.036485948
+etcd_network_peer_round_trip_time_seconds_count{To="8ee6db1216bd6021"} 8
+```
+
+The `To` labels are member IDs from the table in 10a: `8cfc3d295fc68b2` is
+etcd2 and `8ee6db1216bd6021` is etcd3. Five readings matter in the rest of
+this part. The names and types are from the [metrics page][etcd-metrics]:
+
+- `etcd_server_leader_changes_seen_total` (counter): leader changes this
+  member has seen.
+- `etcd_server_proposals_failed_total` (counter): failed proposals. The page
+  says they usually come from leader elections or lost quorum.
+- `etcd_disk_wal_fsync_duration_seconds` (histogram): WAL fsync time, with
+  buckets that start at 1 ms.
+- `grpc_server_handling_seconds{grpc_method="Put"}` (histogram): the time the
+  server spends on a `Put`, present only with `--metrics extensive`. The
+  summary prints it as "Put, server side".
+- `etcd_network_peer_round_trip_time_seconds{To=...}` (histogram): round trip
+  to each peer, with buckets from 0.1 ms to 3.2768 s.
+
+The RTT histogram is not a per-message timer. It observes a smoothed round
+trip, once per round of the peer status check, and a round waits 30 seconds
+while the peer is healthy ([rafthttp source][rafthttp-probing]). Two probers
+feed the same histogram, so a 35 second window holds two samples per peer
+here (`n=+2`), and a change shows up late. The metrics page gives no alert
+thresholds, and this chapter adds none.
+
+Then the script takes a snapshot of every member's metrics, sends 20 writes
+through etcd1, waits 35 seconds, and takes a second snapshot. `sumry` is a
+small Python function in the script that subtracts the two. Its `+` values
+are changes over the window. `median<=` and `p99<=` are histogram bucket
+upper bounds, so the fsync buckets, which start at 1 ms, cannot show less
+than 1 ms. The mean is the sum divided by the count, and it can. `largest<=`
+is the upper bound of the bucket holding the largest round trip. The baseline
+summary, for the three members:
+
+<!-- gate: output -->
+```text
+p11-08-etcd1 (follower): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.12ms median<=1ms p99<=1ms
+  Put, server side n=+20 mean=0.9ms median<=5ms p99<=5ms
+  peer RTT to p11-08-etcd2  n=+2 largest<=6.4ms
+  peer RTT to p11-08-etcd3  n=+2 largest<=6.4ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd2 (leader): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.15ms median<=1ms p99<=1ms
+  peer RTT to p11-08-etcd1  n=+2 largest<=6.4ms
+  peer RTT to p11-08-etcd3  n=+2 largest<=6.4ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd3 (follower): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.10ms median<=1ms p99<=1ms
+  peer RTT to p11-08-etcd1  n=+2 largest<=6.4ms
+  peer RTT to p11-08-etcd2  n=+2 largest<=6.4ms
+  no sent failures, heartbeat failures or slow applies
+```
+
+The last line of each member is the script's check of the other counters it
+reads when a member exports them: sent failures, heartbeat failures and slow
+applies. It never printed anything else in this run, so this part does not
+use them.
+
+#### 10d. A slow follower costs the quorum nothing
+
+Step 10d adds 150 ms to the egress of one follower, etcd3 in this run. Then
+it sends 20 writes through the other follower and 10 through the slow one:
+
+```sh
+tcm $S qdisc add dev eth0 root netem delay 150ms
+puts 20 $F
+puts 10 $S
+```
+
+<!-- gate: output -->
+```text
+20 writes accepted, 0 failed, through p11-08-etcd1
+10 writes accepted, 0 failed, through p11-08-etcd3
+```
+
+The summary takes a third argument, the member whose round trips to print,
+so its output is not padded with the peers that did not change:
+
+```sh
+sumry fol0 fol1 $S
+```
+
+<!-- gate: output -->
+```text
+p11-08-etcd1 (follower): leader changes seen 1 (+0), failed proposals +0, committed +30
+  wal fsync        n=+30 mean=0.15ms median<=1ms p99<=1ms
+  Put, server side n=+20 mean=0.9ms median<=5ms p99<=5ms
+  peer RTT to p11-08-etcd3  n=+2 largest<=409.6ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd2 (leader): leader changes seen 1 (+0), failed proposals +0, committed +30
+  wal fsync        n=+30 mean=0.19ms median<=1ms p99<=1ms
+  peer RTT to p11-08-etcd3  n=+2 largest<=409.6ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd3 (follower): leader changes seen 1 (+0), failed proposals +0, committed +30
+  wal fsync        n=+30 mean=0.16ms median<=1ms p99<=2ms
+  Put, server side n=+10 mean=151.0ms median<=250ms p99<=250ms
+  no sent failures, heartbeat failures or slow applies
+```
+
+Writes through the other follower are unchanged: a mean of 0.9 ms, as in the
+baseline. Writes through the slow follower take 151.0 ms. The leader needs
+acknowledgements from a quorum, 2 of 3. The leader and the other follower
+supply that, so the slow member is never waited for, and its own clients pay
+the delay of forwarding their write to the leader (a reading of the numbers,
+not a measurement). Leader changes, failed proposals and the WAL fsync do not
+move. Of the cluster's metrics, only the RTT histogram to the slow member
+does: its largest bucket is 409.6 ms on both other members.
+
+The election timeout default is 1000 ms and the heartbeat default is 100 ms
+([configuration page][etcd-config]). The [tuning guide][etcd-tuning] says the
+election timeout should be at least ten times the round-trip time. With the
+default, that puts the limit at 100 ms of round trip, and the 409.6 ms bucket
+is past it. The run still shows no election, so the figures above do not say
+where the margin ends. That rule was not tested here. Only the numbers above
+were measured.
+
+#### 10e. The same delay on the leader
+
+Step 10e removes the delay from etcd3 and puts the same 150 ms on the leader,
+etcd2 in this run. Then it sends 20 writes through etcd1:
+
+```sh
+tcm $L qdisc add dev eth0 root netem delay 150ms
+puts 20 $F
+sumry led0 led1 $L
+```
+
+<!-- gate: output -->
+```text
+20 writes accepted, 0 failed, through p11-08-etcd1
+```
+
+<!-- gate: output -->
+```text
+p11-08-etcd1 (follower): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.17ms median<=1ms p99<=1ms
+  Put, server side n=+20 mean=301.0ms median<=500ms p99<=500ms
+  peer RTT to p11-08-etcd2  n=+4 largest<=409.6ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd2 (leader): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.15ms median<=1ms p99<=1ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd3 (follower): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.18ms median<=1ms p99<=1ms
+  peer RTT to p11-08-etcd2  n=+4 largest<=819.2ms
+  no sent failures, heartbeat failures or slow applies
+```
+
+Writes through a follower now take 301.0 ms on average, against 0.9 ms in the
+baseline: about twice the added delay. The median bucket is 500 ms. The
+reason is a reading of the numbers, not a trace, because the script did not
+capture messages. The leader's append reaches each follower late, and the
+commit notice that follows is late too, before the follower the client used
+applies the write. No leader changed, no proposal failed, and the fsync stays
+flat at 0.15 to 0.18 ms. Only the RTT to the leader moves: its largest bucket
+is 409.6 ms on one follower and 819.2 ms on the other. This window holds four
+samples per peer, not two, and the run does not say why.
+
+So a slow leader looks like slow writes and a high RTT to one member, not like
+an election. Before blaming the disk, check the fsync histogram, the number
+[ch.09](09-performance-and-scalability.md) treats as the floor. Fsync flat
+with the RTT up points at the network.
+
+#### 10f. A delay longer than the election timeout
+
+Step 10f puts 1500 ms on the leader's egress, longer than the 1000 ms
+election timeout. At the start etcd2 leads at term 2 (step 10a). The
+script sends five writes through etcd1, each with a 3 second timeout, waits 10
+seconds and reads the roles through etcd1, removes the delay, and waits 10
+seconds more. It labels the writes deliberate: they may fail or time out. The
+role line comes before the delay is removed:
+
+```sh
+tcm $L qdisc add dev eth0 root netem delay 1500ms
+# deliberate: writes while the leader's messages are 1.5 s late may fail or time out
+puts 5 $F 3s
+sleep 10
+EP=https://$F:2379 roles
+tcm $L qdisc del dev eth0 root
+```
+
+<!-- gate: output -->
+```text
+4 writes accepted, 1 failed, through p11-08-etcd1
+p11-08-etcd1 follower, term 3
+```
+
+The member etcd1 already reports term 3 while the delay is still on. After
+the delay is removed, the summary (with the old leader's round trips) and the
+roles are:
+
+```sh
+sumry big0 big1 $L
+roles
+```
+
+<!-- gate: output -->
+```text
+p11-08-etcd1 (follower): leader changes seen 2 (+1), failed proposals +1, committed +6
+  wal fsync        n=+7 mean=0.10ms median<=1ms p99<=1ms
+  Put, server side n=+6 mean=499.8ms median<=5ms p99<=5000ms
+  peer RTT to p11-08-etcd2  n=+2 largest<=1638.4ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd2 (follower): leader changes seen 2 (+1), failed proposals +0, committed +6
+  wal fsync        n=+7 mean=0.12ms median<=1ms p99<=1ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd3 (leader): leader changes seen 2 (+1), failed proposals +0, committed +6
+  wal fsync        n=+7 mean=0.17ms median<=1ms p99<=1ms
+  peer RTT to p11-08-etcd2  n=+2 largest<=1638.4ms
+  no sent failures, heartbeat failures or slow applies
+```
+
+<!-- gate: output -->
+```text
+p11-08-etcd1 follower, term 3
+p11-08-etcd2 follower, term 3
+p11-08-etcd3 leader, term 3
+```
+
+Leader changes went from 1 to 2 on every member. The term went from 2 to 3,
+and a different member leads now (etcd3 in this run). The member the client
+used, etcd1, counts one failed proposal, and one of the five writes failed.
+The fsync stays flat. The heartbeat-failure and slow-apply counters did not
+move in this run, so this part does not use them.
+
+Why the leader changed is inferred from the counters and the term. The script
+did not capture etcd's log lines, so it is not traced. The Raft configuration
+that etcd builds sets `CheckQuorum: true` and `PreVote` from `--pre-vote`
+([bootstrap.go][etcd-bootstrap]; `--pre-vote` defaults to true on the
+[configuration page][etcd-config]). The Raft library says a leader with
+`CheckQuorum` steps down when a quorum is not active for an election timeout,
+and that `PreVote` prevents disruption when a partitioned node rejoins
+([raft.go][raft-config]). The likely reading: with 1.5 s added, followers
+hear nothing from the leader within the election timeout, so one of them
+starts an election. A constant delay moves every later message by the same
+amount, so it is the moment the delay is added that interrupts the stream.
+That is an inference too.
+
+What to alert on, from the [metrics page][etcd-metrics]. It gives no
+thresholds, and this chapter adds none:
+
+- Frequent leader changes: an unstable leader
+  (`etcd_server_leader_changes_seen_total`).
+- Failed proposals rising, usually from elections or lost quorum
+  (`etcd_server_proposals_failed_total`).
+- WAL fsync latency that stays high: a disk problem
+  (`etcd_disk_wal_fsync_duration_seconds`).
+- Peer RTT up with fsync flat: the network, as in 10e
+  (`etcd_network_peer_round_trip_time_seconds`). The last item is this
+  chapter's reading, not the page's.
+
+#### 10g. Footprint
+
+The three members used 20.28 to 21.07 MiB each, against a 384 MiB limit. These
+are the runner's numbers, not the lab host's. The helper containers live for
+one command each, so they are not in the list. The memory pressure totals are
+1 (some) and 1 (full), and every average is 0.00.
+
+```sh
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter name=p11-08 -q)
+cat /proc/pressure/memory
+```
+
+<!-- gate: output -->
+```text
+NAME           MEM USAGE / LIMIT   CPU %
+p11-08-etcd3   20.28MiB / 384MiB   0.68%
+p11-08-etcd2   20.49MiB / 384MiB   0.68%
+p11-08-etcd1   21.07MiB / 384MiB   0.77%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1
+```
+
+#### 10h. Clean up
+
+Clean up removes the three members, the network and the helper image, then
+counts the containers left (0):
+
+```sh
+docker rm -f p11-08-etcd1 p11-08-etcd2 p11-08-etcd3
+docker network rm "$NET"
+docker rmi "$HELPER" | head -1
+docker ps -a --filter name=p11-08 --format '{{.Names}}' | grep -c . || true
+```
+
+<!-- gate: output -->
+```text
+p11-08-etcd1
+p11-08-etcd2
+p11-08-etcd3
+p11-08-net
+Untagged: p11-08-nettools:local
+0
+```
+
 #### Cited, not run
 
 These parts are cited from the documentation, or estimated, and were not run.
@@ -1987,6 +2500,27 @@ or something different.
   the provider runs etcd.
 - A restore onto a kind node's own static Pod, the kubeadm path for etcd:
   [Part 19 ch.06][ch1906].
+- Loss, jitter, reordering and a full partition. Steps 10a to 10h ran only a
+  fixed egress delay. The [tuning guide][etcd-tuning] describes the heartbeat
+  and election settings, and the [tc-netem man page][tc-netem] lists the other
+  impairments. Nothing here tests them.
+- A slow disk. `tc` cannot slow a disk, so the fsync histogram was observed in
+  10c to 10f and never injected. The [metrics page][etcd-metrics] and the
+  disk section of the [tuning guide][etcd-tuning] are the references. No disk
+  check from a tool such as fio is run in this chapter.
+- The API server's side of a slow member (request latency, watch gaps). The
+  latency script runs three containers and no API server, so it measures only
+  what etcd reports. The same drill on kubeadm's etcd static Pod, whose
+  metrics listener is on loopback, was not run either. The [kubeadm HA
+  documentation][kubeadm-ha] describes that topology.
+- The Pod form of the `tc` helper: a sidecar or an ephemeral container with
+  `NET_ADMIN`. The helper here is a container with `--cap-add NET_ADMIN`
+  ([docker run][docker-run]), which is Docker's form of the same capability.
+- Why the leader changed in step 10f. The run captured no etcd log lines, so
+  the cause is inferred from the counters and the Raft term. The 10e figure of
+  twice the delay is also a reading of the numbers, not a message trace.
+- No checked history. The writes in steps 10c to 10f were counted, not
+  checked for linearizability, so nothing here is a Jepsen-style test.
 
 [kubeadm-constants]: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.37.0/cmd/kubeadm/app/constants/constants.go
 [etcd-config]: https://etcd.io/docs/latest/op-guide/configuration/
@@ -1998,6 +2532,17 @@ or something different.
 [etcd-learner]: https://etcd.io/docs/latest/learning/design-learner/
 [etcd-failures]: https://etcd.io/docs/latest/op-guide/failures/
 [etcd-api]: https://etcd.io/docs/latest/learning/api_guarantees/
+[etcd-metrics]: https://etcd.io/docs/latest/metrics/
+[etcd-tuning]: https://etcd.io/docs/latest/tuning/
+[etcd-wal]: https://raw.githubusercontent.com/etcd-io/etcd/v3.7.0/server/storage/wal/wal.go
+[etcd-bootstrap]: https://raw.githubusercontent.com/etcd-io/etcd/v3.7.0/server/etcdserver/bootstrap.go
+[raft-config]: https://raw.githubusercontent.com/etcd-io/raft/v3.7.0/raft.go
+[rafthttp-metrics]: https://raw.githubusercontent.com/etcd-io/etcd/v3.7.0/server/etcdserver/api/rafthttp/metrics.go
+[rafthttp-probing]: https://raw.githubusercontent.com/etcd-io/etcd/v3.7.0/server/etcdserver/api/rafthttp/probing_status.go
+[tc-netem]: https://man7.org/linux/man-pages/man8/tc-netem.8.html
+[docker-network]: https://docs.docker.com/engine/network/
+[docker-run]: https://docs.docker.com/reference/cli/docker/container/run/
+[run-50843956325]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50843956325
 
 ### 7. Three control planes: prerequisites (heavy, not run)
 
@@ -2360,6 +2905,18 @@ kubectl -n kube-system get pod -l component=etcd -o jsonpath='{.items[0].spec.co
 
 # Component leader election (why running 3 ctrl-mgr/scheduler is safe)
 kubectl -n kube-system get lease kube-scheduler kube-controller-manager
+
+# Latency drill, steps 10a to 10h (three containers, no kind cluster).
+# Metrics to read:
+#   etcd_server_leader_changes_seen_total
+#   etcd_server_proposals_failed_total
+#   etcd_disk_wal_fsync_duration_seconds
+#   grpc_server_handling_seconds{grpc_method="Put"} (--metrics extensive)
+#   etcd_network_peer_round_trip_time_seconds{To=...}
+# An empty fsync histogram means --unsafe-no-fsync: leave that flag off.
+# $S is the member to slow; tcm is the NET_ADMIN helper of step 10b.
+tcm $S qdisc add dev eth0 root netem delay 100ms
+tcm $S qdisc del dev eth0 root
 ```
 
 Minimal HA control-plane shape (the thing to provision):
@@ -2512,6 +3069,35 @@ Checklist:
 
    </details>
 
+10. **150 ms is added to one member's outgoing traffic. Which member makes
+    writes slow, and which metrics move?**
+    <details><summary>Show answer</summary>
+
+    It depends on which member is slow. If it is a follower (step 10d), only
+    writes through that follower are slow (151.0 ms, against 0.9 ms through
+    the other follower), and only the peer RTT histogram to that member moves.
+    The leader and the other follower form a quorum without it. If it is the
+    leader (step 10e), every write through a follower is slow (301.0 ms), and
+    the RTT histogram to the leader moves. In both cases leader changes,
+    failed proposals and the fsync histogram stay flat. Only a delay longer
+    than the election timeout, 1500 ms in step 10f, changed the leader.
+
+    </details>
+
+11. **WAL fsync is flat and one member's peer RTT is up. Is it the disk or the
+    network, and what do you check next? Why was `--unsafe-no-fsync` left off
+    in the latency lab?**
+    <details><summary>Show answer</summary>
+
+    The network. A flat fsync histogram points away from the disk, and the RTT
+    histogram is the one that moved (step 10e). Check which peer's RTT is
+    high, then the path from that member: its egress, its interface and its
+    link. The flag was left off because, with `--unsafe-no-fsync`, etcd skips
+    the fdatasync and the fsync histogram gets no observations. An empty
+    histogram could not tell you whether the disk was fine.
+
+    </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.1, "A Path to Production" & ch.2,
@@ -2549,5 +3135,18 @@ Checklist:
 - Kubernetes API concepts, resource versions and what each read semantic
   means:
   <https://kubernetes.io/docs/reference/using-api/api-concepts/>
+- etcd metrics, the names and types read in step 10c:
+  <https://etcd.io/docs/latest/metrics/>
+- etcd tuning, the heartbeat and election timeout rules used in step 10d:
+  <https://etcd.io/docs/latest/tuning/>
+- etcd configuration, the metrics flags and `--pre-vote` (steps 10a and 10f):
+  <https://etcd.io/docs/latest/op-guide/configuration/>
+- tc-netem, the egress delay and the netem qdisc of step 10b:
+  <https://man7.org/linux/man-pages/man8/tc-netem.8.html>
+- etcd's rafthttp source, where the round-trip histogram is defined and
+  observed (steps 10c and 10d):
+  <https://raw.githubusercontent.com/etcd-io/etcd/v3.7.0/server/etcdserver/api/rafthttp/metrics.go>
+  and
+  <https://raw.githubusercontent.com/etcd-io/etcd/v3.7.0/server/etcdserver/api/rafthttp/probing_status.go>
 
 [ch1906]: ../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md
