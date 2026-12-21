@@ -11,12 +11,14 @@
 > node's identity, and the pitfalls (trust conditions, audience, node versus
 > Pod identity). It applies them by giving the Bookstore `catalog`
 > ServiceAccount read access to a cloud bucket with **zero** stored secrets.
+> It then turns to the same federation for a CI job, GitHub Actions to GCP
+> and Azure, and reads the tokens on both sides.
 
 **Estimated time:** ~45 min read · ~90 min hands-on
-**Prerequisites:** [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): projected SA tokens this chapter exchanges for cloud creds · [Part 10 ch.01](01-managed-kubernetes-model.md): managed-cluster OIDC issuer the federation depends on
-**You'll know after this:** • explain OIDC federation between a Kubernetes SA and a cloud IAM role · • configure EKS IRSA and EKS Pod Identity, and name the trust object each one needs · • compare IRSA, EKS Pod Identity, GKE Workload Identity and Microsoft Entra Workload ID · • debug the audience and trust-condition mismatch class of identity failures · • close the metadata-service path that lets a Pod take the node's role · • scope a workload's cloud permissions to least privilege per SA
+**Prerequisites:** [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): projected SA tokens this chapter exchanges for cloud creds · [Part 10 ch.01](01-managed-kubernetes-model.md): managed-cluster OIDC issuer the federation depends on · [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md): the Actions workflow whose token this chapter federates
+**You'll know after this:** • explain OIDC federation between a Kubernetes SA and a cloud IAM role · • configure EKS IRSA and EKS Pod Identity, and name the trust object each one needs · • compare IRSA, EKS Pod Identity, GKE Workload Identity and Microsoft Entra Workload ID · • debug the audience and trust-condition mismatch class of identity failures · • close the metadata-service path that lets a Pod take the node's role · • scope a workload's cloud permissions to least privilege per SA · • configure GitHub Actions federation to GCP and Azure with an ID-pinned condition · • read the claims of a CI token and of a cluster token and say what each lets a cloud pin
 
-<!-- tags: cloud, security, irsa, eks, gke, aks -->
+<!-- tags: cloud, security, irsa, eks, gke, aks, github-actions, oidc -->
 
 ## Why this exists
 
@@ -70,6 +72,22 @@ boundary. The reference is *Production Kubernetes* (Identity).
 > records both substitutions. Placeholders only: `123456789012`, `your-org`
 > and `$CLUSTER_NAME`.
 
+> **Run on a GitHub-hosted runner (2026-12-21) for 2e to 2h.** The script
+> [`labs/10-03-ci-federation.sh`][lab-script] ran on an `ubuntu-latest`
+> runner (4 vCPU, about 15 GiB of memory) on a one-node kind cluster: kind
+> v0.33.0, Kubernetes v1.37.0, kubectl v1.37.2 and jq 1.8.1
+> ([run 50837726417][run-lab]). It exited 0. etcd fsync was on and there
+> was no registry cache. The step numbers 2e to 2h are the script's, and
+> its transcript is `evidence/10-03.txt`. The claims of a real GitHub token
+> come from a dispatch-only workflow,
+> [`lab-10-03-runner-side.yml`][wf-10-03] ([run 50837259499][run-wf]), whose
+> output is appended to the same transcript. The GCP and Azure trust objects
+> in 2e are cited, not applied, and no cloud was called. What did not work
+> first: the first dispatch of the workflow printed nothing, because the
+> `::add-mask::` command went into the decode pipe and jq failed on it. No
+> token reached the log. The fix sends the mask to the step's own stdout,
+> and the recorded run is from after it.
+
 ## Mental model
 
 **The cluster signs a short-lived "this is ServiceAccount X in namespace Y"
@@ -92,7 +110,8 @@ credentials scoped to exactly X/Y. No shared, no static, no node-wide.**
   write a **trust/condition** that says: *a token from this issuer whose
   `sub` claim is `system:serviceaccount:bookstore:catalog-sa` (and whose
   `aud` is the cloud STS) may assume **this** IAM role*. The
-  `sub`/`aud`/`iss` triple is the entire security boundary. Get any of the
+  `sub`/`aud`/`iss` triple is the entire security boundary for a cluster's
+  token; a CI job's token needs more claims pinned (2e). Get any of the
   three wrong and it fails closed, which is the most common pitfall.
 - **The exchange yields temporary, scoped credentials.** The cloud SDK in the
   Pod reads the projected token off disk, asks the cloud token service for
@@ -136,6 +155,7 @@ carries are explained once, in the
 | A long-lived cloud key in a Secret, environment variable or file is copied and reused | Federation: no key is stored; credentials come from a projected token and expire | Token lifetimes and projection: [05.01](../05-security/01-authn-authz-rbac.md) |
 | A Pod takes the node's cloud role through the instance metadata service | Per-ServiceAccount roles; IMDSv2 with hop limit 1 on AWS; Workload Identity Federation for GKE, not metadata concealment (its flag is deprecated); on AWS, a NetworkPolicy egress rule that leaves the metadata address out | The NetworkPolicy block: [02.06](../02-networking/06-network-policies.md) |
 | A token from another ServiceAccount, namespace or audience is accepted | Exact `sub`, `aud` and issuer conditions on every trust object | Mental model and How it works, below |
+| A workflow from another repository, a branch nobody reviewed or a recycled repository name obtains a cloud credential | Federated trust pinned to the numeric repository and owner IDs and to a ref or environment; migrate name-based conditions before GitHub's immutable subject reaches the repository | Hands-on 2e and 2f, below |
 | A cloud role grants wildcard actions or resources | One action on one resource per role; trust and policy changes reviewed like RBAC | Review of cloud permissions: [05.09](../05-security/09-running-security-on-a-platform-team.md) |
 | A removed workload keeps cloud access after its manifests are gone | Delete the trust object: role trust, association, binding or federated credential | Audit of who assumed which role: [05.08](../05-security/08-audit-detection-and-incident-response.md) |
 
@@ -213,11 +233,13 @@ provider needs and the IAM/role side, as overlays on the existing
 (Part 05 ch.01). It does **not** edit that canonical file. The goal: give
 `catalog` read access to a cloud bucket with **zero static keys**.
 
-> **Cloud steps in 2a, 2b and 2d are cited, not run.** The IAM role, policy,
-> association and binding commands in those parts are the provider's
-> documented forms. They need an account you own, so read them rather than
-> running them against anything shared. The Kubernetes steps are the ones the
-> lab ran; their output is shown.
+> **Cloud steps in 2a, 2b, 2d and 2e are cited, not run.** The IAM role,
+> policy, association, binding and pool commands in those parts are the
+> provider's documented forms. They need an account you own, so read them
+> rather than running them against anything shared. The Kubernetes steps
+> are the ones the lab ran; their output is shown. In 2e, what ran is the
+> local test of two conditions on made-up payloads. 2f to 2h ran for real,
+> with no cloud.
 
 ### 1. The problem, made concrete
 
@@ -456,6 +478,607 @@ metadata:
 ```
 
 Restart the Pods after you change the annotation.
+
+### 2e. CI to GCP and Azure: a GitHub Actions job as the workload
+
+The same federation runs the other way. Here the workload is a GitHub
+Actions job. Its issuer is `https://token.actions.githubusercontent.com`,
+and a cloud can trust that issuer and exchange the job's token for a
+short-lived credential. A job gets a token only when it asks for one.
+`permissions: id-token: write` lets the job ask, and it grants no write
+access to the repository or to anything else. What the token can reach is
+decided by the trust condition on the cloud side.
+
+A cloud key kept in a repository secret is the same wrong answer as a key
+in a Kubernetes Secret: it never expires, and whoever can read the secret
+can use it. The pipeline that holds the token is in
+[Part 07 ch.03](../07-delivery/03-cicd-pipeline.md), and application
+pipelines are in
+[15.02](../15-day-to-day-production-ops/02-application-cicd-pipelines.md).
+GitHub to AWS stays in
+[14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md).
+Who may run a job is in
+[18.09](../18-devsecops-practice/09-runners-and-repository-governance.md),
+and the pipeline as a target is in
+[18.08](../18-devsecops-practice/08-the-pipeline-as-a-target.md).
+
+GitHub's guides for [Google Cloud][gh-oidc-gcp] and [Azure][gh-oidc-azure]
+say that a workflow "must define at least one condition" so that untrusted
+repositories cannot request tokens. They also recommend environment
+protection rules when a job uses an environment. The configuration below
+comes from those pages and from the providers' own pages. None of it was
+run, and no cloud account was used.
+
+On Google Cloud, a workload identity pool holds a provider for GitHub. The
+provider maps token claims to attributes, and an attribute condition
+restricts which tokens the pool accepts at all. A grant then lets one
+repository's principal use a service account. Google warns that name fields
+such as `repository` and `repository_owner` carry a squatting risk and says
+to use the numeric `*_id` fields, so the condition below pins the owner ID,
+the repository ID and the ref. (Google's own examples use `repository_owner`
+and `ref`; this condition is composed from its advice.) The token's claims
+are strings, so the IDs are quoted. GitHub's API returns both IDs:
+
+```sh
+gh api repos/OWNER/REPO --jq '.id, .owner.id'   # repository ID, owner ID
+```
+
+The provider and the grant:
+
+```sh
+# Cited, not run. Placeholders: POOL_ID, PROVIDER_ID, OWNER_ID, REPO_ID,
+# SA_EMAIL, PROJECT_NUMBER.
+gcloud iam workload-identity-pools create POOL_ID --location="global"
+gcloud iam workload-identity-pools providers create-oidc PROVIDER_ID \
+  --location="global" --workload-identity-pool="POOL_ID" \
+  --issuer-uri="https://token.actions.githubusercontent.com/" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository_id=assertion.repository_id,attribute.repository_owner_id=assertion.repository_owner_id,attribute.ref=assertion.ref" \
+  --attribute-condition="assertion.repository_owner_id == 'OWNER_ID' && assertion.repository_id == 'REPO_ID' && assertion.ref == 'refs/heads/main'"
+# Let the one repository's principal act as a service account.
+gcloud iam service-accounts add-iam-policy-binding SA_EMAIL \
+  --role="roles/iam.workloadIdentityUser" \
+  --member="principalSet://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL_ID/attribute.repository_id/REPO_ID"
+```
+
+The member uses the project number, not the project ID. Google also lets
+you grant roles straight to the federated principal, which it recommends
+(with some API limits); the service account route above is the other one
+it documents. In the job, `google-github-actions/auth` takes
+`workload_identity_provider`, the provider's full resource name, and
+`service_account`.
+
+On Azure, the trust is a federated identity credential on an app
+registration or on a user-assigned managed identity. Its body names the
+issuer, the subject and the audience. This one uses the name-based subject
+of GitHub's default format:
+
+```json
+{
+  "name": "catalog-main",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "subject": "repo:OWNER/REPO:ref:refs/heads/main",
+  "audiences": ["api://AzureADTokenExchange"]
+}
+```
+
+```sh
+# Cited, not run. APP_ID is the app registration's application ID.
+az ad app federated-credential create --id APP_ID --parameters credential.json
+```
+
+The subject must match exactly, and wildcards are not supported in any
+property. A branch, an environment and pull requests each have their own
+subject shape, so each needs its own credential. Issuer and subject must be
+unique on the app, and an app or identity holds at most 20 federated
+credentials. A wrong subject is still created without an error, and the
+exchange then fails. `azure/login` takes the client, tenant and
+subscription IDs.
+
+Flexible federated identity credentials are a preview. They match an
+expression instead of one exact subject, with `*` and `?` wildcards in
+`matches`. The Azure CLI does not support them yet, so Microsoft's page
+creates them with `az rest`. For GitHub the expression must match `sub` and
+at least one of `repository_id` and `repository_owner_id`, and the two ID
+claims take only `eq`. When the expression is set, `subject` must be null.
+
+The job side is a short fragment:
+
+```yaml
+# Cited shape, not run. Pin each action to a commit SHA.
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # the OIDC token request only
+    steps:
+      - uses: google-github-actions/auth@PINNED_SHA
+        with:
+          workload_identity_provider: projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL_ID/providers/PROVIDER_ID
+          service_account: SA_EMAIL
+```
+
+**What the condition matches.** The trust condition is the boundary, and it
+matches strings in the token. GitHub's change to the `sub` claim shows why
+names are the weak choice. If a repository or organisation name is
+recycled, a new owner can mint tokens with the same subject and reach cloud
+resources that still trust the original identity. A GitHub changelog entry
+of 2026-04-23, edited on 2026-06-10 to change the separator to `@`, adds
+the numeric owner and repository IDs to the subject:
+
+- Old format: `repo:octocat/my-repo:ref:refs/heads/main`
+- New format: `repo:octocat@123456/my-repo@456789:ref:refs/heads/main`
+
+A repository created after 2026-07-15 gets the new format, and so does a
+repository renamed or transferred after that date. An existing repository
+keeps the old format until its owner opts in, in the OIDC settings or with
+`use_immutable_subject` in the REST API. This applies to github.com, not to
+GitHub Enterprise Server, and the IDs cannot be removed from the `repo`
+segment even with customised claims. The changelog says that "a new preview
+endpoint" shows the prefix under the new format, but it names no endpoint.
+
+The lab tried two conditions on four made-up payloads. The payloads have
+the shape of GitHub's token and use the example names and IDs of GitHub's
+documentation: owner `octo-org` (123456) and repository `octo-repo`
+(456789). The script writes them as `legacy.json` (the old subject),
+`recycled.json` (the same subject with other IDs), `feature.json` (a
+feature branch) and `immutable.json` (the new subject). The conditions are
+two shell functions from the script, shown below: the name condition
+allows any `sub` that starts with `repo:octo-org/octo-repo:`, and the ID
+condition allows a token whose `repository_id`, `repository_owner_id` and
+`ref` are the expected ones. Bash and jq evaluate them, so this shows what
+each condition says about each subject. It does not show how Google's or
+Microsoft's engine behaves.
+
+```sh
+cond_name() { case "$(jq -r .sub "$1")" in 'repo:octo-org/octo-repo:'*) echo allow ;; *) echo deny ;; esac; }
+cond_ids() { jq -r 'if .repository_id == "456789" and .repository_owner_id == "123456" and .ref == "refs/heads/main" then "allow" else "deny" end' "$1"; }
+```
+
+The four payloads, by subject and repository ID:
+
+```sh
+for f in legacy recycled feature immutable; do jq -r '[input_filename, .sub, .repository_id] | join("  ")' $f.json; done
+```
+
+<!-- gate: output -->
+```
+legacy.json  repo:octo-org/octo-repo:ref:refs/heads/main  456789
+recycled.json  repo:octo-org/octo-repo:ref:refs/heads/main  999001
+feature.json  repo:octo-org/octo-repo:ref:refs/heads/feature  456789
+immutable.json  repo:octo-org@123456/octo-repo@456789:ref:refs/heads/main  456789
+```
+
+Each payload against each condition. The name condition is the deliberate
+failure of this step:
+
+```sh
+for f in legacy recycled feature immutable; do printf '%-10s name condition: %-5s id condition: %s\n' $f "$(cond_name $f.json)" "$(cond_ids $f.json)"; done
+```
+
+<!-- gate: output -->
+```
+legacy     name condition: allow id condition: allow
+recycled   name condition: allow id condition: deny
+feature    name condition: allow id condition: deny
+immutable  name condition: deny  id condition: allow
+```
+
+Read it row by row. The name condition allows the old subject. It also
+allows the recycled name, which is a different repository, and a feature
+branch, which is wider than intended. It denies the immutable subject, so a
+condition written on names stops matching once the repository is on the new
+format. The ID condition allows the old and the immutable token, which are
+the same repository on `main`, and refuses the recycled name and the
+feature branch.
+
+Before a repository opts in, ask GitHub what it reports. Step 3 of the
+runner-side workflow in 2f makes this call with the job's own token. The
+workflow's log prints the `Authorization` header as `***`, so the transcript
+has it that way; the command below is the workflow's line with the variable
+in place:
+
+```sh
+curl -sS --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GH_REPO/actions/oidc/customization/sub" | jq -S .
+```
+
+<!-- gate: output -->
+```
+{
+  "sub_claim_prefix": "repo:abd-ulbasit/bookstore-kubernetes-guide",
+  "use_default": true,
+  "use_immutable_subject": false
+}
+```
+
+This guide's repository reports the old prefix, and `use_immutable_subject`
+is `false`. It was created before 2026-07-15 and has not opted in, so its
+tokens carry the old subject. The call returns `sub_claim_prefix`. Neither
+the changelog nor the REST page names the preview endpoint, and the lab did
+not find or call one, so do not read this call as a preview of the new
+format.
+
+Migrate in this order. Add the new credential or condition beside the old
+one, opt the repository in, validate a run, then delete the old one. Never
+delete first. On Azure, the second credential is the same body with the
+subject of Microsoft's immutable-subject page, so it sits beside the first
+one until the run is validated:
+
+```json
+{
+  "name": "catalog-main-immutable",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "subject": "repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main",
+  "audiences": ["api://AzureADTokenExchange"]
+}
+```
+
+On Google Cloud, write the condition on the numeric IDs before the opt-in,
+as in the block above. An ID condition gives the same answer in both
+formats, as the table shows.
+
+### 2f. Claims read twice: a runner's token and a cluster's token
+
+Both federations pass the same test. The cloud checks the token's signature
+against the issuer's published keys, then its audience, then its subject. A
+CI token carries more claims a condition can pin than a cluster token does.
+The lab decoded one token from each side with the same jq filter, which
+splits the token at its dots and reads the middle part, the payload. The
+payload is only base64url, not encrypted, so anyone who holds a token can
+read it. The cloud checks the signature.
+
+**The runner side.** A job on a GitHub-hosted runner asks GitHub for a token
+for the Azure audience. The workflow is
+[`lab-10-03-runner-side.yml`][wf-10-03], and the recorded run is
+[run 50837259499][run-wf]. It runs on `workflow_dispatch` only. The
+workflow's own permissions are empty, and its one job holds
+`id-token: write` and `contents: read`. The job starts with
+`step-security/harden-runner`, pinned by commit SHA, and calls no cloud.
+It masks the token as soon as it has it, keeps it in a shell variable and
+prints only the decoded payload. This is its `claims` function, wrapped for
+the page:
+
+```sh
+claims() {
+  local tok
+  tok=$(curl -sS --fail --max-time 30 \
+    -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+    "${ACTIONS_ID_TOKEN_REQUEST_URL}${1:+&audience=$1}" | jq -r .value) || return 1
+  [ -n "$tok" ] || return 1
+  echo "::add-mask::$tok" >&3
+  printf '%s' "$tok" | jq -R 'split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson'
+}
+```
+
+The job gets `ACTIONS_ID_TOKEN_REQUEST_URL` and
+`ACTIONS_ID_TOKEN_REQUEST_TOKEN` because it holds `id-token: write`, and the
+request appends `&audience=` to ask for a custom audience. File descriptor 3
+is the step's own stdout, where the runner reads the mask command. Here is
+the payload for the Azure audience, without the `jti` claim:
+
+```sh
+claims 'api://AzureADTokenExchange' | jq -S 'del(.jti)'
+```
+
+<!-- gate: output -->
+```
+{
+  "actor": "abd-ulbasit",
+# ...
+  "aud": "api://AzureADTokenExchange",
+  "base_ref": "",
+# ...
+  "event_name": "workflow_dispatch",
+  "exp": 1797868128,
+  "head_ref": "",
+  "iat": 1797867828,
+  "iss": "https://token.actions.githubusercontent.com",
+  "job_workflow_ref": "abd-ulbasit/bookstore-kubernetes-guide/.github/workflows/lab-10-03-runner-side.yml@refs/heads/main",
+  "job_workflow_sha": "bd559863b35acbbb9ffced2e2e4e19d725b5607c",
+  "nbf": 1797867528,
+  "ref": "refs/heads/main",
+  "ref_protected": "true",
+  "ref_type": "branch",
+  "repository": "abd-ulbasit/bookstore-kubernetes-guide",
+# ...
+  "repository_owner": "abd-ulbasit",
+# ...
+  "repository_visibility": "public",
+  "run_attempt": "1",
+# ...
+  "runner_environment": "github-hosted",
+  "sha": "bd559863b35acbbb9ffced2e2e4e19d725b5607c",
+  "sub": "repo:abd-ulbasit/bookstore-kubernetes-guide:ref:refs/heads/main",
+  "workflow": "lab-10-03-runner-side",
+  "workflow_ref": "abd-ulbasit/bookstore-kubernetes-guide/.github/workflows/lab-10-03-runner-side.yml@refs/heads/main",
+  "workflow_sha": "bd559863b35acbbb9ffced2e2e4e19d725b5607c"
+}
+```
+
+The lines marked `# ...` are numeric account, repository and run IDs, left
+out of the page. They include `repository_id` and `repository_owner_id`,
+the two claims 2e pins. Two more things to read in the payload. `exp` minus
+`iat` is 300 seconds, so this token is valid for five minutes after it was
+issued. And `sub` is the old format, as the check in 2e predicted.
+
+The second request asks for no audience. The default `aud` is the owner's
+URL, not the cloud's audience, so a job has to ask for the audience the
+cloud names:
+
+```sh
+claims '' | jq -S '{iss, aud, sub}'
+```
+
+<!-- gate: output -->
+```
+{
+  "aud": "https://github.com/abd-ulbasit",
+  "iss": "https://token.actions.githubusercontent.com",
+  "sub": "repo:abd-ulbasit/bookstore-kubernetes-guide:ref:refs/heads/main"
+}
+```
+
+**The cluster side.** The lab's cluster is a one-node kind cluster. Its
+`token-probe` Pod has a projected ServiceAccount token for the same
+audience, with the minimum lifetime. The Namespace, ServiceAccount,
+default-deny NetworkPolicy and Pod are written by
+[`labs/10-03-ci-federation.sh`][lab-script] as `ns.yaml`, `sa.yaml` and
+`probe.yaml`, and this part shows their output only. The Pod carries the baseline of
+[01.01](../01-core-workloads/01-pods.md#baseline) and turns the default API
+token off, so the volume below is its only token:
+
+```yaml
+# Fragment of the lab's Pod spec.
+volumes:
+  - name: federation
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: api://AzureADTokenExchange # the Azure guide's audience
+            expirationSeconds: 600 # the minimum
+            path: token
+```
+
+The commands apply the objects and read the token out of the Pod. `NS` is
+`p10-03-federation`:
+
+```sh
+kubectl apply -f ns.yaml
+kubectl apply -f sa.yaml
+kubectl apply -f probe.yaml
+kubectl wait --for=condition=Ready pod/token-probe -n $NS --timeout=240s
+kubectl exec -n $NS token-probe -- cat /var/run/secrets/lab/token > token.jwt
+```
+
+<!-- gate: output -->
+```
+namespace/p10-03-federation created
+# ...
+serviceaccount/token-probe-sa created
+# ...
+networkpolicy.networking.k8s.io/default-deny created
+pod/token-probe created
+# ...
+pod/token-probe condition met
+```
+
+`decode` is the same jq filter that `claims` uses:
+
+```sh
+declare -f decode | sed 's/ *$//'
+```
+
+<!-- gate: output -->
+```
+decode ()
+{
+    jq -R 'split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson' "$1"
+}
+```
+
+The payload, without `jti`:
+
+```sh
+decode token.jwt | jq -S 'del(.jti)'
+```
+
+<!-- gate: output -->
+```
+{
+  "aud": [
+    "api://AzureADTokenExchange"
+  ],
+  "exp": 1797868636,
+  "iat": 1797868036,
+  "iss": "https://kubernetes.default.svc.cluster.local",
+  "kubernetes.io": {
+    "namespace": "p10-03-federation",
+    "node": {
+      "name": "bookstore-control-plane",
+      "uid": "f052044b-7087-46e5-9479-04db5a73d95c"
+    },
+    "pod": {
+      "name": "token-probe",
+      "uid": "3d3f60f8-a6d3-4b13-a738-d16e9228e0b9"
+    },
+    "serviceaccount": {
+      "name": "token-probe-sa",
+      "uid": "b1bca5a6-526e-4be0-8015-044863f41107"
+    }
+  },
+  "nbf": 1797868036,
+  "sub": "system:serviceaccount:p10-03-federation:token-probe-sa"
+}
+```
+
+The `kubernetes.io` object names the namespace, the node, the Pod and the
+ServiceAccount, each with a UID. Kubernetes documents the node and Pod
+entries of a Pod-bound token as stable since v1.32, and the minimum
+`expirationSeconds` of 600 (both cited in Further reading). The three claims
+a cloud reads, and the lifetime:
+
+```sh
+decode token.jwt | jq -S '{iss, aud, sub, lifetime_seconds: (.exp - .iat)}'
+```
+
+<!-- gate: output -->
+```
+{
+  "aud": [
+    "api://AzureADTokenExchange"
+  ],
+  "iss": "https://kubernetes.default.svc.cluster.local",
+  "lifetime_seconds": 600,
+  "sub": "system:serviceaccount:p10-03-federation:token-probe-sa"
+}
+```
+
+The two tokens side by side:
+
+| Field | GitHub job token | Cluster ServiceAccount token |
+|---|---|---|
+| Issuer (`iss`) | `https://token.actions.githubusercontent.com` | `https://kubernetes.default.svc.cluster.local` |
+| `aud` | A string; the owner's URL unless the job asks for another | A list, here one value; the API server's identifier unless the volume names another |
+| `sub` | `repo:OWNER/REPO:ref:refs/heads/main` (old format) | `system:serviceaccount:NAMESPACE:NAME` |
+| Lifetime | 300 s from `iat` to `exp` | 600 s, the minimum |
+| Claims to pin | `repository_id`, `repository_owner_id`, `ref`, `job_workflow_ref`, `runner_environment`, and `environment` when the job has one | `sub`, which is names |
+| Other claims | The discovery document lists 36 (2g) | `kubernetes.io`: namespace, node, Pod and ServiceAccount, with UIDs |
+| Signing | RS256 | RS256 |
+
+The lab deleted the ServiceAccount and created it again with the same name.
+This is the cluster's version of a recycled name:
+
+```sh
+kubectl create token token-probe-sa -n $NS --audience api://AzureADTokenExchange > before.jwt
+kubectl delete serviceaccount token-probe-sa -n $NS
+kubectl apply -f sa.yaml
+kubectl create token token-probe-sa -n $NS --audience api://AzureADTokenExchange > after.jwt
+for f in before after; do decode $f.jwt | jq -c '{sub, serviceaccount_uid: .["kubernetes.io"].serviceaccount.uid}'; done
+```
+
+<!-- gate: output -->
+```
+serviceaccount "token-probe-sa" deleted from p10-03-federation namespace
+# ...
+serviceaccount/token-probe-sa created
+# ...
+{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"b1bca5a6-526e-4be0-8015-044863f41107"}
+{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"6eb5ae0c-8291-4b7c-9056-208eb6fc9503"}
+```
+
+The `sub` is the same and the UID is new. A trust that matches `sub` alone
+cannot tell the old ServiceAccount from the new one. Who may create
+ServiceAccounts in a namespace decides who can reuse a name, so
+[05.01](../05-security/01-authn-authz-rbac.md) on RBAC applies. The
+conditions in 2a to 2d also match names, so the same gap applies to them.
+
+### 2g. The discovery documents a cloud reads
+
+A cloud finds the signing keys through the issuer's discovery document at
+`/.well-known/openid-configuration`. The cluster's document:
+
+```sh
+kubectl get --raw /.well-known/openid-configuration | jq -S '{issuer, id_token_signing_alg_values_supported, subject_types_supported, jwks_uri_present: has("jwks_uri")}'
+```
+
+<!-- gate: output -->
+```
+{
+  "id_token_signing_alg_values_supported": [
+    "RS256"
+  ],
+  "issuer": "https://kubernetes.default.svc.cluster.local",
+  "jwks_uri_present": true,
+  "subject_types_supported": [
+    "public"
+  ]
+}
+```
+
+GitHub's document, fetched with `curl`:
+
+```sh
+curl -sS --fail --max-time 30 https://token.actions.githubusercontent.com/.well-known/openid-configuration | jq -S '{issuer, id_token_signing_alg_values_supported, subject_types_supported, jwks_uri_present: has("jwks_uri"), claims_supported: (.claims_supported | length)}'
+```
+
+<!-- gate: output -->
+```
+{
+  "claims_supported": 36,
+  "id_token_signing_alg_values_supported": [
+    "RS256"
+  ],
+  "issuer": "https://token.actions.githubusercontent.com",
+  "jwks_uri_present": true,
+  "subject_types_supported": [
+    "public",
+    "pairwise"
+  ]
+}
+```
+
+Both documents sign with RS256, and both name a `jwks_uri`. GitHub's lists
+36 claims, and a trust condition should name only the few it needs. The
+cluster's issuer is `https://kubernetes.default.svc.cluster.local`, a name
+that resolves only inside the cluster. A cloud cannot fetch its document, so
+the lab's kind cluster could not federate to a cloud without publishing its
+issuer. The lab did not try that. The managed clusters of
+[ch.01](01-managed-kubernetes-model.md) publish theirs.
+
+### 2h. The footprint of the lab
+
+The lab's kind node container used 533.3 MiB of the 15.33 GiB the runner
+reports, with the probe Pod running:
+
+```sh
+docker stats --no-stream --format 'node container: {{.Name}} {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
+```
+
+<!-- gate: output -->
+```
+node container: bookstore-control-plane 533.3MiB / 15.33GiB memory, 7.34% cpu
+```
+
+Memory pressure read zero over the 10, 60 and 300 second averages:
+
+```sh
+cat /proc/pressure/memory 2>/dev/null || true
+```
+
+<!-- gate: output -->
+```
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+```
+
+The script deletes the `p10-03-federation` namespace when it exits. If you
+create the objects by hand, delete the namespace yourself.
+
+**Cited, not run.** No cloud account was used for 2e to 2h. These were
+documented, not applied:
+
+- The GCP workload identity pool and provider, the `principalSet` binding
+  and `google-github-actions/auth`:
+  <https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines>
+  and
+  <https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-google-cloud-platform>
+- Azure federated credentials, `azure/login` and flexible federated
+  credentials with `az rest`:
+  <https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-create-trust>,
+  <https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-flexible-federated-identity-credentials>
+  and
+  <https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-github-immutable-subjects>
+- Opting a repository into immutable subjects (`PUT` on
+  `.../actions/oidc/customization/sub`). It would change a real repository
+  setting: <https://docs.github.com/en/rest/actions/oidc>
+- A GitHub token in the immutable format. No repository of this account is
+  on it, so 2e uses synthetic payloads built from GitHub's documented
+  example
+  (<https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/>).
+- The changelog's preview endpoint. Only the existing GET and its
+  `sub_claim_prefix` ran.
+- Google's and Microsoft's evaluation of a claim condition. 2e evaluates
+  the conditions with bash and jq.
 
 ### 3. Prove the scope holds
 
@@ -766,7 +1389,8 @@ account email once the GKE rule was added. The lab cluster ran Dataplane V2
   Compare the trust policy's conditions with the token's claims, and read the
   CloudTrail event for the call. A trust condition that does not match is a
   refused assume-role call, not a weaker credential. When a Pod reports that it
-  has no identity, check the trust object first.
+  has no identity, check the trust object first. That triple is the boundary
+  for a cluster's token. A CI job's token carries more claims to pin (2e).
 - **Credentials leave an audit trail that names the ServiceAccount.** An
   `AssumeRoleWithWebIdentity` call can write a CloudTrail entry that includes
   the token's subject, so the trail shows which ServiceAccount assumed the role
@@ -878,6 +1502,16 @@ policy: the narrowest read action or role, on the narrowest resource the
 provider allows. Trust is scoped to `system:serviceaccount:<NS>:<APP>-sa`.
 No key is stored anywhere.
 
+For a CI job, the trust pins numeric IDs and a ref. Cited, not run (the full
+commands and the credential body are in 2e):
+
+```sh
+# GCP provider, in `providers create-oidc`:
+--attribute-condition="assertion.repository_owner_id == '<OWNER_ID>' && assertion.repository_id == '<REPO_ID>' && assertion.ref == 'refs/heads/main'"
+# Azure, one federated credential per subject:
+az ad app federated-credential create --id <APP_ID> --parameters credential.json
+```
+
 Checklist:
 
 - [ ] **No static cloud key** anywhere (no Secret, no env, no file): workload
@@ -904,6 +1538,12 @@ Checklist:
       enforcing CNI ([02.06](../02-networking/06-network-policies.md))
 - [ ] `restricted` refuses host networking (the refusal in Hands-on step 3)
 - [ ] Revocation tested = delete the trust object (no key inventory to chase)
+- [ ] CI trust pinned to `repository_id` and the owner ID, plus a ref or
+      environment, never a name glob alone
+- [ ] A workflow job asks for `id-token: write` only where it federates
+- [ ] Before a repository opts into immutable subjects, add the new
+      credential beside the old one and delete the old one after
+      validation
 
 ## Test your understanding
 
@@ -951,6 +1591,38 @@ Checklist:
 
    </details>
 
+7. **A trust condition `repo:octo-org/octo-repo:*` matched a job's token
+   yesterday and stops matching today, with no change to the workflow. Why,
+   and what should the condition match instead?**
+   <details><summary>Show answer</summary>
+
+   The repository now has the immutable subject, so its `sub` begins with
+   `repo:octo-org@123456/octo-repo@456789:`, and the name glob does not match
+   that string. The lab's immutable payload was denied by the name condition
+   for this reason (2e). The same glob also allowed a recycled name, so the
+   name was never a safe boundary. Match the numeric IDs instead:
+   `repository_id` and `repository_owner_id`, plus a ref or environment. On
+   Azure, the flexible form matches `sub` and `repository_id` in one
+   expression, and Microsoft's immutable-subjects page gives an example.
+
+   </details>
+
+8. **A ServiceAccount is deleted and created again with the same name. What
+   changes in its token, and what does a trust that matches only `sub`
+   miss?**
+   <details><summary>Show answer</summary>
+
+   The `sub` stays `system:serviceaccount:<NS>:<NAME>`. The
+   `kubernetes.io.serviceaccount.uid` claim changes, as the lab's before and
+   after tokens show (2f). A trust that matches `sub` alone accepts both
+   ServiceAccounts, so it cannot tell a reused name from the original. Limit
+   who may create ServiceAccounts in the namespace
+   ([05.01](../05-security/01-authn-authz-rbac.md)). A stronger trust would
+   have to match a claim that changes on recreation. The lab did not test
+   one.
+
+   </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.10: Identity** (workload
@@ -995,3 +1667,37 @@ Checklist:
     <https://kubernetes.io/docs/concepts/services-networking/network-policies/>
   - Kubernetes Pod Security Standards
     <https://kubernetes.io/docs/concepts/security/pod-security-standards/>
+- Checked 2026-12-21 (sources for 2e to 2h):
+  - GitHub changelog, immutable subject claims for Actions OIDC tokens,
+    dated 2026-04-23 and edited 2026-06-10 (checked 2026-12-21)
+    <https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/>
+  - GitHub, OIDC reference for Actions (checked 2026-12-21)
+    <https://docs.github.com/en/actions/reference/security/oidc>
+  - GitHub REST API, Actions OIDC customisation (checked 2026-12-21)
+    <https://docs.github.com/en/rest/actions/oidc>
+  - GitHub, OIDC in Google Cloud (checked 2026-12-21)
+    <https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-google-cloud-platform>
+  - GitHub, OIDC in Azure (checked 2026-12-21)
+    <https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure>
+  - Google Cloud, workload identity federation with deployment pipelines
+    (checked 2026-12-21)
+    <https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines>
+  - Microsoft Entra, create a federated identity credential trust
+    (checked 2026-12-21)
+    <https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-create-trust>
+  - Microsoft Entra, GitHub immutable subjects (checked 2026-12-21)
+    <https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-github-immutable-subjects>
+  - Microsoft Entra, flexible federated identity credentials, preview
+    (checked 2026-12-21)
+    <https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-flexible-federated-identity-credentials>
+  - Kubernetes, service accounts admin: token claims (checked 2026-12-21)
+    <https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/>
+  - Kubernetes, projected volumes (checked 2026-12-21)
+    <https://kubernetes.io/docs/concepts/storage/projected-volumes/>
+
+[lab-script]: ../examples/security-lab/labs/10-03-ci-federation.sh
+[gh-oidc-gcp]: https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-google-cloud-platform
+[gh-oidc-azure]: https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure
+[wf-10-03]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/bd559863b35acbbb9ffced2e2e4e19d725b5607c/.github/workflows/lab-10-03-runner-side.yml
+[run-lab]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50837726417
+[run-wf]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50837259499
