@@ -6,7 +6,7 @@
 > makes the pause harmless.
 
 **Estimated time:** about 50 min read, about 30 min hands-on (the scripted
-run took about 7 minutes on the runner)
+run took about 6 minutes on the runner)
 
 **Prerequisites:** [Part 11 ch.08](08-ha-control-plane-and-etcd.md), the
 three-member etcd, quorum and the reads it already shows (section 6 for the
@@ -122,19 +122,17 @@ A Lease records a `holderIdentity`, a `leaseDurationSeconds`, and a
 "need to wait to force acquire it", measured against the time of the last
 observed renewTime ([Lease reference][lease-ref]).
 
-The phrase "the time it last observed" is the key. A candidate does not compare
+The key is that the wait is measured from a time the candidate observed. A candidate does not compare
 its clock with the holder's clock. It records when it last saw a renewal, on
 its own clock, and it considers the lease free once its own elapsed time passes
 the duration. Two clocks that disagree do not change that rule, because each
 side measures only its own elapsed time.
 
-The client-go library uses the same rule. Kubernetes core components run
-leader election with a 15 s lease, a 10 s renew deadline and a 2 s retry
-period. The library has no defaults of its own and refuses zero values. It
-also rejects a configuration in which the lease is not longer than the renew
-deadline. The lab in this chapter uses 10 s, 7 s and 2 s, so a drill finishes
-in under two minutes. The package comment
-says plainly what the library does not do: "This implementation does not
+The client-go library uses the same rule. The lab in this chapter runs the
+elector with a 10 s lease, a 7 s renew deadline and a 2 s retry period, so a
+drill finishes in under two minutes. The three timings, what each trades and
+the checks the library applies to them are in
+[11.14, lease timing](14-controller-engineering-and-testing.md#lease-timing-three-numbers-and-what-each-trades). The package comment says plainly what the library does not do: "This implementation does not
 guarantee that only one client is acting as a leader (a.k.a. fencing)"
 ([leaderelection.go, client-go v0.37.2][leaderelection]).
 
@@ -173,7 +171,7 @@ replicated store can be false while the cluster still reports healthy.
 | A minority member still answers status calls and health checks | Treat a status call as local, and use a quorum write or a linearizable read as the health test | [11.08](08-ha-control-plane-and-etcd.md) section 9a; [etcd failure behaviour][etcd-failures] |
 | A paused holder acts after its lease has passed to another replica | Check a fencing token at the store, and do not rely on the lease alone | [11.14](14-controller-engineering-and-testing.md), "Leader election with Leases"; [Jepsen, etcd 3.4.3][jepsen-etcd] |
 | A checker that passes every history proves nothing | Run the checker on a clean history and on a known-bad one, and trust it only if it tells them apart | [Porcupine][porcupine]; [etcd robustness tests][robustness] |
-| etcd runs without TLS or client authentication, so any Pod that can reach it can read or write keys | Mutual TLS on peer and client ports, and default-deny NetworkPolicy with explicit allows | [11.12](12-pki-and-workload-identity.md); [02.06](../02-networking/06-network-policies.md) |
+| etcd runs without TLS or client authentication, so any Pod that can reach it can read or write keys | Mutual TLS on peer and client ports, and default-deny NetworkPolicy with explicit allows | [11.08 section 3](08-ha-control-plane-and-etcd.md#3-who-can-reach-2379-and-what-a-client-without-a-certificate-gets) shows a client without a certificate refused; [etcd transport security][etcd-security]; [11.12](12-pki-and-workload-identity.md); [02.06](../02-networking/06-network-policies.md) |
 | A fault tool with node reach is left running with more privilege than the lab needs | Install it in its own namespace, scope it to annotated namespaces, and keep the registry entry | [11.07](07-chaos-engineering.md); [05.02](../05-security/02-pod-security.md) |
 | A NetworkPolicy is assumed to cut connections that were already open | Test a new connection and an established one, and state what the policy did to each | [02.06](../02-networking/06-network-policies.md); [NetworkPolicy][k8s-netpol] |
 
@@ -326,22 +324,27 @@ why it is built the way it is. Steps that fail on purpose are labelled
   microseconds of total stall in `some` and 38 in `full`.
 - **How to run it:** from a clone of the repository, on a Linux machine you
   own, with Docker, kind, kubectl, Helm, jq, curl and openssl installed and a
-  kubectl context that points at a kind cluster you own, run
+  kubectl context that points at a single-node kind cluster you own, run
   `bash full-guide/examples/security-lab/labs/11-16.sh`. Step 7 reads
   `/proc/pressure/memory`, so it needs a Linux host. The script refuses a
   context that is not a `kind-` context, a remote Docker engine, an
   existing local image named `p11-16-tools:lab`, because it removes that image
   on exit, and a cluster that already has Chaos Mesh (its CRDs, or a release
-  named `chaos-mesh`), because step 8 deletes the CRDs. It builds its own
+  named `chaos-mesh`), because step 8 deletes the CRDs. The script reads the
+  first node only, so use a cluster with one node. It builds its own
   certificates in a temporary directory, and they go with the lab.
 - **Variables:** the commands below use `E`, `A` and `C` for the namespaces
   `p11-16-etcd`, `p11-16-apps` and `p11-16-chaos`, `SVC` for the headless
   Service name `etcd.p11-16-etcd.svc`, `NODE` for the kind node container,
   `TOOLS` for the image `p11-16-tools:lab`, `MIN`, `MAJ1` and `MAJ2` for
   the member that will be cut off and the two that stay, and `H` for the pod
-  name of the elector that holds the Lease in step 6. `ec POD ARGS` runs
-  `etcdctl` in the `etcd` container of a member through `kubectl exec`, and
-  `st POD` prints that member's status line.
+  name of the elector that holds the Lease in step 6. `CL` is the kind cluster
+  name without the `kind-` prefix, and `SRC` is `full-guide/examples/partition-lab`
+  in your clone. `ec POD ARGS` runs `etcdctl` in the `etcd` container of a
+  member through `kubectl exec`, and `st POD` prints that member's status
+  line. `lease_line`, `short_logs`, `isolate`, `heal` and `cm_log_counts` are
+  functions that the lab script defines, at the step that first uses each. Copy
+  them from `labs/11-16.sh` if you run the commands by hand.
 - **Script:** `labs/11-16.sh`. **Transcript:** `evidence/11-16.txt`, in the
   same examples directory.
 - **Namespaces:** `p11-16-etcd` and `p11-16-apps` run at the `restricted`
@@ -468,6 +471,9 @@ metadata:
 **The NetworkPolicies.** Each namespace starts with `default-deny`: an empty
 `podSelector` and both policy types, so nothing flows in either direction
 until a policy names it. The allows then add back only what the lab needs.
+`p11-16-chaos` has no default-deny. It holds only the Chaos Mesh controller and
+daemon, which must reach the API server and the node, and the lab does not
+test them as a target. A real install would add a policy there as well.
 
 - `allow-dns` lets every Pod in each namespace reach the cluster DNS on port
   53, so the members can resolve each other's names.
@@ -1090,7 +1096,9 @@ on 2.8.7 in this cluster, a controller installed that way started no worker
 and never reconciled a NetworkChaos. It did not rerun the faults that 11.07
 ran. If you followed 11.07, check that your experiment has a status, with
 `kubectl get networkchaos -o jsonpath='{.status}'`, before you trust what it
-shows. 11.07 needs a follow-up check against this finding.
+shows. 11.07 did not run its
+experiments (see its note on what its lab run covered), so this is the first
+recorded run of that install mode.
 
 The second install is the cluster-scoped controller. It injects only into
 namespaces that carry an annotation. Its values file is:
@@ -1363,14 +1371,16 @@ earliest operations that fit nowhere after it. Every `+` time is in seconds
 from the first operation of the concatenated history, so the cut run starts
 about 184 s in: the clean run came first. Read `k0` as an example. The longest
 valid order places 203 of the 401 operations and ends with the register at
-`w2-7`. The first operation that fits nowhere is client 101's read at
-+183.98 s. Client 101 is the serializable reader, and the read returned
-`w2-132`, the value the first serializable read returned in step 5d. The next
-operation in the list is client 2 reading `w2-7` from the majority a hundredth
-of a second later. The cut member answered with a value that the majority no
-longer held, and the checker finds no order that respects real time and
-explains both reads. The checker says the same of `k1` and `k2`. Step 5f shows
-that the serializable reads are the cause.
+`w2-7`. The list that follows is where this search got stuck. It is not a proof
+of which read was the first stale one, because the checker reports the
+operations that the longest order left unplaced, in call order. The first of
+them is client 101's read at +183.98 s. Client 101 is the serializable reader,
+and the read returned `w2-132`, the value the first serializable read returned
+in step 5d. The next is client 2 reading `w2-7` a hundredth of a second later.
+The transcript does not show that the majority had already replaced `w2-132`
+at that instant. The checker finds no order that respects real time and
+explains both reads, and it says the same of `k1` and `k2`. Step 5f rests the
+claim: with the 89 serializable reads removed, the history passes.
 
 The verdict has limits. It cannot prove that the history is complete: the
 five failed reads were left out, and any operation the client never recorded
@@ -1379,6 +1389,16 @@ contract. The model is a per-key register with put, get and compare-and-swap.
 It does not cover etcd's revisions, leases, transactions or watches. A verdict
 of "NOT linearizable" says the recorded history has no valid order under this
 model. It does not say which member or which code path is responsible.
+
+One more limit is in how the history was made. The clean and the cut Jobs each
+name their written values `w<client>-<n>`, with `n` starting at 0 in each Job,
+so values repeat across the two histories (`w2-7` and `w2-132` appear in
+both). A linearizability check works best when every written value is unique,
+because a repeated value lets the checker explain a read by the wrong write.
+That can only make the checker more permissive, so the pass in 5f is weaker
+evidence than a unique-value history would give. The failure in 5e is not
+weakened by it. A real test makes every written value unique, for example by
+adding a run id to the value.
 
 **5f: the same history without the serializable reads.** The checker runs
 again on the same history. This time `-skip-mode=s` leaves out the 89
@@ -1560,12 +1580,9 @@ holder's last log line is `preparing`, which means it has passed the check and
 not yet written, and stops it then.
 
 The elector's timing flags default to the values the lab uses: a 10 s lease, a
-7 s renew deadline and a 2 s retry period. Kubernetes core components run
-leader election with 15 s, 10 s and 2 s. The library has no defaults and
-refuses zero values. It also refuses a configuration where the lease is not
-longer than the renew deadline, or where the renew deadline is not longer than
-1.2 times the retry period. The drill passes both checks: 10 is greater than
-7, and 7 is greater than 2.4.
+7 s renew deadline and a 2 s retry period. They are valid for client-go (10 is
+above 7, and 7 is above 1.2 times 2); the rules are in
+[11.14, lease timing](14-controller-engineering-and-testing.md#lease-timing-three-numbers-and-what-each-trades).
 
 ### Step 6a: no fencing (deliberate)
 
@@ -1802,6 +1819,16 @@ The token has limits:
   step 6b shows. By the code above, a holder with token 0 would then be
   refused by a store that still held a higher fence, because a claim must be
   larger than the stored value. That path was not run.
+- The token must come from the same record that granted leadership, not from a
+  later read. In this elector the `Get` is not atomic with the acquire:
+  client-go starts `OnStartedLeading` in a goroutine, and the `Get` runs
+  inside it. A holder that is paused between acquiring the Lease and that `Get`
+  could read the successor's counter. If the successor has not yet claimed, the
+  stale holder would claim the newer token first, the real leader's claim would
+  fail because `<` is false, and the real leader would never write. That path
+  was not run. A sound version derives the token from the record the acquire
+  itself wrote, for example from the leader election object's observed record,
+  or from a write that the acquire made.
 - How the API server answers a read is outside this chapter.
   [00.04](../00-foundations/04-control-plane-deep-dive.md) covers it.
 
@@ -1849,12 +1876,15 @@ The totals in `/proc/pressure/memory` are in microseconds. See
 for pressure stall information.
 
 The recorded run was on a runner with Ubuntu 26.04.1, 4 vCPU and about 16 GiB
-of memory. The whole script ran for 6 min 9 s.
+of memory. The script ran for about 6 minutes, from the `Run the lab` step
+in the workflow job log.
 
 ### Step 8: clean up
 
 The clean-up removes what the lab made: the Chaos Mesh release, the CRDs it
-installed, the three namespaces and the tools image. The lab refuses to start
+installed, the three namespaces and the tools image on the Docker host. The
+copy that `kind load` put in the node's image store stays there, and it goes
+with the cluster when you delete it. The lab refuses to start
 on a cluster that already has Chaos Mesh, so the CRDs it deletes here are its
 own. `CM_OURS` is set to 1 just before the lab's own `helm install`, and the
 CRDs are deleted only when it is set, here and in the exit trap.
@@ -1882,11 +1912,10 @@ before the namespaces are gone.
 
 ### What did not work the first time
 
-The lab took seven runs to reach the output above. These are the failures, in
-no particular order, and what changed after each. A review of run 7 then
-added two things: the refusal to run on a cluster that already has Chaos Mesh,
-and the controller-log counts that control step 5a. The recorded transcript is
-the run made after that review.
+The lab took several runs to reach the output above. These are the failures,
+in no particular order, and what changed after each. Two later changes came
+from review: the refusal to run on a cluster that already has Chaos Mesh, and
+the polled controller-log counts that control step 5a.
 
 - A NetworkPolicy did not cut established flows. A new connection to a peer
   port from outside the policy was refused, but the connections opened before
@@ -1905,7 +1934,7 @@ the run made after that review.
 - The first explanation of a failed check listed the wrong operations and the
   wrong time axis. The checker now replays the longest valid order and prints
   the register.
-- The CRD clean-up used a wrong `kubectl delete` form until run 7. Step 8 shows
+- The CRD clean-up used a wrong `kubectl delete` form in an early run. Step 8 shows
   the form that worked.
 - The first count of `networkchaos-pipeline` workers had no control, and the
   same count after the cluster-scoped install also read 0, because the
@@ -2067,33 +2096,19 @@ that moment on its own clock. Two hosts with different clocks each reach their
 own verdict from elapsed time, and neither needs the clocks to show the same
 time.
 
-The client library sets three values for the holder. `LeaseDuration` is how
-long a candidate waits before it takes over. `RenewDeadline` is how long the
-holder keeps trying to renew before it gives up. `RetryPeriod` is the pause
-between attempts. The
-[leaderelection package][leaderelection]
-has no defaults. It refuses zero values, it refuses a configuration where
-`LeaseDuration` is not greater than `RenewDeadline`, and it refuses one where
-`RenewDeadline` is not greater than `JitterFactor * RetryPeriod`, with
-`JitterFactor` at 1.2. The source comments name 15 s, 10 s and 2 s as what core
-clients use, which means components such as kube-controller-manager and
-kube-scheduler.
+The client library sets three timings for the holder: the lease duration, the
+renew deadline and the retry period. Chapter 11.14 explains them, what each
+trades and the validation rules in
+[11.14, lease timing](14-controller-engineering-and-testing.md#lease-timing-three-numbers-and-what-each-trades). The lab uses 10 s,
+7 s and 2 s, which pass those rules.
 
-The lab uses 10 s, 7 s and 2 s. That passes both checks: 10 is greater than
-7, and 7 is greater than 2.4. The shorter values keep a drill short, and they
-follow the same rules as the values core components use.
-
-The values trade one thing against another. A shorter lease gives a faster
-takeover after a holder really dies. It also replaces a holder that is only
-stalled, for example by a long garbage-collection pause, a CPU throttle or a
-`SIGSTOP`, if the stall is longer than the lease. The holder still believes it
-leads during that time. Each renewal attempt is a write to the API server, so
-a shorter retry period costs more writes. A longer lease reduces false
-takeovers and makes every real failover slower. The renew deadline sits
-between the two. A running holder that cannot renew in time stops leading
-before the lease expires for everyone else. A paused holder is not running to
-notice anything. In the drill it logged `stopped leading` only about 7 s after
-it resumed, and that is the gap.
+What is new here is what a pause does to them. A short lease replaces a
+holder that is only stalled, for example by a long garbage-collection pause, a
+CPU throttle or a `SIGSTOP`, if the stall is longer than the lease. The holder
+still believes it leads during that time. A running holder that cannot renew in
+time stops leading before the lease expires for everyone else. A paused holder
+is not running to notice anything. In the drill it logged `stopped leading`
+only about 7 s after it resumed, and that is the gap.
 
 The gap is the time between the holder's last good renewal and the moment the
 holder notices it has lost the lease. In the drill the holder was stopped for
@@ -2123,12 +2138,9 @@ candidate does not wait for the lease to expire. This section is the
 ungraceful one. The holder does not release anything. The only thing that
 ends its leadership is the lease running out, and the only protection against
 its late writes is one the store enforces. Kubernetes describes a related
-gate in its
-[Leases concept page][leases-page]:
-with the alpha feature gate `LeaderElectionRecovery` (alpha since v1.38), a
-controller manager that fails to renew its Lease "stops its controllers from
-writing to the API server and keeps trying to renew the Lease". The lab runs
-on Kubernetes 1.37, so the gate is not part of this run.
+gate, `LeaderElectionRecovery` (alpha since v1.38), in its
+[Leases concept page][leases-page]. The lab runs on Kubernetes 1.37, so the
+gate is not part of this run, and 11.14 covers it.
 
 The Leases page also says that kube-controller-manager and kube-scheduler use
 Leases so that one instance is active. The `leaderelection` package states the
@@ -2215,8 +2227,9 @@ primaries writing at once, and did the test record one?
 ## Production notes
 
 > **In production:** run the checker in CI, on kind, against a system you
-> operate. The lab script took 6 min 9 s on a 4 vCPU runner, short enough to
-> run on every change to the elector or the store's key layout.
+> operate. The lab script took about 6 minutes on a 4 vCPU runner (the
+> `Run the lab` step of the job log), short enough to run on every change to
+> the elector or the store's key layout.
 
 > **In production:** keep fault tooling in its own namespace, off any cluster
 > you cannot afford to cut. Chaos Mesh in cluster scope holds cluster-level
@@ -2250,8 +2263,9 @@ primaries writing at once, and did the test record one?
 Every command here ran in the recorded lab, and every form is a secure one:
 the checker runs with no network, a read-only root file system and no
 capabilities, and the fault tool is scoped to an annotated namespace. The
-variables and the `ec`, `st` and `lease_line` helpers are the ones the lab
-header lists.
+variables and the `ec` and `st` helpers are the ones the lab header lists.
+The other helpers (`lease_line`, `short_logs`, `isolate`, `heal`) are defined
+in the lab script, at the step that first uses them.
 
 ### Check whether a NetworkPolicy reaches a member
 
@@ -2386,7 +2400,7 @@ r, err := ec.Txn(ctx).If(clientv3.Compare(clientv3.Value(fenceKey), "=", fence))
    A failed read returned no value, so it told the checker nothing about the
    register, and the checker reported it as left out. A serializable read
    returned a value, so the checker had to place it in an order. The value,
-   for example `w1-137` on `/p11-16/hist/k0`, was one the majority no longer
+   for example `w2-132` on `/p11-16/hist/k0`, was one the majority no longer
    held, and the checker found no order that respects real time and explains
    it. Skipping those reads with `-skip-mode=s` makes the same history pass.
 
@@ -2517,6 +2531,7 @@ r, err := ec.Txn(ctx).If(clientv3.Compare(clientv3.Value(fenceKey), "=", fence))
 [etcd-api]: https://etcd.io/docs/v3.6/learning/api/
 [etcd-failures]: https://etcd.io/docs/v3.6/op-guide/failures/
 [etcd-guarantees]: https://etcd.io/docs/v3.6/learning/api_guarantees/
+[etcd-security]: https://etcd.io/docs/v3.6/op-guide/security/
 [etcd-tuning]: https://etcd.io/docs/v3.6/tuning/
 [jepsen-etcd]: https://jepsen.io/analyses/etcd-3.4.3
 [jepsen-mongo]: https://jepsen.io/analyses/mongodb-4.2.6
