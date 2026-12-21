@@ -87,11 +87,12 @@ parallelism to scale past it [Megatron-LM paper][megatron].
 
 **The Pod asks for a device by name, and the ask has a Pod Security cost.** A
 device plugin advertises a named count on the node, and the Pod asks for it
-under `limits`. The shared RDMA plugin advertises names such as
-`rdma/rdma_shared_device_a` ([plugin][rdma-plugin]). Kubernetes treats an
-extended resource as an integer it does not interpret: it "does not need to
-know what a dongle is" ([task][ext-res]). The lab patches eight onto a node by
-hand, and the scheduler counts Pods against them (steps 10 and 11).
+under `limits`. The shared RDMA plugin advertises `rdma/<resourceName>`
+([plugin][rdma-plugin]), and the Network Operator's quick start names its
+resource `rdma/rdma_shared_device_a` ([quick start][netop-qs]). Kubernetes
+treats an extended resource as an integer it does not interpret: it "does not
+need to know what a dongle is" ([task][ext-res]). The lab patches eight onto a
+node by hand, and the scheduler counts Pods against them (steps 10 and 11).
 
 The name is not where the cost sits. The Network Operator's RDMA quick start
 also adds `IPC_LOCK` to the container ([quick start][netop-qs]), the
@@ -100,8 +101,7 @@ capability that lets a process lock memory. The Pod Security Standards leave
 ([standards][psa]). The lab matches that. Both Pods are refused at baseline and
 at restricted, and both run only in the namespace labelled privileged (steps
 12 to 14). The non-root Pod with `IPC_LOCK` had the bit in its bounding set and
-an empty effective set (step 13). The quick start's Pod is the shape to
-recognise, not to copy: its namespace must be labelled privileged to admit it.
+an empty effective set (step 13).
 
 ## Threats and controls
 
@@ -112,7 +112,7 @@ control is either a lab step or is marked as reasoned.
 |---|---|---|
 | `IPC_LOCK` or `hostNetwork` lifts a namespace to privileged | Put the Pod in a namespace with a registry entry; see [05.09][s09] | Steps 12 to 14 |
 | `hostNetwork` Pods sit outside NetworkPolicy on most plugins | Keep fabric Pods on the Pod network, and do not count on a policy for them | Steps 14 and [NetworkPolicy page][netpol] |
-| RDMA on a Multus secondary network is outside NetworkPolicy | Use a MultiNetworkPolicy with a `policy-for` annotation [multi-networkpolicy][mnp] | Reference only |
+| RDMA on a Multus secondary network is outside NetworkPolicy | Covered in [12.12][c12], which shows it in step 29 | Not run here |
 | A resource name alone grants no privilege | Restricted admits the resource-only Pod, so it asks for no capability | Step 11; not a test that the device works |
 | `NCCL_DEBUG=INFO` output names interfaces and addresses | Treat the log as internal, and do not paste it into a public issue | Reasoned, not measured |
 
@@ -123,11 +123,9 @@ IP [NetworkPolicy page][netpol]. The lab's `hostNetwork` Pod has a `podIP`
 equal to its `hostIP` (step 14), so a policy written for Pod addresses does
 not describe it.
 
-For Multus, the project's page says a net-attach-def "does not support Network
-Policies because net-attach-def is CRD". The MultiNetworkPolicy project adds
-the policy kind and an annotation that names the target net-attach-defs
-[multi-networkpolicy][mnp]. A NetworkPolicy alone does not cover the secondary
-network.
+A Multus secondary network is outside NetworkPolicy too. [12.12][c12] shows
+that in step 29, and the [multi-networkpolicy][mnp] project is the separate
+API for it.
 
 `NCCL_DEBUG` accepts `INFO` [NCCL environment page][nccl-env]. The interface
 filters are `NCCL_SOCKET_IFNAME` and `NCCL_IB_HCA` [NCCL environment
@@ -250,16 +248,17 @@ The bandwidth term barely grows: the factor is 1.75 at n = 8 and 1.97 at
 n = 64.
 
 A tree all-reduce sends the data up a tree and back down. Its depth is
-log2(n), so its latency term has about 2 log2(n) hops in place of 2(n-1).
+about log2(n), so its latency term has about 2 ceil(log2 n) hops in place of
+2(n-1).
 NVIDIA's [NCCL 2.4 post][nccl-blog], dated 2019-02-04, puts the difference this
 way: "The downside of rings is that latency scales linearly with the number of
 GPUs". The same post says that double binary trees give "full bandwidth" with
 logarithmic latency.
 
 The tree model in `fabric_calc` uses the same bandwidth term as the ring and
-a latency term of 2 log2(n) hops:
+a latency term of 2 ceil(log2 n) hops:
 
-    T_tree = 2 log2(n) x alpha + 2(n-1)/n x S/B
+    T_tree = 2 ceil(log2 n) x alpha + 2(n-1)/n x S/B
 
 The two formulas reproduce the ring and tree columns of the step 3 output
 below to the printed digits. The model is not NCCL's tuner. NCCL makes its own
@@ -268,11 +267,26 @@ To see or force the algorithm NCCL uses, set `NCCL_ALGO`. Its documented values
 include Ring and Tree ([NCCL environment variables][nccl-env]).
 
 At n = 2 the two formulas give the same time. Both latency terms are 2 alpha,
-since 2(2-1) = 2 and 2 log2(2) = 2. Both bandwidth terms are 2(1)/2 x S/B,
+since 2(2-1) = 2 and 2 ceil(log2 2) = 2. Both bandwidth terms are 2(1)/2 x S/B,
 which is S/B. With two ranks the choice of algorithm changes nothing in this
 model.
 
-Run the collective model with these two commands:
+The calculator `fabric_calc.py` and its tests `test_fabric_calc.py` are not
+shipped as files. The lab script [labs/12-22.sh][lab-script] writes them from
+two here-documents and deletes them on exit. To keep them, extract both from
+the repository root into a directory of your own, and run every `python3`
+command in this chapter from that directory:
+
+```bash
+S="$PWD/full-guide/examples/security-lab/labs/12-22.sh"
+mkdir fabric-calc && cd fabric-calc
+for f in fabric_calc test_fabric_calc; do
+  sed -n "/^cat >$f.py <<'PY'/,/^PY\$/p" "$S" | sed '1d;$d' >"$f.py"
+done
+```
+
+I extracted them this way and the 13 tests passed. Run the collective model
+with these two commands:
 
 ```bash
 python3 fabric_calc.py coll allreduce --n 64 --size 14e9 --link-gbs 50 --alpha-us 5
@@ -342,7 +356,7 @@ and `test_nccl_tests_factors` and `test_two_ranks_busbw_is_algbw` check the
 factors above. The factor command then prints the three values this section
 uses.
 
-Run both commands from the directory that holds `fabric_calc.py`:
+Run both commands from the directory you extracted the two files into:
 
 ```bash
 python3 -m unittest -v test_fabric_calc 2>&1 | tail -n 22
@@ -399,11 +413,11 @@ is 1.5, the figure the ZeRO paper gives for stage 3 against the baseline.
 Compute is the other side of the comparison. The [Kaplan et al. paper][kaplan]
 counts 6N floating-point operations per training token. The model here uses
 8192 tokens per GPU per step, so a step needs 6 x 7e9 x 8192 = 3.44e14
-operations. The MFU, which is the model FLOPs utilization defined in the
-[PaLM paper][palm], is 0.4 of the dense BF16 peak. That peak is 989.5 TFLOPs.
-The [H100 page][h100] lists 1,979 teraFLOPS for BF16 Tensor Core "with
-sparsity", and its footnote says the figures are one-half lower without
-sparsity. So the dense peak is 989.5, and the step's compute is
+operations. The MFU, which is the model FLOPs utilization defined in the [PaLM
+paper][palm], is 0.4 of the dense BF16 peak. That peak is 989.5 TFLOPs. The
+[H100 page][h100] lists 1,979 teraFLOPS for BF16 Tensor Core, marked "* With
+sparsity". The [H100 datasheet][h100-ds] says that the figures are one half
+lower without sparsity. So the dense peak is 989.5, and the step's compute is
 3.44e14 / (0.4 x 989.5e12) = 0.869 s.
 
 The next command prints both sides of the comparison.
@@ -429,10 +443,20 @@ It is an assumption of the model, not a measurement. The gradient all-reduce
 takes 551.2 ms, which fits under the 579.5 ms. Nothing is exposed, so compute
 sets the step time at 869.3 ms.
 
-Stage 3 would not fit under the same rule. Its 826.9 ms is more than the
-579.5 ms that can be hidden, so 247.4 ms (826.9 minus 579.5) would show in the
-step. The script prints that exposure only for stage 0, so this one is
-arithmetic by hand on the printed figures.
+The script's single budget, the backward pass only, fits stage 0 only. It
+is not the right budget for stage 3, which also gathers parameters in the
+forward pass, and that gather overlaps the forward compute. Split stage 3's
+41.34 GB (3 Psi) by phase. This is arithmetic by hand on the printed figures:
+
+- Forward: one parameter gather of 1 Psi, which is 13.78 GB or 275.6 ms. The
+  forward window is a third of 869.3 ms, which is 289.8 ms.
+- Backward: a second parameter gather and the gradient reduce-scatter, 2 Psi
+  together, which is 27.56 GB or 551.25 ms. The backward window is 579.5 ms.
+
+Both phases fit at these inputs, each with about 5 percent to spare. That
+margin is thin, and it assumes that each transfer overlaps its phase
+perfectly. Real overlap is imperfect, so measure the step before you trust
+the answer.
 
 These changes flip the answer to network-bound:
 
@@ -440,9 +464,6 @@ These changes flip the answer to network-bound:
   27.5625 / 25 = 1.1025 s, or 1,102.5 ms. The part above 579.5 ms, which is
   523.0 ms, is then no longer hidden. This is a what-if on a cited input, not
   a measurement.
-- **Sharding stage.** Stage 3 already passes the hideable share at these
-  inputs, so moving from stage 0 to stage 3 turns a compute-bound step into
-  a partly network-bound one.
 - **MFU.** Compute time falls as MFU rises. The all-reduce stops fitting once
   compute is below 826.8 ms (551.2 x 3 / 2), and that takes an MFU above about
   0.42. A faster kernel can do the same.
@@ -561,7 +582,9 @@ reading of the descriptions, not a statement from PyTorch:
 
 `HYBRID_SHARD` is the choice that matches the table. It keeps the heavy
 ZeRO-3 gathers inside one server and sends only the smaller gradient
-reduction between servers.
+reduction between servers. It has a cost in memory. The state is divided only
+by the size of the in-node group, such as 8 on an 8-GPU server, and not by the
+full data-parallel degree, so the 1.88 GB at DP 64 below does not apply to it.
 
 Two cautions. First, the strategy you pick changes the traffic pattern, not
 only the memory, so measure the step time after you change it. Second, a
@@ -780,8 +803,9 @@ the two numbers are not interchangeable.
 
 The peak used in this chapter is the dense figure for an H100 SXM with BF16,
 989.5 TFLOPs. NVIDIA's page quotes 1,979 teraFLOPS for that format, but that
-figure assumes sparsity, and the datasheet's footnote says the dense number
-is half of it ([NVIDIA H100 page][h100]).
+figure assumes sparsity ([NVIDIA H100 page][h100]), and the datasheet's
+footnote says the dense number is half of it ([NVIDIA H100
+datasheet][h100-ds]).
 Every MFU in this chapter uses 989.5 as its denominator.
 
 Llama 3's Table 4 gives per-GPU throughput for three setups. Dividing each
@@ -854,9 +878,10 @@ resource differently.
   resources. The advertised name carries a `resourcePrefix`, which defaults
   to `intel.com`.
 - **NVIDIA Network Operator** ([release notes][netop-rn]). Version v26.10.0
-  supports Kubernetes 1.37, and it deploys the RDMA shared device plugin by
-  default. Its [quick start][netop-qs] is the one source here that shows
-  `IPC_LOCK` in a Pod. It sets no `hostNetwork`.
+  supports Kubernetes 1.37. Its [quick start][netop-qs] enables the RDMA
+  shared device plugin by listing `rdmaSharedDevicePlugin` in the
+  `NicClusterPolicy` (the fragment below), and it is the one source here that
+  shows `IPC_LOCK` in a Pod. It sets no `hostNetwork`.
 - **AWS EFA device plugin** ([EKS page][efa]). It exposes
   `vpc.amazonaws.com/efa` as an integer extended resource, one device per
   Pod. From Kubernetes 1.34 the EFA DRA driver is the other route, and
@@ -1084,8 +1109,11 @@ The sample's row for GPU0 reads as follows.
 | GPU1 to GPU7 | NV18 |
 | NIC0 | PXB |
 | NIC1 to NIC5 | NODE |
-| The farther NICs | SYS |
+| NIC6 to NIC9 | SYS |
 
+The sample is a four-node `pexec` capture, and its matrix has 56 NIC columns,
+not eight. The table quotes the first ten. In GPU0's row the later columns
+repeat the groups: PXB for NIC10 to NIC17, then NODE, then SYS at the end.
 Read the row for the GPU and the NIC that a rank uses. NV18 between GPUs
 means the GPUs talk over NVLink. PXB to NIC0 means that NIC is a PCIe hop or
 more away without the CPU in the path. NODE and SYS mean the NIC is further
@@ -1105,13 +1133,16 @@ control for lossless Ethernet" ([Cumulus page][cumulus]). PFC pauses the
 traffic class that RoCE uses so that frames are not dropped. ECN marks packets
 when a queue grows, so senders slow down before it overflows. The page's
 lossless example uses `pfc-priority 3` and congestion mode ECN. Your switch
-configuration will differ. The point is that both must be on the path between
-the NICs.
+configuration will differ. RoCEv2 normally wants both on the path between the
+NICs. The same page has a "RoCE lossy (with ECN)" mode, so lossless PFC is not
+the only way to run it.
 
 **DCQCN is not always needed.** The Llama 3 paper says its RoCE cluster used
 400 Gbps links and that the team "successfully run a 24K GPU cluster without
 traditional congestion control methods such as ... DCQCN" [Llama 3
-paper][llama3]. This chapter does not go beyond that sentence.
+paper][llama3]. So the Cumulus page's setup is one choice and not the only
+one, and the Llama 3 cluster is an example of a different one. This chapter
+does not go beyond that sentence.
 
 **GID index.** A common RoCE fault is the wrong Global ID index on the RoCE v2
 NIC, and NCCL prints "NCCL WARN Call to ibv_modify_qp failed with error
@@ -1128,13 +1159,9 @@ decision from the RDMA device in `NCCL_IB_HCA`. Check each against the node's
 own addresses.
 
 **Policy on the secondary network.** An RDMA NIC attached through Multus is a
-secondary network, and a NetworkPolicy does not cover it. The
-multi-networkpolicy project says that a `net-attach-def` "does not support
-Network Policies because net-attach-def is CRD" [multi-networkpolicy][mnp].
-The project adds a MultiNetworkPolicy kind and a `policy-for` annotation that
-names the target `net-attach-def` objects. Without it, a default-deny
-NetworkPolicy in the namespace protects only the default network. Plan the
-policy for the RDMA network as a separate object, and test it.
+secondary network, and a NetworkPolicy does not cover it. [12.12][c12] shows
+that in step 29. Plan the policy for the RDMA network as a separate object
+([multi-networkpolicy][mnp]), and test it.
 
 ## Hands-on: the arithmetic, a sweep and a Pod that asks for a fabric
 
@@ -1192,14 +1219,14 @@ recording, not the lab host: [run 50838561596][run-url], the second full run.
 
 ### Part A: the calculators and their tests
 
-`fabric_calc.py` and `test_fabric_calc.py` are written by the script. The
-`Model` tests check the fit and the ring simulation. The `Published` tests
-check the formulas against figures from the papers and project docs that this
-chapter cites: `test_nccl_tests_factors` against the
-[nccl-tests performance notes][nccl-perf], `test_zero_table_1_7_5b` against
-[ZeRO's Table 1][zero], and `test_llama3_table_4_mfu` against [Llama 3's
-Table 4][llama3], with a one-point allowance because the paper's TFLOPs column
-looks rounded.
+`fabric_calc.py` and `test_fabric_calc.py` are written by the script, and the
+section on collectives shows how to extract them. The `Model` tests check the
+fit and the ring simulation. The `Published` tests check the formulas against
+figures from the papers and project docs that this chapter cites:
+`test_nccl_tests_factors` against the [nccl-tests performance
+notes][nccl-perf], `test_zero_table_1_7_5b` against [ZeRO's Table 1][zero],
+and `test_llama3_table_4_mfu` against [Llama 3's Table 4][llama3], with a
+one-point allowance because the paper's TFLOPs column looks rounded.
 
 Step 1 pins the two tools. The script checks each binary against the SHA-256
 of the published file before it runs anything.
@@ -1486,9 +1513,10 @@ the CPU and bridge contention above. They do not separate a fabric effect from
 a host effect.
 
 The two recordings differ. The first gave 2.048 GB/s at two ranks and, at
-four, algbw 0.908 and busbw 1.361 GB/s at 64 MiB. The second, shown here,
-gave 1.8395 GB/s and 1.1948 GB/s. That is about 10 percent from one run to the
-next, so one run is not a benchmark. Treat the two recordings as two samples.
+four, algbw 0.908 and busbw 1.361 GB/s at 64 MiB. The second, shown here, gave
+1.8395 GB/s and 1.1948 GB/s. That is about 10 to 12 percent from one run to
+the next (10.2 percent at two ranks, 12.2 percent at four), so one run is not
+a benchmark. Treat the two recordings as two samples.
 
 ### Part C: a fake RDMA resource and the Pod Security level
 
@@ -1719,14 +1747,13 @@ no claim about one.
 The lab ran on a runner with about 16 GiB, and these are the numbers the
 script measured while it ran.
 
-Each rank peaked at about 307 MiB resident in both sweeps. The Pod cgroup peak
-was 376 MiB with one process and 603 to 606 MiB with two processes in the same
-Pod. The four-rank limit of 1152 MiB came from the formula the script used,
-2 x 376 MiB x 1.5, rounded up to the next 64 MiB. The formula over-provisions.
-The two processes in a Pod share page cache, so the measured peak was about
-605 MiB and the limit was nearly twice that. A tighter limit from the
-measured 605 MiB is the honest follow-up. [01.03][p03] covers requests and
-memory limits.
+The Pod cgroup peak was 376 MiB with one process and 603 to 606 MiB with two
+processes in the same Pod. The four-rank limit of 1152 MiB came from the
+formula the script used, 2 x 376 MiB x 1.5, rounded up to the next 64 MiB. The
+formula over-provisions: two processes peaked at about 605 MiB, well under
+twice the one-process peak of 376 MiB, and the limit was nearly twice the
+measured peak. A tighter limit from the measured 605 MiB is the honest
+follow-up. [01.03][p03] covers requests and memory limits.
 
 The node container peaked at 1.54 GiB in the first recording and at 1785.9 MiB,
 which is 1.74 GiB, in the second, with CPU at 336 percent of 400 percent. The
@@ -1749,9 +1776,10 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=5
 
 The second line is the node container after the run, at 655.2 MiB. The last
 two are the host's memory pressure as the kernel reports it. The `total`
-values are cumulative, and the lab does not interpret them further. The peak
-is under the 1.8 GiB the chapter aimed for. A reader's machine with about
-4.4 GiB free is enough for the node, the image build and the ranks.
+values are cumulative, and the lab does not interpret them further. What
+was measured is this: the node container peaked at 1.74 GiB and was at
+655 MiB afterwards, on a runner with about 16 GiB. The lab did not measure a
+smaller machine.
 
 ### Cleanup
 
@@ -1769,8 +1797,6 @@ checks failed: 0
 
 No step failed in either recording, and each had 0 failed checks.
 
-- Three unit-test assertions were loosened before the first recording, after
-  a local run showed float comparisons that were too exact.
 - The second recording added a sample of the node's CPU, which gave the 336
   percent figure, and printed algbw to four decimal places. At three, the
   four-rank 1 KiB figure read 0.000. At four it reads 0.0004.
@@ -1780,11 +1806,10 @@ No step failed in either recording, and each had 0 failed checks.
 
 - The 13 unit tests pass, so the calculators agree with the published figures
   they check, within the tolerances the tests set.
-- At two ranks busbw equals algbw, 1.8395 GB/s at 64 MiB. At four ranks the
-  factor is 1.50, and the run gave algbw 0.7966 and busbw 1.1948 GB/s, lower
-  than at two ranks because four ranks and the node share 4 vCPUs.
-- The two recordings differ by about 10 percent. The sweep measures a CPU
-  Pod network on one node, not a fabric.
+- At two ranks busbw equals algbw. At four ranks the factor is 1.50, and busbw
+  is lower than at two ranks because four ranks and the node share 4 vCPUs.
+  The two recordings differ by about 10 to 12 percent. The sweep measures a
+  CPU Pod network on one node, not a fabric.
 - A Pod that asks only for `rdma/rdma_shared_device_a` is admitted at
   `restricted`, and the scheduler counts it as one of the eight units.
 - `IPC_LOCK` is refused at `restricted` and at `baseline`, and admitted at
@@ -1829,10 +1854,10 @@ below names its source and the reason it was not run.
   page][nccl-ts] covers the GID index and the `ibv_reg_mr` memlock failure.
   Not run: there is no lossless fabric to configure, and the lab never
   reached `ibv_reg_mr`.
-- **NetworkPolicy for `hostNetwork` Pods, and for a Multus secondary network,
-  on this CNI.** The [NetworkPolicy page][netpol] and the
-  [multi-networkpolicy project][mnp]. Not run: the lab showed only that
-  `podIP` equals `hostIP`, not what a policy does to such a Pod.
+- **NetworkPolicy for `hostNetwork` Pods on this CNI.** The
+  [NetworkPolicy page][netpol]. Not run: the lab showed only that `podIP`
+  equals `hostIP`, not what a policy does to such a Pod. The Multus secondary
+  network case is [12.12][c12]'s step 29.
 - **Serving on N GPUs.** Tensor-parallel weights, KV heads, the decode
   ceiling, chunked prefill and preemption are [12.17][c17]'s, and this
   chapter does not cover them.
@@ -1865,7 +1890,8 @@ shows exactly that. The memlock limit is a separate rule. getrlimit(2) says it
 governs an unprivileged process [getrlimit(2)][getrlimit], and the lab's limit
 was 8 MiB. A process that must pin more than that depends on the limit being
 raised, whatever the capability set says, which is the fix the NCCL page gives
-for `ibv_reg_mr` [NCCL troubleshooting page][nccl-ts].
+for `ibv_reg_mr` [NCCL troubleshooting page][nccl-ts]. A Pod cannot set that
+limit itself, so the raise happens in the container runtime on the node.
 
 ### An extended resource is a count the scheduler subtracts
 
@@ -1897,12 +1923,14 @@ through DNS in `kube-system` and reach each other, and nothing else.
 
 ## Production notes
 
-> **In production:** Set the memlock limit at the container runtime or on the
-> node, not on each Pod. A per-Pod limit is one more field every manifest must
-> carry, and each Pod can get it wrong. The NCCL page sets the limit in the
-> host's limits file and checks it with `ulimit -l`. It gives no
-> container-runtime flags, so read the runtime's own documentation before you
-> change it.
+> **In production:** Raise the memlock limit where the container runtime sets
+> it, on the node. The Pod API has no field for `RLIMIT_MEMLOCK` (I found none
+> in the [Pod API reference][pod-api]), so a container gets the limit its
+> runtime gives it, and the 8 MiB in step 13 is that value on the lab node.
+> The NCCL page sets the limit in the host's `limits.conf`, which governs a
+> login session on the host, and checks it with `ulimit -l`. It gives no
+> container flags, so read your runtime's documentation to change its default,
+> and check the result with `ulimit -l` inside a test Pod.
 
 > **In production:** Put the privileged level on a namespace that holds only
 > the fabric Pods, and nothing else. Keep audit and warn at `restricted`, so
@@ -1981,8 +2009,8 @@ spec:
 - [ ] Audit and warn on that namespace are `restricted`.
 - [ ] `IPC_LOCK` is the only capability added, and `drop: ["ALL"]` stays.
 - [ ] The Pod asks for the device resource under `limits`.
-- [ ] The memlock limit comes from the node or runtime, and `ulimit -l`
-      shows it.
+- [ ] The memlock limit is raised in the container runtime on the node, and
+      `ulimit -l` inside a test Pod shows it.
 - [ ] `automountServiceAccountToken` is `false`, and the Pod has its own
       ServiceAccount when it calls the API.
 - [ ] The Pod does not use `hostNetwork` unless the registry entry says why.
@@ -2108,12 +2136,14 @@ spec:
 [palm]: https://arxiv.org/abs/2204.02311
 [llama3]: https://arxiv.org/abs/2407.21783
 [h100]: https://www.nvidia.com/en-us/data-center/h100/
+[h100-ds]: https://resources.nvidia.com/en-us-hopper-architecture/nvidia-tensor-core-gpu-datasheet
 [rdma-plugin]: https://github.com/Mellanox/k8s-rdma-shared-dev-plugin
 [sriov-plugin]: https://github.com/k8snetworkplumbingwg/sriov-network-device-plugin
 [netop-qs]: https://docs.nvidia.com/networking/display/kubernetes26100/quick-start/macvlan-rdma-shared.html
 [netop-rn]: https://docs.nvidia.com/networking/display/kubernetes26100/release-notes.html
 [efa]: https://docs.aws.amazon.com/eks/latest/userguide/node-efa.html
 [ext-res]: https://kubernetes.io/docs/tasks/administer-cluster/extended-resource-node/
+[pod-api]: https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/
 [psa]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
 [psadm]: https://kubernetes.io/docs/concepts/security/pod-security-admission/
 [netpol]: https://kubernetes.io/docs/concepts/services-networking/network-policies/
