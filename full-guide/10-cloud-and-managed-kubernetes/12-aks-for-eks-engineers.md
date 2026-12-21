@@ -22,7 +22,7 @@ API · [02.06][p0206] network policies
 - name the four areas where AKS differs from EKS, and the Azure default for
   each
 - check a cluster for kubenet, enabled local accounts, a public API server
-  and node pools with no OS upgrade channel
+  and a node OS upgrade channel of None or Unmanaged
 - write the Azure RBAC role assignments a user needs to fetch a kubeconfig
   and read a namespace, and say why the Writer role can read Secrets
 - explain why a passing mock test is not proof that Azure will accept a plan
@@ -88,7 +88,7 @@ dates.
 | Azure Kubernetes Service RBAC Writer can read Secrets ([manage Azure RBAC](https://learn.microsoft.com/en-us/azure/aks/manage-azure-rbac), 2026-08-18) | Grant Reader by default, with the Cluster User Role so the user can fetch a kubeconfig. Reader cannot see Secrets. Writer can read them and run Pods as any ServiceAccount in the namespace, so grant Writer only where it is needed | [05.01](../05-security/01-authn-authz-rbac.md) |
 | Public API server whose traffic goes through the outbound type ([egress outbound type](https://learn.microsoft.com/en-us/azure/aks/egress-outboundtype), 2026-10-08) | Use a private cluster, or API server VNet integration. In a non-private cluster AKS routes API server traffic through the outbound type | [10.04](04-cloud-networking-and-load-balancing.md) |
 | Unmanaged egress ([egress outbound type](https://learn.microsoft.com/en-us/azure/aks/egress-outboundtype), 2026-10-08) | Choose the outbound type on purpose. New clusters on an AKS-managed VNet get private subnets with no default outbound access, from 2026-03-31. With a user-defined route, AKS builds no egress path, so you add a 0.0.0.0/0 route to a gateway you run | [14.08](../14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md) for the EKS side |
-| Unpatched nodes ([node OS upgrades](https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-node-os-image), 2026-11-18) | Set a node OS upgrade channel for each pool, and check its maintenance window. NodeImage is the default for new Standard clusters since API 2023-06-01, and it is disruptive | [10.06](06-node-autoscaling-cost-multicloud.md) |
+| Unpatched nodes ([node OS upgrades](https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-node-os-image), 2026-11-18) | Set the cluster's node OS upgrade channel (one setting for every pool), and check its maintenance window. NodeImage is the default for new Standard clusters since API 2023-06-01, and it is disruptive | [10.06](06-node-autoscaling-cost-multicloud.md) |
 | Azure Policy sync delay and an unsupported second Gatekeeper ([Azure Policy for Kubernetes](https://learn.microsoft.com/en-us/azure/governance/policy/concepts/policy-for-kubernetes), 2026-08-28) | Use only the add-on's Gatekeeper. The add-on syncs assignments every 15 minutes, so a policy change can take that long to reach the cluster. Test after the sync | [05.07](../05-security/07-admission-control-and-policy-as-code.md) |
 | A federated credential shared by workloads that need different Azure access | One user-assigned identity and one federated credential per workload, naming that workload's ServiceAccount. Do not reuse an identity across namespaces | [10.03](03-cloud-identity.md), section 2d |
 | A mock that passes what Azure refuses | A mock run checks what the provider checks at plan time. Azure's own refusals come at apply time, so a passing mock test is not proof that Azure will accept the plan | [10.07 Part 3](07-iac-scanning-and-cloud-iam-guardrails.md#part-3-terraform-test-with-a-mock-provider) |
@@ -154,7 +154,7 @@ says what changes, and points to the chapter that teaches it.
 |---|---|---|---|
 | Managed control plane and shared responsibility | Managed control plane | Both providers run the control plane. Your review covers the cluster settings you set. | [10.01](01-managed-kubernetes-model.md) |
 | VPC CNI | Azure CNI Overlay | Pods take addresses from a private CIDR, not from the subnet. Overlay is the default when no plugin flag is given. | [10.04](04-cloud-networking-and-load-balancing.md) |
-| Managed node groups, Fargate, Auto Mode | System and user node pools, NAP, AKS Automatic | System pools host the add-ons, and a taint can keep apps off them. User pools run your workloads and can have zero nodes. Map by the job each one does, not by name. | [10.01](01-managed-kubernetes-model.md), [10.06](06-node-autoscaling-cost-multicloud.md) |
+| Managed node groups, Fargate, Auto Mode | System and user node pools, NAP, AKS Automatic | System pools host the add-ons, and a taint can keep apps off them. User pools run your workloads and can have zero nodes. Fargate has no direct AKS pool equivalent; AKS virtual nodes (ACI) are the nearest idea. Map by the job each one does, not by name. | [10.01](01-managed-kubernetes-model.md), [10.06](06-node-autoscaling-cost-multicloud.md) |
 | IRSA and EKS Pod Identity | Entra Workload ID | Pods get Entra tokens through a federated credential on a ServiceAccount. The OIDC issuer is on by default in azurerm 5.0. | [10.03](03-cloud-identity.md), section 2d |
 | Access entries | Entra groups plus Azure RBAC | Cluster access comes from Entra identity and Azure role assignments. Local accounts are on by default. Turn them off with `local_account_disabled`. | [10.02](02-provisioning-and-iac.md) |
 | Karpenter | NAP (node auto-provisioning) | NAP is built on Karpenter and the AKS Karpenter provider. It uses NodePool, AKSNodeClass and NodeClaim objects. | [10.06](06-node-autoscaling-cost-multicloud.md) |
@@ -197,6 +197,10 @@ from the node subnet. Only the nodes take addresses from your subnet. The
   notes that `--network-plugin azure` without a mode keeps the older
   node-subnet mode, for compatibility.
 
+10.04 describes AKS pods as VPC-native. That holds for the node-subnet and
+pod-subnet modes. Overlay, the default when no plugin flag is given, does not
+take pod addresses from your subnet.
+
 ### Cilium as data plane and policy engine
 
 Azure CNI Powered by Cilium uses an eBPF data plane with Cilium network policy
@@ -226,8 +230,9 @@ kubenet is the older AKS pod network. It retires on 31 March 2028. Azure's
 [kubenet page][r-kubenet] (updated 2026-07-31) says to move to Azure CNI
 Overlay before then.
 
-kubenet pods get their routes from route tables and UDRs that you manage, and
-the subnet needs a route table. That design caps a cluster at 400 nodes, which
+kubenet pods get their routes from a route table and UDRs. AKS creates and
+maintains them by default, or you bring your own, and the subnet must have a
+route table. That design caps a cluster at 400 nodes, which
 is the UDR route limit. It also has no Azure network policy and no Windows node
 pools. Each node gets a /24 from the default pod CIDR, 10.244.0.0/16. That
 cap and the retirement date are the reasons to plan the move to overlay now.
@@ -258,6 +263,8 @@ On AKS, the `outboundType` setting decides how pods reach the internet. The
 Default outbound access for VMs ended on 2026-03-31. New clusters on an
 AKS-managed VNet put their subnets in private subnets, so outbound traffic
 must come from one of the outbound types above or from a route you add.
+Clusters on a bring-your-own VNet, like the root here, are unaffected by this
+change, but you still choose the outbound type.
 
 Clusters on Node Auto-Provisioning (NAP) cannot change the outbound type after
 creation. Choose it before you create the cluster.
@@ -405,6 +412,12 @@ The root's cluster resource sets both. This fragment is copied from
 Members of an Entra admin group can still get non-admin credentials. If you
 disable local accounts on a cluster that already has them, rotate the cluster
 certificates afterwards, as the same page describes.
+
+There are two admin mechanisms, and the root uses the first. An Azure RBAC role
+assignment, such as the Cluster Admin role on the cluster, is how the root
+grants admin access. `admin_group_object_ids` is a separate setting that names
+an Entra admin group. The root sets neither that argument nor a tenant
+variable; it takes the tenant from the signed-in Azure client.
 
 With `azure_rbac_enabled`, Kubernetes checks use Azure role assignments. AKS
 has four built-in roles ([Azure RBAC][rbac]):
@@ -612,6 +625,13 @@ accept `none`, `patch`, `stable` or `rapid` for the cluster channel and refuse
 `node-image`. For the node OS channel they accept `NodeImage` or
 `SecurityPatch`, so nodes keep receiving patches.
 
+The root pins `kubernetes_version` and also turns on a channel that moves
+minors. Once `stable`, `rapid` or `patch` upgrades the cluster, the live
+version no longer matches the argument. Treat `kubernetes_version` as the
+creation-time version, and consider `lifecycle { ignore_changes =
+[kubernetes_version] }` once the channel owns upgrades. The lab does not test
+this, so read a real plan before you rely on it.
+
 The node OS channel decides how node images move. The values are `None`,
 `Unmanaged`, `SecurityPatch` and `NodeImage`. For new Standard clusters on API
 version 2023-06-01 and later, the default is `NodeImage`. It ships a weekly
@@ -773,7 +793,7 @@ nodes` is fixed text the harness writes for every lab. This lab used no
 cluster, Pod, namespace or image.
 
 The run was recorded on a GitHub-hosted runner: Ubuntu 26.04.1 LTS, 4 vCPU and
-about 16 GiB of memory. The run is [attempt 1 of run 50846379606][actionsrun].
+about 16 GiB of memory. The run is [attempt 1 of run 50851475688][actionsrun].
 It is the third run of the script. The first two passed in full. This one
 records the root with the NAT gateway and route table associations in the
 cluster's `depends_on`, the `stable` default channel and the tool check in
@@ -785,7 +805,8 @@ The tools and versions in the run:
 - The azurerm provider 5.16.0, pinned in the lock file. The lock file holds
   hashes for linux_amd64, linux_arm64 and darwin_arm64. This was the latest
   azurerm release on 2026-12-21 ([v5.16.0][azrelease], published 2026-12-03).
-- Trivy 0.76.1. The check bundle is fetched at run time and is not pinned.
+- Trivy 0.76.1, run with `TRIVY_SKIP_CHECK_UPDATE=true`, so only the checks
+  built into that binary are used and no check bundle is downloaded.
 - Step 0 checks both downloads against their published SHA-256 before anything
   runs.
 
@@ -998,8 +1019,8 @@ Step 6 is also deliberate. It runs the same tests on a copy with no
 ```
 0
   run "secure_defaults"... fail
-Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be a valid UUID, got dbkxtwjh
-Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be an empty string: got dbkxtwjh
+Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be a valid UUID, got 67p9c565
+Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be an empty string: got 67p9c565
 
 check ok: an unset mock value fails the provider's own UUID validation
 ```
@@ -1132,10 +1153,10 @@ The script removes its temporary directory when it finishes. It creates
 nothing else: no Azure resource, no cluster and no file in the repository.
 
 Step 13 measures the footprint on the runner. The largest process peaked at
-188 MiB under `terraform test` and at 200 MiB under Trivy. The provider cache
-took 216M on disk. The memory pressure file reads total=175 on its some line
-and total=2 on its full line, in microseconds of stall since boot. The script
-ran in 24 seconds.
+181 MiB under `terraform test` and at 173 MiB under Trivy. The provider cache
+took 216M on disk. The memory pressure file reads total=1 on its some line
+and total=1 on its full line, in microseconds of stall since boot. The script
+ran in 22 seconds.
 
 ```bash
 (cd root && peak terraform test)
@@ -1144,7 +1165,7 @@ ran in 24 seconds.
 <!-- gate: output -->
 
 ```
-peak resident set of the largest process: 188 MiB
+peak resident set of the largest process: 181 MiB
 ```
 
 ```bash
@@ -1154,7 +1175,7 @@ peak resident set of the largest process: 188 MiB
 <!-- gate: output -->
 
 ```
-peak resident set of the largest process: 200 MiB
+peak resident set of the largest process: 173 MiB
 ```
 
 ```bash
@@ -1174,10 +1195,10 @@ du -sh "$TF_PLUGIN_CACHE_DIR" | cut -f1
 <!-- gate: output -->
 
 ```
-some avg10=0.00 avg60=0.00 avg300=0.00 total=175
-full avg10=0.00 avg60=0.00 avg300=0.00 total=2
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1
 
-elapsed: 24 seconds
+elapsed: 22 seconds
 checks failed: 0
 ```
 
@@ -1272,8 +1293,8 @@ system nodes. Source: [Use system node pools][pools].
 Check each date again before you rely on it.
 
 - 31 March 2028: kubenet retires.
-- November 2026: security patch support for the app routing add-on's NGINX
-  resources ended. See that section.
+- November 2026: Microsoft's stated end of security-patch support for the app
+  routing add-on's NGINX resources. Re-read the page; see that section.
 - 1 June 2027: platform-initiated upgrades begin, as described under
   upgrade channels.
 - 30 September 2028: Azure NPM loses Linux support. Windows support ended on
@@ -1323,9 +1344,8 @@ resource "azurerm_kubernetes_cluster" "this" {
   node_os_upgrade_channel   = "NodeImage"
 
   azure_active_directory_role_based_access_control {
-    azure_rbac_enabled     = true
-    tenant_id              = var.tenant_id
-    admin_group_object_ids = var.admin_group_object_ids
+    azure_rbac_enabled = true
+    tenant_id          = data.azurerm_client_config.current.tenant_id
   }
 
   # Required in azurerm 5.0. "Manual" keeps node auto-provisioning off.
@@ -1369,7 +1389,8 @@ pipeline as `terraform test`, and fail the build on a non-zero exit.
 ### Checklist
 
 1. `local_account_disabled = true`, so Entra ID is the only sign-in path.
-2. `azure_rbac_enabled = true` with the Entra tenant and admin groups set.
+2. `azure_rbac_enabled = true` with the Entra tenant set, and admin access
+   granted by an Azure RBAC role assignment, as the root does.
 3. `private_cluster_enabled = true` on the API server.
 4. Overlay with the Cilium data plane and Cilium network policy.
 5. `sku_tier = "Standard"`, the `stable` (or `rapid`) upgrade channel and a
@@ -1501,6 +1522,6 @@ pipeline as `terraform test`, and fail the build on a non-zero exit.
 [baseline]: ../01-core-workloads/01-pods.md#baseline
 [agcssl]: https://learn.microsoft.com/en-us/azure/application-gateway/for-containers/how-to-ssl-offloading-gateway-api
 [core]: https://learn.microsoft.com/en-us/azure/aks/core-aks-concepts
-[actionsrun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846379606
+[actionsrun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50851475688
 [azrelease]: https://github.com/hashicorp/terraform-provider-azurerm/releases/tag/v5.16.0
 [p1401]: ../14-eks-in-production-a-to-z/01-terraform-state-in-production.md

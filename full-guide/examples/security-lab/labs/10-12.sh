@@ -27,8 +27,9 @@
 # The tools are downloaded here at pinned releases, each checked against the
 # SHA-256 the release publishes; a mismatch stops the script before the file is
 # used. The azurerm provider is installed from the lock file, which pins its
-# hashes, with -lockfile=readonly. Trivy fetches its check bundle at run time and
-# that bundle is not pinned.
+# hashes, with -lockfile=readonly. Trivy runs with
+# TRIVY_SKIP_CHECK_UPDATE=true, so it uses only the checks built into the pinned
+# binary and downloads no check bundle.
 set +e
 
 # Read a command from stdin, print it exactly as it runs, then run it.
@@ -60,6 +61,8 @@ export PATH="$work/bin:$PATH"
 export TF_PLUGIN_CACHE_DIR="${TF_PLUGIN_CACHE_DIR:-$work/tf-plugin-cache}" TF_IN_AUTOMATION=1 TF_INPUT=0
 export TF_CLI_ARGS_init="-no-color" TF_CLI_ARGS_validate="-no-color" TF_CLI_ARGS_test="-no-color" TF_CLI_ARGS_fmt="-no-color"
 export TRIVY_CACHE_DIR="${TRIVY_CACHE_DIR:-$work/trivy-cache}"
+# The checks embedded in the pinned binary only: no mutable check bundle download.
+export TRIVY_SKIP_CHECK_UPDATE=true
 # No Azure credential of any kind is read: clear anything that could be one.
 for v in $(env | sed -n 's/^\(ARM_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
 mkdir -p "$TF_PLUGIN_CACHE_DIR" "$TRIVY_CACHE_DIR"

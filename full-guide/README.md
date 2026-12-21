@@ -349,6 +349,7 @@ Markdown source is authoritative.
 - [06: Node autoscaling, cost & multi-cloud](10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md): **Cluster Autoscaler vs Karpenter** (NodePool, EC2NodeClass, consolidation), spot/preemptible, multi-AZ/region, OpenCost.
 - [07: IaC scanning and cloud IAM guardrails](10-cloud-and-managed-kubernetes/07-iac-scanning-and-cloud-iam-guardrails.md): two free scanners read one weak Terraform fixture, a plan-time test and a guardrail over the plan JSON catch what they miss, and the order in which AWS evaluates IAM policy.
 - [08: Self-managed and bare metal](10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md): what a cloud does that a rack does not: a **MetalLB** address for a Service of type LoadBalancer, replicated storage, and a node OS that someone patches, with Talos Linux run as containers. Then BGP routes per Service from MetalLB to an FRR router (ECMP against one next hop, a wrong AS number, a node lost), a **kube-vip** address for the control plane, and k3s set against kubeadm.
+- [12: AKS for engineers who know EKS](10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md): the four places AKS differs from EKS (identity and access, networking, upgrades, policy and edge) read from Microsoft's documentation, plus an offline azurerm Terraform root checked with `terraform test` on a mock provider and Trivy.
 
 ### Part 11: Advanced Production Patterns
 
