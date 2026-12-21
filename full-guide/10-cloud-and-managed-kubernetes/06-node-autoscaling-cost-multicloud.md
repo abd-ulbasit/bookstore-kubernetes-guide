@@ -16,7 +16,7 @@
 > chapter, applied with a Bookstore Karpenter `NodePool`/`EC2NodeClass` and
 > the spot+PDB story for the stateless tiers.
 
-**Estimated time:** ~60 min read · ~120 min hands-on
+**Estimated time:** ~90 min read · ~150 min hands-on
 **Prerequisites:** [Part 06 ch.04](../06-production-readiness/04-autoscaling.md): Pod-tier autoscaling the node tier serves · [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md): PDBs that gate spot interruption handling · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): cost/requests-rightsizing framing
 **You'll know after this:** • compare Cluster Autoscaler vs Karpenter vs GKE auto-provisioning vs AKS for a workload · • author a Karpenter NodePool/EC2NodeClass for right-sized, just-in-time nodes · • design a spot/preemptible strategy with PDBs + checkpointing + interruption handlers · • identify what is portable (K8s API, Helm, Kustomize, GitOps) and what is not (LB/IAM/CSI/CNI) · • run a cloud production-readiness check across the Part 10 concerns · • read a FOCUS 1.0 billing export in DuckDB and size a commitment as arithmetic · • tell a cloud quota from API throttling from a capacity shortage
 
@@ -75,7 +75,7 @@ Kubernetes* (Autoscaling / Multitenancy) and the Karpenter docs.
 > to 4i of `examples/security-lab/evidence/10-06.txt`, recorded after the
 > other steps in that file. They read one sample of a cloud bill in DuckDB and
 > did not reach a cloud account. Section 5d is cited, not run, and was checked
-> on 2026-12-21.
+> on 2026-12-21 and 2026-12-22.
 
 ## Mental model
 
@@ -662,9 +662,11 @@ is involved; the recording's header says so.
 [FOCUS-Sample-Data][focus-sample] repository, directory `FOCUS-1.0`, licensed
 CC BY 4.0. Attribution: FOCUS-Sample-Data by the FinOps Foundation, CC BY 4.0
 ([license file][focus-license]; GitHub's API reports the license as
-`NOASSERTION`, so cite the file). The README calls the rows "anonymized real
-world FOCUS data" from AWS (a full month), Google Cloud (a partial month),
-Microsoft and Oracle. The lab pins commit `adbdd17a`, last pushed on
+`NOASSERTION`, so cite the file). The README calls the dataset "anonymized real
+world FOCUS data" with rows from AWS (a full month), Google Cloud (a partial
+month), Microsoft and Oracle. For Microsoft it says the rows are a "sample
+dataset downloaded from" the Microsoft FinOps Toolkit, so those rows are the
+toolkit's sample, not an anonymized customer export. The lab pins commit `adbdd17a`, last pushed on
 2024-12-10, and reads `focus_sample_100000.csv.gz`, a file of 100,000 lines.
 This file holds only 2 Google Cloud rows (step 4b).
 
@@ -798,12 +800,18 @@ FROM focus WHERE ChargeCategory='Usage' GROUP BY 1 ORDER BY 2 DESC"
 The first share is 7.2% for AWS, 2.9% for Microsoft and 0.0% for Oracle. For
 AWS the two shares are the same, and the first is the same $146.82 as above
 (7.2% of $2,027.75), because every AWS row that has tags has an `environment`
-key. Microsoft shows the difference between "no tags" and "no useful key": 2.9%
+key. That is derived here, not printed: a count of AWS Usage rows that have
+tags but no `environment` key gives 0, and the 30,979 untagged rows are the
+30,979 "no environment tag" rows of step 4d. Microsoft shows the difference between "no tags" and "no useful key": 2.9%
 of its Usage has no tags, but 57.6% has neither key. The keys also drift.
 Microsoft rows carry `org`, `env`, ` org` (with a leading space), `CostCenter`
-and `Project`, so one idea has several keys. The [Tags page][focus-tags] says a
-provider MUST NOT alter user-defined keys. So the drift comes from how each tag
-was written, and a tag policy has to be enforced where tags are written. The
+and `Project`, so one idea has several keys. The 1.0 [Tags page][focus-tags]
+says a provider MUST NOT alter user-defined keys. The [FOCUS changelog][focus-changelog]
+says 1.1 kept that rule, 1.2 removed it and 1.5 restored it, so it holds for 1.0,
+1.1 and 1.5 and not for 1.2 to 1.4. Read for 1.0, the drift comes from how each
+tag was written, and a tag policy has to be enforced where tags are written.
+These Microsoft rows are the FinOps Toolkit's sample, so the drift shows what
+the problem looks like. It does not measure how Azure customers tag. The
 [cost guardrails chapter][c-14-06] covers
 tag activation on AWS.
 
@@ -833,9 +841,17 @@ tag activation on AWS.
 **A spike (step 4f).** The largest day-over-day rise is 2024-09-24: AWS billed
 cost rose $75.36, to $169.00. The first query below finds the day. The second
 drills into it. Its top five rows are all in one sub-account, Atlas Orion:
-`c5.12xlarge` (+$24.01), `g5.4xlarge` (+$20.16) and three smaller types.
-Together the five sum to $63.59, which is 84% of the rise. That sum is derived
-here and is not printed. The next step is the owner of the sub-account, not a
+`c5.12xlarge` (+$24.01), `g5.4xlarge` (+$20.16) and three smaller types
+(`m4.10xlarge`, `c5.2xlarge` and `g5.12xlarge`).
+Together the five sum to $63.65, which is 84.5% of the rise. That sum is
+derived here and is not printed. A group (sub-account and instance type) with
+no row on the previous day has no value to subtract from, so the query turns
+each missing sum into 0 with `coalesce`, and the group counts as a full-cost
+rise. A resource that first appears on the spike day is one way a spike
+happens. Without the `coalesce`, its rise is NULL and `NULLS LAST` hides it:
+an earlier recording of this lab did that, and it showed `g3.4xlarge` at +$5.61
+in fifth place and no `g5.12xlarge`. In this file 120 of 520 groups have no row on the previous day,
+holding $14.85 of that day's cost. The next step is the owner of the sub-account, not a
 guess about the cause.
 
 ```bash
@@ -864,8 +880,8 @@ echo "largest rise: $spike"
 duckdb focus.duckdb -markdown -c "
 SELECT ServiceName, SubAccountName,
   regexp_extract(ChargeDescription, '([a-z0-9]+\.[a-z0-9]+) Instance Hour', 1) AS instance_type,
-  round(sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike')
-      - sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike' - 1), 2) AS rise
+  round(coalesce(sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike'), 0)
+      - coalesce(sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike' - 1), 0), 2) AS rise
 FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage'
   AND ChargePeriodStart::DATE IN (DATE '$spike', DATE '$spike' - 1)
 GROUP BY ALL ORDER BY rise DESC NULLS LAST LIMIT 5"
@@ -880,7 +896,7 @@ largest rise: 2024-09-24
 | Amazon Elastic Compute Cloud | Atlas Orion    | g5.4xlarge    | 20.16 |
 | Amazon Elastic Compute Cloud | Atlas Orion    | m4.10xlarge   | 7.64  |
 | Amazon Elastic Compute Cloud | Atlas Orion    | c5.2xlarge    | 6.17  |
-| Amazon Elastic Compute Cloud | Atlas Orion    | g3.4xlarge    | 5.61  |
+| Amazon Elastic Compute Cloud | Atlas Orion    | g5.12xlarge   | 5.67  |
 ```
 
 **Commitment sizing (step 4h).** The on-demand EC2 list cost is one value per
@@ -892,7 +908,12 @@ hours fill more than 1 - d of it. The lab sets d = 0.30 as its own assumption
 this number. The first query builds one row per hour, with zero for an hour
 that has no usage. The second applies the `least()` rule at seven percentiles
 of the hourly series (`quantile_cont`). The shell fills `$DISCOUNT` in as
-0.30.
+0.30. The `per_hour` column is the level in list-price dollars. The AWS
+purchase form takes the discounted amount instead, `per_hour` x (1 - d), here
+0.327 x 0.70 = 0.229 for p30. The [Savings Plans page][sp-applying] shows a
+commitment of $50.00 per hour covering usage worth $47.13 at the plan rate.
+Typing the table's `per_hour` into the form would commit about 1 / (1 - d)
+too much.
 
 ```bash
 duckdb focus.duckdb -markdown -c "
@@ -947,9 +968,11 @@ operating system (the filter also matches Windows and RHEL lines), from a
 sampled file. It is arithmetic, not a quote.
 
 **Footprint (step 4i).** The client took 74.5 MiB, the file 8.8 MiB and the
-database 8.5 MiB. A full read of the file peaked at 217 MiB resident. These
-are the runner's Linux numbers. A run on a Mac, not recorded, gave a 128.7 MiB
-client (the universal binary) and a 247 MiB peak. The script skips the memory
+database 8.5 MiB. A full read of the file peaked at 253 MiB resident in this
+recording (an earlier recording on the same kind of runner gave 217 MiB, so
+read it as a range). These are the runner's Linux numbers. Runs on a Mac, not recorded, gave a 128.7 MiB
+client (the universal binary) and a peak of 247 MiB in one run and 242 MiB in
+another. The script skips the memory
 pressure read there, because only Linux has it.
 
 ### 5c. From the cluster to the bill
@@ -1022,13 +1045,15 @@ This chapter does not repeat it.
 ### 5d. Quotas and API throttling (cited, not run)
 
 No cloud account was used here. Each value is cited from the provider's page,
-checked on 2026-12-21, and none was seen in a cluster.
+checked on 2026-12-21 and 2026-12-22, and none was seen in a cluster.
 
 Three failures look alike from a Pod's side, and each has its own fix:
 
 - A **quota** is a ceiling that stays until it is raised. EC2 reports
-  `VcpuLimitExceeded` and `InstanceLimitExceeded` ([EC2 errors][ec2-errors]).
-  AKS reports `ManagedClusterCountExceedsQuotaLimit` when a subscription has
+  `VcpuLimitExceeded`, `InstanceLimitExceeded` and, for Spot,
+  `MaxSpotInstanceCountExceeded` ([EC2 errors][ec2-errors]). The EC2 errors
+  page also lists `InsufficientFreeAddressesInSubnet`, which is not a quota
+  but a subnet that has too few free private IP addresses. AKS reports `ManagedClusterCountExceedsQuotaLimit` when a subscription has
   too many clusters ([AKS limits][aks-quotas]). Compute Engine fails a request
   that passes a project's limit with a quota error "such as a `QUOTA_EXCEEDED`
   error" ([resource usage][gce-resource]).
@@ -1041,18 +1066,20 @@ Three failures look alike from a Pod's side, and each has its own fix:
   request cannot be filled in that place now ([EC2 errors][ec2-errors];
   [Karpenter troubleshooting][karp-trouble]).
 
-**Quotas.** "not checked" marks a cell where no source was read.
+**Quotas.** "Not checked" marks a cell where no source was read. A cell that
+says the page gives no value means the page was read and publishes none.
 
 | Provider | Limit | Cited value |
 |---|---|---|
 | AWS | On-Demand vCPUs per Region, per family group | Standard default 5; Capacity Reservations count |
-| AWS | ENIs and private IPv4 addresses per instance | Per type: c8i.large 3 x 20; c8i.16xlarge 16 x 64 |
+| AWS | Spot vCPUs per Region, per family group | Standard (A, C, D, H, I, M, R, T, Z) default 5; G and VT, P, F, Inf, DL, Trn and X default 0; all adjustable |
+| AWS | ENIs and private IPv4 addresses per instance | Per type: c8i.large 3 x 20; c8i.16xlarge 16 x 64 (density is taught in [chapter 10.04](04-cloud-networking-and-load-balancing.md)) |
 | AWS | EBS gp3 storage per Region | 50 TiB in most Regions, 300 TiB in some |
 | AWS | EBS snapshots per Region | 100,000 |
 | AWS | EKS clusters per Region | 100, adjustable |
 | AWS | EKS managed node groups per cluster | 30, adjustable |
 | AWS | EKS nodes per managed node group | 450, adjustable |
-| GCP | CPUs, in-use IP addresses, SSD persistent disk | Per project and region; values not checked |
+| GCP | CPUs, in-use IP addresses, SSD persistent disk | Per project and region; the page gives no default values |
 | GKE | Nodes per Standard cluster | 65,000 |
 | GKE | Zonal and regional clusters | 100 per zone; 100 per region |
 | Azure | AKS nodes per cluster; per node pool | 5,000; 1,000 |
@@ -1061,7 +1088,12 @@ Three failures look alike from a Pod's side, and each has its own fix:
 
 The [EC2 quotas page][ec2-quotas] says instances that are pending, stopping,
 stopped or hibernated do not count toward vCPU quotas, and that EC2 raises
-quotas with use. The [EKS service quotas page][eks-sq] gives no numbers and
+quotas with use. The [Spot quotas page][spot-quotas] says Spot quotas are
+counted in vCPUs, per AWS account per Region, for running Spot Instances and
+pending Spot requests. It says EC2 adjusts them with usage. The Bookstore
+stateless NodePool allows Spot, so its Spot nodes draw on that row, not on the
+On-Demand one. The
+[EKS service quotas page][eks-sq] gives no numbers and
 sends the reader to the [General Reference][eks-gr], which gives the three EKS
 rows. The AKS row is the default for new subscriptions: 100 for Enterprise
 Agreement, 10 for pay-as-you-go and the other paid types the page lists, and 3
@@ -1075,18 +1107,28 @@ quota, and fails if there are too few.
 **API throttling.** The AWS and Azure APIs below use token buckets. A call
 takes a token, and an empty bucket returns the error until it refills.
 
-| API | Bucket | Refill | Error |
-|---|---|---|---|
-| EC2, non-mutating calls | 100 | 20 per second | RequestLimitExceeded |
-| EC2, mutating calls | 50 | 5 per second | RequestLimitExceeded |
-| EC2 CreateFleet, requests | 50 | 5 per second | RequestLimitExceeded |
-| EC2 RunInstances, requests | 5 | 2 per second | RequestLimitExceeded |
-| EC2 RunInstances, instances | 1,000 | 2 per second | RequestLimitExceeded |
-| Route 53, requests | 50 | 10 per second | Throttling, "Rate exceeded" |
-| Route 53, changes | 1,500 (UPSERT counts 2) | 100 per second | Throttling |
-| Azure Resource Manager, reads | 250 | 25 per second | HTTP 429, Retry-After |
-| Azure Resource Manager, writes | 200 | 10 per second | HTTP 429, Retry-After |
-| AKS, PUT ManagedCluster | 20 | 1 per minute | HTTP 429, Throttled, Retry-After |
+| API | Scope (as the source words it) | Bucket | Refill | Error |
+|---|---|---|---|---|
+| EC2, non-mutating calls | per AWS account, per Region | 100 | 20 per second | RequestLimitExceeded |
+| EC2, mutating calls | per AWS account, per Region | 50 | 5 per second | RequestLimitExceeded |
+| EC2 CreateFleet, requests (derived) | per AWS account, per Region | 50 | 5 per second | RequestLimitExceeded |
+| EC2 RunInstances, requests | per AWS account, per Region | 5 | 2 per second | RequestLimitExceeded |
+| EC2 RunInstances, instances | per AWS account, per Region | 1,000 | 2 per second | RequestLimitExceeded |
+| Route 53, requests | per account; one bucket for all actions, and a bucket for each action | 50 | 10 per second | Throttling, "Rate exceeded" |
+| Route 53, changes | per AWS account, not per action | 1,500 (UPSERT counts 2) | 100 per second | Throttling |
+| Azure Resource Manager, reads | per subscription, per service principal, per operation type, per region; tenant buckets too | 250 | 25 per second | HTTP 429, Retry-After |
+| Azure Resource Manager, writes | same as reads | 200 | 10 per second | HTTP 429, Retry-After |
+| AKS, PUT ManagedCluster | managed cluster, in each region | 20 | 1 per minute | HTTP 429, Throttled, Retry-After |
+
+Scope decides who shares a bucket, and two controllers share one only if the
+scope matches. Two controllers in one AWS account share the Route 53 buckets, and
+two in one account and Region share the EC2 buckets. On Azure, the Resource Manager page
+says a subscription also has global limits equal to 15 times the
+per-service-principal limit, that tenant limits apply as well, and that the
+limits "might be smaller for free or trial customers". The AKS page gives each
+call its own scope: subscription, resource group, agent pool or managed
+cluster, and says `ManagedClusters` and `AgentPools` are counted separately
+for one cluster.
 
 The `CreateFleet` row is not listed on the EC2 page. The page puts every
 mutating action that is not in its resource-intensive or uncategorized lists
@@ -1115,15 +1157,43 @@ tutorial][externaldns-aws] still says "5 API requests per second per account".
 The two numbers disagree. This chapter cites the AWS page and notes the older
 number.
 
-**What a throttled controller shows.** Only the cloud's own error is quoted.
-EC2 says "The maximum request rate permitted by the Amazon EC2 APIs has been
-exceeded for your account". Route 53 returns HTTP 400 with the code `Throttling`
-and the message "Rate exceeded". The [AKS limits page][aks-quotas] says a
-throttled AKS call returns HTTP 429 and the `Throttled` code, with a
+**What a throttled controller shows.** The cloud's own error text is quoted
+first. EC2 says "The maximum request rate permitted by the Amazon EC2 APIs has
+been exceeded for your account". Route 53 returns HTTP 400 with the code
+`Throttling` and the message "Rate exceeded". The [AKS limits page][aks-quotas]
+says a throttled AKS call returns HTTP 429 and the `Throttled` code, with a
 `Retry-After` header. The [`SubscriptionRequestsThrottled` page][aks-throttled]
-shows a message ending "Please try again after '6' seconds." No primary source
-gives the log line that a Karpenter or ExternalDNS controller writes, so none
-is quoted here.
+shows a message ending "Please try again after '6' seconds."
+
+For Karpenter, the source is the repository's
+[`pkg/errors/errors.go`][karp-errors], read at tag v1.15.1 (the chart this
+chapter pins) and again at v1.15.5, the latest release on 2026-12-22. The two
+differ only in launch-template constants. Karpenter's `ToReasonMessage` turns a
+launch error into a reason and a message, and `instance.go` puts that reason on
+the error it returns for the NodeClaim. The pairs that matter here are:
+
+| Error text contains | Reason | Message |
+|---|---|---|
+| `RequestLimitExceeded` | `RequestLimitExceeded` | Request limit exceeded |
+| `VcpuLimitExceeded` | `VCPULimitExceeded` | An instance was requested that would exceed your VCPU quota |
+| `MaxSpotInstanceCountExceeded` | `SpotQuotaExceeded` | A spot instance launch was requested but this would exceed your spot instance quota |
+| `MaxFleetCountExceeded` | `FleetQuotaExceeded` | A fleet launch was requested but this would exceed your fleet request quota |
+| `InsufficientFreeAddressesInSubnet` | `InsufficientFreeAddressesInSubnet` | There are not enough free IP addresses to launch an instance in this subnet |
+
+The same file lists `InsufficientInstanceCapacity`, `MaxSpotInstanceCountExceeded`,
+`VcpuLimitExceeded`, `InsufficientFreeAddressesInSubnet`, `MaxFleetCountExceeded`
+and others in `unfulfillableCapacityErrorCodes`, commented "capacity is
+temporarily unable to be launched". For an error in that set, `instance.go`
+marks the instance type, zone and capacity type unavailable in Karpenter's
+cache, so a later launch tries other offerings. `RequestLimitExceeded` is not
+in the set. So Karpenter treats a quota error like a capacity shortage, and a
+NodeClaim that fails over between instance types and zones can still be a quota
+problem. Where `IsRateLimitedError` is used in v1.15.1, in the NodeClass
+validation controller, a rate-limited EC2 call is requeued, and the dry-run
+`CreateFleet` there runs with `NopRetryer` "to avoid aggressive retry when rate
+limited". That is the code path read. What the controller writes to its log, or
+how the launch path retries, was not read. For ExternalDNS no primary source
+for its log line was read, so none is quoted.
 
 **What triggers it in a cluster.**
 
@@ -1140,11 +1210,14 @@ is quoted here.
   `--interval` (1m), `--events` with `--min-event-sync-interval` (5s),
   `--aws-zones-cache-duration` (0), `--provider-cache-time` (0m),
   `--aws-batch-change-size` (1000) and `--aws-batch-change-interval` (1s).
-- VPC CNI. The [EKS best practices][eks-ip-opt] say a `WARM_IP_TARGET` set too
-  low "will cause additional calls to the EC2 API, and that might cause
+- VPC CNI. [Chapter 10.04](04-cloud-networking-and-load-balancing.md) teaches
+  IP density, Pod-IP exhaustion and prefix delegation. Here only the
+  throttling side: the [EKS best practices][eks-ip-opt] say a `WARM_IP_TARGET`
+  set too low "will cause additional calls to the EC2 API, and that might cause
   throttling". On large clusters they suggest `MINIMUM_IP_TARGET` with it.
 
-The pages checked do not say whether Karpenter retries a throttled call.
+The pages checked do not say how Cluster Autoscaler or ExternalDNS retries a
+throttled call. For Karpenter, see the code path above.
 
 **Triage.** Start from the Pod event in
 [04.04 section 14](../04-scheduling/04-scheduler-configuration-and-scale-testing.md#14-autoscaling-triage).
@@ -1166,14 +1239,22 @@ The pages checked do not say whether Karpenter retries a throttled call.
    - Google Cloud: the Quotas page in the console ([resource
      usage][gce-resource]).
 2. A quota error (`VcpuLimitExceeded`, `InstanceLimitExceeded`,
-   `ManagedClusterCountExceedsQuotaLimit` or `QUOTA_EXCEEDED`) needs a quota
-   increase. Backoff does not clear it.
+   `MaxSpotInstanceCountExceeded`, `ManagedClusterCountExceedsQuotaLimit` or
+   `QUOTA_EXCEEDED`) needs a quota increase. Backoff does not clear it. An
+   `InsufficientFreeAddressesInSubnet` error is not a quota: the subnet has too
+   few free addresses, and the fix is in the network (chapter 10.04). For
+   Karpenter, the NodeClaim reasons `VCPULimitExceeded`, `SpotQuotaExceeded`,
+   `FleetQuotaExceeded` and `InsufficientFreeAddressesInSubnet` name these
+   errors.
 3. A throttling error (`RequestLimitExceeded`, Route 53 `Throttling`, HTTP 429,
    `rateLimitExceeded`) clears with time. Reduce the calls: the ExternalDNS
    flags above, and `WARM_IP_TARGET`.
 4. `InsufficientInstanceCapacity` means the instance types and zones the
    NodePool allows have no capacity now. Check the requirements in 04.04
-   section 14.
+   section 14. Karpenter files `VcpuLimitExceeded` and the Spot and fleet quota
+   errors under unfulfillable capacity too, so a NodeClaim that fails over
+   between instance types and zones can still be a quota problem: read the
+   reason on the NodeClaim before widening the requirements.
 5. After a quota raise or a change to the flags above, check the Pod event in
    04.04 section 14 again. If it stays, the cause was another one: go back to
    step 1.
@@ -1187,9 +1268,14 @@ private paths. Chapter 10.11 <!-- link-later: 10.11 --> covers GKE operations.
 
 - Real quota values of any account. They differ per account and rise with use.
 - Throttling observed in a real controller, or the log line it writes.
+- Azure and GCP disk or volume quotas, Azure and GCP network-interface and
+  public-IP quotas, and the Cloud DNS and Azure DNS API limits that an
+  ExternalDNS install would meet. Only Route 53 is covered for DNS updates.
+- The Compute Engine rate quota values, and the GCP default quota values.
 - The Azure error code for a vCPU quota, and Compute Engine's error text
   beyond `QUOTA_EXCEEDED`.
-- How Karpenter handles `RequestLimitExceeded`.
+- How Karpenter's launch path retries `RequestLimitExceeded`, and what it logs.
+  Only the error classification and the NodeClass validation requeue were read.
 - OpenCost run against a real CUR.
 - FOCUS 1.1 to 1.5 exports. No sample exists in the repository.
 - How commitments are bought, and what a purchase does to the bill.
@@ -1455,9 +1541,9 @@ The FOCUS lab (section 5b) needs no cluster:
 ```sh
 # Section 5b (steps 4a and 4b): a runner, no cluster. The variables are
 # set at the top of examples/security-lab/labs/10-06-focus.sh.
-curl -fsSL --proto '=https' -o "$ASSET" "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_TAG/$ASSET"
+curl -fsSL --proto '=https' --proto-redir '=https' -o "$ASSET" "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_TAG/$ASSET"
 echo "$ASSET_SHA  $ASSET" | $SHA256 -c -
-curl -fsSL --proto '=https' -o focus.csv.gz "https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-Data/$SAMPLE_COMMIT/FOCUS-1.0/$SAMPLE_FILE"
+curl -fsSL --proto '=https' --proto-redir '=https' -o focus.csv.gz "https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-Data/$SAMPLE_COMMIT/FOCUS-1.0/$SAMPLE_FILE"
 echo "$SAMPLE_SHA  focus.csv.gz" | $SHA256 -c -
 # Load every column as text and read NULL as NULL, then cast only the
 # columns used: read_csv(..., all_varchar=true, nullstr=['NULL', ''])
@@ -1650,21 +1736,22 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
   GKE pricing <https://docs.cloud.google.com/kubernetes-engine/pricing>, and
   the GKE cluster autoscaler
   <https://docs.cloud.google.com/kubernetes-engine/docs/how-to/cluster-autoscaler>.
-- Run, checked 2026-12-21 (section 5b): the [FOCUS-Sample-Data
+- Run, checked 2026-12-21 and 2026-12-22 (section 5b): the [FOCUS-Sample-Data
   repository][focus-sample], its [license file][focus-license], the
   [FOCUS specification releases][focus-releases] and
   [changelog][focus-changelog], the [DuckDB installation page][duckdb-install]
   and the [DuckDB CSV page][duckdb-csv].
-- Cited, not run, checked 2026-12-21 (sections 5c and 5d): the
+- Cited, not run, checked 2026-12-21 and 2026-12-22 (sections 5c and 5d): the
   [OpenCost specification][opencost-spec] and [OpenCost AWS page][opencost-aws];
   the AWS [Savings Plans applying][sp-applying] and [plan types][sp-types]
   pages; the [EKS pricing page][eks-pricing]; the AWS [EC2 On-Demand
-  quotas][ec2-quotas], [EC2 errors][ec2-errors], [EC2 API
+  quotas][ec2-quotas], [Spot quotas][spot-quotas], [EC2 errors][ec2-errors], [EC2 API
   throttling][ec2-throttle], [ENIs and IP addresses][eni-ip], [EKS IP
   optimization][eks-ip-opt], [EBS service quotas][ebs-quotas], [Route 53
   throttling][r53-throttle] and [EKS service quotas][eks-sq] pages; the
-  [ExternalDNS AWS tutorial][externaldns-aws] and the [Karpenter
-  troubleshooting page][karp-trouble]; the Azure [Resource Manager
+  [ExternalDNS AWS tutorial][externaldns-aws], the [Karpenter
+  troubleshooting page][karp-trouble] and Karpenter's [error
+  classification][karp-errors] (v1.15.1 and v1.15.5); the Azure [Resource Manager
   limits][arm-throttle], [AKS quotas][aks-quotas] and
   [SubscriptionRequestsThrottled][aks-throttled] pages; and the GKE
   [quotas][gke-quotas], [Compute Engine API quotas][gce-api-quota] and
@@ -1695,6 +1782,8 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
 [eks-sq]: https://docs.aws.amazon.com/eks/latest/userguide/service-quotas.html
 [eks-gr]: https://docs.aws.amazon.com/general/latest/gr/eks.html
 [karp-createfleet]: https://github.com/aws/karpenter-provider-aws/blob/main/pkg/batcher/createfleet.go
+[karp-errors]: https://github.com/aws/karpenter-provider-aws/blob/v1.15.1/pkg/errors/errors.go
+[spot-quotas]: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-spot-limits.html
 [c-14-06]: ../14-eks-in-production-a-to-z/06-cost-guardrails.md
 [r53-throttle]: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/throttling-api-requests.html
 [externaldns-aws]: https://kubernetes-sigs.github.io/external-dns/latest/docs/tutorials/aws/
