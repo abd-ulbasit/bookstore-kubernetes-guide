@@ -14,11 +14,12 @@
 > a hub, and an `ApplicationSet` that syncs the Bookstore to both with a
 > per-cluster overlay. Sections 6 to 9 then join two kind clusters with a
 > Cilium ClusterMesh: a global Service with a measured failover, and a policy
-> that names the cluster.
+> that names the cluster. Section 10 then runs two cells behind an Envoy
+> router: one cell is stopped, and a tenant moves from one cell to the other.
 
-**Estimated time:** ~60 min read · ~120 min hands-on
+**Estimated time:** ~75 min read · ~150 min hands-on
 **Prerequisites:** [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): App-of-Apps this chapter scales to ApplicationSet · [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md): single-cluster tenancy this chapter contrasts with · [Part 11 ch.04](04-service-mesh.md): mesh federated for cross-cluster
-**You'll know after this:** • choose between single-cluster + namespaces and a fleet for a given driver (blast / region / tenancy / regulatory) · • author an Argo CD ApplicationSet with a cluster generator to roll one config across N clusters · • compare Karmada / Cluster API / Argo CD as fleet-management models · • design cross-cluster service discovery via mesh federation or MCS API · • plan a failover where data-gravity (Postgres) gates the fleet topology · • scope the credential a hub holds for each member, and keep the hub from becoming the fleet's weakest point · • connect two clusters with ClusterMesh, fail a global Service over, and write a policy that names the cluster
+**You'll know after this:** • choose between single-cluster + namespaces and a fleet for a given driver (blast / region / tenancy / regulatory) · • author an Argo CD ApplicationSet with a cluster generator to roll one config across N clusters · • compare Karmada / Cluster API / Argo CD as fleet-management models · • design cross-cluster service discovery via mesh federation or MCS API · • plan a failover where data-gravity (Postgres) gates the fleet topology · • scope the credential a hub holds for each member, and keep the hub from becoming the fleet's weakest point · • connect two clusters with ClusterMesh, fail a global Service over, and write a policy that names the cluster · • run two cells behind a router, stop one, and move a tenant between them
 **Lab tier:** A (kind). Run it only against clusters you own. Sections 0 to
 5 ran against one kind cluster on the lab host. Sections 6 to 8 are a second
 recording, steps 7a to 7q of the transcript, made by the script
@@ -27,8 +28,14 @@ They ran on a GitHub-hosted runner (4 vCPU, about 16 GiB), not on the lab
 host, so the memory figures are the runner's. They use two single-node kind
 clusters with Cilium. They need a Linux host with a local Docker engine and
 about 3 to 4 GiB of memory (an estimate, not measured on a laptop), and they
-should run alone. Section 9 is concepts only. [Cited, not run](#cited-not-run)
-lists what the labs left out.
+should run alone. Section 9 is concepts only. Section 10 is a third recording,
+steps 10a to 10q, made by
+[`11-06-cells.sh`](../examples/security-lab/labs/11-06-cells.sh) on a
+GitHub-hosted runner. It uses two single-node kind clusters without Cilium and
+one Envoy container, and it needs a Linux host with a local Docker engine and
+curl 7.84 or later. The two nodes used about 1 GiB of memory on the runner (a
+laptop was not tried), and the lab should run alone, not next to the ClusterMesh
+lab. [Cited, not run](#cited-not-run) lists what the labs left out.
 
 <!-- tags: multi-cluster, gitops, argo-cd, platform-engineering, dr -->
 
@@ -113,6 +120,10 @@ tools own each; don't conflate them.**
   controller stores a credential for each member. That makes the hub the most
   valuable target in the fleet. The hands-on scopes each member's credential
   before the hub holds it.
+- **A cell is a unit of failure and of data.** A cluster can be a cell. A
+  namespace usually is not, because it shares its cluster's control plane and
+  nodes. ClusterMesh does the opposite of a cell: it joins clusters into one
+  trust domain. [Section 10][sec10] runs two cells behind a router.
 
 The trap to keep in view: **multi-cluster does not make the stateful problem
 disappear; it sharpens it, and it adds cross-cluster networking and
@@ -125,13 +136,15 @@ and the network designed first.
 
 A fleet adds one threat that a single cluster does not have: a credential on
 the hub that reaches every member. Joining two clusters in a mesh adds a
-second, the row for S3 below.
+second, the row for S3 below. Putting cells behind a router adds a third, the
+row for S10.
 
 | ID | Threat | Control taught here | Deeper |
 |----|--------|---------------------|--------|
 | S8 | The hub's token reaches every member, so one stolen Secret opens the whole fleet | A ServiceAccount per member, a Role in the `bookstore` namespace only, and a token that lasts 24 hours ([Fleet credentials](#fleet-credentials-the-hub-is-the-target)) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) for RBAC |
 | TB10 | A token crosses from the hub into a member's API server | The member identity holds nothing cluster-scoped, so the crossing buys one namespace, not the cluster (step 2) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
 | S3 | Once two clusters share a mesh, a Pod in the other cluster passes as a local client | `clustermesh.policyDefaultLocalCluster` stays true, and a CiliumNetworkPolicy in each cluster names the cluster of the client it admits ([section 8](#8-policy-across-the-mesh), steps 7m and 7n) | [Part 02 ch.06](../02-networking/06-network-policies.md), [14.15](../14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md), [11.04](04-service-mesh.md) |
+| S10 | The router picks a tenant's cell from a header the caller sends, so a caller who forges `x-tenant` reaches another tenant's cell | The lab trusts the header as sent, and says so. A real router takes the key from something it verifies, and has no default cell ([section 10](#10-cells-a-router-a-stopped-cell-and-a-moved-tenant), steps 10e and 10h) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
 
 The `clustermesh-apiserver` of each cluster is a new network endpoint that
 holds the mesh state, and no existing row names it. Section 6 shows the connect
@@ -228,7 +241,7 @@ one; (3) register the members with Secrets written by hand; (4) one
 overlay; (5) the cross-cluster networking and data gravity reality, honestly;
 (6) two clusters joined by a Cilium ClusterMesh; (7) a global Service, affinity
 and a measured failover; (8) a policy across the mesh; (9) the MCS API as
-concepts.
+concepts; (10) cells, a router, a stopped cell and a moved tenant.
 
 > **The honest setup story (read first).** Multi-cluster needs at least two
 > clusters. The lab for this chapter had one kind cluster, so the captured run
@@ -249,8 +262,9 @@ concepts.
 > added read-only checks: the chart render with digest pins, the controller's
 > ClusterRole, and the internal kind address. Sections 6 to 8 were run later
 > still, on two kind clusters (steps 7a to 7q, recorded on a GitHub-hosted
-> runner), and they close the transcript. Section 9 covers the MCS API as
-> concepts only, and Submariner is not run.
+> runner). Section 9 covers the MCS API as concepts only, and Submariner is not
+> run. Section 10 is a later recording on a runner too (steps 10a to 10q), and
+> it closes the transcript.
 
 ### 0. The two-cluster requirement (honest, reproducible)
 
@@ -1709,6 +1723,433 @@ Submariner is the other option that section 5 names: an L3 tunnel with its
 own DNS across clusters ([submariner.io](https://submariner.io/)). It is not
 run here.
 
+### 10. Cells: a router, a stopped cell and a moved tenant
+
+Sections 6 to 8 put two clusters in one trust domain. A cell is the opposite:
+it shares nothing with the other cell, and a router in front of the cells
+sends each tenant to one of them. The terms come from the AWS paper on
+cell-based architecture ([AWS cell-based architecture][aws-cells]). It calls a
+cell "a complete workload, with everything needed to operate independently".
+The router is "the thinnest possible layer". The control plane provisions and
+removes cells, and it handles "migrating cell customers". The partition key,
+such as a customer ID, is what the router reads to pick a cell.
+
+The paper's own example is 10 cells serving 100 requests, where one failed cell
+leaves 90% of the requests unaffected. That is the paper's example, and the lab
+does not measure it.
+
+**What this lab uses for a cell.** Each cell is a single-node kind cluster
+with the default CNI, so the two cells reuse the same Pod and Service ranges
+and nothing links them. Each cell runs one small stack: a web tier (busybox
+httpd, pinned by digest) over a PersistentVolume that holds the tenants'
+files, behind a NodePort ([Service docs][k8s-nodeport]). That stack stands in
+for a whole cell. The Bookstore is not run here. The manifests are in
+[`labs/11-06-cells.sh`](../examples/security-lab/labs/11-06-cells.sh), not in
+this chapter. The output below is from that run. The script sets `$A` and `$B`
+to the two contexts (`kind-p11-06-cell-a` and `kind-p11-06-cell-b`), `$NS` to
+the namespace `p11-06-cell`, `$CB` to the cluster name `p11-06-cell-b`,
+`$ROUTER` to the container name `p11-06-router`, and `$work` to a temporary
+directory. The commands are printed as the script ran them, so these names
+appear unexpanded.
+
+```bash
+kind create cluster --config kind-p11-06-cell-a.yaml
+kind create cluster --config kind-p11-06-cell-b.yaml
+```
+
+<!-- gate: output -->
+```text
+kind-p11-06-cell-a
+kind-p11-06-cell-b
+node/p11-06-cell-a-control-plane condition met
+node/p11-06-cell-b-control-plane condition met
+cell a: p11-06-cell-a-control-plane Ready v1.37.0
+cell b: p11-06-cell-b-control-plane Ready v1.37.0
+```
+
+The stack goes into each cell, in a namespace labelled
+`pod-security.kubernetes.io/enforce=restricted`. The Deployment carries the
+baseline of [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline), and the
+fragment below shows its security fields as the script sets them. It has no
+`kind:` because it is not a whole manifest. The ServiceAccount of the store
+sets `automountServiceAccountToken: false` as well.
+
+```yaml
+# Fragment of the store Deployment in labs/11-06-cells.sh
+spec:
+  template:
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+```
+
+The output shows the namespace enforcing `restricted`, a bound
+PersistentVolumeClaim, a NodePort service and the two NetworkPolicies of cell b.
+
+```bash
+for c in $A $B; do
+  kubectl --context $c apply -f cellstack.yaml 2>&1 | grep -E 'namespace|deployment|service/' | sed "s/^/$c: /"
+done
+```
+
+<!-- gate: output -->
+```text
+cell a namespace p11-06-cell: enforce=restricted
+cell b: persistentvolumeclaim/data Bound
+cell b: service/store NodePort
+cell b: networkpolicy.networking.k8s.io/allow-router app=store
+cell b: networkpolicy.networking.k8s.io/default-deny <none>
+```
+
+Tenants t1 and t2 live in cell a, and t3 and t4 live in cell b. Neither cell
+holds the other's tenants.
+
+```bash
+echo "cell a holds: $(kubectl --context $A -n $NS exec deploy/store -- ls /data | tr '\n' ' ')"
+echo "cell b holds: $(kubectl --context $B -n $NS exec deploy/store -- ls /data | tr '\n' ' ')"
+```
+
+<!-- gate: output -->
+```text
+cell a holds: t1 t2 
+cell b holds: t3 t4 
+```
+
+**The cell's NetworkPolicy, shown working.** Step 10g is deliberate. A Pod in
+another namespace asks cell a for t1's balance, and the cell's policies refuse
+it. The script then deletes both policies, and the same request is answered.
+It applies them again, and the request is refused again. The run shows that
+this CNI enforced the policy. It does not test the allow rule against other
+sources. The rule admits the Docker network named `kind`, where the router and
+both nodes sit, so on a cloud it would name the router's addresses instead. The
+policy model is in [Part 02 ch.06](../02-networking/06-network-policies.md).
+
+```bash
+kubectl --context $A apply -f probe.yaml | grep pod/
+kubectl --context $A -n p11-06-probe exec probe -- wget -q -T 5 -O- http://store.$NS.svc.cluster.local:8080/t1/balance; echo "exit code: $?"
+kubectl --context $A -n $NS delete networkpolicy default-deny allow-router
+kubectl --context $A apply -f cellstack.yaml | grep networkpolicy
+```
+
+<!-- gate: output -->
+```text
+pod/probe created
+pod/probe condition met
+wget: download timed out
+command terminated with exit code 1
+exit code: 1
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io "default-deny" deleted from p11-06-cell namespace
+networkpolicy.networking.k8s.io "allow-router" deleted from p11-06-cell namespace
+t1 balance 100
+exit code: 0
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-router created
+wget: download timed out
+command terminated with exit code 1
+exit code: 1
+```
+
+**The router.** The router is an Envoy 1.40.2 container on the kind network.
+It runs the distroless image that
+[Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md)
+pins. Its bootstrap sets a `path_config_source` on the route file with
+`poll_interval: 1s`. Envoy rereads the file once a second and applies it when
+the parsed contents change. Envoy's docs say that only a move replaces the file
+atomically, so the lab moves a new file into place
+([PathConfigSource][envoy-cs]).
+
+Each tenant is a route with a match on the `x-tenant` header. Step 10m shows the
+entry for t2 once cell b serves it. The entry carries a cluster, a prefix
+rewrite and a response header that names the cell.
+
+<!-- gate: output -->
+```text
+- match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
+route: {cluster: cell_b, prefix_rewrite: "/t2/"}
+response_headers_to_add: [{header: {key: x-cell, value: "b"}}]
+```
+
+Step 10l shows the entry for a tenant that is being moved. The router answers
+it with a 503 of its own, and the request never reaches a cell.
+
+<!-- gate: output -->
+```text
+- match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
+direct_response: {status: 503, body: {inline_string: "tenant t2 is being moved, retry shortly\n"}}
+```
+
+Step 10e checks the router's configuration with `--mode validate` first, then
+starts the router with hardening flags.
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" -v "$work/envoy:/etc/envoy:ro" "$ENVOY" --mode validate -c /etc/envoy/envoy.yaml --log-level error
+docker run -d --name $ROUTER --network kind --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 256 -p "$LOOP:$PORT:8080" -v "$work/envoy:/etc/envoy:ro" "$ENVOY" -c /etc/envoy/envoy.yaml --log-level warning --disable-hot-restart --file-flush-interval-msec 100 >/dev/null
+docker inspect $ROUTER --format 'router: user={{.Config.User}} readonly-rootfs={{.HostConfig.ReadonlyRootfs}} cap-drop={{.HostConfig.CapDrop}} memory={{.HostConfig.Memory}} network={{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}'
+```
+
+<!-- gate: output -->
+```text
+configuration '/etc/envoy/envoy.yaml' OK
+router: user=1001:1001 readonly-rootfs=true cap-drop=[ALL] memory=268435456 network=kind
+routes: t1=a t2=a t3=b t4=b
+```
+
+The flags are the hardening. The router runs as the user who started the
+script, which was UID 1001 on the runner, not root. Its root filesystem is
+read-only, with a tmpfs for `/tmp`. All Linux capabilities are
+dropped, and `no-new-privileges` stops a process from gaining more. Memory is
+capped at 256 MiB and processes at 256. The port is published on the loopback
+address (`$LOOP`) only. The `docker inspect` line reads those settings back from
+the running container.
+
+Step 10f sends each tenant through the one endpoint. Each request lands in its
+own cell, and the access log names the upstream.
+
+<!-- gate: output -->
+```text
+t1 /balance -> 200 cell=a | t1 balance 100 
+t2 /balance -> 200 cell=a | t2 balance 200 
+t3 /balance -> 200 cell=b | t3 balance 300 
+t4 /balance -> 200 cell=b | t4 balance 400 
+# ...
+tenant=t1 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t2 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t3 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t4 upstream=cell_b code=200 flags=- detail=via_upstream
+```
+
+**The threat is the header.** The router picks the cell from `x-tenant`, and
+the lab trusts that header as sent. A caller who sends another tenant's name
+reaches that tenant's cell. A real router must take the key from something it
+verifies, such as a token it checks or a host name it has issued. The lab has
+no TLS, so nothing here stops a forged header or a read of it on the wire. Step
+10h, deliberate, shows the default the lab does refuse. A tenant the router
+does not know, and a request with no tenant, both get no cell. There is no
+default cell to fall back to.
+
+<!-- gate: output -->
+```text
+t9 /balance -> 404 cell= | no cell for this tenant 
+no x-tenant header -> 404
+tenant=t9 upstream=- code=404 flags=- detail=direct_response
+tenant=- upstream=- code=404 flags=- detail=direct_response
+```
+
+**One cell stops.** Step 10i is deliberate. The script stops the node container
+of cell b. Tenants t1 and t2, in cell a, still get 200. Tenants t3 and t4 get
+503 with "no healthy upstream". Envoy's access log flags those requests UH,
+which means no healthy upstream hosts in the cluster ([substitution
+formatter][envoy-fmt]). Two of four tenants are answered. Step 10j starts the
+node again. t3 reads its balance from the same volume, so the data survived.
+
+```bash
+docker stop $CB-control-plane
+docker start $CB-control-plane
+```
+
+<!-- gate: output -->
+```text
+t1 /balance -> 200 cell=a | t1 balance 100 
+t2 /balance -> 200 cell=a | t2 balance 200 
+t3 /balance -> 503 cell=b | no healthy upstream
+t4 /balance -> 503 cell=b | no healthy upstream
+tenant=t1 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t2 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t3 upstream=cell_b code=503 flags=UH detail=no_healthy_upstream
+tenant=t4 upstream=cell_b code=503 flags=UH detail=no_healthy_upstream
+tenants answered: 2 of 4
+```
+
+<!-- gate: output -->
+```text
+node/p11-06-cell-b-control-plane condition met
+t1 /balance -> 200 cell=a | t1 balance 100 
+t2 /balance -> 200 cell=a | t2 balance 200 
+t3 /balance -> 200 cell=b | t3 balance 300 
+t4 /balance -> 200 cell=b | t4 balance 400 
+```
+
+This is an orderly stop of one node container. It is not a regional outage, a
+lost disk or a network partition. One run gives no recovery time, and four
+tenants give a count, not a rate. The same stop with all four tenants in one
+cluster would fail all four, because that cluster's only node is the one
+stopped. Cells exist to avoid that case.
+
+**Shuffle sharding as arithmetic.** Step 10k is an enumeration. It is not a
+test on the cluster, and it runs with `python3 -I`. With eight workers and
+shards of two, there are 28 possible shuffle shards, and each tenant gets one.
+One bad tenant takes down the two workers of its shard. Of the 28 shards, 1
+shares both workers with it, 12 share one and 15 share none. Two tenants given
+shards at random hold the same one in 28 of 784 pairs, which is 1 in 28. The AWS
+article uses the same eight-worker example and the same 28 and "1/28th" figures
+([shuffle sharding article][aws-shuffle]).
+
+Plain sharding puts the eight workers in four shards of two. One bad tenant
+takes down one shard, which is 25.0% of tenants. With shuffle sharding, 3.6%
+of tenants lose both workers. The other tenants keep a worker only if their
+clients retry against another one, which is the article's caveat. The 100-worker
+figure below is the script's own, computed with `math.comb`. The article gives
+no figure for it.
+
+<!-- gate: output -->
+```text
+8 workers, shards of 2: 28 shuffle shards, C(8,2)
+one shard per tenant; a bad tenant takes down its two workers; every other shard shares:
+  2 of its workers with the bad tenant's shard: 1 of 28 shards
+  1 of its workers with the bad tenant's shard: 12 of 28 shards
+  0 of its workers with the bad tenant's shard: 15 of 28 shards
+two tenants given a shard at random hold the same one: 28 of 784 pairs, 1 in 28
+plain sharding, 4 shards of 2 workers: the bad tenant takes down 1 of 4 shards, 25.0% of tenants
+shuffle sharding: 3.6% of tenants lose both workers; the rest keep at least one
+100 workers, shards of 5: 75,287,520 shuffle shards
+```
+
+Cells and shuffle sharding do different jobs. A cell isolates state: a tenant's
+data lives in one cell. Shuffle sharding spreads the stateless capacity inside
+a cell. A real system needs a stable hash from tenant to shard, and clients that
+retry another worker. Neither number here comes from load on a live system.
+
+**Moving one tenant between cells.** Steps 10l to 10o move t2 from cell a to
+cell b. The order matters, so the lab also shows a wrong order. The steps are
+drain, copy, check, flip and remove.
+
+Step 10l writes an order to cell a, then drains t2. Only t2's requests are
+refused, and the other three tenants still get 200.
+
+```bash
+kubectl --context $A -n $NS exec deploy/store -- sh -c "echo 't2 order 1002' >> /data/t2/orders"
+```
+
+<!-- gate: output -->
+```text
+t2 /orders -> 200 cell=a | t2 order 1001 t2 order 1002 
+- match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
+direct_response: {status: 503, body: {inline_string: "tenant t2 is being moved, retry shortly\n"}}
+```
+
+<!-- gate: output -->
+```text
+t1 /balance -> 200 cell=a | t1 balance 100 
+t2 /balance -> 503 cell= | tenant t2 is being moved, retry shortly 
+t3 /balance -> 200 cell=b | t3 balance 300 
+t4 /balance -> 200 cell=b | t4 balance 400 
+tenant=t1 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t2 upstream=- code=503 flags=- detail=direct_response
+tenant=t3 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t4 upstream=cell_b code=200 flags=- detail=via_upstream
+```
+
+Step 10m is deliberate. It flips the route to cell b before the copy. Cell b has
+no data for t2, so cell b answers 404. The script then drains t2 again.
+
+<!-- gate: output -->
+```text
+- match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
+route: {cluster: cell_b, prefix_rewrite: "/t2/"}
+response_headers_to_add: [{header: {key: x-cell, value: "b"}}]
+```
+
+<!-- gate: output -->
+```text
+t2 /orders -> 404 cell=b | <HTML><HEAD><TITLE>404 Not Found</TITLE></HEAD> <BODY><H1>40
+- match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
+direct_response: {status: 503, body: {inline_string: "tenant t2 is being moved, retry shortly\n"}}
+```
+
+Step 10n copies the tenant's files through two `kubectl exec` sessions, then
+prints a checksum of the tree on each side. The two sums must match before the
+route flips.
+
+```bash
+kubectl --context $A -n $NS exec deploy/store -- tar -C /data -cf - t2 | kubectl --context $B -n $NS exec -i deploy/store -- tar -C /data -xf -
+echo "tree of t2 in cell a: $(tree_sha $A)"
+echo "tree of t2 in cell b: $(tree_sha $B)"
+```
+
+<!-- gate: output -->
+```text
+tree of t2 in cell a: 851b9b4f5810be2d
+tree of t2 in cell b: 851b9b4f5810be2d
+```
+
+Step 10o flips the route to cell b, then removes the old copy. The route entry
+is the one from step 10m, now live. The removal is the last step, and it runs
+only after the flip answers.
+
+```bash
+kubectl --context $A -n $NS exec deploy/store -- rm -r /data/t2
+```
+
+<!-- gate: output -->
+```text
+t1 /balance -> 200 cell=a | t1 balance 100 
+t2 /balance -> 200 cell=b | t2 balance 200 
+t3 /balance -> 200 cell=b | t3 balance 300 
+t4 /balance -> 200 cell=b | t4 balance 400 
+t2 /orders -> 200 cell=b | t2 order 1001 t2 order 1002 
+cell a holds: t1 
+cell b holds: t2 t3 t4 
+```
+
+The drain is the router refusing t2. It does not fence cell a. A writer that
+goes around the router can still write to cell a, and the lab does not stop
+one. Fencing <!-- link-later: 11.16 --> is the step that does that. The copy is
+a tar of files, not a replicated database. The script has no handling for a
+failure halfway, so a copy that stops in the middle, or a write that lands
+during the copy, is not recovered by these steps. In the AWS paper's design,
+the control plane owns this procedure.
+
+**Footprint and cleanup.** Step 10p measures the two nodes and the router. The
+router used 15.85 MiB. The nodes used 476.5 MiB and 552.4 MiB, about 1.0 GiB
+together. The runner recorded these figures. No laptop run was made, so a small
+machine is not measured here. Step 10q deletes the router and both clusters,
+then checks the host for what they left behind.
+
+```bash
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p11-06-')
+cat /proc/pressure/memory
+```
+
+<!-- gate: output -->
+```text
+NAME                          MEM USAGE / LIMIT
+p11-06-router                 15.85MiB / 256MiB
+p11-06-cell-b-control-plane   476.5MiB / 15.61GiB
+p11-06-cell-a-control-plane   552.4MiB / 15.61GiB
+```
+
+<!-- gate: output -->
+```text
+some avg10=0.00 avg60=0.00 avg300=0.00 total=7
+full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+```
+
+<!-- gate: output -->
+```text
+p11-06-router
+Deleting cluster "p11-06-cell-a" ...
+Deleted nodes: ["p11-06-cell-a-control-plane"]
+Deleting cluster "p11-06-cell-b" ...
+Deleted nodes: ["p11-06-cell-b-control-plane"]
+containers left: 0
+clusters of this lab left: 0
+```
+
 ## How it works under the hood
 
 - **ApplicationSet is a controller that generates Applications.** It watches
@@ -1884,6 +2325,16 @@ constantly. Four rules keep one leak from becoming a fleet-wide compromise.
 > These limits and duties are from Cilium's setup page, and the lab ran none of
 > them.
 
+> **In production: make the cell the unit of failure, and decide its key before
+> the second cell.** Keep the router the thinnest layer. It routes on the
+> partition key, holds no tenant data, and takes that key from something it
+> verifies. Make the cell the unit of deployment and of capacity, so that a bad
+> release or a poison request stops in one cell ([AWS paper][aws-cells]).
+> Decide the partition key and the control plane that provisions and moves
+> cells before the second cell exists. Move a tenant in order: drain, copy,
+> verify, flip, fence <!-- link-later: 11.16 -->, remove. Provider-level
+> routers and regional cells were not run here.
+
 ## Cited, not run
 
 The labs did not run the following. Each item names what is missing and where
@@ -1897,6 +2348,26 @@ the evidence is.
   section 9 states both and claims no maturity.
 - **Submariner.** It is named as an alternative and not run
   ([submariner.io](https://submariner.io/)).
+- **A provider-scale cell router and a regional cell.** Section 10 runs one
+  router and two cells on one runner. Cross-region latency is not shown, and
+  the only failure is an orderly `docker stop` of one node. A lost cluster, a
+  lost disk and a network partition were not tried.
+- **Online migration under writes, and fencing.** The move stops no writer and
+  fences nothing; the drain is the router's refusal. Fencing
+  <!-- link-later: 11.16 --> and replication under live writes were not run.
+  A failure halfway through the copy was not run either.
+- **Shuffle sharding on a live system.** The 28, 1/28th and 75,287,520 figures
+  are arithmetic from step 10k. No traffic was spread across shuffle shards.
+  The 10 workers and shards of 3 case in the questions is computed by hand,
+  not enumerated.
+- **The `poll_interval` reload.** The router's route file is read with
+  `poll_interval: 1s`, not with `watched_directory`. In a local try on macOS
+  under Colima, a move into a watched directory did not reload the
+  configuration. That try is not recorded, and no step in this chapter shows
+  it. Envoy's own docs describe `watched_directory` for moves
+  ([PathConfigSource][envoy-cs]).
+- **Cells next to ClusterMesh.** The two labs are each heavy, and the cells
+  script says to run them apart. Running them together was not tried.
 - **The loss of a whole cluster.** Section 7 scales a Deployment to zero, which
   removes the endpoints in an orderly way. A step that stopped B's
   `clustermesh-apiserver` to show that A keeps its cached remote endpoints was
@@ -1914,6 +2385,8 @@ the evidence is.
   cilium-1.20.5. The lab ran neither.
 - **A laptop run.** The ClusterMesh recording is from a GitHub-hosted runner
   (4 vCPU, about 16 GiB). The 3 to 4 GiB figure for a laptop is an estimate.
+  The cells recording is from a runner too. Its figures (about 1.0 GiB for the
+  two nodes, 15.85 MiB for the router) are not measured on a laptop or on macOS.
 
 [cilium-mcs]: https://docs.cilium.io/en/v1.20/network/clustermesh/mcsapi/
 [kep-1645]: https://github.com/kubernetes/enhancements/blob/master/keps/sig-multicluster/1645-multi-cluster-services-api/README.md
@@ -1964,6 +2437,15 @@ kubectl --context $A -n $NS annotate service web service.cilium.io/affinity=loca
 #   matchLabels: {app: client, io.cilium.k8s.policy.cluster: p11-06-a}
 ```
 
+```sh
+# Two cells and a router (section 10): the router, then the move of one tenant
+docker run -d --name $ROUTER --network kind --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 256 -p "$LOOP:$PORT:8080" -v "$work/envoy:/etc/envoy:ro" "$ENVOY" -c /etc/envoy/envoy.yaml --log-level warning --disable-hot-restart --file-flush-interval-msec 100 >/dev/null
+# copy the tenant, then compare the two checksums before the flip
+kubectl --context $A -n $NS exec deploy/store -- tar -C /data -cf - t2 | kubectl --context $B -n $NS exec -i deploy/store -- tar -C /data -xf -
+echo "tree of t2 in cell a: $(tree_sha $A)"
+echo "tree of t2 in cell b: $(tree_sha $B)"
+```
+
 Checklist:
 
 - [ ] Multi-cluster adopted for a **forcing function** (blast radius / region
@@ -1996,6 +2478,12 @@ Checklist:
       purpose ([section 8](#8-policy-across-the-mesh))
 - [ ] Fleet **observability + policy** aggregated/uniform across members;
       every CRD manifest carries the **CRD-intrinsic** dry-run note
+- [ ] A **router** that takes the tenant key from something it verifies, with
+      **no default cell**: a request it cannot place gets a 404, not a guess
+- [ ] A **drain** before the copy and a **checksum match** before the flip;
+      the old copy is removed only after the flip answers
+- [ ] A **cell stopped as a game day** before production, with the answered
+      count written down (one node stopped is not a regional outage)
 
 ## Test your understanding
 
@@ -2075,6 +2563,38 @@ Checklist:
 
    </details>
 
+9. **Security: the router sends each request to the cell named in
+   `x-tenant`. What can a caller do with that header, what is the control,
+   and what does the 404 in step 10h show?**
+   <details><summary>Show answer</summary>
+
+   (1) A caller who sends another tenant's name reaches that tenant's cell,
+   because the lab trusts the header as sent. (2) The control is a key the
+   router takes from something it verifies, such as a token it checks or a
+   host name it has issued. The router refuses a key it cannot verify. The lab
+   has no TLS and does not do this, so it shows the gap, not the fix. (3) The
+   404 shows the default the lab does refuse: an unknown tenant and a request
+   with no header both get no cell, and there is no default cell to fall back
+   to. A known tenant's header can still be forged, so the 404 closes one gap
+   and not the other.
+
+   </details>
+
+10. **Hands-on: with 10 workers and shards of 3, how many shuffle shards are
+    there, what share of tenants lose all three workers to one bad tenant,
+    and what does that share assume?**
+    <details><summary>What you should see</summary>
+
+    `python3 -c 'from math import comb; print(comb(10,3))'` gives 120 shuffle
+    shards. Only the bad tenant's own shard holds all three of its workers, so
+    1 tenant in 120, about 0.8%, loses all three if each tenant holds one shard
+    at random. That share
+    assumes random assignment of shards, clients that retry another worker, and
+    a stable hash from tenant to shard. The lab's enumeration (step 10k) ran for
+    8 workers and shards of 2, so the 10 and 3 case was not run.
+
+    </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.2: "Deployment Models"** (single
@@ -2103,8 +2623,30 @@ Checklist:
   [policy][cilium-pol] and [MCS API][cilium-mcs]; the
   [cilium-cli v0.20.3 release][cilium-cli]; and
   [KEP-1645, Multi-Cluster Services API][kep-1645].
+- **AWS, cell-based architecture** (the cell, the router and the control plane
+  as defined in section 10): [what is a cell-based architecture][aws-cells],
+  AWS Well-Architected, "Reducing the scope of impact with cell-based
+  architecture".
+- **AWS Builders' Library, "Workload isolation using shuffle sharding"**: the
+  eight-worker example and the 1/28th figure, at
+  [the article][aws-shuffle].
+- **Envoy v1.40.2, `config_source.proto`**: the `PathConfigSource` fields
+  `path` and `poll_interval`, and why only a move is atomic:
+  [PathConfigSource][envoy-cs]. The UH response flag is in the
+  [substitution formatter docs][envoy-fmt].
+- **Kubernetes, Service**: the NodePort type and its port range:
+  [Services][k8s-nodeport].
+- **kindnet, network policies**: the default CNI of kind and its
+  NetworkPolicy support: [kindnet network policies][kindnet-np].
 
 [cilium-setup]: https://docs.cilium.io/en/v1.20/network/clustermesh/setup/index.html
 [cilium-aff]: https://docs.cilium.io/en/v1.20/network/clustermesh/affinity/
 [cilium-pol]: https://docs.cilium.io/en/v1.20/network/clustermesh/policy/
 [cilium-cli]: https://github.com/cilium/cilium-cli/releases/tag/v0.20.3
+[sec10]: #10-cells-a-router-a-stopped-cell-and-a-moved-tenant
+[aws-cells]: https://docs.aws.amazon.com/wellarchitected/latest/reducing-scope-of-impact-with-cell-based-architecture/what-is-a-cell-based-architecture.html
+[aws-shuffle]: https://builder.aws.com/content/3F06NpJ8YeoIGP8VHTw4n81pFn8/workload-isolation-using-shuffle-sharding
+[envoy-cs]: https://www.envoyproxy.io/docs/envoy/v1.40.2/api-v3/config/core/v3/config_source.proto
+[envoy-fmt]: https://www.envoyproxy.io/docs/envoy/v1.40.2/configuration/advanced/substitution_formatter
+[k8s-nodeport]: https://kubernetes.io/docs/concepts/services-networking/service/
+[kindnet-np]: https://kindnet.sigs.k8s.io/docs/user/network-policies/
