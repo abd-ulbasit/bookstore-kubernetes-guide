@@ -1,0 +1,345 @@
+# Runner recording for 07-delivery/09-ci-engines-on-kubernetes-jenkins-and-gitlab-ci.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857314441 (attempt 1)
+# Commit: 451d3e66f0c3310f75e07b9f39cb5c8705234d81
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/07-09.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part A: Jenkins on kind, configured as code
+## step 1: the cluster, and a host that lets a rootless builder create a user namespace
+$ kubectl get nodes
+NAME                      STATUS   ROLES           AGE   VERSION
+bookstore-control-plane   Ready    control-plane   37s   v1.37.0
+
+$ kubectl version -o json | jq -r '"server " + .serverVersion.gitVersion'
+server v1.37.0
+
+$ helm version --template '{{.Version}}{{"\n"}}'
+v3.22.1
+
+this runner VM restricts unprivileged user namespaces (Ubuntu 24.04 and later); the VM is thrown away, so the lab lifts it
+$ sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+kernel.apparmor_restrict_unprivileged_userns = 0
+
+## step 2: three namespaces: the controller and the registry at restricted, the agents at privileged with a baseline warning
+$ kubectl apply -f namespaces.yaml
+namespace/p07-09-jenkins created
+namespace/p07-09-registry created
+namespace/p07-09-builds created
+
+$ kubectl apply -f netpol.yaml 2>&1 | wc -l
+5
+
+$ kubectl get ns p07-09-jenkins p07-09-registry p07-09-builds -L pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/warn
+NAME              STATUS   AGE   ENFORCE      WARN
+p07-09-jenkins    Active   0s    restricted   restricted
+p07-09-registry   Active   0s    restricted   restricted
+p07-09-builds     Active   0s    privileged   baseline
+
+## step 3: a registry with a password, and the credential as a Kubernetes Secret (its password is never printed)
+$ kubectl apply -f registry.yaml
+serviceaccount/registry created
+deployment.apps/registry created
+service/registry created
+
+$ kubectl -n p07-09-registry rollout status deploy/registry --timeout=180s
+Waiting for deployment "registry" rollout to finish: 0 of 1 updated replicas are available...
+deployment "registry" successfully rolled out
+
+$ kubectl -n p07-09-builds get secret registry-push -o json | jq -c '{name: .metadata.name, keys: (.data|keys)}'
+{"name":"registry-push","keys":["config.json","password","username"]}
+
+# the registry answers 401 to a request with no credential, 200 with the Secret's
+$ curl -s -m 5 -o /dev/null -w 'no credential: HTTP %{http_code}\n' http://127.0.0.1:15000/v2/
+no credential: HTTP 401
+
+$ curl -s -m 5 -o /dev/null -w 'with credential: HTTP %{http_code}\n' -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/
+with credential: HTTP 200
+
+## step 4: the builder Pod against each Pod Security level, then the rootless user namespace itself
+# deliberate: the builder's securityContext against the restricted namespace (server dry run)
+$ kubectl apply --dry-run=server -f probe-restricted.yaml
+Error from server (Forbidden): error when creating "probe-restricted.yaml": pods "probe-restricted" is forbidden: violates PodSecurity "restricted:latest": forbidden AppArmor profile (container "buildkit" must not set AppArmor profile type to "Unconfined"), allowPrivilegeEscalation != false (container "buildkit" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "buildkit" must not include "SETGID", "SETUID" in securityContext.capabilities.add), seccompProfile (container "buildkit" must not set securityContext.seccompProfile.type to "Unconfined")
+
+# the same Pod in the privileged namespace is admitted, with a baseline warning
+$ kubectl apply -f probe-esc.yaml
+Warning: would violate PodSecurity "baseline:latest": forbidden AppArmor profile (container "buildkit" must not set AppArmor profile type to "Unconfined"), seccompProfile (container "buildkit" must not set securityContext.seccompProfile.type to "Unconfined")
+pod/probe-esc created
+
+# deliberate: with allowPrivilegeEscalation false the image's setuid newuidmap cannot map user IDs
+$ kubectl apply -f probe-noesc.yaml
+Warning: would violate PodSecurity "baseline:latest": forbidden AppArmor profile (container "buildkit" must not set AppArmor profile type to "Unconfined"), seccompProfile (container "buildkit" must not set securityContext.seccompProfile.type to "Unconfined")
+pod/probe-noesc created
+
+$ kubectl -n p07-09-builds get pods -l app=builder-probe
+NAME          READY   STATUS      RESTARTS   AGE
+probe-esc     0/1     Completed   0          6s
+probe-noesc   0/1     Error       0          6s
+
+$ echo "--- probe-esc (allowPrivilegeEscalation true)"; kubectl -n p07-09-builds logs probe-esc | head -5
+--- probe-esc (allowPrivilegeEscalation true)
+0
+         0       1000          1
+         1     100000      65536
+
+$ echo "--- probe-noesc (allowPrivilegeEscalation false)"; kubectl -n p07-09-builds logs probe-noesc | head -5
+--- probe-noesc (allowPrivilegeEscalation false)
+[rootlesskit:parent] error: failed to setup UID/GID map: newuidmap 20 [0 1000 1 1 100000 65536] failed: newuidmap: Could not set caps
+: exit status 1
+
+check: the rootless builder maps a user namespace when escalation is allowed: ok
+
+## step 5: Jenkins from its chart: the digest check, then helm install with the values file and the job as code
+chart jenkins 5.15.20: sha256 4de87517d4a04b4f... matches the index and the pin
+
+$ helm upgrade --install j ./jenkins-5.15.20.tgz -n p07-09-jenkins -f values.yaml --set-file controller.JCasC.configScripts.jobs=jobs.yaml --wait --timeout 9m 2>&1 | grep -E '^(NAME|STATUS|REVISION|Release|Error)'
+Release "j" does not exist. Installing it now.
+NAME: j
+NAMESPACE: p07-09-jenkins
+STATUS: deployed
+REVISION: 1
+
+helm returned 47 seconds after the install started
+
+$ kubectl -n p07-09-jenkins get pods,pvc
+NAME              READY   STATUS    RESTARTS   AGE
+pod/j-jenkins-0   2/2     Running   0          49s
+
+NAME                              STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/j-jenkins   Bound    pvc-7c44f324-4df5-4ca4-8900-9e47a97fd9ed   2Gi        RWO            standard       <unset>                 49s
+
+$ kubectl -n p07-09-jenkins get pod j-jenkins-0 -o json | jq -r '.spec.containers[] | "\(.name): image \(.image | split("@")[1][0:19])... readOnlyRootFilesystem=\(.securityContext.readOnlyRootFilesystem) allowPrivilegeEscalation=\(.securityContext.allowPrivilegeEscalation) seccomp=\(.securityContext.seccompProfile.type) drop=\(.securityContext.capabilities.drop // [] | join(","))"'
+jenkins: image sha256:4d85f6cf5a89... readOnlyRootFilesystem=true allowPrivilegeEscalation=false seccomp=RuntimeDefault drop=ALL
+config-reload: image sha256:50fd64ea92f7... readOnlyRootFilesystem=true allowPrivilegeEscalation=false seccomp=RuntimeDefault drop=ALL
+
+$ kubectl -n p07-09-jenkins exec j-jenkins-0 -c jenkins -- printenv JAVA_OPTS
+-Dcasc.reload.token=j-jenkins-0 -Xms256m -Xmx768m
+
+## step 6: configuration as code: what the running controller says it was configured with
+$ jcurl "$J/api/json?tree=description,numExecutors,mode" | jq -c .
+{"_class":"hudson.model.Hudson","mode":"NORMAL","numExecutors":0,"description":"07.09 lab: this controller is configured as code"}
+
+$ jcurl "$J/job/catalog-ci/api/json?tree=name,description,buildable" | jq -c .
+{"_class":"org.jenkinsci.plugins.workflow.job.WorkflowJob","description":"07.09: test, rootless build, push, record the digest","name":"catalog-ci","buildable":true}
+
+$ kubectl -n p07-09-jenkins get cm j-jenkins-jenkins-jcasc-config -o jsonpath='{.data.jcasc-default-config\.yaml}' | grep -E 'namespace:|restrictedPssSecurityContext|jenkinsUrl|jenkinsTunnel|idleMinutes|serverUrl'
+      jenkinsUrl: "http://j-jenkins.p07-09-jenkins.svc.cluster.local:8080"
+      jenkinsTunnel: "j-jenkins-agent.p07-09-jenkins.svc.cluster.local:50000"
+      namespace: "p07-09-builds"
+      restrictedPssSecurityContext: true
+      serverUrl: "https://kubernetes.default"
+          namespace: "p07-09-builds"
+          idleMinutes: 0
+
+# the plugin set the install resolved: the five pins and what they pulled in
+$ jcurl "$J/pluginManager/api/json?depth=1&tree=plugins[shortName,version]" | jq -r '.plugins | length as $n | "installed plugins: \($n)", (.[] | select(.shortName | IN("kubernetes","workflow-aggregator","git","configuration-as-code","job-dsl","credentials","workflow-job")) | "\(.shortName):\(.version)")' | sort
+configuration-as-code:2160.v83dd55ee0c65
+credentials:1526.v40935b_b_7199d
+git:5.11.1
+installed plugins: 70
+job-dsl:3759.v91c1108cc4dd
+kubernetes:4568.v451eb_61b_83ea_
+workflow-aggregator:608.v67378e9d3db_1
+workflow-job:1624.ve973eb_34e031
+
+## step 7: what the controller and the agent ServiceAccount may do
+$ kubectl auth can-i create pods -n p07-09-builds --as=system:serviceaccount:p07-09-jenkins:j-jenkins
+yes
+
+$ kubectl auth can-i get secrets -n p07-09-builds --as=system:serviceaccount:p07-09-jenkins:j-jenkins
+no
+
+$ kubectl auth can-i create pods -n p07-09-jenkins --as=system:serviceaccount:p07-09-jenkins:j-jenkins
+no
+
+$ kubectl auth can-i get secrets -n p07-09-builds --as=system:serviceaccount:p07-09-builds:p07-09-agent
+no
+
+$ kubectl auth can-i create pods -n p07-09-builds --as=system:serviceaccount:p07-09-builds:p07-09-agent
+no
+
+$ kubectl -n p07-09-builds get role,rolebinding -o name
+role.rbac.authorization.k8s.io/j-jenkins-schedule-agents
+rolebinding.rbac.authorization.k8s.io/j-jenkins-schedule-agents
+
+## step 8: the NetworkPolicy at work: the registry from the builds namespace and from the Jenkins namespace
+$ echo "from p07-09-builds (allowed by the policy; no credential): $(kubectl -n p07-09-builds logs nettest 2>&1 | tail -1)"
+from p07-09-builds (allowed by the policy; no credential): HTTP 401
+
+$ echo "from p07-09-jenkins (deliberate, no allow rule): $(kubectl -n p07-09-jenkins logs nettest 2>&1 | tail -1)"
+from p07-09-jenkins (deliberate, no allow rule): HTTP 000
+
+## step 9: a build: an agent Pod appears, runs four stages and is removed
+trigger: HTTP 201
+
+t=9s agent Pods in p07-09-builds: catalog-ci-1-q3vs0-vp2gc-r623l Pending
+t=17s agent Pods in p07-09-builds: catalog-ci-1-q3vs0-vp2gc-r623l Running
+build 1 finished: SUCCESS after 110 seconds
+memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp 81 MiB, go 662 MiB, buildkit 571 MiB
+the kind node container (docker stats working set), highest sample while the agent Pod ran: 2413 MiB
+
+$ grep -E 'checked out|^\[Pipeline\] \{ \(|ok[[:space:]]+github|coverage:|built: sha256|registry says|Finished:' console.txt | cut -c1-150
+[Pipeline] { (checkout)
++ git log -1 --format=checked out %h
+checked out 9785fb0
+[Pipeline] { (test)
+ok      github.com/bookstore/catalog    0.006s  coverage: 6.2% of statements
+[Pipeline] { (build and push)
++ echo 'built: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2'
+built: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
+[Pipeline] { (record the digest)
++ echo registry says: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
+registry says: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
+Finished: SUCCESS
+
+check: the pipeline succeeded: ok
+
+$ kubectl -n p07-09-builds get pods
+No resources found in p07-09-builds namespace.
+
+## step 10: the digest: the build's artifact, and the registry read independently
+$ echo "artifact digest.txt: $(cat digest-artifact.txt)"
+artifact digest.txt: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
+
+$ echo "registry manifest:   $(cat digest-registry.txt)"
+registry manifest:   sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
+
+$ curl -s -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/_catalog
+{"repositories":["bookstore/catalog"]}
+
+$ curl -s -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/bookstore/catalog/tags/list
+{"name":"bookstore/catalog","tags":["b1"]}
+
+check: the artifact and the registry agree on one digest: ok
+
+## step 11: deliberate: the controller's identity creates a privileged Pod in the agent namespace, before and after a policy
+# before the policy: the privileged namespace admits a privileged hostPath Pod from the controller's ServiceAccount
+$ kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f evil.yaml
+Warning: would violate PodSecurity "baseline:latest": host namespaces (hostNetwork=true), hostPath volumes (volume "host"), privileged (container "c" must not set securityContext.privileged=true)
+pod/evil created (server dry run)
+
+$ kubectl apply -f vap.yaml
+validatingadmissionpolicy.admissionregistration.k8s.io/p07-09-agent-pods created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/p07-09-agent-pods created
+
+# after the policy: refused for the same identity, and the builder's own shape still passes
+$ kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f evil.yaml 2>&1 | cut -c1-400
+Warning: would violate PodSecurity "baseline:latest": host namespaces (hostNetwork=true), hostPath volumes (volume "host"), privileged (container "c" must not set securityContext.privileged=true)
+The pods "evil" is invalid: : ValidatingAdmissionPolicy 'p07-09-agent-pods' with binding 'p07-09-agent-pods' denied request: agent Pods may not use the host network
+
+$ kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f probe-esc.yaml 2>&1 | grep -v '^Warning'
+pod/probe-esc created (server dry run)
+
+check: the policy refuses the privileged hostPath Pod: ok
+
+## step 12: operations: back up the controller's home volume, and what the backup holds
+$ ls -l jenkins-home.tgz | awk '{print "backup bytes: " $5}'
+backup bytes: 27433
+
+$ tar -tzf jenkins-home.tgz | grep -E '^(config.xml|jobs/catalog-ci/(config.xml|builds/1/build.xml)|secrets/(master.key|hudson.util.Secret))$'
+config.xml
+jobs/catalog-ci/builds/1/build.xml
+jobs/catalog-ci/config.xml
+secrets/hudson.util.Secret
+secrets/master.key
+
+check: the backup holds the job, its first build and the key files: ok
+
+## part B: the pipeline translated to .gitlab-ci.yml, run with gitlab-ci-local
+## step 13: gitlab-ci-local 4.79.1: download, then compare with the pin and with GitHub's published digest
+gitlab-ci-local-linux-amd64.tar.gz: sha256 ed61487afc8ff7a4... matches the pin and the published digest
+
+## step 14: the jobs, stages and needs that gitlab-ci-local reads from the file
+$ gitlab-ci-local --version
+4.79.1
+
+$ (cd pipeline && gitlab-ci-local --list 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g')
+parsing and downloads finished in 71 ms.
+json schema validated in 264 ms
+name             description  stage   when        allow_failure  environment  needs
+dockerfile-lint               verify  on_success  false                       []
+secrets                       verify  on_success  false                       []
+vet                           verify  on_success  false                       []
+unit                          test    on_success  false                       [vet]
+build                         build   on_success  false                       [unit]
+smoke                         build   on_success  false                       [build]
+deploy-staging                deploy  manual      true           staging      [smoke]
+
+## step 15: the whole pipeline, jobs in Docker containers, two at a time
+gitlab-ci-local exit code 0 after 116 seconds
+
+$ grep -E 'starting|finished|PASS|FAIL|coverage:|catalog: OK|no leaks' gcl-run.txt | cut -c1-160 | head -40
+parsing and downloads finished in 71 ms.
+dockerfile-lint starting ghcr.io/hadolint/hadolint@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 (verify)
+secrets         starting ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f (verify)
+secrets         > 5:30PM INF no leaks found
+dockerfile-lint finished in 6.16 s
+secrets         finished in 6.22 s
+vet             starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (verify)
+vet             finished in 37 s
+unit            starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (test)
+unit            > ok    github.com/bookstore/catalog    0.017s  coverage: 6.2% of statements
+unit            finished in 35 s
+build           starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (build)
+build           finished in 29 s
+smoke           starting alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 (build)
+smoke           > dist/catalog: OK
+smoke           finished in 5.96 s
+ PASS  dockerfile-lint
+ PASS  secrets        
+ PASS  vet            
+ PASS  unit            6.2% coverage
+ PASS  build          
+ PASS  smoke          
+pipeline finished in 1.94 min
+
+check: gitlab-ci-local exited 0 and every job finished: ok
+
+## step 16: artifacts moved between jobs through .gitlab-ci-local/artifacts, and the manual job runs by name
+$ (cd pipeline && ls -1 .gitlab-ci-local/artifacts/build/dist .gitlab-ci-local/artifacts/unit 2>&1)
+.gitlab-ci-local/artifacts/build/dist:
+catalog
+catalog.sha256
+
+.gitlab-ci-local/artifacts/unit:
+coverage.txt
+
+$ (cd pipeline && gitlab-ci-local --variable CI_DEFAULT_BRANCH=main deploy-staging 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -E 'would roll|PASS|FAIL')
+deploy-staging $ echo "would roll $CI_COMMIT_SHORT_SHA out to $CI_ENVIRONMENT_NAME"
+deploy-staging > would roll 14c5440f out to staging
+ PASS  deploy-staging
+
+## step 17: deliberate: a multi-project trigger is something gitlab-ci-local cannot run
+$ (cd pipeline && gitlab-ci-local --file downstream.yml --list 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g')
+ WARN  The job: `downstream` will be no-op. Multi-project pipeline is not supported by gitlab-ci-local
+parsing and downloads finished in 49 ms.
+json schema validated in 257 ms
+name        description  stage   when        allow_failure  environment  needs
+downstream               deploy  on_success  false                     
+
+## step 18: the footprint: node memory, the memory the Pods held at their peak, the controller's own cgroup
+$ docker stats --no-stream --format 'node container: {{.MemUsage}} ({{.MemPerc}} of the machine)' bookstore-control-plane
+node container: 1.371GiB / 15.61GiB (8.78% of the machine)
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=64431
+full avg10=0.00 avg60=0.00 avg300=0.00 total=58393
+
+cgroup of all Pods on the node: /sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice
+Pods peak (memory.peak, which counts page cache): 2989 MiB
+Pods now (memory.current): 1602 MiB
+controller container, anonymous memory now: 544 MiB
+controller container, memory.current now:   836 MiB
+controller container, memory.peak:          845 MiB
+total script time so far: 355 seconds
+
+## step 19: cleanup
+checks failed: 0

@@ -1,0 +1,11 @@
+jobs:
+  - script: |
+      pipelineJob('catalog-ci') {
+        description('07.09: test, rootless build, push, record the digest')
+        definition {
+          cps {
+            script(new File('/var/jenkins_jobs/Jenkinsfile').text)
+            sandbox(true)
+          }
+        }
+      }
