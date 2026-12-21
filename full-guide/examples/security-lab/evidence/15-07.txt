@@ -1,7 +1,7 @@
 # Runner recording for 15-day-to-day-production-ops/07-rollback-playbook.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50845739150 (attempt 1)
-# Commit: f4cc93bbcaa5e627ca0ccfe58755b5d52e45fee9
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50898942271 (attempt 1)
+# Commit: 0282f062ae95cad7fa6d74175de942b5143f2bd7
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -21,7 +21,7 @@ kubectl create namespace p15-07-db
 kubectl label namespace p15-07-db pod-security.kubernetes.io/enforce=restricted \
   pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
 kubectl get ns -L pod-security.kubernetes.io/enforce | grep 'NAME\|p15-07'
-node container before the lab: 517.3MiB / 15.61GiB memory
+node container before the lab: 530.7MiB / 15.61GiB memory
 kind-bookstore
 namespace/p15-07-db created
 namespace/p15-07-db labeled
@@ -264,11 +264,11 @@ kubectl logs -n p15-07-db deploy/postgres | grep -m1 'still waiting for RowExclu
 CREATE INDEX
       step      | seconds | writes | longest_gap_ms 
 ----------------+---------+--------+----------------
- 5c plain index |    1.58 |      0 |           1581
+ 5c plain index |    1.80 |      0 |           1839
 (1 row)
 
 INSERT 0 1
-2026-12-21 16:27:42.421 UTC [191] LOG:  process 191 still waiting for RowExclusiveLock on relation 16386 of database 16384 after 1000.053 ms at character 13
+2026-12-21 21:22:17.938 UTC [192] LOG:  process 192 still waiting for RowExclusiveLock on relation 16386 of database 16384 after 1000.066 ms at character 13
 
 check ok: the writer waited on the build (a RowExclusiveLock request was not granted, and the server logged it)
 check ok: writes during the plain build fell below a tenth of the baseline rate
@@ -288,7 +288,7 @@ DROP INDEX
 CREATE INDEX
         step         | seconds | writes | longest_gap_ms 
 ---------------------+---------+--------+----------------
- 5d concurrent index |    2.30 |     45 |            137
+ 5d concurrent index |    2.73 |     53 |            128
 (1 row)
 
 INSERT 0 1
@@ -362,7 +362,7 @@ SQL
 ALTER TABLE
         step        | seconds | writes | longest_gap_ms 
 --------------------+---------+--------+----------------
- 5f no lock_timeout |    7.91 |      1 |           7919
+ 5f no lock_timeout |    7.90 |      0 |           7922
 (1 row)
 
 INSERT 0 1
@@ -383,7 +383,7 @@ ERROR:  canceling statement due to lock timeout
 RESET
         step        | seconds | writes | longest_gap_ms 
 --------------------+---------+--------+----------------
- 5f lock_timeout 1s |    1.00 |      1 |           1024
+ 5f lock_timeout 1s |    1.00 |      1 |           1033
 (1 row)
 
 INSERT 0 1
@@ -443,7 +443,7 @@ ALTER TABLE
 
         step         | seconds | writes | longest_gap_ms 
 ---------------------+---------+--------+----------------
- 5g volatile default |   11.67 |      3 |          11648
+ 5g volatile default |   16.19 |      2 |          16173
 (1 row)
 
 INSERT 0 1
@@ -491,7 +491,7 @@ kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "INS
 kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT count(*) FILTER (WHERE total_eur_cents IS NULL) AS rows_left_to_backfill, pg_size_pretty(pg_table_size('orders')) AS table_size, (SELECT n_dead_tup FROM pg_stat_user_tables WHERE relname = 'orders') AS dead_row_versions FROM orders"
  rows_to_backfill | rows_written_by_new_code | last_old_row | table_size 
 ------------------+--------------------------+--------------+------------
-          4000730 |                       14 |      4000730 | 323 MB
+          4000743 |                       15 |      4000743 | 323 MB
 (1 row)
 
 batch from id 0: UPDATE 500000
@@ -502,17 +502,17 @@ batch from id 2000000: UPDATE 500000
 batch from id 2500000: UPDATE 500000
 batch from id 3000000: UPDATE 500000
 batch from id 3500000: UPDATE 500000
-batch from id 4000000: UPDATE 730
+batch from id 4000000: UPDATE 743
 lock waits logged during the backfill: 0; checkpoints started: 4
     step     | seconds | writes | longest_gap_ms 
 -------------+---------+--------+----------------
- 5h backfill |   48.06 |    950 |           1149
+ 5h backfill |   50.13 |    985 |           1096
 (1 row)
 
 INSERT 0 1
  rows_left_to_backfill | table_size | dead_row_versions 
 -----------------------+------------+-------------------
-                     0 | 615 MB     |           4000682
+                     0 | 615 MB     |           4000636
 (1 row)
 
 
@@ -545,7 +545,7 @@ SQL
 ALTER TABLE
          step          | seconds | writes | longest_gap_ms 
 -----------------------+---------+--------+----------------
- 5i plain set not null |    0.39 |      0 |            395
+ 5i plain set not null |    0.41 |      0 |            445
 (1 row)
 
 INSERT 0 1
@@ -565,27 +565,27 @@ SELECT pg_sleep(2) \g /dev/null
 INSERT INTO lab_results SELECT '5i check route', * FROM writer_report(:i0, :'t0', :'t1') RETURNING *;
 SQL
 Timing is on.
-Time: 1.910 ms
+Time: 1.648 ms
 ALTER TABLE
-Time: 3.632 ms
+Time: 3.346 ms
       conname       | convalidated 
 --------------------+--------------
  total_eur_not_null | f
 (1 row)
 
-Time: 2.143 ms
+Time: 1.948 ms
 ALTER TABLE
-Time: 354.965 ms
+Time: 353.355 ms
       conname       | convalidated 
 --------------------+--------------
  total_eur_not_null | t
 (1 row)
 
-Time: 0.319 ms
+Time: 0.380 ms
 ALTER TABLE
-Time: 0.627 ms
+Time: 0.787 ms
 ALTER TABLE
-Time: 2.083 ms
+Time: 2.198 ms
 Timing is off.
       step      | seconds | writes | longest_gap_ms 
 ----------------+---------+--------+----------------
@@ -614,12 +614,17 @@ data:
     psql -X -v ON_ERROR_STOP=1 -c "ALTER TABLE orders ADD COLUMN shipped_at timestamptz"
   guarded.sh: |
     psql -X -v ON_ERROR_STOP=1 <<'SQL'
+    SELECT current_setting('lock_timeout') AS lt \gset
+    SET lock_timeout = 0;
     SELECT pg_advisory_lock(15070);
+    SET lock_timeout = :'lt';
     CREATE TABLE IF NOT EXISTS schema_migrations (version text PRIMARY KEY);
     SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '0008') AS todo \gset
     \if :todo
+      BEGIN;
       ALTER TABLE orders ADD COLUMN packed_at timestamptz;
       INSERT INTO schema_migrations VALUES ('0008');
+      COMMIT;
       \echo applied 0008
     \else
       \echo 0008 already applied, nothing to do
@@ -744,9 +749,8 @@ job.batch/migrate-guarded created
 job.batch/migrate-guarded condition met
 succeeded=3 failed= completedIndexes=0-2
       2 0008 already applied, nothing to do
-      1 CREATE TABLE
-      1 INSERT 0 1
-      1 NOTICE:  relation "schema_migrations" already exists, skipping
+      1 COMMIT
+      2 NOTICE:  relation "schema_migrations" already exists, skipping
       1 applied 0008
  version 
 ---------
@@ -756,14 +760,43 @@ succeeded=3 failed= completedIndexes=0-2
 
 check ok: the guarded run: three Pods succeeded, one migration recorded
 check ok: the guarded column exists once
+# deliberate: lock_timeout also bounds the wait for an advisory lock, so a runner that waits longer than the timeout fails
+$ kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT pg_advisory_lock(15070), pg_sleep(8)" >/dev/null 2>&1 &
+sleep 2
+SECONDS=0
+kubectl exec -n p15-07-db deploy/postgres -- env PGOPTIONS='-c lock_timeout=3s' psql -U postgres -d shop -X -v ON_ERROR_STOP=1 -c "SELECT pg_advisory_lock(15070)"
+rc1=$?; s1=$SECONDS
+echo "lock_timeout=3s: exit code $rc1 after $s1 s"
+wait
+ERROR:  canceling statement due to lock timeout
+command terminated with exit code 1
+lock_timeout=3s: exit code 1 after 3 s
+
+check ok: with lock_timeout=3s the waiting session gave up on the advisory lock
+$ kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT pg_advisory_lock(15070), pg_sleep(8)" >/dev/null 2>&1 &
+sleep 2
+SECONDS=0
+kubectl exec -n p15-07-db deploy/postgres -- env PGOPTIONS='-c lock_timeout=3s' psql -U postgres -d shop -X -v ON_ERROR_STOP=1 -c "SET lock_timeout = 0" -c "SELECT pg_advisory_lock(15070)"
+rc2=$?; s2=$SECONDS
+echo "SET lock_timeout = 0 first: exit code $rc2 after $s2 s"
+wait
+SET
+ pg_advisory_lock 
+------------------
+ 
+(1 row)
+
+SET lock_timeout = 0 first: exit code 0 after 6 s
+
+check ok: with lock_timeout set to 0 for the wait, the session waited longer than 3 s and got the lock
 
 ## step 5k: the footprint
 $ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
 cat /proc/pressure/memory 2>/dev/null || true  # the host's memory pressure; Linux only
-node container: 778.9MiB / 15.61GiB memory, 23.01% cpu
-some avg10=0.00 avg60=0.00 avg300=0.00 total=217976
-full avg10=0.00 avg60=0.00 avg300=0.00 total=216638
+node container: 785.5MiB / 15.61GiB memory, 16.90% cpu
+some avg10=0.00 avg60=0.00 avg300=0.00 total=178318
+full avg10=0.00 avg60=0.00 avg300=0.00 total=177049
 
 $ for d in postgres writer; do
   kubectl exec -n p15-07-db deploy/$d -- sh -c 'cat /sys/fs/cgroup/memory.current; grep -E "^(anon|file|shmem) " /sys/fs/cgroup/memory.stat' |
@@ -771,7 +804,7 @@ $ for d in postgres writer; do
 done
 kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -Atc "SELECT 'database size: ' || pg_size_pretty(pg_database_size('shop'))"
 kubectl get pods -n p15-07-db -o jsonpath='{range .items[*]}{.spec.containers[0].image}{" uid="}{.spec.securityContext.runAsUser}{"\n"}{end}' | sort | uniq -c
-postgres: 1020 MiB in the cgroup, anon 6 MiB, file 987 MiB, shmem 141 MiB
+postgres: 1016 MiB in the cgroup, anon 6 MiB, file 983 MiB, shmem 141 MiB
 writer: 3 MiB in the cgroup, anon 1 MiB, file 0 MiB, shmem 0 MiB
 database size: 1021 MB
       8 postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 uid=70
@@ -784,4 +817,4 @@ kubectl get ns --no-headers | grep -c '^p15-07-' || true
 namespace "p15-07-db" deleted
 0
 
-## done: 29 checks passed, 0 failed
+## done: 31 checks passed, 0 failed
