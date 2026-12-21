@@ -1,0 +1,189 @@
+# Runner recording for 10-cloud-and-managed-kubernetes/10-cloud-foundations-under-the-cluster.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50841316520 (attempt 1)
+# Commit: 51741c48f705aff93b4333e85017f7b6f030b225
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/10-10.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part 1: an organisation in moto, and what moto does not enforce
+## step 1: start moto, read-only, non-root, no capabilities, 512 MiB, on a private network
+$ docker run -d --name "$MOTO_C" --network "$NET" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 --memory 512m --pids-limit 256 "$MOTO_IMG" >/dev/null && echo started
+started
+
+$ docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 -e HOME=/tmp --entrypoint aws "$AWSCLI" --version | cut -d' ' -f1
+aws-cli/2.44.5
+$ docker inspect --format 'read-only root: {{.HostConfig.ReadonlyRootfs}}, user: {{.Config.User}}, memory limit: {{.HostConfig.Memory}} bytes' "$MOTO_C"
+read-only root: true, user: 65534:65534, memory limit: 536870912 bytes
+
+## step 2: create the organisation with all features, and turn on the SCP and RCP policy types
+$ aws organizations create-organization --feature-set ALL --query 'Organization.[FeatureSet,MasterAccountEmail]' --output text
+ALL EMAIL
+$ ROOT=$(aws organizations list-roots --query 'Roots[0].Id' --output text)
+$ aws organizations enable-policy-type --root-id "$ROOT" --policy-type SERVICE_CONTROL_POLICY --query 'Root.PolicyTypes[].[Type,Status]' --output text
+SERVICE_CONTROL_POLICY  ENABLED
+$ aws organizations enable-policy-type --root-id "$ROOT" --policy-type RESOURCE_CONTROL_POLICY --query 'Root.PolicyTypes[].[Type,Status]' --output text
+SERVICE_CONTROL_POLICY  ENABLED
+RESOURCE_CONTROL_POLICY ENABLED
+
+## step 3: five OUs and five member accounts (moto creates an account at once)
+$ for name in log-archive shared-network prod-eks prod-data dev-eks; do
+  aws organizations create-account --account-name "$name" --email "${name}@${MAIL_DOMAIN}" --query 'CreateAccountStatus.[AccountName,State,AccountId]' --output text
+done
+log-archive SUCCEEDED   ACCOUNT-ID
+shared-network  SUCCEEDED   ACCOUNT-ID
+prod-eks    SUCCEEDED   ACCOUNT-ID
+prod-data   SUCCEEDED   ACCOUNT-ID
+dev-eks SUCCEEDED   ACCOUNT-ID
+
+## step 4: the tree, read back from moto
+$ echo "root"; tree "$ROOT" "  "
+root
+  account master
+  ou Security
+    account log-archive
+  ou Infrastructure
+    account shared-network
+  ou Workloads
+    ou Prod
+      account prod-eks
+      account prod-data
+    ou NonProd
+      account dev-eks
+
+## step 5: an SCP that confines Workloads to two Regions, and an RCP that keeps S3 inside the organisation
+$ SCP=$(aws organizations create-policy --name approved-regions --description "Workloads stay in eu-west-1 and eu-central-1" --type SERVICE_CONTROL_POLICY --content "$(cat scp-regions.json)" --query 'Policy.PolicySummary.Id' --output text)
+$ RCP=$(aws organizations create-policy --name s3-org-perimeter --description "S3 only for principals of this organisation" --type RESOURCE_CONTROL_POLICY --content "$(cat rcp-perimeter.json)" --query 'Policy.PolicySummary.Id' --output text)
+$ aws organizations attach-policy --policy-id "$SCP" --target-id "$OU_WORK"
+$ aws organizations attach-policy --policy-id "$RCP" --target-id "$OU_PROD"
+$ aws organizations list-policies-for-target --target-id "$OU_WORK" --filter SERVICE_CONTROL_POLICY --query 'Policies[].Name' --output text
+FullAWSAccess   approved-regions
+$ aws organizations list-policies-for-target --target-id "$OU_PROD" --filter RESOURCE_CONTROL_POLICY --query 'Policies[].Name' --output text
+RCPFullAWSAccess    s3-org-perimeter
+
+## step 6: DELIBERATE: a call the SCP forbids. In AWS the Region condition denies it; moto answers
+$ aws sts get-caller-identity --query Arn --output text
+arn:aws:sts::DEV-EKS:assumed-role/OrganizationAccountAccessRole/admin-dev
+$ aws ec2 describe-vpcs --region us-east-1 --query 'Vpcs[].CidrBlock' --output text
+172.31.0.0/16
+
+## step 7: DELIBERATE: ask moto for the effective policy of an account; it has not implemented the call
+$ aws organizations describe-effective-policy --policy-type SERVICE_CONTROL_POLICY --target-id "$PROD_EKS" 2>&1 | grep -m1 ERROR | sed 's/: <!doctype.*//'
+aws: [ERROR]: An error occurred (500) when calling the DescribeEffectivePolicy operation (reached max retries: 2)
+
+## part 2: the Pod Identity chain across two accounts, played against moto
+## step 8: the Pod Identity role in the cluster account and the target role in the data account
+$ aws sts get-caller-identity --query Arn --output text
+arn:aws:sts::PROD-EKS:assumed-role/OrganizationAccountAccessRole/admin-eks
+$ aws iam create-role --role-name bookstore-catalog-pod-identity --assume-role-policy-document "$(cat pod-trust.json)" --query 'Role.Arn' --output text
+arn:aws:iam::PROD-EKS:role/bookstore-catalog-pod-identity
+$ aws iam put-role-policy --role-name bookstore-catalog-pod-identity --policy-name assume-the-data-role --policy-document "$(cat pod-permissions.json)"
+
+$ aws sts get-caller-identity --query Arn --output text
+arn:aws:sts::PROD-DATA:assumed-role/OrganizationAccountAccessRole/admin-data
+$ aws iam create-role --role-name bookstore-data-reader --assume-role-policy-document "$(cat target-trust.json)" --query 'Role.Arn' --output text
+arn:aws:iam::PROD-DATA:role/bookstore-data-reader
+$ aws iam get-role --role-name bookstore-data-reader --query 'Role.AssumeRolePolicyDocument.Statement[0].Condition' --output json
+{
+    "StringEquals": {
+        "aws:RequestTag/eks-cluster-arn": "arn:aws:eks:us-east-1:PROD-EKS:cluster/prod-eks",
+        "aws:RequestTag/kubernetes-namespace": "bookstore",
+        "aws:RequestTag/kubernetes-service-account": "catalog"
+    },
+    "ArnEquals": {
+        "aws:PrincipalARN": "arn:aws:iam::PROD-EKS:role/bookstore-catalog-pod-identity"
+    }
+}
+
+## step 9: the chain. The agent assumes the Pod Identity role with four of its session tags, then the target role
+$ printf '%s\n' "${TAGS[@]}"
+Key=eks-cluster-arn,Value=arn:aws:eks:us-east-1:PROD-EKS:cluster/prod-eks
+Key=eks-cluster-name,Value=prod-eks
+Key=kubernetes-namespace,Value=bookstore
+Key=kubernetes-service-account,Value=catalog
+$ aws sts assume-role --role-arn "$POD_ROLE" --role-session-name catalog-pod --tags "${TAGS[@]}" "${TRANSITIVE[@]}" --query 'AssumedRoleUser.Arn' --output text
+arn:aws:sts::PROD-EKS:assumed-role/bookstore-catalog-pod-identity/catalog-pod
+
+$ aws sts assume-role --role-arn "$TARGET_ROLE" --role-session-name catalog-hop --duration-seconds 3600 --tags "${TAGS[@]}" --query 'AssumedRoleUser.Arn' --output text
+arn:aws:sts::PROD-DATA:assumed-role/bookstore-data-reader/catalog-hop
+
+$ aws sts get-caller-identity --query Arn --output text
+arn:aws:sts::PROD-DATA:assumed-role/bookstore-data-reader/catalog-hop
+
+## step 10: DELIBERATE: the same chain with the wrong namespace tag. The trust policy pins bookstore; moto issues credentials
+$ aws sts assume-role --role-arn "$TARGET_ROLE" --role-session-name wrong-namespace --tags "${WRONG_TAGS[@]}" --query 'AssumedRoleUser.Arn' --output text
+arn:aws:sts::PROD-DATA:assumed-role/bookstore-data-reader/wrong-namespace
+$ echo "${WRONG_TAGS[1]}"
+Key=kubernetes-namespace,Value=payments
+
+## step 11: DELIBERATE: skip the Pod Identity role. The trust policy names it in aws:PrincipalARN; moto accepts the admin session
+$ aws sts assume-role --role-arn "$TARGET_ROLE" --role-session-name from-admin --query 'AssumedRoleUser.Arn' --output text
+arn:aws:sts::PROD-DATA:assumed-role/bookstore-data-reader/from-admin
+
+## step 12: DELIBERATE: a chained call that asks for 12 hours. AWS caps a chained session at one hour and fails the call
+$ EXP=$(aws sts assume-role --role-arn "$TARGET_ROLE" --role-session-name long-hop --duration-seconds 43200 --tags "${TAGS[@]}" --query 'Credentials.Expiration' --output text)
+$ lifetime "$EXP"
+granted lifetime: about 12.0 hours
+
+## step 13: DELIBERATE: the external-ID variant, with session tags off. A wrong external ID is accepted too
+$ aws sts assume-role --role-arn "arn:aws:iam::$PROD_DATA:role/bookstore-data-reader-extid" --role-session-name wrong-extid --external-id not-the-pinned-value --query 'AssumedRoleUser.Arn' --output text
+arn:aws:sts::PROD-DATA:assumed-role/bookstore-data-reader-extid/wrong-extid
+
+## part 3: IP plans for three cluster sizes
+## step 14: fetch AWS's max-Pods table at a pinned commit and check its SHA-256 before use
+$ echo "$ENI_SHA256  eni-max-pods.txt" | "${SHA256[@]}" -c -
+eni-max-pods.txt: OK
+
+## step 15: the plan, for 10, 100 and 1000 nodes
+$ python3 -I ipplan.py eni-max-pods.txt
+formula check against the pinned table
+  m5.large    3 ENIs x (10 - 1) + 2 =  29  table says  29  match
+  m5.xlarge   4 ENIs x (15 - 1) + 2 =  58  table says  58  match
+  m5.2xlarge  4 ENIs x (15 - 1) + 2 =  58  table says  58  match
+  m5.4xlarge  8 ENIs x (30 - 1) + 2 = 234  table says 234  match
+
+small: 10 nodes x 30 Pods per node = 300 Pods
+  GKE alias range                      per node   /26 = 64 | needs     640 | /16 holds 1024 nodes: fits
+  AKS CNI Overlay                      per node  /24 = 256 | needs    2560 | /16 holds 256 nodes: fits
+  VPC CNI, secondary IPs, m5.xlarge    per node         33 | needs     330 | 3 x /20 holds 371 nodes: fits
+  VPC CNI, prefixes, m5.xlarge         per node         49 | needs     490 | 3 x /20 holds 250 nodes: fits
+  VPC CNI, secondary IPs, m5.4xlarge   per node         32 | needs     320 | 3 x /20 holds 383 nodes: fits
+
+medium: 100 nodes x 50 Pods per node = 5000 Pods
+  GKE alias range                      per node  /25 = 128 | needs   12800 | /16 holds 512 nodes: fits
+  AKS CNI Overlay                      per node  /24 = 256 | needs   25600 | /16 holds 256 nodes: fits
+  VPC CNI, secondary IPs, m5.xlarge    per node         54 | needs    5400 | 3 x /20 holds 227 nodes: fits
+  VPC CNI, prefixes, m5.xlarge         per node         81 | needs    8100 | 3 x /20 holds 151 nodes: fits
+  VPC CNI, secondary IPs, m5.4xlarge   per node         52 | needs    5200 | 3 x /20 holds 236 nodes: fits
+
+large: 1000 nodes x 110 Pods per node = 110000 Pods
+  GKE alias range                      per node  /24 = 256 | needs  256000 | /16 holds 256 nodes: RUNS OUT (one block of /14 would hold it)
+  AKS CNI Overlay                      per node  /24 = 256 | needs  256000 | /16 holds 256 nodes: RUNS OUT (one block of /14 would hold it)
+  VPC CNI, secondary IPs, m5.xlarge    cannot run: 110 Pods per node is over the 58 that m5.xlarge allows
+  VPC CNI, prefixes, m5.xlarge         per node        129 | needs  129000 | 3 x /20 holds 95 nodes: RUNS OUT (one block of /15 would hold it)
+  VPC CNI, secondary IPs, m5.4xlarge   per node        114 | needs  114000 | 3 x /20 holds 107 nodes: RUNS OUT (one block of /15 would hold it)
+
+GKE default Pod range /14: 1024 nodes at /24 per node
+AKS: 5000 nodes need a Pod CIDR of /11
+
+## step 16: the footprint, with the lab still running
+$ python3 -I peak.py mem.log
+moto memory: 24 samples, peak 185.7 MiB, last 185.7 MiB
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}\t{{.PIDs}}' "$MOTO_C"
+NAME          MEM USAGE / LIMIT   CPU %     PIDS
+p10-10-moto   185.2MiB / 512MiB   0.01%     1
+$ docker image inspect --format '{{.Size}} bytes on disk' "$MOTO_IMG" "$AWSCLI"
+106811827 bytes on disk
+147345992 bytes on disk
+$ if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "no /proc/pressure/memory on this host"; fi
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1126
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1121
+
+## done after 96 seconds: the containers and the network are removed on exit
