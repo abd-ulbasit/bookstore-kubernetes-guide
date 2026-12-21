@@ -2934,8 +2934,8 @@ doubles it. Latency climbs well before 100 percent because the wait is the
 multiplier, not the capacity.
 
 The fit to the lab is weaker. M/M/1 assumes Poisson arrivals. k6's
-constant-arrival-rate executor spaces its iteration starts evenly ([k6
-executor][k6-car]), so the arrivals here are regular. The arrival term in
+constant-arrival-rate executor spaces its iteration starts fractionally, about every 1/rate ([k6
+executor][k6-car]), which I read as regular arrivals. The arrival term in
 Kingman's approximation, ca, is then near 0, and the figures below take ca =
 0. Kingman's heavy-traffic formula for the mean wait is (rho / (1 - rho)) x
 ((ca^2 + cs^2) / 2) x E[S] ([Zukerman, eq. (502)][zukerman]; [Kingman
@@ -2946,11 +2946,13 @@ system is then 21 ms x (1 + 0.5 rho / (1 - rho)): 24, 28, 36, 63 and 122 ms at
 10, 19, 28, 38 and 43 per second. The M/M/1 mean is 21 ms / (1 - rho): 27,
 35, 51, 105 and 222 ms. Its p95 is ln 20 (3.0) times that mean: 80, 105, 154,
 315 and 666 ms at the same rates. The observed p95 is 63, 72, 83, 127 and 373
-ms, below the M/M/1 p95 at every rate. Regular arrivals predict that. Two
-other things push the observed values down: each step is 20 s from an empty
-queue, which is short of steady state at rho 0.9, and C is good to about 2
-percent, which at rho 0.9 moves 1/(1 - rho) from 10.6 to about 13. Read the
-comparison as shape, not as a test of regular against Poisson arrivals.
+ms, below the M/M/1 p95 at every rate. Regular arrivals predict that. One
+other thing pushes the observed values down: each step is 20 s from an empty
+queue, which is short of steady state at rho 0.9. The uncertainty in C works
+the other way. C is good to about 2 percent, and a lower C raises the
+predicted wait (at rho 0.9, 1/(1 - rho) moves from 10.6 to about 13), so it
+widens the gap and cannot explain it. Read the comparison as shape, not as a
+test of regular against Poisson arrivals.
 Bursty arrivals sit nearer M/M/1, so an even-arrival lab flatters the
 service.
 
@@ -3077,8 +3079,8 @@ network switches amplify this variability."
 The formula assumes independent slow calls. When the slowness has one shared
 cause, such as one saturated dependency, they are not independent. The formula
 then does not hold, and hedging cannot help. The paper says the technique "is
-effective only when the latency phenomena that causes variability does not
-tend to simultaneously affect multiple request replicas."
+effective only when the phenomena that causes variability does not tend
+to simultaneously affect multiple request replicas."
 
 A hedged request sends a second copy to another replica when the first has
 not answered after a delay, and uses whichever answers first. Dean and
@@ -3543,11 +3545,17 @@ nodes         = ceil(pods / pods_per_node)        # N+1: one more node
 pods per zone = ceil(pods / (zones - 1))          # survive the loss of a zone
 ```
 
+Queueing and tail arithmetic (section 7):
+
 ```
 wait multiplier = 1 / (1 - rho)     # M/M/1, random arrivals
 request slow    = 1 - (1 - q)^n     # n calls, each slow with chance q
 hedge at p95    = about 5 percent extra load
 ```
+
+With independent replicas a hedged call is slower than t only if both copies
+are, so a 1 in 100 slow call falls well below 1 in 100 for 5 percent extra
+load.
 
 Checklist:
 
@@ -3737,10 +3745,12 @@ Checklist:
     percent and 10 times at 90 percent. M/M/1 with random arrivals puts the p95
     at 315 ms for 80 percent and 666 ms for 90 percent. The lab saw 127 and 373
     ms. Its arrivals were regular, not Poisson. With ca = 0, Kingman's form
-    halves the wait, and the means it gives are 63 and 122 ms. Two more things
-    push the observed values down: each step is 20 s from an empty queue, and C
-    is good to about 2 percent, which at 90 percent moves 1/(1 - rho) from 10.6
-    to about 13. Read the comparison as shape, not as a test. The lab's knee
+    halves the wait, and the means it gives are 63 and 122 ms. One more thing
+    pushes the observed values down: each step is 20 s from an empty queue. The
+    uncertainty in C works the other way. C is good to about 2 percent, and a
+    lower C raises the predicted wait (at 90 percent, 1/(1 - rho) moves from
+    10.6 to about 13), so it widens the gap and cannot explain it. Read the
+    comparison as shape, not as a test. The lab's knee
     rule, the first rate whose p95 is above three times the lowest, puts the
     knee at 43 per second. See
     [utilisation and waiting time](#utilisation-and-waiting-time).
@@ -3821,7 +3831,7 @@ Checklist:
 [obs-route]: 01-observability-metrics.md#how-it-works-under-the-hood
 [little61]: https://doi.org/10.1287/opre.9.3.383
 [bristol-q]: https://people.maths.bris.ac.uk/~maajg/teaching/iqn/queues.pdf
-[zukerman]: https://arxiv.org/abs/1307.2968
+[zukerman]: https://arxiv.org/abs/1307.2968v27
 [kingman61]: https://doi.org/10.1017/S0305004100036094
 [tail-scale]: https://research.google/pubs/pub40801/
 [tail-scale-pdf]: https://www.barroso.org/publications/TheTailAtScale.pdf
