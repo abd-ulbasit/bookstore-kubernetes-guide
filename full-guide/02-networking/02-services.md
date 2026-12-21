@@ -1358,7 +1358,8 @@ resource, or a layout the lab does not have:
   if the data plane reads them. The lab ran kube-proxy, the kind default, and
   it tested no other data plane. If your CNI replaces kube-proxy, check that
   it supports `trafficDistribution`.
-- **Cloud IP limits and the cost per cross-zone byte.** The ENI limits are in
+- **Cloud IP limits and the cost per cross-zone byte.** The ENI limits and the
+  cross-zone defaults per provider are in
   [10.04](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md).
   The dollars are in
   [14.08](../14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md).
@@ -1693,7 +1694,7 @@ Checklist:
 3. **A Service of type `LoadBalancer` stays `<pending>` on a kind cluster. On EKS, the same manifest provisions an LB but you find your team has 30 of them and a surprise cloud bill. Explain both observations.**
    <details><summary>Show answer</summary>
 
-   `kind` has no cloud-controller-manager, so nothing watches Service type=LoadBalancer to allocate an LB, so it stays `<pending>` forever. On EKS, the cloud-controller-manager provisions a real cloud LB (NLB/ALB) per Service of type LoadBalancer. Each one is a separate billed resource, so 30 Services means 30 LBs. The pattern is one cloud LB for the cluster, fronting an Ingress/Gateway controller that L7-routes to many Services (see §Service types and §Production notes, EKS/GKE/AKS).
+   `kind` has no cloud-controller-manager, so nothing watches Service type=LoadBalancer to allocate an LB, so it stays `<pending>` forever, unless you run cloud-provider-kind ([10.04 step 4a](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md#4a-a-load-balancer-on-kind-what-cloud-provider-kind-adds-run)). On EKS, the cloud-controller-manager provisions a real cloud LB (NLB/ALB) per Service of type LoadBalancer. Each one is a separate billed resource, so 30 Services means 30 LBs. The pattern is one cloud LB for the cluster, fronting an Ingress/Gateway controller that L7-routes to many Services (see §Service types and §Production notes, EKS/GKE/AKS).
 
    </details>
 

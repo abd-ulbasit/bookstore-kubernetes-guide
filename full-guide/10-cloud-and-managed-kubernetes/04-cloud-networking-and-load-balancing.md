@@ -15,9 +15,9 @@
 > [`50-ingress.yaml`](../examples/bookstore/raw-manifests/50-ingress.yaml) /
 > [`51-gateway.yaml`](../examples/bookstore/raw-manifests/51-gateway.yaml).
 
-**Estimated time:** ~60 min read · ~90 min hands-on
-**Prerequisites:** [Part 02 ch.01](../02-networking/01-networking-model.md): networking model this chapter maps onto cloud CNIs · [Part 02 ch.05](../02-networking/05-gateway-api.md): Gateway API contrasted with cloud LB annotations · [ch.03](03-cloud-identity.md): workload identity for the controllers
-**You'll know after this:** • compare AWS VPC CNI / Cilium / GKE / AKS CNIs and their NetworkPolicy support · • diagnose Pod-IP exhaustion and apply prefix delegation as the fix · • wire AWS Load Balancer Controller for NLB (L4) and ALB (L7) traffic · • restrict the API server endpoint and each load balancer to the networks that need them · • configure ExternalDNS to keep DNS records in sync with Service/Ingress changes · • choose between cloud-LB annotations and Gateway API for a given exposure
+**Estimated time:** ~60 min read · ~110 min hands-on
+**Prerequisites:** [Part 02 ch.01](../02-networking/01-networking-model.md): networking model this chapter maps onto cloud CNIs · [Part 02 ch.05](../02-networking/05-gateway-api.md): Gateway API contrasted with cloud LB annotations · [Part 02 ch.07](../02-networking/07-service-data-path.md): the health-check node port, probed by hand · [ch.03](03-cloud-identity.md): workload identity for the controllers
+**You'll know after this:** • compare AWS VPC CNI / Cilium / GKE / AKS CNIs and their NetworkPolicy support · • diagnose Pod-IP exhaustion and apply prefix delegation as the fix · • wire AWS Load Balancer Controller for NLB (L4) and ALB (L7) traffic · • restrict the API server endpoint and each load balancer to the networks that need them · • configure ExternalDNS to keep DNS records in sync with Service/Ingress changes · • choose between cloud-LB annotations and Gateway API for a given exposure · • read a load balancer's address, status fields and health view on kind, and name each provider's cross-zone default and what it costs
 
 <!-- tags: cloud, networking, cilium, vpc-cni, eks, aks -->
 
@@ -29,9 +29,11 @@ behind `kind`'s port-map, NetworkPolicy enforced by kindnet. Every
 one of those pieces *changes shape* on EKS/GKE/AKS, and the changes are
 exactly where cloud networking incidents come from:
 
-1. **`type: LoadBalancer` does nothing on kind, and the wrong thing on a
-   misconfigured cloud.** [Part 02 ch.02](../02-networking/02-services.md)
-   noted a `LoadBalancer` Service stays `<pending>` with no cloud. On a cloud
+1. **`type: LoadBalancer` does nothing on a stock kind cluster, and the wrong
+   thing on a misconfigured cloud.**
+   [Part 02 ch.02](../02-networking/02-services.md) noted a `LoadBalancer`
+   Service stays `<pending>` with no cloud. [Step 4a][step-4a] adds an
+   emulated load balancer to kind with cloud-provider-kind. On a cloud
    it provisions a *real, billed* load balancer, and one per Service unless
    you front them with an Ingress/Gateway ([Part 02 ch.04](../02-networking/04-ingress.md)).
    Getting the *type*, the *scheme* and the *source ranges* right is the
@@ -61,11 +63,14 @@ Kubernetes* (Pod Networking / Service Routing).
 
 > **Nothing in this chapter runs on AWS or AKS.** Their load balancer, DNS and
 > CNI behaviour is cited from each provider's documentation (checked
-> 2026-10-31, links under Further reading), not run. The GKE notes say what was
-> run on GKE 1.37.1-gke.1552000 (2026-11-04). What also runs is on the kind lab
-> cluster: the dry-runs that show the Bookstore objects are unchanged, and one
-> Service that shows what a cloud controller is asked to build. Placeholders
-> only: no account IDs, certificate ARNs or public addresses.
+> 2026-10-31, links under Further reading), not run. The cross-zone and Azure
+> load balancer notes are cited the same way, checked 2026-12-21. The GKE
+> notes say what was run on GKE 1.37.1-gke.1552000 (2026-11-04). What also
+> runs is on kind lab clusters: the dry-runs that show the Bookstore objects are
+> unchanged, one Service that shows what a cloud controller is asked to build,
+> and [step 4a][step-4a], where cloud-provider-kind gives a Service on kind an
+> address. Placeholders only: no account IDs, certificate ARNs or public
+> addresses.
 
 ## Mental model
 
@@ -124,6 +129,7 @@ of most cloud-networking confusion (and orphaned-LB bills).
 | The API server answers the whole internet | A private endpoint, or a public endpoint limited to authorised networks (Hands-on step 1) | Who may act once connected: [ch.03](03-cloud-identity.md), [05.01](../05-security/01-authn-authz-rbac.md) |
 | A `type: LoadBalancer` Service exposes an internal workload | An internal scheme chosen on purpose, and source ranges on any public one (Hands-on step 3) | The Pod-level rules behind it: [Part 02 ch.06](../02-networking/06-network-policies.md) |
 | Nodes with public IPs are reachable directly | Private nodes, with egress through NAT (Mental model) | Egress rules: [Part 02 ch.06](../02-networking/06-network-policies.md) |
+| A load balancer emulator on a lab host reaches the Docker daemon and opens an unauthenticated admin port | Run it only on a machine you own, on a kind cluster that is deleted afterwards, with no other kind cluster present (step 4a) | [Docker security][docker-security] |
 | A NetworkPolicy is accepted but never enforced | Turn on the enforcer and prove a denied connection is refused (How it works) | [Part 02 ch.06](../02-networking/06-network-policies.md) |
 
 Only threats specific to cloud exposure are listed. The baseline for the
@@ -174,7 +180,7 @@ flowchart TB
   Service type=          NLB (L4)            L4 LB              L4 LB (Standard
    LoadBalancer           via AWS LB Ctrl     (built-in)         LB) (built-in)
   Ingress (L7)           ALB                 GCLB (External/    App Gateway via
-                          via AWS LB Ctrl     Internal Ingress)  AGIC, OR
+                          via AWS LB Ctrl     Internal Ingress)  AGIC, AGC, OR
                           (IngressClass=alb)  (built-in Ingress) Traefik+LB
   in-cluster controller  Traefik             Traefik            Traefik
    (Part 02 ch.04)        + an NLB in front   + an L4 LB         + an L4 LB
@@ -208,7 +214,30 @@ chapter edits **none** of
 [`51-gateway.yaml`](../examples/bookstore/raw-manifests/51-gateway.yaml), or
 [`60-networkpolicy.yaml`](../examples/bookstore/raw-manifests/60-networkpolicy.yaml).
 Cloud settings go in overlays. The overlays are **illustrative** and need a
-cloud account to run. Only the kind steps and the GKE notes were run.
+cloud account to run. The kind steps, the GKE notes and [step 4a][step-4a]
+were run. Step 4a is a second recording: kind with cloud-provider-kind, made
+with `examples/security-lab/labs/10-04-lb.sh` on a GitHub-hosted runner, and
+the header of
+[`evidence/10-04.txt`](../examples/security-lab/evidence/10-04.txt) gives the
+run URL. It is tier A, and the script refuses to start while another kind
+cluster exists.
+
+**Cited, not run** (checked 2026-12-21). The sources are in Further reading.
+
+- Gateway API on cloud-provider-kind. The lab switches it off with
+  `--gateway-channel disabled`, so no CRDs are installed
+  ([README][cpk-readme]).
+- Cross-zone behaviour on AWS, GCP and Azure. Kind nodes are not zones, and
+  cloud-provider-kind has no cross-zone setting
+  ([cross-zone section][cross-zone]).
+- Azure Standard Load Balancer annotations and health probes, and the
+  Application Gateway for Containers annotations. There is no Azure account.
+- What AWS, GCP and Azure load balancers do when every backend is unhealthy.
+  Step 4a gives only the lab's fail-closed result.
+- Per-GB inter-zone prices for AWS and Azure. The pages read did not state
+  them, so the chapter quotes none.
+- Whether Application Gateway for Containers spreads across zones by default.
+  Its overview lists only "availability zone resiliency".
 
 The manifests here are Services, Ingress and NetworkPolicy objects with no pod
 template, so the workload baseline
@@ -332,8 +361,10 @@ two as alternatives.
 
 GKE/AKS equivalents: GKE's Ingress and Gateway controllers are built in (no
 controller to install; annotate the object, and enable the Gateway API as
-step 4 shows); AKS uses the **App Gateway Ingress Controller (AGIC)** add-on
-or an in-cluster controller such as Traefik. ExternalDNS takes
+step 4 shows); AKS uses the **App Gateway Ingress Controller (AGIC)** add-on,
+Application Gateway for Containers
+([How it works](#how-it-works-under-the-hood)), or an in-cluster controller
+such as Traefik. ExternalDNS takes
 `provider=google` or `provider=azure`, but the auth differs on GKE. The IRSA
 annotation above does not carry over. On GKE, grant `roles/dns.admin` to the
 `principal://` Workload Identity member for the ExternalDNS Kubernetes service
@@ -473,9 +504,10 @@ spec:
 
 The output below was captured on the lab cluster, a kind cluster with a
 different name, in a throwaway namespace of its own. The commands
-here use `bookstore`. kind has no cloud controller, so nothing provisions a
-load balancer. The run shows that the API stores the source range and the
-missing NodePort, and that the Service stays `<pending>`.
+here use `bookstore`. A stock kind cluster has no cloud controller, so nothing
+provisions a load balancer. The run shows that the API stores the source range
+and the missing NodePort, and that the Service stays `<pending>` on a stock kind
+cluster. [Step 4a][step-4a] runs the same Service with cloud-provider-kind.
 
 ```sh
 kubectl apply -f storefront-lb.yaml
@@ -497,8 +529,8 @@ false
 
 Run on GKE 1.37.1-gke.1552000 (2026-11-04): the jsonpath output matched the
 block above and the Service had no NodePort. Its EXTERNAL-IP was still
-`<pending>` at 7 seconds and set by the check at 67 seconds, where kind leaves
-it `<pending>`.
+`<pending>` at 7 seconds and set by the check at 67 seconds, where a stock
+kind cluster leaves it `<pending>`.
 
 On AWS, with IP targets, the load balancer's traffic reaches the Pods from VPC
 addresses, not from the `traefik` namespace. Without an overlay, the canonical
@@ -590,6 +622,390 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
 > `60-networkpolicy.yaml` in force, and first confirm the cloud CNI enforces
 > it (see How it works).
 
+### 4a. A load balancer on kind: what cloud-provider-kind adds (RUN)
+
+**Tier A.** This runs on its own kind cluster, with
+[cloud-provider-kind][cpk-readme] v0.12.0 beside it. Upstream calls the
+project "still in very alpha state, bugs are expected". The lab pins the
+release and checks its SHA-256 against the published file before the binary
+runs. What it shows is the Kubernetes Service contract: the address, the
+status fields, the finalizer, the health view and the backend list. It does
+not show how a provider's load balancer behaves. That part of the chapter is
+cited, not run.
+
+**Script-only part.** The lab script is
+`examples/security-lab/labs/10-04-lb.sh`. It holds the manifests of this part
+(`kind.yaml`, `app.yaml`, `lb-demo.yaml` and `lb-classed.yaml`), so they are
+not repeated here. `app.yaml` labels its namespace `restricted`, runs one
+`storefront` Pod pinned to the worker under the baseline, and adds a
+default-deny ingress policy with one allow for the Pod port, and the step 3
+`storefront-lb` Service. The kind config sets etcd to `unsafe-no-fsync` to
+save time. That is acceptable for a cluster that is deleted at the end, and
+for no other. The script needs a Linux host with Docker. It refuses to run
+when any kind cluster exists. The recording labels its parts 4a to 4l, and
+this section says "part 4g" when it points at one.
+
+```sh
+kind version; kubectl version --client | head -1; cloud-provider-kind version
+```
+
+<!-- gate: output -->
+```
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+cloud-provider-kind 0.12.0
+```
+
+**What the tool needs.** It talks to the Docker daemon, which runs as root,
+and Docker says only trusted users should control that daemon
+([Docker security][docker-security]). For each `LoadBalancer` Service it
+starts one `--privileged` Envoy container on the kind Docker network, with
+`restart=on-failure`. Envoy's admin port, 10000, takes plain `curl` requests
+with no credentials, and the lab uses it below to read the backend list and
+to reset counters. The tool also serves every kind cluster on the engine, not
+only the one you name. Run it on a machine you own, and stop it when you
+finish. The flags below turn Gateway API off, so the tool installs no CRDs,
+and turn the default Ingress off, so it handles Services only.
+
+**Before the controller.** The script applies `app.yaml` with no controller
+running. The Service stays `<pending>`, as step 3 showed, and no finalizer is
+set.
+
+```sh
+kubectl apply -f app.yaml
+kubectl -n p10-04-lb-app get svc storefront-lb -o wide
+kubectl -n p10-04-lb-app get svc storefront-lb -o jsonpath='{.status}{"\n"}{.metadata.finalizers}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+NAME            TYPE           CLUSTER-IP    EXTERNAL-IP   PORT(S)   AGE   SELECTOR
+storefront-lb   LoadBalancer   10.96.5.161   <pending>     80/TCP    8s    app=storefront
+```
+
+<!-- gate: output -->
+```
+{"loadBalancer":{}}
+```
+
+**With the controller.** The controller starts, and the same Service gets an
+address on the kind subnet (the Service was 10 seconds old at this check).
+Its status carries `ip`, `ipMode` and the port list. `ipMode` is `VIP` by
+default, and this controller writes `Proxy`. The field is stable in
+Kubernetes 1.32 ([KEP-1860][kep-1860]). The cleanup finalizer keeps the
+Service in the API until the controller has removed its container. The events
+show the two steps, and `docker inspect` shows the privilege from the
+previous paragraph.
+
+```sh
+cloud-provider-kind --gateway-channel disabled --enable-default-ingress=false > cpk.log 2>&1 &
+kubectl -n p10-04-lb-app get svc storefront-lb -o wide
+kubectl -n p10-04-lb-app get svc storefront-lb -o jsonpath='{.status}{"\n"}{.metadata.finalizers}{"\n"}'
+kubectl -n p10-04-lb-app get events --field-selector involvedObject.name=storefront-lb -o custom-columns=REASON:.reason,MESSAGE:.message --no-headers
+docker ps --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb --format '{{.Names}}  {{.Image}}  {{.Status}}'
+docker inspect --format 'privileged={{.HostConfig.Privileged}} restart={{.HostConfig.RestartPolicy.Name}} address={{(index .NetworkSettings.Networks "kind").IPAddress}}' $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb)
+```
+
+<!-- gate: output -->
+```
+NAME            TYPE           CLUSTER-IP    EXTERNAL-IP   PORT(S)   AGE   SELECTOR
+storefront-lb   LoadBalancer   10.96.5.161   172.18.0.4    80/TCP    10s   app=storefront
+```
+
+<!-- gate: output -->
+```
+{"loadBalancer":{"ingress":[{"ip":"172.18.0.4","ipMode":"Proxy","ports":[{"port":80,"protocol":"TCP"}]}]}}
+["service.kubernetes.io/load-balancer-cleanup"]
+```
+
+<!-- gate: output -->
+```
+EnsuringLoadBalancer   Ensuring load balancer
+EnsuredLoadBalancer    Ensured load balancer
+```
+
+<!-- gate: output -->
+```
+kindccm-dc70a5060d73  envoyproxy/envoy:v1.33.2  Up Less than a second
+```
+
+<!-- gate: output -->
+```
+privileged=true restart=on-failure address=172.18.0.4
+```
+
+**The chapter's manifest, on kind, on purpose (part 4e).** Step 3's
+`storefront-lb` has AWS annotations and `allocateLoadBalancerNodePorts:
+false`. Kind runs no AWS controller, so the annotations do nothing, and the
+Service gets an address anyway. The source range `10.0.0.0/16` is enforced,
+and a client outside it is reset. This step fails on purpose. Widening the
+range to the kind subnet does not help, because the Service has no node port
+for Envoy to send to. Envoy still lists the worker as healthy, since its
+check goes to the kube-proxy health port, 10256, and not to the traffic port.
+A health check that passes says nothing about the traffic path.
+
+```sh
+kubectl -n p10-04-lb-app get svc storefront-lb -o jsonpath='ranges={.spec.loadBalancerSourceRanges} nodePort={.spec.ports[0].nodePort}{"\n"}'
+curl -sS -m 5 -o /dev/null "http://$LB1/hostname"; echo "curl exit $?"
+kubectl -n p10-04-lb-app patch svc storefront-lb --type merge -p "{\"spec\":{\"loadBalancerSourceRanges\":[\"$subnet\"]}}"
+curl -sS -m 5 -o /dev/null "http://$LB1/hostname"; echo "curl exit $?"
+curl -s -m 5 "http://$LB1:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+```
+
+Here `$LB1` is the `storefront-lb` address, `$subnet` is the kind network's
+subnet, `$gw_ip` is the test client's address on that network, and `$cp_ip`
+and `$wk_ip` are the two node addresses, which the `sed` replaces by name.
+
+<!-- gate: output -->
+```
+ranges=["10.0.0.0/16"] nodePort=
+```
+
+<!-- gate: output -->
+```
+curl: (56) Recv failure: Connection reset by peer
+curl exit 56
+```
+
+<!-- gate: output -->
+```
+service/storefront-lb patched
+```
+
+<!-- gate: output -->
+```
+curl: (56) Recv failure: Connection reset by peer
+curl exit 56
+```
+
+<!-- gate: output -->
+```
+cluster_IPv4_80_TCP::worker:0::health_flags::healthy
+```
+
+**Cluster against Local, as the load balancer sees it (parts 4f and 4g).**
+The lab adds a second Service, `lb-demo`, which has node ports. Kind labels
+the control plane `node.kubernetes.io/exclude-from-external-load-balancers`
+([labels and taints][k8s-exclude]), so Envoy starts with one backend. Removing
+the label, as the cloud-provider-kind README describes, adds the control
+plane. The lab then sends 20 requests under `Cluster` and counts them per
+node. Both nodes are healthy, and the split is 11 and 9. `$LB2` is the
+`lb-demo` address, and `$CP` is the control-plane node's name.
+
+```sh
+curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+kubectl label node "$CP" node.kubernetes.io/exclude-from-external-load-balancers-
+curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+curl -s -m 5 -X POST "http://$LB2:10000/reset_counters"; for i in $(seq 20); do curl -s -m 5 -o /dev/null "http://$LB2/hostname"; done
+curl -s -m 5 "http://$LB2:10000/clusters" | grep '::cx_total::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+```
+
+<!-- gate: output -->
+```
+cluster_IPv4_80_TCP::worker:32050::health_flags::healthy
+```
+
+<!-- gate: output -->
+```
+node/p10-04-lb-control-plane unlabeled
+```
+
+<!-- gate: output -->
+```
+cluster_IPv4_80_TCP::control-plane:32050::health_flags::healthy
+cluster_IPv4_80_TCP::worker:32050::health_flags::healthy
+```
+
+<!-- gate: output -->
+```
+OK
+```
+
+<!-- gate: output -->
+```
+cluster_IPv4_80_TCP::control-plane:32050::cx_total::11
+cluster_IPv4_80_TCP::worker:32050::cx_total::9
+```
+
+Under `Local`, the health-check node port comes from the Service, and the lab
+reads it into `$HCP`. The control plane has no `storefront` Pod, so it
+answers 503 and Envoy marks it failed. The worker answers 200, and all 20
+requests go to the worker. The by-hand probe of that node port is in
+[Part 02 ch.07](../02-networking/07-service-data-path.md), and the source IP
+trade-off is in [Part 02 ch.02](../02-networking/02-services.md). Neither is
+repeated here.
+
+```sh
+kubectl -n p10-04-lb-app patch svc lb-demo --type merge -p '{"spec":{"externalTrafficPolicy":"Local"}}'
+for n in "$cp_ip" "$wk_ip"; do printf '%s ' "$n"; curl -s -m 5 -o /dev/null -w 'HTTP %{http_code}\n' "http://$n:$HCP/healthz"; done | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+curl -s -m 5 -X POST "http://$LB2:10000/reset_counters"; for i in $(seq 20); do curl -s -m 5 -o /dev/null "http://$LB2/hostname"; done
+curl -s -m 5 "http://$LB2:10000/clusters" | grep '::cx_total::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+```
+
+<!-- gate: output -->
+```
+service/lb-demo patched
+```
+
+<!-- gate: output -->
+```
+control-plane HTTP 503
+worker HTTP 200
+```
+
+<!-- gate: output -->
+```
+cluster_IPv4_80_TCP::control-plane:32050::health_flags::/failed_active_hc
+cluster_IPv4_80_TCP::worker:32050::health_flags::healthy
+```
+
+<!-- gate: output -->
+```
+OK
+```
+
+<!-- gate: output -->
+```
+cluster_IPv4_80_TCP::control-plane:32050::cx_total::0
+cluster_IPv4_80_TCP::worker:32050::cx_total::20
+```
+
+**What a provider does differently.** In this run the Pod sees the load
+balancer's address, not the client's. The script reads the Pod's view of the
+client through the Service, after the switch to `Local`. AWS can keep the
+client address with `preserve_client_ip.enabled`, as step 3 explains. This
+emulator does not.
+
+```sh
+curl -s -m 5 "http://$LB2/clientip" | cut -d: -f1 | sed "s/^$LB2\$/the load balancer address ($LB2)/;s/^$gw_ip\$/the client address ($gw_ip)/"
+```
+
+<!-- gate: output -->
+```
+the load balancer address (172.18.0.5)
+```
+
+With no healthy node, the request fails. Part 4h scales the Deployment to
+zero on purpose, both nodes fail their health checks, and the request is
+reset. This load balancer fails closed. AWS NLB and ALB fail open when every
+target is unhealthy ([AWS NLB checks][aws-nlb-hc],
+[AWS ALB checks][aws-alb-hc]). GCP Application Load Balancers return 503 ([health check concepts][gcp-hc]).
+Azure Standard Load Balancer sends no new flows to a pool whose probes are all
+down ([Azure probes][azure-probe]). Those three are cited, not run.
+
+```sh
+kubectl -n p10-04-lb-app scale deployment storefront --replicas=0
+curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+curl -sS -m 5 -o /dev/null "http://$LB2/hostname"; echo "curl exit $?"
+kubectl -n p10-04-lb-app scale deployment storefront --replicas=1
+curl -sS -m 5 "http://$LB2/hostname" | sed 's/-[a-z0-9]*-[a-z0-9]*$/-<hash>-<id>/'; echo
+```
+
+<!-- gate: output -->
+```
+deployment.apps/storefront scaled
+```
+
+<!-- gate: output -->
+```
+cluster_IPv4_80_TCP::control-plane:32050::health_flags::/failed_active_hc
+cluster_IPv4_80_TCP::worker:32050::health_flags::/failed_active_hc
+```
+
+<!-- gate: output -->
+```
+curl: (56) Recv failure: Connection reset by peer
+curl exit 56
+```
+
+<!-- gate: output -->
+```
+deployment.apps/storefront scaled
+```
+
+<!-- gate: output -->
+```
+storefront-<hash>-<id>
+```
+
+**A class the controller does not own (part 4i).** `lb-classed` sets
+`spec.loadBalancerClass: example.com/internal-vip`. A default load balancer
+implementation ignores a Service whose class it does not own
+([loadBalancerClass][k8s-lb-class]). The Service stays `<pending>` with no
+finalizer, and the count of load balancer containers stays at two, one for
+each of the other two Services. The same field takes GKE's
+`networking.gke.io/l4-regional-internal` class in step 3.
+
+```sh
+kubectl apply -f lb-classed.yaml
+kubectl -n p10-04-lb-app get svc lb-classed
+kubectl -n p10-04-lb-app get svc lb-classed -o jsonpath='class={.spec.loadBalancerClass} finalizers={.metadata.finalizers}{"\n"}'
+echo "load balancer containers: $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb | wc -l)"
+```
+
+<!-- gate: output -->
+```
+service/lb-classed created
+```
+
+<!-- gate: output -->
+```
+NAME         TYPE           CLUSTER-IP     EXTERNAL-IP   PORT(S)        AGE
+lb-classed   LoadBalancer   10.96.40.180   <pending>     80:31161/TCP   15s
+```
+
+<!-- gate: output -->
+```
+class=example.com/internal-vip finalizers=
+```
+
+<!-- gate: output -->
+```
+load balancer containers: 2
+```
+
+**The footprint, and the finalizer (parts 4j and 4k).** Each load balancer is
+one small container, about 14 MiB here, beside the control plane node at
+535 MiB and the worker at 140 MiB. The memory pressure `some avg10` read
+0.00. Deleting the Services waits on the
+finalizer until the containers are gone. Part 4l then deletes the kind
+cluster, and it is not quoted.
+
+```sh
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps -q --filter label=io.x-k8s.kind.cluster=p10-04-lb) $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb)
+cat /proc/pressure/memory
+kubectl -n p10-04-lb-app delete svc storefront-lb lb-demo lb-classed --wait=true
+echo "load balancer containers left: $(docker ps -aq --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb | wc -l)"
+```
+
+<!-- gate: output -->
+```
+NAME                      MEM USAGE / LIMIT     CPU %
+p10-04-lb-worker          140.1MiB / 15.61GiB   0.77%
+p10-04-lb-control-plane   534.7MiB / 15.61GiB   6.93%
+kindccm-6ba1e6c43a74      14.05MiB / 15.61GiB   0.10%
+kindccm-dc70a5060d73      13.64MiB / 15.61GiB   0.09%
+```
+
+<!-- gate: output -->
+```
+some avg10=0.00 avg60=0.00 avg300=0.00 total=133
+full avg10=0.00 avg60=0.00 avg300=0.00 total=124
+```
+
+<!-- gate: output -->
+```
+service "storefront-lb" deleted from p10-04-lb-app namespace
+service "lb-demo" deleted from p10-04-lb-app namespace
+service "lb-classed" deleted from p10-04-lb-app namespace
+```
+
+<!-- gate: output -->
+```
+load balancer containers left: 0
+```
+
 ## How it works under the hood
 
 - **The Amazon VPC CNI: a real VPC IP per Pod, with a hard density ceiling.**
@@ -650,11 +1066,47 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
   endpoints directly** in the LB backend (GKE's equivalent of `target-type:
   ip`: better health-checking and traffic distribution than the old
   NodePort path). AKS uses the **App Gateway Ingress Controller (AGIC)** to
-  drive an Azure Application Gateway
-  from Ingress objects, or an in-cluster controller such as Traefik behind an
-  Azure L4 LB. Same pattern
+  drive an Azure Application Gateway from Ingress objects, or Application
+  Gateway for Containers (the next bullet), or an in-cluster controller such
+  as Traefik behind an Azure L4 LB. Same pattern
   everywhere: a controller turns the **unchanged** Ingress object into the
   cloud's L7 LB; only the `IngressClass`/annotations differ.
+- **Azure Standard Load Balancer and Application Gateway for Containers
+  (cited, not run).** cloud-provider-azure reads these Standard Load Balancer
+  Service annotations:
+  `service.beta.kubernetes.io/azure-load-balancer-internal`,
+  `service.beta.kubernetes.io/azure-load-balancer-mode`,
+  `service.beta.kubernetes.io/azure-pip-name`,
+  `service.beta.kubernetes.io/azure-load-balancer-health-probe-protocol` and
+  `service.beta.kubernetes.io/azure-load-balancer-health-probe-request-path`
+  ([cloud-provider-azure][cpa-lb]). The health probe depends on
+  `externalTrafficPolicy`. For `Local` it is HTTP on `/healthz` at the node
+  health port. For `Cluster` it is a TCP probe on the traffic port. Since
+  v1.28.5 the Services share one kube-proxy probe. When every probe fails, the
+  load balancer sends no new flows, and established TCP flows continue
+  ([custom probes][azure-probe]).
+  **Application Gateway for Containers (AGC)** is configured by the ALB
+  Controller from Ingress and Gateway API objects. It is not the AGIC add-on,
+  and its annotations differ. An AGC Ingress uses
+  `ingressClassName: azure-alb-external`. A managed deployment names the
+  gateway with `alb.networking.azure.io/alb-name` and
+  `alb.networking.azure.io/alb-namespace`. A bring-your-own deployment uses
+  `alb.networking.azure.io/alb-id` and `alb.networking.azure.io/alb-frontend`
+  ([AGC Ingress][agc-ingress], [AGC overview][agc-overview]). The Gateway API
+  form uses `gatewayClassName: azure-alb-external` ([AGC Gateway
+  API][agc-gateway]). The fragment below is illustrative. It has no kind and
+  nothing applies it.
+
+```yaml
+# illustrative fragment: the annotations of an AGC Ingress, managed deployment
+metadata:
+  annotations:
+    alb.networking.azure.io/alb-name: <your ALB name>
+    alb.networking.azure.io/alb-namespace: <your ALB namespace>
+spec:
+  ingressClassName: azure-alb-external
+```
+
 - **`Service` annotations vs Gateway API on cloud.** Every cloud LB knob is a
   provider-specific annotation: non-portable, unvalidated strings ([Part 02
   ch.04](../02-networking/04-ingress.md)). **Gateway API** ([Part 02
@@ -706,6 +1158,74 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
   tight `ipBlock` allows (and DNS egress, the Part 02 ch.06 gotcha), and it
   is where the [ch.03](03-cloud-identity.md) "block the node metadata
   endpoint" rule and FQDN-aware Cilium policy pay off.
+
+### Cross-zone load balancing and what it costs (cited, not run)
+
+Nothing in this section ran. The lab cannot show a zone: kind nodes are not
+zones, and cloud-provider-kind has no cross-zone setting. The provider pages
+below were checked on 2026-12-21.
+
+The Kubernetes API does not say how a cloud load balancer checks its backends,
+so each provider decides ([Kubernetes Services][k8s-svc]). The Kubernetes side
+is what [step 4a][step-4a] showed. With `externalTrafficPolicy: Local` the
+health check answers per node, and the exclude label removes a node from the
+backend list. Zone preference inside the cluster is a separate field,
+`trafficDistribution: PreferSameZone`, taught in
+[Part 02 ch.02](../02-networking/02-services.md#step-6i-trafficdistribution-the-hints-and-where-requests-land).
+It is not repeated here.
+
+| Load balancer | Default | Knob | What is metered |
+|---|---|---|---|
+| [AWS NLB][aws-nlb-cz] | Off | `load_balancing.cross_zone.enabled` | EC2 data transfer when on |
+| [AWS ALB][aws-elb-how] | On at the load balancer | Off per target group | Not stated on the pages read |
+| GKE internal, [zonal affinity][gcp-zonal] | Ignores zones (`ZONAL_AFFINITY_DISABLED`) | `ZONAL_AFFINITY_STAY_WITHIN_ZONE` on the backend service | Inter-zone transfer |
+| GKE external, [weighted][gke-svc-lb] | Off | `networking.gke.io/weighted-load-balancing: pods-per-node` | Not stated on the pages read |
+| [Azure Standard LB][azure-lb-az] | Zone-redundant front end sends to healthy back ends in any zone | None on the page read | Not stated on the pages read |
+
+Three notes on the table. On AWS, the controller sets the NLB attribute from a
+Service annotation (a fragment, applied to your own Service):
+
+```yaml
+# illustrative fragment: no kind of its own, merged into a Service
+metadata:
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
+```
+
+On GKE, an internal LoadBalancer Service supports zonal affinity only with GKE
+subsetting, and GKE sets `ZONAL_AFFINITY_SPILL_CROSS_ZONE` with a spillover
+ratio of 0.0. Weighted load balancing needs `externalTrafficPolicy: Local`,
+GKE 1.31.0-gke.1506000 or later, and a backend-service-based external
+passthrough load balancer, which GKE 1.37 and later creates by default
+([GKE LoadBalancer Services][gke-svc-lb]). On Azure, the page says a
+zone-redundant front end sends traffic to healthy back ends "without regard
+for which availability zone contains the back-end instance"
+([Azure availability zones][azure-lb-az]).
+
+**The cost.** AWS meters inter-AZ traffic in a Region as
+`DataTransfer-Regional-Bytes`, charged in both directions for each resource
+([AWS data transfer][aws-cur]). Turning NLB cross-zone on adds EC2 data
+transfer charges ([AWS target groups][aws-tg-cz]). The dollar figures are in
+[14.08](../14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md). Google
+lists USD 0.01 per GiB between zones of a region in one VPC network, and
+prices GKE traffic between nodes in a region as VM-to-VM
+([network pricing][gcp-net-price]). Azure's bandwidth page lists data transfer
+within the same Availability Zone as free and shows no inter-zone row
+([Azure bandwidth][azure-bw]). This chapter quotes no AWS or Azure per-GB
+rate for inter-zone traffic, because the pages read for it did not state one.
+
+**The failure side.** With cross-zone off, each load balancer node sends only
+to targets in its own zone, so a zone with few Pods gives each of them a
+larger share. Question 8 works AWS's own example. When a zone has no healthy
+target, an NLB removes that zone's address from DNS
+([AWS NLB health checks][aws-nlb-hc]). For zone design in a managed cluster,
+see [10.01](01-managed-kubernetes-model.md).
+
+Not checked: whether AGC spreads across zones by default (its overview lists
+only "availability zone resiliency"), and whether a GKE zone-redundant
+external passthrough load balancer charges for inter-zone traffic beyond the
+VM-to-VM row. The GKE health check and backend policy objects are planned for
+10.11. <!-- link-later: 10.11 -->
 
 ## Production notes
 
@@ -796,6 +1316,23 @@ kubectl describe ingress <ING> -n <NS>      # events: LB provisioned/programmed
 kubectl get svc -n <NS> -o wide             # EXTERNAL-IP = LB; NodePort shows unless disabled
 kubectl get nodes -L topology.kubernetes.io/zone   # LB targets AZ-spread?
 
+# A load balancer on kind (step 4a). Read a Service's status and finalizer:
+kubectl -n <NS> get svc <SVC> -o jsonpath='{.status}{"\n"}{.metadata.finalizers}{"\n"}'
+# kind only: let the control plane take load balancer traffic (lab use):
+kubectl label node <CONTROL-PLANE-NODE> node.kubernetes.io/exclude-from-external-load-balancers-
+# kind only: the pinned controller, Services only (no Gateway API CRDs):
+cloud-provider-kind --gateway-channel disabled --enable-default-ingress=false
+# kind only: what the emulated load balancer thinks of each backend:
+curl -s -m 5 "http://<LB-IP>:10000/clusters" | grep '::health_flags::'
+
+# Cross-zone and Azure probes, cited and not run (cross-zone section):
+#   AWS NLB cross-zone, a Service annotation, off by default:
+#   service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
+#   GKE internal LB Service: zonal affinity needs GKE subsetting.
+#   Azure Standard LB probe settings, as Service annotations:
+#   service.beta.kubernetes.io/azure-load-balancer-health-probe-protocol
+#   service.beta.kubernetes.io/azure-load-balancer-health-probe-request-path
+
 # Is an enforcer running? A running agent is not proof: prove a denied
 # connection instead (Part 02 ch.06).
 kubectl get pods -n kube-system | grep -Ei 'aws-node|calico|cilium|azure-cni'
@@ -844,6 +1381,8 @@ Checklist:
       1.21.0 or later, Dataplane V2, or an AKS `--network-policy` engine),
       proven by a refused connection in CI
       ([Part 02 ch.06](../02-networking/06-network-policies.md))
+- [ ] **Cross-zone** chosen on purpose for each load balancer type, with the
+      data transfer cost known ([cross-zone section][cross-zone])
 - [ ] **Direct-to-Pod** LB targeting (IP target-type / NEG) + PDBs for graceful
       target draining ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md))
 - [ ] Edge standardised on **Gateway API** for portability where possible
@@ -899,6 +1438,37 @@ Checklist:
 
    </details>
 
+7. **A `Local` Service on kind with cloud-provider-kind: one node answers
+   `200` on the health-check node port and the other answers `503`. Which node
+   gets the traffic, and what address does the Pod see as the client?**
+   <details><summary>Show answer</summary>
+
+   Only the node that answers `200` gets connections. In step 4a, the
+   recording sent all 20 requests to the worker and none to the control plane,
+   which Envoy had marked `failed_active_hc`. The Pod saw the load balancer's
+   address, not the client's, because this emulator is a proxy. The load
+   balancer decides by the health check, not by where the client is. Source IP
+   is in [Part 02 ch.02](../02-networking/02-services.md), and the probe by
+   hand is in [Part 02 ch.07](../02-networking/07-service-data-path.md).
+
+   </details>
+
+8. **Your NLB has cross-zone off, with 2 targets in one zone and 8 in
+   another, and DNS sends each zone's load balancer node half of the clients.
+   What share of the traffic does each target get, and what does turning
+   cross-zone on cost?**
+   <details><summary>Show answer</summary>
+
+   With cross-zone off, each node sends only to targets in its own zone. Each
+   of the 2 targets gets 25 percent and each of the 8 gets 6.25 percent. With
+   it on, each of the 10 targets gets 10 percent. The cost is that EC2 data
+   transfer charges apply ([AWS target groups][aws-tg-cz]). The shares are
+   AWS's own example ([how Elastic Load Balancing works][aws-elb-how]), with
+   round-robin DNS. This chapter did not run it, because kind nodes are not
+   zones.
+
+   </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.5: Pod Networking** (the CNI,
@@ -937,6 +1507,31 @@ Checklist:
   [ExternalDNS GKE tutorial][external-dns-gke],
   [GKE LoadBalancer Service parameters][gke-lb-params], and
   [GKE network policy][gke-netpol].
+- Cited for the cross-zone and Azure notes, and for step 4a, checked
+  2026-12-21:
+  [cloud-provider-kind v0.12.0][cpk-readme],
+  [Docker daemon security][docker-security],
+  [AWS how Elastic Load Balancing works][aws-elb-how],
+  [AWS NLB cross-zone][aws-nlb-cz],
+  [AWS target group attributes][aws-tg-cz],
+  [AWS NLB health checks][aws-nlb-hc],
+  [AWS ALB health checks][aws-alb-hc],
+  [AWS data transfer charges][aws-cur],
+  [GKE zonal affinity][gcp-zonal],
+  [GKE LoadBalancer Services][gke-svc-lb],
+  [Google Cloud network pricing][gcp-net-price],
+  [Google Cloud health check concepts][gcp-hc],
+  [Azure Standard LB availability zones][azure-lb-az],
+  [Azure custom probes][azure-probe],
+  [Azure bandwidth pricing][azure-bw],
+  [cloud-provider-azure load balancer][cpa-lb],
+  [AGC overview][agc-overview],
+  [AGC Ingress][agc-ingress],
+  [AGC Gateway API][agc-gateway],
+  [Kubernetes virtual IPs][k8s-vips],
+  [Kubernetes Services][k8s-svc],
+  [KEP-1860][kep-1860], and
+  [labels and taints][k8s-exclude].
 
 [eks-endpoint]: https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html
 [eks-vpc-cni-netpol]: https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html
@@ -956,3 +1551,28 @@ Checklist:
 [external-dns-gke]: https://kubernetes-sigs.github.io/external-dns/latest/docs/tutorials/gke/
 [k8s-svc]: https://kubernetes.io/docs/concepts/services-networking/service/
 [k8s-lb-svc]: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
+[step-4a]: #4a-a-load-balancer-on-kind-what-cloud-provider-kind-adds-run
+[cross-zone]: #cross-zone-load-balancing-and-what-it-costs-cited-not-run
+[cpk-readme]: https://github.com/kubernetes-sigs/cloud-provider-kind/blob/v0.12.0/README.md
+[docker-security]: https://docs.docker.com/engine/security/
+[kep-1860]: https://www.kubernetes.dev/resources/keps/1860/
+[k8s-lb-class]: https://kubernetes.io/docs/concepts/services-networking/service/#load-balancer-class
+[k8s-vips]: https://kubernetes.io/docs/reference/networking/virtual-ips/
+[k8s-exclude]: https://kubernetes.io/docs/reference/labels-annotations-taints/#node-kubernetes-io-exclude-from-external-load-balancers
+[aws-nlb-cz]: https://docs.aws.amazon.com/elasticloadbalancing/latest/network/network-load-balancers.html#cross-zone-load-balancing
+[aws-elb-how]: https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/how-elastic-load-balancing-works.html#cross-zone-load-balancing
+[aws-tg-cz]: https://docs.aws.amazon.com/elasticloadbalancing/latest/network/edit-target-group-attributes.html#target-group-cross-zone
+[aws-cur]: https://docs.aws.amazon.com/cur/latest/userguide/cur-data-transfers-charges.html
+[aws-nlb-hc]: https://docs.aws.amazon.com/elasticloadbalancing/latest/network/target-group-health-checks.html
+[aws-alb-hc]: https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html
+[gcp-zonal]: https://docs.cloud.google.com/load-balancing/docs/internal/zonal-affinity
+[gke-svc-lb]: https://docs.cloud.google.com/kubernetes-engine/docs/concepts/service-load-balancer
+[gcp-net-price]: https://cloud.google.com/vpc/network-pricing
+[gcp-hc]: https://docs.cloud.google.com/load-balancing/docs/health-check-concepts
+[azure-lb-az]: https://learn.microsoft.com/en-us/azure/load-balancer/load-balancer-standard-availability-zones
+[azure-probe]: https://learn.microsoft.com/en-us/azure/load-balancer/load-balancer-custom-probe-overview
+[azure-bw]: https://azure.microsoft.com/en-us/pricing/details/bandwidth/
+[cpa-lb]: https://cloud-provider-azure.sigs.k8s.io/topics/loadbalancer/
+[agc-overview]: https://learn.microsoft.com/en-us/azure/application-gateway/for-containers/overview
+[agc-ingress]: https://learn.microsoft.com/en-us/azure/application-gateway/for-containers/how-to-ssl-offloading-ingress-api
+[agc-gateway]: https://learn.microsoft.com/en-us/azure/application-gateway/for-containers/how-to-ssl-offloading-gateway-api
