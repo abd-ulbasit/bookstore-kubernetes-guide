@@ -5,7 +5,7 @@
 > alternatives to Terraform, and bake and configure the node it runs on.
 
 **Estimated time:** ~45 min read · ~30 min hands-on (the lab is scripted,
-about 4 minutes on a runner)
+about 5 minutes on a runner)
 **Prerequisites:** [10.02][r02] for module layout and state ·
 [10.07 Part 2][r07-p2] and [Part 3][r07-p3] for tflint and the mock provider ·
 [00.07][r00-07] for the local kind cluster
@@ -212,9 +212,9 @@ pre-commit config. The module is in [the examples tree][module-dir].
   with the docker plugin 1.1.5, ansible-core 2.22.1 with community.docker
   5.4.2, aws-cdk 2.1151.0 with aws-cdk-lib 2.279.0, moto 5.2.7 by digest, and
   the AWS provider v5.100.0.
-- **Where it ran:** a GitHub-hosted runner, [run 50893429356][run-4], on
+- **Where it ran:** a GitHub-hosted runner, [run 50911208380][run-4], on
   Ubuntu 26.04.1 LTS with 4 vCPU and about 16 GiB of memory, as the runner
-  reports it. The lab took 4 minutes, ran 14 checks and failed none.
+  reports it. The lab took 5 minutes, ran 14 checks and failed none.
 - **Script and transcript:** [`labs/10-09.sh`][labs-script] runs every step.
   Its recorded output is [`evidence/10-09.txt`][evidence]. This part quotes
   steps 0 to 8 of that transcript.
@@ -226,11 +226,11 @@ pre-commit config. The module is in [the examples tree][module-dir].
   modules and providers are not hash-pinned by this lab. A real root module
   pins them in its lock file. Apt packages, installed by the Packer build, are
   not hash-pinned either.
-- **Memory:** the kind node used 522.9 MiB, moto 71.62 MiB, and the largest
-  process of `terraform test` peaked at 349 MiB and of `tofu test` at 300 MiB
+- **Memory:** the kind node used 520.5 MiB, moto 82.64 MiB, and the largest
+  process of `terraform test` peaked at 337 MiB and of `tofu test` at 295 MiB
   (`peak_rss`, step 21, reads the largest resident set of any process the
   command started). The kind node, moto and one test run, added together, come
-  to about 944 MiB, under 1 GiB, as an estimate and not a measured total. The
+  to about 940 MiB, under 1 GiB, as an estimate and not a measured total. The
   runner had 15983 MiB in total (`free -m`, step 21).
 - **Disk:** about 745 MB of provider cache for Terraform and 747 MB for
   OpenTofu, since each tool keeps its own. The CDK packages take 230 MB and
@@ -415,11 +415,11 @@ tflint --chdir=modules/cluster --format compact; echo "tflint exit=$?"
 
 <!-- gate: output -->
 ```text
-Installed hashicorp/tls v4.4.2 (signed by HashiCorp)
-Installed hashicorp/time v0.14.2 (signed by HashiCorp)
 Installed hashicorp/cloudinit v2.4.1 (signed by HashiCorp)
 Installed hashicorp/null v3.3.2 (signed by HashiCorp)
 Installed hashicorp/aws v5.100.0 (signed by HashiCorp)
+Installed hashicorp/time v0.14.2 (signed by HashiCorp)
+Installed hashicorp/tls v4.4.2 (signed by HashiCorp)
 Terraform has been successfully initialized!
 tflint exit=0
 ```
@@ -765,7 +765,7 @@ grep -n 'ref=' main.tf
 
 <!-- gate: output -->
 ```text
-16:  source = "git::file:///tmp/tmp.0thuOIKZdZ/repo//modules/cluster?ref=v1.0.0"
+16:  source = "git::file:///tmp/tmp.p2h2RMbT5t/repo//modules/cluster?ref=v1.0.0"
 ```
 
 `//modules/cluster` selects the directory in the repository, and `?ref=`
@@ -785,7 +785,7 @@ terraform test -no-color
 
 <!-- gate: output -->
 ```text
-Downloading git::file:///tmp/tmp.0thuOIKZdZ/repo?ref=v1.0.0 for cluster...
+Downloading git::file:///tmp/tmp.p2h2RMbT5t/repo?ref=v1.0.0 for cluster...
 Terraform has been successfully initialized!
 tests/consumer.tftest.hcl... in progress
   run "reads_the_outputs_it_depends_on"... pass
@@ -871,8 +871,8 @@ terraform test -no-color 2>&1 | grep -E 'Error|Unsupported|does not have|fail|Fa
 
 <!-- gate: output -->
 ```text
-16:  source = "git::file:///tmp/tmp.0thuOIKZdZ/repo//modules/cluster?ref=v1.1.0"
-Downloading git::file:///tmp/tmp.0thuOIKZdZ/repo?ref=v1.1.0 for cluster...
+16:  source = "git::file:///tmp/tmp.p2h2RMbT5t/repo//modules/cluster?ref=v1.1.0"
+Downloading git::file:///tmp/tmp.p2h2RMbT5t/repo?ref=v1.1.0 for cluster...
 Terraform has been successfully initialized!
       1   run "reads_the_outputs_it_depends_on"... fail
       1 Error: Unsupported attribute
@@ -1183,25 +1183,29 @@ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' p10-09-moto
 <!-- gate: output -->
 ```text
 Terraform has been successfully initialized!
-aws_iam_role.reader: Creation complete after 0s [id=p10-09-artifact-reader]
-aws_s3_bucket.artifacts: Creation complete after 0s [id=p10-09-artifacts]
+aws_iam_role.reader: Creation complete after 1s [id=p10-09-artifact-reader]
+aws_s3_bucket.artifacts: Creation complete after 1s [id=p10-09-artifacts]
 aws_s3_bucket_public_access_block.artifacts: Creation complete after 0s [id=p10-09-artifacts]
 aws_iam_role_policy.read: Creation complete after 0s [id=p10-09-artifact-reader:read-artifacts]
 aws_s3_bucket_policy.tls_only: Creation complete after 0s [id=p10-09-artifacts]
-aws_s3_bucket_versioning.artifacts: Creation complete after 1s [id=p10-09-artifacts]
-Apply complete! Resources: 6 added, 0 changed, 0 destroyed.
+aws_s3_bucket_versioning.artifacts: Creation complete after 2s [id=p10-09-artifacts]
+aws_kms_key.artifacts: Creation complete after 5s [id=40d8ae30-df66-46b2-94b8-61a5f4f47cb7]
+aws_s3_bucket_server_side_encryption_configuration.artifacts: Creation complete after 0s [id=p10-09-artifacts]
+Apply complete! Resources: 8 added, 0 changed, 0 destroyed.
 aws_iam_role.reader
 aws_iam_role_policy.read
+aws_kms_key.artifacts
 aws_s3_bucket.artifacts
 aws_s3_bucket_policy.tls_only
 aws_s3_bucket_public_access_block.artifacts
+aws_s3_bucket_server_side_encryption_configuration.artifacts
 aws_s3_bucket_versioning.artifacts
-p10-09-moto 71.62MiB / 512MiB
+p10-09-moto 82.64MiB / 512MiB
 ```
 
 This output is from emulation, not AWS. The eight resources exist only in
 moto. The ids, such as `p10-09-artifacts`, are names the lab chose, not
-AWS account identifiers. The container used 71.62 MiB of its 512 MiB limit
+AWS account identifiers. The container used 82.64 MiB of its 512 MiB limit
 at this point.
 
 The apply created the resources, and the state lists them. That is all this
@@ -1317,22 +1321,22 @@ docker exec p10-09-moto python -c "import boto3; print('buckets left:', len(boto
 
 <!-- gate: output -->
 ```text
-6
-Plan: 0 to add, 0 to change, 5 to destroy.
-Destroy complete! Resources: 5 destroyed.
+8
+Plan: 0 to add, 0 to change, 7 to destroy.
+Destroy complete! Resources: 7 destroyed.
 0
 buckets left: 0
 ```
 
-The state is empty, and the emulator lists no buckets. State held six
-resources and the destroy plan counted five. The probe in step 10 removed the
+The state is empty, and the emulator lists no buckets. State held eight
+resources and the destroy plan counted seven. The probe in step 10 removed the
 bucket policy through the emulator's API, outside Terraform, so the refresh
 that a destroy plan runs found `aws_s3_bucket_policy.tls_only` gone and
 dropped it from state before planning. The probe had to remove it, because on
 a Mac an earlier destroy failed (that output was not kept): the versioned
 bucket still held the object the probe wrote, and the Deny policy stood on it.
 The second `grep` pattern, `has been deleted`, matched nothing, so the plan
-output does not name the resource, and the two counts, 6 and 5, are the
+output does not name the resource, and the two counts, 8 and 7, are the
 evidence. The line to check is `buckets left: 0`, which is the state of the
 emulator after the run.
 
@@ -2049,9 +2053,9 @@ docker run --rm --read-only --cap-drop ALL --user 65534:65534 "p10-09/node-image
 ```text
 The configuration is valid.
 ==> node-image.docker.node: Pulling Docker image: ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
-==> node-image.docker.node: Provisioning with shell script: /tmp/packer-shell286840885
+==> node-image.docker.node: Provisioning with shell script: /tmp/packer-shell787446734
 ==> node-image.docker.node: Committing the container
-==> node-image.docker.node (docker-tag): Tagging image: sha256:f2827ac448d660b5a9ca74ac7551ae3812ac0e8ec92ac92fbadaed543f8f6574
+==> node-image.docker.node (docker-tag): Tagging image: sha256:25436047ff5f4c6dc7d7cca9a8744d72cb98314b73df61c6b248b1e2de03b4af
 ==> Builds finished. The artifacts of successful builds are:
 --> node-image.docker.node: Imported Docker image: p10-09/node-image:0.1.0 with tags p10-09/node-image:0.1.0
 /usr/bin/cloud-init 26.2-0ubuntu1~26.04.3
@@ -2359,8 +2363,8 @@ not on the host).
 
 The lab prints what it used, so you can see whether the setup fits your
 machine. These are the numbers from the recorded run. The kind node container
-used 522.9 MiB. The largest process of each test run peaked at 349 MiB for
-`terraform test` and 300 MiB for `tofu test`. Memory pressure averaged 0.00
+used 520.5 MiB. The largest process of each test run peaked at 337 MiB for
+`terraform test` and 295 MiB for `tofu test`. Memory pressure averaged 0.00
 over 300 seconds. The provider caches were 745 MB and 747 MB, the CDK
 `node_modules` was 230 MB, and the node image is 371 MB.
 
@@ -2378,13 +2382,13 @@ its peak resident set.
 
 <!-- gate: output -->
 ```text
-p10-09-node-control-plane 522.9MiB / 15.61GiB
-terraform -chdir=/tmp/tmp.0thuOIKZdZ/repo/modules/cluster: peak resident set 349 MiB, exit 0
-tofu -chdir=/tmp/tmp.0thuOIKZdZ/tofu-cluster: peak resident set 300 MiB, exit 0
+p10-09-node-control-plane 520.5MiB / 15.61GiB
+terraform -chdir=/tmp/tmp.p2h2RMbT5t/repo/modules/cluster: peak resident set 337 MiB, exit 0
+tofu -chdir=/tmp/tmp.p2h2RMbT5t/tofu-cluster: peak resident set 295 MiB, exit 0
                total        used        free      shared  buff/cache   available
-Mem:           15983        2039        5716          59        8631       13943
-some avg10=0.00 avg60=0.00 avg300=0.00 total=10
-full avg10=0.00 avg60=0.00 avg300=0.00 total=10
+Mem:           15983        1997        5752          59        8637       13985
+some avg10=0.00 avg60=0.00 avg300=0.00 total=225
+full avg10=0.00 avg60=0.00 avg300=0.00 total=11
 745M    cache-tf
 747M    cache-tofu
 230M    cdk/node_modules
@@ -2417,7 +2421,7 @@ recorded run ended with:
 
 <!-- gate: output -->
 ```text
-elapsed: 4 minutes
+elapsed: 5 minutes
 checks failed: 0
 ```
 
@@ -2931,7 +2935,7 @@ chapter. These pages are the reference for each one.
 [run-1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846327682
 [run-2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50847643881
 [run-3]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857443421
-[run-4]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50893429356
+[run-4]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50911208380
 [s3-examples]: https://docs.aws.amazon.com/AmazonS3/latest/userguide/example-bucket-policies.html "checked 2026-12-21"
 [structure]: https://developer.hashicorp.com/terraform/language/modules/develop/structure "checked 2026-12-21"
 [terratest]: https://terratest.gruntwork.io/docs/ "checked 2026-12-21"
