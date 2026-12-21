@@ -83,8 +83,8 @@ $ kubectl get nodes -o jsonpath='{.items[*].status.allocatable.cpu}{"\n"}'
 # Step 4a to 4i, recorded later by running examples/security-lab/labs/10-06-focus.sh
 # Runner recording: it ran on a GitHub-hosted runner (ubuntu-latest), not on a
 # lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50895268279 (attempt 1)
-# Commit: 52a564092edab3483b927faad3dc8f328a44d790 (the harness's temporary
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50918353833 (attempt 1)
+# Commit: 7755b87c698b635c43aad0e5780fd6747dc50819 (the harness's temporary
 # lab-tmp commit of the worktree that holds the script). Host: Ubuntu 26.04.1
 # LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory.
 # No cluster is involved. The harness header template says "a kind cluster of 0
@@ -100,14 +100,14 @@ $ kubectl get nodes -o jsonpath='{.items[*].status.allocatable.cpu}{"\n"}'
 # because the script prints its commands with variables, and the harness removes
 # colour codes; nothing else is edited. The script exited 0.
 ## step 4a: the client and the sample file, pinned and checked
-$ curl -fsSL --proto '=https' -o "$ASSET" "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_TAG/$ASSET"
+$ curl -fsSL --proto '=https' --proto-redir '=https' -o "$ASSET" "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_TAG/$ASSET"
 echo "$ASSET_SHA  $ASSET" | $SHA256 -c -
 duckdb-cli-linux-amd64.tar.gz: OK
 
 $ duckdb --version
 v2.0.1 (Cyanoptera) 8d78114e90
 
-$ curl -fsSL --proto '=https' -o focus.csv.gz "https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-Data/$SAMPLE_COMMIT/FOCUS-1.0/$SAMPLE_FILE"
+$ curl -fsSL --proto '=https' --proto-redir '=https' -o focus.csv.gz "https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-Data/$SAMPLE_COMMIT/FOCUS-1.0/$SAMPLE_FILE"
 echo "$SAMPLE_SHA  focus.csv.gz" | $SHA256 -c -
 focus.csv.gz: OK
 
@@ -232,8 +232,8 @@ echo "largest rise: $spike"
 duckdb focus.duckdb -markdown -c "
 SELECT ServiceName, SubAccountName,
   regexp_extract(ChargeDescription, '([a-z0-9]+\.[a-z0-9]+) Instance Hour', 1) AS instance_type,
-  round(sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike')
-      - sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike' - 1), 2) AS rise
+  round(coalesce(sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike'), 0)
+      - coalesce(sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike' - 1), 0), 2) AS rise
 FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage'
   AND ChargePeriodStart::DATE IN (DATE '$spike', DATE '$spike' - 1)
 GROUP BY ALL ORDER BY rise DESC NULLS LAST LIMIT 5"
@@ -244,7 +244,7 @@ largest rise: 2024-09-24
 | Amazon Elastic Compute Cloud | Atlas Orion    | g5.4xlarge    | 20.16 |
 | Amazon Elastic Compute Cloud | Atlas Orion    | m4.10xlarge   | 7.64  |
 | Amazon Elastic Compute Cloud | Atlas Orion    | c5.2xlarge    | 6.17  |
-| Amazon Elastic Compute Cloud | Atlas Orion    | g3.4xlarge    | 5.61  |
+| Amazon Elastic Compute Cloud | Atlas Orion    | g5.12xlarge   | 5.67  |
 
 ## step 4g: the Kubernetes lines of the bill
 $ duckdb focus.duckdb -markdown -c "
@@ -318,16 +318,16 @@ bin 74.5 MiB
 focus.csv.gz 8.8 MiB
 focus.duckdb 8.5 MiB
                total        used        free      shared  buff/cache   available
-Mem:           15983        1786       12375          47        2175       14196
+Mem:           15983        1886       12280          47        2170       14096
 Swap:           3071           0        3071
-some avg10=0.00 avg60=0.00 avg300=0.00 total=57
-full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1
 
 $ python3 -I -c 'import resource, subprocess, sys
 subprocess.run(sys.argv[1:], check=True, stdout=subprocess.DEVNULL)
 div = 1048576 if sys.platform == "darwin" else 1024
 print("peak resident memory of a full read of the file: %.0f MiB" % (resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / div))' "$work/bin/duckdb" -no-agent :memory: -c "CREATE TABLE f AS SELECT * FROM read_csv('focus.csv.gz', header=true, all_varchar=true, nullstr=['NULL', ''])"
-peak resident memory of a full read of the file: 217 MiB
+peak resident memory of a full read of the file: 253 MiB
 
 $ cd .. && rm -rf "$work" && echo removed
 removed

@@ -70,7 +70,7 @@ duckdb() { "$work/bin/duckdb" -no-agent "$@"; }
 
 echo '## step 4a: the client and the sample file, pinned and checked'
 run <<'CMD'
-curl -fsSL --proto '=https' -o "$ASSET" "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_TAG/$ASSET"
+curl -fsSL --proto '=https' --proto-redir '=https' -o "$ASSET" "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_TAG/$ASSET"
 echo "$ASSET_SHA  $ASSET" | $SHA256 -c -
 CMD
 echo "$ASSET_SHA  $ASSET" | $SHA256 -c - >/dev/null 2>&1 || { rm -f "$ASSET"; fail "the DuckDB archive does not match its pinned SHA-256"; }
@@ -79,7 +79,7 @@ run <<'CMD'
 duckdb --version
 CMD
 run <<'CMD'
-curl -fsSL --proto '=https' -o focus.csv.gz "https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-Data/$SAMPLE_COMMIT/FOCUS-1.0/$SAMPLE_FILE"
+curl -fsSL --proto '=https' --proto-redir '=https' -o focus.csv.gz "https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-Data/$SAMPLE_COMMIT/FOCUS-1.0/$SAMPLE_FILE"
 echo "$SAMPLE_SHA  focus.csv.gz" | $SHA256 -c -
 CMD
 echo "$SAMPLE_SHA  focus.csv.gz" | $SHA256 -c - >/dev/null 2>&1 || { rm -f focus.csv.gz; fail "the sample file does not match its pinned SHA-256"; }
@@ -176,8 +176,8 @@ echo "largest rise: $spike"
 duckdb focus.duckdb -markdown -c "
 SELECT ServiceName, SubAccountName,
   regexp_extract(ChargeDescription, '([a-z0-9]+\.[a-z0-9]+) Instance Hour', 1) AS instance_type,
-  round(sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike')
-      - sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike' - 1), 2) AS rise
+  round(coalesce(sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike'), 0)
+      - coalesce(sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike' - 1), 0), 2) AS rise
 FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage'
   AND ChargePeriodStart::DATE IN (DATE '$spike', DATE '$spike' - 1)
 GROUP BY ALL ORDER BY rise DESC NULLS LAST LIMIT 5"
