@@ -52,8 +52,9 @@ show is a CPU ring whose busbw follows the nccl-tests factor, and the Pod rules
 that a fabric Pod meets at admission. Where a claim comes from a source and not
 from the lab, the text says so.
 
-Two later chapters build on this arithmetic: 12.21, training that survives
-failure <!-- link-later: 12.21 -->, and 12.23, Ray <!-- link-later: 12.23 -->.
+Two later chapters build on this arithmetic: 12.24, observing training and
+GPU efficiency <!-- link-later: 12.24 -->, which links to the MFU definition
+here, and 12.25, topology-aware placement <!-- link-later: 12.25 -->.
 Serving a model on several GPUs is not repeated here; it is [12.17][c17]'s.
 
 ## Mental model
@@ -416,8 +417,8 @@ counts 6N floating-point operations per training token. The model here uses
 operations. The MFU, which is the model FLOPs utilization defined in the [PaLM
 paper][palm], is 0.4 of the dense BF16 peak. That peak is 989.5 TFLOPs. The
 [H100 page][h100] lists 1,979 teraFLOPS for BF16 Tensor Core, marked "* With
-sparsity". The [H100 datasheet][h100-ds] says that the figures are one half
-lower without sparsity. So the dense peak is 989.5, and the step's compute is
+sparsity", and the page was read on 2026-12-21. Halved, as that footnote
+implies, the dense peak is 989.5, and the step's compute is
 3.44e14 / (0.4 x 989.5e12) = 0.869 s.
 
 The next command prints both sides of the comparison.
@@ -510,7 +511,11 @@ the wire each step? Does that traffic fit inside one server's NVLink
 domain, or does it have to cross the network? An NVLink domain here is the
 set of GPUs in one server. The GPUs in a Llama 3 server are connected by
 NVLink, and everything between servers goes over the network instead
-([Llama 3 paper][llama3]).
+([Llama 3 paper][llama3]). On rack-scale systems such as the GB200 NVL72 the
+domain spans several nodes and is exposed through a ComputeDomain, which is
+Dynamic Resource Allocation (DRA). There the unit to hand out is the domain
+and not the node. [12.12][c12] has the ComputeDomain pointer. The lab cannot
+show it.
 
 Put the most frequent collective on the fastest link. That is the reason the
 table puts tensor parallelism inside a server and data parallelism across
@@ -579,6 +584,16 @@ reading of the descriptions, not a statement from PyTorch:
 - `HYBRID_SHARD` runs `FULL_SHARD` inside a node and replicates the model
   across nodes. The parameter gathers stay inside the node. Only the replica
   all-reduce crosses the network.
+
+PyTorch's 2.15 documentation tells FSDP1 users to migrate to FSDP2, whose
+entry point is `fully_shard` ([FSDP2 page][fsdp2]). Its `reshard_after_forward`
+argument is the switch that matters for traffic. With `True`, the unsharded
+parameters are freed after the forward pass and gathered again in the backward
+pass, which is the 3 psi pattern of stage 3. With `False`, they stay in memory
+after the forward pass and the backward gather is skipped, which is nearer
+stage 2 and uses more memory. An integer reshards to a smaller group after the
+forward pass. The page maps none of these to a ZeRO stage, so that mapping is
+this chapter's reading.
 
 `HYBRID_SHARD` is the choice that matches the table. It keeps the heavy
 ZeRO-3 gathers inside one server and sends only the smaller gradient
@@ -668,8 +683,9 @@ The strategies above change what the platform has to provide. Four things
 come up on every training cluster.
 
 A whole node for the tensor group. A tensor-parallel group of 8 is one
-8-GPU server, so the scheduler must hand all eight GPUs of a node to the
-same group. If a Pod asks for fewer GPUs, the group splits across two
+8-GPU server on the systems this chapter measures, so the scheduler must hand
+all eight GPUs of a node to the same group. On NVL72-class systems the NVLink
+domain spans several nodes, so the unit is the ComputeDomain, not the node. If a Pod asks for fewer GPUs, the group splits across two
 servers and its all-reduces leave NVLink. The request for a full node is
 the `nvidia.com/gpu: 8` line in
 [12.17][c17].
@@ -684,13 +700,13 @@ the whole group or none of it. The mechanism is in
 Kueue queues. A training job of this size should wait in a queue with a
 quota, not take whatever part of the fleet is free. Kueue admits the whole
 job against a `ClusterQueue` quota, and the job runs when the quota allows
-it. The queue set-up is in
+it. The queue set-up is in [12.03][c03], and sharing and preemption are in
 [12.16][c16].
 
 Topology-aware placement. Which node a rank lands on decides whether its
 traffic crosses the top-of-rack switch or stays inside the server. The
 scheduler has to place ranks with that in mind, not only count GPUs. Placing
-ranks by topology is covered in a later chapter.
+ranks by topology is covered in chapter 12.25 <!-- link-later: 12.25 -->.
 
 The short version: tensor groups need a whole server, data groups cross
 servers, and the job needs gang admission and a queue.
@@ -803,9 +819,8 @@ the two numbers are not interchangeable.
 
 The peak used in this chapter is the dense figure for an H100 SXM with BF16,
 989.5 TFLOPs. NVIDIA's page quotes 1,979 teraFLOPS for that format, but that
-figure assumes sparsity ([NVIDIA H100 page][h100]), and the datasheet's
-footnote says the dense number is half of it ([NVIDIA H100
-datasheet][h100-ds]).
+figure assumes sparsity ([NVIDIA H100 page][h100], read 2026-12-21), and the
+dense number is half of it, as the page's sparsity footnote implies.
 Every MFU in this chapter uses 989.5 as its denominator.
 
 Llama 3's Table 4 gives per-GPU throughput for three setups. Dividing each
@@ -871,7 +886,9 @@ resource differently.
 - **RDMA shared device plugin** ([project][rdma-plugin]). It reads a
   `configList`. Each entry has a `resourceName`, an `rdmaHcaMax` that caps how
   many Pods can share the device, and `selectors` such as `ifNames`. It
-  advertises `rdma/<resourceName>`. Its README shows no `IPC_LOCK`.
+  advertises `rdma/<resourceName>`. Its README shows only the resource under
+  `limits`. The example Pod it links ([test-hca-pod.yaml][rdma-example])
+  adds `IPC_LOCK`, as the Network Operator quick start does.
 - **SR-IOV network device plugin** ([project][sriov-plugin]). It reads a
   `resourceList`. Each entry has a `resourceName` with no special characters
   (hyphens included), `selectors`, and `isRdma: true` to mount the RDMA
@@ -880,8 +897,9 @@ resource differently.
 - **NVIDIA Network Operator** ([release notes][netop-rn]). Version v26.10.0
   supports Kubernetes 1.37. Its [quick start][netop-qs] enables the RDMA
   shared device plugin by listing `rdmaSharedDevicePlugin` in the
-  `NicClusterPolicy` (the fragment below), and it is the one source here that
-  shows `IPC_LOCK` in a Pod. It sets no `hostNetwork`.
+  `NicClusterPolicy` (the fragment below). It is one of two sources here that
+  show `IPC_LOCK` in a Pod, the other being the plugin's example Pod. It sets
+  no `hostNetwork`.
 - **AWS EFA device plugin** ([EKS page][efa]). It exposes
   `vpc.amazonaws.com/efa` as an integer extended resource, one device per
   Pod. From Kubernetes 1.34 the EFA DRA driver is the other route, and
@@ -953,9 +971,9 @@ node NIC in `NCCL_SOCKET_IFNAME` without a secondary network. The alternative
 is a secondary network attached with Multus, which [12.12][c12] built for
 gloo.
 
-Not every fabric asks for all three. The shared plugin README and the EFA page
-show no `IPC_LOCK` and no `hostNetwork`. The Network Operator quick start adds
-`IPC_LOCK`. The quick start's Pod is the shape to recognise, not to copy: its
+Not every fabric asks for all three. The EFA page is the one fabric whose
+docs show no `IPC_LOCK` and no `hostNetwork`. Both the plugin's example Pod
+and the Network Operator quick start add `IPC_LOCK`. The quick start's Pod is the shape to recognise, not to copy: its
 namespace must be labelled privileged to admit it, as the next subsection
 shows.
 
@@ -1137,12 +1155,15 @@ configuration will differ. RoCEv2 normally wants both on the path between the
 NICs. The same page has a "RoCE lossy (with ECN)" mode, so lossless PFC is not
 the only way to run it.
 
-**DCQCN is not always needed.** The Llama 3 paper says its RoCE cluster used
-400 Gbps links and that the team "successfully run a 24K GPU cluster without
-traditional congestion control methods such as ... DCQCN" [Llama 3
-paper][llama3]. So the Cumulus page's setup is one choice and not the only
-one, and the Llama 3 cluster is an example of a different one. This chapter
-does not go beyond that sentence.
+**One large cluster ran without DCQCN.** The Llama 3 paper says its RoCE
+cluster used 400 Gbps links and that the team "successfully run a 24K GPU
+cluster without traditional congestion control methods such as ... DCQCN"
+[Llama 3 paper][llama3]. It did so with deep-buffer spine switches and E-ECMP
+load balancing across 16 flows per GPU pair, on a topology its scheduler was
+written for. So the Cumulus page's setup is one choice and not the only one,
+but the Llama 3 setup is not permission to skip congestion control on an
+ordinary RoCE fabric. This chapter does not go beyond that section of the
+paper.
 
 **GID index.** A common RoCE fault is the wrong Global ID index on the RoCE v2
 NIC, and NCCL prints "NCCL WARN Call to ibv_modify_qp failed with error
@@ -1213,7 +1234,8 @@ recording, not the lab host: [run 50838561596][run-url], the second full run.
   (enforce baseline) and `p12-22-fabric` (enforce privileged), the last two
   with a registry entry that expires 2027-11-30. Audit and warn are
   `restricted` in all three. The script deletes them, the node patch and the
-  image when it exits.
+  image when it exits. It removes the image from the first kind node only, and
+  its guard against leftover namespaces refuses only when all three exist.
 - The first recording, [run 50837629255][run-1-url], passed every check as
   well. Where the two differ, the text says so.
 
@@ -1267,6 +1289,10 @@ kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo
 nproc
 ```
 
+`nproc` and, in step 8, `/proc/loadavg` exist only on Linux. The lab ran on a
+Linux runner. On macOS those lines print an error and the CPU figures read as
+empty, and the rest of the run is unaffected.
+
 <!-- gate: output -->
 ```text
 NAME                      VERSION   CPU   MEMORY
@@ -1291,7 +1317,11 @@ Image: "p12-22/gloo:dev" with ID "sha256:eacacd5107b7ce7ce6d7a5149c214706e12dca3
 Step 6 creates the three namespaces. They differ in their enforce label. The
 ranks namespace is `restricted`, the base namespace is `baseline` and the
 fabric namespace is `privileged`. Part C uses the last two. The labels are the
-ones in the registry entries above.
+ones in the registry entries above. If you build the manifests from this
+chapter and not from the script, create the same ServiceAccount `lab`
+(`automountServiceAccountToken: false`) in `p12-22-base` and `p12-22-fabric`
+before step 12, or run the script. The Pods set `serviceAccountName: lab`, and
+without it they fail on a missing ServiceAccount before Pod Security is reached.
 
 ```yaml
 apiVersion: v1
@@ -1507,10 +1537,12 @@ ranks-4:
   fit over 6 sizes at n=4: latency term 2015 us, link bandwidth term 1.229 GB/s
 ```
 
-The latency term rises from 626 us to 2015 us at four ranks, and the
-bandwidth term falls from 1.875 GB/s to 1.229 GB/s. Both changes follow from
-the CPU and bridge contention above. They do not separate a fabric effect from
-a host effect.
+The latency term rises about 3.2 times, from 626 us to 2015 us. The hop count
+mostly explains that: a ring all-reduce takes 2(n-1) hops, which is 2 at two
+ranks and 6 at four, a factor of 3, and 626 x 3 = 1878 us. The fall in the
+bandwidth term, from 1.875 GB/s to 1.229 GB/s, is where the CPU and bridge
+contention above shows. The fit does not separate a fabric effect from a host
+effect.
 
 The two recordings differ. The first gave 2.048 GB/s at two ranks and, at
 four, algbw 0.908 and busbw 1.361 GB/s at 64 MiB. The second, shown here, gave
@@ -1924,9 +1956,13 @@ through DNS in `kube-system` and reach each other, and nothing else.
 ## Production notes
 
 > **In production:** Raise the memlock limit where the container runtime sets
-> it, on the node. The Pod API has no field for `RLIMIT_MEMLOCK` (I found none
-> in the [Pod API reference][pod-api]), so a container gets the limit its
-> runtime gives it, and the 8 MiB in step 13 is that value on the lab node.
+> it, on the node. As of Kubernetes 1.37 the Pod API has no field for
+> `RLIMIT_MEMLOCK` (I found none in the [Pod API reference][pod-api]), so a
+> container gets the limit its runtime gives it, and the 8 MiB in step 13 is
+> that value on the lab node. KEP-5758 proposes
+> `spec.containers[].securityContext.ulimits` (alpha, targeted for v1.38, gate
+> `ContainerUlimits`, `memlock` allowed), and the KEP says only the Privileged
+> level may set it ([KEP-5758][kep5758]).
 > The NCCL page sets the limit in the host's `limits.conf`, which governs a
 > login session on the host, and checks it with `ulimit -l`. It gives no
 > container flags, so read your runtime's documentation to change its default,
@@ -2056,8 +2092,10 @@ spec:
    is a measurement of a real run.
 5. Tensor parallelism needs two all-reduces in the forward pass and two in the
    backward pass of every layer. NVLink inside an H100 SXM server is listed
-   at 900 GB/s ([H100 page][h100]), and the Llama 3 cluster's network is
-   400 Gbps, which is 50 GB/s ([Llama 3 paper][llama3]). Pipeline parallelism
+   at 900 GB/s per GPU ([H100 page][h100]), which is a bidirectional total, so
+   about 450 GB/s each way. The Llama 3 cluster's network is 400 Gbps, which is
+   50 GB/s each way ([Llama 3 paper][llama3]). [12.17][c17] makes the same
+   argument in "Why the first stays inside a node". Pipeline parallelism
    sends one activation tensor between stages per microbatch, which is far
    less traffic, so it is the one that crosses nodes.
 6. Privileged. The lab shows the Pod refused at `baseline` and at `restricted`
@@ -2136,8 +2174,10 @@ spec:
 [palm]: https://arxiv.org/abs/2204.02311
 [llama3]: https://arxiv.org/abs/2407.21783
 [h100]: https://www.nvidia.com/en-us/data-center/h100/
-[h100-ds]: https://resources.nvidia.com/en-us-hopper-architecture/nvidia-tensor-core-gpu-datasheet
+[fsdp2]: https://docs.pytorch.org/docs/2.15/distributed.fsdp.fully_shard.html
+[kep5758]: https://www.kubernetes.dev/resources/keps/5758/
 [rdma-plugin]: https://github.com/Mellanox/k8s-rdma-shared-dev-plugin
+[rdma-example]: https://github.com/Mellanox/k8s-rdma-shared-dev-plugin/blob/master/example/test-hca-pod.yaml
 [sriov-plugin]: https://github.com/k8snetworkplumbingwg/sriov-network-device-plugin
 [netop-qs]: https://docs.nvidia.com/networking/display/kubernetes26100/quick-start/macvlan-rdma-shared.html
 [netop-rn]: https://docs.nvidia.com/networking/display/kubernetes26100/release-notes.html
