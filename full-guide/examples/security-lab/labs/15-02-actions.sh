@@ -79,7 +79,9 @@ ZIZMOR=1.31.1
 CLIFF=2.14.2
 # act and zizmor: the SHA-256 of each asset, as the release publishes it
 # (checksums.txt for act, the asset digest GitHub shows for zizmor). git-cliff
-# publishes a SHA-512 file beside each archive.
+# publishes a SHA-512 file beside each archive, so its pin is a SHA-512: it is
+# the checksum the release itself publishes (the release page also shows a
+# SHA-256 asset digest, which this script does not use).
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)
     ACT_ASSET=act_Linux_x86_64.tar.gz; ACT_SHA=244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd
@@ -98,7 +100,9 @@ esac
 GC_ASSET=git-cliff-$CLIFF-$GC_TARGET.tar.gz
 
 work=$(mktemp -d) && cd "$work" || exit 1
-cleanup() { cd /; rm -rf "$work"; }
+# Go makes its module cache read-only; GOFLAGS=-modcacherw below avoids that,
+# and the chmod covers a cache that was written before the flag took effect.
+cleanup() { cd /; chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"; }
 trap cleanup EXIT
 # fail MESSAGE: stop the lab; the trap removes everything, downloads included.
 fail() { echo "STOP: $*" >&2; exit 2; }
@@ -109,9 +113,12 @@ sum_of() { case "$1" in 256) (sha256sum "$2" 2>/dev/null || shasum -a 256 "$2") 
 # nothing by itself; the silent guard after the download does.
 verify() { if [ "$(sum_of "$1" "$2")" = "$3" ]; then echo "$2: SHA-$1 OK"; else echo "$2: SHA-$1 MISMATCH, expected $3"; fi; }
 
-# Everything the lab writes lives under $work, act's cache and the Go toolchain
-# it downloads included.
+# Everything the lab writes lives under $work: act's cache, the Go toolchain
+# it downloads, and Go's own caches. XDG_CACHE_HOME alone does not move Go's
+# caches on macOS (GOCACHE is ~/Library/Caches/go-build there) and never moves
+# the module cache (GOMODCACHE is ~/go/pkg/mod), so they are set by name.
 export XDG_CACHE_HOME="$work/cache"
+export GOPATH="$work/gopath" GOCACHE="$work/gocache" GOMODCACHE="$work/gopath/pkg/mod" GOFLAGS=-modcacherw
 export GIT_AUTHOR_NAME=lab GIT_AUTHOR_EMAIL=lab@example.invalid
 export GIT_COMMITTER_NAME=lab GIT_COMMITTER_EMAIL=lab@example.invalid
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -257,7 +264,9 @@ expect "both runs finished, as act does not apply concurrency" test "$(grep -l '
 echo '## step 6: release notes with git-cliff, from Conventional Commits'
 mkdir -p "$work/rel" && cd "$work/rel" || exit 1
 git init -q -b main . >/dev/null 2>&1
-# commit "SUBJECT" "DAY": a commit dated 2026-12-DAY, so the output does not depend on the clock.
+# commit "SUBJECT" "DAY": a commit dated 2026-12-DAY. The commit dates are
+# fixed, but the date in the notes heading is the day the lab runs: git-cliff
+# stamps a --tag on unreleased commits with the current time.
 commit() { echo "$1" >> history.txt; git add -A; GIT_AUTHOR_DATE="2026-12-$2T10:00:00Z" GIT_COMMITTER_DATE="2026-12-$2T10:00:00Z" git commit -qm "$1" >/dev/null 2>&1; }
 commit "feat(catalog): add the books search endpoint" 01
 GIT_COMMITTER_DATE="2026-12-01T11:00:00Z" git tag -a v0.1.0 -m "release v0.1.0"
@@ -341,7 +350,8 @@ expect "no tag was created in the guide repository (v0.2.0 is absent there)" tes
 # --------------------------------------------------------------------------
 echo '## step 8: the footprint'
 runblock <<'CMD'
-du -sh "$work/bin" "$work/act-go" "$work" 2>/dev/null | sed "s#$work#WORK#"
+du -sh "$work/bin" "$work/act-go" "$work/gopath" "$work/gocache" "$work" 2>/dev/null | sed "s#$work#WORK#"
+command -v go >/dev/null 2>&1 && go env GOPATH GOCACHE GOMODCACHE | sed "s#$work#WORK#"
 [ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this machine"
 free -m 2>/dev/null | sed -n 1,2p
 CMD
