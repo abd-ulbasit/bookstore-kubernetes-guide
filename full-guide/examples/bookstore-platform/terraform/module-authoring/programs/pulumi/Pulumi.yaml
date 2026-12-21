@@ -1,0 +1,3 @@
+name: artifacts
+runtime: python
+description: The bucket and role of chapter 10.09, in Pulumi.

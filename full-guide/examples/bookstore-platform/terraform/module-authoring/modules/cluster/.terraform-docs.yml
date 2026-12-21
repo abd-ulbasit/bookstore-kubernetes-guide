@@ -1,0 +1,13 @@
+# terraform-docs rewrites only the block between the two markers in README.md,
+# so prose around it stays hand-written.
+formatter: "markdown table"
+sort:
+  enabled: true
+  by: required
+output:
+  file: README.md
+  mode: inject
+  template: |-
+    <!-- BEGIN_TF_DOCS -->
+    {{ .Content }}
+    <!-- END_TF_DOCS -->

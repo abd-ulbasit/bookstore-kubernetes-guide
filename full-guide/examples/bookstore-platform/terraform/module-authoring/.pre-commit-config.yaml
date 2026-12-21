@@ -1,0 +1,30 @@
+# Local hooks run the pinned tools already on the PATH, so pre-commit clones
+# nothing. The usual alternative is the community antonbabenko/pre-commit-terraform
+# repository, which wraps the same four tools and is pinned by rev.
+repos:
+  - repo: local
+    hooks:
+      - id: terraform-fmt
+        name: terraform fmt
+        entry: terraform fmt -check -diff -recursive modules
+        language: unsupported
+        pass_filenames: false
+        files: \.(tf|tftest\.hcl)$
+      - id: terraform-validate
+        name: terraform validate
+        entry: terraform -chdir=modules/cluster validate
+        language: unsupported
+        pass_filenames: false
+        files: \.tf$
+      - id: tflint
+        name: tflint
+        entry: tflint --chdir=modules/cluster
+        language: unsupported
+        pass_filenames: false
+        files: \.(tf|hcl)$
+      - id: terraform-docs
+        name: terraform-docs (fails if README is stale)
+        entry: terraform-docs modules/cluster --output-check
+        language: unsupported
+        pass_filenames: false
+        files: \.(tf|md)$
