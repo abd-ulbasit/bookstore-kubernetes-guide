@@ -1,0 +1,517 @@
+# Runner recording for 07-delivery/08-image-builds-and-registries.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857089796 (attempt 1)
+# Commit: 535e7a92057f8b4426fd3d28542bb95477db3556
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/07-08.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 0: tools, with the checksum checked before anything is unpacked
+$ get crane "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz" crane.tgz 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0 "https://github.com/google/go-containerregistry/releases/download/v0.22.1/checksums.txt" crane
+get ko "https://github.com/ko-build/ko/releases/download/v0.19.2/ko_0.19.2_Linux_x86_64.tar.gz" ko.tgz 2ef517e70f5a9cfc5479f2ad1e0a81616c1b2353f60104332a59d8a7fffdfac9 "https://github.com/ko-build/ko/releases/download/v0.19.2/checksums.txt" ko
+crane: sha256 0ab7a1d6932a213a... matches the pin and the published checksums.txt
+ko: sha256 2ef517e70f5a9cfc... matches the pin and the published checksums.txt
+
+crane 0.22.1, ko 0.19.2, kubectl v1.37.2, docker 29.4.2, node v1.37.0
+
+## step 1: a registry on the kind network, read-only and non-root, with the containerd mapping
+$ docker pull -q 'registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a' >/dev/null && docker volume create p07-08-regdata >/dev/null && docker run --rm --user 0 --entrypoint chown -v p07-08-regdata:/var/lib/registry 'registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a' 65532:65532 /var/lib/registry && echo "volume ready"
+docker run -d --name p07-08-registry --network kind --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 -v p07-08-regdata:/var/lib/registry -e REGISTRY_STORAGE_DELETE_ENABLED=true -e REGISTRY_LOG_LEVEL=info -p 127.0.0.1:5001:5000 'registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a' >/dev/null && echo "registry started"
+volume ready
+registry started
+
+$ docker exec bookstore-control-plane cat /etc/containerd/certs.d/localhost:5001/hosts.toml
+docker inspect p07-08-registry --format 'user={{.Config.User}} readonly={{.HostConfig.ReadonlyRootfs}} caps-dropped={{.HostConfig.CapDrop}} network={{.HostConfig.NetworkMode}}'
+curl -s http://127.0.0.1:5001/v2/_catalog
+[host."http://p07-08-registry:5000"]
+  capabilities = ["pull", "resolve"]
+user=65532:65532 readonly=true caps-dropped=[ALL] network=kind
+{"repositories":[]}
+
+## step 2: one namespace per level, each with default-deny and an egress allow for DNS, HTTPS and the registry
+$ kubectl create ns p07-08-restricted
+kubectl label ns p07-08-restricted pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+kubectl create ns p07-08-baseline
+kubectl label ns p07-08-baseline pod-security.kubernetes.io/enforce=baseline pod-security.kubernetes.io/audit=baseline pod-security.kubernetes.io/warn=baseline
+kubectl create ns p07-08-privileged
+kubectl label ns p07-08-privileged pod-security.kubernetes.io/enforce=privileged pod-security.kubernetes.io/audit=privileged pod-security.kubernetes.io/warn=privileged
+kubectl create ns p07-08-mirror
+kubectl label ns p07-08-mirror pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+cat netpol.yaml
+for n in restricted baseline privileged mirror; do kubectl -n p07-08-$n apply -f netpol.yaml; done
+namespace/p07-08-restricted created
+namespace/p07-08-restricted labeled
+namespace/p07-08-baseline created
+namespace/p07-08-baseline labeled
+namespace/p07-08-privileged created
+namespace/p07-08-privileged labeled
+namespace/p07-08-mirror created
+namespace/p07-08-mirror labeled
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-build-egress}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to: [{ipBlock: {cidr: 0.0.0.0/0}}]
+      ports: [{port: 443, protocol: TCP}, {port: 5000, protocol: TCP}]
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-build-egress created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-build-egress created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-build-egress created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-build-egress created
+
+$ docker stats --no-stream --format 'node and registry before any build: {{.Name}} {{.MemUsage}}' bookstore-control-plane p07-08-registry
+kubectl get ns -l 'kubernetes.io/metadata.name in (p07-08-restricted,p07-08-baseline,p07-08-privileged,p07-08-mirror)' -L pod-security.kubernetes.io/enforce
+node and registry before any build: bookstore-control-plane 524.7MiB / 15.61GiB
+node and registry before any build: p07-08-registry 10.16MiB / 15.61GiB
+NAME                STATUS   AGE   ENFORCE
+p07-08-baseline     Active   2s    baseline
+p07-08-mirror       Active   2s    restricted
+p07-08-privileged   Active   2s    privileged
+p07-08-restricted   Active   2s    restricted
+
+## step 3: what each level admits: the same Job server-dry-run in three namespaces (the namespace warns at its own level)
+## rootless BuildKit (seccomp Unconfined, AppArmor Unconfined, allowPrivilegeEscalation true)
+$ cat bk-probe.yaml
+admit bk
+apiVersion: batch/v1
+kind: Job
+metadata: {name: bk-probe}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: Unconfined}}
+      containers:
+        - name: build
+          image: moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
+          env: [{name: BUILDKITD_FLAGS, value: --oci-worker-no-process-sandbox}, {name: XDG_RUNTIME_DIR, value: /tmp/run}, {name: DOCKER_CONFIG, value: /tmp/.docker}]
+          command: [sh, -c]
+          args:
+            - >-
+              mkdir -p /tmp/run /tmp/ctx /home/user/.local/tmp /home/user/.local/share/buildkit && tar xzf /in/ctx.tgz -C /tmp/ctx && exec buildctl-daemonless.sh build --frontend dockerfile.v0 --local context=/tmp/ctx --local dockerfile=/tmp/ctx --output type=image,name=p07-08-registry:5000/catalog:bk-probe,push=true,registry.insecure=true 
+          securityContext: {allowPrivilegeEscalation: true, readOnlyRootFilesystem: true, appArmorProfile: {type: Unconfined}, capabilities: {drop: [ALL], add: [SETUID, SETGID]}}
+          resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 2Gi}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}, {name: in, mountPath: /in}, {name: home, mountPath: /home/user/.local}]
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: in, configMap: {name: ctx}}
+        - {name: home, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - {name: vartmp, emptyDir: {}}
+restricted: refused: forbidden AppArmor profile (container "build" must not set AppArmor profile 
+    type to "Unconfined"), allowPrivilegeEscalation != false (container "build" must set 
+    securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "build" must 
+    not include "SETGID", "SETUID" in securityContext.capabilities.add), seccompProfile (pod must not 
+    set securityContext.seccompProfile.type to "Unconfined")
+baseline: refused: forbidden AppArmor profile (container "build" must not set AppArmor profile type 
+    to "Unconfined"), seccompProfile (pod must not set securityContext.seccompProfile.type to 
+    "Unconfined")
+privileged: admitted
+
+## buildah (rootless, chroot isolation, vfs storage, seccomp and AppArmor Unconfined)
+$ cat bh-probe.yaml
+admit bh
+apiVersion: batch/v1
+kind: Job
+metadata: {name: bh-probe}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: Unconfined}}
+      containers:
+        - name: build
+          image: quay.io/buildah/stable:v1.46.1@sha256:c2d5903f5953138b5eb527af05cf15bedc1f01de0f94b1bf6fb0f21379d592d4
+          env: [{name: BUILDAH_ISOLATION, value: chroot}, {name: STORAGE_DRIVER, value: vfs}, {name: STORAGE_OPTS, value: "overlay.mount_program="}, {name: HOME, value: /buildhome}, {name: CONTAINERS_REGISTRIES_CONF, value: /tmp/registries.conf}]
+          command: [sh, -c]
+          args:
+            - >-
+              mkdir -p /tmp/ctx && printf 'unqualified-search-registries = ["docker.io"]\nshort-name-mode = "permissive"\n' > /tmp/registries.conf && tar xzf /in/ctx.tgz -C /tmp/ctx && buildah bud -t p07-08-registry:5000/catalog:bh-probe /tmp/ctx && buildah push --tls-verify=false p07-08-registry:5000/catalog:bh-probe
+          securityContext: {allowPrivilegeEscalation: true, readOnlyRootFilesystem: true, appArmorProfile: {type: Unconfined}, capabilities: {drop: [ALL], add: [SETUID, SETGID]}}
+          resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 2Gi}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}, {name: vartmp, mountPath: /var/tmp}, {name: run, mountPath: /run}, {name: in, mountPath: /in}, {name: home, mountPath: /buildhome}]
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: in, configMap: {name: ctx}}
+        - {name: home, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - {name: vartmp, emptyDir: {}}
+restricted: refused: forbidden AppArmor profile (container "build" must not set AppArmor profile 
+    type to "Unconfined"), allowPrivilegeEscalation != false (container "build" must set 
+    securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "build" must 
+    not include "SETGID", "SETUID" in securityContext.capabilities.add), seccompProfile (pod must not 
+    set securityContext.seccompProfile.type to "Unconfined")
+baseline: refused: forbidden AppArmor profile (container "build" must not set AppArmor profile type 
+    to "Unconfined"), seccompProfile (pod must not set securityContext.seccompProfile.type to 
+    "Unconfined")
+privileged: admitted
+
+## the Kaniko fork (root, an added capability set, a writable root filesystem)
+$ cat kn-probe.yaml
+admit kn
+apiVersion: batch/v1
+kind: Job
+metadata: {name: kn-probe}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: build
+          image: ghcr.io/kaniko-build/dist/chainguard-forks-kaniko/executor:v1.25.25@sha256:26c094ce6def5cd53714ed0be8bd2d0130288f4ab1fd9fce88fb4703ee8cf32c
+          env: []
+          args: [--context=tar:///in/ctx.tgz, --dockerfile=Dockerfile, --destination=p07-08-registry:5000/catalog:kn-probe, --insecure, --ignore-path=/product_uuid, --digest-file=/tmp/digest]
+          securityContext: {runAsUser: 0, runAsGroup: 0, allowPrivilegeEscalation: false, capabilities: {drop: [ALL], add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, MKNOD, SETFCAP, SETGID, SETUID]}}
+          resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 2Gi}}
+          volumeMounts: [{name: in, mountPath: /in}, {name: tmp, mountPath: /tmp}]
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: in, configMap: {name: ctx}}
+        - {name: home, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - {name: vartmp, emptyDir: {}}
+restricted: refused: unrestricted capabilities (container "build" must not include "CHOWN", 
+    "DAC_OVERRIDE", "FOWNER", "FSETID", "MKNOD", "SETFCAP", "SETGID", "SETUID" in 
+    securityContext.capabilities.add), runAsNonRoot != true (pod or container "build" must set 
+    securityContext.runAsNonRoot=true), runAsUser=0 (container "build" must not set runAsUser=0)
+baseline: admitted
+privileged: admitted
+
+## deliberate: the BuildKit Job really created in the restricted namespace; the Job object exists, its Pod is refused
+$ kubectl -n p07-08-restricted get events --field-selector reason=FailedCreate -o jsonpath='{.items[0].message}' | cut -c1-260
+kubectl -n p07-08-restricted get pods --no-headers | wc -l
+Error creating: pods "bk-probe-dxqxt" is forbidden: violates PodSecurity "restricted:latest": forbidden AppArmor profile (container "build" must not set AppArmor profile type to "Unconfined"), allowPrivilegeEscalation != false (container "build" must set secur
+No resources found in p07-08-restricted namespace.
+0
+
+## step 4: no builder Pod mounts the node container socket: the volumes each one needs
+$ for b in bk bh kn; do printf '%s: ' $b; kubectl create --dry-run=client -f $b-probe.yaml -o json | jq -c '[.spec.template.spec.volumes[] | keys[] | select(. != "name")] | unique'; done
+bk: ["configMap","emptyDir"]
+bh: ["configMap","emptyDir"]
+kn: ["configMap","emptyDir"]
+
+## step 5: rootless BuildKit in the privileged namespace: cold, with the cache exported to the registry
+kernel.apparmor_restrict_unprivileged_userns on this machine: 1
+
+  job.batch/bk-cold created
+bk-cold: succeeded in privileged, container ran 42 s, node memory peak 946 MiB
+#18 pushing manifest for p07-08-registry:5000/catalog:bk-cold@sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b done
+    4.4s     [stage-1 1/3] FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5
+    4.3s     [build 1/6] FROM docker.io/library/golang:1.26.12-alpine@sha256:4d2cf55d
+    0.0s     [build 2/6] WORKDIR /src
+    0.1s     [build 3/6] COPY go.mod go.sum ./
+    0.0s     [stage-1 2/3] WORKDIR /app
+    5.9s     [build 4/6] RUN go mod download
+    0.1s     [build 5/6] COPY . .
+    18.4s    [build 6/6] RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s
+    0.1s     [stage-1 3/3] COPY --from=build /out/service /app/service
+digest of catalog:bk-cold = sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b
+
+## step 6: BuildKit warm: same context, a README edit the .dockerignore excludes, cache imported from the registry
+  job.batch/bk-warm created
+bk-warm: succeeded in privileged, container ran 3 s, node memory peak 673 MiB
+    0.0s     [stage-1 1/3] FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5
+    0.0s     [build 1/6] FROM docker.io/library/golang:1.26.12-alpine@sha256:4d2cf55d
+    CACHED   [build 3/6] COPY go.mod go.sum ./
+    CACHED   [build 4/6] RUN go mod download
+    CACHED   [build 5/6] COPY . .
+    CACHED   [build 6/6] RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s
+    CACHED   [stage-1 2/3] WORKDIR /app
+    CACHED   [build 2/6] WORKDIR /src
+    CACHED   [stage-1 3/3] COPY --from=build /out/service /app/service
+same digest as the cold build: yes (sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b)
+
+## step 7: BuildKit after a source edit: the layers before COPY . . come from the cache, go build runs again
+  job.batch/bk-src created
+bk-src: succeeded in privileged, container ran 40 s, node memory peak 944 MiB
+    0.0s     [build 1/6] FROM docker.io/library/golang:1.26.12-alpine@sha256:4d2cf55d
+    0.0s     [stage-1 1/3] FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5
+    CACHED   [build 2/6] WORKDIR /src
+    CACHED   [build 3/6] COPY go.mod go.sum ./
+    12.5s    [build 4/6] RUN go mod download
+    0.0s     [build 5/6] COPY . .
+    17.3s    [build 6/6] RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s
+    0.4s     [stage-1 2/3] WORKDIR /app
+    0.1s     [stage-1 3/3] COPY --from=build /out/service /app/service
+
+## step 8: what decides the BuildKit level: the same one-line build with one field put back at a time (privileged namespace, so admission is not the question)
+bk-ok: build finished
+bk-seccomp: build FAILED
+    [rootlesskit:parent] error: failed to start the child: fork/exec /proc/self/exe: operation not permitted
+bk-apparmor-absent: build finished
+bk-apparmor-default: build FAILED
+    AppArmor Pod was rejected: Cannot enforce AppArmor: AppArmor is not enabled on the host  
+bk-escalation: build FAILED
+    [rootlesskit:parent] error: failed to setup UID/GID map: newuidmap 33 [0 1000 1 1 100000 65536] failed: newuidmap: Could not set caps
+bk-caps: build FAILED
+    [rootlesskit:parent] error: failed to setup UID/GID map: newuidmap 34 [0 1000 1 1 100000 65536] failed: : fork/exec /usr/bin/newuidmap: operation not permitted
+
+## step 9: buildah in the privileged namespace: non-root, chroot isolation, vfs storage, no /dev/fuse
+  job.batch/bh-cold created
+bh-cold: succeeded in privileged, container ran 42 s, node memory peak 982 MiB
+Writing manifest to image destination
+digest of catalog:bh-cold = sha256:140570abe56c7dbfef7a0649571a5e1caf8b4147ffb0f2d17c4702b5431cbe8b
+
+## step 10: the Kaniko fork in the baseline namespace: cold, then warm from --cache-repo
+  job.batch/kn-cold created
+kn-cold: succeeded in baseline, container ran 60 s, node memory peak 926 MiB
+INFO[0060] Pushing image to p07-08-registry:5000/catalog:kn-cold 
+INFO[0060] Pushed p07-08-registry:5000/catalog@sha256:ebcc0143639897297699545d7be16c2fd02a6ac3518a5da9dbb6bb583b35f1a6 
+digest of catalog:kn-cold = sha256:ebcc0143639897297699545d7be16c2fd02a6ac3518a5da9dbb6bb583b35f1a6
+
+  job.batch/kn-warm created
+kn-warm: succeeded in baseline, container ran 20 s, node memory peak 877 MiB
+INFO[0020] Pushing image to p07-08-registry:5000/catalog:kn-warm 
+INFO[0020] Pushed p07-08-registry:5000/catalog@sha256:ef560ffbb768454bcd966900c68a8dd1fd07bdb1921b8845e800343317f53eac 
+digest of catalog:kn-warm = sha256:ef560ffbb768454bcd966900c68a8dd1fd07bdb1921b8845e800343317f53eac
+
+## step 11: deliberate: each builder with every restricted field set, and buildah as root in baseline. Admitted, and the build cannot run
+bk-r (in restricted): FAILED
+    [rootlesskit:parent] error: failed to start the child: fork/exec /proc/self/exe: operation not permitted
+bh-r (in restricted): FAILED
+    Error during unshare(CLONE_NEWUSER): Operation not permitted
+    2026/12/21 17:29:51 ERROR parsing PID "": strconv.Atoi: parsing "": invalid syntax
+kn-r (in restricted): FAILED
+    Error: error resolving source context: chown /kaniko/buildcontext: operation not permitted
+bh-root (in baseline): FAILED
+    Error during unshare(CLONE_NEWUSER): Operation not permitted
+    2026/12/21 17:29:51 ERROR parsing PID "": strconv.Atoi: parsing "": invalid syntax
+
+## step 12: three builders, one Dockerfile, three digests
+$ crane ls localhost:5001/catalog | tr '\n' ' '; echo
+for t in bk-cold bh-cold kn-cold; do printf '%s %s ' $t "$(crane digest localhost:5001/catalog:$t 2>/dev/null)"; crane manifest localhost:5001/catalog:$t 2>/dev/null | jq -c '[.layers[].size] | {layers: length, bytes: add}'; done
+bh-cold bk-apparmor-absent bk-cold bk-ok bk-src bk-warm kn-cold kn-warm 
+bk-cold sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b {"layers":14,"bytes":4983191}
+bh-cold sha256:140570abe56c7dbfef7a0649571a5e1caf8b4147ffb0f2d17c4702b5431cbe8b {"layers":13,"bytes":5113512}
+kn-cold sha256:ebcc0143639897297699545d7be16c2fd02a6ac3518a5da9dbb6bb583b35f1a6 {"layers":14,"bytes":5585858}
+
+## step 13: ko: the catalog service with no Dockerfile, from the same module, on the distroless base the Dockerfile uses
+$ go version
+(cd "$CATALOG" && time ko build --bare --tags ko --sbom=spdx --image-refs "$work/ko.ref" . 2>&1 | tail -4; cat "$work/ko.ref")
+go version go1.26.12 linux/amd64
+2026/12/21 17:30:31 pushed blob: sha256:96ed2737ae312e0bc637b40783f7c2f23416cb72ca957aa01855f1614278e64b
+2026/12/21 17:30:31 localhost:5001/catalog-ko:ko: digest: sha256:3918e93ae91065d0bb433f473367010a66134c33a98247c54e52f760a9d467b0 size: 2779
+2026/12/21 17:30:31 Published localhost:5001/catalog-ko:ko@sha256:3918e93ae91065d0bb433f473367010a66134c33a98247c54e52f760a9d467b0
+localhost:5001/catalog-ko:ko@sha256:3918e93ae91065d0bb433f473367010a66134c33a98247c54e52f760a9d467b0
+
+real    0m33.369s
+user    0m49.438s
+sys 0m9.012s
+localhost:5001/catalog-ko:ko@sha256:3918e93ae91065d0bb433f473367010a66134c33a98247c54e52f760a9d467b0
+
+$ crane ls localhost:5001/catalog-ko
+crane config localhost:5001/catalog-ko:ko | jq -c '{User: .config.User, Entrypoint: .config.Entrypoint, architecture, os}'
+ko
+sha256-3918e93ae91065d0bb433f473367010a66134c33a98247c54e52f760a9d467b0.sbom
+{"User":"65532","Entrypoint":["/ko-app/catalog"],"architecture":"amd64","os":"linux"}
+
+## step 14: the SBOM ko pushed beside the image
+$ crane manifest localhost:5001/catalog-ko:sha256-3918e93ae91065d0bb433f473367010a66134c33a98247c54e52f760a9d467b0.sbom | jq -c '{mediaType: .layers[0].mediaType, size: .layers[0].size}'
+crane blob localhost:5001/catalog-ko@$(crane manifest localhost:5001/catalog-ko:sha256-3918e93ae91065d0bb433f473367010a66134c33a98247c54e52f760a9d467b0.sbom | jq -r '.layers[0].digest') | jq -c '{spdxVersion, name, packages: (.packages | length)}'
+{"mediaType":"text/spdx+json","size":20868}
+{"spdxVersion":"SPDX-2.3","name":"sbom-sha256:3918e93ae91065d0bb433f473367010a66134c33a98247c54e52f760a9d467b0","packages":19}
+
+## step 15: skopeo from a pinned image on the kind network: inspect, then copy with the digest preserved
+$ skopeo inspect --tls-verify=false docker://p07-08-registry:5000/catalog:bk-cold | jq -c '{Digest, Architecture, Os, layers: (.Layers | length)}'
+skopeo copy --preserve-digests --src-tls-verify=false --dest-tls-verify=false docker://p07-08-registry:5000/catalog:bk-cold docker://p07-08-registry:5000/releases/catalog:1.0.0 2>&1 | tail -2
+crane digest localhost:5001/releases/catalog:1.0.0
+{"Digest":"sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b","Architecture":"amd64","Os":"linux","layers":14}
+Copying config sha256:75ed90a15c568967952e9d093064f7cb1b38507a1eef3c4703690044607d6d08
+Writing manifest to image destination
+sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b
+
+the copy kept the digest
+
+## step 16: retag without pulling, and a tag that moves (registry:3 does not make tags immutable)
+$ crane tag localhost:5001/catalog:bk-cold stable && crane digest localhost:5001/catalog:stable
+crane tag localhost:5001/catalog:kn-cold stable && crane digest localhost:5001/catalog:stable
+crane digest localhost:5001/catalog@sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b >/dev/null && echo "the digest sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b still resolves"
+2026/12/21 17:30:38 localhost:5001/catalog:stable: digest: sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b size: 2934
+sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b
+2026/12/21 17:30:38 localhost:5001/catalog:stable: digest: sha256:ebcc0143639897297699545d7be16c2fd02a6ac3518a5da9dbb6bb583b35f1a6 size: 2521
+sha256:ebcc0143639897297699545d7be16c2fd02a6ac3518a5da9dbb6bb583b35f1a6
+the digest sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b still resolves
+
+## step 17: delete a tag, then a manifest, then collect garbage with the registry stopped
+$ echo "registry data: $(size) KiB"
+curl -s -o /dev/null -w 'DELETE the tag stable: HTTP %{http_code}\n' -X DELETE http://127.0.0.1:5001/v2/catalog/manifests/stable
+crane ls localhost:5001/catalog | tr '\n' ' '; echo
+echo "registry data after deleting the tag: $(size) KiB"
+curl -s -o /dev/null -w 'DELETE the manifest of kn-warm: HTTP %{http_code}\n' -X DELETE http://127.0.0.1:5001/v2/catalog/manifests/sha256:ef560ffbb768454bcd966900c68a8dd1fd07bdb1921b8845e800343317f53eac
+crane ls localhost:5001/catalog | tr '\n' ' '; echo
+echo "registry data after deleting the manifest: $(size) KiB"
+registry data: 525416 KiB
+DELETE the tag stable: HTTP 202
+bh-cold bk-apparmor-absent bk-cold bk-ok bk-src bk-warm kn-cold kn-warm 
+registry data after deleting the tag: 525380 KiB
+DELETE the manifest of kn-warm: HTTP 202
+bh-cold bk-apparmor-absent bk-cold bk-ok bk-src bk-warm kn-cold 
+registry data after deleting the manifest: 525348 KiB
+
+$ gc --dry-run
+gc --delete-untagged --dry-run
+63 blobs marked, 4 blobs and 0 manifests eligible for deletion
+58 blobs marked, 9 blobs and 2 manifests eligible for deletion
+
+58 blobs marked, 9 blobs and 2 manifests eligible for deletion
+garbage-collect --delete-untagged, registry stopped: 525348 KiB before, 478012 KiB after
+tags kept: bh-cold bk-apparmor-absent bk-cold bk-ok bk-src bk-warm kn-cold 
+
+## step 18: mirror two pinned images from a list, digests preserved, then check each digest
+$ cat mirror.txt
+while read -r name dig; do skopeo copy --all --preserve-digests --dest-tls-verify=false "docker://docker.io/library/$name@$dig" "docker://$REG_IN/mirror/$name:pinned" 2>&1 | tail -1; done < mirror.txt
+busybox sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+redis sha256:b6b6e3dc0c0952737748e55d5d885272840c7e42ba41ab1d5489f693419882f5
+Storing list signatures
+Storing list signatures
+
+mirror/busybox: digest sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 matches the list
+mirror/redis: digest sha256:b6b6e3dc0c0952737748e55d5d885272840c7e42ba41ab1d5489f693419882f5 matches the list
+
+## step 19: a Deployment in a restricted namespace pulls redis by digest from the mirror
+$ cat redis.yaml
+kubectl apply -f redis.yaml
+kubectl -n p07-08-mirror rollout status deploy/redis --timeout=240s
+kubectl -n p07-08-mirror get pod -l app=redis -o jsonpath='{.items[0].status.containerStatuses[0].imageID}{"\n"}'
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: redis, namespace: p07-08-mirror}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: redis}}
+  template:
+    metadata: {labels: {app: redis}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: redis
+          image: localhost:5001/mirror/redis@sha256:b6b6e3dc0c0952737748e55d5d885272840c7e42ba41ab1d5489f693419882f5   # redis:7, mirrored
+          args: [--save, "", --appendonly, "no"]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, emptyDir: {}}]
+deployment.apps/redis created
+Waiting for deployment "redis" rollout to finish: 0 of 1 updated replicas are available...
+deployment "redis" successfully rolled out
+localhost:5001/mirror/redis@sha256:b6b6e3dc0c0952737748e55d5d885272840c7e42ba41ab1d5489f693419882f5
+
+## step 20: the same pull with the node unable to reach the web: an image from Docker Hub fails, the mirror still works
+$ docker exec bookstore-control-plane iptables -I OUTPUT 1 -p tcp -m multiport --dports 80,443 ! -d 172.18.0.0/16 -j REJECT && echo "rule added: the node's HTTP and HTTPS to anything outside 172.18.0.0/16 is refused"
+rule added: the node's HTTP and HTTPS to anything outside 172.18.0.0/16 is refused
+
+the node's own copy of the mirrored redis image removed: Deleted: localhost:5001/mirror/redis@sha256:b6b6e3dc0c0952737748e55d5d885272840c
+## deliberate: the Docker Hub pod cannot pull while the web is refused
+$ kubectl -n p07-08-mirror get pods -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,WAITING:.status.containerStatuses[0].state.waiting.reason
+kubectl -n p07-08-mirror get events -o json | jq -r '[.items[] | select(.reason == "Pulled" and (.involvedObject.name | startswith("redis")))] | "redis image pulls: \(length), the last: \(last | .message)"' | sed -E 's/ in [0-9.]+m?s.*//' | cut -c1-210
+kubectl -n p07-08-mirror get events -o json | jq -r '[.items[] | select(.reason == "Failed" and .involvedObject.name == "webpull")] | first | .message' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g; s/\[[0-9a-f:]+\]/<ip>/g; s/(Failed to pull image "[^"]*").*(dial tcp [^"]*)$/\1 ... \2/' | cut -c1-330
+NAME                     PHASE     WAITING
+redis-79fcdfd998-lchk9   Running   <none>
+webpull                  Pending   ErrImagePull
+redis image pulls: 2, the last: Successfully pulled image "localhost:5001/mirror/redis@sha256:b6b6e3dc0c0952737748e55d5d885272840c7e42ba41ab1d5489f693419882f5"
+Failed to pull image "docker.io/library/busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" ... dial tcp <ip>:443: connect: connection refused
+
+rule removed
+
+## step 21: multi-arch: an arm64 build under QEMU against the native amd64 build, then the manifest list
+$ ls /proc/sys/fs/binfmt_misc/ | tr '\n' ' '; echo
+docker run --rm --platform linux/arm64 busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 uname -m
+llvm-20-runtime.binfmt llvm-21-runtime.binfmt llvm-22-runtime.binfmt python3.14 register status 
+Unable to find image 'busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662' locally
+docker.io/library/busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662: Pulling from library/busybox
+821d9dafb26d: Pulling fs layer
+821d9dafb26d: Download complete
+821d9dafb26d: Pull complete
+f015501df97a: Download complete
+Digest: sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+Status: Downloaded newer image for busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+exec /bin/uname: exec format error
+
+## the command above is deliberate: with no arm64 handler registered it fails with exec format error
+$ docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64 >/dev/null 2>&1; echo "binfmt installer exit $?"
+ls /proc/sys/fs/binfmt_misc/ | tr '\n' ' '; echo
+docker run --rm --platform linux/arm64 busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 uname -m
+binfmt installer exit 0
+llvm-20-runtime.binfmt llvm-21-runtime.binfmt llvm-22-runtime.binfmt python3.14 qemu-aarch64 register status 
+aarch64
+
+linux/amd64: exit 0, 29 s wall
+    3.7s     [build 1/6] FROM docker.io/library/golang:1.26.12-alpine@sha256:4d2cf55d
+    1.7s     [stage-1 1/3] FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5
+    1.2s     [stage-1 2/3] WORKDIR /app
+    0.9s     [build 2/6] WORKDIR /src
+    0.0s     [build 3/6] COPY go.mod go.sum ./
+    1.8s     [build 4/6] RUN go mod download
+    1.7s     [build 5/6] COPY . .
+    17.2s    [build 6/6] RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s
+    0.1s     [stage-1 3/3] COPY --from=build /out/service /app/service
+linux/arm64: exit 0, 236 s wall
+    3.3s     [build 1/6] FROM docker.io/library/golang:1.26.12-alpine@sha256:4d2cf55d
+    0.8s     [stage-1 1/3] FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5
+    0.6s     [stage-1 2/3] WORKDIR /app
+    1.4s     [build 2/6] WORKDIR /src
+    0.2s     [build 3/6] COPY go.mod go.sum ./
+    10.3s    [build 4/6] RUN go mod download
+    0.1s     [build 5/6] COPY . .
+    219.8s   [build 6/6] RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s
+    0.0s     [stage-1 3/3] COPY --from=build /out/service /app/service
+$ docker buildx build --platform linux/amd64,linux/arm64 --output type=image,name=localhost:5001/catalog:multi,push=true,registry.insecure=true "$CATALOG" 2>&1 | tail -1
+docker buildx imagetools inspect localhost:5001/catalog:multi | grep -E '^(MediaType|Digest)|Platform'
+#28 DONE 0.0s
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:8ae7309586a8d9a2e9674843bc7ee4227660441bc561a7fbcfabe11bb1c74754
+  Platform:    linux/amd64
+  Platform:    linux/arm64
+  Platform:    unknown/unknown
+  Platform:    unknown/unknown
+
+$ (cd "$CATALOG" && KO_DOCKER_REPO=localhost:5001/catalog-ko ko build --bare --tags ko-multi --platform linux/amd64,linux/arm64 . 2>&1 | tail -1)
+localhost:5001/catalog-ko:ko-multi@sha256:1d9e55c0aea292cc39915ef980042bb52646ce461136db15ead6a6a910118f04
+
+ko, both platforms, cross-compiled with no emulation: 19 s wall
+$ crane manifest localhost:5001/catalog-ko:ko-multi | jq -c '[.manifests[].platform | .os + "/" + .architecture]'
+["linux/amd64","linux/arm64"]
+
+## step 22: the footprint at the end of the run
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' bookstore-control-plane p07-08-registry
+cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this machine'
+docker run --rm --entrypoint du -v p07-08-regdata:/var/lib/registry 'registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a' -sk /var/lib/registry
+NAME                      MEM USAGE / LIMIT
+bookstore-control-plane   845.4MiB / 15.61GiB
+p07-08-registry           25.27MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=97680
+full avg10=0.00 avg60=0.00 avg300=0.00 total=85122
+736888  /var/lib/registry
+
+largest node memory peak over a build in this run: 982 MiB
