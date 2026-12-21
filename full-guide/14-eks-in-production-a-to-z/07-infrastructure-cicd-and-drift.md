@@ -108,6 +108,8 @@ The five-pattern landscape:
   AWS credentials typically live as Jenkins credentials (better
   than laptops, worse than OIDC). Use for: teams already running
   Jenkins for app CI/CD where adding Terraform jobs is incremental.
+  07.09 <!-- link-later: 07.09 --> shows how Jenkins and GitLab CI run
+  their agents on Kubernetes.
 - **Pattern 3: GitHub Actions / GitLab CI with OIDC.** Workflows
   in the same repo as the Terraform; runs on managed runners (or
   self-hosted GitHub-Actions runners on EC2 if regulatory).

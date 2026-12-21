@@ -194,6 +194,9 @@ THE BOOKSTORE PLATFORM CHOICE: S3 + use_lockfile.
   native locking removes the last reason to add DynamoDB.
 ```
 
+A team that already runs its pipelines on GitLab CI or Jenkins can see how each
+engine runs on Kubernetes in 07.09 <!-- link-later: 07.09 -->.
+
 ## Hands-on with the Bookstore Platform
 
 ### 0. Prerequisites
