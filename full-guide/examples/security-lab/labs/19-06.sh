@@ -7,9 +7,9 @@
 # the old node's name) and p19-06-other (a rebuild under another name, on
 # purpose). It runs only against those clusters: every kubectl step checks that
 # the context starts with kind-, and nothing here reaches a cloud. Lab clusters
-# are disposable, so the kubeadm patch sets etcd's unsafe-no-fsync: do not
-# copy that flag to a cluster you care about. The
-# clusters keep the PodSecurity admission config of
+# are disposable, so the kubeadm patch sets etcd's unsafe-no-fsync: do not copy
+# that flag to a cluster you care about. The clusters keep the PodSecurity
+# admission config of
 # examples/security-lab/kind/cluster-restricted-default.yaml.
 #
 # What it shows, in order: the /registry keyspace grouped by resource, an

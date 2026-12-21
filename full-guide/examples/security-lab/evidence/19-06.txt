@@ -539,9 +539,9 @@ p19-06-other-control-plane   Ready    <none>   50s   v1.37.0
 
 # Step 6b to 6g, recorded later by running examples/security-lab/labs/19-06-fio.sh
 # (the etcd disk check with fio). It ran on a GitHub-hosted runner (ubuntu-latest, amd64),
-# not on a lab host: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50844243608 (attempt 1)
-# Commit: 95ad85b47e9bc397732939562947f2953b47021c, the harness's temporary commit of the
-# lab script on top of origin/main bd559863b35acbbb9ffced2e2e4e19d725b5607c.
+# not on a lab host: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50851910782 (attempt 1)
+# Commit: b71d6dcf979ba17569bdc960df7c59d8c3a9f309, the harness's temporary commit of the
+# lab script on top of the branch commit b07984d6a7d9f65216de909d790a20341890f904.
 # Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory,
 # Docker 29.4.2. The script made its own one-node kind cluster (kind v0.33.0, Kubernetes
 # v1.37.0, node image pinned by digest), so the harness header's kind line does not apply;
@@ -600,7 +600,7 @@ Filesystem Type Mounted
 $ docker exec "$NODE" grep -n 'unsafe-no-fsync' /etc/kubernetes/manifests/etcd.yaml
 docker exec "$NODE" curl -s http://127.0.0.1:2381/metrics | grep -E '^etcd_disk_(wal_fsync|backend_commit)_duration_seconds_count'
 34:    - --unsafe-no-fsync=true
-etcd_disk_backend_commit_duration_seconds_count 120
+etcd_disk_backend_commit_duration_seconds_count 125
 etcd_disk_wal_fsync_duration_seconds_count 2
 
 ## step 6d: the etcd test on a disk-backed emptyDir
@@ -651,23 +651,23 @@ $ kubectl -n "$NS" exec fio-disk -- grep ' /data ' /proc/self/mounts | awk '{pri
 # In the Pod, three times (the report goes to /tmp and is read back; the excerpt is its sync lines):
 $ fio --rw=write --ioengine=sync --fdatasync=1 --directory=/data --size=22m --bs=2300 --name=run1
   fsync/fdatasync/sync_file_range/syncfs:
-    sync (usec): min=43, max=3183, avg=158.22, stdev=103.34
+    sync (usec): min=63, max=19513, avg=203.60, stdev=503.07
     sync percentiles (usec):
-     |  1.00th=[   49],  5.00th=[   52], 10.00th=[   55], 20.00th=[   59],
-     | 30.00th=[   68], 40.00th=[   88], 50.00th=[  186], 60.00th=[  200],
-     | 70.00th=[  215], 80.00th=[  233], 90.00th=[  258], 95.00th=[  285],
-     | 99.00th=[  363], 99.50th=[  453], 99.90th=[ 1139], 99.95th=[ 1336],
-     | 99.99th=[ 1450]
+     |  1.00th=[   70],  5.00th=[   75], 10.00th=[   79], 20.00th=[   84],
+     | 30.00th=[   90], 40.00th=[  101], 50.00th=[  227], 60.00th=[  239],
+     | 70.00th=[  249], 80.00th=[  260], 90.00th=[  277], 95.00th=[  293],
+     | 99.00th=[  449], 99.50th=[  758], 99.90th=[ 6259], 99.95th=[15401],
+     | 99.99th=[18482]
 
 $ for n in run1 run2 run3; do printf '%s: ' "$n"; summary "$work/fio-disk-$n.out"; done
-run1: 10029 fdatasync calls, p50 186 us, p99 363 us, p99.9 1139 us, max 3184 us
-run2: 10029 fdatasync calls, p50 178 us, p99 355 us, p99.9 955 us, max 1275 us
-run3: 10029 fdatasync calls, p50 178 us, p99 347 us, p99.9 1074 us, max 10150 us
+run1: 10029 fdatasync calls, p50 227 us, p99 449 us, p99.9 6259 us, max 19513 us
+run2: 10029 fdatasync calls, p50 231 us, p99 611 us, p99.9 4293 us, max 20183 us
+run3: 10029 fdatasync calls, p50 221 us, p99 383 us, p99.9 4146 us, max 18895 us
 
 $ for n in run1 run2 run3; do printf '%s: ' "$n"; verdict "$work/fio-disk-$n.out"; done
-run1: p99 is 363 us: under etcd's 10 ms
-run2: p99 is 355 us: under etcd's 10 ms
-run3: p99 is 347 us: under etcd's 10 ms
+run1: p99 is 449 us: under etcd's 10 ms
+run2: p99 is 611 us: under etcd's 10 ms
+run3: p99 is 383 us: under etcd's 10 ms
 
 ## step 6e: the same test on a memory-backed emptyDir
 $ sed -e 's/name: fio-disk/name: fio-mem/' -e 's/emptyDir: {}   # the volume under test/emptyDir: {medium: Memory, sizeLimit: 64Mi}/' fio-disk.yaml >fio-mem.yaml
@@ -689,27 +689,27 @@ $ kubectl -n "$NS" exec fio-mem -- grep ' /data ' /proc/self/mounts | awk '{prin
 tmpfs /data tmpfs
 
 $ for n in run1 run2 run3; do printf '%s: ' "$n"; summary "$work/fio-mem-$n.out"; done
-run1: 10029 fdatasync calls, p50 1 us, p99 2 us, p99.9 16 us, max 27 us
-run2: 10029 fdatasync calls, p50 1 us, p99 2 us, p99.9 12 us, max 18 us
-run3: 9118 fdatasync calls, p50 2 us, p99 2 us, p99.9 13 us, max 84 us
+run1: 10029 fdatasync calls, p50 1 us, p99 1 us, p99.9 1 us, max 15 us
+run2: 10029 fdatasync calls, p50 1 us, p99 1 us, p99.9 1 us, max 15 us
+run3: 9118 fdatasync calls, p50 1 us, p99 1 us, p99.9 3 us, max 12 us
 
 $ for n in run1 run2 run3; do printf '%s: ' "$n"; verdict "$work/fio-mem-$n.out"; done
-run1: p99 is 2 us: under etcd's 10 ms
-run2: p99 is 2 us: under etcd's 10 ms
-run3: p99 is 2 us: under etcd's 10 ms
+run1: p99 is 1 us: under etcd's 10 ms
+run2: p99 is 1 us: under etcd's 10 ms
+run3: p99 is 1 us: under etcd's 10 ms
 
-check: the slowest tmpfs p99 (2 us) is below the fastest disk p99 (347 us): yes
+check: the slowest tmpfs p99 (1 us) is below the fastest disk p99 (383 us): yes
 
 ## step 6f: deliberate failure: the same test without fdatasync
 # Deliberate. Buffered writes with no sync: the test looks fast and says nothing about etcd.
 $ fio --rw=write --ioengine=sync --directory=/data --size=22m --bs=2300 --name=nosync
-nosync: no fdatasync samples; write IOPS 257154
+nosync: no fdatasync samples; write IOPS 371444
 nosync: no p99: the test did not sync
 
 ## step 6g: footprint
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
 cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this host"
-p19-06-fio-control-plane 601.8MiB / 15.61GiB
+p19-06-fio-control-plane 625.2MiB / 15.61GiB
 some avg10=0.00 avg60=0.00 avg300=0.00 total=3
 full avg10=0.00 avg60=0.00 avg300=0.00 total=3
 
