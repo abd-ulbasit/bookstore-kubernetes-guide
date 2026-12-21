@@ -76,7 +76,7 @@ boundary. The reference is *Production Kubernetes* (Identity).
 > [`labs/10-03-ci-federation.sh`][lab-script] ran on an `ubuntu-latest`
 > runner (4 vCPU, about 15 GiB of memory) on a one-node kind cluster: kind
 > v0.33.0, Kubernetes v1.37.0, kubectl v1.37.2 and jq 1.8.1
-> ([run 50837726417][run-lab]). It exited 0. etcd fsync was on and there
+> ([run 50908704740][run-lab]). It exited 0. etcd fsync was on and there
 > was no registry cache. The step numbers 2e to 2h are the script's, and
 > its transcript is `evidence/10-03.txt`. The claims of a real GitHub token
 > come from a dispatch-only workflow,
@@ -528,13 +528,15 @@ The provider and the grant:
 ```sh
 # Cited, not run. Placeholders: POOL_ID, PROVIDER_ID, OWNER_ID, REPO_ID,
 # SA_EMAIL, PROJECT_NUMBER.
-# The trailing slash on --issuer-uri is the form Google's page documents.
-# Microsoft Entra, below, wants the issuer to equal the token's `iss`
-# exactly, which has no slash.
+# Google's own page shows --issuer-uri with a trailing slash. GitHub's guide
+# for Google Cloud gives the issuer without one, and so does the token's
+# `iss` claim (2g shows the discovery document's issuer). This block uses the
+# no-slash form. Whether Google also accepts the slash form was not tested
+# here. Microsoft Entra, below, wants the issuer to equal `iss` exactly.
 gcloud iam workload-identity-pools create POOL_ID --location="global"
 gcloud iam workload-identity-pools providers create-oidc PROVIDER_ID \
   --location="global" --workload-identity-pool="POOL_ID" \
-  --issuer-uri="https://token.actions.githubusercontent.com/" \
+  --issuer-uri="https://token.actions.githubusercontent.com" \
   --attribute-mapping="google.subject=assertion.sub,attribute.repository_id=assertion.repository_id,attribute.repository_owner_id=assertion.repository_owner_id,attribute.ref=assertion.ref" \
   --attribute-condition="assertion.repository_owner_id == 'OWNER_ID' && assertion.repository_id == 'REPO_ID' && assertion.ref == 'refs/heads/main'"
 # Let the one repository's principal act as a service account.
@@ -545,8 +547,9 @@ gcloud iam service-accounts add-iam-policy-binding SA_EMAIL \
 
 The mapping must set `google.subject`, and Google's page gives 127
 characters as the maximum length of that attribute. GitHub's immutable `sub`
-is about 20 characters longer than the old one, because it adds two numeric
-IDs, and a long owner, repository, branch or environment name can push it
+is longer than the old one by two `@` signs plus the digits of both IDs (20
+characters for this guide's repository, whose IDs have 8 and 10 digits), and
+a long owner, repository, branch or environment name can push it
 past the limit. The page does not say what happens then. The grant above
 does not use `sub`, it uses `attribute.repository_id`, but the mapping still
 sets `google.subject` from `sub`. Count the characters of the subject your
@@ -625,9 +628,11 @@ the numeric owner and repository IDs to the subject:
 - Old format: `repo:octocat/my-repo:ref:refs/heads/main`
 - New format: `repo:octocat@123456/my-repo@456789:ref:refs/heads/main`
 
-A repository created after 2026-07-15 gets the new format, and so does a
-repository renamed or transferred after that date. An existing repository
-keeps the old format until its owner opts in, in the OIDC settings or with
+([14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md)
+already notes the change and shows the AWS trust form.) A repository
+created after 2026-07-15 gets the new format, and so does a repository
+renamed or transferred after that date. An existing repository keeps the
+old format until its owner opts in, in the OIDC settings or with
 `use_immutable_subject` in the REST API. This applies to github.com, not to
 GitHub Enterprise Server, and the IDs cannot be removed from the `repo`
 segment even with customised claims. The changelog says that "a new preview
@@ -900,7 +905,8 @@ audience, with the minimum lifetime. The Namespace, ServiceAccount,
 default-deny NetworkPolicy and Pod are written by
 [`labs/10-03-ci-federation.sh`][lab-script] as `ns.yaml`, `sa.yaml` and
 `probe.yaml`, and this part shows their output only. The Pod carries the
-baseline of [01.01](../01-core-workloads/01-pods.md#baseline) and turns the
+baseline of [01.01](../01-core-workloads/01-pods.md#baseline), with a size
+cap on its one emptyDir, and turns the
 default API token off, so the volume below is its only token:
 
 ```yaml
@@ -964,14 +970,14 @@ decode token.jwt | jq -S 'del(.jti)'
   "aud": [
     "api://AzureADTokenExchange"
   ],
-  "exp": 1797868636,
-  "iat": 1797868036,
+  "exp": 1797891595,
+  "iat": 1797890995,
   "iss": "https://kubernetes.default.svc.cluster.local",
   "kubernetes.io": {
     "namespace": "p10-03-federation",
     "node": {
       "name": "bookstore-control-plane",
-      "uid": "f052044b-7087-46e5-9479-04db5a73d95c"
+      "uid": "c003ca5d-76fe-4cf3-92b5-1df2ac5fc652"
     },
     "pod": {
       "name": "token-probe",
@@ -979,10 +985,10 @@ decode token.jwt | jq -S 'del(.jti)'
     },
     "serviceaccount": {
       "name": "token-probe-sa",
-      "uid": "b1bca5a6-526e-4be0-8015-044863f41107"
+      "uid": "fd349523-e1eb-4b9a-9d28-f37b6ca883d1"
     }
   },
-  "nbf": 1797868036,
+  "nbf": 1797890995,
   "sub": "system:serviceaccount:p10-03-federation:token-probe-sa"
 }
 ```
@@ -1017,7 +1023,7 @@ The two tokens side by side:
 | `aud` | A string; the owner's URL unless the job asks for another | A list, here one value; the API server's identifier unless the volume names another |
 | `sub` | `repo:OWNER/REPO:ref:refs/heads/main` (old format) | `system:serviceaccount:NAMESPACE:NAME` |
 | Lifetime | 300 s from `iat` to `exp` | 600 s, the minimum |
-| Claims to pin | `repository_id`, `repository_owner_id`, `ref`, `job_workflow_ref`, `runner_environment`, and `environment` when the job has one | `sub`, which is names |
+| Claims to pin | `repository_id`, `repository_owner_id`, `ref`, `job_workflow_ref`, `runner_environment`, and `environment` when the job has one | `sub` (it is built from names; the ServiceAccount UID is a separate claim) |
 | Other claims | The discovery document lists 36 (2g) | `kubernetes.io`: namespace, node, Pod and ServiceAccount, with UIDs |
 | Signing | RS256 | RS256 |
 
@@ -1038,8 +1044,8 @@ serviceaccount "token-probe-sa" deleted from p10-03-federation namespace
 # ...
 serviceaccount/token-probe-sa created
 # ...
-{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"b1bca5a6-526e-4be0-8015-044863f41107"}
-{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"6eb5ae0c-8291-4b7c-9056-208eb6fc9503"}
+{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"fd349523-e1eb-4b9a-9d28-f37b6ca883d1"}
+{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"e6f47b94-01d8-4211-b422-d3532cff739b"}
 ```
 
 The `sub` is the same and the UID is new. A trust that matches `sub` alone
@@ -1103,16 +1109,20 @@ issuer. The lab did not try that. The managed clusters of
 
 ### 2h. The footprint of the lab
 
-The lab's kind node container used 533.3 MiB of the 15.33 GiB the runner
+The lab's kind node container used 533.7 MiB of the 15.61 GiB the runner
 reports, with the probe Pod running:
 
 ```sh
-docker stats --no-stream --format 'node container: {{.Name}} {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
+ids=$(docker ps -q --filter "label=io.x-k8s.kind.cluster=${ctx#kind-}"); [ -n "$ids" ] && docker stats --no-stream --format 'node container: {{.Name}} {{.MemUsage}} memory, {{.CPUPerc}} cpu' $ids
 ```
+
+The filter names this one cluster, so a machine with several kind clusters
+does not print the others. `ctx` is the script's `kubectl config
+current-context`, here `kind-bookstore`.
 
 <!-- gate: output -->
 ```
-node container: bookstore-control-plane 533.3MiB / 15.33GiB memory, 7.34% cpu
+node container: bookstore-control-plane 533.7MiB / 15.61GiB memory, 9.32% cpu
 ```
 
 Memory pressure read zero over the 10, 60 and 300 second averages:
@@ -1123,8 +1133,8 @@ cat /proc/pressure/memory 2>/dev/null || true
 
 <!-- gate: output -->
 ```
-some avg10=0.00 avg60=0.00 avg300=0.00 total=5
-full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+some avg10=0.00 avg60=0.00 avg300=0.00 total=17
+full avg10=0.00 avg60=0.00 avg300=0.00 total=3
 ```
 
 The script deletes the `p10-03-federation` namespace when it exits. If you
@@ -1778,5 +1788,5 @@ Checklist:
 [gh-oidc-gcp]: https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-google-cloud-platform
 [gh-oidc-azure]: https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure
 [wf-10-03]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/bd559863b35acbbb9ffced2e2e4e19d725b5607c/.github/workflows/lab-10-03-runner-side.yml
-[run-lab]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50837726417
+[run-lab]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50908704740
 [run-wf]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50837259499

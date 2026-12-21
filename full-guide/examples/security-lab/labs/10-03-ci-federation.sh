@@ -31,13 +31,13 @@
 # ServiceAccount, a default-deny NetworkPolicy and one Pod that carries the
 # section 1 baseline (a busybox image pinned by digest). It runs only against a
 # kubectl context that starts with kind-, which the harness or the reader made,
-# and removes the namespace on exit. The only network use is one GET of GitHub's
-# public discovery document. It downloads no tool: kubectl, jq, curl and docker
-# are the ones on the machine.
+# and removes the namespace on exit. The only network use is two GETs of GitHub's
+# public discovery document and the pull of the busybox image. It downloads no
+# tool: kubectl, jq, curl and docker are the ones on the machine.
 set +e
 
 NS=p10-03-federation
-# busybox 1.36, pinned by digest (the same image 05.02 and 10.08 use)
+# busybox 1.36, pinned by digest (the same image 05.02 and 09.01 use)
 BUSYBOX=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
 
 # Read commands from stdin, one per line: print each exactly as it runs, then run it.
@@ -162,7 +162,7 @@ spec:
         - {name: federation, mountPath: /var/run/secrets/lab, readOnly: true}
   volumes:
     - name: tmp
-      emptyDir: {}
+      emptyDir: {sizeLimit: 8Mi}
     - name: federation
       projected:
         sources:
@@ -200,7 +200,7 @@ CMD
 
 echo '## step 2h: the footprint of this lab'
 run <<'CMD'
-docker stats --no-stream --format 'node container: {{.Name}} {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
+ids=$(docker ps -q --filter "label=io.x-k8s.kind.cluster=${ctx#kind-}"); [ -n "$ids" ] && docker stats --no-stream --format 'node container: {{.Name}} {{.MemUsage}} memory, {{.CPUPerc}} cpu' $ids
 cat /proc/pressure/memory 2>/dev/null || true
 CMD
 
