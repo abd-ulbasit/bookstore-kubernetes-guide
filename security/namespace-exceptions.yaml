@@ -747,3 +747,31 @@ exceptions:
     upstream: https://github.com/kubernetes-sigs/cluster-api/releases/download/v1.15.1/infrastructure-components-development.yaml
     chapter: 19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md
     expires: 2027-11-30
+
+  - namespace: p12-22-base
+    level: baseline
+    reason: >-
+      The 12.22 lab shows what baseline refuses and what it admits for a Pod
+      that asks for an RDMA extended resource, adds IPC_LOCK or uses
+      hostNetwork. Baseline allows none of the last two, so the Pods the lab
+      applies there are refused and no workload runs in it. Audit and warn stay
+      at restricted. The lab runs on a kind cluster it is given and deletes the
+      namespace at the end.
+    upstream: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+    chapter: 12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md
+    expires: 2027-11-30
+
+  - namespace: p12-22-fabric
+    level: privileged
+    reason: >-
+      The 12.22 lab admits one Pod that adds the IPC_LOCK capability, which the
+      Network Operator's own RDMA quick start adds to a Pod that asks for
+      rdma/rdma_shared_device_a, and one Pod that uses hostNetwork. Baseline
+      forbids both, so only privileged admits them. Each Pod keeps the rest of
+      the baseline (non-root, no privilege escalation, all other capabilities
+      dropped, read-only root filesystem). The namespace holds only those two
+      Pods, audit and warn stay at restricted, and the lab deletes it at the
+      end. The lab runs on a kind cluster it is given.
+    upstream: https://docs.nvidia.com/networking/display/kubernetes26100/quick-start/macvlan-rdma-shared.html
+    chapter: 12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md
+    expires: 2027-11-30

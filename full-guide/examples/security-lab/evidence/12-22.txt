@@ -1,0 +1,219 @@
+# Runner recording for 12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50838561596 (attempt 1)
+# Commit: 50de8463f0a9552c07e7a2415a7a6b9a0c0ce991
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/12-22.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part A: no cluster. The calculators, and their tests against published figures
+## step 1: the tools, each at a pinned release and checked against a SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+$ kind version; kubectl version --client | head -1; python3 --version
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+Python 3.14.4
+
+## step 2: the tests: each number is checked against a published figure or a simulation
+$ python3 -m unittest -v test_fabric_calc 2>&1 | tail -n 22
+test_fit_recovers_alpha_and_bandwidth (test_fabric_calc.Model.test_fit_recovers_alpha_and_bandwidth) ... ok
+test_ring_simulation_moves_the_factor (test_fabric_calc.Model.test_ring_simulation_moves_the_factor) ... ok
+test_small_message_tree_wins_large_message_ties (test_fabric_calc.Model.test_small_message_tree_wins_large_message_ties) ... ok
+test_bubble_formula (test_fabric_calc.Published.test_bubble_formula) ... ok
+test_gpt2_16_bytes_per_parameter (test_fabric_calc.Published.test_gpt2_16_bytes_per_parameter) ... ok
+test_llama3_flops (test_fabric_calc.Published.test_llama3_flops) ... ok
+test_llama3_table_4_mfu (test_fabric_calc.Published.test_llama3_table_4_mfu) ... ok
+test_mfu_two_ways_agree (test_fabric_calc.Published.test_mfu_two_ways_agree) ... ok
+test_nccl_tests_factors (test_fabric_calc.Published.test_nccl_tests_factors) ... ok
+test_two_ranks_busbw_is_algbw (test_fabric_calc.Published.test_two_ranks_busbw_is_algbw) ... ok
+test_zero_communication_ratio (test_fabric_calc.Published.test_zero_communication_ratio) ... ok
+test_zero_table_1_7_5b (test_fabric_calc.Published.test_zero_table_1_7_5b) ... ok
+test_zero_table_1_larger_models (test_fabric_calc.Published.test_zero_table_1_larger_models) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.001s
+
+OK
+
+$ python3 fabric_calc.py factor allreduce 2; python3 fabric_calc.py factor allreduce 4; python3 fabric_calc.py factor allgather 4
+allreduce busbw factor at n=2: 1.0000
+allreduce busbw factor at n=4: 1.5000
+allgather busbw factor at n=4: 0.7500
+
+## step 3: collective cost, bytes on the wire per step, and training memory and wall-clock (worked examples)
+$ python3 fabric_calc.py coll allreduce --n 64 --size 14e9 --link-gbs 50 --alpha-us 5
+python3 fabric_calc.py coll allreduce --n 64 --size 64e3 --link-gbs 50 --alpha-us 5
+python3 fabric_calc.py wire --params 7e9 --dp 64 --nic-gbps 400
+python3 fabric_calc.py step --params 7e9 --tokens-per-gpu 8192 --peak-tflops 989.5 --mfu 0.4 --dp 64 --nic-gbps 400
+python3 fabric_calc.py mem --params 7.5e9 --dp 64
+python3 fabric_calc.py train --params 405e9 --tokens 15.6e12 --gpus 16384 --peak-tflops 989.5 --mfu 0.4
+python3 fabric_calc.py bubble --p 16 --m 64
+allreduce 1.4e+10 B on 64 ranks, 50 GB/s per link, 5 us per hop
+  ring    551.880 ms   tree    551.310 ms   ideal S/B    280.000 ms
+allreduce 6.4e+04 B on 64 ranks, 50 GB/s per link, 5 us per hop
+  ring      0.633 ms   tree      0.063 ms   ideal S/B      0.001 ms
+  ZeRO stage 0:    27.56 GB sent per rank per step,    551.2 ms at 400 Gb/s
+  ZeRO stage 3:    41.34 GB sent per rank per step,    826.9 ms at 400 Gb/s
+  compute     869.3 ms   gradient all-reduce     551.2 ms   hidden behind backward at most     579.5 ms
+  exposed communication       0.0 ms -> compute sets the step time
+  stage 0:    120.00 GB per GPU at DP=64
+  stage 1:     31.41 GB per GPU at DP=64
+  stage 2:     16.64 GB per GPU at DP=64
+  stage 3:      1.88 GB per GPU at DP=64
+  3.79e+25 FLOPs; 5.85e+06 s = 67.7 days on 16384 GPUs at 40% of 989.5 TFLOPs
+  bubble fraction (p-1)/m = 0.2344 at p=16, m=64
+
+## part B: gloo on CPU over the Pod network: the sweep at two ranks and at four ranks
+## step 4: the cluster must be a kind cluster that is already there
+kubectl context: kind-bookstore
+$ kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion,CPU:.status.capacity.cpu,MEMORY:.status.capacity.memory
+nproc
+NAME                      VERSION   CPU   MEMORY
+bookstore-control-plane   v1.37.0   4     16366600Ki
+4
+
+## step 5: build the torch CPU image from 12.12's hash-pinned recipe and load it into the cluster
+$ docker build --progress=plain -t "$GLOO" gloo 2>&1 | grep -E 'torch 2\.|ERROR' | sed 's/^#[0-9]* [0-9.]* //'
+kind load docker-image "$GLOO" --name "$CL" 2>&1 | tail -n 1
+torch 2.15.0+cpu gloo True
+Image: "p12-22/gloo:dev" with ID "sha256:eacacd5107b7ce7ce6d7a5149c214706e12dca3792a001f6b7e407f138fe6413" not yet present on node "bookstore-control-plane", loading...
+
+## step 6: three namespaces, each with its own ServiceAccount and a default-deny policy; the ranks may talk to each other
+$ kubectl apply -f ns.yaml 2>&1 | grep -c created
+kubectl get ns "$NSR" "$NSB" "$NSF" -L pod-security.kubernetes.io/enforce
+11
+NAME            STATUS   AGE   ENFORCE
+p12-22-ranks    Active   0s    restricted
+p12-22-base     Active   0s    baseline
+p12-22-fabric   Active   0s    privileged
+
+## step 7: two ranks, two Pods, one process each: busbw equals algbw because the factor is 1
+$ kubectl -n "$NSR" logs -l job-name=ranks-2 --tail=-1 --prefix=false | grep -E '^(size|ranks )'
+kubectl -n "$NSR" logs -l job-name=ranks-2 --tail=-1 --prefix=false | grep -E '^rank ' | sort
+size    1 KiB  time     0.521 ms  algbw   0.0020 GB/s  busbw   0.0020 GB/s
+size   16 KiB  time     0.591 ms  algbw   0.0277 GB/s  busbw   0.0277 GB/s
+size  256 KiB  time     1.183 ms  algbw   0.2216 GB/s  busbw   0.2216 GB/s
+size    4 MiB  time     2.745 ms  algbw   1.5282 GB/s  busbw   1.5282 GB/s
+size   16 MiB  time     9.368 ms  algbw   1.7908 GB/s  busbw   1.7908 GB/s
+size   64 MiB  time    36.483 ms  algbw   1.8395 GB/s  busbw   1.8395 GB/s
+ranks 2, allreduce factor 1.00, sums correct: True
+rank 0 peak RSS 307 MiB, Pod cgroup peak 376 MiB
+rank 1 peak RSS 306 MiB, Pod cgroup peak 376 MiB
+
+check: the two-rank Job completed: ok
+measured Pod peak with one process: 376 MiB; the four-rank Pods get a limit of 1152 MiB (2 x peak x 1.5, rounded up to 64 MiB)
+
+## step 8: four ranks, two Pods, two processes each (torchrun --nproc-per-node=2): the factor is 1.5
+$ kubectl -n "$NSR" logs -l job-name=ranks-4 --tail=-1 --prefix=false | grep -E '^(size|ranks )'
+kubectl -n "$NSR" logs -l job-name=ranks-4 --tail=-1 --prefix=false | grep -E '^rank ' | sort
+kubectl -n "$NSR" get pods -l job-name=ranks-4 -o custom-columns=NAME:.metadata.name,LIMIT:.spec.containers[0].resources.limits.memory,RESTARTS:.status.containerStatuses[0].restartCount,REASON:.status.containerStatuses[0].state.terminated.reason
+size    1 KiB  time     2.609 ms  algbw   0.0004 GB/s  busbw   0.0006 GB/s
+size   16 KiB  time     2.321 ms  algbw   0.0071 GB/s  busbw   0.0106 GB/s
+size  256 KiB  time     2.366 ms  algbw   0.1108 GB/s  busbw   0.1662 GB/s
+size    4 MiB  time     7.333 ms  algbw   0.5720 GB/s  busbw   0.8580 GB/s
+size   16 MiB  time    21.019 ms  algbw   0.7982 GB/s  busbw   1.1973 GB/s
+size   64 MiB  time    84.248 ms  algbw   0.7966 GB/s  busbw   1.1948 GB/s
+ranks 4, allreduce factor 1.50, sums correct: True
+rank 0 peak RSS 308 MiB, Pod cgroup peak 603 MiB
+rank 1 peak RSS 307 MiB, Pod cgroup peak 603 MiB
+rank 2 peak RSS 307 MiB, Pod cgroup peak 606 MiB
+rank 3 peak RSS 308 MiB, Pod cgroup peak 606 MiB
+NAME              LIMIT    RESTARTS   REASON
+ranks-4-0-rmmxt   1152Mi   0          Completed
+ranks-4-1-9dj75   1152Mi   0          Completed
+
+check: the four-rank Job completed: ok
+the machine has 4 CPUs for the node, the control plane and four ranks; the load average right after the run:
+3.32 1.92 0.81 8/575 14538
+
+## step 9: the latency and bandwidth terms the measured points fit, from the same script
+$ echo "ranks-2:"; python3 fabric_calc.py fit --n 2 <ranks-2.pts
+ranks-2:
+  fit over 6 sizes at n=2: latency term 626 us, link bandwidth term 1.875 GB/s
+
+$ echo "ranks-4:"; python3 fabric_calc.py fit --n 4 <ranks-4.pts
+ranks-4:
+  fit over 6 sizes at n=4: latency term 2015 us, link bandwidth term 1.229 GB/s
+
+## part C: the Pod side of RDMA, by admission, with a fake extended resource
+## step 10: advertise 8 of rdma/rdma_shared_device_a on the node with a status patch (capacity and allocatable)
+$ kubectl patch node "$NODE" --subresource=status --type=json -p '[{"op":"add","path":"/status/capacity/rdma~1rdma_shared_device_a","value":"8"},{"op":"add","path":"/status/allocatable/rdma~1rdma_shared_device_a","value":"8"}]' >/dev/null
+kubectl get node "$NODE" -o jsonpath='capacity {.status.capacity.rdma/rdma_shared_device_a}, allocatable {.status.allocatable.rdma/rdma_shared_device_a}{"\n"}'
+capacity 8, allocatable 8
+
+## step 11: a Pod that only asks for the resource is admitted in the restricted namespace and the scheduler counts it
+$ kubectl apply -f hca-only.yaml
+kubectl -n "$NSR" wait --for=condition=Ready pod/hca-only --timeout=90s
+kubectl describe node "$NODE" | grep -E '^ +rdma/rdma_shared_device_a'
+pod/hca-only created
+pod/hca-only condition met
+  rdma/rdma_shared_device_a:  8
+  rdma/rdma_shared_device_a:  8
+  rdma/rdma_shared_device_a  1           1
+
+check: the resource-only Pod runs in the restricted namespace: ok
+## step 12 (deliberate): the same Pod with IPC_LOCK is refused in the restricted namespace and in the baseline namespace
+$ kubectl apply -f hca-ipc-restricted.yaml
+kubectl apply -f hca-ipc-base.yaml
+Error from server (Forbidden): error when creating "hca-ipc-restricted.yaml": pods "hca-ipc" is forbidden: violates PodSecurity "restricted:latest": unrestricted capabilities (container "app" must not include "IPC_LOCK" in securityContext.capabilities.add)
+Error from server (Forbidden): error when creating "hca-ipc-base.yaml": pods "hca-ipc" is forbidden: violates PodSecurity "baseline:latest": non-default capabilities (container "app" must not include "IPC_LOCK" in securityContext.capabilities.add)
+
+check: IPC_LOCK is refused at restricted: ok
+check: IPC_LOCK is refused at baseline: ok
+## step 13: in the privileged namespace the Pod is admitted; the audit and warn labels still say what it would break
+$ kubectl apply -f hca-ipc-fabric.yaml
+kubectl -n "$NSF" wait --for=condition=Ready pod/hca-ipc --timeout=90s
+kubectl -n "$NSF" exec hca-ipc -- sh -c 'grep -E "^(CapBnd|CapEff|CapPrm)" /proc/self/status; grep -i "max locked memory" /proc/self/limits'
+Warning: would violate PodSecurity "restricted:latest": unrestricted capabilities (container "app" must not include "IPC_LOCK" in securityContext.capabilities.add)
+pod/hca-ipc created
+pod/hca-ipc condition met
+CapPrm: 0000000000000000
+CapEff: 0000000000000000
+CapBnd: 0000000000004000
+Max locked memory         8388608              8388608              bytes     
+
+check: the IPC_LOCK Pod runs in the privileged namespace: ok
+check: IPC_LOCK (bit 14) is in the bounding set and nothing else is: ok
+## step 14 (deliberate): a hostNetwork Pod is refused at baseline and at restricted, and admitted in the privileged namespace
+$ kubectl apply -f hostnet-base.yaml
+kubectl apply -f hostnet-restricted.yaml
+kubectl apply -f hostnet-fabric.yaml
+kubectl -n "$NSF" wait --for=condition=Ready pod/hostnet --timeout=90s
+kubectl -n "$NSF" get pod hostnet -o jsonpath='podIP {.status.podIP}, hostIP {.status.hostIP}{"\n"}'
+kubectl -n "$NSF" exec hostnet -- sh -c 'hostname; ip -o -4 addr show | cut -d" " -f2,7'
+Error from server (Forbidden): error when creating "hostnet-base.yaml": pods "hostnet" is forbidden: violates PodSecurity "baseline:latest": host namespaces (hostNetwork=true)
+Error from server (Forbidden): error when creating "hostnet-restricted.yaml": pods "hostnet" is forbidden: violates PodSecurity "restricted:latest": host namespaces (hostNetwork=true)
+Warning: would violate PodSecurity "restricted:latest": host namespaces (hostNetwork=true)
+pod/hostnet created
+pod/hostnet condition met
+podIP 172.18.0.2, hostIP 172.18.0.2
+bookstore-control-plane
+lo 127.0.0.1/8
+eth0 172.18.0.2/16
+vethb9f9ea50 10.244.0.1/32
+vethbf224c99 10.244.0.1/32
+veth21ffb7ac 10.244.0.1/32
+vethd5aa2e5f 10.244.0.1/32
+veth25dedaa7 10.244.0.1/32
+
+check: hostNetwork is refused at baseline: ok
+check: a hostNetwork Pod shares the node address: ok
+## step 15: the footprint: the node container at its peak while the ranks ran, then now, and host memory pressure
+$ python3 peak.py mem.samples "$(nproc)"
+docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
+cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
+peak of the node container while the ranks ran: 1785.9 MiB (1.74 GiB), CPU 336% of 400% (4 CPUs)
+bookstore-control-plane 655.2MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1989
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+
+## step 16: clean up (the namespaces, the node patch, the image and the work directory go with the script)
+checks failed: 0
