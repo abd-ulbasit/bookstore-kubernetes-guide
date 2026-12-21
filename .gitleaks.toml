@@ -272,3 +272,16 @@ condition = "AND"
 paths = ['''^full-guide/examples/security-lab/evidence/11-15\.txt$''']
 regexTarget = "line"
 regexes = ['''(?m)^# Commit: 70c5f758c5f03aeac2a59fe15805ab028fc6bee2$''']
+
+[[allowlists]]
+description = """10.11's lab script pins the Gateway API v1.6.3 CRD bundle by its \
+published SHA-256 (`GWAPI_SHA=<64 hex digits>`), which the script compares \
+with the digest of the file it downloads. A published checksum is not a \
+secret. The generic-api-key rule matches the assignment because the name ends \
+in SHA and the value has high entropy. Pinned to the rule, the lab script and \
+the one exact line."""
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^full-guide/examples/security-lab/labs/10-11\.sh$''']
+regexTarget = "line"
+regexes = ['''(?m)^GWAPI_SHA=356c2b8e286a964dc20995435659ad1095386329974793af10bbfe3eff977fe5$''']
