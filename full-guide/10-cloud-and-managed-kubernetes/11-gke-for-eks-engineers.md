@@ -61,7 +61,7 @@ bridge. It says what carries over, what changes, and what is still open.
 The lab for this chapter ran offline, on a CI runner. Part A needs no cluster.
 Part B ran against a one-node kind cluster, with Cilium 1.20.6 in place of
 GKE's managed Dataplane V2 and the Gateway API v1.6.3 bundle. The recording is
-the sixth run of the script:
+the seventh run of the script:
 
 - 26 checks ran, with 0 failed.
 - `terraform test` ran nine times against the mock provider. With a planted
@@ -286,9 +286,8 @@ The [pricing page][price] (no update date shown) says:
   and OS overhead are not billed.
 - Pods that select specific hardware (accelerators, machine series, some
   compute classes) are billed per node plus an Autopilot management premium.
-- The cluster fee is $0.10 per cluster per hour in all modes. The free tier
-  is $74.40 per month per billing account, for one Autopilot or zonal Standard
-  cluster. It does not apply to regional clusters.
+- The cluster fee and the free-tier credit are in [10.01](01-managed-kubernetes-model.md). The credit does not apply to
+  regional clusters.
 
 These are the figures on the page on 2026-12-21. Check the page before you
 budget.
@@ -423,14 +422,16 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
           resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
 ```
 
-This is a reduction of the baseline for a dry run: it leaves out the `/tmp`
-emptyDir and its mount that the baseline lists, because no Pod starts. Add
-them if you copy it to run for real. The refused cases below are fragments of
-that Deployment, not manifests, and the lab script holds the full files,
-including the bare Pod of 10j. The lab printed a check line after each case.
-Those lines are not repeated here.
+The refused cases below are fragments of that Deployment, not manifests. The
+hostPath cases add one item to the `volumes` and `volumeMounts` lists above.
+The lab script holds the full files, including the bare Pod of 10j. The lab
+printed a check line after each case. Those lines are not repeated here.
 
 **10a, the conforming case, is admitted.** The Deployment `ok` above passed a
 server-side dry run:
@@ -562,10 +563,12 @@ The policy cannot check the following:
 - **No partner allowlists.** Google lets verified partner containers through
   the privileged and host-namespace rules. The policy cannot tell a partner
   container from any other, so it refuses both.
-- **A loose path test.** The hostPath rule tests that the path starts with
-  `/var/log`, with no boundary, so `/var/logs` and `/var/log-x` pass. Autopilot
-  allows only `/var/log`, read-only. The lab did not try those paths, and `..`
-  is already refused by the API server's own validation.
+- **A loose path test.** Google's page describes read-only access under the
+  `/var/log/` path prefix. The policy tests `startsWith('/var/log')` with no
+  boundary after `log`, so `/var/logs` and `/var/log-x` pass here, and whether
+  Autopilot refuses them is not something this chapter checked. The lab did
+  not try those paths, and `..` is already refused by the API server's own
+  validation.
 - **Only some kinds.** It matches Pods, Deployments, DaemonSets and
   StatefulSets. Jobs and CronJobs are not matched.
 - **Only labelled namespaces.** The binding applies only where the namespace
@@ -792,7 +795,9 @@ in one month, for the arithmetic only:
 
 - Billable ingestion: 120 - 50 = 70 GiB, and 70 x $0.50 = $35.00
 - Retention: if those 70 GiB are kept for a month beyond the first 30 days,
-  70 x $0.01 = $0.70
+  70 x $0.01 = $0.70. The free 50 GiB applies to the storage charge. Retention
+  beyond 30 days is charged on every GiB you keep that long, so keeping all
+  120 GiB would cost 120 x $0.01 = $1.20.
 
 The EKS side of the same cost question is in [14.05][c14-05].
 
@@ -860,7 +865,7 @@ chapter has no source for, say so.
 |---|---|---|
 | Object and API | `GCPBackendPolicy`, `networking.gke.io/v1` | `BackendTrafficPolicy`, `gateway.envoyproxy.io/v1alpha1` |
 | Attaches to | Service, ServiceImport or InferencePool | `targetRefs`; 02.08 targets an HTTPRoute |
-| Timeout | `timeoutSec` | `timeout.http.streamIdleTimeout` (02.08 ran it) |
+| Timeout (not equivalent) | `timeoutSec` (what it bounds is not sourced here) | `timeout.http.streamIdleTimeout` (02.08 ran it) |
 | Retries | No retry field in this chapter's sources | `retry` (02.08 ran it) |
 | Health checks | `HealthCheckPolicy`: `checkIntervalSec` (15 s with no policy, 5 s when a policy omits it, so set it), `timeoutSec`, thresholds, and http, https, http2, grpc or tcp | `healthCheck.active` (02.08 did not run it); passive outlier detection (02.08 ran it) |
 | Connection draining | `connectionDraining` | Not covered in 02.08 |
@@ -892,8 +897,9 @@ Accepted. The Gateway took the address `198.51.100.0` from a
 `CiliumLoadBalancerIPPool`, the route was Accepted, and
 `/api/catalog/hostname` answered `catalog` after the prefix rewrite, with an
 `x-route: catalog` header added. A Host the route does not name got a 404.
-Envoy did not serve the route on the first try, so the lab retries (see [what
-did not work](#what-did-not-work-the-first-time)). The commands, the manifests
+In one earlier run Envoy did not serve the route on the first try, so the lab
+retries (see [what did not work](#what-did-not-work-the-first-time)). In the
+recorded run the first try returned 200. The commands, the manifests
 and the output are in those steps and are not repeated here.
 
 ### What moved between the controllers, and what did not
@@ -978,7 +984,7 @@ Hubble line is not a GKE log line:
 | Verdict | `FORWARDED` or `DROPPED`, with a drop reason such as `POLICY_DENIED` | the `disposition` field; the deny filter is `jsonPayload.disposition="deny"` |
 | The flow | source and destination, by Pod name or reserved label, in the lab's filter | a `connection` block (source and destination IP and port, protocol, direction) and source and destination endpoint information |
 | The policy | not printed by the lab's filter | the matching `policies` |
-| How long it lasts | a ring buffer, which held 646 of 4,095 flows when the lab looked | Cloud Logging, with its charges; on Standard, node files of 10 MB with five previous kept |
+| How long it lasts | a ring buffer, which held 513 of 4,095 flows when the lab looked | Cloud Logging, with its charges; on Standard, node files of 10 MB with five previous kept |
 | How you turn it on | `hubble.enabled` and `hubble.relay.enabled` in the Helm values | the `NetworkLogging` object `default`, and annotations on policies or namespaces |
 
 A query written for one does not match the other. When you move a denial
@@ -1081,9 +1087,10 @@ tools, builds `tfbad`, `tfscan` and `private.tfvars`, keeps its own kubeconfig
 and checks the kubectl context. The commands below are an excerpt of what it
 ran, and several depend on files and variables that only the script creates
 (`tfbad`, `tfscan`, `private.tfvars`, `dl/gwapi.yaml`, `dl/cilium.tgz`, `$GW`
-and `mem.txt`). Copy them by hand only after you export `KUBECONFIG` for a
-`kind-p10-11-c` cluster that you created, and check that `kubectl config
-current-context` prints `kind-p10-11-c`. Several of the steps create
+and `mem.txt`). Copy them by hand only with `KUBECONFIG` exported before step
+8 (`export KUBECONFIG=$PWD/kubeconfig`), so that the `kind-p10-11-c` cluster
+that step 8 creates goes into that file and not into your default kubeconfig,
+and check that `kubectl config current-context` prints `kind-p10-11-c`. Several of the steps create
 cluster-scoped objects in whatever context is current.
 
 The lab has two parts. Part A, steps 1 to 7, checks the GKE root's settings
@@ -1121,7 +1128,7 @@ The versions in this run:
 - agnhost 2.56 and curl 8.22.0, both pinned by digest.
 
 The run was recorded on a GitHub-hosted runner with 4 vCPU and about 16 GiB of
-memory. It is the sixth run of this lab: [run 50846395869][run]. It made 26
+memory. It is the seventh run of this lab: [run 50863842721][run]. It made 26
 checks, and the script took about 2.5 minutes, longer on a slow link because of
 the tool and provider downloads. Nothing reaches a cloud. The mock provider
 makes no Google API call, and the scan reads files.
@@ -1129,12 +1136,12 @@ makes no Google API call, and the scan reads files.
 The measured memory of the runner's one-node cluster, from the footprint step
 of the same run:
 
-- the node container's working set peaked at 1115 MiB in 35 samples, one
+- the node container's working set peaked at 1110 MiB in 27 samples, one
   every 3 seconds, and the lab's check compares that with 1.8 GiB;
-- `docker stats` showed 1.084 GiB at the end, and the 21 containers on the
+- `docker stats` showed 1.08 GiB at the end, and the 21 containers on the
   node had 824 MiB of working set together, so the aim of under 1.8 GiB of
   Pods holds;
-- the cgroup `memory.peak` was 2919 MiB. That figure includes page cache from
+- the cgroup `memory.peak` was 2920 MiB. That figure includes page cache from
   unpacking images, so it is higher than the working set.
 
 Every download is checked against a published SHA-256, and a mismatch ends the
@@ -1661,7 +1668,7 @@ nodes:
   and kind's default networking. Cilium replaces both in step 9.
 
 ```bash
-$ kind create cluster --config kind-p10-11-c.yaml
+$ kind create cluster --config kind-p10-11-c.yaml --kubeconfig "$KUBECONFIG"
 ```
 
 <!-- gate: output -->
@@ -1678,7 +1685,7 @@ $ kubectl get nodes
 <!-- gate: output -->
 ```
 NAME                     STATUS     ROLES           AGE   VERSION
-p10-11-c-control-plane   NotReady   control-plane   3s    v1.37.0
+p10-11-c-control-plane   NotReady   control-plane   4s    v1.37.0
 ```
 
 The node stays `NotReady` until Cilium runs in step 11, because nothing has
@@ -1727,7 +1734,7 @@ $ helm install cilium dl/cilium.tgz --namespace kube-system --set image.pullPoli
 <!-- gate: output -->
 ```
 NAME: cilium
-LAST DEPLOYED: Mon Dec 21 16:29:59 2026
+LAST DEPLOYED: Mon Dec 21 18:06:00 2026
 NAMESPACE: kube-system
 ```
 
@@ -1788,12 +1795,12 @@ deployment "hubble-relay" successfully rolled out
 node/p10-11-c-control-plane condition met
 deployment "coredns" successfully rolled out
 cilium-envoy 1/1 Running
-cilium-operator 1/1 Running
 cilium 1/1 Running
+cilium-operator 1/1 Running
 # ...
 kube-scheduler-p10-11-c-control-plane 1/1 Running
 NAME     CONTROLLER                     ACCEPTED   AGE
-cilium   io.cilium/gateway-controller   True       82s
+cilium   io.cilium/gateway-controller   True       57s
 
 check ok: the cilium GatewayClass is accepted
 ```
@@ -1808,7 +1815,7 @@ $ kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status | g
 ```
 # ...
 Cilium:                  Ok   1.20.6 (v1.20.6-377d3a6a)
-Hubble:                  Ok              Current/Max Flows: 315/4095 (7.69%), Flows/s: 6.22   Metrics: Disabled
+Hubble:                  Ok              Current/Max Flows: 209/4095 (5.10%), Flows/s: 8.70   Metrics: Disabled
 ```
 
 The skipped first line reads `KubeProxyReplacement: True`. It also prints the
@@ -2074,8 +2081,7 @@ $ for i in $(seq 1 30); do code=$(kubectl -n p10-11-web exec client-ok -- curl -
 
 <!-- gate: output -->
 ```
-try 1: HTTP 000
-try 2: HTTP 200
+try 1: HTTP 200
 
 check ok: Envoy serves the route after a few tries
 ```
@@ -2125,7 +2131,7 @@ $ hubble status --server localhost:4245 | grep -E 'Healthcheck|Current/Max Flows
 <!-- gate: output -->
 ```
 Healthcheck (via localhost:4245): Ok
-Current/Max Flows: 646/4,095 (15.78%)
+Current/Max Flows: 513/4,095 (12.53%)
 Connected Nodes: 1/1
 ```
 
@@ -2201,22 +2207,22 @@ cat /proc/pressure/memory 2>&1
 <!-- gate: output -->
 ```
 NAME                     MEM USAGE / LIMIT
-p10-11-c-control-plane   1.084GiB / 15.61GiB
-highest of 35 samples, one every 3 seconds: 1115 MiB
-cgroup memory.peak, which counts the page cache of unpacking images: 2919 MiB
+p10-11-c-control-plane   1.08GiB / 15.61GiB
+highest of 27 samples, one every 3 seconds: 1110 MiB
+cgroup memory.peak, which counts the page cache of unpacking images: 2920 MiB
 # ...
 containers on the node: 21, working set together: 824 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3
+some avg10=0.00 avg60=0.00 avg300=0.00 total=394
 full avg10=0.00 avg60=0.00 avg300=0.00 total=3
 
 check ok: the node container's sampled memory stayed under 1.8 GiB
 ```
 
-The sampled peak is 1115 MiB, under the 1.8 GiB the check allows.
+The sampled peak is 1110 MiB, under the 1.8 GiB the check allows.
 
 ### What did not work the first time
 
-The lab took six runs on a runner, after local work that ended before the
+The lab took seven runs on a runner, after local work that ended before the
 first. Each one changed the lab, and each is described here.
 
 - Before run 1, on a local try: Terraform could not assert the node service
@@ -2239,8 +2245,13 @@ first. Each one changed the lab, and each is described here.
   value. The sampler was rebuilt.
 - Run 5: the cgroup `memory.peak` counted page cache from unpacking images,
   so it was not the working set (2927 MiB in that run).
-- Run 6 is the recording. The sampler now reads memory minus inactive file
-  cache, as `docker stats` does. Its summary reads `checks failed: 0`.
+- Run 6: the sampler now reads memory minus inactive file cache, as `docker
+  stats` does. Every check passed.
+- Run 7 is the recording. A review found that the dry-run Deployment left out
+  the `/tmp` emptyDir and its mount, so the lab's `ap_deploy` now carries both
+  and the hostPath cases add to those lists. The transcript also shows the
+  `--kubeconfig` flag that the script gives `kind create cluster`. Its summary
+  reads `checks failed: 0`.
 
 ### Cleanup
 
@@ -2726,7 +2737,7 @@ Checked 2026-12-21. The Google pages are listed with their dates under
 [bayaml]: https://docs.cloud.google.com/binary-authorization/docs/policy-yaml-reference
 [bg]: https://docs.cloud.google.com/binary-authorization/docs/using-breakglass
 [bacv]: https://docs.cloud.google.com/binary-authorization/docs/cv-sigstore-check
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846395869
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50863842721
 [suite]: ../examples/gke/terraform/tests/gke.tftest.hcl
 [tftest]: https://developer.hashicorp.com/terraform/language/tests
 [p10-07-p3]: 07-iac-scanning-and-cloud-iam-guardrails.md#part-3-terraform-test-with-a-mock-provider
