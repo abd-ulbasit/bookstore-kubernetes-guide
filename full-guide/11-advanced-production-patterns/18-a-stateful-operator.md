@@ -126,7 +126,7 @@ names the control and the lab step that proves it.
 | The operator dies in the middle of a step | Every decision is derived from observation | Step 15 |
 | A two-minor jump, or a downgrade | Version check refuses it with `UpgradeUnsupported` | Step 13 |
 | A Pod in another namespace reaches the members | `default-deny-ingress` and a policy that admits the namespace only | Cited, not run: Step 7 lists the policies and no request from another namespace is made |
-| A client or peer without a certificate | Mutual TLS. A Pod with only the CA is refused | Step 8b |
+| A client without a certificate | Mutual TLS. A Pod with only the CA is refused | Step 8b. A peer without a certificate is cited, not run |
 | The operator reads every Secret | Role with no `secrets` rule, checked with `auth can-i` | Step 7 |
 | A disruption breaks quorum | PDB sized by quorum: `minAvailable` 2, then 3. It counts a Ready learner as available, so it holds in steady state only | Step 12, steady state only |
 | An unpinned image | The CRD pattern requires `@sha256:` | Step 7 applies the CRD. Steps 8 and 13 pin digests. The lab never applies a tag alone |
@@ -281,7 +281,7 @@ the code the steps below use.
    reconfiguration check is on by default, and it refuses a change that would
    leave fewer started members than a quorum of the new cluster. The operator
    retries. The code sets the `StepFailed` reason while it retries
-([reconciler.go][reconciler]), but the recorded run did not show it.
+   ([reconciler.go][reconciler]), but the recorded run did not show it.
 3. **The log showed `add-learner` a dozen times.** The line was written before
    the step ran. It is now written after the step succeeds.
 4. **A new member took a removed member's name.** This was seen in an earlier
@@ -289,7 +289,8 @@ the code the steps below use.
    cache, so the operator reused the number `etcd-4`. A first fix reserved the
    number before each attempt, and that spent one number per failed attempt
    (`etcd-20`). The fix now is a high-water mark: the status
-   records every member name it has seen, and it is written before any step.
+   records the highest member number seen (`nextMember`), and it is written
+   before any step.
 5. **`etcdctl --cert ""` is refused.** etcdctl reads the certificate from the
    environment, so an empty flag is an error. Step 8b therefore became a Pod
    that mounts only the CA, and runs `etcdctl` without a client certificate.
@@ -340,12 +341,24 @@ all modules verified
 Part A needs a real API server but no cluster. envtest starts the
 `kube-apiserver` and `etcd` binaries that Kubernetes ships for testing, and
 stops them when the test ends. The lab fetches its binaries with
-`setup-envtest`, pinned at v0.25.3, and asks for Kubernetes 1.37.0:
+`setup-envtest`, pinned at v0.25.3, and asks for Kubernetes 1.37.0. To do the
+same, run these from `full-guide/examples/etcd-operator` (the lab's script runs
+them from its private copy of the tree, which it calls `src`, and takes the
+version pin from a shell variable). Make sure `$(go env GOPATH)/bin` is on your
+`PATH`:
 
 ```bash
-go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$SETUP_ENVTEST_V 2>&1 | grep -v '^go: downloading'; setup-envtest version
+go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.25.3
+setup-envtest version
+export KUBEBUILDER_ASSETS=$(setup-envtest use 1.37.0 -p path)
 "$KUBEBUILDER_ASSETS/kube-apiserver" --version
 ```
+
+Without `KUBEBUILDER_ASSETS` the envtest tests skip, and only the pure planner
+tests run. The transcript's own commands differ in two ways: the pin is a
+variable, and the script sets `KUBEBUILDER_ASSETS` itself, after it has
+checked the download against its SHA-512 pin. The output below is the
+transcript's.
 
 <!-- gate: output -->
 ```
@@ -474,6 +487,17 @@ catching up stays Ready. The liveness probe uses `/livez` only. The metrics
 listener on port 2381 serves both probes, as the
 [monitoring guide][ref5] describes.
 
+The same choice has a second effect. The `etcd-client` Service selects Ready
+Pods, so a Ready learner is behind it, and so are the clients that use the
+Service: applications, the backup Job and the step 8b Pod. A learner rejects
+every RPC except serializable reads, status and Snapshot, with
+`ErrGRPCNotSupportedForLearner` ([interceptor.go at v3.6.18][icp], lines 52-53
+and 223-224, and `isRPCSupportedForLearner` in `util.go`). During a scale-up
+or a replacement, a share of the connections through the Service can get "rpc
+not supported for learner". Clients should retry, or the Service should select
+voting members only. A backup Job can also land on a learner, and a snapshot
+taken there may lag the leader. The lab tests neither.
+
 The Service that lets the members find each other is headless and publishes
 addresses before the Pods are Ready. A member has to reach its peers while it
 is still starting, so the Service sets `publishNotReadyAddresses`:
@@ -510,9 +534,15 @@ The lines that begin `etcdop_test` are the calls the controller made, in the
 order it made them. The `refused` line is the planner's reason for not
 acting.
 
+Run these from `full-guide/examples/etcd-operator`, with `KUBEBUILDER_ASSETS`
+exported as in step 2. The transcript runs them as `(cd src && ...)`, so
+drop that prefix. The filter keeps the test results and the controller's own
+lines. It also hides the `KUBEBUILDER_ASSETS is not set` line, so check the
+variable first, or you will see the planner tests alone.
+
 ```bash
-(cd src && go vet ./... 2>&1 | grep -v '^go: downloading'; echo "vet: done")
-(cd src && go test ./internal/etcdop/ -v -count=1 2>&1 | grep -E '^(--- |    etcdop_test|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^(FAIL\s+\S+)\s+[0-9.]+s$/\1/; s/etcdop_test.go:[0-9]+: //; s/^ok.*/ok (package)/' | cut -c1-220)
+go vet ./... 2>&1 | grep -v '^go: downloading'; echo "vet: done"
+go test ./internal/etcdop/ -v -count=1 2>&1 | grep -E '^(--- |    etcdop_test|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^(FAIL\s+\S+)\s+[0-9.]+s$/\1/; s/etcdop_test.go:[0-9]+: //; s/^ok.*/ok (package)/' | cut -c1-220
 ```
 
 <!-- gate: output -->
@@ -586,8 +616,10 @@ passes, and a scale-down that breaks quorum goes through. The test for the
 refusal runs with the tag, and it fails. That failure is the point of the
 step.
 
+Run it from the same directory (the transcript prefixes `cd src &&`):
+
 ```bash
-(cd src && go test -tags bug ./internal/etcdop/ -run 'TestPlanScaleDownRefusal' -v -count=1 2>&1 | grep -E '^(--- |    etcdop_test|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^(FAIL\s+\S+)\s+[0-9.]+s$/\1/; s/etcdop_test.go:[0-9]+: //; s/^ok.*/ok (package)/' | cut -c1-230)
+go test -tags bug ./internal/etcdop/ -run 'TestPlanScaleDownRefusal' -v -count=1 2>&1 | grep -E '^(--- |    etcdop_test|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^(FAIL\s+\S+)\s+[0-9.]+s$/\1/; s/etcdop_test.go:[0-9]+: //; s/^ok.*/ok (package)/' | cut -c1-230
 ```
 
 <!-- gate: output -->
@@ -1016,6 +1048,17 @@ kubectl -n p11-18-etcd get pod etcd-0 -o jsonpath='{.spec.containers[0].args}' |
 
 The list is fixed when the cluster is created, so no member finds another at
 boot. That is what makes the bootstrap static.
+
+`new` is only for these first members. A member that the operator adds later,
+as a learner for a scale-up or as a replacement, and a member whose Pod is
+recreated, starts with `--initial-cluster-state=existing`, and its
+`--initial-cluster` names every current member plus itself. Starting a late
+member with `new` would make it form a second cluster of its own. etcd's
+[runtime reconfiguration guide][r-etcd-rt] states the rule, and the comment on
+`buildPod` in [build.go](../examples/etcd-operator/internal/etcdop/build.go)
+repeats it (`reconciler.go` passes `"new"` only in the bootstrap pass). The lab
+does not print a later member's arguments, so the `existing` case is the code
+and the guide, not a recorded output.
 
 ```bash
 kubectl -n p11-18-etcd get etcdcluster etcd -o json | jq -c '.status | {bootstrapped, nextMember, leader: (.leader | length > 0), members: [.members[] | [.name, .healthy, (.leader // false), .version]]}'
@@ -1834,7 +1877,10 @@ etcd-backup Bound
 ```
 
 The table is the `etcdutl` report for the file. It holds revision 2, one key,
-and reports version 3.7.0. That is the snapshot you would restore from.
+and reports version 3.7.0. In this lab the snapshot is taken after the
+upgrade, so it is a 3.7.0 snapshot and not a rollback point. The operator does
+not take or require a snapshot before step 13. Take one yourself first, as the
+upgrade guide says.
 
 `etcdctl snapshot save` writes to `<path>.part` and renames the file only
 when the save succeeds. A failed run leaves the last good file in place
@@ -2024,10 +2070,36 @@ in this lab.
   the SAN field in the client certificate for peer connections ([config.go at
   v3.7.0][cfg], line 711).
 
+- **A snapshot gate before an upgrade.** The operator does not take or require
+  a snapshot before it changes the first member, and no step shows one. The
+  [3.7 upgrade guide][upg37] says to take one first. The lab's snapshot (step
+  14) is taken after the upgrade.
+
 - **Downgrading from 3.7 to 3.6.** The [3.7 upgrade guide][upg37] says a
   binary rollback is possible only while at least one member still runs 3.6.
   After that, the way back is the snapshot or the downgrade guide that the
   [upgrades index][upgidx] links. The lab does not downgrade.
+
+- **A learner behind the client Service.** A Ready learner is listed by
+  `etcd-client`, and etcd rejects writes and linearizable reads on a learner
+  ([interceptor.go at v3.6.18][icp]). No step sends a request through the
+  Service during a scale-up, and no step takes a snapshot from a learner.
+
+- **NetworkPolicy refusal from another namespace.** Step 7 lists the policies.
+  No request from another namespace is made to show that it is refused.
+
+- **Stale-cache behaviour.** The operator reads Pods and PVCs through an
+  uncached reader, by reasoning ([Why an uncached
+  read](#why-an-uncached-read-and-why-the-numbers-only-grow)). No step
+  provokes a stale cache.
+
+- **Peer mutual TLS.** Step 8b shows a client without a certificate refused.
+  No step starts a peer without a certificate to show that
+  `--peer-client-cert-auth` refuses it.
+
+- **A kubebuilder-generated scaffold.** The operator uses the kubebuilder
+  layout and does not run the generator. The scaffold is in
+  [11.02](02-operator-development.md).
 
 - **Spreading members over nodes and zones.** The lab runs one kind node.
   The Kubernetes [disruptions page][disruptions] advises spreading a
@@ -2206,7 +2278,10 @@ cluster, in the members' own data directories.
 > [11.14](14-controller-engineering-and-testing.md) describes. The members'
 > `/readyz` runs a `non_learner` check that fails for a learner. The lab's
 > readiness probe excludes it, so an alert on a Pod that is not Ready should
-> not page for a learner that is still catching up.
+> not page for a learner that is still catching up. The client Service then
+> lists a Ready learner, and a learner rejects writes and linearizable reads
+> (etcd's `interceptor.go`). Have clients retry, or select voting members
+> only. A backup Job can land on a learner. The lab tests neither.
 
 > **In production:** Spread the members across zones, and size the PDB to
 > match the spread. With five members and `minAvailable: 3`, the budget allows
@@ -2226,9 +2301,13 @@ cluster, in the members' own data directories.
 > on a condition that stays set. The Progressing reason `StepFailed` carries
 > the error text, so the alert can point at the step that failed.
 
-> **In production:** Stay on a supported upgrade pair. The supported pair is
-> 3.6 to 3.7, one minor at a time, and every 3.6 member must be on 3.6.11 or
-> later before you start. Take a snapshot first. As of 2026-12-21, the newest
+> **In production:** Move one minor at a time, using the upgrade guide for
+> your pair. This chapter runs 3.6 to 3.7, which needs every 3.6 member on
+> 3.6.11 or later before you start. Take a snapshot and check it with
+> `etcdutl snapshot status` before the first member changes. The operator does
+> not do this for you: it neither takes a snapshot before an upgrade nor
+> refuses to upgrade without one, and the lab takes its snapshot after step 13.
+> As of 2026-12-21, the newest
 > 3.6 release is 3.6.18. Target the newest 3.7 patch, which is 3.7.5 on that
 > date. The lab upgrades from 3.6.18 to 3.7.0 in step 13 because 3.7.0 matches
 > the kubeadm default.
@@ -2323,8 +2402,9 @@ one request, and etcd supports upgrading one minor at a time
 ([3.6 to 3.7 upgrade](https://etcd.io/docs/v3.7/upgrades/upgrade_3_7/)).
 When the lab's first request asked for 3.8.0 the operator blocked it, and
 the lab corrected the `version` to 3.7.0. A first upgrade of your own sets
-both fields in one patch, and the lab's first request in step 13 has this
-shape:
+both fields in one patch. The lab sent the two fields in two patches (step
+13), so this exact patch was not run, and its output line is the same kind of
+reply, borrowed from another patch in the transcript:
 
 ```bash
 kubectl -n p11-18-etcd patch etcdcluster etcd --type=merge -p '{"spec":{"image":"registry.k8s.io/etcd:3.7.0-0@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5","version":"3.7.0"}}'
@@ -2397,11 +2477,15 @@ deletes of Pods in its own namespace, and no creates of Pods in
 ### Tests
 
 The operator's planner has unit tests that run against a real API server
-(envtest), with no cluster. Install setup-envtest, check the API server
-binary it fetched, then run the package:
+(envtest), with no cluster. Run this from
+`full-guide/examples/etcd-operator`. Install setup-envtest, export the path of
+the API server binary it fetched, check it, then run the package. Without
+`KUBEBUILDER_ASSETS` the envtest tests skip:
 
 ```bash
-go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$SETUP_ENVTEST_V 2>&1 | grep -v '^go: downloading'; setup-envtest version
+go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.25.3
+setup-envtest version
+export KUBEBUILDER_ASSETS=$(setup-envtest use 1.37.0 -p path)
 "$KUBEBUILDER_ASSETS/kube-apiserver" --version
 ```
 
@@ -2414,7 +2498,7 @@ Kubernetes v1.37.0
 ```
 
 ```bash
-(cd src && go test ./internal/etcdop/ -v -count=1 2>&1 | grep -E '^(--- |    etcdop_test|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^(FAIL\s+\S+)\s+[0-9.]+s$/\1/; s/etcdop_test.go:[0-9]+: //; s/^ok.*/ok (package)/' | cut -c1-220)
+go test ./internal/etcdop/ -v -count=1
 ```
 
 ### Checklist for one safe step
@@ -2454,7 +2538,7 @@ Do one change per step, in this order:
    answer?**
    <details><summary>Show answer</summary>
 
-      The operator refuses and takes no step. Step 10 is this case. Five
+   The operator refuses and takes no step. Step 10 is this case. Five
    members run, and `etcd-1` and `etcd-2` do not answer. The operator would
    remove `etcd-4`, the highest-numbered member that is not the leader. That
    leaves four members with two healthy, and quorum for four is three. The
@@ -2476,7 +2560,7 @@ Do one change per step, in this order:
    because it has not started. The next pass finds that member by its peer
    URL, creates the Pod for it, waits until it is in sync, and promotes it.
    The step is recorded in the cluster, not in the process, so a new
-      operator carries on from the same place. Step 15 is this case. If the
+   operator carries on from the same place. Step 15 is this case. If the
    step lived in memory, the restarted operator would not know that a learner
    exists. It would try to add another member while the learner sat in the
    list, and etcd allows one learner at a time ("too many learner members
@@ -2507,7 +2591,7 @@ Do one change per step, in this order:
 
    A drain is stopped. Its evictions go through the Eviction API, which
    the budget gates, so a drain that would leave one member is held.
-      `kubectl delete pod` on two members is not stopped: deleting Pods
+   `kubectl delete pod` on two members is not stopped: deleting Pods
    bypasses the budget (step 12). A node failure is involuntary, so a budget
    cannot prevent it, though it counts against the budget. The operator's
    own image patch is an update to the Pod and not an eviction, so no budget
@@ -2555,7 +2639,7 @@ Do one change per step, in this order:
    taken before the upgrade buy once every member runs 3.7?**
    <details><summary>Show answer</summary>
 
-      etcd supports upgrading one minor version at a time, so a jump from 3.6
+   etcd supports upgrading one minor version at a time, so a jump from 3.6
    to 3.8 is refused (step 13). The leader goes last. In the lab the
    operator moved leadership once, to a member that already ran 3.7.0, and
    the old leader restarted only after that. The reason is reasoning, not
@@ -2640,6 +2724,7 @@ Do one change per step, in this order:
 [snap-go]: https://raw.githubusercontent.com/etcd-io/etcd/v3.6.18/client/v3/snapshot/v3_snapshot.go
 [snap-cmd]: https://raw.githubusercontent.com/etcd-io/etcd/v3.6.18/etcdutl/etcdutl/snapshot_command.go
 [upg37]: https://etcd.io/docs/v3.7/upgrades/upgrade_3_7/
+[icp]: https://raw.githubusercontent.com/etcd-io/etcd/v3.6.18/server/etcdserver/api/v3rpc/interceptor.go
 [upgidx]: https://etcd.io/docs/v3.7/upgrades/
 [learner]: https://etcd.io/docs/v3.6/learning/design-learner/
 [cfg]: https://raw.githubusercontent.com/etcd-io/etcd/v3.7.0/server/embed/config.go
