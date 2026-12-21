@@ -24,8 +24,11 @@
 #
 # It creates the namespaces cnpg-system (the operator's own name; restricted)
 # and p10-05-db (restricted), the kind cluster and temporary directories, and
-# deletes them on exit. Every image is pinned by digest. Steps 6a to 6p continue
-# the chapter's step numbering.
+# deletes them on exit. Every image is pinned by digest. Lab steps 6a to 6p
+# match Hands-on sections 7 to 11 of the chapter; they are labels in this
+# script and its transcript, not the chapter's numbered steps.
+# kubectl, jq, openssl and curl are runner tools and are not pinned here; the
+# transcript header records the kubectl version of the recording.
 set +e
 
 CLUSTER=p10-05-db NODE=p10-05-db-control-plane NS=p10-05-db
