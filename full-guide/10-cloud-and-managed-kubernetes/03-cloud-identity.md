@@ -981,7 +981,7 @@ decode token.jwt | jq -S 'del(.jti)'
     },
     "pod": {
       "name": "token-probe",
-      "uid": "3d3f60f8-a6d3-4b13-a738-d16e9228e0b9"
+      "uid": "72a73d43-ff26-4994-8610-108917d8cbb8"
     },
     "serviceaccount": {
       "name": "token-probe-sa",
