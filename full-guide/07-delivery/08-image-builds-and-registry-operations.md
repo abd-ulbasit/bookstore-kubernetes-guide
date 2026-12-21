@@ -11,7 +11,8 @@
 min hands-on with the script (the recorded lab step took about 11.5 minutes)
 
 **Tier:** A, kind on your machine. Run the lab only against clusters you own.
-One step, the multi-arch timing, ran on a GitHub-hosted runner only.
+The whole recording is from a GitHub-hosted runner. The multi-arch step runs
+only on a runner, or with `LAB_QEMU=1`.
 
 **Prerequisites:** [00.02](../00-foundations/02-containers-and-images.md):
 image layers and tags · [05.02](../05-security/02-pod-security.md): the
@@ -97,9 +98,9 @@ topic goes deeper.
 | Threat | Control | Where it goes deeper |
 |---|---|---|
 | The node's container socket is mounted into a build Pod | No `hostPath`. Use a daemonless builder: rootless BuildKit, buildah or Kaniko | [05.02][ch0502], [07.03][ch0703] |
-| A builder needs more than the baseline | Its own namespace at the lowest level it works at, an exceptions entry with a reason and an expiry, and for BuildKit and buildah UID 1000 with only SETUID and SETGID added | [05.09][ch0509] |
+| A builder needs more than the baseline | Its own namespace at the lowest level it works at, an exceptions entry with a reason and an expiry, and for BuildKit and buildah UID 1000 with only SETUID and SETGID added. The `privileged` label opens the whole namespace, so add RBAC and an admission policy around it | [05.09][ch0509] |
 | A tag moves under a deployment | Pin the image by digest in the manifest. The lab moved the tag `stable` to another digest, and the registry accepted it | [05.03][ch0503], [15.03][ch1503], [14.12][ch1412] |
-| A base image or the Dockerfile frontend is fetched by tag at build time | Pin the `FROM` image, and the frontend on the `# syntax=` line, by digest. BuildKit's step table shows the digest it resolved | [Dockerfile frontend][docker-frontend] |
+| A base image or the Dockerfile frontend is fetched by tag at build time | Pin the `FROM` image, and the frontend on the `# syntax=` line, by digest. The lab's table shows only a prefix of the digest it resolved; read the full one in `kubectl logs job/bk-cold` | [Dockerfile frontend][docker-frontend] |
 | The builder image is not published by the fork's maintainers | Pin the community image by digest and name who builds it. The fork publishes no images of its own | [kaniko-build][kaniko-builder] |
 | A mirror drifts from the list it was built from | Copy with digests preserved, then compare each digest to the list. The lab script stops on the first mismatch | [skopeo copy][skopeo-copy] |
 | Deleted images still take disk | Run garbage collection with the registry stopped or read-only. Deleting a tag or a manifest removes only a name or a reference | [registry GC][registry-gc] |
@@ -320,10 +321,10 @@ user=65532:65532 readonly=true caps-dropped=[ALL] network=kind
 The catalog is empty, as it should be. The mapping gives the node only the
 `pull` and `resolve` capabilities for this registry.
 
-[00.07][ch0007] builds the same kind cluster, but it loads images with `kind
-load` and has no registry. It says that `kind load` exists because there is no
-shared registry. This chapter is where a registry joins the cluster, so you
-learn the pull path before any build depends on it.
+[00.07][ch0007] loads images with `kind load` and has no registry.
+[07.03][ch0703] step 0b is where a registry first joins the cluster. This
+chapter starts the same registry again, with a volume and delete enabled, so
+the builds and the mirror have somewhere to push.
 
 **Step 2.** This makes one namespace per level. Each namespace sets its Pod
 Security labels for enforce, audit and warn to the same level, so a namespace
@@ -559,11 +560,17 @@ spec:
 
 Some `emptyDir` volumes are not mounted by every Job. The Kaniko Job mounts
 only `tmp` and `in`, so its `home`, `run` and `vartmp` volumes are unused. The
-volume list is the same for all three because one function in the script writes
-all three Jobs, and an unused `emptyDir` does no harm. The `ctx` ConfigMap
-holds the catalog source as a tarball. The script makes it from
+volume list is the same for all three because one function in the script
+writes all three Jobs, and an unused `emptyDir` does no harm. The `ctx`
+ConfigMap holds the catalog source as a tarball. The script makes it from
 `examples/bookstore-platform/app/catalog` with a `.dockerignore` added, which
-the cache section prints.
+the cache section prints. To apply a Job by hand, make the ConfigMap in the
+Job's namespace first, with the two commands the script runs:
+
+```bash
+tar -C <dir> -czf ctx.tgz .
+kubectl -n <namespace> create configmap ctx --from-file=ctx.tgz=ctx.tgz
+```
 
 The Kaniko Job runs as root with an explicit UID of 0 and adds eight
 capabilities. It has no `appArmorProfile`. The step 11 attempt as UID 65532
@@ -673,13 +680,25 @@ digest of catalog:bk-cold = sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740
 
 The container ran for 42 seconds, and the node's memory peaked at 946 MiB. The
 step table shows where the time went: `go mod download` took 5.9 seconds and
-`go build` took 18.4 seconds. The table's `FROM` lines show the digest BuildKit
-resolved for each base image, cut to eight characters by the script, so you can
-copy the full digest from BuildKit's own log into the Dockerfile. The image's
-digest is
-`sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b`.
-The three-builder comparison at the end of this part reads the same digest from
+`go build` took 18.4 seconds. The table's `FROM` lines show the digest
+BuildKit resolved for each base image, but the script cuts each line to 72
+characters, so a digest shows only as a short prefix. Read the full digest
+from BuildKit's own log (`kubectl logs job/bk-cold`) when you want to copy it
+into the Dockerfile. The image's digest is
+`sha256:f440245e85b3b55540751ea2681d76b5617a7cc6de740e33300be8ef4412562b`. The
+three-builder comparison at the end of this part reads the same digest from
 the registry.
+
+One thing in that table is not a model to copy. The catalog Dockerfile is the
+guide's own, and all three builders pull its bases by tag: `# syntax=` names
+`docker/dockerfile:1`, and the `FROM` lines name `golang:1.26.12-alpine` and
+`gcr.io/distroless/static-debian12:nonroot`. The table shows the digests those
+tags resolved to on that day, which is evidence after the fact, not the
+control. A production Dockerfile carries `@sha256:` on each `FROM` and on the
+`# syntax=` line, for example
+`FROM golang:1.26.12-alpine@sha256:<64 hex characters>`. The ko section pins
+its distroless base by digest, so the ko and Dockerfile comparisons are not
+like for like on this point.
 
 The upstream rootless Job example ([job example][buildkit-job]) sets seccomp
 and AppArmor `Unconfined`, UID and GID 1000, the flag
@@ -692,7 +711,12 @@ BuildKit:
 
 - **`runAsUser: 1000`.** The build runs as a numbered user that is not root. The
   rootless guide asks for `user.max_user_namespaces` to be a positive number on
-  the node.
+  the node. The same guide lists `kernel.apparmor_restrict_unprivileged_userns`
+  set to 1 as a cause of `fork/exec /proc/self/exe: permission denied` on some
+  hosts ([rootless guide][buildkit-rootless]). The recorded host had that
+  sysctl at 1 and the builds still passed, so it is not a failure on every host.
+  If you hit that error on a recent Ubuntu node, check the value first. The lab
+  did not run with it at 0.
 - **`--oci-worker-no-process-sandbox`.** The guide offers this flag in place of
   `systempaths=unconfined`, and says using it "is discouraged". It cannot
   terminate processes that did not exit during an `ExecOp`, so a build that
@@ -946,10 +970,12 @@ does not run the build.
 
 Docker's seccomp page describes its default profile as an allowlist, and says
 the calls that create namespaces are "gated by `CAP_SYS_ADMIN`", with an
-exception for the user namespace alone ([seccomp][docker-seccomp]). The lab
-shows the error, not which flag a profile refuses, so the chapter does not
-claim that the profile blocked a particular flag. It says only that the kernel
-refused the call buildah made.
+exception for the user namespace alone ([seccomp][docker-seccomp]). That page
+describes Docker's profile. The containerd default profile that the Pod ran
+under is derived from Docker's, and the lab did not read it. The lab shows the
+error, not which flag a profile refuses, so the chapter does not claim that
+the profile blocked a particular flag. It says only that the kernel refused
+the call buildah made.
 
 ### One Dockerfile, three digests
 
@@ -985,14 +1011,16 @@ Each builder gives up something to avoid something else.
 
 | Builder | Level | Runs as | What it exposes |
 |---|---|---|---|
-| Rootless BuildKit | `privileged`, because the label must allow `Unconfined` seccomp and AppArmor | UID 1000, unprivileged Pod | Seccomp and AppArmor are off for the build. Two capabilities are added. No host path |
-| buildah | `privileged`, for the same reason | UID 1000, unprivileged Pod | Seccomp and AppArmor are off. The build uses a user namespace and chroot isolation. Two capabilities are added. No host path |
+| Rootless BuildKit | `privileged`, because the label must allow `Unconfined` seccomp and AppArmor | UID 1000, unprivileged Pod | Seccomp and AppArmor are off for the build. Two capabilities are added. No host path in the build Pod, but the `privileged` label admits `hostPath` for any Pod in the namespace |
+| buildah | `privileged`, for the same reason | UID 1000, unprivileged Pod | Seccomp and AppArmor are off. The build uses a user namespace and chroot isolation. Two capabilities are added. No host path in the build Pod, but the `privileged` label admits `hostPath` for any Pod in the namespace |
 | Kaniko fork | `baseline` | Root, with eight capabilities added and a writable root filesystem | A root process in the Pod, with a writable root filesystem that Kaniko must delete between stages. The only one of the three that `baseline` admits |
 
-The first two rows need a namespace that allows the `Unconfined` values. That
-is a real exception, and it needs a record with a reason and an expiry.
-[05.09][ch0509] covers how exception entries are kept and checked. Every other
-namespace stays at the default.
+The first two rows need a namespace that allows the `Unconfined` values, and
+the only label that allows them is `privileged`. That is a real exception, and
+it needs a record with a reason and an expiry. [05.09][ch0509] covers how
+exception entries are kept and checked. Every other namespace stays at the
+default. The label has a cost beyond the build Pod, which the section "Why the
+socket is worse than a rootless builder" spells out.
 
 The Kaniko row carries a different risk. Its Pod is admitted at `baseline`, but
 it runs as root with a writable root filesystem, and `restricted` exists to
@@ -1083,16 +1111,21 @@ bk-src: succeeded in privileged, container ran 40 s, node memory peak 944 MiB
     0.1s     [stage-1 3/3] COPY --from=build /out/service /app/service
 ```
 
-The order of the Dockerfile explains most of the output. It sets `WORKDIR /src`,
-copies `go.mod` and `go.sum` alone, runs `go mod download`, and only then
-copies the rest of the source with `COPY . .` and runs the build. A layer is
-reused when its inputs have not changed. The module files did not change, so
-the `COPY go.mod go.sum ./` step is CACHED. The source did change, so `COPY . .`
-runs again, and so does the build after it, which took 17.3 seconds.
+The Dockerfile sets `WORKDIR /src`, copies `go.mod` and `go.sum` alone, runs
+`go mod download`, and only then copies the rest of the source with `COPY . .`
+and runs the build. A layer is reused when its inputs have not changed. The
+module files did not change, so the `COPY go.mod go.sum ./` step is CACHED, and
+that is the only step of the module path that is. The source did change, so
+`COPY . .` runs again, and so does the build after it, which took 17.3 seconds.
 
 The `go mod download` step is not marked CACHED. It shows 12.5 seconds here,
 against 5.9 seconds in the cold build. The table does not say whether the step
-ran or was fetched from the cache, so this chapter does not say either.
+ran or was fetched from the cache, and the lab does not explain it. That means
+this run does not demonstrate the layer-order benefit the Dockerfile's comment
+promises: the one step the ordering is meant to save was rerun. To confirm it,
+compare the `--import-cache` hits step by step between the cold and the edited
+build. The unchanged build above, with every step CACHED, is the proof the lab
+does give.
 
 The whole edit took 40 seconds, against 42 for the cold build. After an edit
 this small, the compile is most of the work, and the cache gains almost
@@ -1128,8 +1161,8 @@ The cache lives in the registry, not on the node, and it is part of what the
 registry stores. At the end of the run the registry's data volume held 736,888
 KiB. That figure covers every image, cache and mirror the run pushed, and the
 lab did not measure the cache alone. Deleting a tag does not free the space. A
-registry garbage collection does, and only with the registry stopped. The
-registry section below shows both.
+registry garbage collection does, run with the registry stopped or read-only.
+The registry section below shows both.
 
 ### ko, with no Dockerfile
 
@@ -1567,9 +1600,14 @@ gc --delete-untagged --dry-run
 
 The dry run without `--delete-untagged` finds four blobs to delete and no
 manifests. With `--delete-untagged` it also finds two manifests that no tag
-names, and nine blobs. A dry run changes nothing. The real run drops
-`--dry-run`. It took the volume from 525,348 KiB to 478,012 KiB, which frees
-47,336 KiB, and the script then starts the registry again and lists its tags:
+names, and nine blobs. The lab did not identify those two manifests. That is
+why you read the dry-run counts first: `--delete-untagged` removes any
+manifest that no tag names, including the child manifests of an index and any
+untagged artifact you attached later, so it is not safe on a registry that
+holds untagged manifests that something still references. A dry run changes
+nothing. The real run drops `--dry-run`. It took the volume from 525,348 KiB
+to 478,012 KiB, which frees 47,336 KiB, and the script then starts the
+registry again and lists its tags:
 
 <!-- gate: output -->
 ```text
@@ -1858,11 +1896,12 @@ namespace, and the kernel call fails.
 
 Docker's seccomp page describes the default profile as an allowlist and says
 the namespace calls are "gated by `CAP_SYS_ADMIN`", with an exception for the
-user namespace alone ([seccomp][docker-seccomp]). buildah asks for a user and a
-mount namespace together. The lab shows the error and does not show which flag
-or which layer, the seccomp profile or the capability check, refused the call,
-so this chapter does not decide that. It shows that a spec the baseline
-admits is not a build that runs.
+user namespace alone ([seccomp][docker-seccomp]; the containerd default
+profile is derived from Docker's, and the lab did not read it). buildah asks
+for a user and a mount namespace together. The lab shows the error and does
+not show which flag or which layer, the seccomp profile or the capability
+check, refused the call, so this chapter does not decide that. It shows that a
+spec the baseline admits is not a build that runs.
 
 ### Registry storage: blobs, manifests, and what mark and sweep keeps
 
@@ -1918,8 +1957,25 @@ that mounts the host filesystem, so the socket is control of the node. A
 rootless builder in a `privileged` namespace has no such path. The Pod is not
 privileged, it runs as UID 1000 with two capabilities, and its volumes are an
 `emptyDir` and a `configMap`, which step 4 checked. What the exception gives up
-is the seccomp and AppArmor filters for that one Pod, and the namespace label
-that allows it is recorded with an expiry.
+is Pod Security for the whole namespace, and the build Pod's seccomp and
+AppArmor filters with it. The namespace label that allows it is recorded with
+an expiry.
+
+That last point is the main exposure, so read it twice. The `privileged` label
+stops Pod Security from refusing anything for every Pod in
+`p07-08-privileged`, not only the build Pod. Anyone who can create a Pod or a
+Job in that namespace can mount the node's runtime socket with `hostPath`, run
+`privileged: true` or use `hostNetwork`, which are the things this chapter
+forbids. The lab did not try that, and it ran none of the controls below.
+These are the controls to put around the namespace:
+
+- Restrict who can create Pods and Jobs there with RBAC ([05.01][ch0501]).
+  Give the pipeline's service account the one verb it needs, and nobody else.
+- Keep nothing else in the namespace. A second workload there inherits the
+  same missing guard.
+- Enforce the Job's exact fields with a ValidatingAdmissionPolicy or a Kyverno
+  policy: no `hostPath`, no `privileged: true`, no `hostNetwork`, UID 1000,
+  and only the two added capabilities. [05.07][ch0507] builds both kinds.
 
 ## Production notes
 
@@ -1932,8 +1988,12 @@ that allows it is recorded with an expiry.
 > namespace for each builder. Each builder namespace above `restricted` gets an
 > entry in the exceptions registry with a reason and an expiry within 12 months.
 > Only the BuildKit and buildah namespace needs `privileged`, and the Kaniko
-> namespace runs at `baseline`. The lab ran all three builders on one kind
-> node and did not test a dedicated pool.
+> namespace runs at `baseline`. The `privileged` label admits `hostPath`,
+> privileged containers and `hostNetwork` for every Pod there, so limit who can
+> create Pods and Jobs with RBAC, keep nothing else in that namespace, and
+> admit only the Job's exact fields with a ValidatingAdmissionPolicy or a
+> Kyverno policy ([05.07][ch0507]). The lab ran all three builders on one kind
+> node and did not test a dedicated pool or those controls.
 
 > **In production:** the lab's registry is plain HTTP, and the builds pass
 > `--insecure` and `registry.insecure=true`. That is for a kind lab only. The
@@ -1982,6 +2042,11 @@ item.
   Mac, which is not recorded output, failed with
   `exec /usr/bin/fuse-overlayfs: exit status 1` when the device was missing.
   Source: [Red Hat's guide][redhat-buildah].
+- **buildah's registry cache and a warm buildah run.** The lab ran only the
+  cold buildah build, on `vfs` storage. `buildah build --layers --cache-from
+  --cache-to` is the cache path the manual describes, and it was not run. The
+  lab has no buildah build time with a cache. Source: buildah's [build manual
+  page][buildah-build].
 - **BuildKit with `hostUsers: false`, `procMount: Unmasked` and a `Localhost`
   seccomp profile.** Not run, because they need node changes or Kubernetes
   features the lab did not set up. The rootless guide says `procMount:
@@ -2055,9 +2120,14 @@ counts before the real run:
 registry garbage-collect [--dry-run] [--delete-untagged] [--quiet] /etc/distribution/config.yml
 ```
 
-The BuildKit fields that differ from the baseline, for a namespace registered
-at `privileged`. Everything else in the Job keeps the baseline. This is a
-fragment of the Job's pod template:
+`--delete-untagged` removes every manifest that no tag names, so read the dry
+run's manifest count before you use it.
+
+This is the exception form. Use it only in a namespace that has an entry in
+`security/namespace-exceptions.yaml`, and see [05.09][ch0509]. It shows the
+BuildKit fields that differ from the baseline, and every other field of the
+Job keeps the baseline. It is a fragment of the Job's pod template, and it is
+not a form to copy into another namespace:
 
 ```yaml
 spec:
@@ -2081,7 +2151,9 @@ Checklist for a new builder:
 
 - The namespace is labelled at the lowest level the builder works under, and
   its exception has a reason and an expiry within 12 months.
-- No `hostPath` and no runtime socket.
+- No `hostPath` and no runtime socket. In a `privileged` namespace, enforce
+  that with RBAC on who creates Pods and an admission policy, because the
+  label no longer does.
 - The builder image is pinned by digest, and you know who builds it.
 - The builder container has memory and CPU requests and a memory limit.
 - Cache and output go to a registry that you can garbage-collect.
@@ -2105,6 +2177,10 @@ Checklist for a new builder:
    values. It is not a privileged container. It runs as UID 1000 with two
    capabilities, and its volumes are an `emptyDir` and a `configMap`, with no
    host path and no socket.
+
+   The cost is the namespace. The `privileged` label lets any Pod there mount
+   `hostPath`, so RBAC and an admission policy must guard who creates Pods
+   there.
 
    </details>
 
@@ -2208,8 +2284,10 @@ Checklist for a new builder:
 [lab-run1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50842104754
 [ch0007]: ../00-foundations/07-local-cluster-setup.md
 [ch0101]: ../01-core-workloads/01-pods.md
+[ch0501]: ../05-security/01-authn-authz-rbac.md
 [ch0502]: ../05-security/02-pod-security.md
 [ch0503]: ../05-security/03-supply-chain.md
+[ch0507]: ../05-security/07-admission-control-and-policy-as-code.md
 [ch0509]: ../05-security/09-running-security-on-a-platform-team.md
 [ch0701]: 01-packaging-helm.md
 [ch0703]: 03-cicd-pipeline.md
@@ -2239,6 +2317,7 @@ Checklist for a new builder:
 [buildkit-readme]: https://github.com/moby/buildkit/blob/v0.35.2/README.md
 [buildah-repo]: https://github.com/containers/buildah
 [buildah-release]: https://github.com/containers/buildah/releases/tag/v1.46.1
+[buildah-build]: https://github.com/containers/buildah/blob/v1.46.1/docs/buildah-build.1.md
 [buildah-main]: https://github.com/containers/buildah/blob/v1.46.1/cmd/buildah/main.go
 [buildah-tutorial]: https://github.com/containers/buildah/blob/v1.46.1/docs/tutorials/05-openshift-rootless-build.md
 [buildah-overlay]: https://github.com/containers/buildah/blob/v1.46.1/imagebuildah/build_linux.go
