@@ -32,7 +32,8 @@ Chapter [10.02][r02] covers how to provision a cluster from code, and
 module that other people can use safely, or what runs on the node once the
 cluster exists. Three gaps are left. Writing a module that others consume
 is one: its interface, its tests per example and what a consumer sees when an
-output changes. Pulumi, AWS CDK and OpenTofu are named in 10.02 but never run.
+output changes. OpenTofu appears in 10.02 only as a state-encryption note, and
+Pulumi and AWS CDK are not covered in the guide yet.
 The layer under the node, its image, its first boot and its host
 configuration, is the third.
 
@@ -201,6 +202,11 @@ pre-commit config. The module is in [the examples tree][module-dir].
   `unsafe-no-fsync`, which only a disposable cluster should use. The
   recording's header says "a kind cluster of 0 nodes". The harness writes
   that for a run with cluster none, which is how Parts 1 to 5 run.
+- **Needs:** a local Docker engine, Python 3.13 or newer (ansible-core
+  2.22.1), Node.js 22 or newer (aws-cdk 2.1151.0), and `curl`, `unzip`, `tar`,
+  `jq`, `git` and `openssl` on the `PATH`. The script exits with status 2 and
+  a message when one is missing. A Mac whose system Python is 3.9 needs a newer
+  Python first.
 - **Versions:** Terraform 1.17.3, OpenTofu 1.13.12, tflint 0.66.0 (the
   terraform ruleset), terraform-docs v0.25.1, pre-commit 4.7.0, Packer 1.16.3
   with the docker plugin 1.1.5, ansible-core 2.22.1 with community.docker
@@ -279,10 +285,21 @@ inputs, its outputs and its provider pins. The rest is for the author. Part 1
 checks the layout, runs the tests, tags a release, and shows what a breaking
 change does to a caller.
 
+The commands below assume the layout the script builds in its scratch
+directory. `$SRC` stands for the `module-authoring` directory of the
+example (`examples/bookstore-platform/terraform/module-authoring`). `repo` is a copy of it, made with `cp -R "$SRC"
+repo`, and the commands of Part 1 run from inside `repo`. The scratch
+directory also holds `consumer`, `tofu-cluster` and the other directories each
+step names. The lines that create them are shown in the step that first needs
+them, and [`labs/10-09.sh`][labs-script] has all of them in order.
+
 #### Step 1: the layout and what changed from the multi-region copy
 
-The layout follows HashiCorp's [standard module structure][structure]: the
-root files, a README, `examples/` and `tests/`. List the files:
+The layout is HashiCorp's [standard module structure][structure], applied to a
+module that lives in `modules/cluster` of a repository: the root files, a
+README, `examples/` and `tests/`. The page puts examples for submodules in the
+repository's root `examples/`. This chapter keeps them inside the module so
+`terraform test` can reach them as `./examples/<name>`. List the files:
 
 ```bash
 find modules/cluster -type f -not -path '*/.terraform/*' | sort
@@ -346,6 +363,10 @@ example. These are the changes that matter to a caller:
     error_message = "cluster_endpoint_public_access = true needs at least one entry in cluster_endpoint_public_access_cidrs."
   }
 ```
+
+  The first validation blocks the common mistake, not every open range: `::/0`
+  and the two half-ranges `0.0.0.0/1` plus `128.0.0.0/1` pass it. A policy
+  check on the plan is the control for that, see [10.07][r07].
 
   Referencing another variable inside a validation block needs Terraform 1.9
   ([Terraform 1.9 changelog][tf-changelog-19]), which is why `versions.tf`
@@ -649,8 +670,18 @@ recording does not show them.
 
 #### Step 5: tag it and consume the tag
 
-Commit the module and tag the commit `v1.0.0` in a local repository. The
-consumer is a separate root that names the module by its tag. The lab's
+Commit the module and tag the commit `v1.0.0` in a local repository. The lab
+makes the repository with `git init` in its copy of the example, and sets a
+throwaway author so that the commit works on a machine with no git identity:
+
+```bash
+git init -q -b main
+git config user.email lab@example.invalid
+git config user.name lab
+git add -A && git commit -qm 'cluster module v1.0.0' && git tag v1.0.0
+```
+
+The consumer is a separate root that names the module by its tag. The lab's
 repository is a local directory, so the source uses `git::file://`. Your own
 consumer names a git host, as [10.02][r02] shows.
 
@@ -781,8 +812,14 @@ output "kubeconfig_command" {
 }
 ```
 
-The change is one line: the block's name. Git counts it as one line added and
-one removed:
+The change is one line: the block's name. One `sed` makes it, from `repo`:
+
+```bash
+sed -i 's/^output "kubeconfig_command"/output "kubeconfig"/' modules/cluster/outputs.tf
+```
+
+(On macOS, `sed -i` wants a suffix argument, such as `-i.bak`.) Git counts the
+change as one line added and one removed:
 
 ```bash
 git diff --stat | tail -1
@@ -813,7 +850,14 @@ terraform -chdir=modules/cluster test -no-color 2>&1 | grep -E 'Error|Unsupporte
 check ok: the module's own tests catch the rename
 ```
 
-The consumer takes the minor tag, and its test fails too:
+The author commits the rename and tags it `v1.1.0`. The consumer then takes
+the minor tag, with one more `sed` on its `ref=`, and its test fails too:
+
+```bash
+git commit -qam 'rename output kubeconfig_command to kubeconfig' && git tag v1.1.0
+cd ../consumer
+sed -i 's/?ref=v1.0.0/?ref=v1.1.0/' main.tf
+```
 
 ```bash
 grep -n 'ref=' main.tf
@@ -1276,7 +1320,12 @@ Terraform.
 
 #### Step 12: the same module tests under tofu test
 
+OpenTofu gets its own copy of the module, taken from the example tree and not
+from `repo`. Terraform's `.terraform` directory and lock file are in `repo`,
+and the two tools keep separate provider caches. From the scratch directory:
+
 ```bash
+cp -R "$SRC/modules/cluster" tofu-cluster
 tofu -chdir=tofu-cluster init -no-color 2>&1 | grep -E 'OpenTofu has been'
 tofu -chdir=tofu-cluster test -no-color 2>&1 | grep -E '^  run|^Success|^Failure|^tests'
 ```
@@ -1344,8 +1393,10 @@ passed without a default. OpenTofu generated a random string at plan
 time instead. The AWS provider rejects a random string as an ARN, so the
 plan fails.
 
-The four defaults are what make the module's plan pass on OpenTofu. They
-are a fix in the test, not in the module. A test that needs them is also a
+Removing all four makes the first run fail on the role and policy ARNs. The
+EKS cluster and launch template defaults were not tested one by one, so the
+lab shows that the set is needed, not that each of the four is. They are a fix
+in the test, not in the module. A test that needs them is also a
 reminder that the mock is not a real provider. Keep the defaults, and keep
 the note that says why they are there.
 
@@ -1435,7 +1486,15 @@ derives a key from a passphrase, and the method is `aes_gcm`. The
 environment, and it overrides the configuration in code. The lab's file is
 `opentofu/main.tf`. The passphrase comes in as a sensitive variable, which the
 script sets from the environment (`TF_VAR_state_passphrase`) to a throwaway
-string and unsets afterwards:
+string and unsets afterwards. The lab runs it in a copy of the `opentofu/`
+directory of the example:
+
+```bash
+cp -R "$SRC/opentofu" enc && cd enc
+export TF_VAR_state_passphrase='lab-only-passphrase-0123456789'
+```
+
+The file is:
 
 ```hcl
 terraform {
@@ -1538,7 +1597,7 @@ chapter measured or read from the source named.
   docs][mocking], was refused the same way by OpenTofu in the first shakedown
   on a Mac. The recording does not show it, so treat that line as unverified
   here.
-- **Release lines.** The Terraform version in Part 2 is 1.17.3, from the
+- **Release lines.** The Terraform version this lab uses is 1.17.3, from the
   HashiCorp release archive
   ([Terraform 1.17.3 release][tf-release]). OpenTofu has two current lines:
   1.13.12 and 1.12.14, both released 2026-12-17
@@ -1552,8 +1611,9 @@ the production question in chapter [14.01][c1401].
 
 The Terraform module applied a bucket, its versioning, a public access block,
 a role, an inline policy and a bucket policy (step 9). This part writes the
-same bucket and role in AWS CDK and in Pulumi. The CDK program runs with
-no AWS account. The Pulumi program is read and reviewed here, not run.
+bucket and role in AWS CDK and in Pulumi. The CDK program also writes the
+TLS-only bucket policy and runs with no AWS account. The Pulumi program leaves
+that policy out. The Pulumi program is read and reviewed here, not run.
 
 The lab checked each package tarball against its published sha512 before it
 installed the package. These are the three lines the run printed, with the
@@ -1577,6 +1637,17 @@ The CLI and the construct library have separate version lines. Since early
 needs Node.js 22 or later, as the [npm metadata][npm-cdk] records.
 
 #### Step 15: cdk synth with no account
+
+The lab works in a directory `cdk`. It has already fetched the three tarballs
+with `npm pack` and checked them (above). It installs them from the files, with
+install scripts off, and copies the program in:
+
+```bash
+mkdir cdk && cd cdk
+npm init -y >/dev/null
+npm install --ignore-scripts ./aws-cdk-2.1151.0.tgz ./aws-cdk-lib-2.279.0.tgz ./constructs-10.8.1.tgz
+cp "$SRC/programs/cdk/app.js" app.js
+```
 
 This is the whole CDK program. It is 27 lines and has one stack.
 
@@ -1704,7 +1775,7 @@ It was read and reviewed for this chapter. It was not run, because
 `pulumi preview` downloads the AWS provider plugin at run time.
 
 ```python
-"""The same bucket and role as emulator/main.tf, in Pulumi (Python).
+"""The bucket and role of emulator/main.tf, without its TLS-only policy, in Pulumi (Python).
 
 Read and reviewed in chapter 10.09, not run: `pulumi preview` needs the AWS
 provider plugin, which Pulumi downloads at run time.
@@ -1754,7 +1825,7 @@ aws.iam.RolePolicy(
 )
 ```
 
-Review it with the same questions as the CDK program. Four points stand out:
+Review it with the same questions as the CDK program. Five points stand out:
 
 - **The policy is built at apply time.** The role policy comes from
   `bucket.arn.apply(lambda arn: json.dumps(...))`. The lambda runs when Pulumi
@@ -1766,6 +1837,10 @@ Review it with the same questions as the CDK program. Four points stand out:
   objects in the bucket. That is the same single action as the Terraform role.
   The CDK role from step 16 has three action families, so the two programs
   do not grant the same access even though they describe the same bucket.
+- **No bucket policy.** The program writes no bucket policy, so nothing refuses
+  plain HTTP. The Terraform module (`tls_only`) and the CDK app
+  (`enforceSSL`) both do. Diff the three for controls, not only for the
+  role's actions.
 - **Secrets end up in state.** A value marked as a secret is stored in the
   stack's state, encrypted with the stack's encryption provider. On Pulumi
   Cloud the default provider is a service-managed key. A DIY backend uses the
@@ -1936,7 +2011,7 @@ archive holds that day. The build prints the versions it got:
 ```bash
 packer validate node.pkr.hcl
 packer build node.pkr.hcl 2>&1 | grep -E 'Pulling Docker image|Provisioning with|Committing|Tagging image|Imported Docker image: p10|Builds finished' | cut -c1-150
-docker run --rm "p10-09/node-image:0.1.0" sh -c 'cloud-init --version; dpkg-query -W chrony cloud-init-base'
+docker run --rm --read-only --cap-drop ALL --user 65534:65534 "p10-09/node-image:0.1.0" sh -c 'cloud-init --version; dpkg-query -W chrony cloud-init-base'
 ```
 
 <!-- gate: output -->
@@ -1991,7 +2066,7 @@ The good file is this one:
 
 ```yaml
 #cloud-config
-# First-boot configuration for one node: runs once, as root, before anything else.
+# First-boot configuration for one node: runs once per instance, as root.
 package_update: false
 write_files:
   - path: /etc/sysctl.d/91-first-boot.conf
@@ -2244,9 +2319,10 @@ change. The apply task has a `when` guard, so it runs only when the live value
 differs from the wanted one. A `command` task with no `changed_when` and no
 guard would report a change on every run, so each one needs its own.
 
-The sysctl is namespaced on purpose. Setting it inside the node container
-does not change the host that runs the container. A host-wide setting would
-have changed the machine this lab runs on.
+`net.ipv4.tcp_keepalive_time` is a per-network-namespace sysctl, and the node
+container has its own network namespace, so the setting should stay inside it
+(not measured here: the transcript reads the value only inside the container,
+not on the host).
 
 #### Step 21: the footprint
 
@@ -2297,6 +2373,12 @@ failed. On exit it:
 - deletes the kind cluster `p10-09-node`, if the script created it;
 - removes the image `p10-09/node-image:0.1.0`;
 - deletes the scratch directory the run used.
+
+The script removes only what it made. It stops with exit 2, before it creates
+the object, if a container named `p10-09-moto`, an image tagged
+`p10-09/node-image:0.1.0` or a kind cluster `p10-09-node` already exists. The
+base images it pulled (moto, Ubuntu and the kind node) stay in your local
+image store.
 
 If you run these steps by hand, do the same yourself. Leaving the cluster
 running keeps its memory in use, and leaving the image keeps its disk. The
@@ -2388,16 +2470,20 @@ Step 12b measured it: Terraform passed the bare file, and OpenTofu failed with
 three invalid-ARN errors.
 
 That is why the assertions in the module tests use outputs that are known at
-plan time. It is also why the OpenTofu run needs a `mock_resource` default for
-each ARN the module reads back. `override_during`, which step 13 shows, is
+plan time. It is also why the OpenTofu run needs `mock_resource` defaults for the
+computed ARNs the AWS provider validates. The lab measured the role and policy
+ARNs only. `override_during`, which step 13 shows, is
 Terraform's way to override a value during plan, and OpenTofu 1.13.12 refuses
 it, so a test file that has to run on both cannot use it.
 
-A nested registry module pulls in its own providers. Each of those providers
-needs a `mock_provider` block in the test file, which is why the module's tests
-mock `tls`, `time`, `null` and `cloudinit` as well as `aws`. Those four have
-no defaults. The EKS module from the registry pulls them in, and a provider
-with no mock would reach for the real one.
+A nested registry module pulls in its own providers. A provider with no mock
+is configured for real. For `tls` that matters: the EKS module reads
+`data.tls_certificate`, which fetches the issuer URL over HTTPS, so an unmocked
+`tls` provider would make a network call during plan. The module's tests mock
+`tls`, `time`, `null` and `cloudinit` as well as `aws`. The other three are
+mocked for consistency, not because plan needs them, and the lab did not run
+any of the four unmocked, so this is not measured. Those four have no
+defaults.
 
 ### Why a tag is the module's version
 
@@ -2487,7 +2573,8 @@ Run the module tests on Terraform:
 terraform -chdir=modules/cluster test -no-color
 ```
 
-Run the same tests on OpenTofu:
+Run the same tests on OpenTofu, in its own copy of the module (`cp -R
+"$SRC/modules/cluster" tofu-cluster`, step 12):
 
 ```bash
 tofu -chdir=tofu-cluster test -no-color 2>&1 | grep -E '^  run|^Success|^Failure|^tests'
@@ -2565,9 +2652,9 @@ The checklist for a module before a tag is cut:
 - [ ] Every consumer pins the module with `?ref=` set to a tag or a commit
   SHA. No consumer reads a branch.
 - [ ] Every provider a nested module uses has a `mock_provider` block in the
-  tests.
-- [ ] Every ARN the module reads back has a `mock_resource` default, so
-  `tofu test` passes.
+  tests, at least any that would make a network call (`tls` here).
+- [ ] Every computed ARN the AWS provider validates has a `mock_resource`
+  default, so `tofu test` passes.
 - [ ] Each output and default change has a semver bump that matches it. A
   renamed output is a major release.
 - [ ] `terraform-docs --output-check` passes, so the README is not stale.
@@ -2593,7 +2680,9 @@ The checklist for a module before a tag is cut:
    rejects `0.0.0.0/0`, and the `open_world_cidr_is_refused` run uses
    `expect_failures` to prove it still does (step 4). The fix goes in
    `variables.tf`, so every caller gets the safe value and the refusal, not
-   only the callers who read the docs. A linter does not catch this on its
+   only the callers who read the docs. The check refuses the literal string
+   and nothing wider: `::/0` and two half-ranges pass it, so a policy check on
+   the plan (10.07) still has a job. A linter does not catch this on its
    own: the tflint terraform ruleset checks structure and documentation, and
    does not know what an open CIDR means.
 
@@ -2735,8 +2824,8 @@ chapter. These pages are the reference for each one.
   state, module and plan/apply model this chapter assumes. It predates
   `terraform test`, so use the Terraform pages below for that.
 - [10.07, Part 3][r07-p3]: the mock-provider lab this chapter builds on.
-- [Module structure][structure]: the file layout the module follows, and why
-  examples sit at the root of the repository.
+- [Module structure][structure]: the standard files, and the rule that an
+  example's source is the address an outside caller would use.
 - [Module sources][tfsources]: the `git::` form with `ref=`, and the `//`
   subdirectory form.
 - [Mocking in `terraform test`][mocking]: the mock provider and the values it
