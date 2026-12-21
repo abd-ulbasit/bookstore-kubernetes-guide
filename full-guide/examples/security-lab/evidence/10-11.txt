@@ -1,4 +1,4 @@
-# Runner recording for 10-cloud-and-managed-kubernetes/11-gke-operations-for-engineers-who-know-eks.md.
+# Runner recording for 10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
 # https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846395869 (attempt 1)
 # Commit: dab3a3f296ce6b3130e2d000e8d7620715bcd904
