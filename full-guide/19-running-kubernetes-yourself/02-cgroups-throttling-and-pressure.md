@@ -5,8 +5,9 @@
 > well below its average CPU use, what pressure stall information adds, and
 > what Memory QoS and swap change on Kubernetes 1.37.
 
-**Estimated time:** ~40 min read · ~25 min hands-on (the lab is scripted, and
-the recorded runner job took about 4 minutes)
+**Estimated time:** ~50 min read · ~25 min hands-on (the lab is scripted; the
+first recorded runner job took about 4 minutes and the Go steps' job about
+2 and a half)
 **Prerequisites:** [01.03, resources and QoS][ch0103] ·
 [06.06, capacity and cost][ch0606] ·
 [19.01](01-kubelet-configuration-and-eviction.md)
@@ -183,11 +184,10 @@ as lines to paste into a shell.
   reads `cpu.stat` twice and prints the change, `bench` times requests to a
   web Pod, and `fill` writes 54 MiB into a memory-backed volume and reads the
   memory files.
-- The Go steps (5c to 5d, 7e, 9b and 10b) come from a second script, in a
-  second recording. There `NS` is `p19-02-goruntime`, `IMG` is `p19-02-gorun`,
-  `GOIMG` is the pinned `golang` image, `SRC` is the directory of the Go
-  program, `KC` is the name of the kind cluster the harness made, and `NODE`
-  is that cluster's node container, `bookstore-control-plane`.
+- The Go steps (5c to 5d, 7e, 9b and 10b) come from a second script and
+  recording. There `NS` is `p19-02-goruntime`, `IMG` is `p19-02-gorun`,
+  `GOIMG` is the pinned `golang` image, `SRC` is the Go program's directory,
+  and `NODE` is `bookstore-control-plane`.
 
 ### Lab header
 
@@ -232,7 +232,9 @@ as lines to paste into a shell.
   once, inside the node, in step 7c. The Go steps build two local images and
   load them into the node. A successful run removes them from the Docker host
   and from the node at the end. If the script stops early, the Docker host's
-  copies are removed but the node's are not. Nothing reaches a cloud.
+  copies are removed but the node's are not. The pulled `golang` image and the
+  Docker build cache stay on the host; remove them with `docker rmi` and
+  `docker builder prune`. Nothing reaches a cloud.
 
 The first recording runs etcd with `unsafe-no-fsync`. That setting trades
 durability for speed, so it is for a throwaway lab only. The cluster of the Go
@@ -276,12 +278,10 @@ and leaves the Kubernetes version blank, because the harness wrote that line
 for a script that makes its own cluster (the generic runner job's `cluster`
 input was `none`). The script made the one-node cluster above.
 
-The Go steps have a header of their own in the transcript (lines 439 to 458).
-It names [GitHub Actions run 50838684017][run2], on a GitHub-hosted runner
-with 4 vCPU and about 16 GiB, and the commit is the harness's temporary
-commit of the worktree. It says the cluster is named `bookstore`, that the
-`golang` image was pulled from the registry during the run, and that etcd ran
-with fsync on.
+The Go steps have a header of their own (transcript lines 439 to 458). It
+names [GitHub Actions run 50838684017][run2], on a GitHub-hosted runner with
+4 vCPU and about 16 GiB, a cluster named `bookstore`, and the `golang` image
+pulled during the run.
 
 #### What did not work the first time
 
@@ -319,10 +319,9 @@ These problems came up on the way, and each one changed the script.
    writes 54 MiB, which took 29 seconds (step 7d).
 
 The Go steps took two runs, and both exited 0. Run 1
-([50837960348][run1]) was clean. Run 2 is the recording, and it only removed
-the image pull messages from the output and printed the namespace in the
-`logs` commands. Run 1's numbers differ a little from run 2's, and step 5d
-gives the ones that matter.
+([50837960348][run1]) was clean. Run 2 is the recording. Its script adds a
+quiet, digest-checked pull before the build and prints the namespace in the
+`logs` commands, and the numbers differ a little from run 1's.
 
 ### The node: cgroup version and kubelet settings (step 1)
 
@@ -1325,7 +1324,9 @@ set from the downward API, so that setting nearly removes the throttling. The
 lab did not print `throttled_usec`, as the list of problems above explains.
 
 The heartbeat p99 is the better latency comparison: 104.7, 61.5 and 39.3 ms
-for GOMAXPROCS 4, 2 and 1. The p50 is not. It was 83.9 ms with 4 threads,
+for GOMAXPROCS 4, 2 and 1. The program does not print its sample count. The
+Pod with GOMAXPROCS 4 woke 84 ms late at the median, so over 8 seconds it
+made roughly 95 heartbeats, and its p99 is close to its max. The p50 is not. It was 83.9 ms with 4 threads,
 where the stall is long enough to move the median, but 19.2 ms with 2 threads
 and 19.1 ms with 1 thread, though the 1 thread Pod was throttled in only 14
 periods. So the 19 ms is mostly not the throttle stall. It fits the heartbeat
@@ -1340,7 +1341,11 @@ periods throttled for GOMAXPROCS 1. Read the pattern, not the digits.
 
 For a Go program older than 1.25, or when you want an exact setting, take
 GOMAXPROCS from the limit with a `resourceFieldRef` on `limits.cpu`, as the
-third Pod does. The variable is set when the container starts, and the
+third Pod does. The downward API rounds the limit up to a whole number with
+the default divisor of 1, so a 200m or 500m limit gives GOMAXPROCS 1 and 1500m
+gives 2. With no CPU limit the variable holds the node's allocatable CPUs
+([downward API][downward]). The lab ran only a limit of 1, so the fractional
+cases are cited, not run. The variable is set when the container starts, and the
 downward API page says a resize in place does not change it until the
 container restarts ([downward API][downward]). A Go 1.25 program that sets
 GOMAXPROCS by hand also turns off the automatic value
@@ -2118,10 +2123,10 @@ OOMKilled exit code 137
 The default GOGC of 100 lets the heap grow to about twice the live data
 before the next cycle ([GC guide][gcguide]). With 40 MiB live, that is about
 80 MiB, which is over the 64 MiB limit. The kernel's OOM killer sends
-SIGKILL, and the exit code is 137, which is 128 plus 9. `mem-roomy` shows the
+SIGKILL, and the container ends `OOMKilled`. `mem-roomy` shows the
 same growth: its peak `memory.current` was 86 MiB, and it survived because
 its limit is 128 MiB. [01.03](../01-core-workloads/03-resources-and-qos.md)
-covers the OOM kill itself.
+covers the OOM kill and its exit code.
 
 `mem-gomemlimit` survives, because the runtime collects more often as it
 nears 52 MiB. Its log and the log of `mem-roomy` are below.
@@ -2169,8 +2174,8 @@ mem-roomy        Succeeded   Completed
 
 Only `mem-nolimit` failed. The downward API can give `limits.memory` as an
 environment variable, but it is the whole limit, with no headroom
-([downward API][downward]). Setting 80 to 90 percent of it would need a
-startup wrapper that does the arithmetic, or a call from the app to
+([downward API][downward]). Setting a value 5 to 10 percent below it, as the
+GC guide advises, would need a startup wrapper that does the arithmetic, or a call from the app to
 `debug.SetMemoryLimit`. This lab sets 52MiB by hand, and it ran neither the
 wrapper nor the call. The kill of the whole container by `memory.oom.group`
 was not observed either, and "Cited, not run" says so.
@@ -2561,17 +2566,13 @@ transcript.
   did not push a program into its limit until it thrashed, and it did not set
   GOMEMLIMIT above `memory.max`. The cap of about 50 percent of CPU for the
   collector, and the slowdown it allows, are in the [GC guide][gcguide].
-- **A real Go 1.24 toolchain.** The lab used the Go 1.27.5 toolchain with
-  `go 1.24` in `go.mod`. By the [GODEBUG documentation][godebug] that gives
-  the Go 1.24 defaults, and the build setting printed in the Pods shows
-  `containermaxprocs=0 updatemaxprocs=0`. No Go 1.24 toolchain was run.
-- **Request latency under throttling for a Go server.** The probe is a 1 ms
-  timer heartbeat inside the program. No HTTP request was timed in steps 5c
-  and 5d. The context is in the [runbook][runbook].
-- **Go 1.26's Green Tea collector.** Go 1.26 turned it on by default
-  ([Go 1.26 release notes][go126]). The GC counts in step 7e come from Go
-  1.27.5, and this chapter does not measure the difference the collector
-  makes.
+- **Go details the lab did not run.** There was no Go 1.24 toolchain: the
+  lab used the Go 1.27.5 toolchain with `go 1.24` in `go.mod`, which by the
+  [GODEBUG documentation][godebug] gives the Go 1.24 defaults, and the Pods
+  print `containermaxprocs=0 updatemaxprocs=0`. No HTTP request was timed in
+  steps 5c and 5d, only the 1 ms heartbeat (the context is in the
+  [runbook][runbook]). The Green Tea collector, on by default since Go 1.26
+  ([Go 1.26 release notes][go126]), was not compared with the old one.
 
 Three more statements in this chapter are cited and were not observed:
 
@@ -2621,13 +2622,8 @@ quota. `memory.max` kills, and `memory.high` throttles. A rising
 `nr_throttled` against `nr_periods` in `cpu.stat` means the container's own
 limit is holding it back.
 
-Secure forms for a Go service. The command reads the reason an OOM kill left
-behind. Replace `POD` with the name of your Pod.
-
-```bash
-# The reason and exit code of a container that was OOMKilled (step 7e)
-kubectl get pod POD -o jsonpath='{.status.containerStatuses[0].state.terminated.reason} exit code {.status.containerStatuses[0].state.terminated.exitCode}{"\n"}'
-```
+Secure forms for a Go service. The reason an OOM kill leaves behind is read
+as in [01.03](../01-core-workloads/03-resources-and-qos.md).
 
 To make GOMAXPROCS follow the limit on a Go program older than 1.25, add an
 `env` entry named `GOMAXPROCS` that reads `limits.cpu` through a
@@ -2932,7 +2928,7 @@ rate(container_pressure_cpu_waiting_seconds_total[5m])
 [go125]: https://go.dev/doc/go1.25
 [go126]: https://go.dev/doc/go1.26
 [goruntime]: https://pkg.go.dev/runtime
-[goproc]: https://github.com/golang/go/blob/go1.25.0/src/runtime/proc.go
+[goproc]: https://github.com/golang/go/blob/go1.27.5/src/runtime/proc.go
 [automaxprocs]: https://github.com/uber-go/automaxprocs
 [automemlimit]: https://github.com/KimMachineGun/automemlimit
 [godebug]: https://go.dev/doc/godebug
