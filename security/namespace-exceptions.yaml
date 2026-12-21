@@ -811,14 +811,18 @@ exceptions:
   - namespace: p07-08-privileged
     level: privileged
     reason: >-
-      The 07.08 lab runs rootless BuildKit and rootless buildah here. Both start
-      a user namespace with the setuid helper newuidmap, which needs
-      allowPrivilegeEscalation true, and both need seccompProfile Unconfined
-      and appArmorProfile Unconfined for the unshare and mount calls. The Pod
-      Security Standards forbid Unconfined seccomp and AppArmor at `baseline`,
-      so only `privileged` admits them. The containers run as UID 1000 with
-      every capability dropped except SETUID and SETGID; no Pod is privileged
-      and nothing mounts a host path. The lab deletes the namespace at the end.
+      The 07.08 lab runs rootless BuildKit and rootless buildah here. The lab's
+      step 8 ablated BuildKit: it fails with seccompProfile RuntimeDefault,
+      with allowPrivilegeEscalation false, and without SETUID and SETGID, so it
+      needs seccompProfile Unconfined, escalation allowed and those two
+      capabilities. The Pod Security Standards forbid Unconfined seccomp and
+      AppArmor at `baseline`, so only `privileged` admits the Job as run. For
+      buildah only the Job as run (the same fields) was shown to build; the
+      lab did not find buildah's minimum fields, and a rootless buildah Job
+      with RuntimeDefault seccomp at baseline was not tried. The containers run
+      as UID 1000 with every capability dropped except SETUID and SETGID; no Pod
+      is privileged and nothing mounts a host path. The lab deletes the
+      namespace at the end.
     upstream: https://github.com/moby/buildkit/blob/v0.35.2/docs/rootless.md
     chapter: 07-delivery/08-image-builds-and-registry-operations.md
     expires: 2027-06-30
