@@ -6,7 +6,7 @@
 > `.gitlab-ci.yml` can ask for things that the cluster should refuse.
 
 **Estimated time:** about 75 min read (an estimate from the length) · about 10
-min hands-on for Parts A and B (the recorded run took 355 s) · Part C is
+min hands-on for Parts A and B (the recorded run took 287 s) · Part C is
 runner evidence only (502 s on a 4 vCPU runner with about 16 GiB)
 
 **Tier:** A, kind on your machine for Parts A and B. Part C needs more memory
@@ -113,9 +113,9 @@ than a few words.
 |---|---|---|---|---|---|---|
 | Where state lives | GitHub holds the queue, dispatch, status and logs | The GitLab server, with its own state | `$JENKINS_HOME` on the controller's volume | The Azure DevOps service | Kubernetes objects: each run is a resource | The Workflow object itself, a live object in the cluster |
 | How agents scale | Runner scale set through ARC; one ephemeral runner Pod per job | Kubernetes executor; one job Pod per job | Kubernetes plugin; one agent Pod per agent, deleted after the build | Microsoft-hosted VM per job, or self-hosted agents; KEDA can scale a pool (agents page, 2026-11-18) | One Pod per Task run | Templates usually run a container; Argo schedules it as a Pod |
-| How secrets reach a job | Secrets are held in GitHub; a job asks for `id-token: write` to get an OIDC token ([07.03](03-cicd-pipeline.md)); runner Pods are in [18.09](../18-devsecops-practice/09-runners-and-repository-governance.md) | `id_tokens` gives a job OIDC tokens for third-party services | Jenkins credentials in `$JENKINS_HOME`, or a Kubernetes Secret mounted into the agent Pod (the lab's choice) | Variable groups and service connections; workload identity federation avoids stored secrets (connect-to-azure page, 2026-12-03) | Not covered by the cited overview, and not researched here (listed under Cited, not run) | Not covered by the cited concepts page, and not researched here (listed under Cited, not run) |
+| How secrets reach a job | Secrets are held in GitHub; a job asks for `id-token: write` to get an OIDC token ([07.03](03-cicd-pipeline.md)); runner Pods are in [18.09](../18-devsecops-practice/09-runners-and-repository-governance.md) | CI/CD variables (masked, protected) are the usual route; `id_tokens` gives a job OIDC tokens for third-party services ([variables page](https://docs.gitlab.com/ci/variables/)) | Jenkins credentials in `$JENKINS_HOME`, or a Kubernetes Secret mounted into the agent Pod (the lab's choice) | Variable groups and service connections; workload identity federation avoids stored secrets (connect-to-azure page, 2026-12-03) | A Secret as an env `secretKeyRef` or a secret volume in a Task step ([Tasks page](https://tekton.dev/docs/pipelines/tasks/)) | A `secretKeyRef` env entry or a secret volume on the template's container ([Argo secrets page](https://argo-workflows.readthedocs.io/en/latest/walk-through/secrets/)) |
 | Tenancy | Runner tenancy is the subject of [18.09](../18-devsecops-practice/09-runners-and-repository-governance.md) | One namespace for all job Pods, or one per job with `namespace_per_job` | One controller serves every job; agents run in one agent namespace | Microsoft-hosted jobs get a fresh VM; a self-hosted pool is a set of machines you run (agents page, 2026-11-18) | Runs live in the namespace that holds them | Workflows live in the namespace that holds them |
-| What a compromised job can reach | Its runner Pod, until the Pod is deleted after one job | Its job Pod, its ServiceAccount and its namespace | Its agent Pod and that Pod's ServiceAccount, in the agent namespace | A fresh VM that is discarded, or a self-hosted agent's machine (agents page, 2026-11-18) | The Task's Pod and its ServiceAccount | The template's Pod and its ServiceAccount |
+| What a compromised job can reach | Its runner Pod, until the Pod is deleted after one job, and the secrets the job was given | Its job Pod, its ServiceAccount and its namespace, every CI/CD variable and `CI_JOB_TOKEN` or `id_tokens` token injected into the job, and whatever egress allows | Its agent Pod and that Pod's ServiceAccount, in the agent namespace, every Secret mounted into the Pod (the lab's `registry-push`), and whatever egress allows | A fresh VM that is discarded, or a self-hosted agent's machine (agents page, 2026-11-18) | The Task's Pod and its ServiceAccount, the Secrets it mounts, and whatever egress allows | The template's Pod and its ServiceAccount, the Secrets it mounts, and whatever egress allows |
 
 The first row says where the record of a run lives, and that decides what a
 controller compromise costs. Jenkins is the case to watch. The controller
@@ -141,12 +141,17 @@ pipeline author cannot change them from the repository.
 The tenancy row is where a shared engine can leak between teams. A Jenkins
 controller that serves every team is the single point that all teams share. A
 GitLab runner that puts every job in one namespace shares that namespace with
-every job, unless `namespace_per_job` is set.
+every job, unless `namespace_per_job` is set. That setting has a cost:
+`namespace_per_job` needs a ClusterRole and ClusterRoleBinding so the runner can
+create, delete and list namespaces, so it trades a namespaced Role for
+cluster-wide rights. It is cited, not run ([executor page][gl-exec]).
 
 The last row is the one to check first in any review. It asks what a
-compromised job can reach, and the answer is always the job's Pod, its
-ServiceAccount and the namespace around them. Make sure the ServiceAccount can
-do nothing that the job itself does not need.
+compromised job can reach. The answer is the job's Pod and ServiceAccount, the
+namespace around them, every credential injected into the job (a mounted
+Secret, a GitLab CI/CD variable or `CI_JOB_TOKEN`, an `id_tokens` token), and
+whatever egress allows. Make sure the ServiceAccount can do nothing that the
+job itself does not need.
 
 The lab checked the Jenkins and GitLab answers on a kind cluster. The sections
 below show the Jenkins and GitLab details that the table only names.
@@ -227,7 +232,8 @@ to edit a Jenkinsfile as the right to use every Secret in that namespace.
 Jenkins also masks a secret value in the console log wherever the value
 appears. Masking is not a control on its own. In the lab, a user name of three
 letters was masked inside an unrelated word, so the word "labs" printed as
-"****s". Read masking as hygiene for the log, and keep the secret out of the
+"****s". That happened in the third recording, which is not in the committed
+transcript. Read masking as hygiene for the log, and keep the secret out of the
 agent's reach.
 
 ### The registry accepts only the builds namespace
@@ -300,8 +306,8 @@ size, and set `runners.jobNamespace` to a namespace of its own.
 ### An agent Pod for one build (Mermaid)
 
 Jenkins' Kubernetes plugin creates one Pod for each agent and deletes it after
-the build. In the lab, one build ran that way. The agent Pod was Pending at 9
-seconds and Running at 17 seconds. The build reported SUCCESS after 110
+the build. In the lab, one build ran that way. The agent Pod was Pending at 5
+seconds and Running at 13 seconds. The build reported SUCCESS after 77
 seconds. The Pod was gone afterwards.
 
 The diagram shows the lifecycle. The `jnlp` container is the agent. Its name
@@ -416,21 +422,21 @@ script runs a command inside a helper function, from the script.
 - **A kind node is a container.** Each kind node is a Docker container that
   shares the host's kernel. The memory figures below are for those containers,
   not for virtual machines.
-- **Memory, Part A.** After one build, the controller had 544 MiB of anonymous
-  memory and 836 MiB in `memory.current`. Its `memory.peak` was 845 MiB, which
-  counts page cache. The agent containers' anonymous peaks were 81 MiB for
-  `jnlp`, 662 MiB for `go` and 571 MiB for `buildkit`. The node container's
-  highest sample was 2413 MiB and it stood at 1.37 GiB at the end. The whole
-  script took 355 seconds.
+- **Memory, Part A.** After one build, the controller had 557 MiB of anonymous
+  memory and 849 MiB in `memory.current`. Its `memory.peak` was 861 MiB, which
+  counts page cache. The agent containers' anonymous peaks were 96 MiB for
+  `jnlp`, 502 MiB for `go` and 775 MiB for `buildkit`. The node container's
+  highest sample was 2208 MiB and it stood at 1.4 GiB at the end. The whole
+  script took 287 seconds.
 - **Memory, Part C.** The GitLab CE container held 2.53 GiB when it became
-  ready. After the pipeline ran, it used 2.4 GiB of anonymous memory, with a
+  ready. After the pipeline ran, it used 2396 MiB of anonymous memory, with a
   `memory.peak` of 3912 MiB that includes page cache. This
   part is labelled "runner, not reproducible on a small host". The script
   refuses to start unless at least 7000 MiB is available, and it also stops
   on a host that does not report its available memory in `/proc/meminfo`.
   GitLab's [install requirements][r7] list 8 vCPU and 16 GB as the baseline
   for a single node. The whole Part C script took 502 seconds.
-- **What did not work the first time.** Parts A and B were recorded six
+- **What did not work the first time.** Parts A and B were recorded seven
   times and Part C eight times, and the last recording of each is the one
   this chapter quotes. The list below is from the earlier ones.
   - Two Configuration as Code sources set `disableRememberMe`: the chart's
@@ -438,9 +444,10 @@ script runs a command inside a helper function, from the script.
     "Found conflicting configuration", the controller crash-looped and the
     install timed out. Removing the duplicate fixed it.
   - The rootless builder first failed on a read-only `/home/user/.local/tmp`.
-    Then `drop: ALL` removed the SETUID and SETGID capabilities that
-    `newuidmap` needs. Then the Ubuntu AppArmor sysctl blocked the user
-    namespace, which step 1 below lifts.
+    A later recording showed `drop: ALL` removing the SETUID and SETGID
+    capabilities that `newuidmap` needs. The Ubuntu AppArmor sysctl that
+    blocks the user namespace was found before the first recording, and step 1
+    below lifts it.
   - Part C's job Pods were refused by `restricted` until the
     `init-permissions` container had a security context of its own.
   - Jobs whose image set no `HOME` failed on the read-only root filesystem
@@ -496,7 +503,7 @@ helm version --template '{{.Version}}{{"\n"}}'
 <!-- gate: output -->
 ```
 NAME                      STATUS   ROLES           AGE   VERSION
-bookstore-control-plane   Ready    control-plane   37s   v1.37.0
+bookstore-control-plane   Ready    control-plane   36s   v1.37.0
 ```
 
 <!-- gate: output -->
@@ -846,8 +853,8 @@ pod/probe-noesc created
 <!-- gate: output -->
 ```
 NAME          READY   STATUS      RESTARTS   AGE
-probe-esc     0/1     Completed   0          6s
-probe-noesc   0/1     Error       0          6s
+probe-esc     0/1     Completed   0          10s
+probe-noesc   0/1     Error       0          9s
 ```
 
 <!-- gate: output -->
@@ -979,7 +986,7 @@ Four points about it:
   memory limit. The footprint section measures the controller under that limit.
 - The startup probe allows 60 attempts ten seconds apart, which is ten
   minutes, against the chart's two. This is a precaution. On the runner the
-  install returned 47 seconds after it started, so the raise was not needed
+  install returned 36 seconds after it started, so the raise was not needed
   in the recorded run.
 - `agent.namespace` tells the chart where agent Pods run. The chart then
   creates a Role named `schedule-agents` in that namespace and binds it to the
@@ -1025,15 +1032,15 @@ STATUS: deployed
 REVISION: 1
 ```
 
-The `helm` command returned 47 seconds after the install started.
+The `helm` command returned 36 seconds after the install started.
 
 <!-- gate: output -->
 ```
 NAME              READY   STATUS    RESTARTS   AGE
-pod/j-jenkins-0   2/2     Running   0          49s
+pod/j-jenkins-0   2/2     Running   0          40s
 
 NAME                              STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
-persistentvolumeclaim/j-jenkins   Bound    pvc-7c44f324-4df5-4ca4-8900-9e47a97fd9ed   2Gi        RWO            standard       <unset>                 49s
+persistentvolumeclaim/j-jenkins   Bound    pvc-03d85fe8-4fd5-4f2b-bedb-9ea4e0abd60b   2Gi        RWO            standard       <unset>                 40s
 ```
 
 <!-- gate: output -->
@@ -1127,7 +1134,7 @@ The controller is up and configured. The build, the image it pushes and the
 digest check come next. The builder itself is covered in chapter 07.08
 <!-- link-later: 07.08 -->.
 
-[r1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857314441
+[r1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50908147940
 [r2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50898273244
 [r3]: ../examples/security-lab/labs/07-09.sh
 [r4]: ../examples/security-lab/evidence/07-09.txt
@@ -1239,7 +1246,7 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         readOnlyRootFilesystem: true
-        allowPrivilegeEscalation: true   # the image's newuidmap is setuid
+        allowPrivilegeEscalation: true   # no_new_privs would stop newuidmap/newgidmap gaining their file capabilities
         capabilities:
           drop: ["ALL"]
           add: ["SETUID", "SETGID"]      # newuidmap needs both to write the ID maps
@@ -1350,6 +1357,7 @@ reports to a file in the workspace:
       steps {
         container('jnlp') {
           sh '''
+            set +x   # the shell trace would print the expanded password
             curl -fsS -I -u "$REG_USER:$REG_PASS" \
               -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
               "http://$REG/v2/$IMAGE/manifests/b$BUILD_NUMBER" | tr -d '\\r' \
@@ -1370,6 +1378,12 @@ The `registry.insecure=true` flag is there because the lab registry serves
 plain HTTP inside the cluster. It is a lab setting. A real registry should
 serve TLS, and the flag should go.
 
+The stage starts with `set +x`. Jenkins runs `sh` steps with the shell trace
+on, so without it the build log would show the command with `$REG_PASS`
+expanded, and only the masking by the Kubernetes plugin would hide the value.
+The chapter calls masking hygiene, not a control, so the stage does not lean on
+it.
+
 The `curl -I` in the last stage asks the registry for the manifest's headers
 only. The `Docker-Content-Digest` header is the digest the registry stores for
 the tag. The stage fails unless that digest equals the one the builder
@@ -1378,11 +1392,16 @@ reported. Step 10 below runs the same comparison by hand.
 #### Steps 7 and 8: what the controller and the agent may do
 
 The Jenkins chart creates a Role in the agent namespace when `agent.namespace`
-is set. The Role lets the controller's ServiceAccount work with pods,
-pods/exec and persistentvolumeclaims, with the verbs create, delete, patch and
-update. It is bound to the controller's ServiceAccount. In the lab the release
-is named `j`, so the Role and its binding are named
-`j-jenkins-schedule-agents`.
+is set. Rendered with `helm template` for chart 5.15.20, it has two rules. The
+first allows `get`, `list` and `watch` on pods, pods/exec, pods/log,
+persistentvolumeclaims and events. The second allows `create`, `delete`,
+`deletecollection`, `patch` and `update` on pods, pods/exec and
+persistentvolumeclaims. `deletecollection` on Pods is a real power: the
+controller can delete every Pod in the agent namespace in one call. The Role is
+bound to the controller's ServiceAccount. In the lab the release is named `j`,
+so the Role and its binding are named `j-jenkins-schedule-agents`. The lab does
+not print the rules, so this paragraph rests on the rendered chart and not on
+the transcript.
 
 The step asks the API server what each ServiceAccount may do, using `kubectl
 auth can-i` with `--as`. The controller may create Pods in the builds
@@ -1467,15 +1486,15 @@ captured output.
 ```text
 trigger: HTTP 201
 
-t=9s agent Pods in p07-09-builds: catalog-ci-1-q3vs0-vp2gc-r623l Pending
-t=17s agent Pods in p07-09-builds: catalog-ci-1-q3vs0-vp2gc-r623l Running
-build 1 finished: SUCCESS after 110 seconds
-memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp 81 MiB, go 662 MiB, buildkit 571 MiB
-the kind node container (docker stats working set), highest sample while the agent Pod ran: 2413 MiB
+t=5s agent Pods in p07-09-builds: catalog-ci-1-1szdp-kbtk7-klg3x Pending
+t=13s agent Pods in p07-09-builds: catalog-ci-1-1szdp-kbtk7-klg3x Running
+build 1 finished: SUCCESS after 77 seconds
+memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp 96 MiB, go 502 MiB, buildkit 775 MiB
+the kind node container (docker stats working set), highest sample while the agent Pod ran: 2208 MiB
 ```
 
-The Pod was Pending at 9 seconds and Running at 17 seconds. The build finished
-with SUCCESS after 110 seconds. The agent Pod was gone afterwards. The builds
+The Pod was Pending at 5 seconds and Running at 13 seconds. The build finished
+with SUCCESS after 77 seconds. The agent Pod was gone afterwards. The builds
 namespace held no Pods at the next check:
 
 ```bash
@@ -1500,13 +1519,12 @@ grep -E 'checked out|^\[Pipeline\] \{ \(|ok[[:space:]]+github|coverage:|built: s
 + git log -1 --format=checked out %h
 checked out 9785fb0
 [Pipeline] { (test)
-ok      github.com/bookstore/catalog    0.006s  coverage: 6.2% of statements
+ok      github.com/bookstore/catalog    0.004s  coverage: 6.2% of statements
 [Pipeline] { (build and push)
-+ echo 'built: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2'
-built: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
++ echo 'built: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f'
+built: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
 [Pipeline] { (record the digest)
-+ echo registry says: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
-registry says: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
+registry says: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
 Finished: SUCCESS
 ```
 
@@ -1518,11 +1536,11 @@ the pipeline.
 The memory figures come from a sampling method, and they are not a measurement
 of the whole node. For each container of the agent Pod, the lab read anonymous
 memory every few seconds and kept the highest sample. The three highs are jnlp
-81 MiB, go 662 MiB and buildkit 571 MiB. Their sum is 1314 MiB. Each high can
+96 MiB, go 502 MiB and buildkit 775 MiB. Their sum is 1373 MiB. Each high can
 come from a different sample, so the sum is an upper bound on the Pod's
 anonymous memory at any one moment. It is not a peak that was measured at
-once. The bound is 1314 MiB, about 1.3 GiB. The node container's working set
-peaked at 2413 MiB, and that number covers the whole kind node, with the
+once. The bound is 1373 MiB, about 1.3 GiB. The node container's working set
+peaked at 2208 MiB, and that number covers the whole kind node, with the
 control plane, the controller and the registry in it, so it says nothing about
 the agent alone.
 
@@ -1540,9 +1558,9 @@ curl -s -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/bookstore/c
 
 <!-- gate: output -->
 ```text
-artifact digest.txt: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
+artifact digest.txt: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
 # ...
-registry manifest:   sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
+registry manifest:   sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
 # ...
 {"repositories":["bookstore/catalog"]}
 # ...
@@ -1550,12 +1568,14 @@ registry manifest:   sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57
 check: the artifact and the registry agree on one digest: ok
 ```
 
-Both digests are `sha256:bea0d1c9d663...`, and they are equal in full. The
+Both digests are `sha256:d033f92fb2ea...`, and they are equal in full. The
 catalog holds one repository and the tag list holds the one tag, `b1`, which
 is build 1. The password is read from a file in the lab and is never printed.
 The console masks a secret value wherever it appears in build output. In the
-second recording the registry user name was three letters long, and the word
-"labs" in a log line came out as "****s". The final user name is `ci-pusher`.
+third recording the registry user name was three letters long, and the word
+"labs" in a log line came out as "****s". That recording is not in the
+committed transcript, so the transcript does not show it. The final user name
+is `ci-pusher`.
 
 #### Step 11: the namespace level is the boundary (deliberate)
 
@@ -1714,7 +1734,7 @@ The second is the backup. Jenkins keeps its state in `$JENKINS_HOME`: the
 jobs, the configuration and the secrets. The lab archived `config.xml`, `jobs`
 and `secrets` from the controller's home, and then listed the archive. It
 holds the job's `config.xml`, the job's first build record, and the two files
-that decrypt the credentials. The archive is 27433 bytes.
+that decrypt the credentials. The archive is 27293 bytes.
 
 ```bash
 kubectl -n p07-09-jenkins exec j-jenkins-0 -c jenkins -- tar -czf - -C /var/jenkins_home config.xml jobs secrets > jenkins-home.tgz
@@ -1723,7 +1743,7 @@ ls -l jenkins-home.tgz | awk '{print "backup bytes: " $5}'
 
 <!-- gate: output -->
 ```text
-backup bytes: 27433
+backup bytes: 27293
 ```
 
 ```bash
@@ -1809,8 +1829,8 @@ would pass:
 | none | `smoke`, `deploy-staging` | New: a service container, and a manual job with an environment |
 
 The machine that runs Part B needs Docker, and the script refuses a remote
-engine: it stops when `DOCKER_HOST` is set or the Docker context points at
-another host. The gitlab-ci-local README does not mention `DOCKER_HOST` or a
+engine: it stops when `DOCKER_HOST` is set to anything other than a local unix
+socket, or the Docker context points at another host. The gitlab-ci-local README does not mention `DOCKER_HOST` or a
 remote engine, so the lab does not test one.
 
 #### Step 13: the download and its checksum
@@ -2006,8 +2026,8 @@ gitlab-ci-local --version
 
 <!-- gate: output -->
 ```
-parsing and downloads finished in 71 ms.
-json schema validated in 264 ms
+parsing and downloads finished in 44 ms.
+json schema validated in 173 ms
 name             description  stage   when        allow_failure  environment  needs
 dockerfile-lint               verify  on_success  false                       []
 secrets                       verify  on_success  false                       []
@@ -2037,37 +2057,37 @@ grep -E 'starting|finished|PASS|FAIL|coverage:|catalog: OK|no leaks' gcl-run.txt
 
 <!-- gate: output -->
 ```
-gitlab-ci-local exit code 0 after 116 seconds
+gitlab-ci-local exit code 0 after 87 seconds
 ```
 
 <!-- gate: output -->
 ```
-parsing and downloads finished in 71 ms.
-dockerfile-lint starting ghcr.io/hadolint/hadolint@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 (verify)
+parsing and downloads finished in 46 ms.
 secrets         starting ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f (verify)
-secrets         > 5:30PM INF no leaks found
-dockerfile-lint finished in 6.16 s
-secrets         finished in 6.22 s
+dockerfile-lint starting ghcr.io/hadolint/hadolint@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 (verify)
+secrets         > 10:07PM INF no leaks found
+dockerfile-lint finished in 6.17 s
+secrets         finished in 6.24 s
 vet             starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (verify)
-vet             finished in 37 s
+vet             finished in 26 s
 unit            starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (test)
-unit            > ok    github.com/bookstore/catalog    0.017s  coverage: 6.2% of statements
-unit            finished in 35 s
+unit            > ok    github.com/bookstore/catalog    0.016s  coverage: 6.2% of statements
+unit            finished in 23 s
 build           starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (build)
-build           finished in 29 s
+build           finished in 20 s
 smoke           starting alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 (build)
 smoke           > dist/catalog: OK
-smoke           finished in 5.96 s
+smoke           finished in 5.06 s
  PASS  dockerfile-lint
  PASS  secrets        
  PASS  vet            
  PASS  unit            6.2% coverage
  PASS  build          
  PASS  smoke          
-pipeline finished in 1.94 min
+pipeline finished in 1.44 min
 ```
 
-The exit code was 0 after 116 seconds, and the tool reported 1.94 minutes.
+The exit code was 0 after 87 seconds, and the tool reported 1.44 minutes.
 Six jobs ran and passed. The two scanners started together and finished
 within a second of each other. `vet` also has `needs: []`, so it was ready at
 the start, and it waited for a free slot, not for another job, because the
@@ -2106,7 +2126,7 @@ coverage.txt
 <!-- gate: output -->
 ```
 deploy-staging $ echo "would roll $CI_COMMIT_SHORT_SHA out to $CI_ENVIRONMENT_NAME"
-deploy-staging > would roll 14c5440f out to staging
+deploy-staging > would roll 4ac75bb2 out to staging
  PASS  deploy-staging
 ```
 
@@ -2135,8 +2155,8 @@ downstream:
 <!-- gate: output -->
 ```
  WARN  The job: `downstream` will be no-op. Multi-project pipeline is not supported by gitlab-ci-local
-parsing and downloads finished in 49 ms.
-json schema validated in 257 ms
+parsing and downloads finished in 29 ms.
+json schema validated in 170 ms
 name        description  stage   when        allow_failure  environment  needs
 downstream               deploy  on_success  false                     
 ```
@@ -2606,9 +2626,15 @@ resource of the core API group in the job namespace, so the lab writes each
 rule out.
 
 The manager's own container keeps the chart's default for the root
-filesystem, which is writable. This part does not change that, so the manager
-falls short of the read-only root in the
-[security baseline](../01-core-workloads/01-pods.md#baseline).
+filesystem, which is writable. The chart 0.96.0 exposes
+`securityContext.readOnlyRootFilesystem`, with a default of `false`, and
+mounts emptyDirs for its configuration. This part did not set it to `true` and
+did not test that value, so the manager falls short of the read-only root in
+the [security baseline](../01-core-workloads/01-pods.md#baseline). The two Part C
+namespaces, `p07-09-gl-runner` and `p07-09-gl-jobs`, also have no default-deny
+NetworkPolicy; Part A has one. [02.06](../02-networking/06-network-policies.md)
+shows the pattern. Both gaps are listed under [Cited, not
+run](#cited-not-run).
 
 The TOML is the `config` string with the job namespace written out. The chart
 writes that string into the manager's configuration:
@@ -2862,7 +2888,7 @@ total script time: 502 seconds
 ```
 
 GitLab CE held 2.5 GiB when it became ready (step 2). After the pipeline had
-run it held 2.7 GiB, and 2.4 GiB of that was anonymous memory, which cache
+run it held 2.7 GiB, and 2396 MiB of that was anonymous memory, which cache
 cannot give back. Its `memory.peak` was 3912 MiB. That figure counts page
 cache, so read it as a ceiling and not as the working set. The kind node
 container used 891 MiB, and the Pods on the node peaked at 1678 MiB. At the
@@ -2936,7 +2962,12 @@ Without it, any image in the pipeline runs under the same security contexts.
 Set it on a shared runner.
 
 **`namespace_per_job`** gives each job its own namespace. This lab does not
-use it, so every job shares `p07-09-gl-jobs`.
+use it, so every job shares `p07-09-gl-jobs`. It is not a free upgrade. The
+[executor page][gl-exec] says it needs a ClusterRole and ClusterRoleBinding,
+because the runner then creates, deletes and lists namespaces. That conflicts
+with this part's control that the runner's Role lives in the job namespace and
+nowhere else, so it trades a namespaced Role for cluster-wide rights. It is
+cited, not run.
 
 **`host_users = false`** turns on user namespaces for job Pods, which the
 runner supports from version 19.6. This lab leaves it off. Turn it on only
@@ -3052,7 +3083,13 @@ The lab showed one side of this. With `allowPrivilegeEscalation: false`,
 no-new-privs flag on the container. With the flag set, the kernel does not let
 a setuid helper or a file capability add privileges on `execve`, which the
 [kernel's no_new_privs page][u11] states, so the helper runs without what it
-needs. The builder needs `allowPrivilegeEscalation: true`.
+needs. In this image the helpers are not setuid: `/usr/bin/newuidmap` has mode
+0755. `getcap` on the pinned image (`v0.35.2-rootless`, the digest in the
+Jenkinsfile) shows `cap_setuid=ep` on `newuidmap` and `cap_setgid=ep` on
+`newgidmap`, so the helpers use file capabilities. That is also why
+`drop: ["ALL"]` fails on its own: a file capability can grant a process only
+what is in the container's bounding set, so SETUID and SETGID must stay in
+it. The builder needs `allowPrivilegeEscalation: true`.
 
 The other side is not in the committed transcript. In an earlier recording,
 dropping every capability made the builder fail with "operation not
@@ -3113,6 +3150,21 @@ boundary has to sit.
 > chose, but a dependency is not. Review the plugin list on every chart
 > upgrade, and record which plugins the controller runs.
 
+> **In production:** set an authorization strategy and single sign-on before
+> anyone else logs in. The chart's default configuration as code sets
+> `authorizationStrategy: loggedInUsersCanDoAnything` with a local admin user,
+> so every logged-in user is an administrator. Use matrix or role-based
+> authorization and a security realm backed by your identity provider.
+
+> **In production:** consider `installLatestPlugins: false`, which makes the
+> chart download the minimum version of each dependency that the pinned
+> plugins require, so the resolved list changes less between installs. Pinning
+> alone does not freeze dependencies, and the resolved list matters: the
+> [Jenkins security advisory of 2026-12-09][jk-adv] fixed the `git` plugin in
+> 5.11.1 and the `git-client` plugin in 6.7.2. This lab pins `git` at 5.11.1,
+> but `git-client` is a dependency that the values file does not pin. Compare
+> the plugin list with advisories after each install.
+
 > **In production:** back up `secrets/master.key` apart from the rest of the
 > home. The Jenkins backup guide says the master key and
 > `secrets/hudson.util.Secret` decrypt the stored credentials, so give them
@@ -3120,9 +3172,10 @@ boundary has to sit.
 > ([backing up Jenkins][u6]).
 
 > **In production:** give each team its own agent namespace. The chart's
-> `schedule-agents` Role lets the controller's ServiceAccount create Pods,
-> exec into them and delete them in the agent namespace, and it is bound
-> there when `agent.namespace` is set. One namespace per team keeps one
+> `schedule-agents` Role lets the controller's ServiceAccount create,
+> delete and delete in bulk (`deletecollection`) Pods, exec into them and read
+> their logs in the agent namespace, and it is bound there when
+> `agent.namespace` is set. One namespace per team keeps one
 > team's Pods out of another team's reach. Do not put agents of different
 > teams in one namespace and rely on the Jenkinsfile to keep them apart. The
 > plugin README says untrusted actors must be denied even read-only access to
@@ -3133,13 +3186,13 @@ boundary has to sit.
 > more. A single controller is simpler to back up
 > and to upgrade, and the lab's measurements apply to one. The controller's
 > memory on the lab run was set with `-Xms256m -Xmx768m` and a 1536 Mi limit.
-> The peak was 845 MiB with page cache counted, after one build. Measure
+> The peak was 861 MiB with page cache counted, after one build. Measure
 > yours before you size it.
 
 > **In production:** size runner concurrency from measured memory, not from
 > the number of cores. In the lab the anonymous memory peaks of the agent
-> containers were 81 MiB for `jnlp`, 662 MiB for `go` and 571 MiB for
-> `buildkit`. The kind node container's highest sample was 2413 MiB. Set the
+> containers were 96 MiB for `jnlp`, 502 MiB for `go` and 775 MiB for
+> `buildkit`. The kind node container's highest sample was 2208 MiB. Set the
 > namespace's ResourceQuota and the job limits to hold the peak of every job
 > that can run at once, so one job cannot take the node.
 
@@ -3181,6 +3234,11 @@ Each has its source.
   `namespace_per_job`, and Docker-in-Docker builds on the runner.** The
   executor page documents them, and Part C turned none on. Source: the
   [Kubernetes executor page][gl-exec].
+- **A read-only root filesystem on the GitLab runner manager, and
+  default-deny ingress for the Part C namespaces.** The chart exposes
+  `securityContext.readOnlyRootFilesystem` (default `false`), and Part C left
+  it false. Neither a `true` value nor a NetworkPolicy in `p07-09-gl-runner`
+  or `p07-09-gl-jobs` was tried. Source: the chart's values file at 0.96.0.
 - **GitLab on its own Helm chart, or at size.** Part C ran the Omnibus CE
   container on the kind Docker network, with the memory-constrained settings.
   Sources: the [install requirements][gl-req] and the [memory-constrained
@@ -3195,9 +3253,11 @@ Each has its source.
   [ARC page][arc], the [Tekton overview][tekton] and the [Argo Workflows
   concepts][argo]. [18.09][ch1809] owns the GitHub runner runs, and
   [12.07][ch1207] owns Tekton and Argo Workflows for ML pipelines. The
-  "How secrets reach a job" cells for Tekton and Argo have no source: neither
-  cited page covers it, so the chapter makes no claim there. Read each
-  project's own documentation on Secrets before you rely on either engine.
+  "How secrets reach a job" cells for Tekton and Argo come from the projects'
+  own pages ([Tekton Tasks](https://tekton.dev/docs/pipelines/tasks/) and the
+  [Argo secrets page](https://argo-workflows.readthedocs.io/en/latest/walk-through/secrets/)),
+  and nothing was run. The GitLab cell comes from the
+  [CI/CD variables page](https://docs.gitlab.com/ci/variables/).
 
 [az-env]: https://learn.microsoft.com/en-us/azure/devops/pipelines/process/environments
 [az-vg]: https://learn.microsoft.com/en-us/azure/devops/pipelines/library/variable-groups
@@ -3207,6 +3267,7 @@ Each has its source.
 [gl-req]: https://docs.gitlab.com/install/requirements/
 [gl-mem]: https://docs.gitlab.com/omnibus/settings/memory_constrained_envs/
 [jk-backup]: https://www.jenkins.io/doc/book/system-administration/backing-up/
+[jk-adv]: https://www.jenkins.io/security/advisory/2026-12-09/
 [jk-plugins]: https://www.jenkins.io/doc/book/managing/plugins/
 [arc]: https://docs.github.com/en/actions/concepts/runners/actions-runner-controller
 [tekton]: https://tekton.dev/docs/concepts/overview/
@@ -3393,7 +3454,10 @@ Checklist before a Jenkins or GitLab change reaches a cluster:
   paperback, and O'Reilly's online edition is at
   [oreilly.com/library/view/container-security][rice]). It covers container
   isolation, network security, secrets passed to containers and runtime
-  protection, which are the parts this chapter relies on.
+  protection, which are the parts this chapter relies on. That description is
+  of the 2020 edition. A second edition by Liz Rice appeared in October 2025
+  (O'Reilly, ISBN 9798341627697, [listing][rice2]), and this chapter has not
+  read it.
 - [Jenkins Helm chart values][u3].
   The chart's defaults, including the JCasC configScripts and the pinned
   plugins.
@@ -3414,6 +3478,7 @@ Checklist before a Jenkins or GitLab change reaches a cluster:
   The rootless mode, its caveats and the upstream Kubernetes example.
 
 [rice]: https://www.oreilly.com/library/view/container-security/9781492056690
+[rice2]: https://www.oreilly.com/library/view/container-security-2nd/9798341627697/
 [jcasc]: https://www.jenkins.io/projects/jcasc/
 
 [u1]: https://www.jenkins.io/doc/book/security/controller-isolation/
