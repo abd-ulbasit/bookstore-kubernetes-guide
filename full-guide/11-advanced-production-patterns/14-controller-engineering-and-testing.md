@@ -357,12 +357,14 @@ The return value tells the workqueue what to do with the item next.
 | `ctrl.Result{Requeue: true}` | Deprecated (since at least v0.21, still so in v0.25.3). Use `RequeueAfter`. | Not used |
 | `reconcile.TerminalError(err)` | Stops requeuing. Counted in `controller_runtime_terminal_reconcile_errors_total`. | Not used |
 
-An error is right when a later attempt can succeed. The default rate limiter is
-the larger of two limits. Per item, the delay grows exponentially from 5 ms to
-1000 s. Across all items, a bucket allows 10 per second with a burst of 100.
-The limiter is in
+An error is right when a later attempt can succeed. client-go's default
+controller rate limiter is the larger of two limits. Per item, the delay grows
+exponentially from 5 ms to 1000 s. Across all items, a bucket allows 10 per
+second with a burst of 100. The limiter is in
 [default_rate_limiters.go][l7]
-at client-go v0.37.2. Use `RequeueAfter` when the attempt did not fail and the
+at client-go v0.37.2. controller-runtime v0.25.3 applies both only with the
+priority queue off. With the priority queue, which is on by default, a
+controller gets the per-item limiter alone. Use `RequeueAfter` when the attempt did not fail and the
 controller is waiting for something. Use `reconcile.TerminalError` when no retry
 can help. The return types are in
 [reconcile.go][l8]
@@ -2913,9 +2915,12 @@ versions:
 - **DeltaFIFO.** The `AtomicFIFO` gate, Beta and on in 1.36, applies a batch
   such as the initial list to the queue as one atomic step. The
   `UnlockWhileProcessingFIFO` gate is Beta and on in 1.36 as well [post-136].
-- **Work queue limiter.** The default rate limiter takes the larger of a
-  per-item exponential backoff from 5 ms up to 1000 s and an overall bucket of
-  10 per second with a burst of 100 [rate-limit].
+- **Work queue limiter.** client-go's default controller rate limiter takes
+  the larger of a per-item exponential backoff from 5 ms up to 1000 s and an
+  overall bucket of 10 per second with a burst of 100 [rate-limit].
+  controller-runtime v0.25.3 applies it only with the priority queue off. With
+  the priority queue, on by default, a controller gets the per-item limiter
+  alone.
 - **Priority queue.** controller-runtime v0.25.3 uses a priority queue for
   the controller. The `workqueue_depth` metric carries a `priority` label.
   The lab saw `-100` and `0` on it (step 13). `Result.Priority` is the field
