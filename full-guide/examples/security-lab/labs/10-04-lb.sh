@@ -35,8 +35,14 @@
 # talks to Docker. Access to the Docker socket is root on the machine, and each
 # load balancer container it starts is --privileged (its source says it needs
 # that to run containers in a container) with an unauthenticated Envoy admin
-# port on the kind network. Run this on a machine you own. Pods stay inside the
-# restricted baseline: the namespace enforces restricted.
+# port. cloud-provider-kind v0.12.0 starts each container with
+# --publish=10000/tcp and --publish-all, on Linux too, so Docker binds the
+# admin port (and every port the image exposes) to a random host port on all
+# interfaces (0.0.0.0 and [::]). Another machine on the host's network can reach
+# it unless a host firewall blocks it. Step 4d prints the binding with docker
+# port. Run this on a machine you own that no other host can reach, or block
+# inbound traffic to the ephemeral port range, and stop the tool when done.
+# Pods stay inside the restricted baseline: the namespace enforces restricted.
 #
 # The cluster. etcd runs with unsafe-no-fsync: the lab cluster is disposable.
 # Never set it on a cluster whose data you need. The Pod Security default is the
@@ -418,6 +424,10 @@ CMD
 run <<'CMD'
 docker inspect --format 'privileged={{.HostConfig.Privileged}} restart={{.HostConfig.RestartPolicy.Name}} address={{(index .NetworkSettings.Networks "kind").IPAddress}}' $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb)
 CMD
+run <<'CMD'
+docker port $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb)
+CMD
+check 'the Envoy admin port is published on all host interfaces' "docker port \$(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=$CLUSTER) 10000/tcp | grep -Eq '^(0\\.0\\.0\\.0|\\[::\\]):'"
 check 'the Service address is on the kind network' "[ -n '$LB1' ] && docker inspect -f '{{(index .NetworkSettings.Networks \"kind\").IPAddress}}' \$(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=$CLUSTER) | grep -qx '$LB1'"
 check 'status.loadBalancer.ingress[0].ipMode is Proxy' "[ \"\$(kubectl -n $NS get svc storefront-lb -o jsonpath='{.status.loadBalancer.ingress[0].ipMode}')\" = Proxy ]"
 check 'the cleanup finalizer is on the Service' "kubectl -n $NS get svc storefront-lb -o jsonpath='{.metadata.finalizers}' | grep -q service.kubernetes.io/load-balancer-cleanup"
@@ -425,7 +435,10 @@ check 'the cleanup finalizer is on the Service' "kubectl -n $NS get svc storefro
 echo '## step 4e: deliberate: the chapter'"'"'s manifest on kind, which is refused twice'
 # First by the source range (the client is not in 10.0.0.0/16), then, once the
 # range admits the client, because allocateLoadBalancerNodePorts is false and
-# the emulator sends to node ports.
+# the emulator sends to node ports. The transcript does not isolate the first
+# cause. The tool's source (proxy.go, v0.12.0) enforces the range with
+# filter_chain_match source_prefix_ranges on the Envoy listener, so a client
+# outside the range matches no filter chain.
 run <<'CMD'
 kubectl -n p10-04-lb-app get svc storefront-lb -o jsonpath='ranges={.spec.loadBalancerSourceRanges} nodePort={.spec.ports[0].nodePort}{"\n"}'
 CMD
