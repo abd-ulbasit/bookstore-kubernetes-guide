@@ -12,7 +12,7 @@
 > placing each Bookstore tier on a managed cluster and naming which failures
 > the provider absorbs versus which stay yours.
 
-**Estimated time:** ~45 min read · ~60 min hands-on
+**Estimated time:** ~60 min read · ~60 min hands-on
 **Prerequisites:** [Part 08 ch.01](../08-day-2-operations/01-cluster-lifecycle.md): cluster lifecycle baseline this chapter contrasts with · [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): control-plane components the provider now hides
 **You'll know after this:** • articulate the EKS/GKE/AKS shared-responsibility split in concrete terms · • compare managed control-plane upgrade flow against the self-managed kubeadm flow · • choose between managed and self-managed (kubeadm / Cluster API) for a given workload · • size a zonal vs regional control plane against an AZ-failure scenario · • read a cloud bill and separate control-plane fee from node spend · • choose a managed compute mode and say which Pods it refuses and how you leave it
 
@@ -214,7 +214,7 @@ flowchart TB
     end
 
     subgraph you["YOU own + operate (exactly as in Parts 00-09)"]
-        nodes["worker nodes / node pools<br/>(AMI/OS image, kubelet version,<br/>node autoscaling, patching) — YOUR bill"]
+        nodes["worker nodes / node pools<br/>(AMI/OS image, kubelet version,<br/>node autoscaling, patching: yours<br/>except on Auto Mode, Autopilot, Automatic)<br/>YOUR bill"]
         wl["workloads<br/>(Deployments/StatefulSets, probes,<br/>PDBs, right-sizing, app SLOs)"]
         net["networking wiring<br/>(VPC/subnets, CNI choice,<br/>Service/Ingress/NetworkPolicy)"]
         iam["cloud-IAM <-> K8s identity mapping<br/>(IRSA or EKS Pod Identity, GKE Workload<br/>Identity, Microsoft Entra Workload ID; ch.03)"]
@@ -224,7 +224,7 @@ flowchart TB
 
     kubectl(["kubectl / GitOps / CI"]) -->|"requests over the API endpoint"| api
     api -. "the SEAM: provider side above, your side below" .- nodes
-    cpupg -. "you REQUEST an upgrade;<br/>provider performs CP part,<br/>then YOU roll node pools" .-> nodes
+    cpupg -. "you REQUEST an upgrade;<br/>provider performs CP part,<br/>then YOU roll node pools<br/>(not on Auto Mode, Autopilot, Automatic)" .-> nodes
     nodes --> wl
     net --> wl
     iam --> wl
@@ -329,7 +329,10 @@ and Layers 2 (Git) + 3 (the Postgres PVC, via Velero/CSI snapshot) stay
                                             choose WHEN + roll the node pools
  a worker node dies                        YOU (cluster autoscaler / the
                                             scheduler reschedule — ch.06; the
-                                            provider only supplies the VM)
+                                            provider only supplies the VM;
+                                            on Auto Mode, Autopilot and
+                                            Automatic the provider also
+                                            replaces the node)
  a Bookstore Pod CrashLoops                YOU (probes/rollback — Part 01)
  a NetworkPolicy is a silent no-op         YOU (CNI must enforce — ch.04 /
                                             Part 02 ch.06)
@@ -400,7 +403,8 @@ and Layers 2 (Git) + 3 (the Postgres PVC, via Velero/CSI snapshot) stay
   upgrades the control plane (apiserver→cm/sched→etcd) as one SLA'd operation
   you *trigger* (a console click / `eksctl upgrade cluster` / `gcloud
   container clusters upgrade` / `az aks upgrade`), then **you** upgrade each
-  **node pool**: a *surge or rolling* replacement (new-version nodes added,
+  **node pool** (except on EKS Auto Mode, GKE Autopilot and AKS Automatic,
+  where the provider replaces the nodes): a *surge or rolling* replacement (new-version nodes added,
   old ones cordoned/drained honoring **PDBs**, [Part 06
   ch.05](../06-production-readiness/05-reliability-and-disruptions.md), then
   deleted). GKE **release channels** (rapid/regular/stable/extended; Extended
@@ -552,8 +556,8 @@ Who owns the node, GPUs and billing:
 
 | Mode | Who patches nodes | GPUs | Billing unit |
 |---|---|---|---|
-| Standard | Shared, as in the matrix above | Yes; driver automatic from 1.32.2-gke.1297000 | Compute Engine instances and the cluster fee |
-| Standard with node pool auto-creation | GKE creates and manages the pools | Yes | Compute Engine instances and the cluster fee |
+| Standard | Shared, as in the matrix above | Yes; driver automatic from 1.30.1-gke.1156000 | Compute Engine instances and the cluster fee |
+| Standard with node pool auto-creation | GKE creates and manages the pools | Yes; driver automatic from 1.32.2-gke.1297000 | Compute Engine instances and the cluster fee |
 | Autopilot | Google | Yes, listed types; driver automatic | Pod resource requests; node-based for specific hardware |
 
 Pod rules, upgrades and the way out:
@@ -571,7 +575,7 @@ Who owns the node, GPUs and billing:
 | Mode | Who patches nodes | GPUs | Billing unit |
 |---|---|---|---|
 | Node pools on VM Scale Sets (Standard) | You run the system pools; node image upgrades manual by default | AKS-managed GPU pool, or your device plugin | VMs, plus the tier fee on a paid tier |
-| Node auto-provisioning on Standard | NAP deploys and manages Karpenter; node image handling not read | N-series NodePool; managed GPU in the AKSNodeClass | VMs |
+| Node auto-provisioning on Standard | NAP rolls nodes to new images automatically by default; you gate it with a node OS maintenance window, PDBs and Karpenter disruption budgets | N-series NodePool; managed GPU in the AKSNodeClass | VMs |
 | Automatic | AKS; NodeImage channel, cluster on the stable channel at N-1 | Yes, as on Standard | VMs and the Standard tier; managed system pool VMs not billed to you |
 
 Pod rules, upgrades and the way out:
@@ -625,6 +629,22 @@ run in any of these modes.
 - **Auto Mode:** not blocked by the mode. The Pod may ask for privilege and
   host paths, but SELinux and the read-only root file system still bound it.
 
+Pod rules beyond the DaemonSet decide more for the Bookstore than the node
+does:
+
+- **Fargate:** AWS says "You can't mount Amazon EBS volumes to Fargate Pods",
+  and the EBS CSI node DaemonSet "can only run on Amazon EC2 instances".
+  Pods cannot specify `HostPort` or `HostNetwork`, and they run only in
+  private subnets. Source:
+  <https://docs.aws.amazon.com/eks/latest/userguide/fargate.html>.
+- **Autopilot:** no `hostNetwork`, "because GKE manages your nodes". Source:
+  <https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-security>.
+- **Auto Mode:** the IMDSv2 hop limit is fixed at 1 and cannot be changed, so
+  a Pod that needs the instance metadata service must use `hostNetwork: true`.
+  Auto Mode runs Linux containers only, with no Windows or Ubuntu
+  functionality. Sources: the Auto Mode security overview and instance pages
+  listed in Further reading.
+
 Node access follows the same line. Auto Mode nodes take no SSH or SSM, and
 you cannot install software on them. Autopilot blocks SSH to nodes. Node
 debugging on Auto Mode goes through Kubernetes: the NodeDiagnostic resource
@@ -639,8 +659,8 @@ also deny containers without liveness and readiness probes, deny the `latest`
 image tag, and deny in-tree storage classes, so only CSI ones pass. They
 mutate Pods as well: containers with no CPU or memory set get 500m CPU and
 2048Mi memory, values below 100m or 100Mi are raised to those minimums, and
-anti-affinity and topology spread are added when a workload has neither. Every
-Bookstore Deployment meets these rules, not only the privileged DaemonSet.
+anti-affinity and topology spread are added when a workload has neither. These
+rules apply to every Bookstore workload, not only the privileged DaemonSet.
 The policies run through Gatekeeper, which the page says fails
 open, so they are not a hard guarantee. This is a reading of
 <https://learn.microsoft.com/en-us/azure/aks/deployment-safeguards>, and it
@@ -661,9 +681,10 @@ a recommendation from this guide.
   "recommended" on its mode-choice page, and Microsoft calls Automatic "the
   recommended default" for most production workloads. Those are the
   providers' words.
-- **What does the bill count?** Autopilot bills the Pod resource requests of
-  general-purpose Pods, so requests are the cost lever. The other modes bill
-  the VMs, so the node count and its size are the lever.
+- **What does the bill count?** Autopilot (general-purpose Pods) and Fargate
+  bill what each Pod requests, so requests are the cost lever. The other modes
+  bill VMs (Auto Mode adds a per-instance charge on top of EC2), so node count
+  and size are the lever.
   [Ch.06](06-node-autoscaling-cost-multicloud.md) covers that lever in depth.
 - **Do you need GPUs?** Fargate has none. Auto Mode ships the drivers and
   plugins. GKE installs drivers on GPU nodes. AKS offers a managed GPU pool
@@ -672,7 +693,8 @@ a recommendation from this guide.
 - **What stateful tier do you run?** Storage is in
   [ch.05](05-cloud-storage-and-data.md). Auto Mode and the EBS add-on use
   different CSI provisioners, and PVCs made with one cannot be mounted by the
-  other. Check that before a mode change.
+  other. Check that before a mode change. Fargate cannot mount EBS volumes, so
+  a PVC-backed `postgres-0` cannot run there.
 - **How do you leave?** The line for each mode is below.
 
 Exit, for the four modes that take the nodes from you:
@@ -775,7 +797,7 @@ kubectl get nodes -L topology.kubernetes.io/zone   # node AZ spread (yours to en
 # get-server-config output, which lists the versions GKE offers.
 export CLUSTER_NAME=bookstore-lab LOCATION=asia-south1-a
 
-# Provider control-plane ops you TRIGGER (provider performs CP; you roll nodes):
+# Provider control-plane ops you TRIGGER (provider performs CP; you roll nodes, except on Auto Mode, Autopilot, Automatic):
 # One minor per step (Part 08 ch.01); here 1.36 -> 1.37. eksctl only plans
 # until --approve is given:
 eksctl upgrade cluster --name $CLUSTER_NAME --version 1.37 --approve  # AWS EKS
@@ -803,7 +825,7 @@ az aks show -g $RG -n $CLUSTER_NAME --query "sku" --output table
 # and later, turn on compatibility auditing first:
 gcloud container clusters update $CLUSTER_NAME --location=$LOCATION \
   --enable-autopilot-compatibility-auditing
-gcloud container clusters check-autopilot-compatibility $CLUSTER_NAME
+gcloud container clusters check-autopilot-compatibility $CLUSTER_NAME --location=$LOCATION
 ```
 
 There is **no manifest skeleton** for this chapter: the deliverable is the
@@ -918,9 +940,9 @@ Checklist:
 
    </details>
 
-7. **You move the Bookstore's Falco DaemonSet from node groups to Fargate, and
-   later from there to Autopilot. What happens each time, and what do you check
-   first?**
+7. **You move the Bookstore's Falco DaemonSet from node groups to Fargate, or,
+   on another provider, to Autopilot. What happens in each case, and what do
+   you check first?**
    <details><summary>Show answer</summary>
 
    On Fargate the DaemonSet cannot run at all, because Fargate has no
@@ -937,8 +959,8 @@ Checklist:
 
    </details>
 
-8. **You enabled EKS Auto Mode on a cluster that uses the EBS CSI add-on and
-   the AWS Load Balancer Controller. A year later you want out. What happens
+8. **You enabled EKS Auto Mode on a cluster that uses the EBS CSI add-on.
+   A year later you want out. What happens
    when you disable it?**
    <details><summary>Show answer</summary>
 
@@ -947,9 +969,8 @@ Checklist:
    Mode provisioned, and compute, block storage and load balancing must all be
    disabled in the same request. Volumes made with the add-on and with Auto
    Mode use different provisioners, so a PVC made with one cannot be mounted
-   by the other. Moving load balancers from the AWS Load Balancer Controller
-   to Auto Mode is not supported in place; the migration page describes a
-   blue-green move with DNS shifting.
+   by the other, so the PVCs Auto Mode made need re-creating before the EBS
+   add-on can mount them.
 
    </details>
 
@@ -1055,6 +1076,8 @@ Checklist:
     <https://learn.microsoft.com/en-us/azure/aks/node-auto-provisioning>;
     node auto-provisioning node pools
     <https://learn.microsoft.com/en-us/azure/aks/node-auto-provisioning-node-pools>;
+    node auto-provisioning image updates
+    <https://learn.microsoft.com/en-us/azure/aks/node-auto-provisioning-upgrade-image>;
     NVIDIA GPUs
     <https://learn.microsoft.com/en-us/azure/aks/use-nvidia-gpu>;
     GPU best practices
