@@ -181,7 +181,7 @@ blocks against its transcript, so a block that does not match fails the build.
     which steps 15 and 16 show in full
 - **Where it ran.** A GitHub-hosted runner with Ubuntu 26.04.1 LTS, 4 vCPU,
   about 16 GiB of memory and Docker 29.4.2. The recorded run is
-  GitHub Actions run 50863688105, and its transcript header says
+  GitHub Actions run 50894016467, and its transcript header says
   "Runner recording, attempt 1". The recorded transcript is the runner's
   alone. The script pins shellcheck for four platforms, macOS included, and
   `PART=A` runs Part A with no cluster. It also ran to the end on an
@@ -215,8 +215,8 @@ blocks against its transcript, so a block that does not match fails the build.
   at step 15. Each check shown in the steps below has a silent guard: when it
   passes, it prints only what the step shows.
 - **What did not work the first time.** The list is at the end of Part B.
-- **Measured.** The node container's memory peaked at 610 MiB over 28 samples,
-  four seconds apart. The run took 170 seconds.
+- **Measured.** The node container's memory peaked at 652 MiB over 28 samples,
+  four seconds apart. The run took 174 seconds.
 - **Cleanup.** On exit the script removes its scratch directory. When it has
   a cluster, it also deletes the four `p08-08-*` namespaces, the ClusterRole
   and ClusterRoleBinding it created, and the cleaner image from the host Docker
@@ -1323,7 +1323,7 @@ python -m pytest -q -p no:cacheprovider "$OPS/python/tests"
 <!-- gate: output -->
 ```
 ........................                                                 [100%]
-24 passed in 3.12s
+24 passed in 3.02s
 ```
 
 All 24 tests pass: nine in `test_kube_ops.py`, seven in `test_clean_jobs.py`
@@ -1353,7 +1353,7 @@ diff "$OPS/python/clean_jobs.py" bug-py/clean_jobs.py; python -m pytest -q -p no
 >     return job.metadata.creation_timestamp
 FAILED bug-py/tests/test_clean_jobs.py::test_only_old_completed_jobs_are_deleted_across_pages - AssertionError
 FAILED bug-py/tests/test_clean_jobs.py::test_an_active_job_is_never_deleted_however_old - AssertionError: asse
-2 failed, 22 passed in 0.95s
+2 failed, 22 passed in 1.92s
 ```
 
 Two tests fail, and 22 pass. The two failures are the ones about old completed
@@ -1662,12 +1662,12 @@ writes the tag to the six objects under `tmp/`.
 <!-- gate: output -->
 ```text
 ## dry run of the tag step
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-01.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-02.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-03.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-04.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-05.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T20:52:33+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-01.csv", "last_modified": "2026-12-21T20:52:33+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-02.csv", "last_modified": "2026-12-21T20:52:33+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-03.csv", "last_modified": "2026-12-21T20:52:33+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-04.csv", "last_modified": "2026-12-21T20:52:33+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-05.csv", "last_modified": "2026-12-21T20:52:33+00:00"}
 {"action": "summary", "delete": false, "done": 0, "dry_run": true, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=2 objects now: 8
 ```
@@ -1675,7 +1675,7 @@ exit=0 list calls=2 objects now: 8
 <!-- gate: output -->
 ```text
 ## tag step
-{"action": "tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
+{"action": "tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T20:52:33+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": false, "done": 6, "dry_run": false, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=2 objects now: 8
@@ -1696,7 +1696,7 @@ itself.
 <!-- gate: output -->
 ```text
 ## dry run of the delete step
-{"action": "would-delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
+{"action": "would-delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T20:52:33+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": true, "done": 0, "dry_run": true, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=1 objects now: 8
@@ -1705,7 +1705,7 @@ exit=0 list calls=1 objects now: 8
 <!-- gate: output -->
 ```text
 ## delete step
-{"action": "delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
+{"action": "delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T20:52:33+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": true, "done": 6, "dry_run": false, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=1 objects now: 2
@@ -1899,21 +1899,22 @@ networkpolicy.networking.k8s.io/allow-api-server created
 #### Step 15: the cleaner image
 
 The cleaner is a Python program in a container. Its image is built from the
-Dockerfile below. It installs the kubernetes client from the hash-pinned
-requirements that chapter [11.14][ref-03] uses.
+Dockerfile below. It installs the kubernetes client from hash-pinned
+requirements, a copy of the file that chapter [11.14][ref-03] uses, kept in
+`cleaner-requirements.txt` next to the Dockerfile.
 
 ```dockerfile
-# The job cleaner image. Build from full-guide/examples so the hash-pinned
-# kubernetes client requirements of 11.14 can be reused:
-#   docker build -f ops-scripts/python/Dockerfile -t p08-08-job-cleaner:1 .
+# The job cleaner image. Build with this directory as the build context; the
+# hash-pinned kubernetes client requirements are a copy of the ones 11.14 uses:
+#   docker build -t p08-08-job-cleaner:1 ops-scripts/python
 # python:3.12-slim, pinned by index digest (3.12.16 on Debian trixie when checked).
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-COPY controller-engineering/python/requirements.txt /tmp/requirements.txt
+COPY cleaner-requirements.txt /tmp/requirements.txt
 # --require-hashes: pip installs only files whose SHA-256 is in the file.
 RUN pip install --no-cache-dir --disable-pip-version-check --require-hashes -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
-COPY ops-scripts/python/kube_ops.py ops-scripts/python/clean_jobs.py /app/
+COPY kube_ops.py clean_jobs.py /app/
 USER 65532:65532
 WORKDIR /app
 ENTRYPOINT ["python", "/app/clean_jobs.py"]
@@ -1928,12 +1929,15 @@ user, as the baseline asks, and the last output line of this step confirms it.
 in the requirements file. A file that changed upstream fails the build rather
 than installing quietly.
 
-The build context is `full-guide/examples`, which is why the `COPY` lines name
-`controller-engineering` and `ops-scripts`. Build the image, then load it into
+The build context is the directory `examples/ops-scripts/python`, so every
+`COPY` names a file in it. The requirements are a copy of 11.14's lock file
+because a build context cannot reach outside its directory, and the
+repository's image scan builds every Dockerfile with its own directory as the
+context. Build the image, then load it into
 the kind node. There is no registry in this step.
 
 ```bash
-docker build -q -f "$OPS/python/Dockerfile" -t "$IMG" "$REPO/full-guide/examples" >/dev/null && echo "built $IMG"
+docker build -q -t "$IMG" "$OPS/python" >/dev/null && echo "built $IMG"
 kind load docker-image "$IMG" --name "$CLUSTER" 2>&1 | grep -c 'Image:'; docker image inspect "$IMG" --format 'user={{.Config.User}}'
 ```
 
@@ -1979,20 +1983,20 @@ needed. Each Job carries the baseline from chapter
 and `activeDeadlineSeconds: 900` bound each Job.
 
 The function takes a name, a namespace, a command and, optionally, the value
-of the keep label. This is all of it, with the variable it reads. The lab
-keeps the same text in `examples/security-lab/labs/08-08.sh`.
+of the keep label. It writes the manifest from a quoted template and replaces
+four placeholders with `sed`, so the template is valid YAML as it stands and
+the command must not contain `|` or `&`. This is all of it. The lab keeps the
+same text in `examples/security-lab/labs/08-08.sh`.
 
 ```bash
-BUSYBOX=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # 1.36
-
 job_yaml() { # NAME NAMESPACE COMMAND [KEEP]
-  cat <<YAML
+  sed -e "s|name-placeholder|$1|" -e "s|namespace-placeholder|$2|" -e "s|command-placeholder|$3|" -e "s|keep-placeholder|${4:-false}|" <<'YAML'
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: $1
-  namespace: $2
-  labels: {ops.bookstore.example/keep: "${4:-false}"}
+  name: name-placeholder
+  namespace: namespace-placeholder
+  labels: {ops.bookstore.example/keep: "keep-placeholder"}
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 900
@@ -2007,8 +2011,8 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: work
-          image: $BUSYBOX
-          command: ["sh", "-c", "$3"]
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # 1.36
+          command: ["sh", "-c", "command-placeholder"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -2582,9 +2586,9 @@ kubectl create job dry-run-1 --from=cronjob/job-cleaner -n p08-08-ops && kubectl
 ```text
 job.batch/dry-run-1 created
 job.batch/dry-run-1 condition met
-{"action": "would-delete", "age_seconds": 81, "dry_run": true, "job": "old-1", "namespace": "p08-08-a"}
-{"action": "would-delete", "age_seconds": 81, "dry_run": true, "job": "old-2", "namespace": "p08-08-a"}
-{"action": "would-delete", "age_seconds": 81, "dry_run": true, "job": "old-3", "namespace": "p08-08-b"}
+{"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-1", "namespace": "p08-08-a"}
+{"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-2", "namespace": "p08-08-a"}
+{"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-3", "namespace": "p08-08-b"}
 {"action": "summary", "dry_run": true, "keep-label": 1, "namespaces": 2, "not-complete": 1, "too-young": 1, "would-delete": 3}
 ```
 
@@ -2874,8 +2878,8 @@ python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info; python
 <!-- gate: output -->
 
 ```text
-applied settings resourceVersion=1166 data={'log_level': 'info'}
-applied settings resourceVersion=1166 data={'log_level': 'info'}
+applied settings resourceVersion=1125 data={'log_level': 'info'}
+applied settings resourceVersion=1125 data={'log_level': 'info'}
 {"manager":"ops-script","operation":"Apply"}
 ```
 
@@ -2928,7 +2932,7 @@ python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info --force
 <!-- gate: output -->
 
 ```text
-applied settings resourceVersion=1170 data={'log_level': 'info'}
+applied settings resourceVersion=1129 data={'log_level': 'info'}
 {"manager":"ops-script","operation":"Apply"}
 ```
 
@@ -2952,14 +2956,14 @@ cat /proc/pressure/memory 2>/dev/null || true  # the host's memory pressure; Lin
 <!-- gate: output -->
 
 ```text
-node container now: 602.4MiB / 15.61GiB memory, 5.89% cpu
-node container peak: 610 MiB in 28 samples
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1371
-full avg10=0.00 avg60=0.00 avg300=0.00 total=1149
+node container now: 611.3MiB / 15.61GiB memory, 7.97% cpu
+node container peak: 652 MiB in 28 samples
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1713
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1369
 ```
 
-The node container peaked at 610 MiB across 28 samples and was at 602 MiB at
-the end. The memory pressure averages are all 0.00. The whole run took 170
+The node container peaked at 652 MiB across 28 samples and was at 611 MiB at
+the end. The memory pressure averages are all 0.00. The whole run took 174
 seconds, and it finished with `failed checks: 0`. The cleaner Pod has a 96 MiB
 limit and the Jobs 32 MiB, so the cluster is the cost, not the Pods.
 

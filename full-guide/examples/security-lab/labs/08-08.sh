@@ -54,7 +54,6 @@ if [ "$PART" = all ]; then
 fi
 
 IMG=p08-08-job-cleaner:1
-BUSYBOX=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # 1.36
 NS_ALL="p08-08-ops p08-08-a p08-08-b p08-08-other"
 export PYTHONDONTWRITEBYTECODE=1
 
@@ -283,7 +282,7 @@ CMD
 
 echo '## step 15: build the cleaner image from hash-pinned requirements and load it into the node'
 run <<'CMD'
-docker build -q -f "$OPS/python/Dockerfile" -t "$IMG" "$REPO/full-guide/examples" >/dev/null && echo "built $IMG"
+docker build -q -t "$IMG" "$OPS/python" >/dev/null && echo "built $IMG"
 CMD
 docker image inspect "$IMG" >/dev/null 2>&1 || fail "the image did not build"
 run <<'CMD'
@@ -294,13 +293,13 @@ docker exec "$NODE" crictl images 2>/dev/null | grep -q 'p08-08-job-cleaner' || 
 echo '## step 16: six finished or running Jobs, one in a namespace the cleaner must not touch'
 # One restricted Pod per Job. The fourth argument marks a Job to keep.
 job_yaml() { # NAME NAMESPACE COMMAND [KEEP]
-  cat <<YAML
+  sed -e "s|name-placeholder|$1|" -e "s|namespace-placeholder|$2|" -e "s|command-placeholder|$3|" -e "s|keep-placeholder|${4:-false}|" <<'YAML'
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: $1
-  namespace: $2
-  labels: {ops.bookstore.example/keep: "${4:-false}"}
+  name: name-placeholder
+  namespace: namespace-placeholder
+  labels: {ops.bookstore.example/keep: "keep-placeholder"}
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 900
@@ -315,8 +314,8 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: work
-          image: $BUSYBOX
-          command: ["sh", "-c", "$3"]
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # 1.36
+          command: ["sh", "-c", "command-placeholder"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
