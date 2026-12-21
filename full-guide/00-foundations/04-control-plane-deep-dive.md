@@ -999,7 +999,10 @@ snapshot when one exists, else to etcd. A version that has been compacted gives
 410 Gone, which step 6h shows for an Exact list. While the cache is starting
 up, a get with a version, or a list with a limit and no selector, goes to etcd
 (`cacher/delegator.go`). Step 6c ran NotOlderThan and Exact at 608. The lab
-never sent a request for a version the cache lacked.
+never sent a request for a version the cache lacked. An unpaginated or
+filtered list, or a watch, gets 429 with Retry-After in that state (API
+concepts, Request rejection during cache initialization), so clients must back
+off.
 
 One rule sits under all of this: a consistent LIST needs etcd's quorum for the
 revision read, while a `"0"` read from a ready cache does not. Step 9a of
@@ -1012,24 +1015,25 @@ runs this with no quorum and explains why its reads time out.
   decision made from an old read cannot overwrite a newer write. See
   [11.14](../11-advanced-production-patterns/14-controller-engineering-and-testing.md)
   "Conflicts", and question 3 of Test your understanding below.
-- A list's version is where its watch starts; the relist in step 6h does this by
-  hand. An item's version says when that item last changed, not how fresh the
-  read was. Not older than bounds the list's version, not the items'.
+- A list's version is where its watch starts; the relist in step 6h does this
+  by hand. An item's version says when that item last changed, not how fresh
+  the read was. Not older than bounds the list's version, not the items'.
 
 **What it cannot rely on.** Each of these needs a precondition, a floor or a
 second read.
 
-- A `"0"` read is not monotonic. Behind a load balancer, two reads can reach two
-  API servers with two caches, and the second can be older. The client-go
+- A `"0"` read is not monotonic. Behind a load balancer, two reads can reach
+  two API servers with two caches, and the second can be older. The client-go
   reflector guards against this (`reflector.go`, v0.37.0): it relists at the
   last version it saw, it asks for `"0"` only on the first list, and it relists
   at the empty version after a 410 or a too-large error. Kind has one API
   server, so the lab cannot show a rewind.
-- Your own write need not be visible to the next list or get that goes to the
-  API server's watch cache. This is an inference, not a quoted rule: the
-  write's response carries the object at its new version, and Not older than
-  returns data at least that new. So pass that version as the floor of that
-  request, or ask for a Most Recent read. A reconciler that reads from an
+- Your own write need not be visible to a get or list at `"0"`, or at a Not
+  older than floor older than your write. This is an inference, not a quoted
+  rule: the write's response carries the object at its new version, and Not
+  older than returns data at least that new. So pass that version as the floor
+  of the request, or leave the version unset for a Most Recent read, which
+  does see it. A reconciler that reads from an
   informer store cannot attach a version. For that case see
   [11.14](../11-advanced-production-patterns/14-controller-engineering-and-testing.md)
   "Read-your-writes in controller-runtime".
@@ -1043,8 +1047,9 @@ second read.
   so it cannot guard a count over a collection. Serialise through one object
   instead: keep the count in a single object and update it with its version,
   so the loser gets 409. Or give the new object a fixed name, so a second
-  create gets 409 AlreadyExists. Or enforce the limit on the server with a
-  ResourceQuota or an admission policy.
+  create gets 409 AlreadyExists. Or enforce the limit with a ResourceQuota
+  object count, which serialises through the quota's own status update. A
+  webhook that counts by reading has the same race.
 
 **etcd's own levels.** etcd reads are linearizable by default. A serializable
 read "may access stale data with respect to quorum", and it is opt-in. In
@@ -1653,9 +1658,9 @@ Control-plane checklist:
 - [ ] AuthN configured (certs/OIDC), RBAC least-privilege, admission policy enforced
 - [ ] Control-plane ↔ kubelet version skew within support
 - [ ] Clients handle 410 by relisting, and ask for bookmarks
-- [ ] Clients that need to see their own write pass its version as Not older
-  than, or ask for a Most Recent read. An informer store cannot carry a
-  version; see 11.14
+- [ ] Clients that need to see their own write do not read it at `"0"`: they
+  pass its version as Not older than, or leave the version unset. An informer
+  store cannot carry a version; see 11.14
 
 ## Test your understanding
 
