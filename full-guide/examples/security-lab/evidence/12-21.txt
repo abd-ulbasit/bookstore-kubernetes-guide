@@ -1,0 +1,408 @@
+# Runner recording for 12-kubernetes-for-machine-learning/21-training-that-survives-failure.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50897762717 (attempt 1)
+# Commit: 89269b567b02255e3456aacc3fd03e1d32fa86f1
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/12-21.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
+JobSet chart 0.13.1: sha256 976eeb2963e32f99... matches the pin only
+Kueue chart 0.21.1: sha256 10041fa9d285d08f... matches the pin only
+Trainer chart 2.4.0: sha256 b3aabe73ed562499... matches the pin
+$ kind version; kubectl version --client | head -1; helm version --short
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+
+## part A: the checkpoint arithmetic, no cluster
+## step 2: the calculators and their tests (the ZeRO paper and Llama 3 figures are tests)
+$ python3 --version
+python3 -I -m unittest discover -s calc 2>&1 | tail -4
+Python 3.14.4
+----------------------------------------------------------------------
+Ran 13 tests in 0.000s
+
+OK
+
+check: the calculator tests pass: ok
+## step 3: size, then write time, for a 70 billion parameter model on one gp3 volume at its published maximum
+$ python3 -I calc/checkpoint_calc.py size --params 70e9
+python3 -I calc/checkpoint_calc.py write --size-gb 980 --mibs 2000 --writers 1
+python3 -I calc/checkpoint_calc.py write --size-gb 980 --mibs 2000 --writers 64
+7e+10 parameters
+  training-state  16 bytes/param  1,120.0 GB (1,043.1 GiB)
+  mixed-adam      14 bytes/param  980.0 GB (912.7 GiB)
+  optimizer-only  12 bytes/param  840.0 GB (782.3 GiB)
+  weights-bf16     2 bytes/param  140.0 GB (130.4 GiB)
+980 GB at 2000 MiB/s x 1 writer(s): 467 s (7.8 min)
+980 GB at 2000 MiB/s x 64 writer(s): 7.3 s
+
+## step 4: the Young and Daly interval, and what it does to training goodput (an example fleet, not a measurement)
+$ python3 -I calc/checkpoint_calc.py interval --write-s 60 --mtbf-h 10 --restart-s 300
+python3 -I calc/checkpoint_calc.py goodput --write-s 60 --mtbf-h 10 --restart-s 300
+python3 -I calc/checkpoint_calc.py goodput --write-s 60 --mtbf-h 10 --restart-s 300 --interval-s 7200
+Young  sqrt(2 C M)        = 2,078 s (34.6 min)
+Daly   sqrt(2 C (M + R))  = 2,087 s (34.8 min)
+interval 2,078 s (34.6 min): checkpoint cost 2.9%, failures 3.7%, training goodput 93.4%
+interval 7,200 s (120.0 min): checkpoint cost 0.8%, failures 10.8%, training goodput 88.3%
+
+## step 5: the Llama 3 figures, and a spare pool for 64 nodes
+$ python3 -I calc/checkpoint_calc.py llama3
+python3 -I calc/checkpoint_calc.py spares --nodes 64 --rate-per-node-day 0.00296 --repair-h 48 --risk 0.01
+python3 -I calc/checkpoint_calc.py spares --nodes 64 --rate-per-node-day 0.00296 --repair-h 168 --risk 0.01
+466 = 47 planned + 419 unexpected: True
+unexpected: 7.76 per day, one every 3.09 h
+hardware-attributed (78%): 327; per server per day (2048 servers): 0.00296
+64 nodes, mean 0.379 nodes down at once: 2 spare(s) keep P(more than 2 down) <= 1%
+64 nodes, mean 1.326 nodes down at once: 5 spare(s) keep P(more than 5 down) <= 1%
+
+## part B: a cluster of its own
+## step 6: kind create, one control-plane node and one worker, Pod Security restricted by default, etcd with fsync off (lab only)
+kubectl context: kind-p12-21-train
+the cluster was ready after 48 seconds
+
+$ kubectl get nodes
+NAME                         STATUS   ROLES           AGE   VERSION
+p12-21-train-control-plane   Ready    control-plane   27s   v1.37.0
+p12-21-train-worker          Ready    <none>          13s   v1.37.0
+
+## step 7: four namespaces, all restricted; the ranks' NetworkPolicy; the checkpoint volume
+$ kubectl apply -f netpol.yaml
+kubectl get ns "$NS" "$JSNS" "$TRNS" "$KQNS" -L pod-security.kubernetes.io/enforce
+kubectl get storageclass
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-training-group created
+persistentvolumeclaim/p12-21-ckpt created
+NAME             STATUS   AGE   ENFORCE
+p12-21-train     Active   0s    restricted
+p12-21-jobset    Active   0s    restricted
+p12-21-trainer   Active   0s    restricted
+p12-21-kueue     Active   0s    restricted
+NAME                 PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
+standard (default)   rancher.io/local-path   Delete          WaitForFirstConsumer   false                  23s
+
+## step 8: the training image, built here from 12.12's digest-pinned base and hash-pinned wheels, plus numpy
+$ docker build --progress=plain -t "$IMG" img 2>&1 | grep -E 'torch 2\.|ERROR' | sed 's/^#[0-9]* [0-9.]* //'
+docker image inspect "$IMG" --format '{{.Size}} bytes'
+kind load docker-image "$IMG" --name "$CLUSTER" --nodes "$W" >/dev/null 2>&1; echo "kind load exit=$?"
+torch 2.15.0+cpu numpy 2.5.5 gloo True
+323396938 bytes
+kind load exit=0
+
+the image was built and loaded in 94 seconds
+
+## step 9: install JobSet 0.13.1, refuse a RestartJob rule while its feature gate is off (deliberate), then turn the gate on
+$ helm install jobset "jobset-$JOBSET_V.tgz" -n "$JSNS" --wait -f jobset-values.yaml 2>&1 | grep -E '^(NAME|NAMESPACE|STATUS)'
+kubectl -n "$JSNS" get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image
+NAME: jobset
+NAMESPACE: p12-21-jobset
+STATUS: deployed
+NAME                                 READY   IMAGE
+jobset-controller-646d669d45-79pd7   true    registry.k8s.io/jobset/jobset:v0.13.1@sha256:f4cb85f3261bb141b94535e42a070f370459c6cd8ec07924705708bf7ca552aa
+
+$ kubectl apply --dry-run=server -f probe-restartjob.yaml 2>&1 | cut -c1-230
+The JobSet "probe" is invalid: <nil>: Internal error: RestartJob and RestartJobAndIgnoreMaxRestarts failure policy actions are not allowed when RestartJob feature gate is disabled
+
+$ helm upgrade jobset "jobset-$JOBSET_V.tgz" -n "$JSNS" --wait -f jobset-values.yaml 2>&1 | grep -E '^(STATUS|REVISION)'
+kubectl -n "$JSNS" rollout restart deploy 2>&1; kubectl -n "$JSNS" rollout status deploy --timeout=120s
+kubectl -n "$JSNS" get configmap -o jsonpath='{.items[0].data.controller_manager_config\.yaml}' | grep -A2 featureGates
+STATUS: deployed
+REVISION: 2
+deployment.apps/jobset-controller restarted
+Waiting for deployment "jobset-controller" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "jobset-controller" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "jobset-controller" rollout to finish: 1 old replicas are pending termination...
+deployment "jobset-controller" successfully rolled out
+featureGates:
+  RestartJob: true
+
+$ kubectl apply --dry-run=server -f probe-restartjob.yaml 2>&1 | cut -c1-200
+jobset.jobset.x-k8s.io/probe created (server dry run)
+
+## step 10: install Kubeflow Trainer 2.4.0 on the JobSet above (the chart's own JobSet is off), then a TrainJob that overrides the runtime's image
+$ helm install kubeflow-trainer "kubeflow-trainer-$TRAINER_V.tgz" -n "$TRNS" --wait --timeout 5m -f trainer-values.yaml 2>&1 | grep -E '^(NAME|NAMESPACE|STATUS)'
+kubectl -n "$TRNS" get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image
+kubectl get crd -o name | grep -E 'trainer.kubeflow.org|jobset'
+NAME: kubeflow-trainer
+NAMESPACE: p12-21-trainer
+STATUS: deployed
+NAME                                                  READY   IMAGE
+kubeflow-trainer-controller-manager-6c888bdc9-fbvhq   true    ghcr.io/kubeflow/trainer/trainer-controller-manager:v2.4.0@sha256:2bb1f9675207119ae59850db40325b7078a5edeb19db1d90d1cb8eba20522bc7
+customresourcedefinition.apiextensions.k8s.io/clustertrainingruntimes.trainer.kubeflow.org
+customresourcedefinition.apiextensions.k8s.io/jobsets.jobset.x-k8s.io
+customresourcedefinition.apiextensions.k8s.io/optimizationjobs.trainer.kubeflow.org
+customresourcedefinition.apiextensions.k8s.io/trainingruntimes.trainer.kubeflow.org
+customresourcedefinition.apiextensions.k8s.io/trainjobs.trainer.kubeflow.org
+
+$ kubectl apply -f runtime.yaml
+trainingruntime.trainer.kubeflow.org/torch-cpu created
+trainjob.trainer.kubeflow.org/first created
+
+$ kubectl -n "$NS" get trainjob first -o jsonpath='{range .status.conditions[*]}{.type}={.status} ({.reason}){"\n"}{end}'
+kubectl -n "$NS" get jobset first -o jsonpath='{.spec.failurePolicy}{"\n"}{.spec.replicatedJobs[0].template.spec.parallelism}{" pods in one Indexed Job, backoffLimit "}{.spec.replicatedJobs[0].template.spec.backoffLimit}{"\n"}'
+kubectl -n "$NS" get pods -l jobset.sigs.k8s.io/jobset-name=first -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,IMAGE:.spec.containers[0].image
+kubectl -n "$NS" get pod "$(tj0 first)" -o json | jq -r '.spec.containers[0].env[] | select(.name | startswith("PET_")) | "\(.name)=\(.value // .valueFrom.fieldRef.fieldPath)"'
+kubectl -n "$NS" logs "$(tj0 first)" | grep -E 'start|ckpt|done|peak_rss' | sed 's/^t=[0-9.]* //'
+Complete=True (AllJobsCompleted)
+{"maxRestarts":2,"restartStrategy":"Recreate"}
+2 pods in one Indexed Job, backoffLimit 0
+NAME                   PHASE       IMAGE
+first-node-0-0-9ggh4   Succeeded   p12-21/train:dev
+first-node-0-1-8vsmc   Succeeded   p12-21/train:dev
+PET_NNODES=2
+PET_NPROC_PER_NODE=1
+PET_NODE_RANK=metadata.annotations['batch.kubernetes.io/job-completion-index']
+PET_MASTER_ADDR=first-node-0-0.first
+PET_MASTER_PORT=29500
+world=2 start step=0 (no checkpoint)
+world=2 ckpt step-000020 mode=sync blocked_s=0.18 wsum=-368.710633
+world=2 ckpt step-000040 mode=sync blocked_s=0.23 wsum=-87.987362
+world=2 done step=40
+rank=0 peak_rss_mib=391
+
+## step 11: the cost of a checkpoint, synchronous then asynchronous (75 MiB of state, the writer throttled to 20 MiB/s: a stand-in for a slow tier)
+mode=sync
+ckpt step-000010 mode=sync blocked_s=3.61 wsum=-6147.669981
+ckpt step-000020 mode=sync blocked_s=3.61 wsum=-7038.685648
+ckpt step-000030 mode=sync blocked_s=3.62 wsum=-7324.134428
+ckpt step-000040 mode=sync blocked_s=3.62 wsum=-7010.522376
+0.564 s per step over 42 steps, saves included
+mode=async
+ckpt step-000010 mode=async blocked_s=0.05 wsum=-6147.669981
+ckpt-done step-000010 total_s=3.61
+ckpt step-000020 mode=async blocked_s=0.03 wsum=-7038.685648
+ckpt-done step-000020 total_s=3.61
+ckpt step-000030 mode=async blocked_s=0.02 wsum=-7324.134428
+ckpt-done step-000030 total_s=3.62
+ckpt step-000040 mode=async blocked_s=0.03 wsum=-7010.522376
+ckpt-done step-000040 total_s=3.62
+0.411 s per step over 42 steps, saves included
+
+## step 12: group restart. Two child Jobs of one Pod each, backoffLimit 0, no rules, maxRestarts 2. Delete a rank: the default RestartJobSet recreates both Jobs
+$ kubectl -n "$NS" get jobset grp -o jsonpath='{.spec.failurePolicy}{"\n"}'
+js_status grp
+{"maxRestarts":2,"restartStrategy":"Recreate"}
+{"restarts":0,"restartsCountTowardsMax":null,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":[]}
+
+--- kill 1: the rank 1 Pod is deleted (a plain delete, not an eviction)
+world=2 resumed step=30 saved_world=2 from=step-000030 load_s=0.12 wsum=-302.252152
+the old rank 0 logged step 30 last; the new one resumed at step 30: 0 steps lost; 7 s from the kill to the first new step
+Pod UIDs before: 9ecce174 45b9b3b2
+Pod UIDs after:  7ba76464 9ab971a4 (both ranks are new: the survivor was recreated too)
+{"restarts":1,"restartsCountTowardsMax":1,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":[]}
+--- kill 2: the rank 1 Pod is deleted (a plain delete, not an eviction)
+world=2 resumed step=40 saved_world=2 from=step-000040 load_s=0.12 wsum=-87.987362
+the old rank 0 logged step 49 last; the new one resumed at step 40: 9 steps lost; 6 s from the kill to the first new step
+Pod UIDs before: 7ba76464 9ab971a4
+Pod UIDs after:  a564ea35 49d90efe (both ranks are new: the survivor was recreated too)
+{"restarts":2,"restartsCountTowardsMax":2,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":[]}
+--- kill 3, deliberate: a third failure goes past maxRestarts
+$ js_status grp
+kubectl -n "$NS" get events --field-selector involvedObject.kind=JobSet,involvedObject.name=grp -o custom-columns=REASON:.reason,MESSAGE:.message | cut -c1-150
+kubectl -n "$NS" get events --field-selector involvedObject.kind=Job -o custom-columns=REASON:.reason,MESSAGE:.message | sort | uniq -c
+{"restarts":2,"restartsCountTowardsMax":2,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":["Failed/ReachedMaxRestarts"]}
+REASON                             MESSAGE
+DefaultFailurePolicy               applying RestartJobSet failure policy action (first failed job: grp-rank-1)
+RestartJobSetFailurePolicyAction   applying RestartJobSet failure policy action (first failed job: grp-rank-1)
+JobsReady                          all jobs are ready
+DefaultFailurePolicy               applying RestartJobSet failure policy action (first failed job: grp-rank-1)
+RestartJobSetFailurePolicyAction   applying RestartJobSet failure policy action (first failed job: grp-rank-1)
+JobsReady                          all jobs are ready
+ReachedMaxRestarts                 jobset failed due to reaching max number of restarts (first failed job: grp-rank-1)
+JobSetFailed                       jobset failed
+      3 BackoffLimitExceeded   Job has reached the specified backoff limit
+      5 Completed              Job completed
+      1 REASON                 MESSAGE
+      1 SuccessfulCreate       Created pod: async-rank-0-0-2dkwm
+      1 SuccessfulCreate       Created pod: async-rank-1-0-5sr2g
+      1 SuccessfulCreate       Created pod: first-node-0-0-9ggh4
+      1 SuccessfulCreate       Created pod: first-node-0-1-8vsmc
+      1 SuccessfulCreate       Created pod: grp-rank-0-0-8sdkg
+      1 SuccessfulCreate       Created pod: grp-rank-0-0-jv8gd
+      1 SuccessfulCreate       Created pod: grp-rank-0-0-lj4zq
+      1 SuccessfulCreate       Created pod: grp-rank-1-0-7m8dg
+      1 SuccessfulCreate       Created pod: grp-rank-1-0-cslsk
+      1 SuccessfulCreate       Created pod: grp-rank-1-0-mcdsv
+      1 SuccessfulCreate       Created pod: sync-rank-0-0-rpqn7
+      1 SuccessfulCreate       Created pod: sync-rank-1-0-76j8s
+
+## step 13: restore the 2-rank checkpoint of step 12 on ONE rank (the saved world size is 2, the new one is 1)
+$ kubectl -n "$NS" logs "$(pod_of restore1 0)" | grep -E 'resumed|done' | sed 's/^t=[0-9.]* //'
+world=1 resumed step=60 saved_world=2 from=step-000060 load_s=0.13 wsum=414.693626
+world=1 done step=60
+
+the 2-rank run logged for step-000060: wsum=414.693626; the 1-rank restore read: wsum=414.693626
+check: the weights restored at world size 1 equal the weights saved at world size 2: ok
+## step 14: eviction without spending the budget. podFailurePolicy FailJob on DisruptionTarget, and a JobSet rule on the reason PodFailurePolicy; maxRestarts 1
+--- eviction 1 through the Eviction API
+["DisruptionTarget/EvictionByEvictionAPI/True"]
+the old rank 0 logged step 30 last; the new one resumed at step 30: 0 steps lost; 7 s from the kill to the first new step
+{"restarts":1,"restartsCountTowardsMax":null,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":[]}
+--- eviction 2 through the Eviction API
+["DisruptionTarget/EvictionByEvictionAPI/True"]
+the old rank 0 logged step 54 last; the new one resumed at step 50: 4 steps lost; 6 s from the kill to the first new step
+{"restarts":2,"restartsCountTowardsMax":null,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":[]}
+--- a plain delete of the same Pod: no DisruptionTarget, so the default RestartJobSet applies and spends the budget
+"DisruptionTarget conditions on the deleted Pod: 0"
+$ js_status evict
+{"restarts":3,"restartsCountTowardsMax":1,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":[]}
+
+--- a second plain delete, deliberate: maxRestarts 1 is now spent
+$ js_status evict
+{"restarts":3,"restartsCountTowardsMax":1,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":["Failed/ReachedMaxRestarts"]}
+
+## step 15: torchrun elastic. c10d, --nnodes=1:2, one child Job per rank, one rule: RestartJob on the rank Jobs
+--- the worker node is cordoned (no capacity for a replacement), then rank 1 is force-deleted: a lost node, not a clean exit; rank 0's Pod is el-rank-0-0-bzvfg
+$ kubectl -n "$NS" logs "$p0" | grep -E 'resumed|start step' | sed 's/^t=[0-9.]* //'
+kubectl -n "$NS" get pods -l jobset.sigs.k8s.io/jobset-name=el -o custom-columns=NAME:.metadata.name,PHASE:.status.phase
+js_status el
+world=2 start step=0 (no checkpoint)
+world=1 resumed step=20 saved_world=2 from=step-000020 load_s=0.13 wsum=-368.710633
+NAME                PHASE
+el-rank-0-0-bzvfg   Running
+el-rank-1-0-7ljdg   Pending
+{"restarts":0,"restartsCountTowardsMax":null,"jobRestarts":[{"rj":"rank","restarts":[0,1],"countTowardsMax":[0,1]}],"conditions":[]}
+
+--- the node is uncordoned: the recreated rank 1 Pod starts, joins the rendezvous, and rank 0 restarts its worker to admit it
+$ kubectl -n "$NS" logs "$p0" | grep -E 'resumed|start step' | sed 's/^t=[0-9.]* //'
+echo "rank 0 is still Pod $p0: $([ "$(pod_of el 0)" = "$p0" ] && echo yes || echo no)"
+js_status el
+world=2 start step=0 (no checkpoint)
+world=1 resumed step=20 saved_world=2 from=step-000020 load_s=0.13 wsum=-368.710633
+world=2 resumed step=40 saved_world=1 from=step-000040 load_s=0.12 wsum=-307.947813
+rank 0 is still Pod el-rank-0-0-bzvfg: yes
+{"restarts":0,"restartsCountTowardsMax":null,"jobRestarts":[{"rj":"rank","restarts":[0,1],"countTowardsMax":[0,1]}],"conditions":[]}
+
+--- kill the store host (rank 0) the same way, deliberate: what happens to the survivor
+the survivor's last words, from rank 1's log:
+    raise RendezvousConnectionError(
+torch.distributed.elastic.rendezvous.api.RendezvousConnectionError: The connection to the C10d store has failed. See inner exception for details.
+$ kubectl -n "$NS" get pods -l jobset.sigs.k8s.io/jobset-name=el -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,CREATED:.metadata.creationTimestamp
+js_status el
+kubectl -n "$NS" logs "$(pod_of el 0)" | grep -E 'resumed|start step' | sed 's/^t=[0-9.]* //' | tail -2
+NAME                PHASE     CREATED
+el-rank-0-0-bhbpc   Running   2026-12-21T21:29:37Z
+el-rank-1-0-cs5p4   Running   2026-12-21T21:29:40Z
+{"restarts":0,"restartsCountTowardsMax":null,"jobRestarts":[{"rj":"rank","restarts":[1,2],"countTowardsMax":[1,2]}],"conditions":[]}
+world=2 resumed step=40 saved_world=1 from=step-000040 load_s=0.13 wsum=-307.947813
+
+## step 16: a hung rank. SIGSTOP on one rank's worker; the other blocks in all-reduce until the process-group timeout (20 s) raises
+$ kubectl -n "$NS" exec "$(pod_of hang 1)" -- sh -c 'kill -STOP $(cat /tmp/worker.pid) && echo "rank 1 worker stopped"'
+rank 1 worker stopped
+
+world=2 resumed step=30 saved_world=2 from=step-000030 load_s=0.15 wsum=-302.252152
+the old rank 0 logged step 32 last; the new one resumed at step 30: 2 steps lost; 35 s from the kill to the first new step
+rank 0 said, before its Pod was replaced:
+rank=0 collective failed: [/__w/pytorch/pytorch/third_party/gloo/gloo/transport/tcp/unbound_buffer.cc:129] Timed out waiting 20000ms for send oper
+[rank0]: RuntimeError: [/__w/pytorch/pytorch/third_party/gloo/gloo/transport/tcp/unbound_buffer.cc:129] Timed out waiting 20000ms for send operation to complete
+{"restarts":1,"restartsCountTowardsMax":1,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":[]}
+--- the outer bound: the process-group timeout is 600 s, so only the child Job's activeDeadlineSeconds (75 s) ends the hang
+a child Job failed with DeadlineExceeded 62 s after the stop
+$ kubectl -n "$NS" get events --field-selector involvedObject.kind=Job -o custom-columns=REASON:.reason,MESSAGE:.message | grep DeadlineExceeded | head -n 2 | cut -c1-140
+js_status hang2
+DeadlineExceeded       Job was active longer than specified deadline
+{"restarts":1,"restartsCountTowardsMax":1,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":["RestartingJobSet/DefaultFailurePolicy"]}
+
+## step 17: a SIGTERM flush. Every rank saves at the next step and exits 143; first inside the grace period, then with a grace period (2 s) shorter than the save (75 MiB at 20 MiB/s)
+--- delete a rank with a grace period of 30 s, while rank 0 is at step 47
+world=2 resumed step=48 saved_world=2 from=step-000048 load_s=0.16 wsum=-6942.111712
+the old rank 0 logged step 48 last; the new one resumed at step 48: 0 steps lost; 12 s from the kill to the first new step
+NAME                  PHASE
+term-rank-0-0-h6gh5   Running
+term-rank-1-0-7hlrr   Running
+{"restarts":1,"restartsCountTowardsMax":1,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":[]}
+the old rank 0 logged: ckpt step-000048 mode=sync blocked_s=3.61 wsum=-6942.111712
+the old rank 0 logged: saved-on-sigterm step=48 took_s=3.66
+in the run directory: latest step-000040 step-000048 (latest: step-000048)
+--- delete a rank with a grace period of 2 s, while rank 0 is at step 69
+world=2 resumed step=48 saved_world=2 from=step-000048 load_s=0.16 wsum=-6942.111712
+the old rank 0 logged step 70 last; the new one resumed at step 48: 22 steps lost; 11 s from the kill to the first new step
+NAME                  PHASE
+term-rank-0-0-jx4l2   Running
+term-rank-1-0-x9zx9   Running
+{"restarts":2,"restartsCountTowardsMax":2,"jobRestarts":[{"rj":"rank","restarts":null,"countTowardsMax":null}],"conditions":[]}
+the old rank 0 logged: [rank0]:     t1 = time.time(); save("sync"); log(f"saved-on-sigterm step={app.step} took_s={time.time() - t1:.2f}")
+in the run directory: latest step-000040 step-000048 step-000070.partial (latest: step-000048)
+## step 18: Kueue 0.21.1, with the Job, JobSet and TrainJob integrations (the TrainJob CRD exists, so Kueue can register it)
+$ helm install kueue "kueue-$KUEUE_V.tgz" -n "$KQNS" --wait --timeout 5m -f kueue-values.yaml 2>&1 | grep -E '^(NAME|NAMESPACE|STATUS)'
+kubectl -n "$KQNS" rollout status deploy/kueue-controller-manager --timeout=180s
+kubectl -n "$KQNS" get configmap kueue-manager-config -o jsonpath='{.data.controller_manager_config\.yaml}' | grep -A4 'integrations'
+NAME: kueue
+NAMESPACE: p12-21-kueue
+STATUS: deployed
+deployment "kueue-controller-manager" successfully rolled out
+integrations:
+  frameworks:
+  - batch/job
+  - jobset.x-k8s.io/jobset
+  - trainer.kubeflow.org/trainjob
+
+$ kubectl apply -f queues.yaml
+kubectl get clusterqueue p12-21-cq
+resourceflavor.kueue.x-k8s.io/p12-21-default unchanged
+clusterqueue.kueue.x-k8s.io/p12-21-cq unchanged
+localqueue.kueue.x-k8s.io/p12-21-lq unchanged
+workloadpriorityclass.kueue.x-k8s.io/p12-21-low unchanged
+workloadpriorityclass.kueue.x-k8s.io/p12-21-high unchanged
+NAME        COHORT   PENDING WORKLOADS
+p12-21-cq            0
+
+## step 19: a low-priority TrainJob is admitted through the queue and trains; then a high-priority Job needs the quota and preempts it
+--- the footprint with Kueue, Trainer, JobSet and both ranks running
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$CLUSTER-control-plane" "$W"
+cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
+docker exec "$W" crictl stats -o json 2>/dev/null | jq -r '.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p12-21")) | "\(.attributes.labels["io.kubernetes.pod.name"]) \(.attributes.metadata.name) \((.memory.workingSetBytes.value | tonumber) / 1048576 | floor) MiB"' | awk '{print; t += $3} END {print "working set of these Pods, in total: " t " MiB"}'
+wl queued
+p12-21-train-control-plane 1.084GiB / 15.61GiB
+p12-21-train-worker 1.278GiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=483
+full avg10=0.00 avg60=0.00 avg300=0.00 total=409
+jobset-controller-74cc64bbd8-zbrrq controller 22 MiB
+queued-node-0-0-8gmqk node 444 MiB
+kueue-controller-manager-74f6c799c6-vhgkk manager 61 MiB
+kubeflow-trainer-controller-manager-6c888bdc9-fbvhq manager 32 MiB
+queued-node-0-1-hb4wj node 460 MiB
+working set of these Pods, in total: 1019 MiB
+TrainJob/queued priority=100: QuotaReserved(QuotaReserved) Admitted(Admitted) PodsReady(Started)
+
+--- the urgent Job is submitted at rank 0's step 36
+$ wl queued
+wl urgent
+kubectl -n "$NS" get trainjob queued -o jsonpath='suspend={.spec.suspend}{"\n"}'
+kubectl -n "$NS" get pods -l jobset.sigs.k8s.io/jobset-name=queued -o name | wc -l
+TrainJob/queued priority=100: Evicted(Preempted) Preempted(InClusterQueue) Requeued(Preempted)
+Job/urgent priority=1000: QuotaReserved(QuotaReserved) Admitted(Admitted)
+suspend=true
+0
+
+$ wl queued
+echo "$R" | sed 's/^t=[0-9.]* //'
+TrainJob/queued priority=100: QuotaReserved(QuotaReserved) Admitted(Admitted) Requeued(Preempted) PodsReady(Started)
+world=2 resumed step=30 saved_world=2 from=step-000030 load_s=0.12 wsum=-302.252152
+
+preempted at step 36; resumed at step 30: the steps since the last checkpoint were lost (this run has no SIGTERM flush)
+## step 20: the footprint at the end, and the volume
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$CLUSTER-control-plane" "$W"
+cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
+docker exec "$W" du -sh /var/local-path-provisioner
+docker image inspect "$IMG" --format 'training image {{.Size}} bytes'
+p12-21-train-control-plane 1.065GiB / 15.61GiB
+p12-21-train-worker 1.28GiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=484
+full avg10=0.00 avg60=0.00 avg300=0.00 total=410
+844M    /var/local-path-provisioner
+training image 323396938 bytes
+
+## step 21: clean up (the cluster, the image and the work directory go with the script)
+checks failed: 0

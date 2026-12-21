@@ -1,0 +1,9 @@
+# Requirements added to 12-12-requirements.txt for lab 12-21 (examples/security-lab/labs/12-21.sh).
+# The lab builds its training image from both files together, with pip's --require-hashes:
+# the recipe of chapter 12.12 plus numpy. torch.distributed.checkpoint gathers objects with
+# torch.distributed.gather_object, which calls Tensor.numpy(); without numpy the first save
+# fails with "RuntimeError: Numpy is not available". Resolved on 2026-12-21 for CPython 3.12
+# on Linux, x86_64 and aarch64; each hash is the SHA-256 of a wheel on PyPI.
+numpy==2.5.5 \
+    --hash=sha256:704d819265e5d1064d932968e9ee85fff2103ccc78c05b878c06943ba27b8507 \
+    --hash=sha256:a0750f2156d53446caca85663d0b65d67214e1664b9050454a731ea1418d176a
