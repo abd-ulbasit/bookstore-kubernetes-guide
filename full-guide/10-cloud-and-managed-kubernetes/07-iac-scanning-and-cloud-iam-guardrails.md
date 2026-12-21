@@ -4,8 +4,9 @@
 > role a Pod uses to reach the cloud. A plan-time test and a guardrail over the
 > plan JSON catch it. The lab also keeps a secret out of Terraform state,
 > refactors with `moved` and `import` blocks. The chapter then sets out the
-> order in which AWS evaluates IAM policy, from the documentation. The lab
-> needs no cloud account.
+> order in which AWS evaluates IAM policy, from the documentation. The chapter
+> then sets the provider security services for EKS, GKE and AKS side by side.
+> The lab needs no cloud account.
 
 **Estimated time:** ~40 min read · ~15 min hands-on (the script runs about 3
 min on a runner, longer on a slow link)
@@ -27,8 +28,9 @@ OIDC to AWS, and drift)
 - use `moved` and `import` blocks, and plan 0 destroy and 0 replace
 - say the order in which AWS checks explicit deny, SCP, resource policy,
   identity policy, permissions boundary and session policy
-- for EKS, GKE and AKS, name the audit-log service, the node sensor and the
-  admission service, and say what each costs per unit
+- for EKS, GKE and AKS, name the audit-log service and the node sensor of
+  each provider and the unit it is billed in, and name Azure Policy as the AKS
+  admission service
 
 <!-- tags: security, devsecops, iac, terraform, trivy, checkov, tflint, terraform-test, iam, permission-boundary, scp, passrole, workload-identity-federation, cspm, falco, eks, gke, aks, gatekeeper -->
 
@@ -1652,7 +1654,8 @@ before you rely on it.
   Security Command Center, the GKE posture dashboard, Defender for Containers
   and Azure Policy for Kubernetes. No account and no cluster were used. Each
   row of the table under "Provider security services on EKS, GKE and AKS"
-  is from the vendor page cited in Further reading.
+  is from the vendor pages cited in Further reading and from [14.13][p14-13]
+  and [14.17][p14-17].
 - **TerraGoat, CloudGoat and IAM Vulnerable**, the public attack-path
   repositories ([TerraGoat][terragoat], [CloudGoat][cloudgoat], [IAM
   Vulnerable][iam-vulnerable]). None was run. The lab's own weak fixture
@@ -1893,7 +1896,9 @@ checks and admission. The vendor pages were read on 2026-12-21, not run. No
 account was used and no cluster was created. Each vendor changed these
 products in 2025 or 2026, so read the page again before a decision. The AWS
 account baseline is in [14.17][p14-17]. The Falco, Tetragon and GuardDuty
-runtime matrix is in [14.13][p14-13].
+runtime matrix is in [14.13][p14-13]. The table has an admission row only for
+AKS. On EKS and GKE it lists no provider admission service, none was read, and
+admission there is Gatekeeper or Kyverno from [05.07][p05-07].
 
 Each row is one service. The cost column uses the unit that the page uses.
 
@@ -1903,10 +1908,10 @@ Each row is one service. The cost column uses the unit that the page uses.
 | GuardDuty Runtime Monitoring | File access, process and network events, from the `aws-guardduty-agent` add-on ([Runtime Monitoring][aws-gd-rm]) | As the row above | Per vCPU; the rate is in [14.17][p14-17] | Same layer. Add-on CPU 200m to 1000m, memory 256 Mi to 1024 Mi ([EKS support][aws-gd-rm-eks]) |
 | Security Hub CSPM with Config | Standards checks on AWS resources, which need Config recording ([Security Hub CSPM][aws-shub], [Config][aws-config]) | ASFF findings. The Security Hub that went GA on 2025-12-02 correlates them with GuardDuty and Inspector ([announcement][aws-shub-ga]) | 30-day trial; rates not read | None. The Config page lists AWS resources, not Kubernetes objects |
 | Inspector | Vulnerabilities in ECR images, EC2 instances and Lambda functions ([Inspector][aws-inspector]) | Console, EventBridge and Security Hub CSPM, if enabled | Rates not read | None. The page lists no running Pods |
-| SCC Event Threat Detection | Kubernetes rules over GKE Admin Activity and Data Access logs ([Event Threat Detection][gcp-etd]) | SCC, with export to Pub/Sub or BigQuery ([export][gcp-scc-export]) | Premium and Enterprise only ([tiers][gcp-scc-tiers]). Premium: 5% of projected annual spend with a $15,000 minimum, or metered per asset type ([pricing][gcp-scc-pricing]) | Audit layer, as in the GuardDuty EKS Protection row. It reads logs, not nodes |
+| SCC Event Threat Detection | Kubernetes rules over GKE Admin Activity and Data Access logs ([Event Threat Detection][gcp-etd]) | SCC, with export to Pub/Sub or BigQuery ([export][gcp-scc-export]) | Premium and Enterprise only ([tiers][gcp-scc-tiers]). Premium pay-as-you-go: $0.0071 per vCPU-hour of Compute Engine at project level and $0.0057 at organization level; GKE Standard worker nodes count under Compute Engine, Autopilot has its own rate. Or a subscription at 5% of projected annual Google Cloud spend, $15,000 minimum ([pricing][gcp-scc-pricing], read 2026-12-21, rates rechecked 2026-12-22) | Audit layer, as in the GuardDuty EKS Protection row. It reads logs, not nodes |
 | SCC Container Threat Detection | Reverse shells and container escapes; added-binary detection is off by default ([overview][gcp-ctd-overview]) | SCC, and optionally Cloud Logging | Premium and Enterprise, on by default with them | Same layer. Runs `container-watcher` in `kube-system` ([use page][gcp-ctd-use]) |
-| GKE configuration auditing | Workloads against a subset of the Pod Security Standards, and RBAC bindings to `system:anonymous`, `system:authenticated` or `system:unauthenticated` ([configuration scanning][gke-config]) | Console and Cloud Logging | No extra charge; Logging entries are billed | None. It runs on Google's infrastructure, not your nodes |
-| Defender for Containers, control plane | Threat detection from the audit log, posture and image assessment, with no in-cluster component ([introduction][az-dfc-intro], [architecture][az-dfc-arch]) | Defender for Cloud and Defender XDR. Export to Log Analytics, Event Hubs or a SIEM ([continuous export][az-continuous-export]) | Per vCore of worker nodes; the pricing page shows no rate in the text read, so check the live page ([pricing][az-dfc-price]) | Audit layer, as above. It reads the audit log |
+| GKE configuration auditing | Workloads against a subset of the Pod Security Standards, and RBAC bindings to `system:anonymous`, `system:authenticated` or `system:unauthenticated` ([configuration scanning][gke-config]) | Console and Cloud Logging, and SCC when it is activated ([dashboard][gke-posture]) | No extra charge; Logging entries are billed | None. It runs on Google's infrastructure, not your nodes |
+| Defender for Containers, control plane | Threat detection from the audit log, posture and image assessment, with no in-cluster component ([introduction][az-dfc-intro], [architecture][az-dfc-arch]) | Defender for Cloud and Defender XDR. Export to Log Analytics, Event Hubs or a SIEM ([continuous export][az-continuous-export]) | Per vCore of worker nodes: 0.00941 USD per vCore-hour in eastus, about $6.87 per vCore-month at 730 hours (SKU "Standard vCore", [Azure Retail Prices API][az-retail-api], read 2026-12-22). Image assessment is billed separately ([pricing][az-dfc-price]) | Audit layer, as above. It reads the audit log |
 | Defender for Containers, sensor | Runtime threat detection from an eBPF DaemonSet ([architecture][az-dfc-arch]) | As the row above | As the row above | Same layer. Pods in `kube-system` with `SYS_ADMIN`, `SYS_RESOURCE` and `SYS_PTRACE`; limits cannot be set |
 | Azure Policy for Kubernetes | Admission through Gatekeeper v3, with the effects audit, deny, disabled and mutate ([Policy for Kubernetes][az-policy-k8s]) | Azure Policy compliance, scanned every 15 minutes | No charge for Azure Policy on Azure resources. The AKS add-on is not named there ([pricing][az-policy-price]) | None. Same layer as Gatekeeper in [05.07][p05-07] |
 
@@ -1917,28 +1922,37 @@ Each row is one service. The cost column uses the unit that the page uses.
    runs on Google's side and checks a subset of the Pod Security Standards
    ([dashboard][gke-posture], [configuration scanning][gke-config]). Both
    workload vulnerability scanning tiers are deprecated, removed on
-   2025-07-31 and 2026-06-16, and the page names no replacement. A dashboard
-   with no vulnerability results is not evidence of a clean cluster. The
+   2025-07-31 and 2026-06-16. The deprecation page defers to the [removal
+   page][gke-vuln-removal], which lists Artifact Analysis container scanning,
+   SCC Artifact Registry vulnerability assessment and Vulnerability
+   Assessment for Google Cloud (Preview, which covers GKE Standard nodes and
+   Autopilot or Standard images even outside Artifact Registry). Their tiers
+   and rates were not read from their own pages, so the table has no row for
+   them. A dashboard with no vulnerability results is not evidence of a clean
+   cluster. The
    dashboard's GKE threat detection was removed on 2025-03-31 and replaced by
    SCC. Security Health Analytics is disabled for new activations, and its
    [page][gcp-shas] points to [Compliance Manager][gcp-cm]. The dashboard as
    a whole has no release stage on its page, so write "not stated", never
    "GA". The Enterprise tier shuts down on 2027-05-21 ([tiers][gcp-scc-tiers]).
 
-2. **Cost units do not compare.** Each row uses its own unit: per vCPU for
-   GuardDuty Runtime Monitoring ([14.17][p14-17]), per audit event for
-   EKS Protection ([14.13][p14-13]), a percentage of projected Google Cloud
-   spend with a minimum for SCC Premium, per vCore of worker nodes for
-   Defender, and no charge for GKE configuration auditing or Azure Policy.
-   The Defender page does not say whether a vCore and a vCPU are the same
-   unit. To compare a sensor, count the nodes and their vCPUs in your own
-   cluster and apply the row's unit. The Defender control-plane row sits
-   beside the audit-log services, which are billed by events, not by nodes.
-   An SCC percentage is measured against spend, not nodes, so it cannot sit
-   beside the other rows.
+2. **Cost units mostly do not compare.** Each row uses its own unit: per
+   vCPU for GuardDuty Runtime Monitoring ([14.17][p14-17]), per audit event
+   for EKS Protection ([14.13][p14-13]), per vCPU-hour of Compute Engine for
+   SCC Premium pay-as-you-go, per vCore of worker nodes for Defender, and no
+   charge for GKE configuration auditing or Azure Policy. SCC Premium
+   pay-as-you-go is a per-vCPU-hour unit (about $5.18 per vCPU-month at
+   $0.0071 and 730 hours), so it can be compared with GuardDuty Runtime
+   Monitoring. Only the SCC subscription is a percentage of spend, and it
+   cannot be compared with a per-node unit. The Defender page does not say
+   whether a vCore and a vCPU are the same unit. To compare a sensor, count
+   the nodes and their vCPUs in your own cluster and apply the row's unit.
+   Only GuardDuty EKS Protection bills the audit-log layer by event.
+   Defender bills it per vCore of worker nodes, so those two rows differ even
+   though both read the audit log.
 
-3. **The sensors are DaemonSets with elevated rights in namespaces you must
-   exempt.** The lab cluster exempts `kube-system` from the `restricted`
+3. **The GKE and AKS sensors run with elevated rights, and every sensor
+   namespace needs a decision.** The lab cluster exempts `kube-system` from the `restricted`
    default, as [00.07][p00-07] sets it up. The [05.08][p05-08] lab
    transcript (`evidence/05-08.txt`) shows, in its first recording, that
    the only DaemonSets in `kube-system` are `kindnet` and `kube-proxy`
@@ -1952,11 +1966,18 @@ Each row is one service. The cost column uses the unit that the page uses.
    `SYS_RESOURCE` and `SYS_PTRACE` in `kube-system`
    ([architecture][az-dfc-arch]). The GuardDuty agent on EKS is the
    DaemonSet `aws-guardduty-agent` in the `amazon-guardduty` namespace
-   ([coverage page][aws-gd-rm-cov]), so that namespace needs its own
-   registry entry. Each provider sensor is therefore an exception that the
-   registry must record. Write it into the exception registry in
-   [05.09][p05-09], with an owner and an expiry, as Falco's namespace does
-   in [05.08][p05-08]. The same transcript shows two Falco rules firing:
+   ([coverage page][aws-gd-rm-cov]). No AWS page read states the agent's
+   securityContext. Read the rendered add-on and the namespace's Pod Security
+   level (`kubectl -n amazon-guardduty get ds aws-guardduty-agent -o yaml`)
+   before deciding whether it needs an exception. The Google and Microsoft
+   sensors are exceptions the registry must record. The AWS agent is one if
+   its securityContext or its namespace's level says so. Record each with a
+   reason and an expiry ([05.09][p05-09]), as [05.08][p05-08] does for
+   Falco's namespace, and name the owner under "Who approves an exception"
+   in 05.09. The registry holds namespaces labelled above `restricted`, and
+   it has no entry type for a DaemonSet. For `kube-system` and any namespace
+   the cluster config exempts, the exemption itself is the exception to
+   record, not a namespace label. The same transcript shows two Falco rules firing:
    "Terminal shell in container" and "Read sensitive file untrusted". A
    provider sensor has its own rule set, and that rule set decides what
    fires. No page read gives a supported way to run a cloud sensor beside
@@ -1968,18 +1989,18 @@ Each row is one service. The cost column uses the unit that the page uses.
    record and test, not a default. Test the pair on a non-production node
    pool first.
 
-4. **Where each layer stops.** EKS Fargate has no GuardDuty runtime
-   monitoring, and neither do EKS Hybrid Nodes ([EKS support][aws-gd-rm-eks]).
-   For Fargate, see [10.01][p10-01]; the AWS EKS-support page is the source
-   for Auto Mode and Hybrid Nodes. The node OS that Container Threat
+4. **Where each layer stops.** The EKS-support page says Runtime
+   Monitoring supports EC2 nodes and EKS Auto Mode, and does not support
+   Fargate or Hybrid Nodes ([EKS support][aws-gd-rm-eks]). The node OS that Container Threat
    Detection lists is Container-Optimized OS or Ubuntu, each with a minimum
    GKE version ([use page][gcp-ctd-use]). Defender reaches EKS and GKE
    through a cloud connector and Azure Arc, with its sensor as an Arc
    extension ([deployment][az-dfc-deploy]). Azure Policy for Kubernetes
    supports Arc-enabled clusters through an Arc extension
    ([Policy for Kubernetes][az-policy-k8s]). Defender connects EKS and GKE
-   clusters to Arc, but the Policy page does not name EKS or GKE as
-   targets, so test it before relying on it. The built-in pod security
+   clusters to Arc. The Defender architecture page lists the Azure Policy pod
+   as an Arc extension on EKS and GKE ([architecture][az-dfc-arch]); the
+   Policy page itself does not name them, so test it before relying on it. The built-in pod security
    baseline initiative is assigned with effect audit, so blocking needs the
    effect changed to deny ([Policy on AKS][az-policy-aks]), and the
    recommended exclusions include `kube-system`. The file-monitoring
@@ -2142,21 +2163,24 @@ The review checklist for an infrastructure change:
 - [ ] `iam:PassRole` is scoped to one role and one service.
 - [ ] No trust policy accepts a wildcard subject.
 - [ ] Every skip carries a reason, an owner and an expiry.
-- [ ] Each runtime sensor DaemonSet has a registry entry with an owner and an
-  expiry.
+- [ ] Each runtime sensor namespace has a recorded exception with a reason,
+  an expiry and a named owner.
 - [ ] Each provider detection service has a destination for its findings and
   an owner.
 
 List the DaemonSets in every namespace. A managed sensor is listed too, so
-each name needs a registry entry, and so does its namespace.
+each name and its namespace needs a decision: an exception to record, or a
+note that its Pod Security level already admits it.
 
 ```bash
+kubectl -n kube-system get daemonset -o name
 kubectl get daemonset -A -o name
 ```
 
-On the lab kind cluster this prints `daemonset.apps/kindnet` and
-`daemonset.apps/kube-proxy`, as the [05.08][p05-08] transcript shows. A cloud
-sensor appears in the same list: `container-watcher` on GKE,
+In `kube-system` the [05.08][p05-08] transcript shows only
+`daemonset.apps/kindnet` and `daemonset.apps/kube-proxy` on the lab kind
+cluster. The second command lists every namespace; run it on a cloud cluster.
+A cloud sensor appears in that list: `container-watcher` on GKE,
 `microsoft-defender-collector-ds` on AKS and `aws-guardduty-agent` on EKS.
 
 ## Test your understanding
@@ -2296,10 +2320,13 @@ sensor appears in the same list: `container-watcher` on GKE,
 
    No. The dashboard cannot show that the cluster is clean. Workload
    vulnerability scanning was deprecated in both tiers, with removal on
-   2025-07-31 and 2026-06-16, and the page names no replacement
-   ([deprecations][gke-posture-dep]). Configuration auditing is not on that
-   list, and it still reports ([configuration scanning][gke-config]). Scan
-   images in CI, or with the Trivy Operator in [05.08][p05-08]. This was
+   2025-07-31 and 2026-06-16 ([deprecations][gke-posture-dep]). The
+   deprecation page defers to the [removal page][gke-vuln-removal], which
+   lists Artifact Analysis container scanning, SCC Artifact Registry
+   vulnerability assessment and Vulnerability Assessment for Google Cloud
+   (Preview). Configuration auditing is not on that list, and it still
+   reports ([configuration scanning][gke-config]). Use one of those three,
+   scan images in CI, or use the Trivy Operator in [05.08][p05-08]. This was
    cited, not run.
 
    </details>
@@ -2309,19 +2336,14 @@ sensor appears in the same list: `container-watcher` on GKE,
    you?**
    <details><summary>Show answer</summary>
 
-   Write the sensor's DaemonSet, its namespace and its capabilities into the
-   exception registry, with an owner and an expiry. Falco's namespace in
-   [05.08][p05-08] shows the form. Google's watcher is labelled privileged
-   and uses `hostNetwork` in `kube-system` ([use page][gcp-ctd-use]), the
-   Defender collector adds `SYS_ADMIN` ([architecture][az-dfc-arch]), and
-   the GuardDuty agent runs in `amazon-guardduty` ([coverage
-   page][aws-gd-rm-cov]). No page read says that the sensors are supported
-   together. Google says other tools "can impair the performance of
-   Container Threat Detection and cause it to malfunction", and recommends
-   no other detection tool in a cluster that it protects
-   ([overview][gcp-ctd-overview]). Choosing both is a decision to record and
-   test, not a default. Test the pair on a non-production node pool first.
-   This was cited, not run.
+   Write down the sensor's namespace, its capabilities and a decision about
+   it: a recorded exception with a reason, an expiry and a named owner, as in
+   gap 3 above. No AWS page read states the GuardDuty agent's securityContext,
+   so read the rendered add-on first. No page read says that the sensors are
+   supported together. Google says other tools "can impair the performance of
+   Container Threat Detection and cause it to malfunction"
+   ([overview][gcp-ctd-overview]), so test the pair on a non-production node
+   pool first. This was cited, not run.
 
    </details>
 
@@ -2365,12 +2387,14 @@ not run. The provider security services at the end of the list were checked
   [findings export][gcp-scc-export], [Security Health
   Analytics][gcp-shas] and [Compliance Manager][gcp-cm].
 - GKE: the [security posture dashboard][gke-posture], its [deprecation
-  schedule][gke-posture-dep] and [configuration scanning][gke-config].
+  schedule][gke-posture-dep], [vulnerability scanning
+  removal][gke-vuln-removal] and [configuration scanning][gke-config].
 - Azure: [Defender for Containers][az-dfc-intro], its
   [architecture][az-dfc-arch], [deployment][az-dfc-deploy] and
   [pricing][az-dfc-price], and [continuous export][az-continuous-export];
   [Azure Policy for Kubernetes][az-policy-k8s], [Azure Policy on
-  AKS][az-policy-aks] and [Azure Policy pricing][az-policy-price].
+  AKS][az-policy-aks], [Azure Policy pricing][az-policy-price] and the [Azure
+  Retail Prices API][az-retail-api].
 - AWS: [GuardDuty EKS Protection][aws-gd-eks], [Runtime Monitoring][aws-gd-rm]
   its [EKS support][aws-gd-rm-eks] and [coverage][aws-gd-rm-cov] pages,
   [GuardDuty findings][aws-gd-findings],
@@ -2379,7 +2403,6 @@ not run. The provider security services at the end of the list were checked
   [Config][aws-config].
 
 [p00-07]: ../00-foundations/07-local-cluster-setup.md
-[p10-01]: 01-managed-kubernetes-model.md
 [p10-02]: 02-provisioning-and-iac.md
 [p10-03]: 03-cloud-identity.md
 [p10-06]: 06-node-autoscaling-cost-multicloud.md
@@ -2447,6 +2470,7 @@ not run. The provider security services at the end of the list were checked
 [gke-posture]: https://docs.cloud.google.com/kubernetes-engine/docs/concepts/about-security-posture-dashboard
 [gke-posture-dep]: https://docs.cloud.google.com/kubernetes-engine/docs/deprecations/posture-management-deprecation
 [gke-config]: https://docs.cloud.google.com/kubernetes-engine/docs/concepts/about-configuration-scanning
+[gke-vuln-removal]: https://docs.cloud.google.com/kubernetes-engine/docs/deprecations/vulnerability-scanning-gkee
 [az-dfc-intro]: https://learn.microsoft.com/en-us/azure/defender-for-cloud/defender-for-containers-introduction
 [az-dfc-arch]: https://learn.microsoft.com/en-us/azure/defender-for-cloud/defender-for-containers-architecture
 [az-dfc-deploy]: https://learn.microsoft.com/en-us/azure/defender-for-cloud/defender-for-containers-deployment-overview
@@ -2455,6 +2479,7 @@ not run. The provider security services at the end of the list were checked
 [az-policy-k8s]: https://learn.microsoft.com/en-us/azure/governance/policy/concepts/policy-for-kubernetes
 [az-policy-aks]: https://learn.microsoft.com/en-us/azure/aks/use-azure-policy
 [az-policy-price]: https://azure.microsoft.com/en-us/pricing/details/azure-policy/
+[az-retail-api]: https://prices.azure.com/api/retail/prices?$filter=productName%20eq%20%27Microsoft%20Defender%20for%20Containers%27%20and%20armRegionName%20eq%20%27eastus%27
 [aws-gd-eks]: https://docs.aws.amazon.com/guardduty/latest/ug/kubernetes-protection.html
 [aws-gd-rm]: https://docs.aws.amazon.com/guardduty/latest/ug/runtime-monitoring.html
 [aws-gd-rm-eks]: https://docs.aws.amazon.com/guardduty/latest/ug/prereq-runtime-monitoring-eks-support.html
