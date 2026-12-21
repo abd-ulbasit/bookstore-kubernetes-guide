@@ -81,7 +81,14 @@ Workflow). Each has:
 - **Inject:** Chaos Mesh `NetworkChaos` with `action: delay,
   latency: 200ms, duration: 5m`.
 - **Stop:** p99 > 2 s for 1 min (manual).
-- **Expected:** retries fire; p99 stays bounded; no 5xx spike.
+- **Expected:** retries fire, and p99 stays bounded only while the
+  200 ms stays under every timeout on the path. A retry is extra load.
+  Chapter 02.08 measured a backend that answered 503 to everything:
+  three retries turned 400 client requests into 1600 backend requests
+  (step 16), and a retry budget of 20 percent brought that to 488
+  (step 17). It did not measure a delay, so "no 5xx spike" is a
+  prediction. Give the catalog→orders route a retry budget before this
+  experiment.
 - **Why it matters:** cross-region calls + noisy neighbours look like
   this.
 
@@ -93,8 +100,14 @@ Workflow). Each has:
 - **Inject:** Chaos Mesh `IOChaos` with `action: latency, delay: 100ms,
   percent: 50, duration: 2m` on the primary's data volume.
 - **Stop:** CNPG replication lag > 60 s (manual).
-- **Expected:** I/O degraded; replication slows but doesn't break;
-  read replicas serve some traffic.
+- **Expected:** I/O is degraded and replication lag grows, so a
+  failover inside the window can lose writes the primary had
+  acknowledged. The CNPG cluster replicates asynchronously, and
+  chapter 08.07 measured one primary failover with no loss (115
+  acknowledged inserts, none missing) while saying that one run does not
+  show loss cannot happen. It slowed no disk and did not turn
+  synchronous replication on (cited, not run). Read replicas may serve
+  stale reads.
 - **Why it matters:** disk saturation in cloud-managed disks is
   common; this is the resilience drill.
 
