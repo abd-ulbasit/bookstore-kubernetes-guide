@@ -32,10 +32,11 @@ should run alone. Section 9 is concepts only. Section 10 is a third recording,
 steps 10a to 10q, made by
 [`11-06-cells.sh`](../examples/security-lab/labs/11-06-cells.sh) on a
 GitHub-hosted runner. It uses two single-node kind clusters without Cilium and
-one Envoy container, and it needs a Linux host with a local Docker engine and
-curl 7.84 or later. The two nodes used about 1 GiB of memory on the runner (a
-laptop was not tried), and the lab should run alone, not next to the ClusterMesh
-lab. [Cited, not run](#cited-not-run) lists what the labs left out.
+one Envoy container. It needs a Linux host (the script exits on any other
+system) with a local Docker engine, curl 7.84 or later, python3 and sha256sum.
+The two nodes used about 1 GiB of memory on the runner (a laptop was not
+tried), and the lab should run alone, not next to the ClusterMesh lab. [Cited,
+not run](#cited-not-run) lists what the labs left out.
 
 <!-- tags: multi-cluster, gitops, argo-cd, platform-engineering, dr -->
 
@@ -144,7 +145,7 @@ row for S10.
 | S8 | The hub's token reaches every member, so one stolen Secret opens the whole fleet | A ServiceAccount per member, a Role in the `bookstore` namespace only, and a token that lasts 24 hours ([Fleet credentials](#fleet-credentials-the-hub-is-the-target)) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) for RBAC |
 | TB10 | A token crosses from the hub into a member's API server | The member identity holds nothing cluster-scoped, so the crossing buys one namespace, not the cluster (step 2) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
 | S3 | Once two clusters share a mesh, a Pod in the other cluster passes as a local client | `clustermesh.policyDefaultLocalCluster` stays true, and a CiliumNetworkPolicy in each cluster names the cluster of the client it admits ([section 8](#8-policy-across-the-mesh), steps 7m and 7n) | [Part 02 ch.06](../02-networking/06-network-policies.md), [14.15](../14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md), [11.04](04-service-mesh.md) |
-| S10 | The router picks a tenant's cell from a header the caller sends, so a caller who forges `x-tenant` reaches another tenant's cell | The lab trusts the header as sent, and says so. A real router takes the key from something it verifies, and has no default cell ([section 10](#10-cells-a-router-a-stopped-cell-and-a-moved-tenant), steps 10e and 10h) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
+| S10 | The router picks a tenant's cell from a header the caller sends, so a caller who forges `x-tenant` reaches another tenant's cell | Take the key from a verified token or an issued host name, and keep no default cell (step 10h). The lab does the second part only: it trusts the header as sent and says so ([section 10](#10-cells-a-router-a-stopped-cell-and-a-moved-tenant), steps 10e and 10h) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
 
 The `clustermesh-apiserver` of each cluster is a new network endpoint that
 holds the mesh state, and no existing row names it. Section 6 shows the connect
@@ -1727,15 +1728,18 @@ run here.
 
 Sections 6 to 8 put two clusters in one trust domain. A cell is the opposite:
 it shares nothing with the other cell, and a router in front of the cells
-sends each tenant to one of them. The terms come from the AWS paper on
+sends each tenant to one of them. The terms come from the AWS guidance on
 cell-based architecture ([AWS cell-based architecture][aws-cells]). It calls a
 cell "a complete workload, with everything needed to operate independently".
 The router is "the thinnest possible layer". The control plane provisions and
 removes cells, and it handles "migrating cell customers". The partition key,
 such as a customer ID, is what the router reads to pick a cell.
+[14.17](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md)
+names cells too and points at the pattern without building it. This section
+builds a small one.
 
-The paper's own example is 10 cells serving 100 requests, where one failed cell
-leaves 90% of the requests unaffected. That is the paper's example, and the lab
+The guidance's own example is 10 cells serving 100 requests, where one failed
+cell leaves 90% of the requests unaffected. That is its example, and the lab
 does not measure it.
 
 **What this lab uses for a cell.** Each cell is a single-node kind cluster
@@ -1768,31 +1772,11 @@ cell b: p11-06-cell-b-control-plane Ready v1.37.0
 ```
 
 The stack goes into each cell, in a namespace labelled
-`pod-security.kubernetes.io/enforce=restricted`. The Deployment carries the
-baseline of [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline), and the
-fragment below shows its security fields as the script sets them. It has no
-`kind:` because it is not a whole manifest. The ServiceAccount of the store
-sets `automountServiceAccountToken: false` as well.
-
-```yaml
-# Fragment of the store Deployment in labs/11-06-cells.sh
-spec:
-  template:
-    spec:
-      automountServiceAccountToken: false
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65534
-        runAsGroup: 65534
-        fsGroup: 65534
-        seccompProfile: {type: RuntimeDefault}
-      containers:
-        - name: app
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: {drop: ["ALL"]}
-```
+`pod-security.kubernetes.io/enforce=restricted`. The Deployment and the
+ServiceAccount of the store carry the baseline of
+[Part 01 ch.01](../01-core-workloads/01-pods.md#baseline), which that chapter
+teaches field by field, including `automountServiceAccountToken: false`. The
+manifests are in the script.
 
 The output shows the namespace enforcing `restricted`, a bound
 PersistentVolumeClaim, a NodePort service and the two NetworkPolicies of cell b.
@@ -1909,13 +1893,13 @@ router: user=1001:1001 readonly-rootfs=true cap-drop=[ALL] memory=268435456 netw
 routes: t1=a t2=a t3=b t4=b
 ```
 
-The flags are the hardening. The router runs as the user who started the
-script, which was UID 1001 on the runner, not root. Its root filesystem is
-read-only, with a tmpfs for `/tmp`. All Linux capabilities are
-dropped, and `no-new-privileges` stops a process from gaining more. Memory is
-capped at 256 MiB and processes at 256. The port is published on the loopback
-address (`$LOOP`) only. The `docker inspect` line reads those settings back from
-the running container.
+The flags apply the baseline of [Part 01
+ch.01](../01-core-workloads/01-pods.md#baseline) to a plain container: a
+non-root user (UID 1001 on the runner), a read-only root filesystem, no
+capabilities and `no-new-privileges`. Three things are specific to the router.
+The port is published on the loopback address (`$LOOP`) only. Memory is capped
+at 256 MiB with `--memory`, and processes at 256 with `--pids-limit`. The
+`docker inspect` line reads the settings back from the running container.
 
 Step 10f sends each tenant through the one endpoint. Each request lands in its
 own cell, and the access log names the upstream.
@@ -1990,6 +1974,18 @@ tenants give a count, not a rate. The same stop with all four tenants in one
 cluster would fail all four, because that cluster's only node is the one
 stopped. Cells exist to avoid that case.
 
+The lab does not show how a router finds out that a cell is dead. The router
+has no active health check and no outlier detection. UH appears here because
+the cluster is `STRICT_DNS` on the node's container name, and Docker's DNS
+stops answering for a stopped container, which leaves Envoy no hosts. That is
+the likely cause, and the lab did not read Envoy's DNS state to confirm it. The
+script also waits for the "no healthy upstream" answer, so the time between the
+stop and that state is not shown. In that window requests could fail slowly,
+with a connect timeout (1 s here), and not with UH. On a cloud load balancer or
+a fixed address the cell would not read as UH by itself. A real router needs
+active health checks or outlier detection, and a decision on what it returns
+for a dead cell.
+
 **Shuffle sharding as arithmetic.** Step 10k is an enumeration. It is not a
 test on the cluster, and it runs with `python3 -I`. With eight workers and
 shards of two, there are 28 possible shuffle shards, and each tenant gets one.
@@ -1997,12 +1993,16 @@ One bad tenant takes down the two workers of its shard. Of the 28 shards, 1
 shares both workers with it, 12 share one and 15 share none. Two tenants given
 shards at random hold the same one in 28 of 784 pairs, which is 1 in 28. The AWS
 article uses the same eight-worker example and the same 28 and "1/28th" figures
-([shuffle sharding article][aws-shuffle]).
+([shuffle sharding article][aws-shuffle]). The API server uses the same idea
+for its request queues: a flow hashes onto `handSize` of the queues
+([11.03](03-api-priority-and-fairness.md)). The arithmetic here is the counting
+behind it.
 
 Plain sharding puts the eight workers in four shards of two. One bad tenant
 takes down one shard, which is 25.0% of tenants. With shuffle sharding, 3.6%
-of tenants lose both workers. The other tenants keep a worker only if their
-clients retry against another one, which is the article's caveat. The 100-worker
+of tenants lose both workers. Tenants whose shard shares no worker (15 of 28)
+are untouched. Tenants whose shard shares one (12 of 28) keep a worker only if
+their clients retry against it, which is the article's caveat. The 100-worker
 figure below is the script's own, computed with `math.comb`. The article gives
 no figure for it.
 
@@ -2108,14 +2108,18 @@ cell b holds: t2 t3 t4
 
 The drain is the router refusing t2. It does not fence cell a. A writer that
 goes around the router can still write to cell a, and the lab does not stop
-one. Fencing <!-- link-later: 11.16 --> is the step that does that. The copy is
-a tar of files, not a replicated database. The script has no handling for a
+one. Fencing <!-- link-later: 11.16 --> is the step that does that. The copy
+is a tar of files, not a replicated database. The script has no handling for a
 failure halfway, so a copy that stops in the middle, or a write that lands
-during the copy, is not recovered by these steps. In the AWS paper's design,
-the control plane owns this procedure.
+during the copy, is not recovered by these steps. The lab has one router, so
+it does not show convergence: it waits for that one router to answer 503
+before the copy. With several routers, a replica that has not yet seen the
+drain would still send writes to cell a. The last step removes the old copy
+straight after the flip, so the flip cannot be undone. In the AWS design, the
+control plane owns this procedure.
 
 **Footprint and cleanup.** Step 10p measures the two nodes and the router. The
-router used 15.85 MiB. The nodes used 476.5 MiB and 552.4 MiB, about 1.0 GiB
+router used 15.88 MiB. The nodes used 476.7 MiB and 550.6 MiB, about 1.0 GiB
 together. The runner recorded these figures. No laptop run was made, so a small
 machine is not measured here. Step 10q deletes the router and both clusters,
 then checks the host for what they left behind.
@@ -2128,15 +2132,15 @@ cat /proc/pressure/memory
 <!-- gate: output -->
 ```text
 NAME                          MEM USAGE / LIMIT
-p11-06-router                 15.85MiB / 256MiB
-p11-06-cell-b-control-plane   476.5MiB / 15.61GiB
-p11-06-cell-a-control-plane   552.4MiB / 15.61GiB
+p11-06-router                 15.88MiB / 256MiB
+p11-06-cell-b-control-plane   476.7MiB / 15.61GiB
+p11-06-cell-a-control-plane   550.6MiB / 15.61GiB
 ```
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=7
-full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+some avg10=0.00 avg60=0.00 avg300=0.00 total=30
+full avg10=0.00 avg60=0.00 avg300=0.00 total=19
 ```
 
 <!-- gate: output -->
@@ -2329,11 +2333,21 @@ constantly. Four rules keep one leak from becoming a fleet-wide compromise.
 > the second cell.** Keep the router the thinnest layer. It routes on the
 > partition key, holds no tenant data, and takes that key from something it
 > verifies. Make the cell the unit of deployment and of capacity, so that a bad
-> release or a poison request stops in one cell ([AWS paper][aws-cells]).
+> release or a poison request stops in one cell ([AWS guidance][aws-cells]).
 > Decide the partition key and the control plane that provisions and moves
 > cells before the second cell exists. Move a tenant in order: drain, copy,
 > verify, flip, fence <!-- link-later: 11.16 -->, remove. Provider-level
 > routers and regional cells were not run here.
+>
+> The router also holds the tenant-to-cell map, and the router and the map
+> are the one thing every cell shares. That makes them the shared blast
+> radius. Run the router in several replicas, keep it small, and give it and
+> the map the strictest change control in the system. Decide where the map
+> lives, who writes it and how every replica converges on it. A drain is
+> complete only when every replica is confirmed to serve the drain route, and
+> only then does the copy start. Keep the old copy until the new cell has
+> served the tenant for an agreed period, so the flip can be undone. The lab
+> ran one router and removed the old copy at once.
 
 ## Cited, not run
 
@@ -2352,12 +2366,19 @@ the evidence is.
   router and two cells on one runner. Cross-region latency is not shown, and
   the only failure is an orderly `docker stop` of one node. A lost cluster, a
   lost disk and a network partition were not tried.
+- **Detection time of a dead cell.** The router has no health check and no
+  outlier detection, and the script waits for the "no healthy upstream" state.
+  How long a router takes to notice a stopped cell was not measured.
+- **Several router replicas and map propagation.** The lab runs one router and
+  one route file. How several replicas converge on the map, and how a drain
+  is confirmed on all of them, was not run.
 - **Online migration under writes, and fencing.** The move stops no writer and
   fences nothing; the drain is the router's refusal. Fencing
   <!-- link-later: 11.16 --> and replication under live writes were not run.
   A failure halfway through the copy was not run either.
-- **Shuffle sharding on a live system.** The 28, 1/28th and 75,287,520 figures
-  are arithmetic from step 10k. No traffic was spread across shuffle shards.
+- **Shuffle sharding on a live system.** The 28 and 75,287,520 figures are
+  computed in step 10k, and 1/28th is the article's figure. No traffic was
+  spread across shuffle shards.
   The 10 workers and shards of 3 case in the questions is computed by hand,
   not enumerated.
 - **The `poll_interval` reload.** The router's route file is read with
@@ -2386,7 +2407,7 @@ the evidence is.
 - **A laptop run.** The ClusterMesh recording is from a GitHub-hosted runner
   (4 vCPU, about 16 GiB). The 3 to 4 GiB figure for a laptop is an estimate.
   The cells recording is from a runner too. Its figures (about 1.0 GiB for the
-  two nodes, 15.85 MiB for the router) are not measured on a laptop or on macOS.
+  two nodes, 15.88 MiB for the router) are not measured on a laptop or on macOS.
 
 [cilium-mcs]: https://docs.cilium.io/en/v1.20/network/clustermesh/mcsapi/
 [kep-1645]: https://github.com/kubernetes/enhancements/blob/master/keps/sig-multicluster/1645-multi-cluster-services-api/README.md
@@ -2483,7 +2504,8 @@ Checklist:
 - [ ] A **drain** before the copy and a **checksum match** before the flip;
       the old copy is removed only after the flip answers
 - [ ] A **cell stopped as a game day** before production, with the answered
-      count written down (one node stopped is not a regional outage)
+      count and the time to detect written down (one node stopped is not a
+      regional outage)
 
 ## Test your understanding
 
