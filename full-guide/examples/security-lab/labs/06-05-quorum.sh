@@ -40,8 +40,8 @@
 #
 # Tools. kind and kubectl are downloaded at a pinned release and checked against
 # the SHA-256 published beside it. The etcd image is the one kubeadm runs for
-# Kubernetes 1.37 (3.7.0), pinned by digest. docker, curl, jq and awk are taken
-# from the machine.
+# Kubernetes 1.37 (3.7.0), pinned by digest. docker, curl and jq are taken from
+# the machine, with cut, grep, mktemp and sha256sum (or shasum).
 #
 # The steps that induce a failure are labelled "deliberate".
 set +e
@@ -70,9 +70,13 @@ PSA="$REPO/full-guide/examples/security-lab/kind/pod-security-admission.yaml"
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
-command -v jq >/dev/null 2>&1 || { echo "jq is not installed" >&2; exit 2; }
+for t in curl jq; do command -v $t >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
 
-work=$(mktemp -d) && cd "$work" || exit 1
+# The work directory sits under $HOME by default: Colima and Docker Desktop
+# share only $HOME with the VM, and a kind bind mount from /tmp or /var/folders
+# shows up empty there. LAB_TMPDIR overrides it.
+base=${LAB_TMPDIR:-$HOME/.cache}
+mkdir -p "$base" && work=$(mktemp -d "$base/p06-05-q.XXXXXX") && cd "$work" || exit 1
 mkdir bin
 export KUBECONFIG="$work/kubeconfig"
 export PATH="$work/bin:$PATH"
