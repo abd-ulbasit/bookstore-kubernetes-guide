@@ -317,7 +317,7 @@ wait_for() { local i; for i in $(seq 1 "$2"); do eval "$1" >/dev/null 2>&1 && re
   warn, with a default-deny NetworkPolicy. The only Pod is `web`, and it
   carries the baseline from [01.01][baseline].
 - **Script:** [labs/19-06.sh][script] (679 lines). The disk check, steps 6b to
-  6g, is its own script, [labs/19-06-fio.sh][script-fio] (292 lines).
+  6g, is its own script, [labs/19-06-fio.sh][script-fio] (296 lines).
 - **Evidence:** [evidence/19-06.txt][transcript] (716 lines) is the captured
   transcript. Lines 539 to 716 are the later disk-check recording, steps 6b
   to 6g.
@@ -328,7 +328,7 @@ wait_for() { local i; for i in $(seq 1 "$2"); do eval "$1" >/dev/null 2>&1 && re
   10d and 12). For the disk check you also need a local Docker engine (the
   script refuses a remote `DOCKER_HOST`), kind, kubectl, `jq`, and network
   access for the `apk` package that builds the fio image. It runs one kind
-  cluster, whose node used 601.8 MiB in the recording. The disk check was
+  cluster, whose node used 625.2 MiB in the recording. The disk check was
   also recorded on Linux only, and has not been run on macOS.
 - **Touches:** three kind clusters, one Garage container (`p19-06-garage`),
   one busybox container (`p19-06-hold`), the namespace `p19-06-app`, and
@@ -341,7 +341,8 @@ wait_for() { local i; for i in $(seq 1 "$2"); do eval "$1" >/dev/null 2>&1 && re
   Kubernetes v1.37.0 by digest, `alpine:3.25.1` by digest, and fio 3.43-r0
   pinned by package version. The script downloads no archive of its own, so
   there is no checksum to check. The base image and the `apk` package come
-  from their registries, and `apk` checks the package's signature. The
+  from their registries, and `apk` checks the package's signature. If Alpine
+  drops the pinned package, the build fails and the script stops. The
   runner's disk is one runner's disk, not yours.
 
 The lab runs etcd with `unsafe-no-fsync`, because the clusters are disposable.
@@ -388,7 +389,7 @@ runner job's `cluster` input was `none`). The script made the three one-node
 clusters above, and the Lab header gives their versions.
 
 The disk check (steps 6b to 6g) was recorded later in the same file, at lines
-539 to 716, in [run 50844243608][run-fio]. It was one run, on one runner.
+539 to 716, in [run 50851910782][run-fio]. It was one run, on one runner.
 
 #### What did not work the first time
 
@@ -998,6 +999,15 @@ run is the article's way to estimate the first figure on a disk before etcd
 uses it. etcd syncs its WAL with `fdatasync`, so the test sets
 `--fdatasync=1`.
 
+The article also says how it chose the two values, and the lab did not test
+either claim. The number of `fdatasync` calls is `--size` divided by `--bs`,
+and 22 MiB over 2300 bytes is the 10029 calls in step 6d. The article took
+about 10,000 calls as enough for a p99 to mean something: with fewer, a few
+slow calls swing it. If you change one value, change the other to keep
+size over bs near 10^4. It took 2300 from the size of the WAL writes it saw
+with `strace` on its own etcd (2200 to 2400 bytes), and it says to look at
+yours.
+
 The disk check is its own script, [labs/19-06-fio.sh][script-fio], and its
 own one-node kind cluster, `p19-06-fio`, with kind v0.33.0 and Kubernetes
 v1.37.0. Step 6b builds an image from `alpine:3.25.1`, pinned by digest, with
@@ -1031,9 +1041,12 @@ The lab cannot read etcd's own histogram. The clusters run etcd with
 `--unsafe-no-fsync=true`, and with that flag etcd's sync function returns
 before it calls `fdatasync` or times anything. The disk check therefore uses
 fio, not the metric. The counters show the effect: 2 observations in
-`etcd_disk_wal_fsync_duration_seconds` against 120 in
+`etcd_disk_wal_fsync_duration_seconds` against 125 in
 `etcd_disk_backend_commit_duration_seconds`. The lab did not trace where the 2
-came from.
+came from. etcd's `wal.go` also observes this histogram after the directory
+fsync that runs when it creates a WAL and when it cuts a new segment, and
+those two calls are not behind the flag ([etcd source][etcd-wal]). They are
+probably the 2, but the lab did not confirm it.
 
 etcd's data and the kubelet's directory also share one filesystem, so a
 default `emptyDir` lands on the same device as etcd's data ([Kubernetes
@@ -1052,7 +1065,7 @@ Filesystem Type Mounted
 $ docker exec "$NODE" grep -n 'unsafe-no-fsync' /etc/kubernetes/manifests/etcd.yaml
 docker exec "$NODE" curl -s http://127.0.0.1:2381/metrics | grep -E '^etcd_disk_(wal_fsync|backend_commit)_duration_seconds_count'
 34:    - --unsafe-no-fsync=true
-etcd_disk_backend_commit_duration_seconds_count 120
+etcd_disk_backend_commit_duration_seconds_count 125
 etcd_disk_wal_fsync_duration_seconds_count 2
 ```
 
@@ -1092,38 +1105,39 @@ Run the article's test with `--fdatasync=1`, three times:
 fio --rw=write --ioengine=sync --fdatasync=1 --directory=/data --size=22m --bs=2300 --name=run1
 ```
 
-Run 1 reads, under `sync percentiles` in its report, a p99 of 363 us
+Run 1 reads, under `sync percentiles` in its report, a p99 of 449 us
 (`99.00th`):
 
 <!-- gate: output -->
 ```text
   fsync/fdatasync/sync_file_range/syncfs:
-    sync (usec): min=43, max=3183, avg=158.22, stdev=103.34
+    sync (usec): min=63, max=19513, avg=203.60, stdev=503.07
     sync percentiles (usec):
-     |  1.00th=[   49],  5.00th=[   52], 10.00th=[   55], 20.00th=[   59],
-     | 30.00th=[   68], 40.00th=[   88], 50.00th=[  186], 60.00th=[  200],
-     | 70.00th=[  215], 80.00th=[  233], 90.00th=[  258], 95.00th=[  285],
-     | 99.00th=[  363], 99.50th=[  453], 99.90th=[ 1139], 99.95th=[ 1336],
-     | 99.99th=[ 1450]
+     |  1.00th=[   70],  5.00th=[   75], 10.00th=[   79], 20.00th=[   84],
+     | 30.00th=[   90], 40.00th=[  101], 50.00th=[  227], 60.00th=[  239],
+     | 70.00th=[  249], 80.00th=[  260], 90.00th=[  277], 95.00th=[  293],
+     | 99.00th=[  449], 99.50th=[  758], 99.90th=[ 6259], 99.95th=[15401],
+     | 99.99th=[18482]
 ```
 
 The script's `summary` helper reads each report. The three runs:
 
 <!-- gate: output -->
 ```text
-run1: 10029 fdatasync calls, p50 186 us, p99 363 us, p99.9 1139 us, max 3184 us
-run2: 10029 fdatasync calls, p50 178 us, p99 355 us, p99.9 955 us, max 1275 us
-run3: 10029 fdatasync calls, p50 178 us, p99 347 us, p99.9 1074 us, max 10150 us
+run1: 10029 fdatasync calls, p50 227 us, p99 449 us, p99.9 6259 us, max 19513 us
+run2: 10029 fdatasync calls, p50 231 us, p99 611 us, p99.9 4293 us, max 20183 us
+run3: 10029 fdatasync calls, p50 221 us, p99 383 us, p99.9 4146 us, max 18895 us
 ```
 
-Three runs on one runner are a sample, not a rating. The p99 sat between 347
-and 363 us, about 27 to 29 times under etcd's 10 ms. The max moved from 1275
-us to 10150 us between runs, so read the p99 and treat one max as noise. That
-is this runner's verdict: its disk passes with room to spare. It says nothing
-about other disks. A real etcd also shares its disk with its other writes,
-while the test runs alone, so run the test on the disk etcd will use. The
-chapter has no run of a disk that fails the test, because the lab does not
-fake a slow one.
+Three runs on one runner are a sample, not a rating. The p99 sat between 383
+and 611 us, about 16 to 26 times under etcd's 10 ms. The max of each run was
+between 18.9 and 20.2 ms, over the 10 ms, and the p99 was not: a handful of
+slow calls out of 10029 do not move a p99, which is why the test reads it and
+not the max. That is this runner's verdict: its disk passes with room to
+spare. It says nothing about other disks. A real etcd also shares its disk
+with its other writes, while the test runs alone, so run the test on the disk
+etcd will use. The chapter has no run of a disk that fails the test, because
+the lab does not fake a slow one.
 
 ### 6e. The same test on a memory-backed emptyDir
 
@@ -1150,18 +1164,18 @@ $ kubectl -n "$NS" exec fio-mem -- grep ' /data ' /proc/self/mounts | awk '{prin
 tmpfs /data tmpfs
 ```
 
-On tmpfs the same test does no disk work, so its p99 of 2 us is a ceiling
+On tmpfs the same test does no disk work, so its p99 of 1 us is a ceiling
 for the test, not a disk. Files in a memory-backed volume count against the
 memory limit of the container that wrote them ([emptyDir][k8s-emptydir]). The
 lab set `sizeLimit: 64Mi` for a 22 MiB file:
 
 <!-- gate: output -->
 ```text
-run1: 10029 fdatasync calls, p50 1 us, p99 2 us, p99.9 16 us, max 27 us
-run2: 10029 fdatasync calls, p50 1 us, p99 2 us, p99.9 12 us, max 18 us
-run3: 9118 fdatasync calls, p50 2 us, p99 2 us, p99.9 13 us, max 84 us
+run1: 10029 fdatasync calls, p50 1 us, p99 1 us, p99.9 1 us, max 15 us
+run2: 10029 fdatasync calls, p50 1 us, p99 1 us, p99.9 1 us, max 15 us
+run3: 9118 fdatasync calls, p50 1 us, p99 1 us, p99.9 3 us, max 12 us
 # ...
-check: the slowest tmpfs p99 (2 us) is below the fastest disk p99 (347 us): yes
+check: the slowest tmpfs p99 (1 us) is below the fastest disk p99 (383 us): yes
 ```
 
 The check line is the lab's own. The slowest tmpfs run is faster than the
@@ -1176,11 +1190,11 @@ reports a write rate and no sync latency. The lab's deliberate run:
 ```text
 # Deliberate. Buffered writes with no sync: the test looks fast and says nothing about etcd.
 $ fio --rw=write --ioengine=sync --directory=/data --size=22m --bs=2300 --name=nosync
-nosync: no fdatasync samples; write IOPS 257154
+nosync: no fdatasync samples; write IOPS 371444
 nosync: no p99: the test did not sync
 ```
 
-The 257154 IOPS measured buffered writes in the page cache, not the disk,
+The 371444 IOPS measured buffered writes in the page cache, not the disk,
 because the test does not set `direct` either. A reader who takes that number
 as the disk's speed has tested memory. Read the p99 of the sync percentiles
 from a run with the flag.
@@ -1194,12 +1208,12 @@ file ([19.02][ch1902]):
 ```text
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
 cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this host"
-p19-06-fio-control-plane 601.8MiB / 15.61GiB
+p19-06-fio-control-plane 625.2MiB / 15.61GiB
 some avg10=0.00 avg60=0.00 avg300=0.00 total=3
 full avg10=0.00 avg60=0.00 avg300=0.00 total=3
 ```
 
-The node container used 601.8MiB. The pressure file read `total=3` for `some`
+The node container used 625.2MiB. The pressure file read `total=3` for `some`
 and `full`. The two fio Pods were not measured separately.
 
 ### 7. A snapshot
@@ -2838,10 +2852,11 @@ back. The current Secret values in the snapshot are ciphertext under it, and ste
 
 > **In production: test the disk etcd will use.** Run the fdatasync test on
 > the data disk of the real etcd member, with the Pod's volume on the same
-> device as `/var/lib/etcd` (check with `df`). Alert on the p99 of
-> `wal_fsync_duration_seconds` over 10 ms and of
-> `backend_commit_duration_seconds` over 25 ms ([etcd FAQ][etcd-faq]). Never
-> copy `unsafe-no-fsync` to a cluster you care about.
+> device as `/var/lib/etcd` (check with `df`). The histogram and its alert
+> are in [11.09][ch1109]. The thresholds to set are 10 ms for the p99 of
+> `wal_fsync_duration_seconds` and 25 ms for `backend_commit_duration_seconds`
+> ([etcd FAQ][etcd-faq]). Never copy `unsafe-no-fsync` to a cluster you care
+> about.
 
 > **In production: managed clusters give you no etcd.** The provider runs the
 > control plane and does not expose the member, so you cannot snapshot it
@@ -2908,19 +2923,18 @@ The lab did not run the items below. Each has the page that backs the claim.
   no parameters. The 22 MiB size and the 2300-byte block are the linked
   article's, and the article says to pick values for your own setup. [etcd
   hardware guide][etcd-hw], [fio article][fio-article]
-- **A disk that fails etcd's 10 ms test.** Not run. The runner's disk passes
-  by about 27 to 29 times, and the lab does not fake a slow disk. The chapter
-  shows a pass and a deliberate no-sync run, and no failing disk.
-- **Red Hat's OpenShift etcd guidance** (8 KB writes with `fdatasync` under
-  10 ms). Not read: the page returned HTTP 403 to the fetch, so no figure from
-  it is quoted here.
+- **A disk that fails etcd's 10 ms test.** Not run: the lab does not fake a
+  slow disk, so the chapter shows a pass and a no-sync run, and no failure.
+- **Red Hat's OpenShift etcd guidance.** Not read (HTTP 403), so no figure
+  from it is quoted.
 - **The runner's disk type.** The recording shows only `/dev/root ext4`. It
   does not say SSD or HDD, so the chapter does not. GitHub's docs list SSD
   storage for the standard runner. [GitHub-hosted runners][gh-runner]
 - **The fio Pods' own memory.** Not measured. Only the node container and the
   host's pressure file were recorded (step 6g).
 - **Why etcd's WAL fsync counter read 2.** Not traced. The chapter reports 2
-  observations against 120 backend commits and does not explain the 2.
+  observations against 125 backend commits. The directory fsyncs in
+  `wal.go` are a likely source, not a confirmed one. [etcd source][etcd-wal]
 - **The disk check on macOS.** Not run. The recording is from a Linux runner.
 
 ## Quick Reference
@@ -3124,7 +3138,7 @@ time the run from the decision to a verified workload:
 
    </details>
 
-9. A `fio` run without `--fdatasync=1` reports 257154 write IOPS on the lab's
+9. A `fio` run without `--fdatasync=1` reports 371444 write IOPS on the lab's
    disk. What does that number tell you about etcd, and what do you change?
 
    <details><summary>Show answer</summary>
@@ -3140,9 +3154,11 @@ time the run from the decision to a verified workload:
 
     <details><summary>Show answer</summary>
 
-    The clusters run with `--unsafe-no-fsync=true`, so etcd's sync returns
-    before it times anything. The counters showed 2 WAL observations against
-    120 backend commits (step 6c). The lab reads the disk with fio instead.
+    The clusters run with `--unsafe-no-fsync=true`, so etcd's sync of the WAL
+    returns before it times anything. The counters showed 2 WAL observations
+    against 125 backend commits (step 6c). The 2 are probably the directory
+    fsyncs that etcd still times when it creates a WAL and cuts a segment;
+    the lab did not trace them. It reads the disk with fio instead.
 
     </details>
 
@@ -3177,6 +3193,7 @@ time the run from the decision to a verified workload:
 [ch0802]: ../08-day-2-operations/02-backup-and-dr.md
 [ch0802-sec]: ../08-day-2-operations/02-backup-and-dr.md#backup-security
 [ch1108]: ../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md
+[ch1109]: ../11-advanced-production-patterns/09-performance-and-scalability.md
 [ch1905]: 05-control-plane-failure-drills.md
 [ch1907]: 07-upgrades-certificates-and-version-skew.md
 [kubelet-config]: https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/
@@ -3190,6 +3207,7 @@ time the run from the decision to a verified workload:
 [k8s-restore]: https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
 [etcd-model]: https://etcd.io/docs/v3.7/learning/data_model/
 [etcd-recovery]: https://etcd.io/docs/v3.7/op-guide/recovery/
+[etcd-wal]: https://github.com/etcd-io/etcd/blob/main/server/storage/wal/wal.go
 [etcd-hw]: https://etcd.io/docs/v3.7/op-guide/hardware/
 [etcd-faq]: https://etcd.io/docs/v3.7/faq/
 [fio-article]: https://web.archive.org/web/20240726111518/https://prog.world/is-storage-speed-suitable-for-etcd-ask-fio/
@@ -3197,7 +3215,7 @@ time the run from the decision to a verified workload:
 [k8s-emptydir]: https://kubernetes.io/docs/reference/storage/volume-types/#emptydir
 [k8s-volumes]: https://kubernetes.io/docs/concepts/storage/volumes/
 [gh-runner]: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
-[run-fio]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50844243608
+[run-fio]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50851910782
 [script-fio]: ../examples/security-lab/labs/19-06-fio.sh
 [ch1902]: 02-cgroups-throttling-and-pressure.md
 [etcd-maint]: https://etcd.io/docs/v3.7/op-guide/maintenance/

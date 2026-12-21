@@ -7,10 +7,11 @@
 # Run it from the repository root. Its output is appended to the chapter's
 # transcript as steps 6b to 6g. It makes one one-node kind cluster of its own,
 # p19-06-fio, and runs only against it: it refuses to start if that cluster
-# exists, and every kubectl step checks that the context is kind-p19-06-fio.
-# Nothing reaches a cloud. Lab clusters are disposable, so the kubeadm patch
-# sets etcd's unsafe-no-fsync: never copy that flag to a cluster you care
-# about. The cluster keeps the PodSecurity admission config of
+# or the local image p19-06-fio:3.43-r0 exists. Its own KUBECONFIG file holds
+# only this cluster, and context_check confirms the context is
+# kind-p19-06-fio. Nothing reaches a cloud. Lab clusters are disposable, so
+# the kubeadm patch sets etcd's unsafe-no-fsync: never copy that flag to a
+# cluster you care about. The cluster keeps the PodSecurity admission config of
 # examples/security-lab/kind/cluster-restricted-default.yaml. Because the flag
 # turns etcd's own fsync off, the lab measures the disk with fio and does not
 # read etcd's histogram (step 6c shows why).
@@ -65,6 +66,9 @@ PSA=$REPO/full-guide/examples/security-lab/kind/pod-security-admission.yaml
 # refusal never deletes what it found.
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   echo "refusing to run: the kind cluster $CLUSTER already exists" >&2; exit 2
+fi
+if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "refusing to run: the local image $IMAGE already exists" >&2; exit 2
 fi
 work=$(mktemp -d) && cd "$work" || exit 1
 export KUBECONFIG=$work/kubeconfig
