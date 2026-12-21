@@ -2008,7 +2008,7 @@ Each row is one service. The cost column uses the unit that the page uses.
    and Added Library Loaded, are off by default, because of the performance
    cost on workloads with heavy file I/O ([overview][gcp-ctd-overview]).
    GKE operations are in chapter 10.11 <!-- link-later: 10.11 -->, and AKS
-   operations are in chapter 10.12 <!-- link-later: 10.12 -->.
+   operations are in [10.12][p10-12].
 
 The review questions in "The GCP side" ask which allow applies, what caps it,
 what applies above it, and who can attach it. Add one more for live services:
@@ -2406,6 +2406,7 @@ not run. The provider security services at the end of the list were checked
 [p10-02]: 02-provisioning-and-iac.md
 [p10-03]: 03-cloud-identity.md
 [p10-06]: 06-node-autoscaling-cost-multicloud.md
+[p10-12]: 12-aks-for-eks-engineers.md
 [p05-04]: ../05-security/04-secrets-and-cluster-hardening.md
 [p05-07]: ../05-security/07-admission-control-and-policy-as-code.md
 [p05-07-ci]: ../05-security/07-admission-control-and-policy-as-code.md#shift-left-the-same-rules-in-ci
