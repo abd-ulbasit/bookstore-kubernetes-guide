@@ -1,0 +1,361 @@
+# Runner recording for 08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846843942 (attempt 1)
+# Commit: fd0f2a36a35c4c75881826a3d77f2e831b10fc26
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/08-08.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part A: the tools, each at a pinned release
+## step 1: shellcheck, downloaded and checked against the checksum GitHub publishes for the asset
+$ echo "$SC_SHA  $SC_FILE" > dl/sha256.txt && (cd dl && { sha256sum -c sha256.txt 2>/dev/null || shasum -a 256 -c sha256.txt; })
+shellcheck-v0.12.0.linux.x86_64.tar.xz: OK
+
+$ shellcheck --version | sed -n 1,2p
+ShellCheck - shell script analysis tool
+version: 0.12.0
+
+## step 2: bats-core, cloned at its tag and checked against the commit it must be
+$ git -C bats-src rev-parse HEAD
+eb7f42f8d608ac693d7a4b67474f6714ea68cfc5
+
+$ bats --version
+Bats 1.14.0
+
+## step 3: the Python packages, installed only if every file matches its hash
+$ python3 --version && ./venv/bin/pip install --quiet --disable-pip-version-check --require-hashes -r "$OPS/python/requirements.txt" && ./venv/bin/pip list 2>/dev/null | grep -E '^(kubernetes|boto3|moto|pytest) '
+Python 3.14.4
+boto3              1.45.5
+kubernetes         37.0.3
+moto               5.2.7
+pytest             9.2.0
+
+## part A, bash: where set -e does not help, and what shellcheck finds
+## step 4: nine cases of set -e
+$ bash "$OPS/bash/pitfalls.sh"
+a function called plainly          exit=1 printed=nothing
+the same call, in an if            exit=0 printed=went-on passed
+false in an && list                exit=0 printed=went-on
+first stage of a pipeline          exit=1 printed=nothing
+the same, without pipefail         exit=0 printed=went-on
+substitution in an argument        exit=0 printed=[] went-on
+substitution in an assignment      exit=1 printed=nothing
+local v=$(false)                   exit=0 printed=went-on
+local v; v=$(false)                exit=1 printed=nothing
+
+## step 5: word splitting, the bug behind most of the findings below
+$ f="old file.log"; printf '[%s]' $f; echo; printf '[%s]' "$f"; echo
+[old][file.log]
+[old file.log]
+
+## step 6: shellcheck on the deliberately poor script
+$ cd "$OPS/bash" && shellcheck -f gcc archive-poor.sh
+archive-poor.sh:11:9: warning: Declare and assign separately to avoid masking return values. [SC2155]
+archive-poor.sh:11:13: note: Use find instead of ls to better handle non-alphanumeric filenames. [SC2012]
+archive-poor.sh:11:16: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:12:8: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:15:1: warning: Use 'cd ... || exit' or 'cd ... || return' in case cd fails. [SC2164]
+archive-poor.sh:15:4: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:16:10: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:19:10: note: Use $(...) notation instead of legacy backticks `...`. [SC2006]
+archive-poor.sh:19:11: warning: Don't use ls | grep. Use a glob or a for loop with a condition to allow non-alphanumeric filenames. [SC2010]
+archive-poor.sh:19:14: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:20:12: note: Use $(...) notation instead of legacy backticks `...`. [SC2006]
+archive-poor.sh:20:18: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:20:23: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:20:34: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:21:13: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:21:18: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:21:28: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:22:13: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:22:19: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:22:25: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:23:8: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:23:13: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:28:44: note: Double quote to prevent globbing and word splitting. [SC2086]
+archive-poor.sh:29:8: warning: Use "${var:?}" to ensure this never expands to /* . [SC2115]
+
+$ cd "$OPS/bash" && shellcheck -f gcc archive-poor.sh | grep -o 'SC[0-9]*' | sort | uniq -c | sort -rn
+     17 SC2086
+      2 SC2006
+      1 SC2164
+      1 SC2155
+      1 SC2115
+      1 SC2012
+      1 SC2010
+
+## step 7: the same job after the fixes
+$ cd "$OPS/bash" && shellcheck archive-old.sh pitfalls.sh; echo "shellcheck exit=$?"
+shellcheck exit=0
+
+## step 8: the bats tests, including the dry-run path
+$ bats "$OPS/bash/test"
+1..6
+ok 1 old logs are archived and removed, new logs and other files stay
+ok 2 a second run changes nothing
+ok 3 a run that stopped after archiving finishes by removing the original
+ok 4 --dry-run prints each step and changes nothing
+ok 5 a failing gzip leaves no scratch directory and does not remove the original
+ok 6 bad arguments are refused with status 2
+
+## step 9 (deliberate): a destructive step that skips act, caught by the dry-run test
+$ diff "$OPS/bash/archive-old.sh" bug-bash/archive-old.sh; bats bug-bash/test 2>&1 | grep -E '^(not ok|ok|#)' | head -9
+51c51
+<   act rm -- "$file"
+---
+>   rm -- "$file"
+ok 1 old logs are archived and removed, new logs and other files stay
+ok 2 a second run changes nothing
+ok 3 a run that stopped after archiving finishes by removing the original
+not ok 4 --dry-run prints each step and changes nothing
+# (from function `contains' in file bug-bash/test/archive-old.bats, line 17,
+#  in test file bug-bash/test/archive-old.bats, line 60)
+#   `contains "dry-run: rm -- $SRC/old.log"' failed
+ok 5 a failing gzip leaves no scratch directory and does not remove the original
+ok 6 bad arguments are refused with status 2
+
+## part A, Python: the client patterns with the API faked at the client boundary
+## step 10: pytest, 23 tests, no cluster and no network
+$ python -m pytest -q -p no:cacheprovider "$OPS/python/tests"
+.......................                                                  [100%]
+23 passed in 1.57s
+
+## step 11 (deliberate): a planted bug, the Job that is still running counts as finished
+$ diff "$OPS/python/clean_jobs.py" bug-py/clean_jobs.py; python -m pytest -q -p no:cacheprovider bug-py/tests 2>&1 | grep -E '^(FAILED|[0-9]+ (passed|failed))' | cut -c1-110
+35c35
+<     return None
+---
+>     return job.metadata.creation_timestamp
+FAILED bug-py/tests/test_clean_jobs.py::test_only_old_completed_jobs_are_deleted_across_pages - AssertionError
+FAILED bug-py/tests/test_clean_jobs.py::test_an_active_job_is_never_deleted_however_old - AssertionError: asse
+2 failed, 21 passed in 3.54s
+
+## part A, cloud API offline: boto3 against moto, in this process
+## step 12: the S3 sweep in each mode, a throttled listing, and where moto is not AWS
+$ cd "$OPS/python" && python demo_s3.py
+## dry run of the tag step
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-01.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-02.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-03.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-04.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-05.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "summary", "delete": false, "done": 0, "dry_run": true, "failed": 0, "seen": 6, "skipped": 0}
+exit=0 list calls=2 objects now: 8
+## tag step
+{"action": "tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+... 5 more action lines
+{"action": "summary", "delete": false, "done": 6, "dry_run": false, "failed": 0, "seen": 6, "skipped": 0}
+exit=0 list calls=2 objects now: 8
+## dry run of the delete step
+{"action": "would-delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+... 5 more action lines
+{"action": "summary", "delete": true, "done": 0, "dry_run": true, "failed": 0, "seen": 6, "skipped": 0}
+exit=0 list calls=1 objects now: 8
+## delete step
+{"action": "delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+... 5 more action lines
+{"action": "summary", "delete": true, "done": 6, "dry_run": false, "failed": 0, "seen": 6, "skipped": 0}
+exit=0 list calls=1 objects now: 2
+## what is left: ['keep/report-00.csv', 'keep/report-01.csv'] ...
+## a throttled list: two SlowDown answers, then the real one
+keys: 2 retry attempts: 2
+## moto is not AWS: DescribeVolumes with MaxResults=3
+volumes in the first page: 7 NextToken: None
+
+## part B: the cleaner as a CronJob on a kind cluster you own
+## step 13: four namespaces at restricted; two of them opt in to the cleaner by label
+$ kubectl apply -f namespaces.yaml && kubectl get ns -L ops.bookstore.example/job-cleaner p08-08-ops p08-08-a p08-08-b p08-08-other
+namespace/p08-08-ops created
+namespace/p08-08-a created
+namespace/p08-08-b created
+namespace/p08-08-other created
+NAME           STATUS   AGE   JOB-CLEANER
+p08-08-ops     Active   0s    
+p08-08-a       Active   0s    enabled
+p08-08-b       Active   0s    enabled
+p08-08-other   Active   0s    
+
+## step 14: default-deny in every namespace, and one allow: the cleaner may reach the API server
+$ kubectl apply -f netpol.yaml
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-api-server created
+
+## step 15: build the cleaner image from hash-pinned requirements and load it into the node
+$ docker build -q -f "$OPS/python/Dockerfile" -t "$IMG" "$REPO/full-guide/examples" >/dev/null && echo "built $IMG"
+built p08-08-job-cleaner:1
+
+$ kind load docker-image "$IMG" --name "$CLUSTER" 2>&1 | grep -c 'Image:'; docker image inspect "$IMG" --format 'user={{.Config.User}}'
+1
+user=65532:65532
+
+## step 16: six finished or running Jobs, one in a namespace the cleaner must not touch
+$ kubectl apply -f jobs.yaml
+job.batch/old-1 created
+job.batch/old-2 created
+job.batch/keep-1 created
+job.batch/running-1 created
+job.batch/old-3 created
+job.batch/old-4 created
+
+$ kubectl get jobs -A -l ops.bookstore.example/keep --no-headers -o custom-columns=NAMESPACE:.metadata.namespace,JOB:.metadata.name,SUCCEEDED:.status.succeeded,ACTIVE:.status.active
+p08-08-a       keep-1      1        <none>
+p08-08-a       old-1       1        <none>
+p08-08-a       old-2       1        <none>
+p08-08-a       running-1   <none>   1
+p08-08-b       old-3       1        <none>
+p08-08-other   old-4       1        <none>
+
+## step 17: the identity: a ServiceAccount, a cluster-wide read of namespace names, and a Role per labelled namespace
+$ kubectl apply -f rbac.yaml
+serviceaccount/job-cleaner created
+clusterrole.rbac.authorization.k8s.io/p08-08-job-cleaner-namespaces created
+clusterrolebinding.rbac.authorization.k8s.io/p08-08-job-cleaner-namespaces created
+role.rbac.authorization.k8s.io/job-cleaner created
+rolebinding.rbac.authorization.k8s.io/job-cleaner created
+role.rbac.authorization.k8s.io/job-cleaner created
+rolebinding.rbac.authorization.k8s.io/job-cleaner created
+
+## step 18: what the identity may and may not do, asked with kubectl auth can-i
+$ for q in "list jobs -n p08-08-a" "delete jobs -n p08-08-a" "delete jobs -n p08-08-b" "delete jobs -n p08-08-other" "delete jobs -n p08-08-ops" "create jobs -n p08-08-a" "delete pods -n p08-08-a" "get secrets -n p08-08-a" "list namespaces"; do printf '%-34s ' "$q"; kubectl auth can-i $q --as=$WHO 2>/dev/null; done
+list jobs -n p08-08-a              yes
+delete jobs -n p08-08-a            yes
+delete jobs -n p08-08-b            yes
+delete jobs -n p08-08-other        no
+delete jobs -n p08-08-ops          no
+create jobs -n p08-08-a            no
+delete pods -n p08-08-a            no
+get secrets -n p08-08-a            no
+list namespaces                    yes
+
+check ok: the cleaner may delete Jobs in a labelled namespace
+check ok: the cleaner may not delete Jobs in an unlabelled namespace
+check ok: the cleaner may not delete Pods or read Secrets
+## step 19 (deliberate): a delete outside its namespaces, sent as the cleaner, is refused
+$ kubectl delete job old-4 -n p08-08-other --as=$WHO; kubectl get job old-4 -n p08-08-other --no-headers -o custom-columns=JOB:.metadata.name
+Error from server (Forbidden): jobs.batch "old-4" is forbidden: User "system:serviceaccount:p08-08-ops:job-cleaner" cannot delete resource "jobs" in API group "batch" in the namespace "p08-08-other"
+old-4
+
+## step 20: the CronJob, first with --dry-run
+$ kubectl apply -f cronjob.yaml && kubectl get cronjob job-cleaner -n p08-08-ops -o jsonpath='concurrencyPolicy={.spec.concurrencyPolicy} schedule={.spec.schedule} args={.spec.jobTemplate.spec.template.spec.containers[0].args}{"\n"}'
+cronjob.batch/job-cleaner created
+concurrencyPolicy=Forbid schedule=17 3 * * * args=["--older-than=60s","--dry-run"]
+
+## step 21: the dry run, started by hand from the CronJob
+$ kubectl create job dry-run-1 --from=cronjob/job-cleaner -n p08-08-ops && kubectl wait --for=condition=complete job/dry-run-1 -n p08-08-ops --timeout=120s && kubectl logs job/dry-run-1 -n p08-08-ops
+job.batch/dry-run-1 created
+job.batch/dry-run-1 condition met
+{"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-1", "namespace": "p08-08-a"}
+{"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-2", "namespace": "p08-08-a"}
+{"action": "would-delete", "age_seconds": 81, "dry_run": true, "job": "old-3", "namespace": "p08-08-b"}
+{"action": "summary", "dry_run": true, "keep-label": 1, "namespaces": 2, "not-complete": 1, "too-young": 1, "would-delete": 3}
+
+$ kubectl get jobs -A -l ops.bookstore.example/keep --no-headers -o custom-columns=NAMESPACE:.metadata.namespace,JOB:.metadata.name; kubectl get pods -A -l 'job-name in (old-1,old-2,old-3)' --no-headers | wc -l | tr -d ' '
+p08-08-a       fresh-1
+p08-08-a       keep-1
+p08-08-a       old-1
+p08-08-a       old-2
+p08-08-a       running-1
+p08-08-b       old-3
+p08-08-other   old-4
+3
+
+check ok: the dry run deleted nothing
+## step 22: the dry run read right, so take --dry-run out and run again
+$ kubectl patch cronjob job-cleaner -n p08-08-ops --type=json -p '[{"op":"replace","path":"/spec/jobTemplate/spec/template/spec/containers/0/args","value":["--older-than=60s"]}]' && kubectl create job real-1 --from=cronjob/job-cleaner -n p08-08-ops && kubectl wait --for=condition=complete job/real-1 -n p08-08-ops --timeout=120s && kubectl logs job/real-1 -n p08-08-ops
+cronjob.batch/job-cleaner patched
+job.batch/real-1 created
+job.batch/real-1 condition met
+{"action": "delete", "age_seconds": 87, "dry_run": false, "job": "old-1", "namespace": "p08-08-a"}
+{"action": "delete", "age_seconds": 87, "dry_run": false, "job": "old-2", "namespace": "p08-08-a"}
+{"action": "delete", "age_seconds": 86, "dry_run": false, "job": "old-3", "namespace": "p08-08-b"}
+{"action": "summary", "delete": 3, "dry_run": false, "keep-label": 1, "namespaces": 2, "not-complete": 1, "too-young": 1}
+
+## step 23: what is left, and the Pods of the deleted Jobs
+$ kubectl get jobs -A -l ops.bookstore.example/keep --no-headers -o custom-columns=NAMESPACE:.metadata.namespace,JOB:.metadata.name; kubectl get pods -A -l 'job-name in (old-1,old-2,old-3)' --no-headers | wc -l | tr -d ' '
+p08-08-a       fresh-1
+p08-08-a       keep-1
+p08-08-a       running-1
+p08-08-other   old-4
+No resources found
+0
+
+check ok: three old Jobs are gone with their Pods
+check ok: keep-1, fresh-1, running-1 and old-4 survived
+## step 24 (deliberate): someone labels a namespace the Role does not cover, and the cleaner is refused there
+$ kubectl label ns p08-08-other ops.bookstore.example/job-cleaner=enabled && kubectl create job refused-1 --from=cronjob/job-cleaner -n p08-08-ops && kubectl wait --for=condition=failed job/refused-1 -n p08-08-ops --timeout=120s && kubectl logs job/refused-1 -n p08-08-ops; kubectl get job old-4 -n p08-08-other --no-headers -o custom-columns=JOB:.metadata.name
+namespace/p08-08-other labeled
+job.batch/refused-1 created
+job.batch/refused-1 condition met
+{"action": "refused", "namespace": "p08-08-other", "reason": "Forbidden", "status": 403}
+{"action": "summary", "dry_run": false, "keep-label": 1, "namespaces": 3, "not-complete": 1, "too-young": 1}
+old-4
+
+check ok: the refused run failed its Job and old-4 survived
+## step 25 (deliberate): a dry run that deletes, because the server ignores the query parameter when a body is sent
+$ python -c "
+from kubernetes import client, config
+config.load_kube_config(); batch = client.BatchV1Api()
+batch.delete_namespaced_job('trap-1', 'p08-08-a', dry_run='All', body=client.V1DeleteOptions(propagation_policy='Background'))
+batch.delete_namespaced_job('trap-2', 'p08-08-a', body=client.V1DeleteOptions(propagation_policy='Background', dry_run=['All']))
+"; kubectl get jobs trap-1 trap-2 -n p08-08-a --ignore-not-found -o name
+job.batch/trap-2
+
+check ok: the dry run in the body kept its Job, the one in the query did not
+## step 26 (deliberate): a delete through the API with no propagation policy orphans the Pods
+$ python -c "from kubernetes import client, config; config.load_kube_config(); client.BatchV1Api().delete_namespaced_job('orphan-demo', 'p08-08-a')" && sleep 5 && kubectl get job orphan-demo -n p08-08-a --ignore-not-found --no-headers | wc -l | tr -d ' ' && kubectl get pods -n p08-08-a -l job-name=orphan-demo --no-headers -o custom-columns=POD:.metadata.generateName,OWNER:.metadata.ownerReferences
+0
+orphan-demo-   <none>
+
+check ok: the Pod outlived its deleted Job
+## part B, server-side apply from Python
+## step 27: apply a ConfigMap key as the field manager ops-script, twice
+$ python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info; python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info; kubectl get cm settings -n p08-08-a --show-managed-fields -o json | jq -c '.metadata.managedFields[] | {manager, operation}'
+applied settings resourceVersion=1168 data={'log_level': 'info'}
+applied settings resourceVersion=1168 data={'log_level': 'info'}
+{"manager":"ops-script","operation":"Apply"}
+
+## step 28: another manager takes the field with kubectl
+$ kubectl apply --server-side --field-manager=hand-edit --force-conflicts -f - <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: settings, namespace: p08-08-a}
+data: {log_level: debug}
+YAML
+kubectl get cm settings -n p08-08-a -o jsonpath='{.data}{"\n"}'
+configmap/settings serverside-applied
+{"log_level":"debug"}
+
+## step 29 (deliberate): the script applies its own value without force, and the server refuses
+$ python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info; echo "exit=$?"
+conflict: .data.log_level: conflict with "hand-edit"
+exit=1
+
+## step 30: with --force it takes the field back, on purpose
+$ python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info --force; kubectl get cm settings -n p08-08-a --show-managed-fields -o json | jq -c '.metadata.managedFields[] | {manager, operation}'
+applied settings resourceVersion=1172 data={'log_level': 'info'}
+{"manager":"ops-script","operation":"Apply"}
+
+check ok: ops-script owns log_level again
+## step 31: footprint
+$ docker stats --no-stream --format 'node container now: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
+awk '{v=$1; if (v ~ /GiB$/) {sub(/GiB/, "", v); v *= 1024} else {sub(/MiB/, "", v)} if (v > m) m = v} END {printf "node container peak: %d MiB in %d samples\n", m, NR}' samples.txt
+cat /proc/pressure/memory 2>/dev/null || true  # the host's memory pressure; Linux only
+node container now: 621.8MiB / 15.61GiB memory, 9.42% cpu
+node container peak: 626 MiB in 28 samples
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1304
+full avg10=0.00 avg60=0.00 avg300=0.00 total=666
+
+runtime: 174 seconds
+## done
+failed checks: 0
