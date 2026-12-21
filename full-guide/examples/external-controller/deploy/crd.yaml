@@ -1,0 +1,80 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: cloudbuckets.lab.bookstore.example
+spec:
+  group: lab.bookstore.example
+  scope: Namespaced
+  names:
+    kind: CloudBucket
+    listKind: CloudBucketList
+    plural: cloudbuckets
+    singular: cloudbucket
+    shortNames: ["cb"]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Reason
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].reason
+        - name: External ID
+          type: string
+          jsonPath: .status.externalID
+        - name: Retention
+          type: integer
+          jsonPath: .spec.retentionDays
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: ["spec"]
+          properties:
+            spec:
+              type: object
+              required: ["retentionDays"]
+              properties:
+                retentionDays:
+                  type: integer
+                  minimum: 1
+                  maximum: 365
+                deletionPolicy:
+                  type: string
+                  enum: ["Delete", "Orphan"]
+                  default: Delete
+                onExternalDelete:
+                  type: string
+                  enum: ["Report", "Recreate"]
+                  default: Report
+                adoptExisting:
+                  type: boolean
+                  default: false
+            status:
+              type: object
+              properties:
+                externalID: {type: string}
+                operationID: {type: string}
+                incarnation: {type: integer}
+                observed: {type: boolean}
+                acceptedAt: {type: string, format: date-time}
+                retentionDays: {type: integer}
+                observedGeneration: {type: integer, format: int64}
+                conditions:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: ["type"]
+                  items:
+                    type: object
+                    required: ["type", "status", "reason", "lastTransitionTime"]
+                    properties:
+                      type: {type: string}
+                      status: {type: string}
+                      reason: {type: string}
+                      message: {type: string}
+                      observedGeneration: {type: integer, format: int64}
+                      lastTransitionTime: {type: string, format: date-time}

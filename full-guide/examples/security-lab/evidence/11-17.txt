@@ -1,0 +1,571 @@
+# Runner recording for 11-advanced-production-patterns/17-controllers-for-external-systems.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846935701 (attempt 1)
+# Commit: 638a975e7c1a42c248b50cd46efcfa88191dade2
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/11-17.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: tools, each at a pinned release and checked against its SHA-256
+go.tgz: sha256 625e6b3f71708766... matches the pin
+go1.26.12 unpacked
+kind v0.33.0 is on the machine
+
+$ go version; kind version; kubectl version --client | head -1
+go version go1.26.12 linux/amd64
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+
+$ (cd src && go mod verify)
+all modules verified
+
+## part A: envtest, no cluster
+## step 2: setup-envtest lists Kubernetes 1.37 binaries for darwin-arm64 (a Mac) and fetches this host's
+$ go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$SETUP_ENVTEST_V 2>&1 | grep -v '^go: downloading'; setup-envtest version
+setup-envtest version: v0.25.3
+
+$ setup-envtest list --os darwin --arch arm64 --bin-dir envtest | head -3
+(available)  v1.38.0  darwin/arm64
+(available)  v1.37.0  darwin/arm64
+(available)  v1.36.2  darwin/arm64
+
+envtest-releases.yaml: the index lists SHA-512 1d1c453633b72c16... for envtest-v1.37.0-linux-amd64.tar.gz, the same as the pin
+
+$ ls "$KUBEBUILDER_ASSETS" && "$KUBEBUILDER_ASSETS/kube-apiserver" --version
+etcd
+kube-apiserver
+kubectl
+Kubernetes v1.37.0
+
+## step 3: the fake API tests: an asynchronous create, a lagging read, a replayed key, 429, 500 and an outage
+$ gt ./internal/fakecloud/
+=== RUN   TestCreateIsAsynchronousAndReadsLag
+    server_test.go:43: POST /v1/buckets -> 202, operation op-1, resource bkt-1
+    server_test.go:46: at 0ms: operation done=false, GET bucket -> 404
+    server_test.go:50: at 350ms: operation done=true, GET bucket -> 404 (the operation is done, the read still lags)
+    server_test.go:53: at 550ms: GET bucket -> 200, state available
+--- PASS: TestCreateIsAsynchronousAndReadsLag (Ns)
+=== RUN   TestIdempotencyKeyReplays
+    server_test.go:69: key k1 twice: bkt-1 then bkt-1; k1 with another body -> 422
+    server_test.go:70: no key twice: bkt-2 then bkt-3; buckets held: 3
+--- PASS: TestIdempotencyKeyReplays (Ns)
+=== RUN   TestRateLimit
+    server_test.go:92: 6 requests at once, burst 3: [200 200 200 429 429 429], Retry-After "1"; after 300ms: 200
+--- PASS: TestRateLimit (Ns)
+=== RUN   TestInjectedErrorsAndOutage
+    server_test.go:108: 200 requests at 30%: 53 answered 500
+    server_test.go:113: outage: 503; no token: 401
+--- PASS: TestInjectedErrorsAndOutage (Ns)
+=== RUN   TestNewLagDoesNotHideExistingBuckets
+    server_test.go:131: read lag raised to a minute after the first create: first bucket 200, second bucket 404
+--- PASS: TestNewLagDoesNotHideExistingBuckets (Ns)
+PASS
+ok (package)
+
+## step 4: the controller tests against a real API server, with the fake API in the same process
+$ gt ./internal/bucket/
+=== RUN   TestCreateReachesReadyThroughTheOperation
+    reconciler_test.go:178: after one pass: externalID=bkt-1 operationID=op-1 Ready=False(Creating), finalizers [lab.bookstore.example/external-bucket]
+    reconciler_test.go:190: Ready after 17 more passes: Ready=True(Available) Synced=True(InSync), observedGeneration 1 == generation 1
+    reconciler_test.go:191: the read lagged the create and the controller waited (did not recreate): true; creates sent: 1; events: Created x1, Ready x1
+--- PASS: TestCreateReachesReadyThroughTheOperation (Ns)
+=== RUN   TestCrashBetweenCreateAndStatusWrite
+=== RUN   TestCrashBetweenCreateAndStatusWrite/no_key
+    reconciler_test.go:214: no key: pass 1 ended after the create was accepted: the process was killed here; status externalID=""; 1 in the cloud [bkt-1]
+    reconciler_test.go:217: no key: after the restart: creates=2 replays=0, status externalID=bkt-2; 2 in the cloud [bkt-1 bkt-2]
+=== RUN   TestCrashBetweenCreateAndStatusWrite/with_key
+    reconciler_test.go:214: with key: pass 1 ended after the create was accepted: the process was killed here; status externalID=""; 1 in the cloud [bkt-1]
+    reconciler_test.go:217: with key: after the restart: creates=1 replays=1, status externalID=bkt-1; 1 in the cloud [bkt-1]
+--- PASS: TestCrashBetweenCreateAndStatusWrite (Ns)
+    --- PASS: TestCrashBetweenCreateAndStatusWrite/no_key (Ns)
+    --- PASS: TestCrashBetweenCreateAndStatusWrite/with_key (Ns)
+=== RUN   TestAdoptByTag
+    reconciler_test.go:235: adopted bkt-1 (the bucket tagged lab.bookstore.example/owner=t-xxxxx/legacy); creates sent: 0; 2 in the cloud [bkt-1 bkt-2]; events: Adopted x1, Ready x1
+--- PASS: TestAdoptByTag (Ns)
+=== RUN   TestTwoBucketsWithTheTagAreNotGuessed
+    reconciler_test.go:249: two buckets carry the tag: Synced=False(AmbiguousAdoption) Ready=False(AmbiguousAdoption), externalID="", creates sent: 0
+--- PASS: TestTwoBucketsWithTheTagAreNotGuessed (Ns)
+=== RUN   TestDeletionPolicy
+    reconciler_test.go:261: both Ready; 2 in the cloud [bkt-1 bkt-2]
+    reconciler_test.go:265: del deleted: the CloudBucket is gone after 4 passes; 1 in the cloud [bkt-2]
+    reconciler_test.go:265: orph deleted: the CloudBucket is gone after 1 passes; 1 in the cloud [bkt-2]
+    reconciler_test.go:268: what is left in the cloud: bkt-2, tags map[lab.bookstore.example/owner:t-xxxxx/orph]; events: Created x2, Ready x2, Deleted x1, Orphaned x1
+--- PASS: TestDeletionPolicy (Ns)
+=== RUN   TestDeleteWaitsForTheAPI
+    reconciler_test.go:287: API down, CloudBucket deleted: 5 of 5 passes failed, deletionTimestamp set: true, finalizers [lab.bookstore.example/external-bucket], Synced=False(DeleteFailed) Ready=False(Deleting)
+    reconciler_test.go:293: API back: the CloudBucket is gone after 4 passes; 0 in the cloud []; events: Created x1, Ready x1, DeleteFailed x5, Deleted x1
+--- PASS: TestDeleteWaitsForTheAPI (Ns)
+=== RUN   TestDeleteDuringTheReadLag
+    reconciler_test.go:306: deleted while unreadable: the DELETE got 404, the finalizer stays ([lab.bookstore.example/external-bucket]), Ready=False(Deleting)
+    reconciler_test.go:308: gone after the lag; 0 in the cloud []
+--- PASS: TestDeleteDuringTheReadLag (Ns)
+=== RUN   TestRateLimitedCreateBacksOff
+    reconciler_test.go:320: pass 1: <nil>; pass 2 (poll): returned an error for the work queue: polling operation op-1: cloud API answered 429 (Retry-After 1s): {"error":"rate exceeded"}
+    reconciler_test.go:321: Synced=False(RateLimited): polling operation op-1: cloud API answered 429 (Retry-After 1s): {"error":"rate exceeded"}
+    reconciler_test.go:324: with Backoff off the same 429 returns RequeueAfter 10ms and no error (<nil>)
+--- PASS: TestRateLimitedCreateBacksOff (Ns)
+=== RUN   TestBackoffGrowsPerItemAndForgets
+    reconciler_test.go:344: item a failing 6 times waits [67ms 184ms 339ms 586ms 826ms 995ms] (base 100ms, doubling, cap 1s, spread between half and the whole)
+    reconciler_test.go:346: item b's first wait is independent: 69ms; after Forget item a has 0 failures on record, b has 1
+--- PASS: TestBackoffGrowsPerItemAndForgets (Ns)
+=== RUN   TestExternalDeleteByPolicy
+    reconciler_test.go:361: both buckets removed behind the controller's back (bkt-1, bkt-2); 0 in the cloud []
+    reconciler_test.go:367: Recreate: bkt-1 -> bkt-3, incarnation 1, Ready=True(Available)
+    reconciler_test.go:368: Report: still bkt-2, Ready=False(ExternalResourceMissing) Synced=False(ExternalResourceMissing), left alone; creates sent in all: 3 (3 means the recreate made a new bucket, not a replay of the old key)
+    reconciler_test.go:369: events: Created x3, Ready x3, ExternalResourceMissing x2
+--- PASS: TestExternalDeleteByPolicy (Ns)
+=== RUN   TestDriftIsCorrectedOnResync
+    reconciler_test.go:381: someone set retentionDays to 1 on bkt-1; spec says 30
+    reconciler_test.go:383: after the next resync pass: retentionDays 30 again
+    reconciler_test.go:389: a spec edit to 60 is applied too; observedGeneration 2 == generation 2; events: Created x1, Ready x1, DriftCorrected x1, Updated x1
+--- PASS: TestDriftIsCorrectedOnResync (Ns)
+PASS
+ok (package)
+
+## part B: a one-node kind cluster of this lab's own
+## step 5: create the cluster and check the context
+$ kind create cluster --config kind.yaml
+Creating cluster "p11-17-ctl" ...
+Set kubectl context to "kind-p11-17-ctl"
+kubectl context: kind-p11-17-ctl
+  node/p11-17-ctl-control-plane condition met
+
+## step 6: build the two images from one multi-stage Dockerfile and load them
+$ docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep -E '^(fakecloud|bucket-controller):v1' | sort
+bucket-controller:v1 44.7MB
+fakecloud:v1 8.99MB
+
+## step 7: install the CRD, the fake API and the controller; the API token is a Secret in both namespaces
+$ kubectl apply -f src/deploy/crd.yaml -f src/deploy/cloud.yaml -f src/deploy/controller.yaml
+customresourcedefinition.apiextensions.k8s.io/cloudbuckets.lab.bookstore.example created
+namespace/p11-17-cloud created
+serviceaccount/fakecloud created
+deployment.apps/fakecloud created
+service/fakecloud created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-controller created
+namespace/p11-17-ctl created
+namespace/p11-17-apps created
+serviceaccount/bucket-controller created
+role.rbac.authorization.k8s.io/bucket-controller created
+rolebinding.rbac.authorization.k8s.io/bucket-controller created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+deployment.apps/bucket-controller created
+
+$ for ns in $CLOUD $CTL; do kubectl -n $ns create secret generic cloud-token --from-literal=token="$TOKEN"; done
+secret/cloud-token created
+secret/cloud-token created
+
+$ kubectl -n $CLOUD rollout status deploy/fakecloud --timeout=180s && kubectl -n $CTL rollout status deploy/bucket-controller --timeout=180s
+Waiting for deployment "fakecloud" rollout to finish: 0 of 1 updated replicas are available...
+deployment "fakecloud" successfully rolled out
+Waiting for deployment "bucket-controller" rollout to finish: 0 of 1 updated replicas are available...
+deployment "bucket-controller" successfully rolled out
+
+$ kubectl -n $CLOUD get deploy,svc,networkpolicy -o name
+deployment.apps/fakecloud
+service/fakecloud
+networkpolicy.networking.k8s.io/allow-controller
+networkpolicy.networking.k8s.io/default-deny-ingress
+
+$ admin GET /admin/faults
+opDelay=3s readLag=5s ratePerSec=0 burst=0 error500Pct=0 down=false
+
+## step 8 (deliberate): the API refuses a call without the token, and with a wrong one
+$ curl -s -o /dev/null -w 'no token:    %{http_code}\n' http://127.0.0.1:$PF_API/v1/buckets
+curl -s -o /dev/null -w 'wrong token: %{http_code}\n' -H 'Authorization: Bearer not-the-token' http://127.0.0.1:$PF_API/v1/buckets
+curl -s -o /dev/null -w 'right token: %{http_code}\n' -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PF_API/v1/buckets
+no token:    401
+wrong token: 401
+right token: 200
+
+## step 8b: what the controller's ServiceAccount may do in the namespace it watches
+$ for v in "get secrets" "delete cloudbuckets" "patch cloudbuckets" "patch cloudbuckets/status" "create events.events.k8s.io"; do
+  printf '%-28s %s\n' "$v" "$(kubectl auth can-i $v -n $APPS --as=system:serviceaccount:$CTL:bucket-controller)"
+done
+get secrets                  no
+delete cloudbuckets          no
+patch cloudbuckets           yes
+patch cloudbuckets/status    yes
+create events.events.k8s.io  yes
+
+## step 9: a CloudBucket reaches Ready through the asynchronous operation
+$ kubectl -n $APPS apply -f - <<'YAML'
+apiVersion: lab.bookstore.example/v1alpha1
+kind: CloudBucket
+metadata:
+  name: books
+spec:
+  retentionDays: 30
+YAML
+cloudbucket.lab.bookstore.example/books created
+
+$ await books 60
+t+0s  bkt-1 op=op-1 Ready=False/Creating
+t+3s  bkt-1 op= Ready=False/Creating
+t+5s  bkt-1 op= Ready=True/Available
+
+$ cbs books
+evs books
+NAME    READY   REASON      EXTERNAL   INCARNATION
+books   True    Available   bkt-1      <none>
+TYPE     REASON    MESSAGE
+Normal   Created   asked the cloud for a bucket: bkt-1, operation op-1
+Normal   Ready     bucket bkt-1 is available
+
+$ apilog 'POST|buckets/bkt-1' | head -12
+16:35:35.621 method=POST path=/v1/buckets status=202 note="created op-1 bkt-1 key=\"<uid>-0\""
+16:35:38.635 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
+16:35:39.642 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
+16:35:40.643 method=GET path=/v1/buckets/bkt-1 status=200 note=""
+
+## step 10: adopt a bucket that already exists, by its tag
+$ admin POST '/admin/stats/reset'
+admin POST '/admin/buckets?name=legacy&retentionDays=45&tag=lab.bookstore.example/owner=p11-17-apps/legacy'
+stats reset
+bkt-2
+
+$ kubectl -n $APPS apply -f - <<'YAML'
+apiVersion: lab.bookstore.example/v1alpha1
+kind: CloudBucket
+metadata:
+  name: legacy
+spec:
+  retentionDays: 45
+  adoptExisting: true
+YAML
+cloudbucket.lab.bookstore.example/legacy created
+
+$ await legacy 40
+cbs legacy
+evs legacy
+t+0s  bkt-2 op= Ready=/
+t+1s  bkt-2 op= Ready=True/Available
+NAME     READY   REASON      EXTERNAL   INCARNATION
+legacy   True    Available   bkt-2      <none>
+TYPE     REASON    MESSAGE
+Normal   Adopted   adopted existing bucket bkt-2 by its tag
+Normal   Ready     bucket bkt-2 is available
+
+$ admin GET /admin/stats
+requests=2 creates=0 replays=0 deletes=0 401=0 429=0 500=0 503=0
+
+## step 11 (deliberate): no idempotency key; the controller is killed after the create and before the status write
+$ ctl_args $ARGS --idempotency=false --crash-once-after-create=/tmp/crashed
+deployment "bucket-controller" successfully rolled out
+
+$ admin POST '/admin/faults?readLag=20s'
+admin POST '/admin/stats/reset'
+opDelay=3s readLag=20s ratePerSec=0 burst=0 error500Pct=0 down=false
+stats reset
+
+$ crash_case dup
+cloudbucket.lab.bookstore.example/dup created
+
+$ kubectl -n $CTL logs deploy/bucket-controller --previous | grep 'crash hook'
+kubectl -n $CTL get pod -l app=bucket-controller -o custom-columns='POD:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount'
+crash hook: the create was accepted and the status is not written; exiting
+POD                                 RESTARTS
+bucket-controller-7db7ff669-c98s2   1
+
+$ cbs dup
+admin GET /admin/buckets | grep 'name=dup'
+NAME   READY   REASON     EXTERNAL   INCARNATION
+dup    False   Creating   bkt-4      <none>
+bkt-3 name=dup retentionDays=30 tags=lab.bookstore.example/owner=p11-17-apps/dup
+bkt-4 name=dup retentionDays=30 tags=lab.bookstore.example/owner=p11-17-apps/dup
+
+$ apilog 'created|matched' | tail -4
+16:35:43.397 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
+16:35:43.398 method=POST path=/v1/buckets status=202 note="created op-2 bkt-3 key=\"\""
+16:35:44.581 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
+16:35:44.581 method=POST path=/v1/buckets status=202 note="created op-3 bkt-4 key=\"\""
+
+## step 11, the cost: deleting the CloudBucket removes the bucket its status names, and the other one stays
+$ admin POST '/admin/faults?readLag=2s'
+kubectl -n $APPS delete cb dup --wait=true --timeout=120s
+opDelay=3s readLag=2s ratePerSec=0 burst=0 error500Pct=0 down=false
+cloudbucket.lab.bookstore.example "dup" deleted from p11-17-apps namespace
+
+$ admin GET /admin/buckets | grep 'name=dup'
+bkt-3 name=dup retentionDays=30 tags=lab.bookstore.example/owner=p11-17-apps/dup
+
+$ for id in $(admin GET /admin/buckets | awk '/name=dup/{print $1}'); do admin DELETE /admin/buckets/$id; done
+removed=true
+
+## step 12: the same kill with the idempotency key; the second create is a replay
+$ ctl_args $ARGS --idempotency=true --crash-once-after-create=/tmp/crashed
+deployment "bucket-controller" successfully rolled out
+
+$ admin POST '/admin/faults?readLag=20s'
+admin POST '/admin/stats/reset'
+opDelay=3s readLag=20s ratePerSec=0 burst=0 error500Pct=0 down=false
+stats reset
+
+$ crash_case once
+cloudbucket.lab.bookstore.example/once created
+
+$ kubectl -n $CTL logs deploy/bucket-controller --previous | grep 'crash hook'
+kubectl -n $CTL get pod -l app=bucket-controller -o custom-columns='POD:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount'
+crash hook: the create was accepted and the status is not written; exiting
+POD                                  RESTARTS
+bucket-controller-79b548c9cd-x66s8   1
+
+$ cbs once
+admin GET /admin/buckets | grep 'name=once'
+admin GET /admin/stats
+NAME   READY   REASON     EXTERNAL   INCARNATION
+once   False   Creating   bkt-5      <none>
+bkt-5 name=once retentionDays=30 tags=lab.bookstore.example/owner=p11-17-apps/once
+requests=7 creates=1 replays=1 deletes=0 401=0 429=0 500=0 503=0
+
+$ apilog 'created|replay|matched' | tail -4
+16:36:09.439 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/once\" matched 0"
+16:36:09.439 method=POST path=/v1/buckets status=202 note="created op-7 bkt-5 key=\"<uid>-0\""
+16:36:10.629 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/once\" matched 0"
+16:36:10.629 method=POST path=/v1/buckets status=202 note="replay of key <uid>-0: op-7 bkt-5"
+
+$ admin POST '/admin/faults?readLag=2s'
+await once 60
+opDelay=3s readLag=2s ratePerSec=0 burst=0 error500Pct=0 down=false
+t+0s  bkt-5 op=op-7 Ready=False/Creating
+t+1s  bkt-5 op= Ready=False/Creating
+t+18s  bkt-5 op= Ready=True/Available
+
+$ kubectl -n $APPS delete cb once --wait=true --timeout=120s
+admin GET /admin/buckets | grep -c 'name=once'
+cloudbucket.lab.bookstore.example "once" deleted from p11-17-apps namespace
+0
+
+## step 13: a 429 storm: twelve CloudBuckets at once against an API that allows 4 requests a second
+$ ctl_args $ARGS
+admin POST '/admin/faults?reset=1&opDelay=3s&readLag=2s&ratePerSec=4&burst=4&error500Pct=10'
+admin POST '/admin/stats/reset'
+deployment "bucket-controller" successfully rolled out
+opDelay=3s readLag=2s ratePerSec=4 burst=4 error500Pct=10 down=false
+stats reset
+
+$ storm
+admin GET /admin/stats
+all 12 Ready after 29 seconds
+requests=147 creates=12 replays=0 deletes=0 401=0 429=64 500=6 503=0
+
+$ spread
+refused most: /v1/operations/op-15
+  16:36:45.702  +0.00s
+  16:36:46.015  +0.31s
+  16:36:46.651  +0.64s
+  16:36:47.670  +1.02s
+  16:36:50.178  +2.51s
+
+$ kubectl -n $APPS get events -o custom-columns='REASON:.reason' --no-headers | sort | uniq -c | sort -rn | head -5
+     34 RateLimited
+     15 Ready
+     15 Created
+      6 CloudError
+      2 Deleted
+
+$ admin POST '/admin/faults?ratePerSec=0&error500Pct=0'
+unstorm
+opDelay=3s readLag=2s ratePerSec=0 burst=4 error500Pct=0 down=false
+cloudbucket.lab.bookstore.example "storm-12" deleted from p11-17-apps namespace
+
+## step 13 (deliberate): the same storm with the backoff off: a 429 is retried after 100 milliseconds
+$ ctl_args $ARGS --backoff=false
+admin POST '/admin/faults?opDelay=3s&readLag=2s&ratePerSec=4&burst=4&error500Pct=10'
+admin POST '/admin/stats/reset'
+deployment "bucket-controller" successfully rolled out
+opDelay=3s readLag=2s ratePerSec=4 burst=4 error500Pct=10 down=false
+stats reset
+
+$ storm
+admin GET /admin/stats
+all 12 Ready after 13 seconds
+requests=939 creates=12 replays=0 deletes=0 401=0 429=888 500=6 503=0
+
+$ spread
+refused most: /v1/operations/op-62
+  16:37:19.606  +0.00s
+  16:37:19.710  +0.10s
+  16:37:19.811  +0.10s
+  16:37:19.912  +0.10s
+  16:37:20.013  +0.10s
+  16:37:20.114  +0.10s
+  16:37:20.215  +0.10s
+  16:37:20.316  +0.10s
+
+$ admin POST '/admin/faults?ratePerSec=0&error500Pct=0'
+unstorm
+ctl_args $ARGS
+opDelay=3s readLag=2s ratePerSec=0 burst=4 error500Pct=0 down=false
+cloudbucket.lab.bookstore.example "storm-12" deleted from p11-17-apps namespace
+deployment "bucket-controller" successfully rolled out
+
+## step 14: a bucket deleted outside the cluster: Recreate makes a new one, Report says so and leaves it
+$ kubectl -n $APPS apply -f - <<'YAML'
+apiVersion: lab.bookstore.example/v1alpha1
+kind: CloudBucket
+metadata:
+  name: gone-recreate
+spec: {retentionDays: 30, onExternalDelete: Recreate}
+---
+apiVersion: lab.bookstore.example/v1alpha1
+kind: CloudBucket
+metadata:
+  name: gone-report
+spec: {retentionDays: 30, onExternalDelete: Report}
+YAML
+cloudbucket.lab.bookstore.example/gone-recreate created
+cloudbucket.lab.bookstore.example/gone-report created
+
+$ cbs gone-recreate gone-report
+NAME            READY   REASON      EXTERNAL   INCARNATION
+gone-recreate   True    Available   bkt-30     <none>
+gone-report     True    Available   bkt-31     <none>
+
+$ admin POST '/admin/stats/reset'
+admin DELETE /admin/buckets/$REC; admin DELETE /admin/buckets/$REP
+stats reset
+removed=true
+removed=true
+
+$ await gone-recreate 60
+cbs gone-recreate gone-report
+admin GET /admin/stats
+t+0s   op= Ready=False/Recreating
+t+1s  bkt-32 op=op-109 Ready=False/Creating
+t+4s  bkt-32 op= Ready=True/Available
+NAME            READY   REASON                    EXTERNAL   INCARNATION
+gone-recreate   True    Available                 bkt-32     1
+gone-report     False   ExternalResourceMissing   bkt-31     <none>
+requests=9 creates=1 replays=0 deletes=0 401=0 429=0 500=0 503=0
+
+$ evs gone-recreate
+TYPE      REASON                    MESSAGE
+Normal    Created                   asked the cloud for a bucket: bkt-30, operation op-107
+Normal    Ready                     bucket bkt-30 is available
+Warning   ExternalResourceMissing   bucket bkt-30 is gone from the cloud; policy Recreate
+Normal    Created                   asked the cloud for a bucket: bkt-32, operation op-109
+Normal    Ready                     bucket bkt-32 is available
+
+$ evs gone-report
+TYPE      REASON                    MESSAGE
+Normal    Created                   asked the cloud for a bucket: bkt-31, operation op-108
+Normal    Ready                     bucket bkt-31 is available
+Warning   ExternalResourceMissing   bucket bkt-31 is gone from the cloud; policy Report
+
+## step 15: drift: someone changes retentionDays in the cloud, and the next resync sets it back
+$ admin PATCH "/admin/buckets/$BOOKS?retentionDays=1"
+admin GET /admin/buckets | grep "^$BOOKS "
+changed=true
+bkt-1 name=books retentionDays=1 tags=lab.bookstore.example/owner=p11-17-apps/books
+
+$ admin GET /admin/buckets | grep "^$BOOKS "
+evs books | grep -E 'TYPE|Drift'
+bkt-1 name=books retentionDays=30 tags=lab.bookstore.example/owner=p11-17-apps/books
+TYPE      REASON           MESSAGE
+Warning   DriftCorrected   retentionDays was 1 in the cloud, set back to 30
+
+## step 16: deleted while the API is down (deliberate): the finalizer holds until the API answers
+$ admin POST '/admin/faults?down=true'
+kubectl -n $APPS delete cb books --wait=false
+opDelay=3s readLag=2s ratePerSec=0 burst=4 error500Pct=0 down=true
+cloudbucket.lab.bookstore.example "books" deleted from p11-17-apps namespace
+
+$ echo "deletionTimestamp: $(kubectl -n $APPS get cb books -o jsonpath='{.metadata.deletionTimestamp}' | sed -E 's/.+/set/')"
+kubectl -n $APPS get cb books -o jsonpath='finalizers: {.metadata.finalizers}{"\nSynced: "}{.status.conditions[?(@.type=="Synced")].reason}{": "}{.status.conditions[?(@.type=="Synced")].message}{"\n"}'
+deletionTimestamp: set
+finalizers: ["lab.bookstore.example/external-bucket"]
+Synced: DeleteFailed: cloud API answered 503: {"error":"unavailable"}
+
+$ evs books | grep -E 'TYPE|DeleteFailed' | head -3
+TYPE      REASON           MESSAGE
+Warning   DeleteFailed     deleting bucket bkt-1: cloud API answered 503: {"error":"unavailable"}
+Warning   DeleteFailed     deleting bucket bkt-1: cloud API answered 503: {"error":"unavailable"}
+
+$ admin POST '/admin/faults?down=false'
+kubectl -n $APPS wait --for=delete cb/books --timeout=120s
+opDelay=3s readLag=2s ratePerSec=0 burst=4 error500Pct=0 down=false
+cloudbucket.lab.bookstore.example/books condition met
+
+$ admin GET /admin/buckets | grep -c "^$BOOKS "
+apilog 'DELETE' | tail -3
+evs books | grep -E 'TYPE|Deleted'
+0
+16:38:10.401 method=DELETE path=/v1/buckets/bkt-1 status=202 note="deleting bkt-1, op-111"
+16:38:11.402 method=DELETE path=/v1/buckets/bkt-1 status=202 note="deleting bkt-1, op-112"
+16:38:12.404 method=DELETE path=/v1/buckets/bkt-1 status=404 note="not found"
+TYPE      REASON           MESSAGE
+Normal    Deleted          bucket bkt-1 is gone from the cloud
+
+## step 17: policy Orphan leaves the bucket, with its owner tag; a new CloudBucket adopts it
+$ kubectl -n $APPS apply -f - <<'YAML'
+apiVersion: lab.bookstore.example/v1alpha1
+kind: CloudBucket
+metadata:
+  name: keep
+spec:
+  retentionDays: 30
+  deletionPolicy: Orphan
+YAML
+cloudbucket.lab.bookstore.example/keep created
+
+$ await keep 60
+KEEP=$(kubectl -n $APPS get cb keep -o jsonpath='{.status.externalID}')
+kubectl -n $APPS delete cb keep --wait=true --timeout=120s
+t+0s  bkt-33 op=op-113 Ready=False/Creating
+t+3s  bkt-33 op= Ready=True/Available
+cloudbucket.lab.bookstore.example "keep" deleted from p11-17-apps namespace
+
+$ admin GET /admin/buckets | grep "^$KEEP "
+evs keep
+bkt-33 name=keep retentionDays=30 tags=lab.bookstore.example/owner=p11-17-apps/keep
+TYPE     REASON     MESSAGE
+Normal   Created    asked the cloud for a bucket: bkt-33, operation op-113
+Normal   Ready      bucket bkt-33 is available
+Normal   Orphaned   policy Orphan: bucket bkt-33 stays in the cloud, with its owner tag
+
+$ kubectl -n $APPS apply -f - <<'YAML'
+apiVersion: lab.bookstore.example/v1alpha1
+kind: CloudBucket
+metadata:
+  name: keep
+spec:
+  retentionDays: 30
+  adoptExisting: true
+YAML
+cloudbucket.lab.bookstore.example/keep created
+
+$ await keep 40
+cbs keep
+echo "the same bucket again: $([ "$(kubectl -n $APPS get cb keep -o jsonpath='{.status.externalID}')" = "$KEEP" ] && echo yes || echo no)"
+t+0s  bkt-33 op= Ready=/
+t+1s  bkt-33 op= Ready=True/Available
+NAME   READY   REASON      EXTERNAL   INCARNATION
+keep   True    Available   bkt-33     <none>
+the same bucket again: yes
+
+## step 18: the footprint, and the clean up
+$ docker stats --no-stream --format 'node container: {{.MemUsage}} of memory, {{.CPUPerc}} CPU' $node
+node container: 635.9MiB / 15.33GiB of memory, 6.54% CPU
+
+$ if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "no /proc/pressure/memory on this host"; fi
+some avg10=0.00 avg60=0.00 avg300=0.00 total=11
+full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+
+$ echo "peak node memory in $(wc -l < memlog | tr -d ' ') samples, 5 s apart: $(awk '{v=$1; if (v ~ /GiB/) {sub(/GiB/,"",v); v*=1024} else sub(/MiB/,"",v); if (v+0>m) m=v+0} END{printf "%.0f MiB", m}' memlog)"
+peak node memory in 41 samples, 5 s apart: 635 MiB
+
+$ kubectl -n $APPS delete cb --all --wait=true --timeout=180s | tail -1
+admin GET /admin/buckets | tail -1
+cloudbucket.lab.bookstore.example "legacy" deleted from p11-17-apps namespace
+0 buckets
+
