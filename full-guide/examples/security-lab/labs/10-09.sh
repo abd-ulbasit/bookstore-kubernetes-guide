@@ -322,7 +322,7 @@ have_moto=1 have_image=1
 docker run -d --name "$MOTO" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
   --memory 512m --pids-limit 256 --user 65534:65534 -p "127.0.0.1:$MOTO_PORT:5000" "$MOTO_IMAGE" >/dev/null 2>&1 || { echo "could not start moto" >&2; exit 2; }
 for _ in $(seq 1 30); do curl -fs "http://127.0.0.1:$MOTO_PORT/moto-api/" >/dev/null 2>&1 && break; sleep 1; done
-echo '## step 9: apply a bucket, versioning, a public access block, a role, an inline policy and a bucket policy'
+echo '## step 9: apply a bucket, versioning, a KMS key and default encryption, a public access block, a role, an inline policy and a bucket policy'
 cp -R "$SRC/emulator" emulator && cd emulator || exit 1
 run <<'CMD'
 terraform init -no-color 2>&1 | grep -E 'Terraform has been'
@@ -330,7 +330,7 @@ terraform apply -auto-approve -no-color 2>&1 | grep -E 'Creation complete|Apply 
 terraform state list | grep -v '^data\.'
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' p10-09-moto
 CMD
-check 'six resources applied to moto' sh -c 'test "$(terraform state list | grep -vc ^data.)" = 6'
+check 'eight resources applied to moto' sh -c 'test "$(terraform state list | grep -vc ^data.)" = 8'
 
 echo '## step 10: what the emulator gets wrong (the bucket denies plain HTTP; moto 5.2.7 ignores the condition)'
 cat >"$work/probe.py" <<'PY'

@@ -1015,11 +1015,11 @@ settings:
   (`-p 127.0.0.1:PORT:5000`), so the emulator is not reachable from other
   machines
 
-The Terraform provider in `emulator/main.tf` sends its S3, IAM and STS calls
+The Terraform provider in `emulator/main.tf` sends its S3, IAM, KMS and STS calls
 to that endpoint. It uses fake access keys, sets `s3_use_path_style`, and
 turns off the provider's checks that would otherwise reach real AWS
 services. Only the provider block differs from what a real account needs. The
-file holds six managed resources, and it is short enough to read in full:
+file holds eight managed resources, and it is short enough to read in full:
 
 ```hcl
 terraform {
@@ -1046,6 +1046,7 @@ provider "aws" {
   endpoints {
     s3  = var.endpoint
     iam = var.endpoint
+    kms = var.endpoint
     sts = var.endpoint
   }
 }
@@ -1058,6 +1059,24 @@ resource "aws_s3_bucket_versioning" "artifacts" {
   bucket = aws_s3_bucket.artifacts.id
   versioning_configuration {
     status = "Enabled"
+  }
+}
+
+# A customer-managed key for the bucket's default encryption. Moto stores the
+# setting and does not encrypt anything.
+resource "aws_kms_key" "artifacts" {
+  description             = "Default encryption key for the p10-09 artifacts bucket"
+  enable_key_rotation     = true
+  deletion_window_in_days = 7
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "artifacts" {
+  bucket = aws_s3_bucket.artifacts.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = aws_kms_key.artifacts.arn
+    }
   }
 }
 
@@ -1129,7 +1148,14 @@ variable "endpoint" {
 ```
 
 The `endpoint` default, port 5055, is the port the lab publishes. The three
-data sources are not managed resources, so the state holds six.
+data sources are not managed resources, so the state holds eight.
+
+The KMS key and the default encryption are there for the repository's own
+scan. Trivy's misconfiguration check AWS-0132 flags a bucket that does not
+encrypt with a customer-managed key, and the repository's pull-request scan
+refuses a new high finding. With the key in place, `trivy config` on this
+directory still reports AWS-0089 (access logging is off, severity low). The
+file does not address that one.
 
 #### Step 9: apply to moto
 
@@ -1173,7 +1199,7 @@ aws_s3_bucket_versioning.artifacts
 p10-09-moto 71.62MiB / 512MiB
 ```
 
-This output is from emulation, not AWS. The six resources exist only in
+This output is from emulation, not AWS. The eight resources exist only in
 moto. The ids, such as `p10-09-artifacts`, are names the lab chose, not
 AWS account identifiers. The container used 71.62 MiB of its 512 MiB limit
 at this point.
@@ -1613,8 +1639,8 @@ the production question in chapter [14.01][c1401].
 
 ### Part 5: the same bucket and role in AWS CDK and Pulumi
 
-The Terraform module applied a bucket, its versioning, a public access block,
-a role, an inline policy and a bucket policy (step 9). This part writes the
+The Terraform module applied a bucket, its versioning, a KMS key with the
+bucket's default encryption, a public access block, a role, an inline policy and a bucket policy (step 9). This part writes the
 bucket and role in AWS CDK and in Pulumi. The CDK program also writes the
 TLS-only bucket policy and runs with no AWS account. The Pulumi program leaves
 that policy out. The Pulumi program is read and reviewed here, not run.
@@ -1843,8 +1869,9 @@ Review it with the same questions as the CDK program. Five points stand out:
   do not grant the same access even though they describe the same bucket.
 - **No bucket policy.** The program writes no bucket policy, so nothing refuses
   plain HTTP. The Terraform module (`tls_only`) and the CDK app
-  (`enforceSSL`) both do. Diff the three for controls, not only for the
-  role's actions.
+  (`enforceSSL`) both do. The Terraform file also encrypts the bucket with a
+  customer-managed KMS key (step 9), and the Pulumi program sets no
+  encryption. Diff the three for controls, not only for the role's actions.
 - **Secrets end up in state.** A value marked as a secret is stored in the
   stack's state, encrypted with the stack's encryption provider. On Pulumi
   Cloud the default provider is a service-managed key. A DIY backend uses the
