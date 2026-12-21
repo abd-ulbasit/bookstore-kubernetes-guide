@@ -45,3 +45,335 @@ $ kubectl delete namespace p10-05-bookstore
 namespace "p10-05-bookstore" deleted
 $ kubectl get namespace p10-05-bookstore
 Error from server (NotFound): namespaces "p10-05-bookstore" not found
+
+
+# Step 6a to 6p, recorded later by running examples/security-lab/labs/10-05-db.sh
+# from the repository root. It ran on a GitHub Actions runner, not on the lab
+# host or a laptop. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50841191831 (attempt 1)
+# Commit: bd3d0777209ccf48462e4cc90da3bac47656cff2 (the temporary lab-tmp
+# commit the harness made from the worktree).
+# Cluster: a one-node kind cluster, p10-05-db, that the script made itself and
+# deleted at the end: kind v0.33.0 (downloaded by the script and checked
+# against its published SHA-256), node image kindest/node v1.37.0 pinned by
+# digest (Kubernetes v1.37.0), kubectl v1.37.2, the PodSecurity admission
+# config of cluster-restricted-default.yaml. etcd runs with unsafe-no-fsync,
+# set by the script's kubeadm patch because lab clusters are disposable.
+# Registry cache: none. The runner starts clean, so every image was pulled
+# from its registry by digest.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2.
+# Tools: CloudNativePG 1.31.0 (install manifest checked against its SHA-256),
+# PostgreSQL 16.16 and its psql (ghcr.io/cloudnative-pg/postgresql, by
+# digest), PgBouncer 1.26.1 (by digest), openssl and jq from the runner image.
+# The PostgreSQL server stands in for a managed one: nothing here shows
+# provider behaviour. Step 6o uses a stand-in container, not the Cloud SQL
+# Auth Proxy. Paths of the runner's checkout and temporary directory are
+# written as <repo> and <tmp>. The script exited 0.
+# What did not work the first time: the first recording showed an empty result
+# for sslmode=prefer with the wrong CA file, because the query joined a NULL
+# column; the query now keeps the row, and step 6j shows the connection had
+# fallen back to plaintext (ssl=false). The first recording also lacked step
+# 6h (the killed primary), step 6o (the sidecar) and the last two checks of
+# step 6n. Three earlier recordings are not part of this transcript.
+## step 6a: pinned tools and manifests, checked against SHA-256
+$ (cd "$DL" && echo "$KIND_SHA  kind" | sha256sum -c -)
+kind: OK
+$ (cd "$DL" && echo "$CNPG_SHA  cnpg.yaml" | sha256sum -c -)
+cnpg.yaml: OK
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+## step 6b: a one-node kind cluster
+Creating cluster "p10-05-db" ...
+Set kubectl context to "kind-p10-05-db"
+kubectl context: kind-p10-05-db
+## step 6c: the operator, from the pinned release manifest, into a restricted namespace
+$ kubectl kustomize op | kubectl apply --server-side -f - | grep -E 'deployment|webhook'
+service/cnpg-webhook-service serverside-applied
+deployment.apps/cnpg-controller-manager serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/cnpg-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/cnpg-validating-webhook-configuration serverside-applied
+$ kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=300s
+Waiting for deployment "cnpg-controller-manager" rollout to finish: 0 of 1 updated replicas are available...
+deployment "cnpg-controller-manager" successfully rolled out
+$ kubectl -n cnpg-system get pod -l app.kubernetes.io/name=cloudnative-pg -o jsonpath='{.items[0].spec.containers[0].image}{"\n"}' | sed -E 's/(sha256:[0-9a-f]{12})[0-9a-f]+/\1.../'
+ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0@sha256:6ed63fb1eabc...
+
+## step 6d: a database with 30 connection slots, in a namespace with a default-deny policy
+$ kubectl apply -f netpol.yaml
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-database-traffic created
+$ cat cluster.yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: db, namespace: p10-05-db}
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.16-minimal-trixie@sha256:7476a580f4d3ba287256d572cef52061d1579d9c2c77f77865f96b0fae080364
+  enableSuperuserAccess: false
+  seccompProfile: {type: RuntimeDefault}
+  podSecurityContext: {runAsNonRoot: true, runAsUser: 26, runAsGroup: 26, fsGroup: 26, seccompProfile: {type: RuntimeDefault}}
+  securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: {drop: ["ALL"]}, seccompProfile: {type: RuntimeDefault}}
+  bootstrap:
+    initdb: {database: app, owner: app, secret: {name: db-app-credentials}}
+  managed:
+    roles:
+      - {name: app, ensure: present, login: true, passwordSecret: {name: db-app-credentials}}
+  storage: {size: 1Gi}
+  postgresql:
+    parameters: {shared_buffers: 64MB, max_connections: "30"}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+
+$ kubectl apply -f cluster.yaml
+cluster.postgresql.cnpg.io/db created
+
+the Cluster was healthy 20.6 seconds after the apply
+$ kubectl -n "$NS" get cluster db
+NAME   AGE   INSTANCES   READY   STATUS                     PRIMARY
+db     20s   1           1       Cluster in healthy state   db-1
+$ kubectl -n "$NS" get pod db-1 -o jsonpath='automount={.spec.automountServiceAccountToken} nonroot={.spec.securityContext.runAsNonRoot} readonly={.spec.containers[0].securityContext.readOnlyRootFilesystem} seccomp={.spec.securityContext.seccompProfile.type} drop={.spec.containers[0].securityContext.capabilities.drop[0]}{"\n"}'
+automount=false nonroot=true readonly=true seccomp=RuntimeDefault drop=ALL
+$ kubectl -n "$NS" get svc -o name
+service/db-r
+service/db-ro
+service/db-rw
+
+$ sql "select name || ' = ' || setting from pg_settings where name in ('max_connections', 'superuser_reserved_connections', 'reserved_connections') order by 1"
+max_connections = 30
+reserved_connections = 0
+superuser_reserved_connections = 3
+
+## step 6e: Pods times pool size against max_connections (4 Pods, 8 connections each)
+$ echo "wanted: 4 Pods x 8 connections = $WANT; open to a role without SUPERUSER: 30 - 3 reserved = $SLOTS"
+wanted: 4 Pods x 8 connections = 32; open to a role without SUPERUSER: 30 - 3 reserved = 27
+$ kubectl apply -f app.yaml
+deployment.apps/app created
+$ kubectl -n "$NS" rollout status deploy/app --timeout=180s
+Waiting for deployment "app" rollout to finish: 0 of 4 updated replicas are available...
+Waiting for deployment "app" rollout to finish: 1 of 4 updated replicas are available...
+Waiting for deployment "app" rollout to finish: 2 of 4 updated replicas are available...
+Waiting for deployment "app" rollout to finish: 3 of 4 updated replicas are available...
+deployment "app" successfully rolled out
+
+$ for p in $(kubectl -n "$NS" get pod -l app=app -o name | sort); do kubectl -n "$NS" logs "$p"; done
+app-59c6d86789-4f7hj: 6 of 8 connections open
+      2 psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute
+app-59c6d86789-kthmv: 8 of 8 connections open
+app-59c6d86789-p2fmh: 6 of 8 connections open
+      2 psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute
+app-59c6d86789-rk89q: 7 of 8 connections open
+      1 psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute
+$ sql "select usename, count(*) from pg_stat_activity where backend_type = 'client backend' group by 1 order by 1"
+app|27
+postgres|1
+
+## step 6f: the same 32 client connections through a PgBouncer Pooler in transaction mode
+$ cat pooler.yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata: {name: db-pooler-rw, namespace: p10-05-db}
+spec:
+  cluster: {name: db}
+  instances: 1
+  type: rw
+  pgbouncer:
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
+    poolMode: transaction
+    parameters: {max_client_conn: "200", default_pool_size: "10", query_wait_timeout: "300"}
+  template:
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 998, runAsGroup: 996, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: pgbouncer
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 96Mi}}
+$ kubectl apply -f pooler.yaml
+pooler.postgresql.cnpg.io/db-pooler-rw created
+
+$ kubectl -n "$NS" rollout status deploy/db-pooler-rw --timeout=240s
+Waiting for deployment "db-pooler-rw" rollout to finish: 0 of 1 updated replicas are available...
+deployment "db-pooler-rw" successfully rolled out
+$ kubectl -n "$NS" get pooler,svc -o name
+pooler.postgresql.cnpg.io/db-pooler-rw
+service/db-pooler-rw
+service/db-r
+service/db-ro
+service/db-rw
+$ kubectl -n "$NS" set env deploy/app PGHOST=db-pooler-rw
+deployment.apps/app env updated
+$ kubectl -n "$NS" rollout status deploy/app --timeout=180s
+Waiting for deployment "app" rollout to finish: 0 out of 4 new replicas have been updated...
+Waiting for deployment "app" rollout to finish: 0 out of 4 new replicas have been updated...
+Waiting for deployment "app" rollout to finish: 0 out of 4 new replicas have been updated...
+Waiting for deployment "app" rollout to finish: 0 out of 4 new replicas have been updated...
+Waiting for deployment "app" rollout to finish: 0 out of 4 new replicas have been updated...
+Waiting for deployment "app" rollout to finish: 0 out of 4 new replicas have been updated...
+Waiting for deployment "app" rollout to finish: 0 of 4 updated replicas are available...
+Waiting for deployment "app" rollout to finish: 1 of 4 updated replicas are available...
+Waiting for deployment "app" rollout to finish: 2 of 4 updated replicas are available...
+Waiting for deployment "app" rollout to finish: 3 of 4 updated replicas are available...
+deployment "app" successfully rolled out
+
+$ for p in $(kubectl -n "$NS" get pod -l app=app -o name | sort); do kubectl -n "$NS" logs "$p"; done
+app-56688b5df9-29ntp: 8 of 8 connections open
+app-56688b5df9-666bs: 8 of 8 connections open
+app-56688b5df9-knxct: 8 of 8 connections open
+app-56688b5df9-qsq4j: 8 of 8 connections open
+$ sql "select usename, count(*) from pg_stat_activity where backend_type = 'client backend' group by 1 order by 1"
+app|3
+cnpg_pooler_pgbouncer|3
+postgres|1
+
+## step 6g: rotate the Secret: one client reads it once, one rereads the mounted file, one holds a connection
+$ kubectl -n "$NS" patch secret db-app-credentials --type merge -p "{\"stringData\":{\"password\":\"$NEWPW\"}}"
+secret/db-app-credentials patched
+
+the first failed login of the client that read the Secret once came 6 seconds after the Secret changed
+the client that rereads the mounted file logged ok again 62 seconds after the Secret changed
+$ view reader-env "$R0"
+reader-env: 35 attempts since the mark, 34 failed; first failure 2 s and last failure 70 s after the mark; last attempt: FAIL
+  34 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  password authentication failed for user "app"
+$ view reader-file "$R0"
+reader-file: 35 attempts since the mark, 28 failed; first failure 3 s and last failure 58 s after the mark; last attempt: ok
+  28 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  password authentication failed for user "app"
+$ view reader-held "$R0"
+reader-held: 37 attempts since the mark, 0 failed; last attempt: ok
+
+$ view reader-env "$R1"
+reader-env: 6 attempts since the mark, 0 failed; last attempt: ok
+
+## step 6h: the primary Pod is killed (one instance: an outage, not a failover): what each client sees
+$ kubectl -n "$NS" delete pod "$(primary)" --force --grace-period=0
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "db-1" force deleted from p10-05-db namespace
+
+$ view reader-env "$R2"
+reader-env: 9 attempts since the mark, 1 failed; first failure 5 s and last failure 5 s after the mark; last attempt: ok
+  1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
+$ view reader-file "$R2"
+reader-file: 10 attempts since the mark, 1 failed; first failure 7 s and last failure 7 s after the mark; last attempt: ok
+  1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
+$ view reader-held "$R2"
+reader-held: 2 attempts since the mark, 1 failed; first failure 1 s and last failure 1 s after the mark; last attempt: FAIL
+  1 x psql exited
+$ kubectl -n "$NS" get pod -l role=reader -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount --no-headers
+reader-env    0
+reader-file   0
+reader-held   0
+
+## step 6i: the CA certificate for clients, and the names in the server certificate
+$ kubectl -n "$NS" get secret db-ca -o jsonpath='{.data}' | jq -r 'keys | join(" ")'
+ca.crt ca.key
+$ openssl x509 -in db-ca.crt -noout -subject -enddate
+subject=OU=p10-05-db, CN=db
+notAfter=Mar 21 15:59:33 2027 GMT
+$ kubectl -n "$NS" get secret db-server -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -ext subjectAltName | tr -d ' ' | tr ',' '\n' | head -n 6
+X509v3SubjectAlternativeName:
+DNS:db-rw
+DNS:db-rw.p10-05-db
+DNS:db-rw.p10-05-db.svc
+DNS:db-rw.p10-05-db.svc.cluster.local
+DNS:db-r
+
+## step 6j: sslmode=prefer and sslmode=require with the wrong CA file: what the client does (deliberate: measured, not assumed)
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw sslmode=prefer" -tAc "$Q"
+ssl=true TLSv1.3
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw sslmode=prefer sslrootcert=/ca/wrong/ca.crt" -tAc "$Q"
+ssl=false
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw sslmode=require sslrootcert=/ca/wrong/ca.crt" -tAc "$Q"
+psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: SSL error: certificate verify failed
+command terminated with exit code 2
+
+## step 6k: verify-full with the wrong CA fails (deliberate)
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw sslmode=verify-full sslrootcert=/ca/wrong/ca.crt" -tAc "$Q"
+psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: SSL error: certificate verify failed
+command terminated with exit code 2
+
+## step 6l: verify-full with the right CA and the Service name passes
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw sslmode=verify-full sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+ssl=true TLSv1.3
+
+## step 6m: the right CA and a name that is not in the certificate: verify-ca passes, verify-full fails (deliberate)
+$ kubectl -n "$NS" exec tls-client -- psql "host=db.example.invalid hostaddr=$RWIP sslmode=verify-ca sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+ssl=true TLSv1.3
+$ kubectl -n "$NS" exec tls-client -- psql "host=db.example.invalid hostaddr=$RWIP sslmode=verify-full sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+psql: error: connection to server at "<ip>", port 5432 failed: server certificate for "db-rw" (and 11 other names) does not match host name "db.example.invalid"
+command terminated with exit code 2
+
+## step 6n: the pooled path, measured: what a client sees through the Pooler
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-pooler-rw sslmode=require" -tAc "$Q"
+ssl=true TLSv1.3
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-pooler-rw sslmode=verify-ca sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+ssl=true TLSv1.3
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-pooler-rw sslmode=verify-full sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+psql: error: connection to server at "db-pooler-rw" (<ip>), port 5432 failed: server certificate for "db-rw" (and 11 other names) does not match host name "db-pooler-rw"
+command terminated with exit code 2
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw hostaddr=$PLIP sslmode=verify-full sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+ssl=true TLSv1.3
+
+## step 6o: a native sidecar next to the application, at restricted, in a Job (a stand-in container, not the Cloud SQL Auth Proxy)
+$ cat sidecar-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata: {name: with-sidecar, namespace: p10-05-db}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 3
+      serviceAccountName: lab-client
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 26, runAsGroup: 26, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: proxy-standin
+          image: ghcr.io/cloudnative-pg/postgresql:16.16-minimal-trixie@sha256:7476a580f4d3ba287256d572cef52061d1579d9c2c77f77865f96b0fae080364
+          restartPolicy: Always
+          command: ["bash", "-c", "echo sidecar up; exec sleep 3600"]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+      containers:
+        - name: app
+          image: ghcr.io/cloudnative-pg/postgresql:16.16-minimal-trixie@sha256:7476a580f4d3ba287256d572cef52061d1579d9c2c77f77865f96b0fae080364
+          command: ["bash", "-c", "echo app up; sleep 3; echo app done"]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+$ kubectl apply -f sidecar-job.yaml
+job.batch/with-sidecar created
+$ kubectl -n "$NS" wait --for=condition=complete job/with-sidecar --timeout=120s
+job.batch/with-sidecar condition met
+$ kubectl -n "$NS" get pod -l job-name=with-sidecar -o json | jq -r '.items[0] | "phase=\(.status.phase)", "sidecar started \((.status.initContainerStatuses[0].state | (.running // .terminated).startedAt))", "app started \(.status.containerStatuses[0].state.terminated.startedAt) exitCode=\(.status.containerStatuses[0].state.terminated.exitCode)"'
+phase=Succeeded
+sidecar started 2026-12-21T16:08:08Z
+app started 2026-12-21T16:08:08Z exitCode=0
+
+## step 6p: footprint, then teardown
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
+p10-05-db-control-plane 888.3MiB / 15.61GiB
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=675
+full avg10=0.00 avg60=0.00 avg300=0.00 total=430
+$ kubectl get pods -A --no-headers | grep -vE 'kube-system|local-path' | awk '{print $1}' | sort | uniq -c
+      1 cnpg-system
+      4 p10-05-db
+$ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[*].ready --no-headers
+db-1                            true
+db-pooler-rw-6b5664bf58-ngls9   true
+tls-client                      true
+with-sidecar-g677q              false
+
+peak of the node container over the run: 995 MiB
+run time: 282 seconds
+$ kind delete cluster --name "$CLUSTER"
+Deleting cluster "p10-05-db" ...
+Deleted nodes: ["p10-05-db-control-plane"]
+$ kind get clusters 2>&1
+No kind clusters found.
+
+## done
