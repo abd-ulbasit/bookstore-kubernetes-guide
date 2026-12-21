@@ -1,7 +1,7 @@
 # Runner recording for 07-delivery/09-ci-engines-jenkins-and-gitlab.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857314441 (attempt 1)
-# Commit: 451d3e66f0c3310f75e07b9f39cb5c8705234d81
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50908147940 (attempt 1)
+# Commit: 6337971a2ac1e5b9b0fe8f249d7c6938f4a25143
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -17,7 +17,7 @@
 ## step 1: the cluster, and a host that lets a rootless builder create a user namespace
 $ kubectl get nodes
 NAME                      STATUS   ROLES           AGE   VERSION
-bookstore-control-plane   Ready    control-plane   37s   v1.37.0
+bookstore-control-plane   Ready    control-plane   36s   v1.37.0
 
 $ kubectl version -o json | jq -r '"server " + .serverVersion.gitVersion'
 server v1.37.0
@@ -74,15 +74,15 @@ $ kubectl apply -f probe-esc.yaml
 Warning: would violate PodSecurity "baseline:latest": forbidden AppArmor profile (container "buildkit" must not set AppArmor profile type to "Unconfined"), seccompProfile (container "buildkit" must not set securityContext.seccompProfile.type to "Unconfined")
 pod/probe-esc created
 
-# deliberate: with allowPrivilegeEscalation false the image's setuid newuidmap cannot map user IDs
+# deliberate: with allowPrivilegeEscalation false the image's newuidmap carries file capabilities, which no_new_privs blocks
 $ kubectl apply -f probe-noesc.yaml
 Warning: would violate PodSecurity "baseline:latest": forbidden AppArmor profile (container "buildkit" must not set AppArmor profile type to "Unconfined"), seccompProfile (container "buildkit" must not set securityContext.seccompProfile.type to "Unconfined")
 pod/probe-noesc created
 
 $ kubectl -n p07-09-builds get pods -l app=builder-probe
 NAME          READY   STATUS      RESTARTS   AGE
-probe-esc     0/1     Completed   0          6s
-probe-noesc   0/1     Error       0          6s
+probe-esc     0/1     Completed   0          10s
+probe-noesc   0/1     Error       0          9s
 
 $ echo "--- probe-esc (allowPrivilegeEscalation true)"; kubectl -n p07-09-builds logs probe-esc | head -5
 --- probe-esc (allowPrivilegeEscalation true)
@@ -107,14 +107,14 @@ NAMESPACE: p07-09-jenkins
 STATUS: deployed
 REVISION: 1
 
-helm returned 47 seconds after the install started
+helm returned 36 seconds after the install started
 
 $ kubectl -n p07-09-jenkins get pods,pvc
 NAME              READY   STATUS    RESTARTS   AGE
-pod/j-jenkins-0   2/2     Running   0          49s
+pod/j-jenkins-0   2/2     Running   0          40s
 
 NAME                              STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
-persistentvolumeclaim/j-jenkins   Bound    pvc-7c44f324-4df5-4ca4-8900-9e47a97fd9ed   2Gi        RWO            standard       <unset>                 49s
+persistentvolumeclaim/j-jenkins   Bound    pvc-03d85fe8-4fd5-4f2b-bedb-9ea4e0abd60b   2Gi        RWO            standard       <unset>                 40s
 
 $ kubectl -n p07-09-jenkins get pod j-jenkins-0 -o json | jq -r '.spec.containers[] | "\(.name): image \(.image | split("@")[1][0:19])... readOnlyRootFilesystem=\(.securityContext.readOnlyRootFilesystem) allowPrivilegeEscalation=\(.securityContext.allowPrivilegeEscalation) seccomp=\(.securityContext.seccompProfile.type) drop=\(.securityContext.capabilities.drop // [] | join(","))"'
 jenkins: image sha256:4d85f6cf5a89... readOnlyRootFilesystem=true allowPrivilegeEscalation=false seccomp=RuntimeDefault drop=ALL
@@ -180,24 +180,23 @@ from p07-09-jenkins (deliberate, no allow rule): HTTP 000
 ## step 9: a build: an agent Pod appears, runs four stages and is removed
 trigger: HTTP 201
 
-t=9s agent Pods in p07-09-builds: catalog-ci-1-q3vs0-vp2gc-r623l Pending
-t=17s agent Pods in p07-09-builds: catalog-ci-1-q3vs0-vp2gc-r623l Running
-build 1 finished: SUCCESS after 110 seconds
-memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp 81 MiB, go 662 MiB, buildkit 571 MiB
-the kind node container (docker stats working set), highest sample while the agent Pod ran: 2413 MiB
+t=5s agent Pods in p07-09-builds: catalog-ci-1-1szdp-kbtk7-klg3x Pending
+t=13s agent Pods in p07-09-builds: catalog-ci-1-1szdp-kbtk7-klg3x Running
+build 1 finished: SUCCESS after 77 seconds
+memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp 96 MiB, go 502 MiB, buildkit 775 MiB
+the kind node container (docker stats working set), highest sample while the agent Pod ran: 2208 MiB
 
 $ grep -E 'checked out|^\[Pipeline\] \{ \(|ok[[:space:]]+github|coverage:|built: sha256|registry says|Finished:' console.txt | cut -c1-150
 [Pipeline] { (checkout)
 + git log -1 --format=checked out %h
 checked out 9785fb0
 [Pipeline] { (test)
-ok      github.com/bookstore/catalog    0.006s  coverage: 6.2% of statements
+ok      github.com/bookstore/catalog    0.004s  coverage: 6.2% of statements
 [Pipeline] { (build and push)
-+ echo 'built: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2'
-built: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
++ echo 'built: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f'
+built: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
 [Pipeline] { (record the digest)
-+ echo registry says: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
-registry says: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
+registry says: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
 Finished: SUCCESS
 
 check: the pipeline succeeded: ok
@@ -207,10 +206,10 @@ No resources found in p07-09-builds namespace.
 
 ## step 10: the digest: the build's artifact, and the registry read independently
 $ echo "artifact digest.txt: $(cat digest-artifact.txt)"
-artifact digest.txt: sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
+artifact digest.txt: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
 
 $ echo "registry manifest:   $(cat digest-registry.txt)"
-registry manifest:   sha256:bea0d1c9d663641fa6cba6aabaabccadb259b95af14c86c51d57725eb2c35fb2
+registry manifest:   sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
 
 $ curl -s -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/_catalog
 {"repositories":["bookstore/catalog"]}
@@ -242,7 +241,7 @@ check: the policy refuses the privileged hostPath Pod: ok
 
 ## step 12: operations: back up the controller's home volume, and what the backup holds
 $ ls -l jenkins-home.tgz | awk '{print "backup bytes: " $5}'
-backup bytes: 27433
+backup bytes: 27293
 
 $ tar -tzf jenkins-home.tgz | grep -E '^(config.xml|jobs/catalog-ci/(config.xml|builds/1/build.xml)|secrets/(master.key|hudson.util.Secret))$'
 config.xml
@@ -262,8 +261,8 @@ $ gitlab-ci-local --version
 4.79.1
 
 $ (cd pipeline && gitlab-ci-local --list 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g')
-parsing and downloads finished in 71 ms.
-json schema validated in 264 ms
+parsing and downloads finished in 44 ms.
+json schema validated in 173 ms
 name             description  stage   when        allow_failure  environment  needs
 dockerfile-lint               verify  on_success  false                       []
 secrets                       verify  on_success  false                       []
@@ -274,32 +273,32 @@ smoke                         build   on_success  false                       [b
 deploy-staging                deploy  manual      true           staging      [smoke]
 
 ## step 15: the whole pipeline, jobs in Docker containers, two at a time
-gitlab-ci-local exit code 0 after 116 seconds
+gitlab-ci-local exit code 0 after 87 seconds
 
 $ grep -E 'starting|finished|PASS|FAIL|coverage:|catalog: OK|no leaks' gcl-run.txt | cut -c1-160 | head -40
-parsing and downloads finished in 71 ms.
-dockerfile-lint starting ghcr.io/hadolint/hadolint@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 (verify)
+parsing and downloads finished in 46 ms.
 secrets         starting ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f (verify)
-secrets         > 5:30PM INF no leaks found
-dockerfile-lint finished in 6.16 s
-secrets         finished in 6.22 s
+dockerfile-lint starting ghcr.io/hadolint/hadolint@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 (verify)
+secrets         > 10:07PM INF no leaks found
+dockerfile-lint finished in 6.17 s
+secrets         finished in 6.24 s
 vet             starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (verify)
-vet             finished in 37 s
+vet             finished in 26 s
 unit            starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (test)
-unit            > ok    github.com/bookstore/catalog    0.017s  coverage: 6.2% of statements
-unit            finished in 35 s
+unit            > ok    github.com/bookstore/catalog    0.016s  coverage: 6.2% of statements
+unit            finished in 23 s
 build           starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (build)
-build           finished in 29 s
+build           finished in 20 s
 smoke           starting alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 (build)
 smoke           > dist/catalog: OK
-smoke           finished in 5.96 s
+smoke           finished in 5.06 s
  PASS  dockerfile-lint
  PASS  secrets        
  PASS  vet            
  PASS  unit            6.2% coverage
  PASS  build          
  PASS  smoke          
-pipeline finished in 1.94 min
+pipeline finished in 1.44 min
 
 check: gitlab-ci-local exited 0 and every job finished: ok
 
@@ -314,32 +313,32 @@ coverage.txt
 
 $ (cd pipeline && gitlab-ci-local --variable CI_DEFAULT_BRANCH=main deploy-staging 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -E 'would roll|PASS|FAIL')
 deploy-staging $ echo "would roll $CI_COMMIT_SHORT_SHA out to $CI_ENVIRONMENT_NAME"
-deploy-staging > would roll 14c5440f out to staging
+deploy-staging > would roll 4ac75bb2 out to staging
  PASS  deploy-staging
 
 ## step 17: deliberate: a multi-project trigger is something gitlab-ci-local cannot run
 $ (cd pipeline && gitlab-ci-local --file downstream.yml --list 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g')
  WARN  The job: `downstream` will be no-op. Multi-project pipeline is not supported by gitlab-ci-local
-parsing and downloads finished in 49 ms.
-json schema validated in 257 ms
+parsing and downloads finished in 29 ms.
+json schema validated in 170 ms
 name        description  stage   when        allow_failure  environment  needs
 downstream               deploy  on_success  false                     
 
 ## step 18: the footprint: node memory, the memory the Pods held at their peak, the controller's own cgroup
 $ docker stats --no-stream --format 'node container: {{.MemUsage}} ({{.MemPerc}} of the machine)' bookstore-control-plane
-node container: 1.371GiB / 15.61GiB (8.78% of the machine)
+node container: 1.4GiB / 15.61GiB (8.97% of the machine)
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=64431
-full avg10=0.00 avg60=0.00 avg300=0.00 total=58393
+some avg10=0.00 avg60=0.00 avg300=0.00 total=49774
+full avg10=0.00 avg60=0.00 avg300=0.00 total=43923
 
 cgroup of all Pods on the node: /sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice
-Pods peak (memory.peak, which counts page cache): 2989 MiB
-Pods now (memory.current): 1602 MiB
-controller container, anonymous memory now: 544 MiB
-controller container, memory.current now:   836 MiB
-controller container, memory.peak:          845 MiB
-total script time so far: 355 seconds
+Pods peak (memory.peak, which counts page cache): 3006 MiB
+Pods now (memory.current): 1630 MiB
+controller container, anonymous memory now: 557 MiB
+controller container, memory.current now:   849 MiB
+controller container, memory.peak:          861 MiB
+total script time so far: 287 seconds
 
 ## step 19: cleanup
 checks failed: 0

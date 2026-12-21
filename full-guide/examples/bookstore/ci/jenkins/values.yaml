@@ -23,7 +23,7 @@ controller:
       httpGet:
         path: /login
         port: http
-  installPlugins:              # top-level plugins pinned; see the chapter on dependencies
+  installPlugins:              # top-level plugins pinned; see Step 6
     - kubernetes:4568.v451eb_61b_83ea_
     - workflow-aggregator:608.v67378e9d3db_1
     - git:5.11.1

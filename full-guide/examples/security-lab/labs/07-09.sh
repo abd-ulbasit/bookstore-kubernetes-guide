@@ -359,7 +359,7 @@ echo "# the same Pod in the privileged namespace is admitted, with a baseline wa
 each <<'CMD'
 kubectl apply -f probe-esc.yaml
 CMD
-echo "# deliberate: with allowPrivilegeEscalation false the image's setuid newuidmap cannot map user IDs"
+echo "# deliberate: with allowPrivilegeEscalation false the image's newuidmap carries file capabilities, which no_new_privs blocks"
 each <<'CMD'
 kubectl apply -f probe-noesc.yaml
 CMD
