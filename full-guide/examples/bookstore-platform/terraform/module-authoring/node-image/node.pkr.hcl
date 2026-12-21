@@ -12,9 +12,10 @@ variable "image_version" {
   default = "0.1.0"
 }
 
-# A container image stands in for a machine image: the template has the same
-# shape as an amazon-ebs one (a source, a build, provisioners), and only the
-# source block changes.
+# A container image stands in for a machine image. The build block carries
+# over to a cloud builder. This source block and the docker-tag post-processor
+# do not: an amazon-ebs build has its own source (a base AMI, an instance type,
+# an SSH user) and no docker-tag step.
 source "docker" "node" {
   image  = "ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd" # ubuntu:26.04
   commit = true

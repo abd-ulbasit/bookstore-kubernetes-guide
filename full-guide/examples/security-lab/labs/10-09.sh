@@ -360,6 +360,8 @@ CMD
 
 echo '## step 11: destroy, and confirm nothing is left in the emulator'
 run <<'CMD'
+terraform state list | grep -vc '^data\.'
+terraform plan -destroy -no-color 2>&1 | grep -E 'has been deleted|^Plan:'
 terraform destroy -auto-approve -no-color 2>&1 | grep -E 'Destroy complete'
 terraform state list | wc -l
 docker exec p10-09-moto python -c "import boto3; print('buckets left:', len(boto3.client('s3', endpoint_url='http://localhost:5000', aws_access_key_id='test', aws_secret_access_key='test', region_name='us-east-1').list_buckets()['Buckets']))"
@@ -523,6 +525,8 @@ nodes:
               - name: unsafe-no-fsync
                 value: "true"
 YAML
+# Refuse a cluster of this name that already exists: cleanup deletes only a cluster this run made.
+kind get clusters 2>/dev/null | grep -qx "$CLUSTER" && { echo "cluster $CLUSTER already exists; delete it or choose another name" >&2; exit 2; }
 have_cluster=1
 run <<'CMD'
 kind create cluster --config "$work/kind.yaml" --kubeconfig "$KUBECONFIG" --wait 180s 2>&1 | grep -E 'Ready|Set kubectl|Thanks'
@@ -534,6 +538,7 @@ case "$(kubectl config current-context 2>/dev/null)" in kind-*) ;; *) echo "refu
 echo '## step 20: ansible-playbook twice against the node container, over community.docker.docker'
 printf '[nodes]\n%s ansible_connection=community.docker.docker ansible_python_interpreter=/usr/bin/python3\n' "$NODE" >inventory.ini
 run <<'CMD'
+cat inventory.ini
 ansible-playbook -i inventory.ini playbook.yml 2>&1 | grep -E '^(PLAY RECAP|TASK|ok:|changed:|skipping:|p10-09)' | sed 's/  *: /: /; s/ *unreachable.*//'
 CMD
 run <<'CMD'
