@@ -7,7 +7,7 @@
 > middle of a scale-up and a new one finishes the job from what it observes.
 
 **Estimated time:** ~45 min read · ~30 min hands-on (the lab is scripted and
-took about ten minutes on a runner)
+took about eight minutes on a runner)
 
 **Tier:** A (kind on your own machine, and envtest with no cluster). The
 lab uses no cloud account. Run it only on a machine you own.
@@ -20,7 +20,8 @@ lab uses no cloud account. Run it only on a machine you own.
   reader and the cache
 - [Part 11 ch.08](./08-ha-control-plane-and-etcd.md): quorum, learners and the
   member commands by hand
-- [Part 05 ch.02](../05-security/02-pod-security.md): the baseline's fields
+- [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline): the baseline
+  fields
 
 **You'll know after this:**
 
@@ -112,9 +113,10 @@ when check 7 is wrong.
 
 ## Threats and controls
 
-The baseline fields from [Part 05 ch.02](../05-security/02-pod-security.md)
-apply to every Pod the operator creates. The threats below belong to this
-subject only. Each one names the control and the lab step that proves it.
+The baseline fields from
+[Part 01 ch.01](../01-core-workloads/01-pods.md#baseline) apply to every Pod
+the operator creates. The threats below belong to this subject only. Each one
+names the control and the lab step that proves it.
 
 | Threat | Control | Proved by |
 |---|---|---|
@@ -123,9 +125,10 @@ subject only. Each one names the control and the lab step that proves it.
 | A stale cache drives a destructive step | Pods and PVCs are read through an uncached reader | Reasoning only, in [Why an uncached read](#why-an-uncached-read-and-why-the-numbers-only-grow). No step provokes a stale cache |
 | The operator dies in the middle of a step | Every decision is derived from observation | Step 15 |
 | A two-minor jump, or a downgrade | Version check refuses it with `UpgradeUnsupported` | Step 13 |
+| A Pod in another namespace reaches the members | `default-deny-ingress` and a policy that admits the namespace only | Cited, not run: Step 7 lists the policies and no request from another namespace is made |
 | A client or peer without a certificate | Mutual TLS. A Pod with only the CA is refused | Step 8b |
 | The operator reads every Secret | Role with no `secrets` rule, checked with `auth can-i` | Step 7 |
-| A disruption breaks quorum | PDB sized by quorum: `minAvailable` 2, then 3 | Step 12 |
+| A disruption breaks quorum | PDB sized by quorum: `minAvailable` 2, then 3. It counts a Ready learner as available, so it holds in steady state only | Step 12, steady state only |
 | An unpinned image | The CRD pattern requires `@sha256:` | Step 7 applies the CRD. Steps 8 and 13 pin digests. The lab never applies a tag alone |
 
 A PDB stops voluntary evictions, such as `kubectl drain`. It does not stop a
@@ -174,7 +177,7 @@ The member names and the order of changes are the ones in the transcript, in
      |
      +--> etcd-3 (learner)     add-learner, create-pod
      |
-     +--> etcd-3               promote              4 voting
+     +--> etcd-3               promote        4 voting   PDB minAvailable 3
      |
      +--> etcd-4 (learner)     add-learner, create-pod
      |
@@ -186,7 +189,8 @@ The member names and the order of changes are the ones in the transcript, in
 A learner does not vote and does not count toward quorum, so the voting count
 rises only when a learner is promoted. Quorum is more than half of the voting
 members: 2 of 3 at the start, and 3 of 5 at the end. Five members tolerate two
-failures, which is why the budget moves from 2 to 3 only when all five vote.
+failures. The budget moves from 2 to 3 when the fourth member votes, because
+the quorum of four is three, and it stays 3 at five.
 
 ## Hands-on with the Bookstore
 
@@ -197,6 +201,12 @@ refused, and in what order a rolling upgrade touches the members. Part B
 (the steps after the Part A tests) starts real etcd members in a one-node kind
 cluster and drives the same operator through a scale-up, a failed member, a
 replacement and an upgrade.
+
+The script writes `kind.yaml` and builds the operator image itself. The file
+is `cluster-restricted-default.yaml` from the guide's security lab, plus
+`unsafe-no-fsync` on the node's own etcd. The manifests are in
+[`labs/11-18.sh`](../examples/security-lab/labs/11-18.sh), and the chapter
+shows the ones that matter in full.
 
 Step numbers are the lab script's, not this chapter's. The output under each
 step carries the same number as the transcript heading, so you can match a
@@ -226,8 +236,10 @@ quoted line to the transcript.
 - **Libraries:** controller-runtime v0.25.3, the etcd client
   `go.etcd.io/etcd/client/v3` v3.7.0, Go 1.26.12 and envtest binaries for
   Kubernetes 1.37.0.
-- **How to run it:** from a clone of the repository, on Linux amd64 or macOS
-  arm64, with Docker, kubectl, curl, jq and openssl installed, run
+- **How to run it:** the lab was recorded on Linux amd64. The script has
+  darwin-arm64 pins, but step 16 reads `/proc/pressure/memory` and needs
+  Linux. From a clone of the repository, with Docker, kubectl, curl, jq and
+  openssl installed, run
   `bash full-guide/examples/security-lab/labs/11-18.sh`. The script refuses a
   remote Docker engine (`DOCKER_HOST` set, or a Docker context that points
   elsewhere), a kind cluster named `p11-18-etcd` that already exists, and an
@@ -268,13 +280,15 @@ the code the steps below use.
    started.** The error was `etcdserver: unhealthy cluster`. etcd's strict
    reconfiguration check is on by default, and it refuses a change that would
    leave fewer started members than a quorum of the new cluster. The operator
-   retries, and the status shows `StepFailed` while it retries.
+   retries. The code sets the `StepFailed` reason while it retries
+([reconciler.go][reconciler]), but the recorded run did not show it.
 3. **The log showed `add-learner` a dozen times.** The line was written before
    the step ran. It is now written after the step succeeds.
-4. **A new member took a removed member's name.** A status write was lost to a
-   stale cache, so the operator reused the number `etcd-4`. A first fix
-   reserved the number before each attempt, and that spent one number per
-   failed attempt (`etcd-20`). The fix now is a high-water mark: the status
+4. **A new member took a removed member's name.** This was seen in an earlier
+   harness run, not in the recorded run. A status write was lost to a stale
+   cache, so the operator reused the number `etcd-4`. A first fix reserved the
+   number before each attempt, and that spent one number per failed attempt
+   (`etcd-20`). The fix now is a high-water mark: the status
    records every member name it has seen, and it is written before any step.
 5. **`etcdctl --cert ""` is refused.** etcdctl reads the certificate from the
    environment, so an empty flag is an error. Step 8b therefore became a Pod
@@ -543,8 +557,9 @@ describes.
 
 The upgrade lines show the order for a rolling upgrade. The first leader is
 `etcd-0`. The operator upgrades the followers, moves leadership to an
-upgraded member, and upgrades the old leader last. The last two tests check
-that a replacement operator finishes what the old one started.
+upgraded member, and upgrades the old leader last. The last test replaces the
+operator twice, once after an add and once after a removal, and checks that
+the new one finishes each.
 
 ### Step 4 (deliberate): a planted bug
 
@@ -827,9 +842,21 @@ operator and the members as a read-only volume, not through the API.
 
 The Role grants `create` on `services`. The members' names under
 `*.etcd.p11-18-etcd.svc` come from a headless Service, so the operator needs
-to create one. The first NetworkPolicy closes ingress to the namespace. The
-second opens 2379 (client traffic) and 2380 (peer traffic) to Pods in the
-same namespace only.
+to create one. The operator sets controller owner references with
+`blockOwnerDeletion` on the Pods, volume claims and Services it creates. A
+cluster that enforces owner-reference permission (the
+`OwnerReferencesPermissionEnforcement` admission plugin, found on OpenShift
+and some hardened distributions) also needs `update` on
+`etcdclusters/finalizers` in this Role. kind does not enable the plugin, so
+the lab's Role does not have that rule.
+
+The first NetworkPolicy closes ingress to the namespace. The second opens
+2379 (client traffic) and 2380 (peer traffic) to Pods in the same namespace
+only. The lab did not test that: no Pod in another namespace tried to reach
+the members, so the refusal is not recorded here. It rests on the Kubernetes
+[NetworkPolicy documentation][r-netpol] and on
+[02.06](../02-networking/06-network-policies.md), and it needs a network
+plugin that enforces policies.
 
 The lab uses one CA and one certificate for the whole cluster. The openssl
 commands and the Secret that holds the pair are these:
@@ -1151,8 +1178,8 @@ The member table has five voting members:
  fefa276c9e961a89 | started | etcd-1 |      false 
 ```
 
-The PodDisruptionBudget keeps `minAvailable` at 3. With five members, two may
-be disrupted at once.
+The PodDisruptionBudget has moved to `minAvailable` 3. With five members, two
+may be disrupted at once.
 
 ```bash
 kubectl -n p11-18-etcd get pdb etcd
@@ -1196,7 +1223,7 @@ adds a machine that can fail and no tolerance. The
 [etcd FAQ](https://etcd.io/docs/v3.6/faq/) gives the rule for quorum and for
 odd sizes.
 
-### Step 10: two members break and the scale-down is refused
+### Step 10 (deliberate): two members break and the scale-down is refused
 
 The script breaks two members by giving their Pods an image that does not
 exist. Their Pods still exist and so do their volumes, so this is not a lost
@@ -1330,7 +1357,7 @@ The PodDisruptionBudget is back to `minAvailable: 2`, which lets one member
 be disrupted at a time. The PVC `etcd-backup` stays Pending because no Pod
 mounts it yet.
 
-### Step 11: a member whose volume is gone is replaced
+### Step 11 (deliberate): a member whose volume is gone is replaced
 
 Step 10b left three voting members. This step takes one of them away for good.
 The lab picks a follower, `etcd-2`. Which members are left after step 10b
@@ -1452,7 +1479,7 @@ the cluster again either. The etcd guide says a removed member whose data
 directory is started and connected exits with "this member has been
 permanently removed from the cluster".
 
-### Step 12: the PodDisruptionBudget, a drain and a direct delete
+### Step 12 (deliberate): the PodDisruptionBudget, a drain and a direct delete
 
 The PodDisruptionBudget for this three-member etcd sets `minAvailable: 2`, the
 quorum size for three members. The [PDB task page][r-pdb] suggests the quorum
@@ -1474,6 +1501,16 @@ that runs but is not healthy. `IfHealthyBudget` is the default. Under it, such
 a Pod can be evicted only if the application is not disrupted. The field has
 been stable since Kubernetes 1.31. The [PDB task page][r-unh] describes the
 other value, `AlwaysAllow`.
+
+This step proves the budget in steady state only. `minAvailable` is the
+quorum of the voting members, but the selector matches every etcd Pod,
+including a learner's Pod, and the readiness probe leaves out the
+`non_learner` check, so a learner is Ready. During a scale-up with three
+voting members and one Ready learner, `minAvailable` is 2 and four Pods are
+healthy, so the budget allows two evictions. Evicting two voters leaves one
+voter and the learner, and quorum is lost. Until the learner is promoted, the
+budget is not a quorum guarantee. An operator that scales while a drain runs
+should pause one of them. The lab does not do that, and it does not test it.
 
 Next, a drain. A drain cordons a node and evicts its Pods through the Eviction
 API, which checks the budget. The lab limits the drain to the etcd Pods with
@@ -1534,8 +1571,8 @@ The budget does not cover a direct delete. `kubectl delete pod` does not use
 the Eviction API, so no budget check runs. The [disruptions page][r-dis] says
 that "deleting deployments or pods bypasses Pod Disruption Budgets".
 Involuntary disruptions, such as a node failure, cannot be prevented by a
-budget either, though they do count against it. This step deletes two members
-with no check:
+budget either, though they do count against it. This part is deliberate too.
+It deletes two members with no check:
 
 ```bash
 # what a PodDisruptionBudget does not stop: deleting Pods directly does not ask it
@@ -1586,7 +1623,7 @@ within the wait. The value is still `paid`. The budget guarded the drain, not
 the deletes. For planned maintenance, drain the node and let the budget
 decide. A direct delete gives no such check.
 
-### Step 13: a rolling upgrade from 3.6.18 to 3.7.0
+### Step 13: a rolling upgrade from 3.6.18 to 3.7.0, after a deliberate refusal
 
 The lab first asks for an upgrade the operator must refuse. The leader before
 the upgrade is `etcd-5`:
@@ -1639,7 +1676,9 @@ etcd-operator-6dff55f6c7-fcdcq etcd-operator:lab
 ```
 
 The refusal enforces etcd's rule that an upgrade moves one minor version at
-a time. The lab keeps it as a deliberate check. Next, the version is
+a time. The lab keeps it as a deliberate check. The check compares
+`spec.version` with what the members report. It cannot tell whether the image
+really is that version, so keep the two in step. Next, the version is
 corrected to the one the image runs. The image digest is already 3.7.0, so
 only the version changes:
 
@@ -1673,9 +1712,18 @@ update-image etcd-5
 ```
 
 The two followers go first. Leadership then moves to `etcd-0`, which is
-already on 3.7.0, and the old leader, `etcd-5`, goes last. The health rows
-the lab prints come from `endpoint status` for the whole cluster, and they
-show every member on 3.7.0:
+already on 3.7.0, and the old leader, `etcd-5`, goes last.
+
+Why the leader goes last is reasoning, not something this lab measured.
+Restarting the leader forces an election, and writes wait until a new leader
+exists. Moving leadership first makes that a deliberate transfer to a member
+that already runs the new version, and the old leader then restarts as a
+follower. Restarting the leader early could also hand leadership to a member
+that has not been upgraded yet. The lab did not time a write across a
+restart, so it shows the order and not the saving.
+
+The health rows the lab prints come from `endpoint status` for the whole
+cluster, and they show every member on 3.7.0:
 
 <!-- gate: output -->
 ```
@@ -1801,7 +1849,9 @@ real backup needs copies kept off the cluster, with an age you can name.
 The restore is not run in this lab. In four lines, the shape is:
 
 1. Stop every member of the cluster.
-2. Run `etcdutl snapshot restore` on the snapshot, into a new data directory.
+2. Run `etcdutl snapshot restore` once per member, each on its own new data
+   directory, with that member's `--name` and an `--initial-cluster` that
+   names all the members.
 3. Start a new cluster from that directory, with new member IDs.
 4. Repoint the clients at the new cluster.
 
@@ -1809,7 +1859,7 @@ The steps, and why the member IDs change, are in
 [19.06][ch1906].
 The section [Cited, not run](#cited-not-run) below lists what it covers.
 
-### Step 15: the operator is killed mid-scale
+### Step 15 (deliberate): the operator is killed mid-scale
 
 Ask for five members. The operator adds one member at a time, and each new
 member joins first as a learner. A learner is in the member list but does
@@ -1896,9 +1946,10 @@ paid
 
 This exercised the path where a learner exists and its Pod does not. The
 new operator found the learner in the member list, created the missing Pod,
-and resumed the scale-up. The tests cover two other paths: a member that has
-been removed from the list, followed by a delete of its Pod, and a member
-list that cannot be read.
+and resumed the scale-up. The same test covers a second
+path: a member that has been removed from the list while its Pod is still
+there, which the new operator deletes. No test covers a member list that
+cannot be read, so that branch of the planner is not exercised here.
 
 Be clear about what this run did not prove. There was one operator replica.
 Nothing held a lease, so while the Pod was gone nothing drove the scale-up.
@@ -1933,8 +1984,9 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=14
 
 The whole node container used 806.4MiB of 15.33GiB. Each of the five etcd
 containers used between 13.9MB and 19.25MB, and the operator's manager
-container used 17.03MB. Memory pressure averaged zero over the last ten
-seconds. These are one run's numbers on one machine, not a sizing guide.
+container used 17.03MB. The runner host's memory pressure averaged zero
+over the last ten seconds. These are one run's numbers on one machine, not a
+sizing guide.
 
 ### Step 17: clean up
 
@@ -2098,9 +2150,10 @@ volume.
 [08.07](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md)
 runs CloudNativePG and walks its recovery and upgrades. The table sets its
 rolling-update rules, as documented at v1.31.0, beside this operator's. It
-names the rules only and does not repeat 08.07's steps. In both operators the
-member that holds the role, the primary or the leader, is the last one
-restarted, and a disruption budget protects it.
+names the rules only and does not repeat 08.07's steps. In both, the
+role holder, the primary or the leader, is restarted last. Both use a
+disruption budget, but CloudNativePG's protects the primary and this one
+protects quorum.
 
 | Concern | CloudNativePG 1.31.0 | This lab's operator |
 |---|---|---|
@@ -2124,9 +2177,9 @@ README says it "exists here for historical reference". Read it as history.
 
 [etcd-io/etcd-operator][etcdio-op] describes itself as "The official
 Kubernetes operator for etcd". It is not archived. It has three pre-releases,
-the newest v0.3.0 dated 2026-11-05, and its last push was on 2026-12-20. The
-operator in this chapter is the example in the guide's examples folder. It is
-neither of those projects.
+the newest v0.3.0 dated 2026-11-05, and it was pushed to within the week
+before 2026-12-21. The operator in this chapter is the example in the guide's
+examples folder. It is neither of those projects.
 
 A controller for a system whose state lives outside the cluster is a
 different problem. It is the subject of Part 11 ch.17
@@ -2158,7 +2211,9 @@ cluster, in the members' own data directories.
 > **In production:** Spread the members across zones, and size the PDB to
 > match the spread. With five members and `minAvailable: 3`, the budget allows
 > two voluntary evictions, the same count the cluster can lose. Recheck the
-> budget after every scale change.
+> budget after every scale change. While a scale-up has a Ready learner, the
+> budget counts it as available and is not a quorum guarantee, so do not
+> drain and scale at the same time.
 
 > **In production:** Remember that a PDB does not stop a direct delete. Keep
 > deletes of etcd Pods behind a process that checks quorum first.
@@ -2174,7 +2229,9 @@ cluster, in the members' own data directories.
 > **In production:** Stay on a supported upgrade pair. The supported pair is
 > 3.6 to 3.7, one minor at a time, and every 3.6 member must be on 3.6.11 or
 > later before you start. Take a snapshot first. As of 2026-12-21, the newest
-> 3.6 release is 3.6.18. The lab upgrades from 3.6.18 to 3.7.0 in step 13.
+> 3.6 release is 3.6.18. Target the newest 3.7 patch, which is 3.7.5 on that
+> date. The lab upgrades from 3.6.18 to 3.7.0 in step 13 because 3.7.0 matches
+> the kubeadm default.
 
 ## Quick Reference
 
@@ -2265,10 +2322,12 @@ should name the same release. The operator refuses a jump of two minors in
 one request, and etcd supports upgrading one minor at a time
 ([3.6 to 3.7 upgrade](https://etcd.io/docs/v3.7/upgrades/upgrade_3_7/)).
 When the lab's first request asked for 3.8.0 the operator blocked it, and
-the lab corrected the `version` to 3.7.0:
+the lab corrected the `version` to 3.7.0. A first upgrade of your own sets
+both fields in one patch, and the lab's first request in step 13 has this
+shape:
 
 ```bash
-kubectl -n p11-18-etcd patch etcdcluster etcd --type=merge -p '{"spec":{"version":"3.7.0"}}'
+kubectl -n p11-18-etcd patch etcdcluster etcd --type=merge -p '{"spec":{"image":"registry.k8s.io/etcd:3.7.0-0@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5","version":"3.7.0"}}'
 ```
 
 <!-- gate: output -->
@@ -2473,8 +2532,8 @@ Do one change per step, in this order:
    members (step 8b), so the CA alone is not a credential. In production each
    member gets its own certificate with the names it answers to, the skip flag
    is off, and the certificates are short-lived and rotated. The Pod that runs
-   next to the cluster is held to the baseline in [pod
-   security](../05-security/02-pod-security.md).
+   next to the cluster is held to the baseline in
+   [01.01](../01-core-workloads/01-pods.md#baseline).
 
    </details>
 
@@ -2499,7 +2558,12 @@ Do one change per step, in this order:
       etcd supports upgrading one minor version at a time, so a jump from 3.6
    to 3.8 is refused (step 13). The leader goes last. In the lab the
    operator moved leadership once, to a member that already ran 3.7.0, and
-   the old leader restarted only after that.
+   the old leader restarted only after that. The reason is reasoning, not
+   something the lab measured. Restarting the leader forces an election, and
+   writes wait for a new leader. Moving leadership first makes it a deliberate
+   transfer to an upgraded member, and the old leader restarts as a follower.
+   Upgrading the leader early can also land leadership on a member that has
+   not been upgraded yet.
    Once every member runs 3.7, a binary rollback to 3.6 is no longer
    possible. After that, only the snapshot or the 3.7 to 3.6 downgrade
    guide gets the data back. Take the snapshot before the first member
@@ -2556,6 +2620,7 @@ Do one change per step, in this order:
 [r-lab]: ../examples/security-lab/labs/11-18.sh
 [r-etcd-rt]: https://etcd.io/docs/v3.6/op-guide/runtime-configuration/
 [r-pdb]: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+[r-netpol]: https://kubernetes.io/docs/concepts/services-networking/network-policies/
 [r-up37]: https://etcd.io/docs/v3.7/upgrades/upgrade_3_7/
 [r-dis]: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
 [r-unh]: https://kubernetes.io/docs/tasks/run-application/configure-pdb/#unhealthy-pod-eviction-policy
