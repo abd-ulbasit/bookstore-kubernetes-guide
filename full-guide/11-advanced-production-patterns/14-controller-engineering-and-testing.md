@@ -673,8 +673,8 @@ once with each setting of `--release-on-cancel`:
 | `true` | under 1 s (one run) | The leader gave the Lease up as it shut down |
 | `false` (the controller-runtime default) | 15 s | The Lease had to run out |
 
-The bound for the `true` row is read from source, not measured. See
-[lease timing](#lease-timing-three-numbers-and-what-each-trades).
+The run saw under 1 s once. The code allows up to 4.4 s here, one standby
+poll. See [lease timing](#lease-timing-three-numbers-and-what-each-trades).
 
 The Pod was deleted with a normal delete, so the leader got SIGTERM and exited
 cleanly. This was not a SIGKILL. The 15 s is the cost of a clean exit that does
@@ -706,7 +706,7 @@ and controller-runtime v0.25.3 source and from the Kubernetes docs, as of
 |---|---|---|
 | `LeaseDuration` | Slower takeover, more slack | Faster takeover, less slack |
 | `RenewDeadline` | Leader retries for longer | Leader gives up sooner |
-| `RetryPeriod` | Fewer writes, slower handover | More writes, faster handover |
+| `RetryPeriod` | Fewer writes, slower hand-off | More writes, faster hand-off |
 
 - **Lease duration** is how long a standby waits after the last change it
   saw before it may take over ([client-go][cgo-le]). The holder stores the
@@ -717,16 +717,25 @@ and controller-runtime v0.25.3 source and from the Kubernetes docs, as of
   it gives up. When it gives up, controller-runtime reports "leader election
   lost" and the process exits ([internal.go][crt-mgr]). So a slow API shows
   as Pod restarts and a rising `leaseTransitions`, not as a leader that
-  stays on quietly. The gap between `LeaseDuration` and `RenewDeadline` is
-  5 s at the defaults, by arithmetic. It is the time between the leader
-  giving up and a standby being allowed to take over. The
+  stays on quietly. The renew loop is sliding, so each attempt window opens
+  one `RetryPeriod` after the last success. Measured from that success,
+  the leader gives up after `RetryPeriod` plus `RenewDeadline`, 12 s at the
+  defaults. A standby may act no earlier than `LeaseDuration`, 15 s, after
+  it saw that renew. The minimum margin is `LeaseDuration` minus
+  `RetryPeriod` minus `RenewDeadline`, 3 s at the defaults, and it grows
+  with the standby's polling. With `--release-on-cancel=true` the leader
+  first tries to release the Lease for up to one `RenewDeadline` while its
+  controllers still run, so a slow API can delay the exit. All of this is
+  arithmetic from the code. The
   [kube-controller-manager reference][kcm-ref] words this flag differently.
   This chapter follows the client-go comment and the code.
 - **Retry period** sets how often the leader renews. Each renewal is one
-  Lease update, so the leader writes 43,200 Lease updates a day at 2 s, by
-  arithmetic. A standby polls on a jittered period, between 2.0 and 4.4 s at
-  the defaults ([client-go][cgo-le]). Inside the renew deadline the leader
-  gets 5 tries at the defaults (10 s over 2 s).
+  Lease update, so the leader writes at most 43,200 Lease updates a day at
+  2 s, by arithmetic. The loop is sliding, so the real period is the retry
+  period plus the request time. A standby polls on a jittered period,
+  between 2.0 and 4.4 s at the defaults ([client-go][cgo-le]). Inside the
+  renew deadline the leader gets about 5 tries at the defaults (10 s over
+  2 s).
 
 client-go refuses a configuration unless the lease duration is above the
 renew deadline and the renew deadline is above 1.2 times the retry period
@@ -737,11 +746,13 @@ twice as fast.
 
 Step 14 is one run. The Lease reported `leaseDurationSeconds=15`. The
 transcript prints `... after 0 s` with release on cancel and `... after 15 s`
-without it. Each is one sample, in whole seconds. A release writes an empty
-holder with a duration of 1 s, so the standby takes over at its next poll.
-The code bounds that poll at 2.0 to 4.4 s at the defaults. The run does not
-measure it, so the 0 s is one reading, not a bound. The 15 s on expiry is the
-lease duration plus the standby's polling, again one sample.
+without it. Each is one sample, printed in whole seconds, so the 0 s means
+under half a second. A release writes an empty holder with a duration of 1 s,
+so the standby takes over at its next poll. The interval between a standby's
+polls is 2.0 to 4.4 s at the defaults, so a release is picked up between 0
+and 4.4 s later. One 0 s reading is therefore possible, but it is not a
+bound. The run does not measure the poll. The 15 s on expiry is the lease
+duration plus the standby's polling, again one sample.
 
 A standby judges expiry by the duration the holder wrote into the Lease, so a
 new lease duration reaches the standbys only once a replica that runs it
@@ -763,11 +774,9 @@ drill, a fencing token and the history checker are in 11.16
 changes any of this.
 
 Other mechanisms change who leads or how a component exits, not these
-numbers. Coordinated leader election (Beta since 1.33, off by default) picks
-the leader by version, not by the Lease race. The alpha gates
-`ControllerManagerReleaseLeaderElectionLockOnExit` (1.36) and
-`LeaderElectionRecovery` (1.38) change how kube-controller-manager releases
-or keeps its lease. The 1.38 gate is newer than this guide's 1.37 cluster.
+numbers: coordinated leader election (Beta since 1.33, off by default) and
+the alpha gates `ControllerManagerReleaseLeaderElectionLockOnExit` (1.36)
+and `LeaderElectionRecovery` (1.38, newer than this guide's 1.37 cluster).
 All of these are cited, not run.
 
 ### Informer memory, client limits and watch-list
@@ -3144,18 +3153,22 @@ The checklist before you merge a controller:
     `ConfigMapConflict` (step 12c).
 
 12. Why must the renew deadline stay below the lease duration, and what
-    stands in the gap? The leader gives up at the renew deadline, when its
-    renewal fails and the process exits ([internal.go][crt-mgr]). A standby
+    stands in the gap? The leader gives up when renewals keep failing for the
+    renew deadline, and the process exits ([internal.go][crt-mgr]). A standby
     may take over only after the lease duration has passed since it last saw
     a change. client-go rejects a configuration where the lease duration is
-    not above the renew deadline. In the gap, 5 s at the defaults, nothing
-    leads. This answer is from the code, not from a run.
+    not above the renew deadline. The leader gives up `RetryPeriod` plus
+    `RenewDeadline` after its last renew, 12 s at the defaults, and a
+    standby waits 15 s from the renew it saw, so the margin is at least 3 s.
+    With release on cancel the leader may still spend up to one renew
+    deadline on the release. This answer is from the code, not from a run.
 
 13. Why can a handover with release on cancel still take about a retry
     period? A release writes an empty holder and a duration of 1 s, so a
-    standby takes the Lease at its next poll, not at once. The poll is
-    jittered between 2.0 and 4.4 s at the defaults. This answer is from the
-    code, not from a run. The 0 s in step 14 is one sample.
+    standby takes the Lease at its next poll, not at once. The interval
+    between polls is 2.0 to 4.4 s at the defaults, so the wait is between 0
+    and 4.4 s. This answer is from the code, not from a run. The 0 s in step
+    14 is one sample, not a bound.
 
 ## Further reading
 
@@ -3172,7 +3185,8 @@ The checklist before you merge a controller:
 - KEP 5647, [kep].
 - The client-go `leaderelection` package at v0.37.2, [cgo-le].
 - The Lease API reference, [lease-api].
-- The kube-controller-manager v1.37 reference, [kcm-ref].
+- The kube-controller-manager reference, [kcm-ref] (current page, v1.38; the
+  flag wording is the same in v1.37), and its [v1.37 copy][kcm-ref-137].
 - Martin Kleppmann, "How to do distributed locking" (2016), [kleppmann].
 
 [l1]: ../examples/controller-engineering/internal/shelf/reconciler.go
@@ -3235,6 +3249,7 @@ The checklist before you merge a controller:
 [cgo-le]: https://github.com/kubernetes/client-go/blob/v0.37.2/tools/leaderelection/leaderelection.go
 [lease-api]: https://kubernetes.io/docs/reference/kubernetes-api/cluster-resources/lease-v1/
 [kcm-ref]: https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/
+[kcm-ref-137]: https://v1-37.docs.kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/
 [kleppmann]: https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html
 [coord-le]: https://kubernetes.io/docs/concepts/cluster-administration/coordinated-leader-election/
 [shelf-main]: ../examples/controller-engineering/cmd/shelf-controller/main.go
