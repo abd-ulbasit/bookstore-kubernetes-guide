@@ -308,3 +308,372 @@ ensure CRDs are installed first
 $ kubectl apply --dry-run=client -f examples/bookstore/argocd/rollouts/analysistemplate-success-rate.yaml 2>&1 | head -n 2
 error: resource mapping not found for name: "catalog-success-rate" namespace: "bookstore" from "examples/bookstore/argocd/rollouts/analysistemplate-success-rate.yaml": no matches for kind "AnalysisTemplate" in version "argoproj.io/v1alpha1"
 ensure CRDs are installed first
+
+
+# Step 10a to 10o, recorded later by running examples/security-lab/labs/07-05-migrate.sh
+# from the repository root on a GitHub-hosted runner (ubuntu-latest: Ubuntu 26.04.1 LTS,
+# kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2), not on the lab
+# host. Run URL: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857545955
+# (attempt 1). Commit: d56a484d26286abd90b97d4189f7d0cf6841c390, the harness's temporary lab-tmp
+# commit of the worktree (the lab script included) on top of bd559863. The script made its own kind
+# cluster, p07-05-mig: one control plane, kind v0.33.0, Kubernetes v1.37.0 (the kindest/node image
+# pinned by digest in the script), with the Pod Security default of examples/security-lab/kind/.
+# etcd ran with unsafe-no-fsync (a disposable lab cluster). The runner had no registry cache or
+# mirror: every image was pulled from its registry and the catalog image was built on the runner.
+# Tools: kubectl v1.37.2, Helm v3.22.1, the Traefik chart 42.2.0 (Traefik v3.7.16), Gateway API
+# v1.7.0 standard channel, Valkey 9.2.2, curl 8.24.0, busybox 1.36.1, each at a pinned release or
+# digest. The script exited 0 with every check ok. The runner's checkout and temporary directory
+# paths are written as <repo> and <tmp>, and terminal colour codes are removed; nothing else is
+# edited.
+## step 10a: the tools, the chart and the CRDs, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published value
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published value
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published value
+traefik chart 42.2.0: sha256 03ec772e0caab39f... matches the pin and the published value
+Gateway API v1.7.0 standard-install.yaml: sha256 4e2602c4cbe1afbc... matches the pin and the published value
+
+
+$ kind version; kubectl version --client | head -1; helm version --short
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+
+## step 10b: a kind cluster of its own: one control plane, etcd without fsync
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context|ERROR|error'
+Creating cluster "p07-05-mig" ...
+Set kubectl context to "kind-p07-05-mig"
+
+kubectl context: kind-p07-05-mig
+
+the cluster was ready after 38 seconds
+
+$ kubectl get nodes
+NAME                       STATUS   ROLES           AGE   VERSION
+p07-05-mig-control-plane   Ready    control-plane   21s   v1.37.0
+
+$ kubectl version -o json | jq -r '.serverVersion.gitVersion'
+v1.37.0
+
+$ docker network ls --filter name=^kind$ --format '{{.Name}} {{.Driver}}'
+kind bridge
+
+## step 10c: the stand-in for the VM: a plain container on the kind network, with its state beside it
+$ docker pull -q "$VALKEY"
+docker.io/valkey/valkey@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+
+$ docker pull -q "$CURL"
+docker.io/curlimages/curl@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+
+$ docker pull -q "$BUSYBOX"
+docker.io/library/busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+$ docker build -q -t "$IMG" "$APP" | cut -c1-19
+sha256:6dfecf4c0428
+
+$ kind load docker-image "$IMG" --name "$CLUSTER" 2>&1 | tail -n 1
+Image: "bookstore/catalog:p07-05" with ID "sha256:6dfecf4c04281d3d32a49a3831f742b4e672ac4c4bdfce4cdd3d6626a66de83a" not yet present on node "p07-05-mig-control-plane", loading...
+
+$ docker run -d --name p07-05-state --network kind --user 999:1000 --read-only --tmpfs /data --cap-drop ALL --security-opt no-new-privileges "$VALKEY" --save '' --appendonly no --protected-mode no | cut -c1-12
+a71d269fecf0
+
+$ cut -d= -f1 vm.env
+PORT
+LOG_LEVEL
+REDIS_ADDR
+
+$ docker run -d --name p07-05-vm --network kind --env-file vm.env --user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges --memory 64m "$IMG" | cut -c1-12
+4c516af9b143
+
+(a client on the kind network asks the VM stand-in, as the Pods will later)
+$ vmcurl -s http://$VMIP:8080/healthz
+{"status":"ok"}
+
+$ vmcurl -s http://$VMIP:8080/readyz
+{"status":"ready"}
+
+$ vmcurl -s -D - -o /dev/null http://$VMIP:8080/books | grep -iE '^(HTTP|x-cache)'
+HTTP/1.1 200 OK
+X-Cache: MISS
+
+$ vmcurl -s -D - -o /dev/null http://$VMIP:8080/books | grep -iE '^(HTTP|x-cache)'
+HTTP/1.1 200 OK
+X-Cache: HIT
+
+$ docker logs p07-05-vm | jq -r '.msg'
+DB_DSN unset; serving in-memory sample books
+redis cache configured
+catalog listening
+
+## step 10d: what the service does when it is told to stop: a process that ignores SIGTERM and the catalog (deliberate)
+(deliberate) a shell loop as PID 1 has no SIGTERM handler, so the signal is ignored and docker stop waits out the 3 s, then kills it:
+$ docker run -d --name p07-05-legacy --user 65534:65534 --read-only --cap-drop ALL --security-opt no-new-privileges "$BUSYBOX" sh -c 'while true; do sleep 1; done' | cut -c1-12
+b020bb92f2d5
+
+$ t=$SECONDS; docker stop -t 3 p07-05-legacy; echo "docker stop took at least $((SECONDS-t)) s"
+p07-05-legacy
+docker stop took at least 3 s
+
+$ docker inspect -f 'exit code {{.State.ExitCode}}' p07-05-legacy
+exit code 137
+
+the catalog handles SIGTERM, drains and exits 0:
+$ docker run -d --name p07-05-probe --user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges "$IMG" | cut -c1-12
+f33d34fdff69
+
+$ sleep 1
+
+$ t=$SECONDS; docker stop -t 3 p07-05-probe; echo "docker stop took at least $((SECONDS-t)) s"
+p07-05-probe
+docker stop took at least 0 s
+
+$ docker inspect -f 'exit code {{.State.ExitCode}}' p07-05-probe
+exit code 0
+
+$ docker logs p07-05-probe | jq -r '.msg'
+DB_DSN unset; serving in-memory sample books
+catalog listening
+shutdown signal received
+shutdown complete
+
+## step 10e: the edge: Gateway API CRDs, two restricted namespaces, Traefik, and default-deny policies
+$ kubectl apply -f ns.yaml
+namespace/p07-05-edge created
+namespace/p07-05-app created
+
+$ kubectl apply --server-side -f gateway-crds.yaml | wc -l
+12
+
+$ kubectl get crd httproutes.gateway.networking.k8s.io -o jsonpath='{.metadata.annotations.gateway\.networking\.k8s\.io/channel}{"\n"}'
+standard
+
+$ kubectl apply -f netpol.yaml
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-edge-to-catalog created
+networkpolicy.networking.k8s.io/default-deny-egress created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-app-namespace created
+
+$ helm install traefik traefik.tgz --namespace "$EDGE" -f traefik-values.yaml --wait --timeout 4m | grep -E '^(NAME|STATUS):'
+NAME: traefik
+STATUS: deployed
+
+$ kubectl -n "$EDGE" get pods
+NAME                       READY   STATUS    RESTARTS   AGE
+traefik-799f679886-jmcg7   1/1     Running   0          14s
+
+$ kubectl get gatewayclass
+NAME      CONTROLLER                      ACCEPTED   AGE
+traefik   traefik.io/gateway-controller   True       14s
+
+$ kubectl apply -f client.yaml
+pod/client created
+
+$ kubectl -n "$NS" wait --for=condition=Ready pod/client --timeout=120s
+pod/client condition met
+
+## step 10f: the VM behind the Gateway: a Service with no selector and an EndpointSlice written by hand
+$ kubectl apply -f vm-service.yaml -f gw.yaml -f route.yaml
+service/catalog-vm created
+endpointslice.discovery.k8s.io/catalog-vm-1 created
+gateway.gateway.networking.k8s.io/bookstore created
+httproute.gateway.networking.k8s.io/catalog created
+
+$ kubectl -n "$NS" get endpointslices -o custom-columns='NAME:.metadata.name,SERVICE:.metadata.labels.kubernetes\.io/service-name,MANAGED-BY:.metadata.labels.endpointslice\.kubernetes\.io/managed-by,READY:.endpoints[*].conditions.ready'
+NAME           SERVICE      MANAGED-BY       READY
+catalog-vm-1   catalog-vm   cluster-admins   true
+
+$ kubectl -n "$NS" get httproute catalog -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} ({.reason}){"\n"}{end}'
+Accepted=True (Accepted)
+ResolvedRefs=True (ResolvedRefs)
+
+$ load 20 /books
+     20 200
+
+$ who
+     20 VM
+
+one access-log line; the counts group the requests by its ServiceAddr, the address the controller sent to:
+$ alog | tail -n 1 | jq -c '{RequestHost, RequestPath, DownstreamStatus, ServiceAddr: (.ServiceAddr | sub("^[0-9.]+"; "<the VM address>")), ServiceName: (.ServiceName | sub(".*-svc-"; "svc-"))}'
+{"RequestHost":"books.example.test","RequestPath":"/books","DownstreamStatus":200,"ServiceAddr":"<the VM address>:8080","ServiceName":"svc-p07-05-app-catalog-vm-0@kubernetesgateway"}
+
+check: the route resolved its references: ok
+check: all 20 requests were answered by the VM: ok
+## step 10g: the same service in the cluster, unable to reach the state that stayed on the VM side (deliberate)
+$ kubectl -n "$NS" get networkpolicy
+NAME                    POD-SELECTOR   AGE
+allow-edge-to-catalog   app=catalog    63s
+default-deny-egress     app=catalog    63s
+default-deny-ingress    <none>         63s
+
+$ kubectl -n "$NS" get pods -l app=catalog
+NAME                       READY   STATUS    RESTARTS   AGE
+catalog-6fc8dd5454-hnlbt   0/1     Running   0          45s
+catalog-6fc8dd5454-hvf9f   0/1     Running   0          45s
+
+$ kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=catalog -o jsonpath='ready endpoints: {.items[0].endpoints[*].conditions.ready}{"\n"}'
+ready endpoints: false false
+
+$ kubectl -n "$NS" logs -l app=catalog --tail=3 | jq -r 'select(.level == "WARN") | .msg + ": " + .err' | sort -u
+readyz: redis not ready: context canceled
+
+check: no catalog Pod is ready while its egress is denied: ok
+## step 10h: the policy that names the state, and the Pods become ready
+$ kubectl apply -f allow-state.yaml
+networkpolicy.networking.k8s.io/allow-state-on-the-vm-side created
+
+$ kubectl -n "$NS" rollout status deploy/catalog --timeout=120s
+Waiting for deployment "catalog" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "catalog" rollout to finish: 1 of 2 updated replicas are available...
+deployment "catalog" successfully rolled out
+
+$ kubectl -n "$NS" get pods -l app=catalog
+NAME                       READY   STATUS    RESTARTS   AGE
+catalog-6fc8dd5454-hnlbt   1/1     Running   0          47s
+catalog-6fc8dd5454-hvf9f   1/1     Running   0          47s
+
+check: both catalog Pods are ready: ok
+## step 10i: ten percent to the cluster: weights 90 and 10
+$ kubectl apply -f route.yaml
+httproute.gateway.networking.k8s.io/catalog configured
+
+$ load 100 /books
+    100 200
+
+$ who
+     90 VM
+     10 cluster
+
+check: about 10 of 100 requests reached the cluster: ok
+## step 10j: fifty percent, one client on both sides, and the cache both sides share
+$ kubectl apply -f route.yaml
+httproute.gateway.networking.k8s.io/catalog configured
+
+$ load 100 /books
+    100 200
+
+$ who
+     50 VM
+     50 cluster
+
+check: about 50 of 100 requests reached the cluster: ok
+one client, ten requests in a row: which side answered each (no stickiness):
+$ load 10 /books
+     10 200
+
+$ side | tr '\n' ' '; echo
+VM cluster VM cluster VM cluster VM cluster VM cluster 
+
+check: one client reached both sides: ok
+the state is shared: the cache entry is deleted, then four requests go through the gateway. The first side to answer writes it (MISS), the other side reads what it wrote (HIT):
+$ docker exec p07-05-state valkey-cli del catalog:books
+1
+
+$ xcache 4
+MISS HIT HIT HIT 
+
+$ side | tr '\n' ' '; echo
+VM cluster VM cluster 
+
+$ docker exec p07-05-state valkey-cli ttl catalog:books | awk '{print ($1 > 0 && $1 <= 30) ? "one entry in the shared Valkey, with a TTL of 30 seconds or less" : "unexpected TTL " $1}'
+one entry in the shared Valkey, with a TTL of 30 seconds or less
+
+## step 10k: a hundred percent to the cluster
+$ kubectl apply -f route.yaml
+httproute.gateway.networking.k8s.io/catalog configured
+
+$ load 100 /books
+    100 200
+
+$ who
+    100 cluster
+
+check: all 100 requests reached the cluster: ok
+check: none reached the VM: ok
+## step 10l: the new side fails at fifty percent, and the rollback is a weight edit (deliberate)
+(deliberate) the Deployment is scaled to zero while the route still sends half of the traffic to it:
+$ load 40 /books
+     20 200
+     20 503
+
+$ who
+     20 VM
+     20 no backend
+
+check: with no ready Pod, half of the requests found no backend: ok
+the rollback, one edit to the route:
+$ kubectl apply -f route.yaml
+httproute.gateway.networking.k8s.io/catalog configured
+
+$ load 40 /books
+     40 200
+
+$ who
+     40 VM
+
+check: after the rollback all 40 requests were answered by the VM: ok
+## step 10m: the footprint with the VM, its state, Traefik and two catalog Pods running
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' "$CP" p07-05-state p07-05-vm
+NAME                       MEM USAGE / LIMIT     CPU %
+p07-05-mig-control-plane   901.4MiB / 15.61GiB   17.47%
+p07-05-state               8.051MiB / 15.61GiB   0.17%
+p07-05-vm                  3.328MiB / 64MiB      0.00%
+
+$ docker exec "$CP" crictl stats -o json | jq -r '"working set of every container in the node: \([.stats[].memory.workingSetBytes.value | tonumber] | add / 1048576 | floor) MiB"'
+working set of every container in the node: 683 MiB
+
+$ docker exec "$CP" crictl stats -o json | jq -r '.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p07-05")) | "\(.attributes.labels["io.kubernetes.pod.namespace"]) \(.attributes.metadata.name) \(.memory.workingSetBytes.value | tonumber / 1048576 | floor) MiB"' | sort
+p07-05-app catalog 2 MiB
+p07-05-app catalog 2 MiB
+p07-05-app curl 0 MiB
+p07-05-edge traefik 26 MiB
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=9
+full avg10=0.00 avg60=0.00 avg300=0.00 total=6
+
+## step 10n: the cutover is finished: all traffic to the cluster, then the VM stops and its Service goes
+$ kubectl apply -f route-final.yaml
+httproute.gateway.networking.k8s.io/catalog configured
+
+$ kubectl -n "$NS" delete service catalog-vm
+service "catalog-vm" deleted from p07-05-app namespace
+
+$ kubectl -n "$NS" get endpointslices -o custom-columns='NAME:.metadata.name,SERVICE:.metadata.labels.kubernetes\.io/service-name'
+NAME            SERVICE
+catalog-pdqzh   catalog
+catalog-vm-1    catalog-vm
+
+$ kubectl -n "$NS" delete endpointslice catalog-vm-1
+endpointslice.discovery.k8s.io "catalog-vm-1" deleted from p07-05-app namespace
+
+$ docker stop -t 10 p07-05-vm
+p07-05-vm
+
+$ docker inspect -f 'exit code {{.State.ExitCode}}' p07-05-vm
+exit code 0
+
+$ docker logs p07-05-vm | jq -r '.msg' | tail -n 2
+shutdown signal received
+shutdown complete
+
+$ load 20 /books
+     20 200
+
+check: every request after the cutover was answered: ok
+## step 10o: cleanup
+check: the API answers: ok
+checks failed: 0
+the lab ran for 3 minutes
+
+$ docker rm -f p07-05-vm p07-05-state
+p07-05-vm
+p07-05-state
+
+$ kind delete cluster --name "$CLUSTER"
+Deleting cluster "p07-05-mig" ...
+Deleted nodes: ["p07-05-mig-control-plane"]
+
+$ docker rmi "$IMG"
+Untagged: bookstore/catalog:p07-05
+Deleted: sha256:6dfecf4c04281d3d32a49a3831f742b4e672ac4c4bdfce4cdd3d6626a66de83a
+
