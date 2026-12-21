@@ -26,7 +26,8 @@ name: lab-on-runner
 # The generic job runs when the "script" input is set, and then the three
 # named jobs do not run. It takes a lab script name under
 # full-guide/examples/security-lab/labs (without .sh), the chapter path for the
-# transcript header, and a cluster choice: kind builds the cluster from
+# transcript header (a chapter path, or an appendix path such as
+# appendix/G-mastery-path.md), and a cluster choice: kind builds the cluster from
 # cluster-restricted-default.yaml, none starts no cluster. For example:
 #
 #   gh workflow run lab-on-runner.yml -f script=05-03-vex \
@@ -403,7 +404,7 @@ jobs:
         run: |
           set -euo pipefail
           script_re='^[a-z0-9][a-z0-9-]{0,62}$'
-          chapter_re='^[0-9]{2}-[a-z0-9-]+/[0-9]{2}-[a-z0-9-]+\.md$'
+          chapter_re='^([0-9]{2}-[a-z0-9-]+/[0-9]{2}-[a-z0-9-]+|appendix/[A-Z]-[a-z0-9-]+)\.md$'
           if ! [[ "$IN_SCRIPT" =~ $script_re ]]; then
             echo "::error::script must match ${script_re}"
             exit 1
