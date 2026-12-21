@@ -1072,9 +1072,9 @@ Deleted nodes: ["p06-03-collector-control-plane" "p06-03-collector-worker"]
 # Step 10a to 10g, recorded later by running examples/security-lab/labs/06-03-timing.sh
 # on a GitHub-hosted runner, through the generic job of lab-on-runner.yml (the harness's
 # "Runner recording" header is not kept in this file). Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50843545873 (attempt 1)
-# Commit: 193a61aee4347b8c06c01eae49eee5a3af724f84, the harness's temporary commit of the
-# worktree on top of bd559863b35acbbb9ffced2e2e4e19d725b5607c, with the script
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50851978913 (attempt 1)
+# Commit: 35bf5c6066e02045db166e3ae52d63be20d96cc3, the harness's temporary commit of the
+# worktree on top of d04e8f657d329f508d07b8c0949b934df0713cbb, with the script
 # (the temporary branch is deleted after the run). The lab used cluster=none: the harness
 # header reads "a kind cluster of 0 nodes" for that reason. The script made its own kind
 # cluster, p06-03-timing, of one control-plane node, Kubernetes v1.37.0 (kind v0.33.0, node
@@ -1089,7 +1089,8 @@ Deleted nodes: ["p06-03-collector-control-plane" "p06-03-collector-worker"]
 # second hop timed out in step 10b.
 # Images, each pinned by digest in the script: Envoy distroless-v1.40.2 (the three proxies),
 # the OpenTelemetry Collector contrib image 0.167.0 and curlimages/curl 8.10.1 (curl 8.10.1).
-# The namespace ran as p06-03-timing. The script exited 0 and all six of its checks passed.
+# The namespace ran as p06-03-timing. The script exited 0 and all six of its checks passed. A runner took the lab inputs of the
+# worktree, so the script's check labels are those of the chapter.
 # The proxies stand in for storefront, orders and payments, because the Bookstore's
 # binaries emit no spans. Each injects a fixed delay (30, 60 and 120 ms) with Envoy's fault
 # filter, so the own time of each hop has a known answer. The Collector's debug exporter
@@ -1104,8 +1105,17 @@ Deleted nodes: ["p06-03-collector-control-plane" "p06-03-collector-worker"]
 #  - Step 10d's first version printed helper calls as echo commands. It now prints the
 #    request ID, the trace ID and the span count as comments.
 #  - The second run was the same script without the line that prints how long the spans
-#    took to reach the Collector (step 10c); this recording adds it. That run's numbers
-#    were close to this one's.
+#    took to reach the Collector (step 10c); the third added it. Those runs' numbers were
+#    close to this one's.
+#  - After a review, the label of the check of each hop's own time changed from "within its
+#    injected delay and the delay plus 40 ms" to "between 90 percent of its injected delay
+#    and the delay plus 40 ms", which is what the code tests. In the third run payments'
+#    own time read 119.6 and 119.5 ms against a delay of 120, below the delay. This
+#    recording replaces that one's section of this file, and its numbers differ a little.
+#  - The refused request of step 10b gave curl exit code 28 (timeout) in the third and in
+#    this recording, and exit code 7 (refused after 1 ms) in a fourth run. That run passed
+#    all checks too; its transcript is not kept. The comment line the script prints now
+#    names both outcomes.
 ## step 10a: the tools, each at a pinned release and checked against a published SHA-256, and a kind cluster of one node
 kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
 kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
@@ -1121,11 +1131,11 @@ Set kubectl context to "kind-p06-03-timing"
 
 kubectl context: kind-p06-03-timing
 
-the cluster was ready after 39 seconds
+the cluster was ready after 44 seconds
 
 $ kubectl get nodes
 NAME                          STATUS   ROLES           AGE   VERSION
-p06-03-timing-control-plane   Ready    control-plane   21s   v1.37.0
+p06-03-timing-control-plane   Ready    control-plane   22s   v1.37.0
 
 ## step 10b: a restricted namespace, default-deny policies, a Collector, three proxies and a client
 $ grep -H -o 'fixed_delay: [0-9.]*s' envoy-storefront.yaml envoy-orders.yaml envoy-payments.yaml
@@ -1184,7 +1194,6 @@ Waiting for deployment "storefront" rollout to finish: 0 of 1 updated replicas a
 deployment "storefront" successfully rolled out
 Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
 deployment "orders" successfully rolled out
-Waiting for deployment "payments" rollout to finish: 0 of 1 updated replicas are available...
 deployment "payments" successfully rolled out
 
 $ kubectl -n "$NS" wait --for=condition=Ready pod/client --timeout=120s
@@ -1193,12 +1202,12 @@ pod/client condition met
 $ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,RESTARTS:.status.containerStatuses[0].restartCount
 NAME                         READY   RESTARTS
 client                       true    0
-collector-744cf78969-b7vd4   true    0
-orders-786c545479-ckljq      true    0
-payments-8cbbb6979-txjzs     true    0
-storefront-cb4b58459-p6vft   true    0
+collector-744cf78969-hqjm7   true    0
+orders-786c545479-nvgkj      true    0
+payments-8cbbb6979-m4489     true    0
+storefront-cb4b58459-khjxr   true    0
 
-# Deliberate: the policies let the client reach the front door only. The second hop is not open to it (curl exits 28 after its 4-second limit).
+# Deliberate: the policies let the client reach the front door only. The second hop is not open to it (curl fails: exit 28 after its 4-second limit if the packets are dropped, exit 7 if the connection is refused at once).
 $ kubectl -n "$NS" exec client -- curl -sS -m 4 -o /dev/null "http://orders:8080/"; echo "curl exit code: $?"
 curl: (28) Connection timed out after 4002 milliseconds
 command terminated with exit code 28
@@ -1215,85 +1224,85 @@ firstbyte   %{time_starttransfer}\n
 total       %{time_total}\n
 
 $ kubectl -n "$NS" exec client -- curl -s -o /dev/null --cacert /files/tls.crt -w @/files/timing.fmt https://storefront/ | tee curl-1.txt
-request     f97a3e7b-34e1-9644-a24d-be10419a21a6
-namelookup  0.001423
-connect     0.001774
-appconnect  0.007133
-pretransfer 0.007217
-firstbyte   0.221258
-total       0.221308
+request     81e540e7-9356-97c3-a6fb-9f84fb5f5e8f
+namelookup  0.001132
+connect     0.001517
+appconnect  0.005750
+pretransfer 0.005828
+firstbyte   0.222085
+total       0.222143
 
 # the five spans had reached the Collector 5 seconds after the response (the tracer sends spans in batches; polled once a second)
 
 ## step 10d: the same request, as spans
 # The response carries x-request-id. Every proxy puts it on its server span as the tag guid:x-request-id, so it finds the trace.
-# x-request-id of the response: f97a3e7b-34e1-9644-a24d-be10419a21a6
-# trace ID of the spans that carry it: 21249b7650e6e330bb1f61d97665b03c
+# x-request-id of the response: 81e540e7-9356-97c3-a6fb-9f84fb5f5e8f
+# trace ID of the spans that carry it: 1dd218e192acb527f657c523b1b2f6d6
 # spans in that trace: 5, from 3 services
 $ spans "$REQ1"
    start duration     self  span
-     0.0    213.4     30.4  storefront server ingress
-    30.3    183.1      1.3    storefront client router orders egress
-    31.3    181.7     60.5      orders server ingress
-    91.8    121.2      1.6        orders client router payments egress
-    92.8    119.6    119.6          payments server ingress
+     0.0    215.7     31.4  storefront server ingress
+    31.4    184.3      1.1    storefront client router orders egress
+    32.2    183.2     61.4      orders server ingress
+    93.5    121.8      1.2        orders client router payments egress
+    94.3    120.6    120.6          payments server ingress
 
 check: the request's trace has five spans from three services: ok
 
-check: each hop's own time is within its injected delay and the delay plus 40 ms: ok
+check: each hop's own time is between 90 percent of its injected delay and the delay plus 40 ms: ok
 
 ## step 10e: both views, one ledger
 # The rows under "wait for the first byte" add up to it. Nothing before it is in any span: the proxies started their spans when the request arrived.
 $ ledger req-1.txt "first request"
 milliseconds                                    first request
-dns lookup                                                1.4
+dns lookup                                                1.1
 tcp connect                                               0.4
-tls handshake                                             5.4
+tls handshake                                             4.2
 request sent                                              0.1
-wait for the first byte                                 214.0
-  outside every span                                      0.6
-  storefront, own time                                   30.4
-  storefront to orders, connect and transfer              1.3
-  orders, own time                                       60.5
-  orders to payments, connect and transfer                1.6
-  payments, own time                                    119.6
-download of the body                                      0.0
-total (curl time_total)                                 221.3
+wait for the first byte                                 216.3
+  outside every span                                      0.5
+  storefront, own time                                   31.4
+  storefront to orders, connect and transfer              1.1
+  orders, own time                                       61.4
+  orders to payments, connect and transfer                1.2
+  payments, own time                                    120.6
+download of the body                                      0.1
+total (curl time_total)                                 222.1
 
 check: the spans fit inside curl's wait for the first byte: ok
 
 ## step 10f: two more requests in one curl run: a new connection with warm hops, then the same connection reused
 $ kubectl -n "$NS" exec client -- curl -s -o /dev/null -o /dev/null --cacert /files/tls.crt -w @/files/timing.fmt https://storefront/ https://storefront/ | tee curl-2.txt
-request     c0fc3d17-1665-9f6c-9edf-01e87b802c95
-namelookup  0.001413
-connect     0.001715
-appconnect  0.006485
-pretransfer 0.006567
-firstbyte   0.220803
-total       0.220871
-request     76bb48f1-9887-95cd-9d90-c52840b997e4
-namelookup  0.000046
+request     aa7645f6-cd86-9d54-aaac-4ab0f4e7c868
+namelookup  0.001201
+connect     0.001588
+appconnect  0.005943
+pretransfer 0.006007
+firstbyte   0.222085
+total       0.222130
+request     8479d3a5-590e-9e0f-9b93-a8926366d06d
+namelookup  0.000042
 connect     0.000000
 appconnect  0.000000
-pretransfer 0.000262
-firstbyte   0.211601
-total       0.211651
+pretransfer 0.000145
+firstbyte   0.213181
+total       0.213231
 
 $ ledger req-all.txt "first request" "new connection" "reused"
 milliseconds                                    first request   new connection           reused
-dns lookup                                                1.4              1.4              0.0
-tcp connect                                               0.4              0.3              0.0
-tls handshake                                             5.4              4.8              0.0
-request sent                                              0.1              0.1              0.2
-wait for the first byte                                 214.0            214.2            211.3
-  outside every span                                      0.6              0.7              0.1
-  storefront, own time                                   30.4             30.3             30.3
-  storefront to orders, connect and transfer              1.3              1.1              0.5
-  orders, own time                                       60.5             60.4             60.3
-  orders to payments, connect and transfer                1.6              1.3              0.5
-  payments, own time                                    119.6            120.5            119.5
-download of the body                                      0.0              0.1              0.0
-total (curl time_total)                                 221.3            220.9            211.7
+dns lookup                                                1.1              1.2              0.0
+tcp connect                                               0.4              0.4              0.0
+tls handshake                                             4.2              4.4              0.0
+request sent                                              0.1              0.1              0.1
+wait for the first byte                                 216.3            216.1            213.0
+  outside every span                                      0.5              0.5              0.3
+  storefront, own time                                   31.4             31.4             30.2
+  storefront to orders, connect and transfer              1.1              0.9              0.3
+  orders, own time                                       61.4             61.4             61.3
+  orders to payments, connect and transfer                1.2              0.5              0.4
+  payments, own time                                    120.6            121.4            120.5
+download of the body                                      0.1              0.0              0.0
+total (curl time_total)                                 222.1            222.1            213.2
 
 check: all three requests have five spans from three services and hop times near the injected delays: ok
 
@@ -1305,13 +1314,12 @@ check: the new connection paid for a TLS handshake: ok
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter "name=$CLUSTER" --format '{{.Names}}')
 [ -r /proc/pressure/memory ] && cat /proc/pressure/memory
 NAME                          MEM USAGE / LIMIT     CPU %
-p06-03-timing-control-plane   685.9MiB / 15.61GiB   15.05%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=2
-full avg10=0.00 avg60=0.00 avg300=0.00 total=2
+p06-03-timing-control-plane   678.4MiB / 15.61GiB   15.32%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1295
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 
 all checks passed
 
 $ kind delete cluster --name "$CLUSTER"
 Deleting cluster "p06-03-timing" ...
 Deleted nodes: ["p06-03-timing-control-plane"]
-
