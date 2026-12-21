@@ -15,9 +15,9 @@
 
 **Estimated time:** ~25 min read · ~90 min hands-on
 **Prerequisites:** [Part 06 ch.01](01-observability-metrics.md), metrics give p95, traces say *where* time went · [Part 06 ch.02](02-logging.md), trace IDs are the join key to logs · [Part 02 ch.02](../02-networking/02-services.md), the cross-service calls being traced · [Part 02 ch.06](../02-networking/06-network-policies.md), the policies in step 3
-**You'll know after this:** • explain traces, spans and W3C `traceparent` context propagation · • choose head sampling vs tail sampling for a given traffic shape · • deploy the OpenTelemetry Collector with receivers, processors and exporters · • keep personal data and tokens out of span attributes, and name the control that drops them · • correlate trace → log → metric via exemplars in Grafana / Tempo · • follow one Bookstore checkout across four services in a flamegraph · • take a CPU and heap profile of a Go service, read it with `go tool pprof`, and say what pull-mode profiling adds · • run the Collector in two tiers, and say why tail sampling needs trace-ID routing (step 9a)
+**You'll know after this:** • explain traces, spans and W3C `traceparent` context propagation · • choose head sampling vs tail sampling for a given traffic shape · • deploy the OpenTelemetry Collector with receivers, processors and exporters · • keep personal data and tokens out of span attributes, and name the control that drops them · • correlate trace → log → metric via exemplars in Grafana / Tempo · • follow one Bookstore checkout across four services in a flamegraph · • take a CPU and heap profile of a Go service, read it with `go tool pprof`, and say what pull-mode profiling adds · • run the Collector in two tiers, and say why tail sampling needs trace-ID routing (step 9a) · • say where each millisecond of one request went, from curl and from its spans (step 10)
 
-<!-- tags: observability, opentelemetry, day-2, security, profiling, collector -->
+<!-- tags: observability, opentelemetry, day-2, security, profiling, collector, latency -->
 
 
 
@@ -175,8 +175,9 @@ Tempo stores; (6) read the instrumentation the Go services would need, being
 explicit about what is runnable and what is illustrative; (7) correlate traces
 with logs and metrics, which is prose only; (8) take CPU and heap profiles of
 a Go service, scrape them with Alloy into Pyroscope, and read a stored profile
-(steps 8a to 8g); and (9) run the Collector in two tiers, so that tail
-sampling sees whole traces (steps 9a to 9h).
+(steps 8a to 8g); (9) run the Collector in two tiers, so that tail
+sampling sees whole traces (steps 9a to 9h); and (10) time one request
+from outside with curl and from inside with its spans (steps 10a to 10g).
 
 **Tier A.** Run these steps on a kind cluster you own. They create namespaces
 and Secrets, so no shared cluster is safe for them. The output blocks below
@@ -210,6 +211,20 @@ two-node kind cluster, so these steps need none of steps 1 to 8. They need
 attempt 1, and it exited 0. The third header in the transcript lists the
 runner: Ubuntu 26.04.1 LTS, a machine with 4 vCPU and about 15 GiB of memory,
 and Docker 29.4.2. It also lists the problems that five earlier runs found.
+
+Steps 10a to 10g are a third kind. They were recorded on a GitHub-hosted
+runner by running `examples/security-lab/labs/06-03-timing.sh`. The script
+makes its own one-node kind cluster, so these steps need none of steps 1 to
+9. They need `docker`, because kind runs its node as a container, and
+`curl`, `openssl` and `sha256sum` (or `shasum`). The run is
+[run 50843545873](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50843545873),
+attempt 1, and it exited 0 with six checks passing. The fourth header in the
+transcript lists the runner: Ubuntu 26.04.1 LTS, a machine with 4 vCPU, and
+Docker 29.4.2. It also lists OpenSSL 3.5.5, Envoy v1.40.2, Collector 0.167.0
+and curl 8.10.1, and what two earlier runs found. The first run lost the line
+ends of the curl format file, so its helpers found no spans, and one of its
+checks passed on empty numbers. The second run passed, and differs from the
+recording only in the line that prints how long the spans took to arrive.
 
 ### 0. Prerequisites (self-bootstrapping)
 
@@ -2871,6 +2886,386 @@ for them. Each item names its source, or says that the chapter has none.
   capabilities ([Kubernetes setup page](https://opentelemetry.io/docs/zero-code/obi/setup/kubernetes/)),
   which `restricted` refuses, so it was not run.
 
+### 10. One request, timed hop by hop {#timing}
+
+Step 9 timed the Collector tiers. This step times one request twice: from
+outside with curl, and from inside with the spans of each hop. curl reports
+221.3 ms, and the first span, the storefront's server span, reports 213.4 ms.
+Where did the other 7.9 ms go, and which tool can say? The method needs three
+things: a response header that names the request, a trace backend that keeps
+the spans, and arithmetic on times from one clock.
+
+Steps 10a to 10g run in a kind cluster of their own, with the script
+[`06-03-timing.sh`](../examples/security-lab/labs/06-03-timing.sh). `$NS` and
+`$CLUSTER` are both `p06-03-timing`. Step 10a makes the cluster, step 10b the
+rig, step 10c times one request with curl, step 10d reads the same request as
+spans, step 10e puts both in one ledger, step 10f adds two more requests, and
+step 10g measures the footprint and cleans up. Step 10b ends with a deliberate
+refused connection. The script's awk helpers, `spans` and `ledger`, read the
+debug exporter's text. They are in the script, and you do not run them.
+
+### 10a. The tools and the cluster {#timing-cluster}
+
+The script downloads kind and kubectl at pinned releases and compares each
+download with the SHA-256 that its project publishes beside it. Then it makes
+a one-node cluster from the `restricted` default of
+`examples/security-lab/kind/`. etcd runs without fsync, because the cluster is
+disposable. Never set that on a cluster whose data you need.
+
+<!-- gate: output -->
+```
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+```
+
+```bash
+kubectl get nodes
+```
+
+<!-- gate: output -->
+```
+NAME                          STATUS   ROLES           AGE   VERSION
+p06-03-timing-control-plane   Ready    control-plane   21s   v1.37.0
+```
+
+### 10b. The rig and the front door {#timing-rig}
+
+The rig is a stand-in. The Bookstore's binaries emit no spans (step 6 says
+so), so three Envoy proxies play storefront, orders and payments. Each has a
+fixed delay from the fault filter: 30, 60 and 120 ms. A hop's own time then
+has a known answer. The Collector's debug exporter prints the spans. Tempo is
+not used here. The Deployments, the NetworkPolicies and the Envoy configs are
+long, so this part does not repeat them. They are heredocs in the script, as
+`workloads.yaml`, `policies.yaml` and one `envoy-*.yaml` per proxy.
+
+Security follows the baseline. The namespace is `restricted`, default-deny
+policies apply, and every Pod carries the baseline of
+[01.01](../01-core-workloads/01-pods.md): non-root, a `RuntimeDefault`
+seccomp profile, no privilege escalation, a read-only root filesystem, all
+capabilities dropped, no service account token, and resource requests and
+limits. The images are pinned by digest. The front door's self-signed key sits
+in one Secret, which goes away with the cluster. The Envoy OpenTelemetry
+tracer is marked "work-in-progress ... not intended for production use", so
+the chapter uses it to show the method only. The services would use the SDKs
+of [step 6](#propagation). The debug exporter prints what it receives, peer
+addresses and URLs included, so it is a lab tool. The edge starts a new trace,
+because the client sends no `traceparent`. That is the rule of
+[step 6](#propagation), point 3.
+
+The three delays are in the configs:
+
+```bash
+grep -H -o 'fixed_delay: [0-9.]*s' envoy-storefront.yaml envoy-orders.yaml envoy-payments.yaml
+```
+
+<!-- gate: output -->
+```
+envoy-storefront.yaml:fixed_delay: 0.030s
+envoy-orders.yaml:fixed_delay: 0.060s
+envoy-payments.yaml:fixed_delay: 0.120s
+```
+
+The policies let the client reach the front door only, so a request from the
+client to the second hop is refused on purpose. curl gives up after its
+4-second limit:
+
+```bash
+kubectl -n "$NS" exec client -- curl -sS -m 4 -o /dev/null "http://orders:8080/"; echo "curl exit code: $?"
+```
+
+<!-- gate: output -->
+```
+curl: (28) Connection timed out after 4002 milliseconds
+command terminated with exit code 28
+curl exit code: 28
+```
+
+### 10c. What curl reports {#timing-curl}
+
+curl can time the phases of a request with `-w`. The format file below lists
+the seven fields. Each line ends with `\n`, because curl reads a format file
+with its line ends removed. The manual page does not say that. The first run
+of the lab showed it: without `\n`, the labelled lines ran together.
+
+```bash
+cat timing.fmt
+```
+
+<!-- gate: output -->
+```
+request     %header{x-request-id}\n
+namelookup  %{time_namelookup}\n
+connect     %{time_connect}\n
+appconnect  %{time_appconnect}\n
+pretransfer %{time_pretransfer}\n
+firstbyte   %{time_starttransfer}\n
+total       %{time_total}\n
+```
+
+Then the curl run, which writes the file's fields for one request:
+
+```bash
+kubectl -n "$NS" exec client -- curl -s -o /dev/null --cacert /files/tls.crt -w @/files/timing.fmt https://storefront/ | tee curl-1.txt
+```
+
+<!-- gate: output -->
+```
+request     f97a3e7b-34e1-9644-a24d-be10419a21a6
+namelookup  0.001423
+connect     0.001774
+appconnect  0.007133
+pretransfer 0.007217
+firstbyte   0.221258
+total       0.221308
+```
+
+The manual measures each time from the start of the request, in seconds, so
+each phase is a difference of two fields:
+
+- DNS lookup: `namelookup`.
+- TCP connect: `connect` minus `namelookup`.
+- TLS handshake: `appconnect` minus `connect`.
+- Request sent: `pretransfer` minus `appconnect`.
+- Wait for the first byte: `firstbyte` minus `pretransfer`.
+
+The manual does not say what the times are on a reused connection. Step 10f
+shows `connect` and `appconnect` at 0.000 there. That is observed in the lab,
+not documented.
+
+### 10d. The same request as spans {#timing-spans}
+
+The response's `x-request-id` finds the trace. Envoy can set that header on
+every response (`always_set_request_id_in_response`). Each proxy also puts the
+same ID on its server span, as the tag `guid:x-request-id`. The tag and the
+span names (`storefront server ingress`, `storefront client router orders
+egress`) are observed in the lab. The tracing overview does not name them.
+
+Three terms, all read from the span table below. Start is the span's offset
+from the first span. Duration is its length. Self time is its duration minus
+the durations of its children. A server span's self time is its own work: the
+injected delay plus a little. A client span's self time is the connect, send
+and receive between two proxies. Rounding to 0.1 ms can move the last digit:
+the storefront's own time is 30.4 here, and 213.4 minus 183.1 is 30.3.
+
+The spans reach the Collector in batches, not at once. The script polled once
+a second, and all five spans had arrived 5 seconds after the response. The
+tracer's page lists no flush interval, so this chapter does not state one.
+
+<!-- gate: output -->
+```
+# the five spans had reached the Collector 5 seconds after the response (the tracer sends spans in batches; polled once a second)
+```
+
+The table below is the `spans` helper's output for the request of step 10c.
+The comment lines above it name the ID of the response, the trace ID of the
+spans that carry it, and the span count:
+
+<!-- gate: output -->
+```
+# The response carries x-request-id. Every proxy puts it on its server span as the tag guid:x-request-id, so it finds the trace.
+# x-request-id of the response: f97a3e7b-34e1-9644-a24d-be10419a21a6
+# trace ID of the spans that carry it: 21249b7650e6e330bb1f61d97665b03c
+# spans in that trace: 5, from 3 services
+# ...
+   start duration     self  span
+     0.0    213.4     30.4  storefront server ingress
+    30.3    183.1      1.3    storefront client router orders egress
+    31.3    181.7     60.5      orders server ingress
+    91.8    121.2      1.6        orders client router payments egress
+    92.8    119.6    119.6          payments server ingress
+```
+
+The script then checks that the trace has five spans from three services, and
+that each hop's own time is within its injected delay and the delay plus
+40 ms:
+
+<!-- gate: output -->
+```
+check: the request's trace has five spans from three services: ok
+check: each hop's own time is within its injected delay and the delay plus 40 ms: ok
+```
+
+### 10e. One ledger {#timing-ledger}
+
+The script joins the curl times and the spans into one ledger. The rows under
+"wait for the first byte" add up to it, and nothing before it is in any span:
+the proxies started their spans when the request arrived. The ledger for the
+first request:
+
+<!-- gate: output -->
+```
+milliseconds                                    first request
+dns lookup                                                1.4
+tcp connect                                               0.4
+tls handshake                                             5.4
+request sent                                              0.1
+wait for the first byte                                 214.0
+  outside every span                                      0.6
+  storefront, own time                                   30.4
+  storefront to orders, connect and transfer              1.3
+  orders, own time                                       60.5
+  orders to payments, connect and transfer                1.6
+  payments, own time                                    119.6
+download of the body                                      0.0
+total (curl time_total)                                 221.3
+```
+
+<!-- gate: output -->
+```
+check: the spans fit inside curl's wait for the first byte: ok
+```
+
+Read the ledger in three rules:
+
+1. DNS, TCP and TLS come before every span. In this request they took
+   1.4 + 0.4 + 5.4 = 7.2 ms of the 221.3 ms, and no span covers them.
+2. The wait for the first byte is the first span plus a share outside every
+   span: 213.4 + 0.6 = 214.0. That 0.6 ms is the request's way in and the
+   response's way out.
+3. The rows add up, and each server span's own time matches its injected
+   delay: 30.4, 60.5 and 119.6 ms against 30, 60 and 120.
+
+This rig is one node, with small DNS, TCP and TLS times (1.4, 0.4 and 5.4 ms).
+The ledger shows the method, not a typical production split. Gaps across
+nodes were not measured. Spans from two machines come from two clocks, and the
+OpenTelemetry specification page fetched says nothing about skew, so compare
+durations across nodes, not start offsets. When curl is slow and the first
+span is not, the time is outside the trace: DNS, the connection, TLS, or a
+load balancer or queue in front. When the first span is slow, read the self
+times down the tree. A large self time on a client span points at the network
+or a connection pool between the two proxies.
+
+### 10f. A reused connection {#timing-reuse}
+
+One curl run sends two more requests on one connection. The first is on a new
+connection, and the second reuses it:
+
+```bash
+kubectl -n "$NS" exec client -- curl -s -o /dev/null -o /dev/null --cacert /files/tls.crt -w @/files/timing.fmt https://storefront/ https://storefront/ | tee curl-2.txt
+```
+
+<!-- gate: output -->
+```
+request     c0fc3d17-1665-9f6c-9edf-01e87b802c95
+# ...
+total       0.220871
+request     76bb48f1-9887-95cd-9d90-c52840b997e4
+namelookup  0.000046
+connect     0.000000
+appconnect  0.000000
+pretransfer 0.000262
+firstbyte   0.211601
+total       0.211651
+```
+
+The ledger for all three requests:
+
+<!-- gate: output -->
+```
+milliseconds                                    first request   new connection           reused
+dns lookup                                                1.4              1.4              0.0
+tcp connect                                               0.4              0.3              0.0
+tls handshake                                             5.4              4.8              0.0
+request sent                                              0.1              0.1              0.2
+wait for the first byte                                 214.0            214.2            211.3
+  outside every span                                      0.6              0.7              0.1
+  storefront, own time                                   30.4             30.3             30.3
+  storefront to orders, connect and transfer              1.3              1.1              0.5
+  orders, own time                                       60.5             60.4             60.3
+  orders to payments, connect and transfer                1.6              1.3              0.5
+  payments, own time                                    119.6            120.5            119.5
+download of the body                                      0.0              0.1              0.0
+total (curl time_total)                                 221.3            220.9            211.7
+```
+
+<!-- gate: output -->
+```
+check: all three requests have five spans from three services and hop times near the injected delays: ok
+check: the reused connection spent under 1 ms on DNS, TCP and TLS together: ok
+check: the new connection paid for a TLS handshake: ok
+```
+
+Three things to read in it:
+
+- The reused connection takes DNS, TCP and TLS to 0.0 ms together, where
+  the new connection paid 6.5 ms. A reused connection reports 0 for
+  `connect` and `appconnect`, so the ledger raises each time to the one
+  before it. The reused request's "request sent" is then `pretransfer` minus
+  `namelookup`: 0.262 - 0.046 = 0.2 ms.
+- The own times do not move: 30.4, 30.3 and 30.3 ms for the storefront, 60.5,
+  60.4 and 60.3 for orders, and 119.6, 120.5 and 119.5 for payments.
+- The two gaps between proxies fall from 1.3 and 1.6 ms in the first request
+  to 0.5 and 0.5 ms in the reused one. The middle request has 1.1 and 1.3.
+  Each column is one request, so a difference under a millisecond may be
+  noise. The lab did not look inside Envoy, so it does not show why the gaps
+  fall. A pooled connection between the proxies would fit, but the middle
+  request came after the first and kept most of its gap, so the lab does not
+  show that either.
+
+### 10g. Footprint and cleanup {#timing-cleanup}
+
+The script measured the node container with `docker stats` before it deleted
+the cluster, and read the memory pressure file (Linux only):
+
+```bash
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter "name=$CLUSTER" --format '{{.Names}}')
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory
+```
+
+<!-- gate: output -->
+```
+NAME                          MEM USAGE / LIMIT     CPU %
+p06-03-timing-control-plane   685.9MiB / 15.61GiB   15.05%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=2
+full avg10=0.00 avg60=0.00 avg300=0.00 total=2
+```
+
+The node container used 685.9 MiB, and both pressure counters read `total=2`.
+That is one run, not a sizing rule. The Pods' own use was not measured,
+because `docker stats` reads the node container only. By their manifests the
+three proxies request 64 MiB each, the Collector 96 MiB and the client 16 MiB.
+The script ends with its summary line, then deletes the kind cluster:
+
+<!-- gate: output -->
+```
+all checks passed
+```
+
+```bash
+kind delete cluster --name "$CLUSTER"
+```
+
+<!-- gate: output -->
+```
+Deleting cluster "p06-03-timing" ...
+Deleted nodes: ["p06-03-timing-control-plane"]
+```
+
+### Cited, not run for step 10 {#timing-not-run}
+
+The lab did not run the items below, and this part has no captured output for
+them. Each item names its source, or says that the chapter has none.
+
+- **Tempo and Grafana.** The same trace as a waterfall was not drawn. The
+  debug exporter's printed spans were read instead
+  ([debug exporter README](https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/debugexporter/README.md)).
+  [Step 5](#what-tempo-stores) shows what Tempo stores.
+- **DNS slowness from the search list.** A Pod's query may be expanded through
+  its search list, which holds the namespace and the cluster domain, and the
+  page's example shows `options ndots:5`. No step injects a slow lookup.
+  Source: the
+  [Kubernetes DNS page](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+- **A trace across nodes or zones.** No gap between nodes was timed, and all
+  the spans of this lab share one node's clock. The
+  [OpenTelemetry specification page](https://opentelemetry.io/docs/specs/otel/trace/api/#span)
+  says nothing about clock skew, so the chapter has no source for it.
+- **TLS session resumption.** The handshake was timed (5.4 ms), but no resumed
+  session was. The chapter has no source for resumption.
+- **Envoy as a production tracer.** The OpenTelemetry tracer is marked
+  work-in-progress and not intended for production use. It was not run as one.
+  Source: the
+  [tracer's API page](https://www.envoyproxy.io/docs/envoy/v1.40.2/api-v3/config/trace/v3/opentelemetry.proto).
+
 ## How it works under the hood
 
 - **IDs and the span model.** A trace gets a 16-byte `trace_id` at the first
@@ -3010,6 +3405,12 @@ kubectl -n p06-03-collector exec sender-a -- curl -s --max-time 5 \
 #   sustained rise in gateway otelcol_receiver_refused_spans
 #   increase of agents' otelcol_receiver_accepted_spans not matched at the gateways
 #   any increase in agent otelcol_loadbalancer_num_resolutions{success="false"}
+# One request, timed (steps 10c to 10e): curl -w with timing.fmt, the seven fields
+kubectl -n "$NS" exec client -- curl -s -o /dev/null --cacert /files/tls.crt -w @/files/timing.fmt https://storefront/
+# the response's x-request-id finds the trace: search the tag guid:x-request-id (step 10d)
+# self time = duration - the durations of the span's children (step 10d)
+# wait for the first byte = first span + outside every span (step 10e)
+# DNS, TCP and TLS come before every span, so no span covers them (step 10e)
 ```
 
 W3C traceparent (the wire format that makes it all work):
@@ -3045,6 +3446,7 @@ Checklist:
 - [ ] No personal data or tokens in attributes; a new field gets a redaction rule before it ships
 - [ ] pprof on an internal port only, admitted by NetworkPolicy to the scraper
 - [ ] Profile endpoints never behind a public Ingress
+- [ ] The request ID is in the response header and on the span, so a slow request found by curl can be found in the traces
 
 ## Test your understanding
 
@@ -3162,6 +3564,34 @@ Checklist:
 
     </details>
 
+11. **curl reports 221.3 ms in total and the first span lasts 213.4 ms. Where
+    are the other 7.9 ms, and why is none of it in a trace? (Step 10e.)**
+    <details><summary>Show answer</summary>
+
+    DNS (1.4 ms), TCP connect (0.4 ms) and TLS handshake (5.4 ms) come before
+    the first span. Request sent (0.1 ms), outside every span (0.6 ms) and the
+    body (0.0 ms) make up the rest: 1.4 + 0.4 + 5.4 + 0.1 + 0.6 + 0.0 = 7.9.
+    None is in a trace, because the proxies started their spans when the
+    request arrived.
+
+    </details>
+
+12. **In step 10f the own times of the reused request match the first
+    request's, but the gaps between proxies fall from 1.3 and 1.6 ms to
+    0.5 ms. What does the ledger show, and what does it not show? (Step
+    10f.)**
+    <details><summary>Show answer</summary>
+
+    It shows that the saving is in the self time of the client spans, the
+    connect and transfer between two proxies, and not in the proxies' own
+    time. It does not show why. Each column is one request, so a difference
+    under a millisecond may be noise. The middle request had 1.1 and 1.3 ms,
+    close to the first, so the lab does not isolate a pooled connection as the
+    cause. The lab did not look inside Envoy's pool, so a pool would fit the
+    numbers, and that is all that can be said.
+
+    </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.9, Observability** (tracing as
@@ -3224,3 +3654,14 @@ Checklist:
   page](https://prometheus.io/docs/prometheus/latest/feature_flags/#exemplars-storage)
   and the [Grafana Prometheus data source
   page](https://grafana.com/docs/grafana/latest/datasources/prometheus/configure/).
+- Timing one request (step 10): curl's manual, the `--write-out` section,
+  <https://curl.se/docs/manpage.html>; Envoy's
+  [tracing overview](https://www.envoyproxy.io/docs/envoy/v1.40.2/intro/arch_overview/observability/tracing),
+  the OpenTelemetry tracer's
+  [API page](https://www.envoyproxy.io/docs/envoy/v1.40.2/api-v3/config/trace/v3/opentelemetry.proto),
+  with its work-in-progress notice, and the
+  [fault filter](https://www.envoyproxy.io/docs/envoy/v1.40.2/configuration/http/http_filters/fault_filter);
+  the Collector's
+  [debug exporter README](https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/debugexporter/README.md);
+  and the Kubernetes
+  [DNS page](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
