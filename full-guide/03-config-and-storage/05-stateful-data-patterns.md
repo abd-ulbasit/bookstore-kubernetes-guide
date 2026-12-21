@@ -918,9 +918,11 @@ own numeric user (999 and group 1000 for Valkey, 10001 for the writer), the
 `RuntimeDefault` seccomp profile, no privilege escalation, a read-only root
 filesystem with an `emptyDir` for `/tmp`, all capabilities dropped, no
 ServiceAccount token, and requests and a memory limit. A reader cannot apply
-them from this page. This page shows the files that decide the behaviour and
-the output of every command. To repeat the lab, run the script against a kind
-cluster you own:
+them from this page. This page shows the two configuration files, the lines of
+the start script and the writer that decide what the numbers mean, and the
+output of every command. The rest of the start scripts and the writer are in
+the lab script. To repeat the lab, run the script against a kind cluster you
+own:
 
 ```sh
 bash examples/security-lab/labs/03-05-valkey.sh
@@ -972,7 +974,26 @@ follows whoever Sentinel names. `valkey-start.sh` asks each Sentinel in turn
 for the primary. With no answer, ordinal 0 is the primary and the others
 follow it. A node whose answer is another node starts as that node's replica.
 In 7b, `valkey-0` came back as a replica, the role that rule gives it, and
-not as the primary it had been.
+not as the primary it had been. The decision is these lines of
+`valkey-start.sh`, which the script writes and the Pods run on every start:
+
+```sh
+cp /lab/valkey.conf /data/valkey.conf
+# ... the password lines are appended to the copy here ...
+m=
+for s in 0 1 2; do
+  m=$(valkey-cli -h sentinel-$s.sentinel.$dom -p 26379 --raw SENTINEL GET-PRIMARY-ADDR-BY-NAME mymaster 2>/dev/null | head -n 1) || m=
+  [ -n "$m" ] && break
+done
+[ -z "$m" ] && [ "$ord" != 0 ] && m=valkey-0.valkey.$dom
+if [ -n "$m" ] && [ "$m" != "$me" ]; then echo "replicaof $m 6379" >> /data/valkey.conf; fi
+exec valkey-server /data/valkey.conf
+```
+
+The first line matters beyond the role. The script copies `valkey.conf` from the
+ConfigMap again on every start, so a setting made on a running Pod with
+`CONFIG SET` is not in the file and is gone after a restart. 7e comes back to
+this.
 
 `sentinel-start.sh` writes this file for each Sentinel, with the Pod's
 ordinal and the password filled in:
@@ -1028,8 +1049,34 @@ which asks Sentinel for the primary's address before each new connection
 ([valkey-py
 connections](https://valkey-py.readthedocs.io/en/latest/connections.html)).
 It prints the name of the node that acknowledged on every 20th write, so a
-change of node shows within 20 writes. Before the lab uses the wheel, it
-checks the file against its SHA-256:
+change of node shows within 20 writes. The counting is these lines of
+`files/client.py`: a number joins `acked` only when `rpush` returned, and the
+final read decides what was lost:
+
+```python
+while now() < secs:
+    seq += 1
+    try:
+        m.rpush(key, seq); acked.append(seq)
+        # ... the longest-wait bookkeeping and the every-20th-write print ...
+    except Exception as e:
+        k = type(e).__name__; w = str(e).split(" ")[0]
+        if w.isupper(): k += " " + w
+        errs[k] = errs.get(k, 0) + 1
+    time.sleep(0.01)
+time.sleep(6)
+for _ in range(20):
+    try: stored = set(int(x) for x in m.lrange(key, 0, -1)); break
+    except Exception: time.sleep(1)
+lost = [x for x in acked if x not in stored]
+```
+
+Every `refused or failed` count below is `errs`, keyed by the exception's
+class and, when the message starts with an upper-case word such as `NOREPLICAS`,
+by that word. The six-second pause before the read gives replication time to
+settle, and the read goes through `master_for`, so it asks Sentinel for the
+primary at that moment. Before the lab uses the wheel, it checks the file
+against its SHA-256:
 
 ```sh
 echo "94a12c87cd070e356b2c89e2946fa582d9f65ec2e003ab1867e987220e2beae8  files/valkey-6.2.0-py3-none-any.whl" | sha256sum -c -
@@ -1062,12 +1109,12 @@ kubectl get pods
 <!-- gate: output -->
 ```text
 NAME         READY   STATUS    RESTARTS   AGE
-sentinel-0   1/1     Running   0          11s
-sentinel-1   1/1     Running   0          10s
-sentinel-2   1/1     Running   0          10s
-valkey-0     1/1     Running   0          11s
-valkey-1     1/1     Running   0          11s
-valkey-2     1/1     Running   0          11s
+sentinel-0   1/1     Running   0          9s
+sentinel-1   1/1     Running   0          9s
+sentinel-2   1/1     Running   0          9s
+valkey-0     1/1     Running   0          9s
+valkey-1     1/1     Running   0          9s
+valkey-2     1/1     Running   0          9s
 ```
 
 The Sentinels name `valkey-0` as the primary, and both replicas are online:
@@ -1087,8 +1134,8 @@ valkey-0.valkey.p03-05-valkey.svc.cluster.local
 ```text
 role:master
 connected_slaves:2
-slave0:ip=valkey-1.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=1972,lag=1,type=replica
-slave1:ip=valkey-2.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=1972,lag=1,type=replica
+slave0:ip=valkey-1.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=1330,lag=0,type=replica
+slave1:ip=valkey-2.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=665,lag=0,type=replica
 ```
 
 The command is `GET-PRIMARY-ADDR-BY-NAME`, the name Valkey has used since
@@ -1120,16 +1167,33 @@ disabled by default, with only commented examples
 Every later part of this section changes that number or the network, one at a
 time.
 
-#### 7b. Kill the primary
+#### 7b. Force-delete the primary
 
 The writer writes in a loop and logs each acknowledgement with the Pod that
 gave it. The script starts it with `kubectl apply -f writer.yaml`, lets it
 write for 8 seconds, and then force-deletes the primary, so the Sentinels must
 fail over while the writer keeps going. The node is cordoned around the
-delete:
+delete.
+
+This step is a forced delete, not a crash. `--force --grace-period=0` removes
+the Pod from the API at once, but the kubelet still sends the container
+`SIGTERM`: [01.02](../01-core-workloads/02-health-and-lifecycle.md) records
+that a force delete is not a hard kill, and
+[11.14](../11-advanced-production-patterns/14-controller-engineering-and-testing.md)
+met the same thing when it tried to simulate a crash. Valkey 9.2.2 turns
+`SIGTERM` into a graceful shutdown (the signal handler in `src/server.c` logs
+"Received SIGTERM scheduling shutdown..."), and `shutdown-timeout` defaults to
+10 seconds. With that setting, a primary that has replicas waits up to that
+long for them to catch up with its replication offset before it exits
+([valkey.conf
+9.2.2](https://raw.githubusercontent.com/valkey-io/valkey/9.2.2/valkey.conf)).
+So zero lost writes is the expected result here, and the step measures the
+failover time and the client's errors, not what a crash loses. The lab did not
+capture the old primary's own shutdown log, which goes with the force-deleted
+Pod, so the `SIGTERM` step comes from those sources and not from this run.
 
 ```sh
-date -u '+%H:%M:%S UTC, the kill'
+date -u '+%H:%M:%S UTC, the forced delete'
 kubectl cordon bookstore-control-plane
 kubectl delete pod valkey-0 --force --grace-period=0
 # the script waits 20 seconds here
@@ -1138,7 +1202,7 @@ kubectl uncordon bookstore-control-plane
 
 <!-- gate: output -->
 ```text
-16:26:44 UTC, the kill
+22:23:24 UTC, the forced delete
 # ...
 node/bookstore-control-plane cordoned
 # ...
@@ -1170,17 +1234,17 @@ kubectl logs writer-kill
 
 <!-- gate: output -->
 ```text
-writer started 16:26:35 UTC
+writer started 22:23:15 UTC
 t=  0.0s acknowledged by valkey-0
-t= 10.1s first TimeoutError
-t= 10.1s first ConnectionError
-t= 13.4s first MasterNotFoundError
-t= 14.6s acknowledged by valkey-2
-acknowledged 3846, refused or failed 402
-    297 x ConnectionError
-    104 x MasterNotFoundError
+t=  9.7s first TimeoutError
+t=  9.7s first ConnectionError
+t= 13.2s first MasterNotFoundError
+t= 14.5s acknowledged by valkey-2
+acknowledged 3838, refused or failed 400
+    301 x ConnectionError
+     98 x MasterNotFoundError
       1 x TimeoutError
-longest wait between two acknowledgements: 5.0s, from t=9.6s
+longest wait between two acknowledgements: 5.1s, from t=9.2s
 acknowledged writes lost: 0
 ```
 
@@ -1193,9 +1257,9 @@ for p in valkey-0 valkey-1 valkey-2; do echo "$p: $(kubectl exec $p -- valkey-cl
 
 <!-- gate: output -->
 ```text
-1:X 21 Dec 2026 16:26:48.722 # +sdown master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379
-1:X 21 Dec 2026 16:26:48.793 # +odown master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379 #quorum 2/2
-1:X 21 Dec 2026 16:26:50.948 # +switch-master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379 valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379
+1:X 21 Dec 2026 22:23:28.446 # +sdown master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379
+1:X 21 Dec 2026 22:23:28.546 # +odown master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379 #quorum 2/2
+1:X 21 Dec 2026 22:23:30.777 # +switch-master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379 valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379
 ```
 
 <!-- gate: output -->
@@ -1205,18 +1269,20 @@ valkey-1: slave
 valkey-2: master
 ```
 
-Sentinel marked the old primary down at 16:26:48.722, under 5 s after the
-force delete at 16:26:44 UTC (the `date` line shows whole seconds). The
-writer's longest wait for an acknowledgement was 5.0 s. Of that, 3 s is the
+Sentinel marked the old primary down at 22:23:28.446, under 5 s after the
+forced delete at 22:23:24 UTC (the `date` line shows whole seconds). The
+writer's longest wait for an acknowledgement was 5.1 s. Of that, 3 s is the
 `down-after-milliseconds` window. The transcript does not split the rest
-between the vote, the promotion and the client's reconnect. Two earlier runs
-of this step waited 5.2 s and 5.1 s.
+between the vote, the promotion and the client's reconnect. Three earlier
+runs of this step waited 5.2 s, 5.1 s and 5.0 s.
 
-The writer lost no acknowledged write in any of the three runs. A crash loses
-a write only if the primary acknowledged it and died before any replica copied
-it, and the size of that window is the replication delay, which this run did
-not measure. Read the zero as what a clean crash did here, not as a
-guarantee. Section 7d shows the case that does lose writes.
+The writer lost no acknowledged write in any of the four runs of this step.
+That is what a graceful stop is expected to give, and it says nothing about a
+crash. Because of `shutdown-timeout`, the old primary was expected to wait for
+its replicas, so they were expected to hold what it had acknowledged. The lab
+exercised that default and did not isolate it: it never set `shutdown-timeout
+0` for a comparison. A crash that gives the primary no `SIGTERM` is listed
+under Cited, not run. Section 7d shows the case that does lose writes.
 
 #### 7c. A Service that points at ordinal 0
 
@@ -1251,7 +1317,7 @@ kubectl logs writer-ask
 
 <!-- gate: output -->
 ```text
-writer started 16:27:32 UTC
+writer started 22:24:11 UTC
 t=  0.0s acknowledged by valkey-2
 acknowledged 287, refused or failed 0
 longest wait between two acknowledgements: 0.0s, from t=0.0s
@@ -1259,12 +1325,24 @@ acknowledged writes lost: 0
 ```
 
 All 287 writes were acknowledged by `valkey-2`, the new primary, with none
-refused. The protocol behind that is on the
+refused. The full protocol is on the
 [Sentinel clients page](https://valkey.io/topics/sentinel-clients/). A client
 asks the Sentinels in turn for the primary's address, calls `ROLE` on the
 answer to confirm it is a primary, and resolves again on every reconnect. When
 Sentinel reconfigures an instance, it sends `CLIENT KILL TYPE normal`, so
 clients reconnect and resolve again. A Service name does none of these steps.
+
+The lab's writer implements only part of that protocol. In valkey-py 6.2.0
+(`valkey/sentinel.py` in the pinned wheel), `discover_master` sends the
+deprecated `SENTINEL MASTERS` and skips a primary that Sentinel flags as not a
+master, subjectively down or objectively down. A connection that gets a
+`READONLY` reply is dropped and the address is asked for again. The client
+never calls `ROLE`. The `ROLE` check is the clients page's rule, not what this
+client does, so do not read the writer's result as proof that valkey-py
+verifies roles. Another client may follow more or fewer of these steps, and
+the chapter ran none but valkey-py: check the one you use against the page.
+That also bears on 7d, where the writer most likely stayed on the old primary
+because it needed no new connection, so it had nothing to ask again.
 
 #### 7d. The partition that loses writes
 
@@ -1291,13 +1369,13 @@ pod/valkey-2 unlabeled
 <!-- gate: output -->
 ```text
 connected_slaves:2
-slave0:ip=valkey-1.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=207351,lag=1,type=replica
-slave1:ip=valkey-0.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=210624,lag=0,type=replica
+slave0:ip=valkey-1.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=208741,lag=0,type=replica
+slave1:ip=valkey-0.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=206501,lag=1,type=replica
 ```
 
 The `INFO` call came 3 seconds after the label came off. The label did not
 close the open connections: both replicas are still `state=online`, with
-`lag=1` and `lag=0`. The Kubernetes page says whether a policy change closes
+`lag=0` and `lag=1`. The Kubernetes page says whether a policy change closes
 an existing connection is implementation defined
 ([NetworkPolicies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)),
 so the lab does not rely on the label. It closes the links by hand:
@@ -1339,36 +1417,40 @@ pod/valkey-2 labeled
 
 <!-- gate: output -->
 ```text
-writer started 16:27:44 UTC
+writer started 22:24:26 UTC
 t=  0.0s acknowledged by valkey-2
-t= 40.0s acknowledged by valkey-1
-acknowledged 4818, refused or failed 0
-longest wait between two acknowledgements: 0.0s, from t=12.4s
-acknowledged writes lost: 2683 (numbers 1171 to 3853)
+t= 40.0s first ConnectionError
+t= 40.1s acknowledged by valkey-1
+acknowledged 4811, refused or failed 1
+      1 x ConnectionError
+longest wait between two acknowledgements: 0.0s, from t=40.0s
+acknowledged writes lost: 2685 (numbers 1172 to 3856)
 ```
 
 <!-- gate: output -->
 ```text
-1:X 21 Dec 2026 16:28:01.165 # +sdown master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379
-1:X 21 Dec 2026 16:28:01.256 # +odown master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379 #quorum 2/2
-1:X 21 Dec 2026 16:28:03.392 # +switch-master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379 valkey-1.valkey.p03-05-valkey.svc.cluster.local 6379
+1:X 21 Dec 2026 22:24:42.926 # +sdown master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379
+1:X 21 Dec 2026 22:24:43.027 # +odown master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379 #quorum 2/2
+1:X 21 Dec 2026 22:24:45.198 # +switch-master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379 valkey-1.valkey.p03-05-valkey.svc.cluster.local 6379
 ```
 
-Sentinel promoted `valkey-1` at 16:28:03.392, about 19 s into the writer's
+Sentinel promoted `valkey-1` at 22:24:45.198, about 19 s into the writer's
 run. The writer was still acknowledged by `valkey-2`, the old primary, and its
-log shows `valkey-1` only at t=40.0 s. In that run 4818 writes were
-acknowledged and 2683 were lost: the numbers 1171 to 3853 never reached the
-new primary. The first two runs of this step lost 2946 and 2691, so across
-three runs the loss was 2683 to 2946.
+log shows `valkey-1` only at t=40.1 s. In that run 4811 writes were
+acknowledged and 2685 were lost: the numbers 1172 to 3856 never reached the
+new primary. The first three runs of this step lost 2946, 2691 and 2683, so
+across four runs the loss was 2683 to 2946.
 
 The log does not say why the writer moved at t=40.0 s. The likely reason is
 that its open connection to `valkey-2` stayed in use until the label came
 back and Sentinel could reconfigure the old primary as a replica, which makes
-it close client connections, so the writer resolved again. That is an
+it close client connections, so the writer resolved again. The one
+`ConnectionError`, logged at that same second, fits that. It is still an
 inference from the Sentinel clients page, not something the transcript shows.
 
-The longest wait was 0.0 s, so the client saw no error. That is the danger. A
-client that receives success has no signal that the write was lost. The bound
+The client saw one error in the whole run, and every acknowledgement before
+t=40.0 s came from the old primary. That is the danger. A client that receives
+success has no signal that the write was lost. The bound
 on this loss is the next part. The wider failure cases, pauses and fencing,
 belong with 11.16 <!-- link-later: 11.16 -->.
 
@@ -1376,7 +1458,12 @@ belong with 11.16 <!-- link-later: 11.16 -->.
 
 The lab tries `min-replicas-to-write 1` with `min-replicas-max-lag 2`, set at
 runtime on all three Pods, and then repeats the partition of 7d with a new
-writer, `bounded`, against the new primary, `valkey-1`:
+writer, `bounded`, against the new primary, `valkey-1`. `CONFIG SET` changes
+the running server only. `valkey-start.sh` copies `valkey.conf` again on every
+start, so a Pod that restarts returns to `min-replicas-to-write 0`, and if it
+is later promoted it takes writes with no replica check. The lab restarted no
+Pod after the `CONFIG SET`, so that follows from the script and not from a
+run:
 
 ```sh
 for p in valkey-0 valkey-1 valkey-2; do kubectl exec $p -- valkey-cli CONFIG SET min-replicas-to-write 1 min-replicas-max-lag 2; done
@@ -1399,7 +1486,9 @@ min-replicas-to-write
 ```
 
 With these two numbers, the primary accepts a write only while at least one
-replica has a lag of at most 2 seconds. Otherwise it replies with an error
+replica is online with a lag of no more than 2 seconds: `valkey.conf` 9.2.2
+says the lag "must be <= the specified value", and the replication page says
+the primary otherwise refuses writes
 ([Replication](https://valkey.io/topics/replication/)). The partition is the
 same: the label off, the links closed by hand, the label back. The writer's
 log:
@@ -1410,29 +1499,32 @@ kubectl logs bounded
 
 <!-- gate: output -->
 ```text
-writer started 16:28:45 UTC
+writer started 22:25:27 UTC
 t=  0.0s acknowledged by valkey-1
-t= 12.3s first ResponseError NOREPLICAS
-t= 42.3s acknowledged by valkey-2
-acknowledged 1927, refused or failed 2898
-   2898 x ResponseError NOREPLICAS
-longest wait between two acknowledgements: 30.0s, from t=12.3s
+t= 12.2s first ResponseError NOREPLICAS
+t= 40.1s first ConnectionError
+t= 40.1s acknowledged by valkey-2
+acknowledged 2130, refused or failed 2686
+      1 x ConnectionError
+   2685 x ResponseError NOREPLICAS
+longest wait between two acknowledgements: 27.9s, from t=12.2s
 acknowledged writes lost: 0
 ```
 
-Nothing was lost in this run. The first refusal came at t=12.3 s, when the
+Nothing was lost in this run. The first refusal came at t=12.2 s, when the
 replica and Sentinel links had been closed. With no replica left, the primary
 refused at once, so the refusal followed the closed links, not the max-lag
 window. This step therefore shows the cost of the setting and not the bound on
 lag, which 7f measures, and it does not remove the loss: see the end of 7f.
-The primary refused 2898 writes over a wait of 30.0 s, and the writer got an
-error for each one, so a retry or a message to the user was possible. The
-three runs of this step refused 2679, 2694 and 2898 writes, waited 27.8 s,
-27.8 s and 30.0 s, and lost none.
+The primary refused 2685 writes over a wait of 27.9 s, and the writer got an
+error for each one, so a retry or a message to the user was possible. One more
+write failed with a `ConnectionError` at t=40.1 s, when the writer moved. The
+four runs of this step failed or refused 2679, 2694, 2898 and 2686 writes,
+waited 27.8 s, 27.8 s, 30.0 s and 27.9 s, and lost none.
 
 The cost is availability. The primary refused writes for the whole partition.
-The writer reached the new primary, `valkey-2`, at t=42.3 s, about 24 s after
-Sentinel's `+switch-master` at 16:29:02.946 (about t=18 s). As in 7d, the
+The writer reached the new primary, `valkey-2`, at t=40.1 s, about 21 s after
+Sentinel's `+switch-master` at 22:25:46.417 (about t=19 s). As in 7d, the
 likely reason is that the writer's open connection stayed on the old primary
 until the label came back. A client that treated `NOREPLICAS` as a reason to
 ask Sentinel again might have moved sooner. The lab's writer does not do that,
@@ -1460,7 +1552,7 @@ wait
 
 <!-- gate: output -->
 ```text
-16:29:51 UTC, both replicas sleep for 8 seconds
+22:26:33 UTC, both replicas sleep for 8 seconds
 # ...
 OK
 OK
@@ -1472,17 +1564,17 @@ kubectl logs lag
 
 <!-- gate: output -->
 ```text
-writer started 16:29:46 UTC
+writer started 22:26:28 UTC
 t=  0.0s acknowledged by valkey-2
-t=  8.1s first ResponseError NOREPLICAS
-acknowledged 1340, refused or failed 582
-    582 x ResponseError NOREPLICAS
-longest wait between two acknowledgements: 6.1s, from t=8.1s
+t=  7.9s first ResponseError NOREPLICAS
+acknowledged 1336, refused or failed 580
+    580 x ResponseError NOREPLICAS
+longest wait between two acknowledgements: 6.1s, from t=7.9s
 acknowledged writes lost: 0
 ```
 
-The sleep began at 16:29:51 UTC, about 5 s into the writer's run. The first
-refusal came at t=8.1 s, about 3 s after the replicas stopped answering. That
+The sleep began at 22:26:33 UTC, about 5 s into the writer's run. The first
+refusal came at t=7.9 s, about 3 s after the replicas stopped answering. That
 fits the rule. Replicas ping about once a second, and the primary measures lag
 from the last ping, so a replica that has not pinged within
 `min-replicas-max-lag` (2 s here) stops counting
@@ -1491,7 +1583,7 @@ from the last ping, so a replica that has not pinged within
 The bound is about 2 s plus one ping period. The run measured one case, so
 read the 3 s as consistent with the rule, not as a guarantee.
 
-In the run, 582 writes were refused, the longest wait was 6.1 s, and none of
+In the run, 580 writes were refused, the longest wait was 6.1 s, and none of
 the acknowledged writes was lost. Writes were accepted again once both
 replicas answered. The bound is on lag, not on partitions: it refuses writes
 when the replicas are silent, even when no link is cut.
@@ -1513,9 +1605,10 @@ matter is the alternative, listed under Cited, not run below.
 
 #### Footprint and tear down
 
-The six Valkey and Sentinel Pods used 31 MiB together, and the kind node
-container used 685.1 MiB of the 15.61 GiB it could see. The memory pressure
-averages were all 0.00, so nothing waited for memory:
+The six Valkey and Sentinel Pods used 32 MiB together, and the kind node
+container used 697.4 MiB of the 15.61 GiB it could see. The memory pressure
+averages were all 0.00, and the total stall was 1368 microseconds for some tasks
+and 6 for all, so memory did not slow the lab:
 
 ```sh
 echo "the six Valkey and Sentinel Pods hold $(cat mem.txt) MiB (memory.current, summed)"
@@ -1525,18 +1618,18 @@ docker exec bookstore-control-plane cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-the six Valkey and Sentinel Pods hold 31 MiB (memory.current, summed)
+the six Valkey and Sentinel Pods hold 32 MiB (memory.current, summed)
 ```
 
 <!-- gate: output -->
 ```text
-control-plane 685.1MiB / 15.61GiB 4.29%
+control-plane 697.4MiB / 15.61GiB 4.36%
 ```
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3
-full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1368
+full avg10=0.00 avg60=0.00 avg300=0.00 total=6
 ```
 
 The node with the six Pods used about 0.7 GiB. Tear down removes the
@@ -1571,20 +1664,16 @@ The lab did not run these. Each entry names the page that backs it.
   ([Sentinel](https://valkey.io/topics/sentinel/)), and the statement that the
   effect on existing connections is implementation defined
   ([NetworkPolicies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)).
-- **Valkey Cluster mode**: three primaries and 16384 hash slots, and it can
-  also lose acknowledged writes
-  ([Cluster tutorial](https://valkey.io/topics/cluster-tutorial/)).
-- **Operators for Valkey**, not evaluated:
-  [chideat/valkey-operator](https://github.com/chideat/valkey-operator) and
-  [SAP/valkey-operator](https://github.com/sap/valkey-operator).
+- **Valkey Cluster mode and operators for Valkey**: see the paragraph under
+  [How it works](#how-it-works-under-the-hood).
+- **A crash that gives the primary no SIGTERM**, such as SIGKILL or the loss of
+  a node. 7b's forced delete is not that case: the kubelet still sends
+  SIGTERM, and Valkey waits for its replicas (see 7b). 7d is the nearest
+  case here that lost writes, and it is a partition, not a crash.
 - **Persistence** (AOF or RDB on a PVC), and a primary Pod that restarts empty
   before Sentinel notices. The lab cordons the node to avoid the second. See
   [Replication](https://valkey.io/topics/replication/): a replica discards its
   dataset on a full resync.
-- **Graceful Pod deletion with `shutdown-timeout`**, where a primary waits for
-  lagging replicas before it stops
-  ([valkey.conf
-  9.2.2](https://raw.githubusercontent.com/valkey-io/valkey/9.2.2/valkey.conf)).
 - **TLS, Sentinel authentication and ACLs**
   ([Sentinel](https://valkey.io/topics/sentinel/)). The lab password-protects
   the Valkey nodes only.
@@ -1592,8 +1681,6 @@ The lab did not run these. Each entry names the page that backs it.
   without strong consistency, and are the per-write alternative to the lag
   window of `min-replicas-to-write`
   ([Replication](https://valkey.io/topics/replication/)).
-- **Clients other than valkey-py**, whose behaviour differs
-  ([Sentinel clients](https://valkey.io/topics/sentinel-clients/)).
 
 ## How it works under the hood
 
@@ -1715,13 +1802,15 @@ The lab did not run these. Each entry names the page that backs it.
 > With `min-replicas-to-write 1` and `min-replicas-max-lag 2`, the primary
 > refuses writes when no replica has answered recently. The loss is limited
 > to that window, not removed: a write acknowledged in the last 2 s before the
-> replicas fall silent can still be lost (7f). In 7e that meant 2898 refused
+> replicas fall silent can still be lost (7f). In 7e that meant 2685 refused
 > writes and 0 lost, but 7e closed the links and so did not test the window.
 > By the rule's definition, the same setting also refuses writes while a lone
 > replica restarts, so a set with one replica refuses writes during each
-> restart of it (not run here). Choose the number from what the application
-> can refuse, test the refusal path, and use `WAIT` or `WAITAOF` for writes
-> that must not be lost.
+> restart of it (not run here). Put both lines in `valkey.conf` on every node:
+> `CONFIG SET` is for a drill, a restarted Pod comes back with the file's
+> value, and a replica promoted later needs the setting before it becomes the
+> primary. Choose the number from what the application can refuse, test the
+> refusal path, and use `WAIT` or `WAITAOF` for writes that must not be lost.
 
 > **In production:** **spread the Sentinels and the Valkey Pods across
 > nodes or zones.** All six Pods of this lab share one kind node, so it says
@@ -1732,11 +1821,11 @@ The lab did not run these. Each entry names the page that backs it.
 > relying on the scheduler.
 
 > **In production:** **size client timeouts together with
-> `down-after-milliseconds`, and test the client by killing the primary.** In
-> 7b the writer's longest wait was 5.0 s, and 3 s of that was the detection
+> `down-after-milliseconds`, and test the client by failing the primary over.** In
+> 7b the writer's longest wait was 5.1 s, and 3 s of that was the detection
 > window. A client timeout shorter than the failover turns it into errors. A
 > much longer one holds callers while the dead primary is still in use. Run the
-> 7b kill against your own client before the first incident, and check the
+> 7b failover against your own client before the first incident, and check the
 > timeouts in that same run.
 
 ## Quick Reference
@@ -1761,6 +1850,7 @@ kubectl exec sentinel-0 -- valkey-cli -p 26379 SENTINEL GET-PRIMARY-ADDR-BY-NAME
 kubectl exec sentinel-0 -- valkey-cli -p 26379 SENTINEL CKQUORUM mymaster
 kubectl exec valkey-0 -- valkey-cli INFO replication | grep -E '^(role|connected_slaves|slave[0-9])'
 kubectl exec valkey-0 -- valkey-cli CONFIG GET min-replicas-*
+# runtime only: a restarted Pod returns to the value in valkey.conf (0 here)
 for p in valkey-0 valkey-1 valkey-2; do kubectl exec $p -- valkey-cli CONFIG SET min-replicas-to-write 1 min-replicas-max-lag 2; done
 kubectl logs sentinel-0 | grep -E '\+(sdown master|odown|switch-master)' | tail -n 3
 ```
@@ -1799,11 +1889,11 @@ Checklist:
 - [ ] Production DB = managed or operator, **not** a bare StatefulSet
 - [ ] Data-gravity / engine / backend lock-in accepted with eyes open
 - [ ] Sentinel-aware clients ask Sentinel, check `ROLE`, and resolve again
-  on every reconnect
+  on every reconnect (valkey-py 6.2.0 does not call `ROLE`: check yours)
 - [ ] `min-replicas-to-write` chosen on purpose: refused writes against
   lost writes, measured in a partition
 - [ ] Client timeout sized against `down-after-milliseconds`, and tested by
-  killing the primary
+  failing the primary over
 
 ## Test your understanding
 
@@ -1866,8 +1956,8 @@ Checklist:
    that can still reach the old primary keeps writing to it, and the old
    primary keeps acknowledging, because from its side nothing has changed.
    When the partition heals, the writes the old primary took alone are lost.
-   In 7d the writer got 4818 acknowledgements, and 2683 of those writes
-   were lost, with no error. The lookup is correct; the loss comes from the
+   In 7d the writer got 4811 acknowledgements, and 2685 of those writes
+   were lost, with one error in the whole run. The lookup is correct; the loss comes from the
    primary's own acknowledgement rule, which is why the control that limits it
    is `min-replicas-to-write`, not a client change. It limits the loss to a
    window and does not remove it ([Sentinel, example
@@ -1882,10 +1972,10 @@ Checklist:
    Availability. The primary refuses writes when no replica has answered
    within `min-replicas-max-lag`
    ([Replication](https://valkey.io/topics/replication/)). In 7e the
-   writer was refused 2898 writes over a 30.0 s wait, with 0 lost, but the
+   writer was refused 2685 writes over a 27.9 s wait, with 0 lost, but the
    refusal began when the links were closed, so that step shows the cost and
    not the lag bound. In 7f, two replicas that went quiet with their
-   links open produced 582 refused writes, starting about 3 s after they
+   links open produced 580 refused writes, starting about 3 s after they
    stopped. By the rule, a set with one replica would also refuse writes while
    that replica restarts; the lab did not run that (see §7e and §7f of the
    hands-on).
