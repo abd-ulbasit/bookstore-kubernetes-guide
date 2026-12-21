@@ -27,6 +27,8 @@ it. Run it only against a cluster you own.
 - say what sets the recovery point, and what sets RPO and RTO
 - restore a Cluster to a point in time, into a new Cluster and never in place
 - tell a switchover from a failover, and say what a failover can lose
+- say what synchronous replication costs and what it saves, from a measured
+  run
 - say which threat each control here stops, and which one it does not
 - name the archive metrics a backup needs before you trust it
 
@@ -51,7 +53,9 @@ side:
 - a major version upgrade, and why it changes the recovery path
 
 The lab builds its own two-instance Cluster in a namespace of its own, with
-an `orders` table. It does not touch the `bookstore` namespace.
+an `orders` table. It does not touch the `bookstore` namespace. A later
+recording, in steps 13b to 13k, uses three instances to measure synchronous
+replication.
 
 Other chapters cover the neighbouring pieces. Backup strategy and disaster
 recovery are in [08.02](02-backup-and-dr.md). Volume snapshots are in
@@ -246,6 +250,10 @@ for lines left out. The commands that the script runs through its own shell
 helpers (`sql`, `probe`, `app_view`, `client`) are shown as the script calls
 them. The helpers are defined at the top of the script.
 
+Steps 13b to 13k were recorded later, by `labs/08-07-sync.sh`, on a runner,
+with three instances. They measure synchronous replication, which the other
+steps leave out.
+
 ### Lab header
 
 - **Tier.** A (kind). Run it only against a cluster you own. The script makes
@@ -269,11 +277,23 @@ them. The helpers are defined at the top of the script.
   `p08-07-db` and `p08-07-other`. Each carries the `restricted` Pod Security
   label before anything runs in it.
 - **Recording.** The transcript header says "Local recording" and "No cluster
-  was created for this run". Both are true. The lab host ran the script with a
-  local harness, not on a GitHub Actions runner, and the harness made no
-  cluster because the script makes its own.
+  was created for this run". Both are true of steps 1 to 18. The lab host ran
+  the script with a local harness, not on a GitHub Actions runner, and the
+  harness made no cluster because the script makes its own. Steps 13b to 13k
+  have their own header in the transcript, and the next bullet describes
+  them.
 - **Cleanup.** The script's exit trap deletes the kind cluster, the object
   store container and the scratch directory, so a rerun starts from nothing.
+- **Later recording.** Steps 13b to 13k ran from
+  [`labs/08-07-sync.sh`][link-12], 459 lines, on a GitHub Actions runner. The
+  runner's kind cluster came from
+  the same restricted-default config, with kind v0.33.0 and a Kubernetes
+  1.37.0 node, kubectl v1.37.2, CloudNativePG 1.31.0 and PostgreSQL 16.16. The
+  script makes no cluster of its own and creates `cnpg-system` and
+  `p08-07-sync`, both labelled `restricted`. The Cluster was healthy 55.9
+  seconds after the apply, and the node container peaked at 984 MiB. The exit
+  code is 0, but the script runs with `set +e`, so that says nothing about its
+  steps. The transcript header has the run URL and the runner details.
 
 What did not work the first time:
 
@@ -298,6 +318,18 @@ What did not work the first time:
 - The pooled client session did not survive a paused rolling restart, which
   upstream does not document, or a paused switchover, which it does. Steps 15
   and 15c show it, and "Cited, not run" says what that means for this chapter.
+- In the later recording, the fences ran about 11 s and 28 s, not the 8 s
+  and 20 s their labels asked for, because each pass of the script's loop
+  runs two queries. The stuck-insert times are the figures to read.
+- The first fence of step 13g printed `tr: write error: Broken pipe`. The
+  lab did not look into it, and the run went on.
+- The runner's etcd ran with fsync on, because the kind config does not set
+  `unsafe-no-fsync`. The host of steps 1 to 18 disables fsync.
+- Four more runs of later revisions of the sync script did not finish. In each
+  of them the standbys were not streaming at some point after step 13c. The
+  cause was not found, so a rerun can stop early. The transcript header has
+  the details. Those revisions are not committed, and none of their numbers
+  is used here.
 
 ### Step 1: pinned tools and a kind cluster
 
@@ -1582,7 +1614,9 @@ db-2 is the primary. The old primary, db-1, is now a standby. Its
 replication role reads `Standby (async)`, which means the cluster in
 this chapter replicates asynchronously. The primary does not wait for
 the standby before it acknowledges a write. Step 13 depends on that
-detail, and so does the data check there.
+detail, and so does the data check there. A later recording shows what the
+detail can cost: [steps 13b to 13k][sync] cut the standbys off and lost
+44 acknowledged inserts.
 
 ### Step 13: a failover, with the primary Pod deleted
 
@@ -1688,12 +1722,269 @@ The zero in "missing afterwards" is also a single run's result. The cluster
 replicates asynchronously, and the failover page says that without
 synchronous replication "some data loss is expected and accepted during
 failover". This run had no loss. It does not show that loss cannot happen.
+[Steps 13b to 13k][sync] have the measured case: with the standbys cut
+off, asynchronous replication lost 44 of 125 acknowledged inserts.
 
 `failoverDelay` is the other lever. It defaults to 0 seconds. A value above 0
 makes the operator wait that long, with the primary unhealthy, before it
 starts a failover. The cost is a longer outage. The Threats section gives
 Coroot's result for a delay of 30 seconds, and [13.03][c1303] has the full
 test.
+
+### Steps 13b to 13k: synchronous against asynchronous replication, measured
+
+Step 13 showed a failover with no loss, and it said that one run cannot
+show that loss is impossible. This block measures the setting that decides
+it, which is synchronous replication. The numbers come from a later
+recording of [`labs/08-07-sync.sh`][link-12]. That script ran on a GitHub
+Actions runner, on a one-node kind cluster, with a three-instance Cluster,
+and the standbys share the primary's node. Steps 1 to 18 stay asynchronous,
+two-instance runs, and their numbers do not mix with these. The
+[transcript][link-02] has the later recording after step 18, under its own
+header, as steps 13b to 13k.
+
+The Cluster starts asynchronous, with no `synchronous` stanza. The script
+patches the stanza to `required`, then to `preferred`, and takes the same
+measurements under each setting. It fences standbys, which keeps their Pods
+and stops PostgreSQL in them ([fencing page][fencing]). It cuts replication
+with a NetworkPolicy, and by ending the WAL sender backends. The `lat`,
+`standbys_gone` and `failover_cut` commands below are the script's own shell
+helpers. The Cluster, the writer Pod and the policies are manifests in the
+script, and they carry the baseline, so this block shows commands and output
+only. The transcript does not print the two `kubectl annotate` commands
+inside the fence helpers, and the script holds them.
+
+**What it costs when nothing is wrong.** With the Cluster asynchronous,
+`pg_stat_replication` lists both standbys as `async`. The `lat` helper then
+times 400 single-row inserts, each its own transaction, with `psql` inside
+the primary, after a discarded warm-up of 100.
+
+```bash
+sql "SELECT application_name, state, sync_state FROM pg_stat_replication ORDER BY 1"
+```
+
+<!-- gate: output -->
+```
+db-2|streaming|async
+db-3|streaming|async
+```
+
+```bash
+lat async
+```
+
+<!-- gate: output -->
+```
+400 inserts: median 0.57 ms, p95 1.33 ms, p99 2.00 ms, max 5.45 ms
+```
+
+Then the Cluster was patched to `required` with `method: any` and
+`number: 1`. The operator wrote all three Pod names into
+`synchronous_standby_names`, and both standbys now show `quorum` in
+`sync_state`.
+
+```bash
+kubectl -n "$NS" patch cluster db --type merge -p '{"spec":{"postgresql":{"synchronous":{"method":"any","number":1,"dataDurability":"required"}}}}'
+sql "show synchronous_standby_names"
+sql "SELECT application_name, state, sync_state FROM pg_stat_replication ORDER BY 1"
+lat required
+```
+
+<!-- gate: output -->
+```
+cluster.postgresql.cnpg.io/db patched
+# ...
+ANY 1 ("db-1","db-2","db-3")
+# ...
+db-1|streaming|quorum
+db-3|streaming|quorum
+# ...
+400 inserts: median 0.88 ms, p95 1.32 ms, p99 2.92 ms, max 4.51 ms
+```
+
+The median commit rose from 0.57 ms to 0.88 ms, which is 0.31 ms. The p95
+stayed level, and the p99 rose from 2.00 ms to 2.92 ms. Each commit now
+waits for one standby to write the WAL to disk, as the [PostgreSQL
+documentation][pg-warm-standby] describes. This is one run of 400 inserts.
+The standbys sit on the primary's node, so the figures hold no network hop
+between zones. Read them as a floor, not as the cost in your cluster.
+
+**The standbys gone, the primary alive.** The `standbys_gone` helper fences
+standbys for a number of one-second passes while a writer inserts one row
+every 0.2 s. Each pass runs two queries, so the fences lasted about 11 s
+for 8 passes and about 28 s for 20, not 8 s and 20 s. Read the stuck-insert
+times, not the labels.
+
+With the Cluster still asynchronous (step 13d), fencing both standbys for
+about 11 s changed nothing. 65 of 65 inserts were acknowledged, the longest
+took 0.1 s, and `synchronous_standby_names` stayed empty. With `required`
+and one standby fenced (step 13g), the result was the same: 65 of 65
+acknowledged, the longest 0.1 s, and the list unchanged, so the other
+standby could still confirm each commit. With both fenced, the writer
+stalled:
+
+```bash
+standbys_gone required 8 2
+```
+
+<!-- gate: output -->
+```
+fenced: db-1 db-3
+synchronous_standby_names before: 'ANY 1 ("db-1","db-2","db-3")'; after 8 s: 'ANY 1 ("db-1","db-2","db-3")'; changed after: never s
+most backends waiting on SyncRep at once: 1
+both standbys were streaming again 1.6 s after the fence was lifted
+g-required-2: 17 attempts finished, 17 acknowledged, 0 failed; longest single insert 12.8 s; longest gap between acknowledgements 13.0 s
+```
+
+One backend waited in the `SyncRep` wait event, which PostgreSQL describes
+as waiting for confirmation from a remote server ([monitoring statistics
+page][pg-monitoring]). Its insert took 12.8 s and then succeeded. That is
+close to the fence's 11 s plus the 1.6 s the standbys took to stream again.
+The list never changed, so under `required` the primary kept waiting for
+standbys that were not there. This is the cost the replication page names:
+with `required`, writes pause when the required number of standbys is
+unavailable. The page advises it "in clusters with at least three
+instances, to tolerate the loss of one of them" ([replication
+page][cnpg-repl]).
+
+`preferred` is the other setting. The replication page says writes then
+continue with fewer standbys than requested, and warns that this "may result
+in data loss if all standbys become unavailable". The lab patched the
+Cluster to it and fenced both standbys for about 28 s:
+
+```bash
+kubectl -n "$NS" patch cluster db --type merge -p '{"spec":{"postgresql":{"synchronous":{"dataDurability":"preferred"}}}}'
+standbys_gone preferred 20 2
+```
+
+<!-- gate: output -->
+```
+cluster.postgresql.cnpg.io/db patched
+# ...
+fenced: db-2 db-3
+synchronous_standby_names before: 'ANY 1 ("db-2","db-3")'; after 20 s: ''; changed after: 23.1 s
+most backends waiting on SyncRep at once: 1
+both standbys were streaming again 1.8 s after the fence was lifted
+g-preferred-2: 22 attempts finished, 22 acknowledged, 0 failed; longest single insert 28.0 s; longest gap between acknowledgements 28.2 s
+```
+
+The list did not empty at once. It went empty 23.1 s after the fence. The
+replication page says only healthy replicas are listed, and a fenced Pod is
+not Ready. The default readiness probe fails three times, 10 s apart, before
+the Pod counts as unready ([instance manager page][im]). That fits 23.1 s,
+but the run did not isolate the cause. The insert that was waiting when the
+fence began took 28.0 s, about as long as the whole fence. This recording
+therefore does not show a write completing while the standbys were gone. The
+writer sends one insert at a time, so one stuck insert hides everything
+behind it, and the lab did not test a fresh insert after the list emptied.
+
+**The primary deleted while the standbys are cut off.** The `failover_cut`
+helper starts a writer, cuts replication, waits 8 s, and deletes the primary
+Pod with a one second grace period. It then counts the inserts the client
+was told succeeded and looks for them on the new primary. This step is a
+deliberate fault on the lab cluster. First with the Cluster asynchronous
+(step 13e):
+
+```bash
+failover_cut async
+```
+
+<!-- gate: output -->
+```
+backends waiting on SyncRep: 0
+primary db-1 is at 0/50B1880, timeline 1
+db-2 has received WAL up to 0/50AF8F0, 8480 bytes behind the primary
+db-3 has received WAL up to 0/50AF8F0, 8680 bytes behind the primary
+a new primary (db-2) was named 4.6 s after the delete; timeline 2
+the Cluster was healthy with three instances 20.3 s after the delete
+from the cut to the new primary's name:
+c-async: 47 attempts finished, 45 acknowledged, 2 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
+  first failure: psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: Connection refused
+acknowledged inserts: 125; rows the new primary holds: 82; acknowledged but missing: 44; present but never acknowledged: 1
+```
+
+Both standbys were behind the primary, by 8480 and 8680 bytes, and the
+writer went on with no wait. Of 125 acknowledged inserts, 44 were not on the
+new primary. This is the loss that the [failover page][failover] says to
+expect without synchronous replication.
+
+Step 13h ran the same fault with `required`:
+
+```bash
+failover_cut required
+```
+
+<!-- gate: output -->
+```
+backends waiting on SyncRep: 1
+primary db-2 is at 0/50F46F0, timeline 2
+db-1 has received WAL up to 0/50F4628, 200 bytes behind the primary
+db-3 has received WAL up to 0/50F4628, 200 bytes behind the primary
+a new primary (db-1) was named 2.5 s after the delete; timeline 3
+the Cluster was healthy with three instances 13.2 s after the delete
+from the cut to the new primary's name:
+c-required: 5 attempts finished, 2 acknowledged, 3 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
+  first failure: WARNING:  canceling the wait for synchronous replication and terminating connection due to administrator comma
+acknowledged inserts: 51; rows the new primary holds: 52; acknowledged but missing: 0; present but never acknowledged: 1
+```
+
+One backend was waiting on `SyncRep` when the primary went away, and none of
+the 51 acknowledged inserts was missing on the new primary. The writer
+finished 5 attempts in the window, against 47 with asynchronous replication.
+That fits one insert waiting for a confirmation that never came. The
+transcript cuts the warning at 110 characters. The first failure was the
+cancelled wait, and the client got no acknowledgement for that insert.
+
+The new primary holds 52 rows for 51 acknowledged inserts. The asynchronous
+run had one such row too. A row can be present without an acknowledgement,
+because an error tells the client only that the acknowledgement did not
+arrive. The [warm-standby page][pg-warm-standby] says the guarantee is only
+that the application gets no acknowledgement before a standby has received
+the WAL. It does not say that a commit without an acknowledgement is absent.
+The lab did not check how the extra row reached the new primary. Make writes
+safe to repeat, for example with a key, so that a client can retry without
+adding a second row.
+
+**What this recording does not show.**
+
+- Latency across zones. The standbys share the node. [13.03][c1303] covers
+  the cross-region replica.
+- `failoverQuorum`, which the failover page calls experimental, and
+  `method: first`. Both are cited, not run.
+- A `preferred` run with the primary deleted. Step 13i fenced the standbys
+  and left the primary up.
+- More than one recording. Later revisions of the script did not finish on
+  four more runs, and the cause is not known. The transcript header has the
+  details.
+- A network partition between nodes. The cut was a NetworkPolicy and a
+  terminated WAL sender, checked by an empty `pg_stat_replication`, not by a
+  packet capture.
+
+The [Cited, not run](#cited-not-run) section lists the rest.
+
+**Footprint.** The footprint stayed small. The node container used 980.9 MiB
+at the end of step 13j and peaked at 984 MiB over the run. The three Pods
+used 136, 142 and 89 MiB, read from each Pod's cgroup `memory.current`.
+
+```bash
+docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
+```
+
+<!-- gate: output -->
+```
+bookstore-control-plane 980.9MiB / 15.61GiB
+```
+
+```bash
+kubectl -n "$NS" get pods -l cnpg.io/cluster=db -o name | while read -r p; do echo "$p $(kubectl -n "$NS" exec "${p#pod/}" -c postgres -- cat /sys/fs/cgroup/memory.current 2>/dev/null | awk '{printf "%.0f MiB", $1/1048576}')"; done
+```
+
+<!-- gate: output -->
+```
+pod/db-1 136 MiB
+pod/db-2 142 MiB
+pod/db-3 89 MiB
+```
 
 ### Step 14: a Pooler in front of the read-write Service
 
@@ -2775,11 +3066,14 @@ the evidence is.
   alert fired on real data, and Alertmanager routing was not tried. The
   metrics were read from the instance's port 9187 with a shell helper. The
   alerts feed chapter [06.08][c0608].
-- **Synchronous replication.** Every failover and switchover here was
-  asynchronous, as the webhook warning at step 7 says. The lab did not turn
-  synchronous replication on, so it measured no trade-off. The fragment in
-  the Production notes is quoted from the [replication page][cnpg-repl], not
-  run. See also the [failover page][failover].
+- **Synchronous replication, in part.** Steps 1 to 18 were asynchronous, as
+  the webhook warning at step 7 says. Steps 13b to 13k measured `any 1` with
+  `dataDurability` set to `required` and then `preferred`, in one run on one
+  node. Still cited, not run: `failoverQuorum`, `method: first`,
+  `standbyNamesPre` and `standbyNamesPost`, failure-domain keys, cross-zone
+  latency, a `preferred` Cluster whose primary fails, and a network partition
+  between nodes. See the [replication page][cnpg-repl] and the
+  [failover page][failover].
 
 ## How it works under the hood
 
@@ -2901,9 +3195,9 @@ Without it, the [failover page][failover] says some data loss is expected and
 accepted during a failover. Decide that per database, and write the decision
 down. Do not discover it during an incident.
 
-The fragment below is quoted from the [replication page][cnpg-repl] for
-1.31.0 (cited, not run). It turns on quorum-based synchronous replication with
-one confirming standby:
+The fragment below is from the [replication page][cnpg-repl] for 1.31.0. The
+lab ran it in step 13f, on three instances, and it turns on quorum-based
+synchronous replication with one confirming standby:
 
 ```yaml
 # Fragment: add under the Cluster's spec.
@@ -2921,10 +3215,20 @@ standbys than requested are available, so the zero-data-loss guarantee lapses
 then. Choose between them with the data's value and your outage budget in
 front of you.
 
+[Steps 13b to 13k][sync] measured both, on one node. The median commit rose
+from 0.57 ms to 0.88 ms. With both standbys fenced, one insert waited 12.8 s
+under `required`. Without synchronous replication, 44 of 125 acknowledged
+inserts were lost when the primary was deleted while the standbys were cut
+off. Under `preferred`, the standby list emptied 23.1 s after both standbys
+were fenced, but the insert that was waiting stayed stuck for 28.0 s, as long
+as the fence. Do not read `preferred` as a setting that avoids the stall until
+you have tested it against your own writers.
+
 **Run three instances.** One primary and two replicas leave a standby in
 place while one replica is rebuilt. The lab ran two instances to keep the
 footprint small. That is fine for a drill, not for a database you have
-promised to keep.
+promised to keep. The later recording ran three instances. With one standby
+fenced, writes did not stall. With both fenced, one insert waited 12.8 s.
 
 **Keep object store credentials in a Secret.** The ObjectStore references the
 access key and the secret key by Secret name and key, so the values stay out
@@ -3051,6 +3355,25 @@ kubectl -n cnpg-system rollout status deploy/barman-cloud
 cmctl check api
 ```
 
+The synchronous replication commands of steps 13b to 13k follow. `NS`,
+`CLUSTER` and `PRIMARY` stand for your names. The lab's `sql` helper runs
+`psql` through `kubectl exec` in the primary. The two `annotate` commands are
+what its fence helpers run, and the transcript does not print them.
+`preferred` keeps the Cluster writing with fewer standbys than requested, and
+it can lose data, so read step 13i before you choose it.
+
+```bash
+# Require one synchronous standby (step 13f)
+kubectl -n NS patch cluster CLUSTER --type merge -p '{"spec":{"postgresql":{"synchronous":{"method":"any","number":1,"dataDurability":"required"}}}}'
+# Prefer availability over the zero-loss guarantee (step 13i)
+kubectl -n NS patch cluster CLUSTER --type merge -p '{"spec":{"postgresql":{"synchronous":{"dataDurability":"preferred"}}}}'
+# Which standbys stream, and how they sync
+kubectl -n NS exec PRIMARY -c postgres -- psql -d app -tAc "SELECT application_name, state, sync_state FROM pg_stat_replication ORDER BY 1"
+# Fence a standby, then lift the fence (the lab's fence helpers)
+kubectl -n NS annotate cluster CLUSTER 'cnpg.io/fencedInstances=["db-2"]' --overwrite
+kubectl -n NS annotate cluster CLUSTER cnpg.io/fencedInstances-
+```
+
 A base backup, as a complete manifest. Apply it in the Cluster's namespace:
 
 ```yaml
@@ -3130,9 +3453,12 @@ installation page says to check the API with `cmctl check api` first.
 primary fails. What can you lose?**
 
 Writes that the old primary acknowledged but had not yet sent to a replica
-can be lost. The failover page says some data loss is expected and accepted
-without synchronous replication. Synchronous replication changes that
-trade-off, and it has its own cost.
+can be lost. In step 13e, with the standbys cut off, 44 of 125 acknowledged
+inserts were missing on the new primary. The failover page says some data
+loss is expected and accepted without synchronous replication. Synchronous
+replication changes that trade-off, and it has its own cost. On one node the
+median commit went from 0.57 ms to 0.88 ms, and with both standbys fenced a
+`required` insert waited 12.8 s.
 
 **3. Why does a restored cluster need its own `serverName`?**
 
@@ -3196,12 +3522,40 @@ Recovery reads a timestamp with no zone as UTC. A target meant in local time
 would stop at the wrong moment, and PostgreSQL stops at the first transaction
 after the target. An RFC 3339 timestamp with an offset leaves no doubt.
 
+**10. A three-instance Cluster uses `any 1` with `required`. One standby is
+down, then both. What happens to writes?**
+
+With one standby down, the other can still confirm each commit, so writes go
+on. In step 13g, 65 of 65 inserts were acknowledged. With both down, a
+commit waits, because no standby can confirm it. In the recording, one
+insert waited 12.8 s, about as long as the fence plus the time the standbys
+took to stream again. `preferred` should keep writing with fewer standbys,
+but in step 13i the insert in flight still waited 28.0 s, so the lab did not
+show a write going through. Test the setting you choose against your own
+writers.
+
+**11. Why can an insert that failed for the client still be on the new
+primary?**
+
+An error tells the client only that no acknowledgement arrived. In step 13h
+the new primary held 52 rows for 51 acknowledged inserts, and the
+asynchronous run in step 13e had one such row too. The warm-standby page says
+the guarantee is that the application gets no acknowledgement before a standby
+has received the WAL, not that an unacknowledged commit is absent. The lab did
+not check how the extra row reached the new primary. Give each write a key, so
+that a client can retry without adding a second row.
+
 ## Further reading
 
 - [Backup][native], the plugin and ScheduledBackup options.
 - [Recovery][recovery], bootstrap from an external cluster and PITR targets.
 - [Failover][failover], the Lease defaults and the split-brain caveats.
 - [Connection pooling][cnpg-pooling], the Pooler and `auth_query`.
+- [Replication][cnpg-repl], the `synchronous` stanza and `dataDurability`.
+- [Fencing][fencing], the `cnpg.io/fencedInstances` annotation that steps 13b
+  to 13k use.
+- [PostgreSQL warm standby][pg-warm-standby], synchronous commit and the
+  commits that wait for a standby.
 - [Major upgrades][upgrade], the `pg_upgrade --link` Job and rollback.
 - [Monitoring][mon], the default queries and metrics.
 - [Barman Cloud plugin][plugin], the README and the v0.16.0 release notes.
@@ -3242,12 +3596,17 @@ after the target. An RFC 3339 timestamp with an offset leaves no doubt.
 [link-09]: https://cloudnative-pg.io/plugin-barman-cloud/docs/installation/
 [link-10]: https://raw.githubusercontent.com/cloudnative-pg/plugin-barman-cloud/v0.16.0/web/docs/images.md
 [link-11]: https://raw.githubusercontent.com/cloudnative-pg/plugin-barman-cloud/v0.16.0/web/docs/parameters.md
+[link-12]: ../examples/security-lab/labs/08-07-sync.sh
+[sync]: #steps-13b-to-13k-synchronous-against-asynchronous-replication-measured
 [plugin-usage]: https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/
 [rbpitr]: ../examples/bookstore-platform/rollback/data-rollback-postgres-pitr.md
 [rblag]: ../examples/bookstore-platform/runbooks/runbook-database-replication-lag.md
 [kplugin]: https://cloudnative-pg.io/docs/1.31/kubectl-plugin/
 [cnpg-pooling]: https://cloudnative-pg.io/docs/1.31/connection_pooling/
 [cnpg-repl]: https://cloudnative-pg.io/docs/1.31/replication/
+[fencing]: https://cloudnative-pg.io/docs/1.31/fencing/
+[pg-warm-standby]: https://www.postgresql.org/docs/16/warm-standby.html
+[pg-monitoring]: https://www.postgresql.org/docs/16/monitoring-stats.html
 [pgbusage]: https://www.pgbouncer.org/usage.html
 [obs]: https://cloudnative-pg.io/plugin-barman-cloud/docs/observability/
 [sample]: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.31.0/docs/src/samples/monitoring/prometheusrule.yaml

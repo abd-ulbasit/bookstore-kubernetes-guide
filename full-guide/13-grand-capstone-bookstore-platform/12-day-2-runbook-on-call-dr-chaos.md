@@ -101,7 +101,9 @@ are hypothesis-driven, blast-radius-bounded, postmortem-closed.**
   - **RPO actual** vs **RPO target** (how much data was lost?
     target is < 5 minutes for v2; the CNPG replicas stream
     asynchronously, so the drill measures it, see
-    [13.03](03-multi-region-active-active.md)).
+    [13.03](03-multi-region-active-active.md); for the measured loss with
+    and without synchronous replication, see
+    [08.07](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md)).
   - **Human action time** (how long did the responders take? The
     point of monthly drills is to drive this number down.)
 - **Chaos game-day pattern.** Hypothesis → safety boundary →
