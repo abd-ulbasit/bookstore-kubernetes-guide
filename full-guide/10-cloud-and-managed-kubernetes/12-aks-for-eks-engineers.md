@@ -1472,8 +1472,7 @@ pipeline as `terraform test`, and fail the build on a non-zero exit.
   and its neighbours in the same series at [avd.aquasec.com][r-avd]
 - In this guide: [10.03](03-cloud-identity.md) for Workload Identity,
   [10.07](07-iac-scanning-and-cloud-iam-guardrails.md) for IaC scanning, and
-  [14.01][p1401] for state. The sibling chapter for GKE is 10.11
-  <!-- link-later: 10.11 -->.
+  [14.01][p1401] for state. The sibling chapter for GKE is [10.11](11-gke-for-eks-engineers.md).
 
 [p01]: 01-managed-kubernetes-model.md
 [p02]: 02-provisioning-and-iac.md
