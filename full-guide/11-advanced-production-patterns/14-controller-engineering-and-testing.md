@@ -706,7 +706,7 @@ and controller-runtime v0.25.3 source and from the Kubernetes docs, as of
 |---|---|---|
 | `LeaseDuration` | Slower takeover, more slack | Faster takeover, less slack |
 | `RenewDeadline` | Leader retries for longer | Leader gives up sooner |
-| `RetryPeriod` | Fewer writes, slower hand-off | More writes, faster hand-off |
+| `RetryPeriod` | Fewer writes, slower takeover | More writes, faster takeover |
 
 - **Lease duration** is how long a standby waits after the last change it
   saw before it may take over ([client-go][cgo-le]). The holder stores the
@@ -721,14 +721,19 @@ and controller-runtime v0.25.3 source and from the Kubernetes docs, as of
   one `RetryPeriod` after the last success. Measured from that success,
   the leader gives up after `RetryPeriod` plus `RenewDeadline`, 12 s at the
   defaults. A standby may act no earlier than `LeaseDuration`, 15 s, after
-  it saw that renew. The minimum margin is `LeaseDuration` minus
-  `RetryPeriod` minus `RenewDeadline`, 3 s at the defaults, and it grows
-  with the standby's polling. With `--release-on-cancel=true` the leader
-  first tries to release the Lease for up to one `RenewDeadline` while its
-  controllers still run, so a slow API can delay the exit. All of this is
-  arithmetic from the code. The
-  [kube-controller-manager reference][kcm-ref] words this flag differently.
-  This chapter follows the client-go comment and the code.
+  it saw that renew. With release on cancel off, the margin is
+  `LeaseDuration` minus `RetryPeriod` minus `RenewDeadline`, 3 s at the
+  defaults, minus the time the renew request took, and it grows with the
+  standby's polling. With `--release-on-cancel=true`, which is the lab's
+  default, the 3 s margin does not apply. The leader first tries to release
+  the Lease for up to one `RenewDeadline` while its controllers still run.
+  The worst-case exit is `RetryPeriod` plus two `RenewDeadline`s, 22 s at
+  the defaults. That is 7 s after a standby may act, and a release that
+  succeeds lets the standby act at its next poll. The client-go
+  `ReleaseOnCancel` comment warns about this. All of this is arithmetic from
+  the code, not run. The [kube-controller-manager reference][kcm-ref] words
+  this flag differently. This chapter follows the client-go comment and the
+  code.
 - **Retry period** sets how often the leader renews. Each renewal is one
   Lease update, so the leader writes at most 43,200 Lease updates a day at
   2 s, by arithmetic. The loop is sliding, so the real period is the retry
@@ -768,8 +773,9 @@ A Lease is not a fence. A holder that pauses past its lease can still write
 when it wakes up. Section 6 of
 [11.08](08-ha-control-plane-and-etcd.md#6-component-leader-election-the-lease)
 explains the 409 guard on the write, so it is not repeated here. The pause
-drill, a fencing token and the history checker are in 11.16
-<!-- link-later: 11.16 -->. The fencing-token idea is in
+drill, a fencing token and the history checker are in
+11.16 <!-- link-later: 11.16 -->.
+The fencing-token idea is in
 [Martin Kleppmann's 2016 article][kleppmann]. No setting of the three numbers
 changes any of this.
 
@@ -777,7 +783,9 @@ Other mechanisms change who leads or how a component exits, not these
 numbers: coordinated leader election (Beta since 1.33, off by default) and
 the alpha gates `ControllerManagerReleaseLeaderElectionLockOnExit` (1.36)
 and `LeaderElectionRecovery` (1.38, newer than this guide's 1.37 cluster).
-All of these are cited, not run.
+All of these are cited, not run. The control-plane drills in
+[19.05](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md)
+show the same Lease timing on the scheduler and the controller manager.
 
 ### Informer memory, client limits and watch-list
 
@@ -3159,9 +3167,14 @@ The checklist before you merge a controller:
     a change. client-go rejects a configuration where the lease duration is
     not above the renew deadline. The leader gives up `RetryPeriod` plus
     `RenewDeadline` after its last renew, 12 s at the defaults, and a
-    standby waits 15 s from the renew it saw, so the margin is at least 3 s.
-    With release on cancel the leader may still spend up to one renew
-    deadline on the release. This answer is from the code, not from a run.
+    standby waits 15 s from the renew it saw, so with release off the margin
+    is about 3 s, minus the time the renew request took. With release on
+    cancel, the lab's default, the 3 s does not apply. The release can take
+    up to one renew deadline while the controllers still run, so the
+    worst-case exit is `RetryPeriod` plus two renew deadlines, 22 s at the
+    defaults, 7 s after a standby may act. A release that succeeds lets the
+    standby act at its next poll. This answer is from the code, not from a
+    run.
 
 13. Why can a handover with release on cancel still take about a retry
     period? A release writes an empty holder and a duration of 1 s, so a
@@ -3185,8 +3198,9 @@ The checklist before you merge a controller:
 - KEP 5647, [kep].
 - The client-go `leaderelection` package at v0.37.2, [cgo-le].
 - The Lease API reference, [lease-api].
-- The kube-controller-manager reference, [kcm-ref] (current page, v1.38; the
-  flag wording is the same in v1.37), and its [v1.37 copy][kcm-ref-137].
+- The kube-controller-manager reference, [kcm-ref] (the v1.38 page as of
+  2026-12-21; the flag wording is the same in v1.37), and its
+  [v1.37 copy][kcm-ref-137].
 - Martin Kleppmann, "How to do distributed locking" (2016), [kleppmann].
 
 [l1]: ../examples/controller-engineering/internal/shelf/reconciler.go
