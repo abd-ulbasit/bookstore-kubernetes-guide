@@ -1829,10 +1829,13 @@ asynchronous to 0.51 to 0.53 ms with `required`, about 0.23 ms more. The two
 asynchronous figures, one on each side of the failover, differ by at most
 0.04 ms, so the failover did not move the baseline. The p95 ranges overlap
 (0.59 to 0.72 ms against 0.66 to 0.80 ms), and 400 inserts are too few to
-read a p99 from, so only the median is a result here. Each commit now waits
-for one standby to confirm the WAL, as the [PostgreSQL
-documentation][pg-warm-standby] describes. The standbys sit on the primary's
-node, so the figures hold no network hop between zones. Read them as a
+read a p99 from, so only the median is a result here. The figures are for
+`synchronous_commit = on`, the default, which the transcript shows. A client
+can lower it per session or transaction and so opt out of the guarantee.
+Each commit now waits
+for one standby to confirm the WAL, as the
+[PostgreSQL documentation][pg-warm-standby] describes. The standbys sit on the
+primary's node, so the figures hold no network hop between zones. Read them as a
 floor, not as the cost in your cluster.
 
 **The standbys gone, the primary alive.** The `standbys_gone` helper fences
@@ -1846,7 +1849,8 @@ changed nothing. 64 of 64 inserts were acknowledged, the longest took under
 and one standby fenced (step 13g), the result was the same: 63 of 63
 acknowledged, the longest 0.1 s, and the list unchanged, so the other
 standby could still confirm each commit. With both fenced, the writer
-stalled:
+stalled. The script does not time the fence itself, so read the 10.9 s below
+against the 1.4 s line in the output, not as a timed fence:
 
 ```bash
 standbys_gone required 8 2
@@ -1974,8 +1978,8 @@ adding a second row.
 **Zero missing is not RPO zero on every failover.** The result above holds
 for this fault. The cut blocked the writer, so almost nothing could be
 acknowledged while the standbys were away, and the operator promoted a
-standby that was only 200 bytes behind. With `ANY 1` on three instances, a commit is
-acknowledged once one standby has it. If the primary and that one standby
+standby that was only 200 bytes behind. With `ANY 1` on three instances, a
+commit is acknowledged once one standby has it. If the primary and that one standby
 are both lost, the surviving replica may not hold the commit, and the
 operator may still promote it. `required` stops acknowledgements. It does not
 make the operator choose the most advanced replica. The [failover
@@ -3251,19 +3255,10 @@ standbys than requested are available, so the zero-data-loss guarantee lapses
 then. Choose between them with the data's value and your outage budget in
 front of you.
 
-[Steps 13b to 13k][sync] measured both, on one node and in one recording.
-On the same primary, the median commit rose from about 0.29 ms to 0.52 ms.
-With both standbys fenced, one insert waited 10.9 s under `required`, and
-without synchronous replication 44 of 116 acknowledged inserts were lost
-when the primary was deleted while the standbys were cut off. Under
-`preferred`, the standby list emptied 21.7 s after the fence began, but the
-insert in flight still took 23.2 s. Do not read `preferred` as a setting
-that avoids the stall until you have tested it against your own writers.
-The zero missing under `required` is the result of that one fault. With
-`any 1` on three instances, losing the primary and the standby that
-acknowledged a commit can leave a replica without it, and the operator may
-still promote that replica. `failoverQuorum`, described in [the step 13
-block][sync], is the setting aimed at that gap, and the lab did not run it.
+[Steps 13b to 13k][sync] measured both. Under `required` the writer stalls
+when no standby is left, `preferred` was not shown to avoid that stall, and
+`failoverQuorum`, the setting aimed at promoting a replica that lacks a
+commit, was not run. Test the setting against your own writers.
 
 **Run three instances.** One primary and two replicas leave a standby in
 place while one replica is rebuilt. The lab ran two instances to keep the
@@ -3568,21 +3563,12 @@ down, then both. What happens to writes?**
 With one standby down, the other can still confirm each commit, so writes go
 on. In step 13g, 63 of 63 inserts were acknowledged. With both down, a
 commit waits, because no standby can confirm it, and in the recording one
-insert waited about as long as no standby was streaming. `preferred` should
+insert waited until the standbys streamed again. `preferred` should
 keep writing with fewer standbys, but in step 13i the insert in flight still
 waited until about the end of the fence, so the lab did not show a write
-going through. Test the setting you choose against your own writers.
-
-**11. Why can an insert that failed for the client still be on the new
-primary?**
-
-An error tells the client only that no acknowledgement arrived. In step 13h
-the new primary held 52 rows for 51 acknowledged inserts, and the
-asynchronous run in step 13e had one such row too. The warm-standby page says
-the guarantee is that the application gets no acknowledgement before a standby
-has received the WAL, not that an unacknowledged commit is absent. The lab did
-not check how the extra row reached the new primary. Give each write a key, so
-that a client can retry without adding a second row.
+going through. An insert that errored for the client can still be on the new
+primary, as the extra row in step 13h shows, so give each write a key and let
+the client retry safely.
 
 ## Further reading
 
