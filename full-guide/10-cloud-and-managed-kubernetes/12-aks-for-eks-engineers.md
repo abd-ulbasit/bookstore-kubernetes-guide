@@ -8,7 +8,7 @@
 > Gateway for Containers. The lab validates and tests one azurerm root
 > offline, and it touches no AKS cluster.
 
-**Estimated time:** ~30 min read · ~10 min hands-on (the script took 26
+**Estimated time:** ~30 min read · ~10 min hands-on (the script took 24
 seconds on a runner, the 216M provider download included)
 
 **Prerequisites:** [10.01][p01] managed Kubernetes model · [10.02][p02]
@@ -23,8 +23,8 @@ API · [02.06][p0206] network policies
   each
 - check a cluster for kubenet, enabled local accounts, a public API server
   and node pools with no OS upgrade channel
-- write an Azure RBAC role assignment for a user, and say why the Writer
-  role can read Secrets
+- write the Azure RBAC role assignments a user needs to fetch a kubeconfig
+  and read a namespace, and say why the Writer role can read Secrets
 - explain why a passing mock test is not proof that Azure will accept a plan
 - read the address plan of an overlay cluster and count its nodes
 
@@ -85,7 +85,7 @@ dates.
 |---|---|---|
 | Kubenet retires on 2028-03-31 ([configure kubenet](https://learn.microsoft.com/en-us/azure/aks/configure-kubenet), 2026-07-31) | Move each cluster to Azure CNI Overlay before that date. Check the network plugin on every cluster now | [10.04](04-cloud-networking-and-load-balancing.md), and the IP plan in chapter 10.10 <!-- link-later: 10.10 --> |
 | Unaudited local admin credential ([local accounts](https://learn.microsoft.com/en-us/azure/aks/local-accounts), 2026-04-23) | Disable local accounts. The `--admin` path stays open even with Entra integration, so give admin access through an Entra admin group | [10.03](03-cloud-identity.md) |
-| Azure Kubernetes Service RBAC Writer can read Secrets ([manage Azure RBAC](https://learn.microsoft.com/en-us/azure/aks/manage-azure-rbac), 2026-08-18) | Grant Reader by default. Reader cannot see Secrets. Writer can read them and run Pods as any ServiceAccount in the namespace, so grant Writer only where it is needed | [05.01](../05-security/01-authn-authz-rbac.md) |
+| Azure Kubernetes Service RBAC Writer can read Secrets ([manage Azure RBAC](https://learn.microsoft.com/en-us/azure/aks/manage-azure-rbac), 2026-08-18) | Grant Reader by default, with the Cluster User Role so the user can fetch a kubeconfig. Reader cannot see Secrets. Writer can read them and run Pods as any ServiceAccount in the namespace, so grant Writer only where it is needed | [05.01](../05-security/01-authn-authz-rbac.md) |
 | Public API server whose traffic goes through the outbound type ([egress outbound type](https://learn.microsoft.com/en-us/azure/aks/egress-outboundtype), 2026-10-08) | Use a private cluster, or API server VNet integration. In a non-private cluster AKS routes API server traffic through the outbound type | [10.04](04-cloud-networking-and-load-balancing.md) |
 | Unmanaged egress ([egress outbound type](https://learn.microsoft.com/en-us/azure/aks/egress-outboundtype), 2026-10-08) | Choose the outbound type on purpose. New clusters on an AKS-managed VNet get private subnets with no default outbound access, from 2026-03-31. With a user-defined route, AKS builds no egress path, so you add a 0.0.0.0/0 route to a gateway you run | [14.08](../14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md) for the EKS side |
 | Unpatched nodes ([node OS upgrades](https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-node-os-image), 2026-11-18) | Set a node OS upgrade channel for each pool, and check its maintenance window. NodeImage is the default for new Standard clusters since API 2023-06-01, and it is disruptive | [10.06](06-node-autoscaling-cost-multicloud.md) |
@@ -118,17 +118,14 @@ flowchart TB
   svc --- pods
 ```
 
-Count nodes from the subnet and the pod CIDR, not from the pods. A /16 pod
-CIDR holds 256 node /24s, so it has room for 256 nodes. Overlay supports up
-to 5,000 nodes per cluster.
+Count nodes from the subnet and the pod CIDR, not from the pods. The numbers
+are worked out under "The address arithmetic" below.
 
 ### Diagram B: who may call the Kubernetes API
 
 Three checks decide a call. The user signs in to Entra ID through kubelogin.
 The API server checks the Azure RBAC role assignment for that user. The call
-then reaches the Kubernetes object. The Entra tenant must be the
-subscription's tenant, and a role assignment can take up to 5 minutes to
-apply.
+then reaches the Kubernetes object.
 
 The local admin credential path is drawn dashed and greyed out. Once local
 accounts are disabled, that path does not exist.
@@ -196,13 +193,9 @@ from the node subnet. Only the nodes take addresses from your subnet. The
 - **NSGs.** NSG rules still apply to pod traffic, which is not encapsulated.
   Node CIDR to node CIDR, and node CIDR to pod CIDR, must be allowed.
 - **Defaults.** The default pod CIDR is 10.244.0.0/16. If you give no
-  `--network-plugin` flag, AKS uses Overlay. The [Azure CNI page][azure-cni]
+  `--network-plugin` flag, AKS uses Overlay. The [Azure CNI page][cni]
   notes that `--network-plugin azure` without a mode keeps the older
   node-subnet mode, for compatibility.
-
-A /24 node subnet has 256 addresses. Azure reserves five of them, the first
-four and the last, so 251 are usable. The address arithmetic section below
-works through the numbers.
 
 ### Cilium as data plane and policy engine
 
@@ -230,13 +223,14 @@ For the policy side of this, see
 ### kubenet retires on 31 March 2028
 
 kubenet is the older AKS pod network. It retires on 31 March 2028. Azure's
-[kubenet page][kubenet] (updated 2026-07-31) says to move to Azure CNI
+[kubenet page][r-kubenet] (updated 2026-07-31) says to move to Azure CNI
 Overlay before then.
 
-kubenet pods get their routes from route tables and UDRs that you manage. That
-design caps a cluster at 400 nodes, which is the UDR route limit. It also has
-no Azure network policy and no Windows node pools. Each node gets a /24 from
-the default pod CIDR, 10.244.0.0/16.
+kubenet pods get their routes from route tables and UDRs that you manage, and
+the subnet needs a route table. That design caps a cluster at 400 nodes, which
+is the UDR route limit. It also has no Azure network policy and no Windows node
+pools. Each node gets a /24 from the default pod CIDR, 10.244.0.0/16. That
+cap and the retirement date are the reasons to plan the move to overlay now.
 
 The issue that tracks the retirement is [Azure/AKS#4859][aks4859], opened on
 2025-03-12. It recommends Azure CNI Overlay with the Cilium data plane.
@@ -248,7 +242,7 @@ check the 400-node limit before the cluster grows past it.
 ### Egress
 
 On AKS, the `outboundType` setting decides how pods reach the internet. The
-[egress page][egress] (updated 2026-10-08) lists these values:
+[egress page][r-egress] (updated 2026-10-08) lists these values:
 
 - **loadBalancer.** The default. Outbound traffic goes through the cluster's
   load balancer.
@@ -270,7 +264,12 @@ creation. Choose it before you create the cluster.
 
 The root in this chapter brings its own subnet. It allows `loadBalancer`,
 `userAssignedNATGateway` and `userDefinedRouting`. `managedNATGateway` is not
-on that list. The EKS side of egress is in
+on that list. With the two bring-your-own types, the NAT gateway or the
+route table must be on the node subnet before AKS creates the cluster in it
+([egress page][r-egress]). Nothing in the cluster's arguments names those
+associations, so the root lists them in the cluster's `depends_on`, next to
+the role assignment on the subnet. A mock plan cannot show the order, and a
+real apply is where a missing line would fail. The EKS side of egress is in
 [14.08](../14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md).
 
 ### The address arithmetic
@@ -307,9 +306,9 @@ doubles the count. The lab's expression is `pow(2, 24 - p)`.
 }
 ```
 
-The /16 row shows 256 nodes. The /11 row shows 8192, which is above the
-5,000-node limit for Overlay. A /11 pod CIDR holds more nodes than the cluster
-can use.
+The /16 row shows 256 nodes, so a /16 pod CIDR has room for 256 nodes. The
+/11 row shows 8192, which is above the 5,000-node limit for Overlay. A /11 pod
+CIDR holds more nodes than the cluster can use.
 
 #### Usable addresses in a node subnet
 
@@ -333,7 +332,10 @@ addresses are the ones Azure reserves.
 }
 ```
 
-A /24 node subnet has 251 usable addresses, which matches the Overlay page.
+A /24 node subnet has 251 usable addresses, which matches the Overlay page. A
+/26 has 59 and a /27 has 27, and the root's largest plan is 35 nodes (5
+system, 20 user and 10 for upgrade headroom). A /26 passes the root's size
+check and a /27 does not.
 
 The legacy node-subnet model takes its pod addresses from the same subnet, so
 the subnet sets the node limit. The lab's sum takes one address for each node
@@ -416,7 +418,8 @@ has four built-in roles ([Azure RBAC][rbac]):
 
 Grant a role with an `azurerm_role_assignment` at the cluster's scope. The
 root grants the Cluster Admin role to one Entra group, and its
-`cluster_admin_group_id` variable refuses a value that is not a GUID:
+`cluster_admin_group_id` variable refuses a value that is not a GUID, in
+upper or lower case:
 
 ```hcl
 resource "azurerm_role_assignment" "cluster_admin" {
@@ -430,17 +433,40 @@ Role assignments take up to 5 minutes to propagate, so wait before you test a
 new grant. The Entra tenant must be the same tenant as the subscription's. On
 EKS the same job belongs to access entries, which [10.02][p02] covers.
 
+A Reader or Writer assignment is not enough for a person to start. Neither
+role holds the `listClusterUserCredential` action, and `az aks
+get-credentials` needs it ([built-in roles][roles]). The built-in Azure
+Kubernetes Service Cluster User Role holds it, so a user who should read a
+namespace gets two assignments. This example is not part of the root. The
+group variable names are placeholders, and the Reader assignment can be
+narrowed to one namespace by appending `/namespaces/<name>` to the cluster's
+ID ([manage Azure RBAC][rbac]):
+
+```hcl
+resource "azurerm_role_assignment" "reader_credentials" {
+  scope                = azurerm_kubernetes_cluster.this.id
+  role_definition_name = "Azure Kubernetes Service Cluster User Role"
+  principal_id         = var.reader_group_id
+}
+
+resource "azurerm_role_assignment" "reader" {
+  scope                = azurerm_kubernetes_cluster.this.id
+  role_definition_name = "Azure Kubernetes Service RBAC Reader"
+  principal_id         = var.reader_group_id
+}
+```
+
+The Cluster User Role lets the person fetch a kubeconfig and read the
+cluster resource. The Reader role is what lets that kubeconfig list objects.
+
 Keep a way back in. If you lock yourself out, the break-glass path is to
 re-enable local accounts, fix the access, and disable them again
 ([enabling Entra ID authentication][entra]). Write that sequence down before
 you need it.
 
 The root's tests check these settings before anything is applied. The
-hands-on [Part 2](#part-2-nine-plans-against-a-mock-provider) runs nine plans
-in memory and lists the assertions. They say that local accounts must be
-disabled, that Azure RBAC must be on, that the OIDC issuer and Workload ID
-must both be on, and that the API server must be private by default. Read that
-list as the contract for the cluster's secure settings.
+assertions in [Part 2](#part-2-nine-plans-against-a-mock-provider) are the
+contract for the cluster's secure settings.
 
 ### Workload ID
 
@@ -527,7 +553,7 @@ the least.
 ### Node auto-provisioning and AKS Automatic
 
 Node auto-provisioning (NAP) is Karpenter, managed by AKS. It works from
-NodePool and AKSNodeClass resources. [Chapter 10.06][c06] covers the scaling
+NodePool and AKSNodeClass resources. [Chapter 10.06][p06] covers the scaling
 model. The [NAP page][nap] lists the limits: no Windows pools, no service
 principals, the cluster cannot be stopped, and the outbound type is fixed at
 creation. The only preview item on that page is dual-stack with NAP.
@@ -567,12 +593,21 @@ minor with the latest patch. The older `node-image` value is legacy. The root
 refuses it, and the test named "refuse_legacy_node_image_channel" checks that
 refusal.
 
+Pick the channel by what it can move. `patch` applies the latest patch inside
+the current minor version and never moves the cluster to a newer minor
+version, so your team must schedule every minor upgrade. A cluster on `patch`
+that falls out of support is still upgraded by the platform, outside your
+maintenance window ([auto-upgrade][auto-up], updated 2026-11-18). Microsoft
+says that `stable` with a maintenance window keeps a cluster on a supported
+minor version and avoids that upgrade. The root therefore defaults to
+`stable`.
+
 ```hcl
   automatic_upgrade_channel = var.upgrade_channel == "none" ? null : var.upgrade_channel
   node_os_upgrade_channel   = var.node_os_upgrade_channel
 ```
 
-The root's variables default to `patch` and `NodeImage`. Its validations
+The root's variables default to `stable` and `NodeImage`. Its validations
 accept `none`, `patch`, `stable` or `rapid` for the cluster channel and refuse
 `node-image`. For the node OS channel they accept `NodeImage` or
 `SecurityPatch`, so nodes keep receiving patches.
@@ -592,7 +627,10 @@ window lasts between 4 and 24 hours.
 
 From 2027-06-01, a cluster still on an unsupported version gets a
 platform-initiated upgrade after a 60-day grace period
-([auto-upgrade][auto-up]). Do not wait for that date to move a cluster.
+([auto-upgrade][auto-up]). That upgrade ignores your maintenance window, does
+not stop for deprecated API use and can override a PodDisruptionBudget. With
+Kubernetes 1.37 ending life in October 2027, a `patch` cluster that stays on
+1.37 meets it. Do not wait for that date to move a cluster.
 
 The supported versions are listed on the [supported versions
 page][versions]:
@@ -723,23 +761,23 @@ GatewayClass on the cluster before you write a single route against it.
 
 This lab checks the Terraform root that this chapter builds, in
 [examples/aks/terraform](../examples/aks/terraform/README.md). It does not
-deploy the Bookstore. The lab used no cluster, Pod, namespace or image. The
-tests run against a mock azurerm provider, which never asks Azure, so the lab
-needs no Azure account. The steps below are copied from the recorded
-transcript of the lab script,
+deploy the Bookstore. The tests run against a mock azurerm provider, which
+never asks Azure, so the lab needs no Azure account. The steps below are
+copied from the recorded transcript of the lab script,
 [examples/security-lab/labs/10-12.sh](../examples/security-lab/labs/10-12.sh).
 
 ### Lab header
 
-Tier A, cluster none. The transcript header has a line that reads `Tier A: a
-kind cluster of 0 nodes`. The harness writes that text for every lab, so it is
-fixed text and does not describe this run. This lab used no cluster, Pod,
-namespace or image.
+Tier A, cluster none. The transcript header line `Tier A: a kind cluster of 0
+nodes` is fixed text the harness writes for every lab. This lab used no
+cluster, Pod, namespace or image.
 
 The run was recorded on a GitHub-hosted runner: Ubuntu 26.04.1 LTS, 4 vCPU and
-about 16 GiB of memory. The run is [attempt 1 of run 50839460325][actionsrun].
-It is the second run of the script. The first run passed in full. The second
-added step 2b and the elapsed-time line.
+about 16 GiB of memory. The run is [attempt 1 of run 50846379606][actionsrun].
+It is the third run of the script. The first two passed in full. This one
+records the root with the NAT gateway and route table associations in the
+cluster's `depends_on`, the `stable` default channel and the tool check in
+step 0.
 
 The tools and versions in the run:
 
@@ -751,21 +789,11 @@ The tools and versions in the run:
 - Step 0 checks both downloads against their published SHA-256 before anything
   runs.
 
-Some things failed on the first local iterations on a Mac. Those runs are not
-in the transcript. Four things came out of them:
-
-- The azurerm 5 provider no longer accepts `parent_id` or
-  `resource_group_name` on `azurerm_federated_identity_credential`. The [5.0
-  upgrade guide][upg5] says so, but the provider's own [AKS Workload Identity
-  guide][wigd] still shows `parent_id`. The upgrade guide names
-  `user_assigned_identity_id` as the replacement.
-- The mock's random `tenant_id` failed the provider's UUID check. The fix is a
-  `mock_data` block for `azurerm_client_config` that sets a UUID. Part 3 shows
-  the failure.
-- A /26 node subnet did not trip the size check. A /27 did. Part 4 gives the
-  usable counts.
-- Trivy reported AZU-0041 as CRITICAL for a public API server by default, so
-  the root defaults to a private cluster.
+Two things from the first local iterations on a Mac are not in the
+transcript. Trivy reported AZU-0041 as CRITICAL for a public API server, so
+the root defaults to a private cluster. The azurerm 5 provider also dropped
+`parent_id` from the federated credential, which [Workload ID](#workload-id)
+describes.
 
 ### Part 1: the root validates, from a lock file
 
@@ -901,7 +929,7 @@ what the root must keep true, and some say why.
 "the network plugin must be Azure CNI in overlay mode, never kubenet"
 "the Cilium data plane must enforce network policy"
 "the API server must be private by default"
-"both upgrade channels must be set"
+"both upgrade channels must be set, with stable for the cluster"
 "the system pool must carry the CriticalAddonsOnly taint"
 "the second pool must be a user pool"
 "node auto-provisioning must be off unless asked for"
@@ -970,8 +998,8 @@ Step 6 is also deliberate. It runs the same tests on a copy with no
 ```
 0
   run "secure_defaults"... fail
-Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be a valid UUID, got hooj35wp
-Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be an empty string: got hooj35wp
+Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be a valid UUID, got dbkxtwjh
+Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be an empty string: got dbkxtwjh
 
 check ok: an unset mock value fails the provider's own UUID validation
 ```
@@ -983,23 +1011,9 @@ chapter.
 
 ### Part 4: the address arithmetic
 
-Steps 7 to 8b run the address arithmetic behind the overlay checks. They use
-`terraform console` as a calculator, so no resource is planned. The recorded
-output is shown once, in [the address arithmetic](#the-address-arithmetic)
-under Networking, so it is not repeated here. The three steps are:
-
-- Step 7 counts the nodes a pod CIDR holds when each node takes one /24. The
-  last assertion in Part 2 says a /16 pod range holds 256 node blocks, and the
-  /16 line of the step 7 output agrees.
-- Step 8 counts the usable addresses in a node subnet, `pow(2, 32 - p) - 5`,
-  and divides a /24's 251 by 31 for the legacy node-subnet model. The lab
-  header noted that a /26 did not trip the size check and a /27 did. The
-  counts show why: a /26 has 59 usable addresses, a /27 has 27, and the root's
-  largest plan is 35 nodes (5 system, 20 user and 10 for upgrade headroom).
-- Step 8b derives the DNS service address with `cidrhost` at index 10.
-
-For the reserved addresses see the [Azure CNI Overlay concepts
-page][overlay].
+Steps 7 to 8b run the arithmetic behind the overlay checks with `terraform
+console` as a calculator. The recorded output is shown once, under [the
+address arithmetic](#the-address-arithmetic) in Networking.
 
 ### Part 5: Trivy, a weak copy and the fixes
 
@@ -1106,16 +1120,11 @@ check ok: trivy fails the weak copy at HIGH or CRITICAL
 check ok: terraform test fails the weak copy
 ```
 
-- AZU-0040, MEDIUM: logging to Azure Monitor is not configured.
-- AZU-0041, CRITICAL: the API server has no authorized IP ranges.
-- AZU-0043, HIGH: no network policy is configured.
-- AZU-0065, MEDIUM: the cluster is not private.
-- AZU-0067, LOW: no disk encryption set ID is configured.
-
-The fixes are the ones the root already has: Cilium network policy, the Azure
-Monitor agent block, and a private API server by default. Step 3's run for a
-public API server with no allow list is the test that refuses the copy's
-exposure through a validation block.
+Four of the five findings are fixed by the root: the Azure Monitor agent
+block (AZU-0040), a private API server by default (AZU-0041 and AZU-0065) and
+Cilium network policy (AZU-0043). AZU-0067 stays as a known LOW gap. Step 3's
+run for a public API server with no allow list is the test that refuses the
+copy's exposure through a validation block.
 
 ### Cleanup
 
@@ -1123,9 +1132,10 @@ The script removes its temporary directory when it finishes. It creates
 nothing else: no Azure resource, no cluster and no file in the repository.
 
 Step 13 measures the footprint on the runner. The largest process peaked at
-189 MiB under `terraform test` and at 194 MiB under Trivy. The provider cache
-took 216M on disk. The memory pressure file reads total=1 on both its some and
-full lines. The script ran in 26 seconds.
+188 MiB under `terraform test` and at 200 MiB under Trivy. The provider cache
+took 216M on disk. The memory pressure file reads total=175 on its some line
+and total=2 on its full line, in microseconds of stall since boot. The script
+ran in 24 seconds.
 
 ```bash
 (cd root && peak terraform test)
@@ -1134,7 +1144,7 @@ full lines. The script ran in 26 seconds.
 <!-- gate: output -->
 
 ```
-peak resident set of the largest process: 189 MiB
+peak resident set of the largest process: 188 MiB
 ```
 
 ```bash
@@ -1144,7 +1154,7 @@ peak resident set of the largest process: 189 MiB
 <!-- gate: output -->
 
 ```
-peak resident set of the largest process: 194 MiB
+peak resident set of the largest process: 200 MiB
 ```
 
 ```bash
@@ -1164,10 +1174,10 @@ du -sh "$TF_PLUGIN_CACHE_DIR" | cut -f1
 <!-- gate: output -->
 
 ```
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1
-full avg10=0.00 avg60=0.00 avg300=0.00 total=1
+some avg10=0.00 avg60=0.00 avg300=0.00 total=175
+full avg10=0.00 avg60=0.00 avg300=0.00 total=2
 
-elapsed: 26 seconds
+elapsed: 24 seconds
 checks failed: 0
 ```
 
@@ -1184,24 +1194,24 @@ sections.
    stops at a mock plan. Source: [azurerm kubernetes_cluster][r-kc].
    Not run: it needs an Azure subscription.
 2. Signing in with kubelogin and an Azure RBAC role assignment taking effect,
-   which can take up to 5 minutes. Source: [Azure RBAC for Kubernetes][r-rbac]
-   and [Entra ID authentication][r-entra]. Not run.
+   which can take up to 5 minutes. Source: [Azure RBAC for Kubernetes][rbac]
+   and [Entra ID authentication][entra]. Not run.
 3. The Workload ID token exchange at pod start. Chapter 10.03 covers it, and
    the root sets the cluster-side fields. Source: [the provider's AKS Workload
-   Identity guide][r-wi]. Not run.
+   Identity guide][wigd]. Not run.
 4. The Azure CNI Overlay data path, NAT to the node IP, 250 pods per node and
-   5,000 nodes per cluster. Source: [Azure CNI Overlay][r-overlay]. Not run.
+   5,000 nodes per cluster. Source: [Azure CNI Overlay][overlay]. Not run.
 5. Cilium on AKS, its enforcement and its minimum versions. Source:
-   [Azure CNI Powered by Cilium][r-cilium]. Not run.
+   [Azure CNI Powered by Cilium][cilium]. Not run.
 6. Egress through each outbound type, including NAT gateway. Source:
    [Outbound types in AKS][r-egress]. Not run.
 7. Node auto-provisioning and AKS Automatic. Source: [Node auto-provisioning
-   in AKS][r-nap] and [AKS Automatic][r-auto]. Not run.
+   in AKS][nap] and [AKS Automatic][auto]. Not run.
 8. Auto-upgrade channels, node OS upgrade channels and maintenance windows.
-   Source: [Automatic upgrades][r-upg], [Node OS image upgrades][r-nodeos] and
-   [Planned maintenance][r-maint]. Not run.
+   Source: [Automatic upgrades][auto-up], [Node OS image upgrades][nodeos] and
+   [Planned maintenance][pm]. Not run.
 9. The Azure Policy add-on and Deployment Safeguards enforcing a deny. Source:
-   [Azure Policy for Kubernetes][r-policy], [Use Azure Policy][r-usepolicy]
+   [Azure Policy for Kubernetes][policy], [Use Azure Policy][r-usepolicy]
    and [Deployment Safeguards][r-safeguards]. Not run.
 10. Application Gateway for Containers and app routing with Gateway API.
     Source: [Application Gateway for Containers][r-agc], [App routing][r-app]
@@ -1224,32 +1234,11 @@ a Virtual Machine Scale Set to manage its VMs ([core concepts][core], updated
 2026-10-20). Scaling a pool and upgrading its nodes therefore act on that
 pool's scale set.
 
-The network path depends on the plugin. With Azure CNI Overlay, only the nodes
-take addresses from the subnet. Pods take addresses from a private pod CIDR,
-and each node gets one /24 from that CIDR, fixed for the node. Pod traffic
-is not encapsulated. It is not wrapped in a tunnel header on the way between
-nodes. The NSG rules still see pod traffic, so the node CIDR to node CIDR rule
-and the node CIDR to pod CIDR rule must both allow it. When a pod sends
-traffic out of the cluster, AKS NATs that traffic to the node's IP address.
-
-Kubenet works differently. It routes pod traffic with route tables and user
-defined routes. It has a 400 node limit and needs a route table on the
-subnet. That is one reason the migration in the production notes is
-worth planning now.
-
-The Terraform test step has two inputs. First, `terraform test` loads the real
-azurerm provider schema. The argument names, types and validation blocks in
-the root are the provider's own, so a mistyped argument fails here and not
-at apply. Second, a mock provider fills in the values the real provider would
-only learn from Azure. A mock returns generated strings for those values.
-The provider checks `tenant_id` as a UUID, so the mock's random string fails
-until a `mock_data` block for `azurerm_client_config` supplies a UUID. The
-test file needs that block, and the lab shows the failure it prevents.
-
-The mock does not change the plan logic. The test checks the planned values,
-the variable validation blocks and the assertions in the test file. It cannot
-check what the Azure API would do with those values. That gap is item 11 in the
-list above.
+`terraform test` loads the real azurerm provider schema, so a mistyped
+argument fails in the lab and not at apply. A mock fills in the values the
+real provider would only learn from Azure, which is why the `mock_data` block
+in Part 3 is needed. It cannot show what the Azure API would do with those
+values. That gap is item 11 in the list above.
 
 ## Production notes
 
@@ -1262,35 +1251,33 @@ overlay it also takes a /24 from the pod CIDR. The root's
 `upgrade_headroom_nodes` variable holds the number of extra nodes, 10 by
 default, and the validations on `node_subnet_cidr` and `pod_cidr` check the
 plan against the largest node count plus that headroom. Read their messages
-before you change the counts.
-
-A /24 node subnet has 251 usable addresses, because Azure reserves five in
-each subnet. A /16 pod CIDR holds 256 /24 blocks, so it gives one block to
-each of at most 256 nodes. The lab's steps 7 and 8 count these numbers.
+before you change the counts. A /16 pod CIDR stops at 256 nodes, and a /24
+node subnet at 251.
 
 ### Keep the system pool at three nodes
 
 A system pool needs at least two nodes, and three is the recommended count.
 Each node needs at least 4 vCPU and 4 GB of memory, and the pool needs at
 least 30 pods per node. A Standard_D4ds_v5 node has 4 vCPU and 16 GiB, so it
-meets that floor. The root sets `only_critical_addons_enabled`, which adds the
+meets that floor, but the floor is not the recommendation. The same page
+recommends three nodes of 8 vCPU, or two nodes of at least 16 vCPU, for
+production system pools, especially large clusters, so raise
+`system_vm_size` for a busy cluster. The root sets
+`only_critical_addons_enabled`, which adds the
 `CriticalAddonsOnly=true:NoSchedule` taint, so application pods stay off the
-system nodes. Source: [Use system node pools][r-sys].
+system nodes. Source: [Use system node pools][pools].
 
 ### Dates to re-check
 
-Several items in this chapter change on a fixed date. Check each one again
-before you rely on it.
+Check each date again before you rely on it.
 
-- 31 March 2028: kubenet retires. Move to Azure CNI Overlay before then.
-- November 2026: Microsoft's security patch support for the NGINX resources
-  of the app routing add-on ran through this month. That window has ended, so
-  check the app routing page before you depend on NGINX. The Gateway API is
-  the stated long-term path.
-- 1 June 2027: Azure starts platform-initiated upgrades for clusters left on
-  an unsupported Kubernetes version, after a 60-day grace period.
-- 30 September 2028: Azure NPM is no longer supported on Linux. It was
-  unsupported on Windows from 30 September 2026.
+- 31 March 2028: kubenet retires.
+- November 2026: security patch support for the app routing add-on's NGINX
+  resources ended. See that section.
+- 1 June 2027: platform-initiated upgrades begin, as described under
+  upgrade channels.
+- 30 September 2028: Azure NPM loses Linux support. Windows support ended on
+  30 September 2026.
 
 ### Pin azurerm and commit the lock file
 
@@ -1303,10 +1290,9 @@ provider whose hash has changed is refused, not silently replaced.
 
 The provider docs warn that preview APIs can be deprecated, so a preview
 feature can disappear between releases. Read the upgrade guide before you move
-to a new major version. Version 5.0 is a concrete example. It removed
-`parent_id` from `azurerm_federated_identity_credential`, but the provider's
-own AKS Workload Identity guide at v5.16.0 still shows `parent_id`. Copy from
-the upgrade guide, not from the example. Source: [5.0 upgrade guide][r-up5].
+to a new major version, and copy from it, not from the provider's examples
+([5.0 upgrade guide][upg5]). The `parent_id` case under Workload ID is the
+example.
 
 ### Keep state separate
 
@@ -1318,9 +1304,8 @@ Chapter [14.01][p1401] covers remote state for production use.
 ### Secure argument set
 
 This fragment shows the argument set for the secure shape of the cluster. It
-is not the whole resource: it leaves out the required blocks for the node
-identity and the node pool sizes, which depend on your subscription. Replace
-each `var.` with your own value.
+is not the whole resource: it leaves out the `identity` block, which the
+provider requires. Replace each `var.` with your own value.
 
 ```hcl
 resource "azurerm_kubernetes_cluster" "this" {
@@ -1334,7 +1319,7 @@ resource "azurerm_kubernetes_cluster" "this" {
   oidc_issuer_enabled       = true
   workload_identity_enabled = true
   azure_policy_enabled      = true
-  automatic_upgrade_channel = "patch"
+  automatic_upgrade_channel = "stable"
   node_os_upgrade_channel   = "NodeImage"
 
   azure_active_directory_role_based_access_control {
@@ -1343,20 +1328,13 @@ resource "azurerm_kubernetes_cluster" "this" {
     admin_group_object_ids = var.admin_group_object_ids
   }
 
-  default_node_pool {
-    name                         = "system"
-    vm_size                      = var.system_vm_size
-    vnet_subnet_id               = var.node_subnet_id
-    auto_scaling_enabled         = true
-    min_count                    = 3
-    max_count                    = var.system_max_count
-    only_critical_addons_enabled = true
-    temporary_name_for_rotation  = "systemtmp"
-
-    upgrade_settings {
-      max_surge = var.max_surge
-    }
+  # Required in azurerm 5.0. "Manual" keeps node auto-provisioning off.
+  node_provisioning_profile {
+    mode               = "Manual"
+    default_node_pools = "None"
   }
+
+  # default_node_pool is the one shown under "System and user pools".
 
   network_profile {
     network_plugin      = "azure"
@@ -1394,7 +1372,8 @@ pipeline as `terraform test`, and fail the build on a non-zero exit.
 2. `azure_rbac_enabled = true` with the Entra tenant and admin groups set.
 3. `private_cluster_enabled = true` on the API server.
 4. Overlay with the Cilium data plane and Cilium network policy.
-5. `sku_tier = "Standard"` and an automatic upgrade channel set.
+5. `sku_tier = "Standard"`, the `stable` (or `rapid`) upgrade channel and a
+   maintenance window. `patch` never leaves the minor version.
 6. `node_os_upgrade_channel` set, and a maintenance window for it.
 7. `azure_policy_enabled = true`, with no second Gatekeeper install.
 8. A system pool of three nodes with `only_critical_addons_enabled`.
@@ -1408,41 +1387,44 @@ pipeline as `terraform test`, and fail the build on a non-zero exit.
 
    **Answer.** It does not fit. Under overlay each node takes one /24, so a
    /16 gives at most 256 nodes, and 300 nodes need more blocks before the
-   surge nodes are counted. Choose a larger pod CIDR at creation, such as a
-   /15 with 512 blocks, and count the surge nodes too. Each node's /24 is fixed,
-   so size the pod CIDR when you create the cluster.
+   surge nodes are counted. For a new cluster, choose a /15 or larger, which
+   holds 512 blocks, and count the surge nodes too. An existing Linux-only
+   overlay cluster can expand its pod CIDR to a contiguous superset, for
+   example 10.244.0.0/16 to 10.244.0.0/15. Expansion is not supported with
+   Windows or hybrid pools, IPv6 pod CIDRs or several pod CIDR blocks, and
+   shrinking or replacing the range is not supported at all. Each node's /24
+   stays fixed ([overlay page][overlay]).
 
 2. Security: what does disabling local accounts leave open, and what do you do
    on a cluster that already exists?
 
-   **Answer.** Local accounts are on by default, and `--admin` stays as a path
-   that is not auditable, even with Entra ID integration. Disabling them
-   removes that path. What remains is Entra ID sign-in, and members of the
-   Entra admin group can still get non-admin credentials. So the admin group
-   is the control to review. On an existing cluster, rotate the cluster
-   certificates after you disable local accounts.
+   **Answer.** It removes the `--admin` path, which is not auditable even
+   with Entra ID integration. What remains is Entra ID sign-in, and members
+   of the Entra admin group can still get non-admin credentials, so review
+   that group. On an existing cluster, rotate the cluster certificates after
+   you disable local accounts.
 
 3. Security: why is Azure Kubernetes Service RBAC Writer not a read-only role
-   for Secrets?
+   for Secrets, and what else does a Reader need to start?
 
-   **Answer.** The Reader role cannot see Secrets, but Writer can read them.
-   Writer can also run Pods as any ServiceAccount in the namespace. So a
-   Writer assignment gives Secret read access and the identities of the
-   namespace's ServiceAccounts, not only the ability to change workloads.
-   Grant it only where the namespace needs it.
+   **Answer.** Writer can read Secrets and run Pods as any ServiceAccount in
+   the namespace, so it gives the namespace's ServiceAccount identities, not
+   only the ability to change workloads. Reader cannot see Secrets. Neither
+   role lets a person fetch a kubeconfig, so pair either one with the Cluster
+   User Role.
 
 4. What is the kubenet date, and what is the move?
 
    **Answer.** Kubenet retires on 31 March 2028. Move to Azure CNI Overlay
-   before then. The Azure issue for the retirement recommends overlay with
-   the Cilium data plane. Kubenet also has a 400 node limit and no Azure
-   network policy, so the move is also a capacity and policy change.
+   before then, with the Cilium data plane as the Azure issue recommends. The
+   move is also a capacity and policy change: kubenet has a 400 node limit
+   and no Azure network policy.
 
 5. Why not install your own Gatekeeper beside the add-on?
 
-   **Answer.** The Azure Policy add-on extends Gatekeeper v3, and the
-   Azure documentation says a Gatekeeper installed outside the add-on is not
-   supported. Use the add-on's policy assignments and exclusions instead.
+   **Answer.** The add-on extends Gatekeeper v3, and Azure does not support a
+   Gatekeeper installed outside it. Use the add-on's assignments and
+   exclusions.
 
 6. What does a passing mock test prove, and what does it not prove?
 
@@ -1456,13 +1438,13 @@ pipeline as `terraform test`, and fail the build on a non-zero exit.
 
 ## Further reading
 
-- Microsoft Learn, AKS: [Azure CNI Overlay][r-overlay],
-  [kubenet][r-kubenet], [Azure RBAC for Kubernetes][r-rbac],
-  [Local accounts][r-local], [Supported Kubernetes versions][r-versions]
+- Microsoft Learn, AKS: [Azure CNI Overlay][overlay],
+  [kubenet][r-kubenet], [Azure RBAC for Kubernetes][rbac],
+  [Local accounts][local], [Supported Kubernetes versions][versions]
 - azurerm provider: [kubernetes_cluster resource][r-kc],
   [kubernetes_cluster_node_pool resource][r-pool],
-  [5.0 upgrade guide][r-up5],
-  [AKS Workload Identity guide][r-wi]
+  [5.0 upgrade guide][upg5],
+  [AKS Workload Identity guide][wigd]
 - Terraform test and mock provider: [Terraform test][r-tf], the same page
   that chapter 10.07 cites for `mock_provider`
 - Trivy Azure checks: [AZU-0041 API server authorized IP ranges][r-avd41],
@@ -1486,15 +1468,14 @@ pipeline as `terraform test`, and fail the build on a non-zero exit.
 [local]: https://learn.microsoft.com/en-us/azure/aks/local-accounts
 [nap]: https://learn.microsoft.com/en-us/azure/aks/node-auto-provisioning
 [overlay]: https://learn.microsoft.com/en-us/azure/aks/concepts-network-azure-cni-overlay
-[azure-cni]: https://learn.microsoft.com/en-us/azure/aks/azure-cni-overlay
 [cilium]: https://learn.microsoft.com/en-us/azure/aks/azure-cni-powered-by-cilium
 [rbac]: https://learn.microsoft.com/en-us/azure/aks/manage-azure-rbac
+[roles]: https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/containers
 [entra]: https://learn.microsoft.com/en-us/azure/aks/enable-authentication-microsoft-entra-id
 [upg5]: https://github.com/hashicorp/terraform-provider-azurerm/blob/v5.16.0/website/docs/guides/5.0-upgrade-guide.html.markdown
 [wigd]: https://github.com/hashicorp/terraform-provider-azurerm/blob/v5.16.0/website/docs/guides/aks_workload_identity.html.markdown
 [pools]: https://learn.microsoft.com/en-us/azure/aks/use-system-pools
 [vm]: https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/general-purpose/ddsv5-series
-[c06]: 06-node-autoscaling-cost-multicloud.md
 [nap-ga]: https://mc.merill.net/message/AZ498247
 [auto]: https://learn.microsoft.com/en-us/azure/aks/intro-aks-automatic
 [auto-ga]: https://mc.merill.net/message/AZ503235
@@ -1505,38 +1486,21 @@ pipeline as `terraform test`, and fail the build on a non-zero exit.
 [c1402]: ../14-eks-in-production-a-to-z/02-eks-cluster-lifecycle.md
 [r-kc]: https://github.com/hashicorp/terraform-provider-azurerm/blob/v5.16.0/website/docs/r/kubernetes_cluster.html.markdown
 [r-pool]: https://github.com/hashicorp/terraform-provider-azurerm/blob/v5.16.0/website/docs/r/kubernetes_cluster_node_pool.html.markdown
-[r-up5]: https://github.com/hashicorp/terraform-provider-azurerm/blob/v5.16.0/website/docs/guides/5.0-upgrade-guide.html.markdown
-[r-wi]: https://github.com/hashicorp/terraform-provider-azurerm/blob/v5.16.0/website/docs/guides/aks_workload_identity.html.markdown
-[r-rbac]: https://learn.microsoft.com/en-us/azure/aks/manage-azure-rbac
-[r-entra]: https://learn.microsoft.com/en-us/azure/aks/enable-authentication-microsoft-entra-id
-[r-local]: https://learn.microsoft.com/en-us/azure/aks/local-accounts
-[r-overlay]: https://learn.microsoft.com/en-us/azure/aks/concepts-network-azure-cni-overlay
 [r-kubenet]: https://learn.microsoft.com/en-us/azure/aks/configure-kubenet
-[r-cilium]: https://learn.microsoft.com/en-us/azure/aks/azure-cni-powered-by-cilium
 [r-egress]: https://learn.microsoft.com/en-us/azure/aks/egress-outboundtype
-[r-nap]: https://learn.microsoft.com/en-us/azure/aks/node-auto-provisioning
-[r-auto]: https://learn.microsoft.com/en-us/azure/aks/intro-aks-automatic
-[r-upg]: https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-cluster
-[r-nodeos]: https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-node-os-image
-[r-maint]: https://learn.microsoft.com/en-us/azure/aks/planned-maintenance
-[r-policy]: https://learn.microsoft.com/en-us/azure/governance/policy/concepts/policy-for-kubernetes
 [r-usepolicy]: https://learn.microsoft.com/en-us/azure/aks/use-azure-policy
 [r-safeguards]: https://learn.microsoft.com/en-us/azure/aks/deployment-safeguards
 [r-agc]: https://learn.microsoft.com/en-us/azure/application-gateway/for-containers/overview
 [r-app]: https://learn.microsoft.com/en-us/azure/aks/app-routing
 [r-appgw]: https://learn.microsoft.com/en-us/azure/aks/app-routing-gateway-api
-[r-sys]: https://learn.microsoft.com/en-us/azure/aks/use-system-pools
-[r-versions]: https://learn.microsoft.com/en-us/azure/aks/supported-kubernetes-versions
 [r-tf]: https://developer.hashicorp.com/terraform/language/tests
 [r-avd]: https://avd.aquasec.com/
 [r-avd41]: https://avd.aquasec.com/misconfig/azu-0041
-[kubenet]: https://learn.microsoft.com/en-us/azure/aks/configure-kubenet
 [aks4859]: https://github.com/Azure/AKS/issues/4859
-[egress]: https://learn.microsoft.com/en-us/azure/aks/egress-outboundtype
 [gk0507]: ../05-security/07-admission-control-and-policy-as-code.md#gatekeeper-the-same-rule-in-rego-side-by-side
 [baseline]: ../01-core-workloads/01-pods.md#baseline
 [agcssl]: https://learn.microsoft.com/en-us/azure/application-gateway/for-containers/how-to-ssl-offloading-gateway-api
 [core]: https://learn.microsoft.com/en-us/azure/aks/core-aks-concepts
-[actionsrun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50839460325
+[actionsrun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846379606
 [azrelease]: https://github.com/hashicorp/terraform-provider-azurerm/releases/tag/v5.16.0
 [p1401]: ../14-eks-in-production-a-to-z/01-terraform-state-in-production.md

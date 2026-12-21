@@ -127,7 +127,8 @@ resource "azurerm_kubernetes_cluster" "this" {
   }
 
   # Upgrades: Kubernetes versions on one channel, node images on another,
-  # both inside the windows below.
+  # both inside the windows below. The stable channel keeps the cluster on a
+  # supported minor version; patch never moves the minor version.
   automatic_upgrade_channel = var.upgrade_channel == "none" ? null : var.upgrade_channel
   node_os_upgrade_channel   = var.node_os_upgrade_channel
   maintenance_window_auto_upgrade {
@@ -182,7 +183,15 @@ resource "azurerm_kubernetes_cluster" "this" {
     identity_ids = [azurerm_user_assigned_identity.cluster.id]
   }
 
-  depends_on = [azurerm_role_assignment.cluster_network]
+  # The role must exist, and the node subnet must already carry the NAT gateway
+  # or the route table, before AKS creates the cluster in it. Neither is
+  # referenced by an argument above, so the order is stated here. The two
+  # associations use count, and an empty list is a valid dependency.
+  depends_on = [
+    azurerm_role_assignment.cluster_network,
+    azurerm_subnet_nat_gateway_association.this,
+    azurerm_subnet_route_table_association.this,
+  ]
 }
 
 # The pool the Bookstore runs on.
