@@ -28,9 +28,11 @@ reserve headroom with a negative-priority placeholder Deployment, and raise it
 before a known peak with a narrowly scoped CronJob · • find the knee of a
 service with an open-model k6 run, and say why a closed run cannot find it ·
 • size nodes for N+1 and for a zone loss from the planning rate · • write a
-`predict_linear` alert on a gauge, and say when it beats a static one
+`predict_linear` alert on a gauge, and say when it beats a static one • say
+why latency climbs before 100 percent utilisation, and what a fan-out and a
+hedged request do to the tail (arithmetic and cited, not run)
 
-<!-- tags: cost, finops, autoscaling, quotas, headroom, day-2, load-testing, capacity-planning -->
+<!-- tags: cost, finops, autoscaling, quotas, headroom, day-2, load-testing, capacity-planning, queueing, tail-latency -->
 
 ## Why this exists
 
@@ -182,8 +184,8 @@ block and check that the namespace accepts it; (3) put a spend quota on the
 namespace and watch it refuse a public load balancer; (4) dry-run the VPA
 recommender; (5) install OpenCost with its billing key in a Secret; (6) hold
 back headroom for fast scale-up; (7) find a service's knee under closed and
-open load and turn it into node counts; (8) alert on a filling volume before
-it is full.
+open load, say why it sits there, and turn it into node counts; (8) alert on a
+filling volume before it is full.
 
 The output blocks come from a lab cluster run. That cluster's node names
 differ from yours, and the run used scratch namespaces named after this
@@ -255,6 +257,11 @@ and the load Job were checked with server-side dry runs only, so neither ran.
 > the sweep, and 1011 MiB at the end with every workload still running. Pod
 > requests were 128Mi for k6, 128Mi for Prometheus, 64Mi for the service and
 > 64Mi for the exporter.
+>
+> The two subsections "Utilisation and waiting time" and "Tail amplification
+> and hedged requests" in section 7 were not run anywhere. They are arithmetic
+> on the transcript's numbers and on cited sources. No new recording was made,
+> `06-06-load.sh` did not change, and the lab did not run a fan-out or a hedge.
 
 ### 0. Prerequisites (self-bootstrapping)
 
@@ -2890,6 +2897,82 @@ lab service with a known distribution. The script derives every rate from the
 capacity it measures, so another host prints other numbers. A real service
 needs longer steps and repeated runs.
 
+#### Utilisation and waiting time
+
+Utilisation is the share of a worker's capacity that the offered load uses:
+rho = rate / C. The lab measured C = 47.5 requests per second in the closed
+run (step 19r: "capacity C = 47.5 requests per second"). So the planning rate
+of 38 per second is rho = 0.80, and the knee at 43 per second is rho = 0.905.
+
+The open sweep of step 19t, above, gives the table below. Rho is shown to
+three places. The other columns use the unrounded value.
+
+| Rate per s | rho   | 1/(1 - rho) | p95 ms | p95 / 63 ms |
+|-----------:|------:|------------:|-------:|------------:|
+| 10.0       | 0.211 | 1.27        | 63     | 1.0         |
+| 19.0       | 0.400 | 1.67        | 72     | 1.1         |
+| 28.0       | 0.589 | 2.44        | 83     | 1.3         |
+| 38.0       | 0.800 | 5.00        | 127    | 2.0         |
+| 43.0       | 0.905 | 10.6        | 373    | 5.9         |
+| 48.0       | 1.011 | none        | 681    | 10.8        |
+| 52.0       | 1.095 | none        | 843    | 13.4        |
+
+Rates 48 and 52 are above the capacity, so no steady state exists there. The
+queue grows for as long as the load lasts. The 681 and 843 ms values belong
+to a 20 s step, and a longer step would show larger values.
+
+For the simplest queue the waiting time has a known form. With Poisson
+arrivals, exponential service and one server (M/M/1), the time a request
+spends in the system is exponential, with mean (1/mu) / (1 - rho) [Bristol,
+eq. (7)][bristol-q]. The lab's service time, 1/mu, is 21 ms (1000 / 47.5, from
+the capacity). The multiplier 1/(1 - rho) is the mean time in the system
+divided by the service time. It is 5 at 80 percent, 10 at 90 percent and 20 at
+95 percent. Each step from 80 to 90 percent, and from 90 to 95 percent,
+doubles it. Latency climbs well before 100 percent because the wait is the
+multiplier, not the capacity.
+
+The fit to the lab is weaker. M/M/1 assumes Poisson arrivals. k6's
+constant-arrival-rate executor spaces its iteration starts evenly ([k6
+executor][k6-car]), so the arrivals here are regular. The arrival term in
+Kingman's approximation, ca, is then near 0, and the figures below take ca =
+0. Kingman's heavy-traffic formula for the mean wait is (rho / (1 - rho)) x
+((ca^2 + cs^2) / 2) x E[S] ([Zukerman, eq. (502)][zukerman]; [Kingman
+1961][kingman61]). The lab's service time is exponential, capped at ten times
+its mean, so cs is near 1. The cap cuts only e^-10, about 0.005 percent of
+draws. With ca = 0 the wait is half the M/M/1 value. The mean time in the
+system is then 21 ms x (1 + 0.5 rho / (1 - rho)): 24, 28, 36, 63 and 122 ms at
+10, 19, 28, 38 and 43 per second. The M/M/1 p95 is ln 20 times the mean: 80,
+105, 154, 315 and 666 ms at the same rates. The observed p95 is 63, 72, 83,
+127 and 373 ms, below the M/M/1 p95 at every rate. Regular arrivals predict
+that. Bursty arrivals sit nearer M/M/1, so an even-arrival lab flatters the
+service.
+
+Kingman's formula is a heavy-traffic approximation. It is a guide to shape
+near rho = 1, not an exact value at rho = 0.2. Step 19t prints percentiles and
+no means. The Kingman values are means and the observed values are p95s, so
+the two are not a fit, and this text does not claim one. What the lab does
+show is the shape. From 10 to 43 per second the observed p95 grows 5.9 times,
+and the M/M/1 p95 grows 8.3 times.
+
+Little's law, L = lambda W ([Little 1961][little61]), is already in use for
+the VU count above. Applied to these means, at 38 per second the Kingman mean
+of 63 ms gives 2.4 requests in the system, and at 43 per second the mean of
+122 ms gives 5.2. M/M/1 gives 4.0 and 9.6. The in-flight bound above extends
+to the other rates: the rate times the largest latency of the step is 38 x
+0.206 = 7.8 at 38 per second, with 0 drops, and 43 x 0.499 = 21.5 at 43 per
+second, with 2 drops. The run had 20 preAllocatedVUs. The bound agrees with
+the drop counts. It does not prove them, because each maximum is one sample.
+
+For planning, the 80 percent rate is the 5 times point. The zone-loss plan
+leaves 37.5 requests per second on each Pod after a zone loss (step 19v), so
+rho = 0.79 and the multiplier is 4.75. That is still on the steep part of the
+curve. The N+1 and zone-loss arithmetic below scales out from the knee
+measured per Pod, and the HPA target is set in
+[Autoscaling](04-autoscaling.md). The curve here is for one worker in one Pod.
+A Pod with several workers, or several Pods behind one balancer, is another
+curve. Measure that one with the method of this section. The lab did not, and
+this text makes no claim about its direction.
+
 #### Coordinated omission
 
 Step 19u runs a 3 s stall under two generators at the same time. The stall is
@@ -2940,6 +3023,120 @@ talk, [How NOT to Measure Latency][tene], is the longer treatment, and it was
 not watched for this section. The closed p99 here, 564 ms, is not small: the
 requests just after the stall also wait behind it. The point is the 2.4 to
 3.0 s that the closed run does not record at p95 and p99.
+
+#### Tail amplification and hedged requests
+
+A request that calls several backends is slow when any one of its calls is
+slow. If each call is slow with chance q, a request with n calls is slow with
+chance 1 - (1 - q)^n. With q = 1 in 100:
+
+| Backends per request | Share of requests slow |
+|---------------------:|-----------------------:|
+| 1                    | 1.0 percent            |
+| 10                   | 9.6 percent            |
+| 100                  | 63.4 percent           |
+
+Dean and Barroso give the 100-server case in words. Their server has a 99th
+percentile of one second, and "if a user request must collect responses from
+100 such servers in parallel, then 63% of user requests will take more than
+one second" ([Tail at Scale][tail-scale]). Their next example, 2,000 servers
+with a 1 in 10,000 slow call, gives "almost one in five", which is the same
+arithmetic.
+
+Read the arithmetic backwards to find the percentile each call must meet. A
+request percentile p over n calls needs each call at p^(1/n). For 10 calls,
+a request p50, p95 and p99 need the call's p93.3, p99.49 and p99.9. So a
+request p99 across 10 calls is a p99.9 problem for each call. With 100 calls
+it is a p99.99 problem.
+
+The lab's numbers come from one Pod (step 19t). At 38 per second the sweep
+gives p50 35 ms, p95 127 ms, p99 170 ms and a max of 206 ms over 761 requests.
+The max is the largest of 761 samples, so it sits near the 99.87th percentile,
+the closest the run has to p99.9. Now assume 10 backends, each as measured and
+independent. The next paragraphs say what that assumes. Then 9.6 percent of
+requests take more than 170 ms (1 - 0.99^10), and 40.1 percent take more than
+127 ms (1 - 0.95^10). The request median falls between the call's p50 and p95,
+35 and 127 ms. The sweep has no percentile between those two, so no value
+is given. At the knee, 43 per second, the call's p99 is 470 ms. Ten such calls
+make about 1 request in 10 slower than 470 ms, against 1 call in 100. The knee
+and the fan-out compound, so each backend of a fan-out should sit below its
+own knee.
+
+The formula assumes that slow calls are independent, and the paper shows what
+happens when they are not. Its measured fan-out tree has one random leaf
+finishing at 10 ms at the 99th percentile, while all leaf requests together
+finish at 140 ms, which is 14 times as slow ([Tail at Scale][tail-scale],
+Table 1). The paper lists queueing among the causes: "Multiple layers of
+queueing in intermediate servers and network switches amplify this
+variability." When the slowness has one shared cause, such as one saturated
+dependency, the calls are not independent. The formula above then does not
+hold, and hedging cannot help. The paper says the technique "is effective only
+when the latency phenomena that causes variability does not tend to
+simultaneously affect multiple request replicas."
+
+A hedged request sends a second copy to another replica when the first has
+not answered after a delay, and uses whichever answers first. Dean and
+Barroso defer the second copy until the first has been outstanding past the
+95th-percentile latency, which "limits the additional load to approximately
+5%". The client then "cancels remaining outstanding requests once the first
+result is received" ([Tail at Scale][tail-scale]). Naive versions
+"typically add unacceptable additional load", so the delay and the cap
+matter.
+
+gRPC has the same idea as client policy. `hedgingPolicy` takes `maxAttempts`
+(values above 5 are capped at 5) and `hedgingDelay`. With `retryThrottling`,
+hedges are sent only while the server's token count is above half of
+`max_tokens` ([gRPC request hedging][grpc-hedge]). The page lists Java only.
+It says C++ is "not yet available" and Go "not yet supported".
+
+Envoy sets hedging per route. `hedge_on_per_try_timeout` sends the hedged
+request when a try times out. It needs a RetryPolicy that retries at least one
+error code and sets a maximum number of retries ([Envoy hedging][envoy-hedge];
+[route proto][envoy-hedge-proto]). Envoy does not cancel the original request.
+The first good response wins.
+
+A hedge is a second execution of the call. This is reasoning, not a cited
+fact: hedge only calls that are safe to run twice, which is the same test as
+for a retry. The retry arithmetic (64 attempts from three layers of three
+retries each) and the budget that caps concurrent retries are in
+[02.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md). [Step
+17][retry-budget] shows that budget at work.
+
+The cost, with the lab's numbers (arithmetic, not run):
+
+- A hedge at the call's p95 adds about 5 percent load. At 38 per second that
+  is 39.9 per second, rho = 0.84, still below the knee.
+- At the knee, 43 per second becomes 45.2 per second, rho = 0.95, past the
+  knee. The hedge then moves the Pod into the region where the 48 per second
+  step had p95 681 ms and 16 dropped iterations.
+- A hedge delay frozen at a quiet-hour p95 is worse. The p95 at 10 per second
+  was 63 ms. At 43 per second the p50 is 78 ms, so more than half the calls
+  pass 63 ms and hedge. The load is then at least 43 x 1.5 = 64.5 per second,
+  or 1.36 C. The over run at 62 per second (step 19s) had p95 1967 ms and 108
+  dropped iterations. So take the delay from a live percentile, and cap the
+  hedged share, as gRPC's token count does.
+- The paper reports a larger effect. Reading 1,000 keys from 100 servers, a
+  hedge after a 10 ms delay cut the 99.9th percentile from 1,800 ms to 74 ms
+  "while sending just 2% more requests" ([Tail at Scale][tail-scale]). That is
+  their result and it was not reproduced here. Their client cancels the losing
+  copy. The lab's handler is a sleep (step 19q) that runs to the end even when
+  the client has left, so a hedge against it would pay the full cost of the
+  second copy.
+- With 10 calls, each hedged at p95, a request adds 0.5 calls on average
+  (10 x 5 percent).
+
+What to do:
+
+1. Set the request's SLO, then derive the per-call percentile from it.
+2. Plan every backend below its own knee, not at it.
+3. Hedge only idempotent reads, with a live delay and a cap.
+4. Measure the result with an open model, never a closed one (see coordinated
+   omission above).
+
+Not run: a fan-out, a hedge. The lab has one single-worker Pod and no caller
+that fans out or cancels. A test would need two or more replicas, a client
+that can cancel, and a fan-out caller. The numbers in this subsection are
+arithmetic on the sweep and on the cited sources.
 
 #### N+1 and zone loss, as arithmetic
 
@@ -3176,6 +3373,29 @@ The lab did not run the items below. Each one names the source it relies on.
   Steps 19a to 19o already ran them, with the Cluster Autoscaler on kwok fake
   nodes. See [Spend it](#spend-it), [Measure it](#measure-it) and [Raise it
   before the peak](#raise-it-before-the-peak). This part does not repeat them.
+- **A fan-out or a hedge.** The lab has one single-worker Pod and no caller
+  that fans out or cancels. The fan-out and hedge figures in [tail
+  amplification](#tail-amplification-and-hedged-requests) are arithmetic on
+  the step 19t sweep and on the [Dean and Barroso paper][tail-scale]. A real
+  test needs two or more replicas, a client that can cancel, and a caller that
+  fans out.
+- **Several workers, several Pods, or bursty arrivals.** The lab ran one
+  worker, with k6's evenly spaced arrivals. The M/M/1 and Kingman figures in
+  [utilisation and waiting time](#utilisation-and-waiting-time) are formulas
+  ([Bristol][bristol-q], [Zukerman][zukerman]), not runs. A multi-worker Pod,
+  several replicas behind one balancer and Poisson arrivals are other curves,
+  to be measured with the method of the knee.
+- **Little's and Kingman's original papers.** [Little 1961][little61] and
+  [Kingman 1961][kingman61] were not opened. The text relies on their
+  bibliographic records and on the statements of the laws in Bristol and
+  Zukerman. The [Dean and Barroso paper][tail-scale] is quoted from the
+  [author's copy][tail-scale-pdf], because the publisher's pages refuse
+  automated fetches.
+- **Hedging in Envoy's retry budget, Istio and Envoy Gateway.** Whether
+  Envoy's retry budget counts hedged requests was not checked. Nor was
+  whether Istio or Envoy Gateway expose hedging, or what the `HedgePolicy`
+  fields `initial_requests` and `additional_request_chance` do. The text
+  makes no claim about them.
 
 ## How it works under the hood
 
@@ -3322,6 +3542,12 @@ nodes         = ceil(pods / pods_per_node)        # N+1: one more node
 pods per zone = ceil(pods / (zones - 1))          # survive the loss of a zone
 ```
 
+```
+wait multiplier = 1 / (1 - rho)     # M/M/1, random arrivals
+request slow    = 1 - (1 - q)^n     # n calls, each slow with chance q
+hedge at p95    = about 5 percent extra load
+```
+
 Checklist:
 
 - [ ] Requests derived from **measured** p95/peak usage, not guessed
@@ -3344,6 +3570,8 @@ Checklist:
 - [ ] Node count checked for N+1 and for the loss of a zone
 - [ ] Volume exhaustion alerts use `predict_linear` on a gauge, with a static
   alert beside them
+- [ ] Utilisation per backend below the measured knee, not near 100 percent
+- [ ] Hedges only for idempotent calls, with a live delay and a cap
 
 ## Test your understanding
 
@@ -3499,6 +3727,35 @@ Checklist:
 
     </details>
 
+11. **At about 90 percent utilisation the lab's p95 was 373 ms, against 127 ms
+    at 80 percent. Why does ten more points cost so much, and what does M/M/1
+    say against what the lab saw?**
+    <details><summary>Show answer</summary>
+
+    The wait is a multiplier, 1/(1 - rho): 5 times the service time at 80
+    percent and 10 times at 90 percent. M/M/1 with random arrivals puts the p95
+    at 315 ms for 80 percent and 666 ms for 90 percent. The lab saw 127 and 373
+    ms. Its arrivals were regular, not Poisson. With ca = 0, Kingman's form
+    halves the wait, and the means it gives are 63 and 122 ms. The lab's knee
+    rule, the first rate whose p95 is above three times the lowest, puts the
+    knee at 43 per second. See
+    [utilisation and waiting time](#utilisation-and-waiting-time).
+
+    </details>
+
+12. **A request calls 10 backends, each slow 1 time in 100. What share of
+    requests is slow, which call percentile must meet a request p99, and what
+    does a hedge at p95 cost at the knee?**
+    <details><summary>Show answer</summary>
+
+    9.6 percent of requests are slow, from 1 - 0.99^10. A request p99 over 10
+    calls needs each call at about its p99.9. A hedge at p95 adds about 5
+    percent, so 43 per second becomes 45.2 per second, rho 0.95. That is past
+    the knee, the region the hedge was meant to cure. See
+    [tail amplification](#tail-amplification-and-hedged-requests).
+
+    </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.13: Autoscaling** (right-sizing,
@@ -3525,7 +3782,12 @@ Checklist:
   [thresholds][k6-thr] page, Gil Tene's [How NOT to Measure
   Latency][tene] and his [mechanical-sympathy thread][tene-thread], the
   Prometheus [`predict_linear`][prom-fn] entry, and the kubernetes-mixin
-  [storage alerts][mixin-storage].
+  [storage alerts][mixin-storage]. For queueing and the tail: [Little
+  1961][little61], [Bristol, Simple queueing models][bristol-q], [Zukerman,
+  ch. 17 on Kingman's formula][zukerman], [Kingman 1961][kingman61], [Dean and
+  Barroso, The Tail at Scale][tail-scale] ([author's PDF][tail-scale-pdf]),
+  [gRPC request hedging][grpc-hedge], and [Envoy request
+  hedging][envoy-hedge].
 
 [opencost-cloud-costs]: https://www.opencost.io/docs/configuration/#cloud-costs
 [pod-priority]: https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/
@@ -3553,3 +3815,13 @@ Checklist:
 [k8s-emptydir]: https://kubernetes.io/docs/reference/storage/volume-types/#emptydir
 [k8s-metrics]: https://kubernetes.io/docs/reference/instrumentation/metrics/
 [obs-route]: 01-observability-metrics.md#how-it-works-under-the-hood
+[little61]: https://doi.org/10.1287/opre.9.3.383
+[bristol-q]: https://people.maths.bris.ac.uk/~maajg/teaching/iqn/queues.pdf
+[zukerman]: https://arxiv.org/abs/1307.2968
+[kingman61]: https://doi.org/10.1017/S0305004100036094
+[tail-scale]: https://research.google/pubs/pub40801/
+[tail-scale-pdf]: https://www.barroso.org/publications/TheTailAtScale.pdf
+[grpc-hedge]: https://grpc.io/docs/guides/request-hedging/
+[envoy-hedge]: https://www.envoyproxy.io/docs/envoy/v1.40.0/intro/arch_overview/http/http_routing
+[envoy-hedge-proto]: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/route/v3/route_components.proto
+[retry-budget]: ../02-networking/08-grpc-streaming-and-gateway-resilience.md#step-17-a-retry-budget
