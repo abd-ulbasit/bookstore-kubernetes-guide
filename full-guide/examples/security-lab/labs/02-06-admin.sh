@@ -128,30 +128,34 @@ expect() {
 echo '## step 6a: install the CRD and the agent, both pinned and checked'
 run <<'CMD'
 curl -fsSL -o "$work/cnp-crd.yaml" https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/2383f0113b952c1573e8f168a5caa073d26c83fc/config/crd/experimental/policy.networking.k8s.io_clusternetworkpolicies.yaml
-echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.yaml" | (cd "$work" && sha256sum -c -)
-kubectl apply -f "$work/cnp-crd.yaml"
+echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.yaml" | (cd "$work" && sha256sum -c -) &&
+kubectl apply -f "$work/cnp-crd.yaml" &&
 kubectl wait --for=condition=Established crd/clusternetworkpolicies.policy.networking.k8s.io --timeout=60s
 CMD
-# Silent gate: the run block prints the check and goes on. The lab stops if the
-# file is not the pinned one. The file is kept, because the exit trap deletes
-# what was applied by running kubectl delete -f on it.
+# The apply in the block above runs only if the check before it passes (the &&
+# chain). This silent gate stops the lab if the file is not the pinned one, and
+# removes it: nothing was applied from it, and the exit trap runs kubectl
+# delete -f on whatever file is there.
 echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.yaml" | (cd "$work" && sha256sum -c -) >/dev/null 2>&1 \
-  || { echo "cnp-crd.yaml does not match its pinned SHA-256; stopping" >&2; exit 1; }
+  || { rm -f "$work/cnp-crd.yaml"; echo "cnp-crd.yaml does not match its pinned SHA-256; stopping" >&2; exit 1; }
 run <<'CMD'
 kubectl get crd clusternetworkpolicies.policy.networking.k8s.io -o jsonpath='bundle {.metadata.annotations.policy\.networking\.k8s\.io/bundle-version}, channel {.metadata.annotations.policy\.networking\.k8s\.io/channel}{"\n"}{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}'
 CMD
 run <<'CMD'
 curl -fsSL -o "$work/install-cnp.yaml" https://raw.githubusercontent.com/kubernetes-sigs/kube-network-policies/d3fc697c1acaa0c8872c262ff3e04d8299eac6b3/install-cnp.yaml
-echo "2ea55cc84fd7580d71431333056eb6e756ab82b4a69816b15570893cdc54f46e  install-cnp.yaml" | (cd "$work" && sha256sum -c -)
-sed -i 's#image: registry.k8s.io/networking/kube-network-policies:v1.1.2-npa-v1alpha2#image: registry.k8s.io/networking/kube-network-policies@sha256:42bd8ca4525be013fcb75b6c0e4db57995ffa043595604d930dd5f4f1b44c604#' "$work/install-cnp.yaml"
-grep 'image:' "$work/install-cnp.yaml"
-kubectl apply -f "$work/install-cnp.yaml"
+echo "2ea55cc84fd7580d71431333056eb6e756ab82b4a69816b15570893cdc54f46e  install-cnp.yaml" | (cd "$work" && sha256sum -c -) &&
+sed -i 's#image: registry.k8s.io/networking/kube-network-policies:v1.1.2-npa-v1alpha2#image: registry.k8s.io/networking/kube-network-policies@sha256:42bd8ca4525be013fcb75b6c0e4db57995ffa043595604d930dd5f4f1b44c604#' "$work/install-cnp.yaml" &&
+grep 'image:' "$work/install-cnp.yaml" &&
+kubectl apply -f "$work/install-cnp.yaml" &&
 kubectl -n kube-system rollout status daemonset/kube-network-policies --timeout=180s
 CMD
-# Silent gate: the block above rewrote the image line after the check, so undo
-# that one substitution before hashing the file again.
+# The rewrite and the apply in the block above run only if the check before
+# them passes (the && chain). This silent gate checks the file again: the block
+# rewrote the image line after the check, so undo that one substitution before
+# hashing. On a mismatch it removes the file, so the exit trap does not run
+# kubectl delete -f on it.
 [ "$(sed 's#image: registry.k8s.io/networking/kube-network-policies@sha256:42bd8ca4525be013fcb75b6c0e4db57995ffa043595604d930dd5f4f1b44c604#image: registry.k8s.io/networking/kube-network-policies:v1.1.2-npa-v1alpha2#' "$work/install-cnp.yaml" | sha256sum | cut -d' ' -f1)" = 2ea55cc84fd7580d71431333056eb6e756ab82b4a69816b15570893cdc54f46e ] \
-  || { echo "install-cnp.yaml does not match its pinned SHA-256; stopping" >&2; exit 1; }
+  || { rm -f "$work/install-cnp.yaml"; echo "install-cnp.yaml does not match its pinned SHA-256; stopping" >&2; exit 1; }
 run <<'CMD'
 kubectl -n kube-system get daemonset kindnet kube-network-policies
 kubectl get clusternetworkpolicy

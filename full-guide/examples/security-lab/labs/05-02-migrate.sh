@@ -206,13 +206,14 @@ esac
 export KIND_OS KIND_ARCH KIND_SHA KIND_VERSION
 run <<'CMD'
 curl -fsSL -o bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-$KIND_OS-$KIND_ARCH"
-echo "$KIND_SHA  bin/kind" | { sha256sum -c - 2>/dev/null || shasum -a 256 -c -; }
-chmod +x bin/kind
+echo "$KIND_SHA  bin/kind" | { sha256sum -c - 2>/dev/null || shasum -a 256 -c -; } && chmod +x bin/kind
 bin/kind version
 kubectl version --client
 CMD
-# Silent gate: the run block prints the check and goes on. Nothing below uses a
-# kind binary that is not the pinned one.
+# curl writes bin/kind without the execute bit, so the chmod, which runs only if
+# the check before it passes, is what makes the file runnable: on a mismatch
+# the line above cannot execute it. This silent gate stops the lab and removes
+# the file, so nothing below uses a kind binary that is not the pinned one.
 echo "$KIND_SHA  bin/kind" | { sha256sum -c - 2>/dev/null || shasum -a 256 -c -; } >/dev/null 2>&1 \
   || { rm -f bin/kind; echo "kind does not match its pinned SHA-256; stopping" >&2; exit 1; }
 expect "kind matches its published SHA-256" 'bin/kind: OK'

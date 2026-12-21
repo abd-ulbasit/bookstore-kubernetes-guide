@@ -170,14 +170,18 @@ run <<'CMD'
 curl -fsSLO https://releases.hashicorp.com/terraform/1.14.8/terraform_1.14.8_linux_amd64.zip
 curl -fsSLO https://releases.hashicorp.com/terraform/1.14.8/terraform_1.14.8_SHA256SUMS
 grep ' terraform_1.14.8_linux_amd64.zip$' terraform_1.14.8_SHA256SUMS | sha256sum -c -
+CMD
+echo "$TF_SHA  terraform_${TF_VER}_linux_amd64.zip" | sha256sum -c --quiet - && tf_ok=1 || tf_ok=0
+# Gate, before the archive is unpacked or run: terraform must be the pinned
+# build and the one HashiCorp lists. run prints each line on its own, so the
+# transcript reads the same with the block split here.
+{ [ "$tf_ok" = 1 ] && grep " terraform_${TF_VER}_linux_amd64.zip\$" "terraform_${TF_VER}_SHA256SUMS" | sha256sum -c - >/dev/null 2>&1; } \
+  || { rm -f bin/terraform "terraform_${TF_VER}_linux_amd64.zip"; echo "terraform does not match its pinned and published SHA-256; stopping" >&2; exit 1; }
+run <<'CMD'
 unzip -q -o terraform_1.14.8_linux_amd64.zip -d bin
 terraform version | head -1
 CMD
-echo "$TF_SHA  terraform_${TF_VER}_linux_amd64.zip" | sha256sum -c --quiet - && tf_ok=1 || tf_ok=0
 check 'terraform matches the checksum pinned in this script' '[ "$tf_ok" = 1 ]'
-# Silent gate: terraform must be the pinned build and the one HashiCorp lists.
-{ [ "$tf_ok" = 1 ] && grep " terraform_${TF_VER}_linux_amd64.zip\$" "terraform_${TF_VER}_SHA256SUMS" | sha256sum -c - >/dev/null 2>&1; } \
-  || { rm -f bin/terraform "terraform_${TF_VER}_linux_amd64.zip"; echo "terraform does not match its pinned and published SHA-256; stopping" >&2; exit 1; }
 run <<'CMD'
 kubectl version --client | head -1
 helm version --short
