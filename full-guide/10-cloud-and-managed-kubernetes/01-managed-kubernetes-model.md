@@ -502,10 +502,9 @@ auto-provisioning and AKS node auto-provisioning. This section adds the node
 ownership and Pod admission side. EKS Auto Mode and the node provisioning in
 AKS Automatic are both Karpenter-based.
 
-GKE operations for engineers who know EKS (<!-- link-later: 10.11 -->10.11)
-get a chapter of their own later in this Part, which is not written yet. AKS
-operations for engineers who know EKS are in
-[10.12](12-aks-for-eks-engineers.md).
+GKE operations for engineers who know EKS are in
+[10.11](11-gke-for-eks-engineers.md). AKS operations for engineers who know EKS
+are in [10.12](12-aks-for-eks-engineers.md).
 
 What was not checked, and so is not claimed:
 
