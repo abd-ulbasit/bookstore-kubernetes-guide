@@ -348,9 +348,14 @@ CMD
 
 echo '## step 3: the Ray image: pulled by digest, torch added from the 12.12 hash-pinned requirements, loaded into the workers'
 docker system df | head -2
+if docker image inspect "$RAY_BASE" >/dev/null 2>&1; then BASE_HAD=1; else BASE_HAD=0; fi # remove the base image later only if this run pulled it
 t0=$SECONDS
 docker pull -q "$RAY_BASE" >/dev/null 2>&1 || { echo "the Ray image did not pull"; exit 1; }
-echo "docker pull of the Ray image took $((SECONDS-t0)) seconds on this host (no registry mirror, cold cache)"
+if [ "$BASE_HAD" = 0 ]; then
+  echo "docker pull of the Ray image took $((SECONDS-t0)) seconds on this host (no registry mirror, cold cache)"
+else
+  echo "the Ray image was already on this host; the pull took $((SECONDS-t0)) seconds and the image is left in place"
+fi
 t0=$SECONDS
 docker build --progress=plain -t "$IMG" img >build.log 2>&1 || { tail -20 build.log; exit 1; }
 grep -E "^#[0-9]+ [0-9.]+ (torch |WARNING|ERROR|ray |[a-z.-]+ [0-9].* has requirement)" build.log | sed 's/^#[0-9]* [0-9.]* //' | head -8
@@ -361,7 +366,7 @@ n0=$(nodesz)
 t0=$SECONDS
 kind load docker-image "$IMG" --name "$CLUSTER" --nodes "$W1,$W2" >load.log 2>&1 || { tail -5 load.log; exit 1; }
 echo "kind load into the two workers took $((SECONDS-t0)) seconds; the image takes $(( $(nodesz) - n0 )) MiB unpacked in one worker's containerd store"
-docker rmi "$RAY_BASE" >/dev/null 2>&1
+[ "$BASE_HAD" = 0 ] && docker rmi "$RAY_BASE" >/dev/null 2>&1
 run <<'CMD'
 docker exec p12-23-ray-worker crictl images | grep -E 'IMAGE|p12-23-ray-torch'
 docker system df | head -2

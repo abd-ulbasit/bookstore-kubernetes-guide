@@ -868,6 +868,9 @@ The guide's own train image has no Ray, so the RayJob's Pods need the Ray base
 with the recommender's `requirements.txt` added on top. The file does not run
 until such an image exists, and this chapter labels it not run.
 
+[12.23](23-ray-on-kubernetes.md) runs a `RayJob` on KubeRay 1.8.0 with Ray
+2.61.0, on CPU, and shows the job API with and without a token.
+
 The Ray Pods carry the group label `recommender-train-ray` from their pod
 templates, so the PyTorch policy does not select them. The Ray group needs its
 own policy. It is saved as

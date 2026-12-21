@@ -12,10 +12,11 @@ The lab in this chapter is a CPU stand-in. Every Ray Pod is CPU only, and the
 lab ran on a GitHub-hosted runner (4 vCPU, about 16 GiB, no GPU). Ray Serve on
 GPUs, which the engine table of [12.19][c19] covers, and the Ray autoscaler
 against a cloud node provider are cited from upstream and were not run. The
-autoscaler the lab runs is the in-tree one that KubeRay builds in.
+autoscaler the lab runs is the in-tree one that KubeRay builds in. The lab is
+Tier A: run it only on a machine you own.
 
 **Estimated time:** ~45 min read · ~25 min hands-on (the lab is scripted; the
-runner job took 25 min 54 s)
+runner job took 25 min 56 s)
 
 **Prerequisites:**
 
@@ -62,8 +63,8 @@ own working inside the ones Kubernetes already has. That is a second place
 where a placement is decided.
 
 The head Pod's cost is measurable, so the lab measured it. The `ray-head`
-container of the elastic cluster held 690 MiB while idle (step 4). The head of
-the Ray Train cluster held 1,811 MiB while it also ran the driver (step 9).
+container of the elastic cluster held 720 MiB while idle (step 4). The head of
+the Ray Train cluster held 1,819 MiB while it also ran the driver (step 9).
 Both are cgroup readings from one runner, not upstream figures. A head sized
 for a demo does not stay small once a driver and a dashboard attach to it.
 
@@ -114,7 +115,7 @@ and the step is named, or cited from upstream.
 | The GCS Redis password in a Pod spec | A Secret read with `secretKeyRef`, a NetworkPolicy around Redis | Steps 3 and 10 |
 | An unpinned Ray image or a torch wheel nobody checked | Digest pin, `--require-hashes` | Step 1 |
 | The token travels in clear text | It does not encrypt: a closed network or TLS | Cited, not run |
-| A Serve code change rolls a new cluster and doubles the footprint | Size the quota for the surge | Step 10 |
+| A Serve code change rolls a new cluster and doubles the footprint | Size the node capacity for two clusters; under Kueue see the limit in the third diagram | Step 10 |
 
 **The job API.** The job API accepts code and runs it. CVE-2023-48022 is
 remote code execution through that API, rated 9.8 (CVSS v3.1) in [NVD][nvd],
@@ -175,7 +176,7 @@ reads that from the CRD. Write new manifests against `ray.io/v1`.
 |---|---|---|---|
 | `RayCluster` | Until you delete it | An interactive or shared cluster, and the autoscaling cluster of steps 4 and 5 | You delete it |
 | `RayJob` | One job | A batch job that needs Ray (steps 8 and 9) | `shutdownAfterJobFinishes: true` deletes the cluster |
-| `RayService` | As long as the application is served | A Ray Serve application that must upgrade without downtime (step 10) | You delete it |
+| `RayService` | As long as the application is served | A Ray Serve application that is designed to upgrade without downtime (step 10 saw no failed request in one run and one in another) | You delete it |
 
 A `RayJob` creates its own `RayCluster`, submits one job and removes the
 cluster when the job ends. The default `submissionMode` is `K8sJobMode`: the
@@ -214,8 +215,18 @@ That narrows where the operator can read Secrets, and it costs something: an
 operator that watches one set of namespaces serves only those, so a platform
 runs one per team namespace set, or accepts the cluster-wide role as a
 reviewed exception with a reason and an expiry. The recording does not print
-the Secret verbs of the scoped Role, so read them with
-`helm template ... -s templates/role.yaml` before you rely on the change.
+the Secret verbs of the scoped Role. In the scoped install the Roles come from
+`templates/multiple_namespaces_role.yaml`, so read them with this before you
+rely on the change:
+
+```bash
+helm template kuberay-operator kuberay-operator-1.8.0.tgz -n p12-23-kuberay \
+  --set singleNamespaceInstall=true --set 'watchNamespace={p12-23-ray}' \
+  -s templates/multiple_namespaces_role.yaml
+```
+
+A render of the 1.8.0 chart outside the recording shows the same six Secret
+verbs in that Role, only in the watched namespace.
 
 The operator's own container already meets the baseline: step 2 prints
 `runAsNonRoot`, `readOnlyRootFilesystem`, `seccompProfile: RuntimeDefault`,
@@ -318,10 +329,14 @@ Ray 2.55 and later) is cited, not run
 ## Ray inside a Kueue quota
 
 Kueue v0.21.1 enables three Ray integrations by default, `ray.io/rayjob`,
-`ray.io/raycluster` and `ray.io/rayservice` ([config][k-config]), and the
-lab sets exactly those three in step 2. Each object takes its queue from the
-`kueue.x-k8s.io/queue-name` label. The lab has one ClusterQueue,
-`p12-23-ray`, with a quota of 1700m CPU and 6Gi memory.
+`ray.io/raycluster` and `ray.io/rayservice` ([config][k-config]), and the lab
+sets exactly those three in step 2. Listing `frameworks` replaces Kueue's
+default list in the chart, which also holds `batch/job`, `pod`, `deployment`
+and the JobSet, MPIJob and TrainJob entries among others, so this lab's Kueue
+manages none of those. In a real cluster, keep your existing entries and add
+the three Ray ones. Each object takes its queue from the
+`kueue.x-k8s.io/queue-name` label. The lab has one ClusterQueue, `p12-23-ray`,
+with a quota of 1700m CPU and 6Gi memory.
 
 **Rules for a RayJob.** Kueue owns `spec.suspend` on a RayJob: its webhook
 creates the object suspended, and Kueue unsuspends it when the Workload is
@@ -391,9 +406,9 @@ and sets its Workload's `Evicted` condition to `Preempted`. The RayJob goes to
 RayCluster and the submitter Job of a suspended RayJob, and a RayJob that is
 unsuspended starts as a new one ([source][kr-rayjob-ctl]), so a preempted
 RayJob keeps nothing that lived in its Pods. A job that must not lose its
-progress writes checkpoints outside the cluster, which chapter 12.21
-<!-- link-later: 12.21 --> covers. Step 8 shows the Workload, the event and
-the RayJob.
+progress writes checkpoints to storage that survives the node, which chapter
+12.21 <!-- link-later: 12.21 --> covers. Step 8 shows the Workload, the event
+and the RayJob.
 
 ## Placement groups and gang admission
 
@@ -414,7 +429,7 @@ calls this gang scheduling, and Ray Train and Ray Tune use placement groups.
 
 Step 5 runs three groups on nodes with one CPU each. `PACK` of two 1-CPU
 bundles is a preference: the autoscaler adds a second worker (the quota
-allows it) and the group is ready on two nodes after 15 s. `STRICT_PACK` of
+allows it) and the group is ready on two nodes after 19 s. `STRICT_PACK` of
 the same two bundles needs both on one node, no node has two CPUs, and the
 autoscaler says "No available node types can fulfill placement group
 requests". The group stays `PENDING`. `STRICT_SPREAD` of three bundles needs
@@ -476,14 +491,18 @@ sequenceDiagram
   end
 ```
 
-The third diagram is a RayService upgrade. A change to
-`spec.rayClusterConfig` uses the default `NewCluster` strategy: a second
-RayCluster is built beside the first, and traffic moves when it is ready.
-The beta `NewClusterWithIncrementalUpgrade` strategy needs a Gateway API
-controller and is cited, not run. The lab's RayService carries no queue
-label, so Kueue did not count either cluster. With the label, both clusters
-would hold quota from t1 to t4 ([Kueue's RayService guide][k-rayservice]),
-so the quota has to cover the surge.
+The third diagram is a RayService upgrade. A change to `spec.rayClusterConfig`
+uses the default `NewCluster` strategy: a second RayCluster is built beside
+the first, and traffic moves when it is ready. The beta
+`NewClusterWithIncrementalUpgrade` strategy needs a Gateway API controller and
+is cited, not run. The lab's RayService carries no queue label, so Kueue did
+not count either cluster. Kueue's guide warns about this combination for an
+elastic RayService: its workload slices track one active cluster, so
+`NewCluster` and `NewClusterWithIncrementalUpgrade` leave the new cluster's
+Pods gated and it never starts ([Kueue's RayService guide][k-rayservice],
+"Rolling upgrades limitation"). The guide says to use `upgradeStrategy.type:
+None` or in-place updates there. How Kueue counts a non-elastic RayService
+during a `NewCluster` upgrade is not documented, and this lab did not run it.
 
 ```text
 RayService, change to spec.rayClusterConfig (NewCluster strategy)
@@ -537,8 +556,10 @@ here, and so are `train.py` and `serve_app.py`.
 
 ### Lab header
 
-**Lab tier:** A (kind), CPU only. **Recording:** a runner recording, not the
-lab host: [run 50859527412][run-url].
+**Tier:** A (kind), CPU only. Run it only on a machine you own. The script
+builds its own kind cluster, `p12-23-ray`, and refuses a remote Docker engine
+or a kubectl context that is not a kind cluster. **Recording:** a runner
+recording, not the lab host: [run 50902039768][run-url].
 
 - The recording header reads "0 nodes" because the generic runner job gave
   the script no cluster. The script builds its own, one control plane and two
@@ -565,21 +586,23 @@ lab host: [run 50859527412][run-url].
 - Cost: nothing. No cloud account is used. The script needs a local Docker
   engine and refuses a remote one (`DOCKER_HOST` set, or a Docker context
   that points elsewhere).
-- Time, on this one runner: the script took 25 min 54 s. Pulling the Ray
-  image took 22 s, the build 59 s, `kind load` into the two workers 79 s, the
-  cluster was ready after 50 s and the first RayCluster after 23 s.
+- Time, on this one runner: the runner job took 25 min 56 s, of which the lab
+  step took 25 min 40 s. Pulling the Ray image took 22 s, the build 67 s,
+  `kind load` into the two workers 84 s, the cluster was ready after 40 s and
+  the first RayCluster after 28 s. The script removes the base image only if
+  it pulled it.
 - Image size, amd64: 861 MiB of compressed layers for the base image (the
   registry manifest), 1,106 MiB for the built image as `docker` reports it,
   and 4,331 MiB unpacked in one worker's containerd store.
-- Footprint: the three node containers together read 4.2 GiB at the
-  RayService upgrade (control plane 1.57 GiB, workers 1.59 and 1.09 GiB),
-  3.6 GiB on one node during Ray Train, and 2.5 GiB at the end with the
-  cluster idle. `/proc/pressure/memory` read `avg10=0.00` at all four
+- Footprint: the three node containers together read 5.6 GiB during Ray
+  Train (control plane 1.34 GiB, workers 3.65 and 0.60 GiB), 4.3 GiB at the
+  RayService upgrade (1.60, 1.60 and 1.07 GiB), and 2.5 GiB at the end with
+  the cluster idle. `/proc/pressure/memory` read `avg10=0.00` at all four
   snapshots. Per Pod, from the cgroup, and the sizing table, are in step 11.
   Memory of the host beyond the node containers was not measured, so this
   chapter cannot say that the lab fits a smaller machine than the 16 GiB
-  runner. Allow about 6 GiB free for the whole script (an estimate from the
-  4.2 GiB peak, not a measurement). Ray Train and the RayService upgrade are
+  runner. Allow about 7 GiB free for the whole script (an estimate from the
+  5.6 GiB peak, not a measurement). Ray Train and the RayService upgrade are
   the heaviest steps, so a smaller machine would fail there first. That was
   not tried.
 - Cleanup: the script deletes the cluster and the built image when it exits,
@@ -590,7 +613,7 @@ lab host: [run 50859527412][run-url].
   is disposable and a runner's disk is slow. A crash can lose the latest
   writes. Never copy it to a cluster that keeps state.
 
-The recording is run 4 of 4, and all 8 checks in the script passed, with
+The recording is run 5 of 5, and all 8 checks in the script passed, with
 `checks failed: 0`. What did not work on the way, all fixed:
 
 - The quota was short. Kueue counts the autoscaler sidecar and a third
@@ -604,7 +627,7 @@ The recording is run 4 of 4, and all 8 checks in the script passed, with
   home paths in a transcript. They moved to `/opt/app`, which `PYTHONPATH`
   names.
 - The head's first memory limit was 2 GiB, and the Ray Train head peaked at
-  1,815 MiB, so the limit is now 3 GiB.
+  1,822 MiB, so the limit is now 3 GiB.
 
 ### 1. The tools, the cluster and the image
 
@@ -674,7 +697,7 @@ nodes:
   - {role: worker, image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}
 ```
 
-The cluster was ready after 50 seconds. The workers still read `NotReady` in
+The cluster was ready after 40 seconds. The workers still read `NotReady` in
 the first listing, which is copied as printed:
 
 ```bash
@@ -707,9 +730,9 @@ of the image each way:
 ```
 docker pull of the Ray image took 22 seconds on this host (no registry mirror, cold cache)
 torch 2.15.0+cpu ray 2.61.0
-docker build took 59 seconds
+docker build took 67 seconds
 as docker reports them: the base image 861 MiB, the built image 1106 MiB (the registry manifest of the base sums to 861 MiB of compressed layers for linux/amd64)
-kind load into the two workers took 79 seconds; the image takes 4331 MiB unpacked in one worker's containerd store
+kind load into the two workers took 84 seconds; the image takes 4331 MiB unpacked in one worker's containerd store
 ```
 
 The image is loaded into the workers. This is one worker's containerd store:
@@ -721,7 +744,7 @@ docker exec p12-23-ray-worker crictl images | grep -E 'IMAGE|p12-23-ray-torch'
 <!-- gate: output -->
 ```
 IMAGE                                           TAG                  IMAGE ID            SIZE
-docker.io/library/p12-23-ray-torch              2.61.0               99fa9cbce88a7       1.16GB
+docker.io/library/p12-23-ray-torch              2.61.0               3930aefc574ec       1.16GB
 ```
 
 ```bash
@@ -999,7 +1022,12 @@ dashboard port, and a client Pod reaches only the Serve port.
 The API server allow needs one address. The script reads it from the
 `kubernetes` EndpointSlice of the default namespace and writes it into the
 policy. `192.0.2.10` below is a documentation address that stands for it:
-replace it with the one your cluster lists.
+replace it with the one your cluster lists. This is the command:
+
+```bash
+kubectl get endpointslices -l kubernetes.io/service-name=kubernetes \
+  -o jsonpath='{.items[0].endpoints[0].addresses[0]}'
+```
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -1066,7 +1094,17 @@ spec:
 
 The script makes a random Redis password and stores it in a Secret named
 `redis-password` in both the Redis and the Ray namespace. It also makes a
-`ray-token` Secret for step 9. The lab never prints them.
+`ray-token` Secret for step 9. The lab never prints them. The three commands
+are these, with `$RPW` holding the random password:
+
+```bash
+kubectl -n p12-23-redis create secret generic redis-password \
+  --from-literal=password="$RPW"
+kubectl -n p12-23-ray create secret generic redis-password \
+  --from-literal=password="$RPW"
+kubectl -n p12-23-ray create secret generic ray-token \
+  --from-literal=auth_token="$(head -c 32 /dev/urandom | base64)"
+```
 
 This Redis keeps nothing. The `--save ""` and `--appendonly no` arguments
 turn off snapshots and the append-only file, and the data volume is an
@@ -1176,6 +1214,9 @@ The autoscaler `env` values are the ones Kueue's guide recommends with a
 quota. The head has `num-cpus: "0"`, so no task runs on it. The head is the
 one Pod that mounts a token, because the autoscaler sidecar calls the API.
 
+This manifest has no `authOptions`, so its job API is open to the group
+label, as step 6 shows. Step 9 and the Quick Reference add the token.
+
 ```yaml
 apiVersion: ray.io/v1
 kind: RayCluster
@@ -1242,7 +1283,7 @@ does not echo the apply. The output is:
 <!-- gate: output -->
 ```
 raycluster.ray.io/elastic created
-the RayCluster was ready after 23 seconds
+the RayCluster was ready after 28 seconds
 ```
 
 The head asks for 500m CPU, the autoscaler sidecar 100m and one worker
@@ -1256,7 +1297,7 @@ kubectl -n p12-23-ray get raycluster elastic
 <!-- gate: output -->
 ```
 NAME      DESIRED WORKERS   AVAILABLE WORKERS   CPUS   MEMORY   GPUS   STATUS   AGE
-elastic   1                 1                   1      1792Mi   0      ready    23s
+elastic   1                 1                   1      1792Mi   0      ready    27s
 ```
 
 ```bash
@@ -1266,7 +1307,7 @@ kubectl -n p12-23-ray get workload -o custom-columns=NAME:.metadata.name,QUEUE:.
 <!-- gate: output -->
 ```
 NAME                       QUEUE   ADMITTED
-raycluster-elastic-7ffcd   ray     True
+raycluster-elastic-505ae   ray     True
 ```
 
 ```bash
@@ -1276,8 +1317,8 @@ kubectl -n p12-23-ray get pods -l ray.io/cluster=elastic -o custom-columns=NAME:
 <!-- gate: output -->
 ```
 NAME                           STATUS    NODE
-elastic-head-f2jnv             Running   p12-23-ray-worker
-elastic-workers-worker-mqd9s   Running   p12-23-ray-worker2
+elastic-head-kxr7f             Running   p12-23-ray-worker2
+elastic-workers-worker-97bpc   Running   p12-23-ray-worker
 ```
 
 ```bash
@@ -1290,7 +1331,7 @@ cpu=1100m memory=1984Mi
 ```
 
 The variable `H` in the next commands holds the head Pod's name,
-`elastic-head-f2jnv` in this run. Read `ray status` from the head:
+`elastic-head-kxr7f` in this run. Read `ray status` from the head:
 
 ```bash
 kubectl -n p12-23-ray exec $H -c ray-head -- ray status
@@ -1298,14 +1339,14 @@ kubectl -n p12-23-ray exec $H -c ray-head -- ray status
 
 <!-- gate: output -->
 ```
-======== Autoscaler status: 2026-12-21 09:43:45.192824 ========
+======== Autoscaler status: 2026-12-21 13:42:23.468822 ========
 Node status
 ---------------------------------------------------------------
 Active:
  (no active nodes)
 Idle:
- 1 headgroup
  1 workers
+ 1 headgroup
 Pending:
  (no pending nodes)
 Recent failures:
@@ -1330,9 +1371,9 @@ The script then reads each container's memory from its cgroup:
 ```
 check: the RayCluster is admitted: ok
 -- memory of each Pod container, from its cgroup
-elastic-head-f2jnv/ray-head                                    current   690 MiB  peak   805 MiB
-elastic-head-f2jnv/autoscaler                                  current   126 MiB  peak   236 MiB
-elastic-workers-worker-mqd9s/ray-worker                        current   307 MiB  peak   311 MiB
+elastic-head-kxr7f/ray-head                                    current   720 MiB  peak   836 MiB
+elastic-head-kxr7f/autoscaler                                  current   134 MiB  peak   244 MiB
+elastic-workers-worker-97bpc/ray-worker                        current   304 MiB  peak   308 MiB
 ```
 
 ### 5. Placement groups against the quota
@@ -1357,10 +1398,10 @@ kubectl -n p12-23-ray exec $H -c ray-head -- python /opt/app/pg_demo.py PACK 2 1
 
 <!-- gate: output -->
 ```
-(autoscaler +2s) Tip: use `ray status` to view detailed cluster status. To disable these messages, set RAY_SCHEDULER_EVENTS=0.
-(autoscaler +2s) Adding 1 node(s) of type workers.
-(autoscaler +2s) Resized to 2 CPUs.
-placement group PACK: 2 bundles of 1 CPU, state=CREATED, bundles placed on 2 Ray node(s), after 15s
+(autoscaler +3s) Tip: use `ray status` to view detailed cluster status. To disable these messages, set RAY_SCHEDULER_EVENTS=0.
+(autoscaler +3s) Adding 1 node(s) of type workers.
+(autoscaler +3s) Resized to 2 CPUs.
+placement group PACK: 2 bundles of 1 CPU, state=CREATED, bundles placed on 2 Ray node(s), after 19s
 ```
 
 `STRICT_PACK` is a deliberate ask that cannot be met. No node has two CPUs,
@@ -1373,11 +1414,11 @@ kubectl -n p12-23-ray exec $H -c ray-head -- python /opt/app/pg_demo.py STRICT_P
 
 <!-- gate: output -->
 ```
-(autoscaler +1s) Tip: use `ray status` to view detailed cluster status. To disable these messages, set RAY_SCHEDULER_EVENTS=0.
-(autoscaler +1s) No available node types can fulfill placement group requests (detail=2fa79dc48e049449807a12cabe4102000000:STRICT_PACK|PENDING): {'CPU': 1.0}*2. Add suitable node types to this cluster to resolve this issue.
-(autoscaler +6s) No available node types can fulfill placement group requests (detail=2fa79dc48e049449807a12cabe4102000000:STRICT_PACK|PENDING): {'CPU': 1.0}*2. Add suitable node types to this cluster to resolve this issue.
-(autoscaler +11s) No available node types can fulfill placement group requests (detail=2fa79dc48e049449807a12cabe4102000000:STRICT_PACK|PENDING): {'CPU': 1.0}*2. Add suitable node types to this cluster to resolve this issue.
-(autoscaler +16s) No available node types can fulfill placement group requests (detail=2fa79dc48e049449807a12cabe4102000000:STRICT_PACK|PENDING): {'CPU': 1.0}*2. Add suitable node types to this cluster to resolve this issue.
+(autoscaler +3s) Tip: use `ray status` to view detailed cluster status. To disable these messages, set RAY_SCHEDULER_EVENTS=0.
+(autoscaler +3s) No available node types can fulfill placement group requests (detail=22e5a4784971aa303c664fbf02ed02000000:STRICT_PACK|PENDING): {'CPU': 1.0}*2. Add suitable node types to this cluster to resolve this issue.
+(autoscaler +8s) No available node types can fulfill placement group requests (detail=22e5a4784971aa303c664fbf02ed02000000:STRICT_PACK|PENDING): {'CPU': 1.0}*2. Add suitable node types to this cluster to resolve this issue.
+(autoscaler +14s) No available node types can fulfill placement group requests (detail=22e5a4784971aa303c664fbf02ed02000000:STRICT_PACK|PENDING): {'CPU': 1.0}*2. Add suitable node types to this cluster to resolve this issue.
+(autoscaler +19s) No available node types can fulfill placement group requests (detail=22e5a4784971aa303c664fbf02ed02000000:STRICT_PACK|PENDING): {'CPU': 1.0}*2. Add suitable node types to this cluster to resolve this issue.
 placement group STRICT_PACK: 2 bundles of 1 CPU, state=PENDING, bundles placed on 0 Ray node(s), after 20s
 ```
 
@@ -1391,9 +1432,9 @@ kubectl -n p12-23-ray get pods -l ray.io/cluster=elastic,ray.io/node-type=worker
 
 <!-- gate: output -->
 ```
-elastic-workers-worker-mqd9s 1/1 Running
-elastic-workers-worker-nsjz9 1/1 Running
-elastic-workers-worker-vljdn 0/1 SchedulingGated
+elastic-workers-worker-97bpc 1/1 Running
+elastic-workers-worker-nfwc2 1/1 Running
+elastic-workers-worker-xjkqp 0/1 SchedulingGated
 ```
 
 ```bash
@@ -1402,9 +1443,9 @@ kubectl -n p12-23-ray get workload -o jsonpath='{range .items[*]}{.metadata.name
 
 <!-- gate: output -->
 ```
-raycluster-elastic-69ca1  admitted=False  couldn't assign flavors to pod set workers: insufficient unused quota for cpu in flavor p12-23-default, 400m more needed
-raycluster-elastic-7ffcd  admitted=True  Quota reserved in ClusterQueue p12-23-ray
-raycluster-elastic-b884b  admitted=True  Quota reserved in ClusterQueue p12-23-ray
+raycluster-elastic-505ae  admitted=True  Quota reserved in ClusterQueue p12-23-ray
+raycluster-elastic-7b6c0  admitted=True  Quota reserved in ClusterQueue p12-23-ray
+raycluster-elastic-94328  admitted=False  couldn't assign flavors to pod set workers: insufficient unused quota for cpu in flavor p12-23-default, 400m more needed
 ```
 
 ```bash
@@ -1426,9 +1467,9 @@ kubectl -n p12-23-ray exec $H -c ray-head -- cat /tmp/pg-spread.log
 
 <!-- gate: output -->
 ```
-(autoscaler +4s) Tip: use `ray status` to view detailed cluster status. To disable these messages, set RAY_SCHEDULER_EVENTS=0.
-(autoscaler +4s) Adding 1 node(s) of type workers.
-(autoscaler +4s) Resized to 3 CPUs.
+(autoscaler +2s) Tip: use `ray status` to view detailed cluster status. To disable these messages, set RAY_SCHEDULER_EVENTS=0.
+(autoscaler +2s) Adding 1 node(s) of type workers.
+(autoscaler +2s) Resized to 3 CPUs.
 placement group STRICT_SPREAD: 3 bundles of 1 CPU, state=PENDING, bundles placed on 0 Ray node(s), after 60s
 ```
 
@@ -1448,12 +1489,12 @@ kubectl -n p12-23-ray get pods -l ray.io/cluster=elastic --no-headers | awk '{pr
 
 <!-- gate: output -->
 ```
-elastic-head-f2jnv 2/2 Running
-elastic-workers-worker-vljdn 1/1 Running
+elastic-head-kxr7f 2/2 Running
+elastic-workers-worker-xjkqp 1/1 Running
 ```
 
 The cluster is back at one worker. The two workers that had run
-(`mqd9s` and `nsjz9`) are gone, and the Pod that had been gated, `vljdn`, is
+(`97bpc` and `nfwc2`) are gone, and the Pod that had been gated, `xjkqp`, is
 the one left, now `1/1 Running`. The recording shows the end state, not the
 order in which the quota was freed and the gate lifted, so it does not show
 the pending-node timeout removing a gated Pod.
@@ -1464,10 +1505,10 @@ and the third was held back:
 <!-- gate: output -->
 ```
 -- footprint: elastic cluster: two workers have run, the third was held back
-p12-23-ray-control-plane  1.241GiB / 15.61GiB  cpu 9.41%
-p12-23-ray-worker  1.294GiB / 15.61GiB  cpu 8.42%
-p12-23-ray-worker2  819.9MiB / 15.61GiB  cpu 3.79%
-psi some avg10=0.00 avg60=0.00 avg300=0.00 total=506472
+p12-23-ray-control-plane  1.248GiB / 15.61GiB  cpu 13.99%
+p12-23-ray-worker  808.6MiB / 15.61GiB  cpu 7.31%
+p12-23-ray-worker2  1.308GiB / 15.61GiB  cpu 6.74%
+psi some avg10=0.00 avg60=0.00 avg300=0.00 total=596477
 ```
 
 The quota counts requests, not what Ray would like to schedule. A placement
@@ -1548,11 +1589,11 @@ new head:
 
 <!-- gate: output -->
 ```
-a new head Pod was ready after 34 seconds
-head before: elastic-head-f2jnv
-head after:  elastic-head-56pcn
-workers before: elastic-workers-worker-vljdn:Running 
-workers after:  elastic-workers-worker-vljdn:Running 
+a new head Pod was ready after 35 seconds
+head before: elastic-head-kxr7f
+head after:  elastic-head-vvcm6
+workers before: elastic-workers-worker-xjkqp:Running
+workers after:  elastic-workers-worker-xjkqp:Running
 ```
 
 `$H2` is the new head's name. The `look` command asks the new head for the
@@ -1570,7 +1611,7 @@ counter is gone: Failed to look up actor with name 'counter'. This could because
 check: the actor was lost with the head (no GCS fault tolerance): ok
 ```
 
-The new head was ready after 34 seconds. The worker Pod kept its name and
+The new head was ready after 35 seconds. The worker Pod kept its name and
 stayed `Running`, and Ray still counts two alive nodes. The named actor is
 gone. A detached actor outlives its driver, but its registration lived in the
 GCS of the old head, and nothing kept it. Ray's guide says a restarted head
@@ -1602,7 +1643,7 @@ kubectl apply --dry-run=server -f low-a.yaml -o jsonpath='the webhook sets suspe
 the webhook sets suspend=true on creation
 ```
 
-The script applies `low-a`, and the RayJob is `RUNNING` 29 seconds later:
+The script applies `low-a`, and the RayJob is `RUNNING` 32 seconds later:
 
 ```bash
 kubectl apply -f low-a.yaml
@@ -1612,7 +1653,7 @@ kubectl apply -f low-a.yaml
 ```
 rayjob.ray.io/low-a created
 
-low-a was RUNNING 29 seconds after the apply
+low-a was RUNNING 32 seconds after the apply
 ```
 
 ```bash
@@ -1621,11 +1662,11 @@ kubectl -n p12-23-ray get rayjob,raycluster,pods -o wide --no-headers | awk '{pr
 
 <!-- gate: output -->
 ```
-rayjob.ray.io/low-a RUNNING Running low-a-qqzg9
-raycluster.ray.io/low-a-qqzg9 1 1 1
-pod/low-a-b2n24 1/1 Running 0
-pod/low-a-qqzg9-head-gk5hc 1/1 Running 0
-pod/low-a-qqzg9-workers-worker-9fcs6 1/1 Running 0
+rayjob.ray.io/low-a RUNNING Running low-a-5v97l
+raycluster.ray.io/low-a-5v97l 1 1 1
+pod/low-a-5v97l-head-rmkt5 1/1 Running 0
+pod/low-a-5v97l-workers-worker-gxzwc 1/1 Running 0
+pod/low-a-9q8kc 1/1 Running 0
 ```
 
 The Workload has priority 100 and is admitted. Its PodSets are the head, the
@@ -1638,7 +1679,7 @@ kubectl -n p12-23-ray get workload -o custom-columns=NAME:.metadata.name,PRIORIT
 <!-- gate: output -->
 ```
 NAME                 PRIORITY   ADMITTED
-rayjob-low-a-7b339   100        True
+rayjob-low-a-b9a63   100        True
 ```
 
 ```bash
@@ -1647,10 +1688,12 @@ kubectl -n p12-23-ray get workload -o jsonpath='{range .items[*]}{.metadata.name
 
 <!-- gate: output -->
 ```
-rayjob-low-a-7b339 PodSets: head workers submitter
+rayjob-low-a-b9a63 PodSets: head workers submitter
 ```
 
-The first line of the job log holds a Pod IP and is left out:
+The submitter's log, read as soon as the RayJob showed `RUNNING`, ends with
+the submitter's own hints and not with the job's output. Its last three
+lines are these:
 
 ```bash
 kubectl -n p12-23-ray logs job/low-a --tail=3
@@ -1658,10 +1701,15 @@ kubectl -n p12-23-ray logs job/low-a --tail=3
 
 <!-- gate: output -->
 ```
-# ...
-JOB task ran on low-a-qqzg9-workers-worker-9fcs6
-JOB heartbeat 0
+2026-12-21 13:47:32,235 INFO cli.py:339 -- Request the job to be stopped:
+2026-12-21 13:47:32,235 INFO cli.py:341 -- ray job stop low-a-vvhn7
+2026-12-21 13:47:34,490 INFO cli.py:42 -- Job submission server address: http://low-a-5v97l-head-svc.p12-23-ray.svc.cluster.local:8265
 ```
+
+The submitter reached the head's job API at the Service address, and the
+RayJob is `RUNNING`. The recording does not show a line of the job itself.
+An earlier recording of the script did (a task that ran on the worker and
+a heartbeat), and this one read the log too early.
 
 Now `high-b` is applied, and it needs the quota `low-a` holds. The script
 reports that `low-a` was suspended in the same second:
@@ -1684,8 +1732,8 @@ kubectl -n p12-23-ray get workload -o custom-columns=NAME:.metadata.name,PRIORIT
 <!-- gate: output -->
 ```
 NAME                  PRIORITY   ADMITTED   EVICTED
-rayjob-high-b-283cf   1000       False      <none>
-rayjob-low-a-7b339    100        True       Preempted
+rayjob-high-b-a8e57   1000       False      <none>
+rayjob-low-a-b9a63    100        True       Preempted
 ```
 
 That listing is a snapshot from the second of the eviction. The Workload of
@@ -1698,7 +1746,7 @@ kubectl -n p12-23-ray get events --field-selector reason=Preempted -o custom-col
 
 <!-- gate: output -->
 ```
-Preempted   Preempted to accommodate a workload (UID: 9ceff028-c45b-4673-b8c5-6539ed814070, JobUID: 77cdf92f-92ee-4c74-8f62-23514eb587ac) due to prioritization in the ClusterQueue; preemptor path: /p1
+Preempted   Preempted to accommodate a workload (UID: ba5e0fa9-1e09-45dd-ad71-ad68b1951cb6, JobUID: c0490ed2-a88d-4993-810d-51ee45620cd5) due to prioritization in the ClusterQueue; preemptor path: /p1
 ```
 
 ```bash
@@ -1718,7 +1766,7 @@ script checks it, and reports when `high-b` finished:
 <!-- gate: output -->
 ```
 check: low-a was preempted: ok
-high-b SUCCEEDED 36 seconds after it was applied
+high-b SUCCEEDED 43 seconds after it was applied
 ```
 
 ```bash
@@ -1738,18 +1786,19 @@ kubectl -n p12-23-ray get workload -o custom-columns=NAME:.metadata.name,PRIORIT
 <!-- gate: output -->
 ```
 NAME                  PRIORITY   ADMITTED
-rayjob-high-b-283cf   1000       True
-rayjob-low-a-7b339    100        True
+rayjob-high-b-a8e57   1000       True
+rayjob-low-a-b9a63    100        True
 ```
 
-`high-b` is `Complete` and `SUCCEEDED` 36 seconds after its apply, and
-`low-a` is admitted again and `RUNNING`. The recording does not show how far
-`low-a` had got, so it does not show what the eviction cost it. KubeRay's
-controller deletes the RayCluster and the submitter Job of a suspended
-RayJob and starts a new cluster when it is unsuspended
-([source][kr-rayjob-ctl]), so state that lived in the Pods is gone. A job
-that must not lose its progress needs checkpoints outside the cluster, as
-step 9 and chapter 12.21 <!-- link-later: 12.21 --> do.
+`high-b` is `Complete` and `SUCCEEDED` 43 seconds after its apply, and `low-a`
+is admitted again and `RUNNING`. The recording does not show how far `low-a`
+had got, so it does not show what the eviction cost it. KubeRay's controller
+deletes the RayCluster and the submitter Job of a suspended RayJob and starts
+a new cluster when it is unsuspended ([source][kr-rayjob-ctl]), so state that
+lived in the Pods is gone. A job that must not lose its progress needs
+checkpoints on storage that survives the node, which step 9's single
+ReadWriteOnce volume is not: step 9 shows only the resume mechanism. Chapter
+12.21 <!-- link-later: 12.21 --> covers it.
 
 ### 9. Ray Train on two CPU workers, and a worker killed
 
@@ -1912,7 +1961,7 @@ spec:
 ```
 
 The script applies `train.yaml`, which the transcript does not echo. Epoch 4
-is reached 71 seconds after the apply. The script then calls the job API from
+is reached 78 seconds after the apply. The script then calls the job API from
 a Pod with the group label, first without the token and then with the token
 it reads from the `ray-token` Secret. The token is never printed. The script
 also reads the memory of each Pod from its cgroup:
@@ -1920,25 +1969,25 @@ also reads the memory of each Pod from its cgroup:
 <!-- gate: output -->
 ```
 rayjob.ray.io/train created
-epoch 4 was reached 71 seconds after the apply
+epoch 4 was reached 78 seconds after the apply
 -- the job API of this cluster, from a group member
 HTTP 401 Unauthorized
-with the token, exit 0 ["2026-12-21 09:54:41,776\tINFO cli.py:600 -- [JobDetails(type=<JobType.SUBMISSION: 'SUBMISSI"]
+with the token, exit 0 ["2026-12-21 13:53:48,493\tINFO cli.py:600 -- [JobDetails(type=<JobType.SUBMISSION: 'SUBMISSI"]
 -- memory of each Pod container while training
-train-rvlb6-head-qcn5g/ray-head                                current  1811 MiB  peak  1815 MiB
-train-rvlb6-workers-worker-kgc8p/ray-worker                    current   743 MiB  peak   747 MiB
-train-rvlb6-workers-worker-qp5xw/ray-worker                    current   629 MiB  peak   633 MiB
+train-58kmr-head-kvsvf/ray-head                                current  1819 MiB  peak  1822 MiB
+train-58kmr-workers-worker-6sccv/ray-worker                    current   750 MiB  peak   754 MiB
+train-58kmr-workers-worker-86x8d/ray-worker                    current   630 MiB  peak   634 MiB
 -- footprint: Ray Train: head, two workers, a submitter
-p12-23-ray-control-plane  1.326GiB / 15.61GiB  cpu 9.44%
-p12-23-ray-worker  3.622GiB / 15.61GiB  cpu 18.51%
-p12-23-ray-worker2  610.5MiB / 15.61GiB  cpu 3.52%
-psi some avg10=0.00 avg60=0.02 avg300=0.00 total=627017
+p12-23-ray-control-plane  1.335GiB / 15.61GiB  cpu 13.00%
+p12-23-ray-worker  3.645GiB / 15.61GiB  cpu 20.45%
+p12-23-ray-worker2  599.4MiB / 15.61GiB  cpu 5.13%
+psi some avg10=0.00 avg60=0.02 avg300=0.00 total=735185
 ```
 
 A group member, the kind of Pod that was let in at step 6, now gets `401
 Unauthorized` without the token and `exit 0` with it. The NetworkPolicy
 decides who can reach the port, and the token decides who can submit. The head
-peaked at 1,815 MiB of its 3Gi limit and the two workers at 747 and 633 MiB,
+peaked at 1,822 MiB of its 3Gi limit and the two workers at 754 and 634 MiB,
 and one worker node held 3.6 GiB.
 
 Then the script deletes one worker with no grace period, a deliberate step:
@@ -1951,9 +2000,9 @@ kubectl -n p12-23-ray delete pod $WK --grace-period=0 --force
 <!-- gate: output -->
 ```
 Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
-pod "train-rvlb6-workers-worker-kgc8p" force deleted from p12-23-ray namespace
+pod "train-58kmr-workers-worker-6sccv" force deleted from p12-23-ray namespace
 
-the run ended 66 seconds after the kill: suspend= deployment=Running job=SUCCEEDED
+the run ended 63 seconds after the kill: suspend= deployment=Running job=SUCCEEDED
 ```
 
 The job log is filtered to the lines that matter. The `sed` in the command
@@ -1968,8 +2017,8 @@ kubectl -n p12-23-ray logs job/train | grep -E 'TRAIN rank=0 epoch=|start_epoch|
 ```
 (TrainController pid=527) Attempting to start training worker group of size 2 with the following resources: [{'CPU': 1}] * 2
 (TrainController pid=527) Started training worker group of size 2: 
-(RayTrainWorker pid=120, ip=10.244.2.17) TRAIN rank=1 world=2 start_epoch=0 resumed=False
 (RayTrainWorker pid=121, ip=10.244.2.16) TRAIN rank=0 world=2 start_epoch=0 resumed=False
+(RayTrainWorker pid=122, ip=10.244.2.18) TRAIN rank=1 world=2 start_epoch=0 resumed=False
 (RayTrainWorker pid=121, ip=10.244.2.16) TRAIN rank=0 epoch=0 loss=0.2311
 (RayTrainWorker pid=121, ip=10.244.2.16) TRAIN rank=0 epoch=1 loss=0.1743
 (RayTrainWorker pid=121, ip=10.244.2.16) TRAIN rank=0 epoch=2 loss=0.1501
@@ -1982,14 +2031,13 @@ kubectl -n p12-23-ray logs job/train | grep -E 'TRAIN rank=0 epoch=|start_epoch|
 (TrainController pid=527) Graceful shutdown of backend failed. This is expected if one of the workers has crashed.
 (TrainController pid=527) Attempting to start training worker group of size 2 with the following resources: [{'CPU': 1}] * 2
 (TrainController pid=527) Started training worker group of size 2: 
-(RayTrainWorker pid=179, ip=10.244.2.17) TRAIN rank=0 world=2 start_epoch=7 resumed=True
-(RayTrainWorker pid=120, ip=10.244.2.19) TRAIN rank=1 world=2 start_epoch=7 resumed=True
-(RayTrainWorker pid=179, ip=10.244.2.17) TRAIN rank=0 epoch=7 loss=0.0763
-(RayTrainWorker pid=179, ip=10.244.2.17) TRAIN rank=0 epoch=8 loss=0.0489
-(RayTrainWorker pid=179, ip=10.244.2.17) TRAIN rank=0 epoch=9 loss=0.0428
-(RayTrainWorker pid=179, ip=10.244.2.17) TRAIN rank=0 epoch=10 loss=0.0415
-(RayTrainWorker pid=179, ip=10.244.2.17) TRAIN rank=0 epoch=11 loss=0.0431
-TRAIN finished: {'epoch': 11, 'loss': 0.043130431324243546}
+(RayTrainWorker pid=189, ip=10.244.2.16) TRAIN rank=0 world=2 start_epoch=8 resumed=True
+(RayTrainWorker pid=119, ip=10.244.2.19) TRAIN rank=1 world=2 start_epoch=8 resumed=True
+(RayTrainWorker pid=189, ip=10.244.2.16) TRAIN rank=0 epoch=8 loss=0.0676
+(RayTrainWorker pid=189, ip=10.244.2.16) TRAIN rank=0 epoch=9 loss=0.0427
+(RayTrainWorker pid=189, ip=10.244.2.16) TRAIN rank=0 epoch=10 loss=0.0370
+(RayTrainWorker pid=189, ip=10.244.2.16) TRAIN rank=0 epoch=11 loss=0.0379
+TRAIN finished: {'epoch': 11, 'loss': 0.03787781298160553}
 ```
 
 The script's two checks for this step both pass:
@@ -2003,14 +2051,17 @@ check: the restarted workers resumed from a checkpoint: ok
 - `[FailurePolicy] RETRY` is the retry. Ray Train shut the worker group down
   and started a group of two again. The log also says `Graceful shutdown of
   backend failed. This is expected if one of the workers has crashed.`
-- The restarted group printed `start_epoch=7 resumed=True` on both ranks, so
-  it restored the checkpoint of epoch 6. Rank 0 had already printed epoch 7
-  (`loss=0.0790`) before the kill, so epoch 7 ran twice: the second run
-  printed `loss=0.0763`. The work repeated is the work since the last
+- The restarted group printed `start_epoch=8 resumed=True` on both ranks, so
+  it restored the checkpoint of epoch 7. Rank 0 had printed epoch 7
+  (`loss=0.0790`) before the kill, and Ray Train had registered that
+  checkpoint, so no epoch ran twice in this recording. That depends on where
+  the kill lands. An earlier recording of the same script (runner [run
+  50859527412][run-prev]) resumed at `start_epoch=7` from the checkpoint of
+  epoch 6, and epoch 7 ran twice. The work repeated is the work since the last
   checkpoint Ray Train had registered. The recording does not show why the
-  checkpoint of epoch 7 was not that one.
+  checkpoint of epoch 7 was registered in one run and not in the other.
 - The run used one of its two allowed restarts. `TRAIN finished` printed,
-  the job reports `SUCCEEDED`, and the run ended 66 seconds after the kill.
+  the job reports `SUCCEEDED`, and the run ended 63 seconds after the kill.
 
 Ray Train expects all workers to write to the same persistent storage. On
 more than one node that means cloud storage or a shared filesystem, and
@@ -2049,7 +2100,9 @@ app = Hello.bind()
 ```
 
 The RayService has no queue label and no autoscaler, so Kueue did not count
-it. Everything else follows the baseline. `hello-v1.yaml` in full:
+it. It also has no `authOptions`, so its job API is open to the group label,
+as step 6 shows for `elastic`. Step 9 and the Quick Reference add the token.
+Everything else follows the baseline. `hello-v1.yaml` in full:
 
 ```yaml
 apiVersion: ray.io/v1
@@ -2119,7 +2172,7 @@ kubectl apply -f hello-v1.yaml
 ```
 rayservice.ray.io/hello created
 
-the RayService was Ready after 31 seconds
+the RayService was Ready after 38 seconds
 ```
 
 ```bash
@@ -2129,10 +2182,10 @@ kubectl -n p12-23-ray get rayservice,raycluster,pods -o wide --no-headers | awk 
 <!-- gate: output -->
 ```
 rayservice.ray.io/hello Running 1 
-raycluster.ray.io/hello-6dwt4 1 1 1
+raycluster.ray.io/hello-g4qpn 1 1 1
 pod/client 1/1 Running 0
-pod/hello-6dwt4-head-rq76b 1/1 Running 0
-pod/hello-6dwt4-workers-worker-7bwqx 1/1 Running 0
+pod/hello-g4qpn-head-pxn47 1/1 Running 0
+pod/hello-g4qpn-workers-worker-csmm5 1/1 Running 0
 ```
 
 The head writes its GCS state to Redis under the prefix `RAY<namespace>@`,
@@ -2160,8 +2213,8 @@ same detached actor as in step 7:
 <!-- gate: output -->
 ```
 -- memory of each Pod container, RayService with one worker
-hello-6dwt4-head-rq76b/ray-head                                current  1083 MiB  peak  1183 MiB
-hello-6dwt4-workers-worker-7bwqx/ray-worker                    current   543 MiB  peak   547 MiB
+hello-g4qpn-head-pxn47/ray-head                                current  1079 MiB  peak  1280 MiB
+hello-g4qpn-workers-worker-csmm5/ray-worker                    current   542 MiB  peak   547 MiB
 ```
 
 ```bash
@@ -2175,13 +2228,13 @@ counter created, counts: [1, 2, 3]
 ```
 
 Then it deletes the head Pod, a deliberate step, while a request loop in the
-`client` Pod keeps calling the Serve Service about nine times a second (736
+`client` Pod keeps calling the Serve Service about nine times a second (733
 requests in 80 s):
 
 <!-- gate: output -->
 ```
--- deleting the head Pod hello-6dwt4-head-rq76b (deliberate); the request loop keeps running
-a new head Pod was ready after 43 seconds
+-- deleting the head Pod hello-g4qpn-head-pxn47 (deliberate); the request loop keeps running
+a new head Pod was ready after 44 seconds
 ```
 
 ```bash
@@ -2190,8 +2243,8 @@ kubectl -n p12-23-ray get pods -l ray.io/cluster=$RC1 --no-headers | awk '{print
 
 <!-- gate: output -->
 ```
-hello-6dwt4-head-g8xcr 1/1 Running 0
-hello-6dwt4-workers-worker-7bwqx 1/1 Running 0
+hello-g4qpn-head-m4sd4 1/1 Running 0
+hello-g4qpn-workers-worker-csmm5 1/1 Running 0
 ```
 
 ```bash
@@ -2206,7 +2259,7 @@ counter still there, next count: 4
 check: the actor survived the head with GCS fault tolerance: ok
 ```
 
-This is the opposite of step 7. The new head was ready after 43 seconds, the
+This is the opposite of step 7. The new head was ready after 44 seconds, the
 named actor was found again, and its count continued at 4. What GCS fault
 tolerance kept is the actor's registration: the actor's process stayed alive
 on the worker, and its state with it ([Ray's guide][r-gcs-ft] says actor state
@@ -2215,7 +2268,7 @@ lists v1 and no `ERR` line:
 
 <!-- gate: output -->
 ```
-answer v1     736 requests, first at +0s, last at +80s
+answer v1     733 requests, first at +0s, last at +80s
 # The request loop's log is cut here: a fresh loop for the upgrade.
 ```
 
@@ -2234,7 +2287,7 @@ rayservice.ray.io/hello configured
 
 <!-- gate: output -->
 ```
-a second RayCluster exists after 5 seconds
+a second RayCluster exists after 6 seconds
 ```
 
 The status names the active and the pending cluster:
@@ -2245,33 +2298,42 @@ kubectl -n p12-23-ray get rayservice hello -o jsonpath='active={.status.activeSe
 
 <!-- gate: output -->
 ```
-active=hello-6dwt4 pending=hello-7l6z8
+active=hello-g4qpn pending=hello-wd8bq
 ```
 
 At that point two RayClusters stand, each with a head and a worker, and the
-three node containers read 4.2 GiB together, the highest of the four
-snapshots:
+three node containers read 4.3 GiB together. Only the Ray Train snapshot
+of step 9, at 5.6 GiB, was higher:
 
 <!-- gate: output -->
 ```
 -- footprint: RayService during the upgrade: two RayClusters, each with a head and a worker
-p12-23-ray-control-plane  1.566GiB / 15.61GiB  cpu 22.97%
-p12-23-ray-worker  1.588GiB / 15.61GiB  cpu 18.37%
-p12-23-ray-worker2  1.088GiB / 15.61GiB  cpu 17.09%
-psi some avg10=0.00 avg60=0.00 avg300=0.00 total=627019
+p12-23-ray-control-plane  1.597GiB / 15.61GiB  cpu 31.10%
+p12-23-ray-worker  1.602GiB / 15.61GiB  cpu 25.03%
+p12-23-ray-worker2  1.073GiB / 15.61GiB  cpu 21.81%
+psi some avg10=0.00 avg60=0.00 avg300=0.00 total=735186
 ```
 
-The switch is done and the old cluster is gone after 132 seconds. The loop
-saw one failed request, at +33 s, and no answer at all between +33 s and
-+36 s. Before that 311 answers said `v1`, and after it 995 said `v2`:
+The switch is done and the old cluster is gone after 144 seconds. The loop
+sends one request about every 0.1 s with a client timeout of 2 s, and counts
+what comes back. In this recording 361 answers said `v1`, then 1,047 said
+`v2`, with no failed request. The last `v1` and the first `v2` both came at
++40 s, so the recording shows no gap at the switch:
 
 <!-- gate: output -->
 ```
-the switch was done and the old cluster gone after 132 seconds
-answer ERR      1 requests, first at +33s, last at +33s
-answer v1     311 requests, first at +0s, last at +33s
-answer v2     995 requests, first at +36s, last at +143s
+the switch was done and the old cluster gone after 144 seconds
+answer v1     361 requests, first at +0s, last at +40s
+answer v2    1047 requests, first at +40s, last at +155s
 ```
+
+That is the zero downtime upgrade that Ray documents for a RayService. It
+is one run, and another run of the same script did not match it. The earlier
+recording (runner [run 50859527412][run-prev]) saw one failed request at
++33 s and no answer from +33 s to +36 s, in 1,307 requests, and its
+recording does not show why. So read the upgrade as designed to avoid
+downtime, with a switch that can cost a request or a few seconds, and set
+your own client timeouts and retries for it.
 
 ```bash
 kubectl -n p12-23-ray get raycluster --no-headers | awk '{print $1, $2}'
@@ -2279,7 +2341,7 @@ kubectl -n p12-23-ray get raycluster --no-headers | awk '{print $1, $2}'
 
 <!-- gate: output -->
 ```
-hello-7l6z8 1
+hello-wd8bq 1
 
 check: traffic moved to v2: ok
 ```
@@ -2314,14 +2376,14 @@ This is recording step 15. The table collects the cgroup readings of steps
 
 | Container | CPU request | Memory request | Memory limit | Current | Peak |
 |---|---|---|---|---|---|
-| elastic head, `ray-head` | 500m | 1Gi | 3Gi | 690 | 805 |
-| elastic head, `autoscaler` | 100m | 192Mi | 384Mi | 126 | 236 |
-| elastic worker | 500m | 768Mi | 1536Mi | 307 | 311 |
-| Ray Train head | 500m | 1Gi | 3Gi | 1,811 | 1,815 |
-| Ray Train workers | 500m | 768Mi | 1536Mi | 743 and 629 | 747 and 633 |
+| elastic head, `ray-head` | 500m | 1Gi | 3Gi | 720 | 836 |
+| elastic head, `autoscaler` | 100m | 192Mi | 384Mi | 134 | 244 |
+| elastic worker | 500m | 768Mi | 1536Mi | 304 | 308 |
+| Ray Train head | 500m | 1Gi | 3Gi | 1,819 | 1,822 |
+| Ray Train workers | 500m | 768Mi | 1536Mi | 750 and 630 | 754 and 634 |
 | Ray Train submitter | 50m | 192Mi | 384Mi | not captured | not captured |
-| RayService head | 500m | 1Gi | 3Gi | 1,083 | 1,183 |
-| RayService worker | 500m | 768Mi | 1536Mi | 543 | 547 |
+| RayService head | 500m | 1Gi | 3Gi | 1,079 | 1,280 |
+| RayService worker | 500m | 768Mi | 1536Mi | 542 | 547 |
 
 The three node containers read 2.5 GiB when the script ended, with the
 cluster idle, and the script reported no failed check:
@@ -2329,25 +2391,25 @@ cluster idle, and the script reported no failed check:
 <!-- gate: output -->
 ```
 -- footprint: end of the run
-p12-23-ray-control-plane  1.527GiB / 15.61GiB  cpu 9.60%
-p12-23-ray-worker  518.3MiB / 15.61GiB  cpu 4.51%
-p12-23-ray-worker2  482.7MiB / 15.61GiB  cpu 3.04%
-psi some avg10=0.00 avg60=0.00 avg300=0.00 total=640531
+p12-23-ray-control-plane  1.552GiB / 15.61GiB  cpu 99.60%
+p12-23-ray-worker  524.3MiB / 15.61GiB  cpu 2.58%
+p12-23-ray-worker2  470.2MiB / 15.61GiB  cpu 2.82%
+psi some avg10=0.00 avg60=0.00 avg300=0.00 total=762516
 
 checks failed: 0
 done
 ```
 
-The head is the large Pod in every run: 690 MiB idle, 1,083 MiB in the
-RayService, 1,811 MiB while Ray Train ran. The recording does not
+The head is the large Pod in every run: 720 MiB idle, 1,079 MiB in the
+RayService, 1,819 MiB while Ray Train ran. The recording does not
 break the head's memory down by process, so the figures show how big it
-gets and not why. The three Pods of the Train step peaked at 3,195 MiB
-together (1,815 + 747 + 633), and the two RayClusters of the upgrade held two
+gets and not why. The three Pods of the Train step peaked at 3,210 MiB
+together (1,822 + 754 + 634), and the two RayClusters of the upgrade held two
 heads and two workers at once.
 
 Size from the peak column and not from the request. The Train head asks for
-1Gi, peaked at 1,815 MiB and is limited to 3Gi, so it is a Burstable Pod
-([01.03][c0103]). The first limit of 2Gi left a margin of 233 MiB over that
+1Gi, peaked at 1,822 MiB and is limited to 3Gi, so it is a Burstable Pod
+([01.03][c0103]). The first limit of 2Gi left a margin of 226 MiB over that
 peak, which is why the lab uses 3Gi. Set your own limits from your own
 measurements, with a margin. The lab also sets `object-store-memory` to
 104857600 bytes (100 MiB) on the head and on each worker, and these peaks
@@ -2388,11 +2450,17 @@ names the page to check first.
 - **`spec.idleTerminationOptions`, and a RayService under Kueue.** The lab's
   clusters were deleted by the script, and its RayService carried no queue
   label ([release notes][kuberay], [Kueue's RayService guide][k-rayservice]).
+  That includes the guide's limit that an elastic RayService under Kueue
+  cannot use the `NewCluster` upgrade, and how Kueue counts a non-elastic
+  RayService during one.
 - **RayJob `HTTPMode` and sidecar submission, `RayCronJob` (alpha), and the
   Volcano and Workload-Aware Scheduling integrations.** The lab uses the
   default `K8sJobMode` ([release notes][kuberay]).
-- **Ray History Server, node event forwarding and node label delivery.** Alpha
-  features of v1.8.0 outside this chapter ([release notes][kuberay]).
+- **Ray History Server, node event forwarding and node label delivery.** The
+  History Server is beta in the release notes, behind the alpha
+  `RayClusterHistoryServer` gate, off by default. The other two sit behind
+  gates that are off in the recording. All three are outside this chapter
+  ([release notes][kuberay]).
 
 ## How it works under the hood
 
@@ -2401,8 +2469,9 @@ Services and Jobs.
 
 **The RayCluster.** The operator creates one head Pod and the worker Pods of
 each entry in `workerGroupSpecs`, and a Service in front of the head. The
-recording shows its names: `elastic-head-svc` for the dashboard and job API
-and `hello-serve-svc` for Serve. It keeps the Pods matched to the spec.
+lab script reaches the head through `elastic-head-svc` for the dashboard and
+job API and Serve through `hello-serve-svc`. The recording does not list the
+Services. The operator keeps the Pods matched to the spec.
 
 **The autoscaler.** With `enableInTreeAutoscaling: true`, the head Pod gets
 an autoscaler sidecar. The head container aggregates the workload's resource
@@ -2426,8 +2495,9 @@ submitter Job deleted, and an unsuspended one starts again
 Changing `spec.serveConfigV2` re-applies the Serve config in place. Changing
 `spec.rayClusterConfig` creates the pending cluster, and when it is ready the
 Serve Service moves to it and the old cluster is deleted. That is the
-zero-downtime upgrade of step 10. The fields the autoscaler owns do not start
-one.
+zero downtime upgrade of step 10. It is designed to avoid downtime, and the
+lab saw no failed request in one run and one in another. The fields the
+autoscaler owns do not start one.
 
 **Kueue.** Kueue wraps each Ray object in a Workload. The head and each
 worker group are one PodSet each, and a RayJob adds `submitter`, up to 18 in
@@ -2468,12 +2538,15 @@ creates a Secret whose key is `auth_token` and sets `RAY_AUTH_MODE` and
 > so an upgrade changes nothing about the open API until you set it
 > ([release notes][kuberay]).
 
-> **In production:** Put the quota above the largest placement group and the
-> upgrade surge. A RayService under a queue label holds two RayClusters during
-> an upgrade, and a placement group only places among nodes that exist. Keep
-> Ray's numbers and Kueue's equal: the lab tells Ray `num-cpus: "1"` for a
-> worker whose Pod requests 500m, so Ray sees twice the CPU that Kueue
-> counts. Make the two match in a cluster you keep.
+> **In production:** Put the quota above the largest placement group. A
+> placement group only places among nodes that exist. If you put an elastic
+> RayService under a queue label, set `upgradeStrategy.type: None` or update
+> it in place: Kueue's workload slices track one active cluster, so a
+> `NewCluster` upgrade leaves the new cluster's Pods gated ([Kueue's
+> RayService guide][k-rayservice]). Keep Ray's numbers and Kueue's equal: the
+> lab tells Ray `num-cpus: "1"` for a worker whose Pod requests 500m, so Ray
+> sees twice the CPU that Kueue counts. Make the two match in a cluster you
+> keep.
 
 > **In production:** Give Redis high availability and persistence. The lab's
 > Redis is one Pod with no persistence, so if it restarts the GCS state is
@@ -2645,7 +2718,9 @@ spec:
       redisPassword: {valueFrom: {secretKeyRef: {name: redis-password, key: password}}}
 ```
 
-Leave `externalStorageNamespace` unset, so each RayCluster gets its UID.
+Leave `externalStorageNamespace` unset, so each RayCluster gets its UID. The
+`authOptions` line in this fragment was not run on a RayService: the
+recorded RayService of step 10 has none. Step 9 ran it on a RayJob's cluster.
 
 ### Checklist
 
@@ -2654,8 +2729,9 @@ Leave `externalStorageNamespace` unset, so each RayCluster gets its UID.
 - The chart is checked against its SHA-256, the operator and Ray images are
   pinned by digest, and the operator is installed with
   `singleNamespaceInstall` and `watchNamespace`.
-- Every RayJob, RayCluster and RayService carries a queue label, and every
-  RayJob sets `shutdownAfterJobFinishes: true` and a deadline.
+- Every RayJob and RayCluster carries a queue label, and every RayJob sets
+  `shutdownAfterJobFinishes: true` and a deadline. Give a RayService a queue
+  label only after you have read Kueue's limit on its upgrade strategy.
 - Every RayCluster sets `authOptions.mode: token`, no Pod sets
   `RAY_AUTH_MODE` to `disabled`, and no Service of type LoadBalancer fronts
   the head.
@@ -2685,9 +2761,9 @@ Leave `externalStorageNamespace` unset, so each RayCluster gets its UID.
 4. Kueue preempts `low-a` for a higher-priority RayJob. What does `low-a` keep
    from its first run, and why?
 
-5. A Ray Train run loses a worker during epoch 7. After the restart the log
-   shows epoch 7 again. Why did that epoch run twice, and what decides how
-   much work is repeated?
+5. A Ray Train run loses a worker after rank 0 printed epoch 7. One run
+   restarts at `start_epoch=8` and another at `start_epoch=7`. Why do they
+   differ, and what decides how much work is repeated?
 
 6. GCS fault tolerance is on, and the head Pod is killed while an actor holds
    a counter. What does the new head keep, and what does it not keep? Which
@@ -2732,14 +2808,17 @@ Leave `externalStorageNamespace` unset, so each RayCluster gets its UID.
    RayJob reported `Suspended`. KubeRay's controller deletes the RayCluster
    and the submitter Job of a suspended RayJob and starts afresh when it is
    unsuspended. The recording shows `low-a` `RUNNING` again and does not show
-   how far it had got. Anything it must keep has to live outside the cluster,
-   on a volume or in object storage, like the checkpoint claim of step 9.
+   how far it had got. Anything it must keep has to live on storage that
+   survives the node, such as object storage or a replicated volume. Step 9's
+   single ReadWriteOnce claim is not that: it shows only the resume mechanism.
 
-5. The restarted group began at `start_epoch=7`, so the checkpoint it restored
-   was the one after epoch 6. Rank 0 had printed epoch 7 before the worker
-   died, and no registered checkpoint covered it, so the restart ran it
-   again. The work repeated is the work since the last checkpoint Ray Train
-   registered. Checkpoint more often to repeat less.
+5. `start_epoch` is one past the last checkpoint Ray Train had registered
+   when the worker died. The recording restarted at `start_epoch=8`, so the
+   checkpoint after epoch 7 was registered and nothing was repeated. The
+   earlier recording restarted at `start_epoch=7`: the checkpoint after
+   epoch 6 was the last one registered, so epoch 7, which rank 0 had already
+   printed, ran again. The work repeated is the work since the last
+   registered checkpoint. Checkpoint more often to repeat less.
    `FailureConfig(max_failures=N)` only sets how many restarts are allowed.
 
 6. It keeps the actor's registration, because the GCS tables are in Redis, so
@@ -2766,8 +2845,10 @@ Leave `externalStorageNamespace` unset, so each RayCluster gets its UID.
    namespace. The scoped install renders two Roles and two RoleBindings, and
    the operator starts with `--watch-namespace p12-23-ray`. The CRDs stay
    cluster scoped. The recording does not print the Secret verbs of the
-   scoped Role, so render it with `helm template ... -s templates/role.yaml`
-   and read them before you rely on it.
+   scoped Role, so render it from `templates/multiple_namespaces_role.yaml`
+   (the command is in the section on the operator's RBAC) and read them before
+   you rely on it. The same six verbs appear there, only in the watched
+   namespace.
 
 ## Further reading
 
@@ -2827,7 +2908,8 @@ Leave `externalStorageNamespace` unset, so each RayCluster gets its UID.
 [k-raycluster]: https://github.com/kubernetes-sigs/kueue/blob/v0.21.1/site/content/en/docs/tasks/run/rayclusters.md
 [k-rayservice]: https://github.com/kubernetes-sigs/kueue/blob/v0.21.1/site/content/en/docs/tasks/run/rayservices.md
 [k-elastic]: https://github.com/kubernetes-sigs/kueue/blob/v0.21.1/site/content/en/docs/concepts/elastic_workload.md
-[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50859527412
+[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50902039768
+[run-prev]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50859527412
 [moritz]: https://www.usenix.org/conference/osdi18/presentation/moritz
 [arxiv]: https://arxiv.org/abs/1712.05889
 [kr-start]: https://docs.ray.io/en/latest/cluster/kubernetes/getting-started.html
