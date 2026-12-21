@@ -1,0 +1,324 @@
+# Runner recording for 11-advanced-production-patterns/16-partitions-pauses-and-fencing.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50853729180 (attempt 1)
+# Commit: fc62cb42e84ed802cbb0c903311b63313b721874
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/11-16.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 0: the lab cluster, the tools and the etcd image the node already holds
+$ kubectl config current-context; kubectl version --client | head -1; kind version; helm version --short; docker version --format 'docker {{.Server.Version}}'
+kind-bookstore
+Client Version: v1.37.2
+kind v0.33.0 go1.26.7 linux/amd64
+v3.22.1+gd6c1a0e
+docker 29.4.2
+
+$ kubectl get nodes -o wide --no-headers | awk '{print $1, $2, $5}'
+docker exec $NODE crictl images | grep -E '^(IMAGE|registry.k8s.io/etcd )'
+bookstore-control-plane Ready v1.37.0
+IMAGE                                           TAG                  IMAGE ID            SIZE
+registry.k8s.io/etcd                            3.7.0-0              270fbeb697171       22.3MB
+
+## step 1: build the client, the checker and the elector in a pinned golang container; load the image
+$ docker build -q -t $TOOLS "$SRC" >/dev/null && docker images $TOOLS --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+kind load docker-image $TOOLS --name $CL >/dev/null 2>&1; docker exec $NODE crictl images | grep -E '^(IMAGE|docker.io/library/p11-16-tools) '
+p11-16-tools:lab 74.6MB
+IMAGE                                           TAG                  IMAGE ID            SIZE
+docker.io/library/p11-16-tools                  lab                  9f8abc8fbbc3d       19.1MB
+
+## step 2: three etcd members with mutual TLS, in a restricted namespace behind default-deny policies
+$ yaml_apply ns.yaml
+kubectl -n $E create secret generic etcd-pki --from-file=ca.crt=pki/ca.crt --from-file=tls.crt=pki/member.crt --from-file=tls.key=pki/member.key
+kubectl -n $A create secret generic client-pki --from-file=ca.crt=pki/ca.crt --from-file=tls.crt=pki/client.crt --from-file=tls.key=pki/client.key
+yaml_apply netpol.yaml
+yaml_apply etcd.yaml
+kubectl -n $E rollout status statefulset/etcd --timeout=240s
+namespace/p11-16-etcd created
+namespace/p11-16-apps created
+secret/etcd-pki created
+secret/client-pki created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/allow-peers created
+networkpolicy.networking.k8s.io/allow-clients created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/allow-etcd created
+networkpolicy.networking.k8s.io/allow-apiserver created
+serviceaccount/etcd created
+service/etcd created
+statefulset.apps/etcd created
+Waiting for 3 pods to be ready...
+Waiting for 2 pods to be ready...
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 3 new pods have been updated...
+
+$ ec etcd-0 member list -w json | jq -r '.members[] | "\(.name) learner=\(.isLearner // false) \(.clientURLs[0])"'
+for p in etcd-0 etcd-1 etcd-2; do st $p; done
+etcd-1 learner=false https://etcd-1.etcd.p11-16-etcd.svc:2379
+etcd-2 learner=false https://etcd-2.etcd.p11-16-etcd.svc:2379
+etcd-0 learner=false https://etcd-0.etcd.p11-16-etcd.svc:2379
+etcd-0: hasLeader=true isLeader=true raftTerm=2
+etcd-1: hasLeader=true isLeader=false raftTerm=2
+etcd-2: hasLeader=true isLeader=false raftTerm=2
+
+# the minority in this lab will be etcd-1, a follower; the majority is etcd-0 and etcd-2
+
+## step 3: a clean history, every client on every member, and the checker
+$ wc -l < clean.jsonl; head -3 clean.jsonl
+551
+{"client":0,"group":"seed","kind":"put","key":"/p11-16/hist/k0","arg":"init-0","ok":true,"call":1797872982184926013,"return":1797872983215197160}
+{"client":0,"group":"seed","kind":"put","key":"/p11-16/hist/k1","arg":"init-1","ok":true,"call":1797872983215269619,"return":1797872983216617361}
+{"client":0,"group":"seed","kind":"put","key":"/p11-16/hist/k2","arg":"init-2","ok":true,"call":1797872983216644925,"return":1797872983217668815}
+
+$ cat clean.jsonl | docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 $TOOLS /checker; echo exit=$?
+history: 551 operations, 0 reads that failed and were left out, 0 reads skipped by -skip-mode
+/p11-16/hist/k0: 191 operations: linearizable
+/p11-16/hist/k1: 167 operations: linearizable
+/p11-16/hist/k2: 193 operations: linearizable
+exit=0
+
+## step 4: does a NetworkPolicy cut an established flow?
+## step 4a (deliberate): a new connection to etcd-0:2380 from a Pod outside the peer policy is refused
+$ kubectl -n $E exec probe -- sh -c "nc -z -w 3 etcd-0.$SVC 2380; echo exit=\$?"
+kubectl -n $E label pod probe etcd-peer=true >/dev/null && sleep 2
+kubectl -n $E exec probe -- sh -c "nc -z -w 3 etcd-0.$SVC 2380; echo exit=\$?"
+exit=1
+exit=0
+
+## step 4b: take the label off etcd-1; the policy now denies its peer traffic, but its peer connections were opened before
+$ ec $MAJ1 put /p11-16/probe v1
+kubectl -n $E label pod $MIN etcd-peer-
+OK
+pod/etcd-1 unlabeled
+
+$ kubectl -n $E exec probe -- sh -c "nc -z -w 3 $MIN.$SVC 2380; echo exit=\$?"
+st $MIN
+ec $MIN get /p11-16/probe --print-value-only --command-timeout=5s
+exit=1
+etcd-1: hasLeader=true isLeader=false raftTerm=2
+v1
+
+# verdict: after 45 s the linearizable read on etcd-1 still works, so kindnet did not cut the established peer connections; the partition needs Chaos Mesh
+
+chaos-mesh-2.8.7.tgz: sha256 c963e0f4ed2e30c1... matches the repository index and the pin
+## step 5a: Chaos Mesh 2.8.7 in its own privileged namespace; first the namespace-scoped install that 11.07 used
+## step 5a (deliberate): in that mode the NetworkChaos is never reconciled, so nothing is cut
+$ kubectl -n $E get networkchaos cut-$MIN -o jsonpath='{.status}{"\n"}'
+echo "networkchaos workers started by the controller: $(kubectl -n $C logs deploy/chaos-controller-manager | grep -c 'Starting workers.*networkchaos-pipeline')"
+{"experiment":{}}
+networkchaos workers started by the controller: 0
+
+## step 5a, again: the controller in cluster scope, injecting only into namespaces annotated chaos-mesh.org/inject=enabled
+$ helm install chaos-mesh chaos-mesh-$CM_CHART.tgz -n $C -f chaos-values.yaml --wait --timeout 5m | head -3
+kubectl annotate namespace $E chaos-mesh.org/inject=enabled
+kubectl -n $C get pods -o custom-columns=POD:.metadata.generateName,READY:.status.containerStatuses[0].ready,PRIVILEGED:.spec.containers[0].securityContext.privileged
+kubectl get clusterrolebinding -o name | grep chaos-mesh-chaos-controller-manager
+I1221 17:12:05.736344   22261 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": host namespaces (hostPID=true), privileged (container \"chaos-daemon\" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container \"chaos-daemon\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"chaos-daemon\" must set securityContext.capabilities.drop=[\"ALL\"]; container \"chaos-daemon\" must not include \"SYS_PTRACE\" in securityContext.capabilities.add), restricted volume types (volumes \"socket-path\", \"sys-path\", \"lib-modules\" use restricted volume type \"hostPath\"), runAsNonRoot != true (pod or container \"chaos-daemon\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"chaos-daemon\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
+I1221 17:12:05.744794   22261 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"chaos-mesh\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"chaos-mesh\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"chaos-mesh\" must set securityContext.runAsNonRoot=true)"
+NAME: chaos-mesh
+LAST DEPLOYED: Mon Dec 21 17:12:03 2026
+NAMESPACE: p11-16-chaos
+namespace/p11-16-etcd annotated
+POD                                    READY   PRIVILEGED
+chaos-controller-manager-55c659bd96-   true    <none>
+chaos-daemon-                          true    true
+clusterrolebinding.rbac.authorization.k8s.io/chaos-mesh-chaos-controller-manager-cluster-level
+clusterrolebinding.rbac.authorization.k8s.io/chaos-mesh-chaos-controller-manager-target-namespace
+
+## step 5b: cut etcd-1 off from the other two members (the health check on etcd-1 fails: deliberate)
+$ ec $MAJ1 put /p11-16/probe before
+isolate
+OK
+networkchaos.chaos-mesh.org/cut-etcd-1 created
+
+$ st $MIN; st $MAJ1
+ec $MIN endpoint health --command-timeout=3s
+ec $MAJ1 endpoint health --command-timeout=3s
+etcd-1: hasLeader=true isLeader=false raftTerm=2
+etcd-0: hasLeader=true isLeader=true raftTerm=2
+https://127.0.0.1:2379 is unhealthy: failed to commit proposal: context deadline exceeded
+Error: unhealthy cluster
+command terminated with exit code 1
+https://127.0.0.1:2379 is healthy: successfully committed proposal: took = 5.065581ms
+
+## step 5c: a write goes to the majority; on etcd-1 the linearizable read fails (deliberate) and the serializable read is stale
+$ ec $MAJ1 put /p11-16/probe after
+ec $MAJ1 get /p11-16/probe --print-value-only
+OK
+after
+
+$ ec $MIN get /p11-16/probe --print-value-only --command-timeout=5s
+Error: context deadline exceeded
+command terminated with exit code 1
+
+$ ec $MIN get /p11-16/probe --print-value-only --consistency=s
+before
+
+## step 5d: the same cut while the client records a history: writers on the majority, one linearizable and one serializable reader on etcd-1
+$ jq -sc '[.[] | select(.kind == "get")] | group_by(.group) | map({group: .[0].group, reads: length, failed: map(select(.err != null)) | length})[]' cut.jsonl
+jq -nc 'first(inputs | select(.group == "reader-l" and .err != null) | {group, key, err})' cut.jsonl
+jq -nc 'first(inputs | select(.group == "reader-s") | {group, key, out})' cut.jsonl
+{"group":"reader-l","reads":5,"failed":5}
+{"group":"reader-s","reads":89,"failed":0}
+{"group":"writer","reads":196,"failed":0}
+{"group":"reader-l","key":"/p11-16/hist/k1","err":"context deadline exceeded"}
+{"group":"reader-s","key":"/p11-16/hist/k0","out":"w1-137"}
+
+## step 5e (deliberate): the checker on the clean history and the cut one together
+$ cat clean.jsonl cut.jsonl | docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 $TOOLS /checker; echo exit=$?
+history: 1173 operations, 5 reads that failed and were left out, 0 reads skipped by -skip-mode
+/p11-16/hist/k0: 397 operations: NOT linearizable
+  the longest valid order places 202 of 397 operations and ends with the register at "w2-7";
+  the earliest operations that fit nowhere after it:
+  client 101, +175.33s to +175.33s: get() = "w1-137"
+  client 2, +175.34s to +175.35s: get() = "w2-7"
+  client 2, +175.40s to +175.40s: cas("w2-7" -> "w2-9") = true
+  ... and 192 more
+/p11-16/hist/k1: 353 operations: NOT linearizable
+  the longest valid order places 171 of 353 operations and ends with the register at "w1-2";
+  the earliest operations that fit nowhere after it:
+  client 101, +175.12s to +175.12s: get() = "w3-132"
+  client 2, +175.25s to +175.25s: get() = "w1-2"
+  client 3, +175.31s to +175.31s: get() = "w1-2"
+  ... and 179 more
+/p11-16/hist/k2: 418 operations: NOT linearizable
+  the longest valid order places 196 of 418 operations and ends with the register at "w1-1";
+  the earliest operations that fit nowhere after it:
+  client 101, +175.02s to +175.02s: get() = "w2-131"
+  client 3, +175.14s to +175.14s: get() = "w1-1"
+  client 3, +175.17s to +175.18s: cas("w1-1" -> "w3-5") = true
+  ... and 219 more
+exit=1
+
+## step 5f: the same history without the serializable reads
+$ cat clean.jsonl cut.jsonl | docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 $TOOLS /checker -skip-mode=s; echo exit=$?
+history: 1173 operations, 5 reads that failed and were left out, 89 reads skipped by -skip-mode
+/p11-16/hist/k0: 373 operations: linearizable
+/p11-16/hist/k1: 319 operations: linearizable
+/p11-16/hist/k2: 387 operations: linearizable
+exit=0
+
+## step 5g: heal; etcd-1 catches up
+$ heal
+networkchaos.chaos-mesh.org "cut-etcd-1" deleted from p11-16-etcd namespace
+
+$ st $MIN
+ec $MIN get /p11-16/probe --print-value-only --consistency=s
+ec $MIN get /p11-16/probe --print-value-only
+etcd-1: hasLeader=true isLeader=false raftTerm=2
+after
+after
+
+## step 6: a paused leader
+## step 6a (deliberate, no fencing): the holder is stopped for 24 s with a 10 s lease, the other replica takes over, the first resumes
+# the holder is elector-nlbl6; its process is PID 8610 on the node
+$ lease_line
+docker exec $NODE kill -STOP $pid
+docker exec $NODE sh -c "grep State /proc/$pid/status"
+sleep 24
+lease_line
+holder=elector-nlbl6 leaseDurationSeconds=10 leaseTransitions=0
+State:  T (stopped)
+holder=elector-t9mx2 leaseDurationSeconds=10 leaseTransitions=1
+
+$ docker exec $NODE kill -CONT $pid
+sleep 14
+
+$ short_logs 'started|claimed|stored|REFUSED|stopped|could not'
+17:12:50.788805 elector-nlbl6 started leading, lease transitions = 0
+17:12:56.802681 elector-nlbl6 write 1: stored "holder=elector-nlbl6 token=0 write=1"
+17:13:12.404871 elector-t9mx2 started leading, lease transitions = 1
+17:13:18.420187 elector-t9mx2 write 1: stored "holder=elector-t9mx2 token=1 write=1"
+17:13:23.320798 elector-nlbl6 write 2: stored "holder=elector-nlbl6 token=0 write=2"
+17:13:24.422454 elector-t9mx2 write 2: stored "holder=elector-t9mx2 token=1 write=2"
+17:13:29.323872 elector-nlbl6 write 3: stored "holder=elector-nlbl6 token=0 write=3"
+17:13:30.317750 elector-nlbl6 stopped leading
+17:13:30.425597 elector-t9mx2 write 3: stored "holder=elector-t9mx2 token=1 write=3"
+17:13:36.428776 elector-t9mx2 write 4: stored "holder=elector-t9mx2 token=1 write=4"
+
+$ ec etcd-0 get /p11-16/log/ --prefix --sort-by=MODIFY --order=ASCEND --print-value-only | sed -E 's/elector-[a-z0-9]+-/elector-/g'
+ec etcd-0 get /p11-16/doc --print-value-only | sed -E 's/elector-[a-z0-9]+-/elector-/g'
+holder=elector-nlbl6 token=0 write=1
+holder=elector-t9mx2 token=1 write=1
+holder=elector-nlbl6 token=0 write=2
+holder=elector-t9mx2 token=1 write=2
+holder=elector-nlbl6 token=0 write=3
+holder=elector-t9mx2 token=1 write=3
+holder=elector-t9mx2 token=1 write=4
+holder=elector-t9mx2 token=1 write=4
+
+## step 6b: the same drill with a fencing token checked by the store
+# the holder is elector-lh5vt; its process is PID 9122 on the node
+$ lease_line
+docker exec $NODE kill -STOP $pid
+docker exec $NODE sh -c "grep State /proc/$pid/status"
+sleep 24
+lease_line
+holder=elector-lh5vt leaseDurationSeconds=10 leaseTransitions=0
+State:  T (stopped)
+holder=elector-ctrg6 leaseDurationSeconds=10 leaseTransitions=1
+
+$ docker exec $NODE kill -CONT $pid
+sleep 14
+
+$ short_logs 'started|claimed|stored|REFUSED|stopped|could not'
+17:13:38.890797 elector-lh5vt started leading, lease transitions = 0
+17:13:38.911515 elector-lh5vt claimed the store with token 0000000000
+17:13:44.913335 elector-lh5vt write 1: stored "holder=elector-lh5vt token=0 write=1"
+17:14:01.287073 elector-ctrg6 started leading, lease transitions = 1
+17:14:01.302308 elector-ctrg6 claimed the store with token 0000000001
+17:14:07.304217 elector-ctrg6 write 1: stored "holder=elector-ctrg6 token=1 write=1"
+17:14:11.427735 elector-lh5vt write 2: REFUSED, the store holds fence 0000000001 and this holder's token is 0000000000
+17:14:13.307560 elector-ctrg6 write 2: stored "holder=elector-ctrg6 token=1 write=2"
+17:14:17.430002 elector-lh5vt write 3: REFUSED, the store holds fence 0000000001 and this holder's token is 0000000000
+17:14:18.422654 elector-lh5vt stopped leading
+17:14:19.311950 elector-ctrg6 write 3: stored "holder=elector-ctrg6 token=1 write=3"
+17:14:25.314747 elector-ctrg6 write 4: stored "holder=elector-ctrg6 token=1 write=4"
+
+$ ec etcd-0 get /p11-16/log/ --prefix --sort-by=MODIFY --order=ASCEND --print-value-only | sed -E 's/elector-[a-z0-9]+-/elector-/g'
+ec etcd-0 get /p11-16/doc --print-value-only | sed -E 's/elector-[a-z0-9]+-/elector-/g'
+holder=elector-lh5vt token=0 write=1
+holder=elector-ctrg6 token=1 write=1
+holder=elector-ctrg6 token=1 write=2
+holder=elector-ctrg6 token=1 write=3
+holder=elector-ctrg6 token=1 write=4
+holder=elector-ctrg6 token=1 write=4
+
+## step 7: footprint
+$ awk '{v=$1; if (v ~ /GiB$/) {sub(/GiB/,"",v); v*=1024} else sub(/MiB/,"",v); if (v+0>m) m=v+0} END{printf "node container memory peak over the run: %.0f MiB\n", m}' mem.txt
+docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' $NODE
+docker exec $NODE crictl stats -o json | jq -r '.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p11-16")) | select(((.memory.workingSetBytes.value // "0") | tonumber) > 0) | "\(.attributes.labels["io.kubernetes.pod.namespace"]) \(.attributes.metadata.name) \(((.memory.workingSetBytes.value // "0") | tonumber) / 1048576 | floor) MiB"' | sort
+docker exec $NODE crictl stats -o json | jq -r '[.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p11-16")) | ((.memory.workingSetBytes.value // "0") | tonumber)] | "working set of the lab Pods, total: \(add / 1048576 | floor) MiB"'
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this host"
+node container memory peak over the run: 1069 MiB
+bookstore-control-plane 1.008GiB / 15.61GiB
+p11-16-chaos chaos-daemon 12 MiB
+p11-16-chaos chaos-mesh 34 MiB
+p11-16-etcd etcd 20 MiB
+p11-16-etcd etcd 20 MiB
+p11-16-etcd etcd 20 MiB
+working set of the lab Pods, total: 109 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=7
+full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+
+## step 8: clean up
+$ helm -n $C uninstall chaos-mesh --wait | head -1
+kubectl delete $(kubectl get crd -o name | grep chaos-mesh.org) --wait=false | wc -l
+kubectl delete ns $E $A $C --wait=false
+docker rmi $TOOLS | head -1
+release "chaos-mesh" uninstalled
+23
+namespace "p11-16-etcd" deleted
+namespace "p11-16-apps" deleted
+namespace "p11-16-chaos" deleted
+Untagged: p11-16-tools:lab
+
