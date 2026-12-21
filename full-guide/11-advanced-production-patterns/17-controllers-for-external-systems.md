@@ -250,9 +250,10 @@ restart picks up from the last write that landed.
 The lab never talks to a cloud account. It runs a small HTTP server of its own
 in the cluster, `internal/fakecloud` in the example module. It is a fixture
 written for this chapter, not a model of any provider, and its faults are
-deterministic: IDs count up (`bkt-1`, `op-1`) and the 500s come from a seeded
-generator, so your run matches the recording to within timings. This section
-describes all of it, so nothing here assumes another chapter.
+deterministic: IDs count up (`bkt-1`, `op-1`). The 500s come from a seeded
+generator, but which requests get them depends on timing, so the storm counts
+differ from run to run (step 13 gives the range of three recorded runs). This
+section describes all of it, so nothing here assumes another chapter.
 
 The data API takes a Bearer token on every request. A request without the
 token, or with a wrong one, gets 401. The endpoints:
@@ -500,10 +501,10 @@ if err != nil && !cloud.IsNotFound(err) {
 Two things follow. A delete that arrives while the bucket is still unreadable
 gets 404, and that 404 is not proof that the bucket is gone. The controller
 keeps the finalizer and asks again (`TestDeleteDuringTheReadLag`, step 4). The
-first version of this test needed 463 passes, as the notes after step 18 say.
-And a failed call, such as a 503 during an outage, keeps the finalizer with a
-`DeleteFailed` condition. [Step 16][st16]
-shows that. The delete waits for the cloud because the Kubernetes object is the
+first version of this test looped until the lag ended, as the notes after
+step 18 say. And a failed call, such as a 503 during an outage, keeps the
+finalizer with a `DeleteFailed` condition. [Step 16][st16] shows that. The
+delete waits for the cloud because the Kubernetes object is the
 only record of the bucket the cluster has.
 
 A 404 ends the wait here because the lab's lag is fixed when a bucket is
@@ -539,10 +540,15 @@ decision for each field. The production notes come back to it.
 
 A failed cloud call returns an error from `Reconcile`, and the work queue
 decides how long the item waits. controller-runtime takes the limiter in
-`controller.Options.RateLimiter`, a `workqueue.TypedRateLimiter`. Its default
-is the maximum of a per-item exponential limiter (5 ms up to 1000 s) and an
-overall token bucket (10 queries a second, burst 100)
-([client-go v0.37.2][drl]).
+`controller.Options.RateLimiter`, a `workqueue.TypedRateLimiter`. The field's
+comment says the default is the maximum of a per-item and an overall limiter,
+but the code at v0.25.3 does not do that. client-go's
+`DefaultTypedControllerRateLimiter` is the maximum of a per-item exponential
+limiter (5 ms up to 1000 s) and an overall token bucket (10 queries a second,
+burst 100) ([client-go v0.37.2][drl]). controller-runtime uses it only when
+the priority queue is switched off. The priority queue is on by default, and
+with it and no `Options.RateLimiter` the controller gets the per-item limiter
+alone, with no overall bucket ([`controller.go` at v0.25.3][crl]).
 
 This controller sets a per-item exponential limiter of its own, with a base of
 500 ms and a cap of 30 s, and spreads each wait between half and the whole of
@@ -681,13 +687,14 @@ recording. Lines the script trimmed are marked `# ...`.
 - **How to run it:** from a clone of the repository, on a machine you own,
   with Docker, kubectl and curl installed, run
   `bash full-guide/examples/security-lab/labs/11-17.sh`. It never reaches a
-  cloud account. It supports linux-amd64 and darwin-arm64, the two hosts whose
-  Go, kind and envtest pins it carries. The script refuses to run against a
-  remote Docker engine, against a kind cluster already named `p11-17-ctl`, or
-  if the images `fakecloud:v1` or `bucket-controller:v1` already exist,
-  because it removes them on exit. It writes its own kubeconfig in a
-  temporary directory, so your `~/.kube/config` is not touched, and copies the
-  example there as `src`.
+  cloud account. It carries pins for linux-amd64 and darwin-arm64, the two
+  hosts whose Go, kind and envtest downloads it can check. Only the
+  linux-amd64 path ran end to end (see "Cited, not run"). The script refuses
+  to run against a remote Docker engine, against a kind cluster already named
+  `p11-17-ctl`, or if the images `fakecloud:v1` or `bucket-controller:v1`
+  already exist, because it removes them on exit. It writes its own kubeconfig
+  in a temporary directory, so your `~/.kube/config` is not touched, and
+  copies the example there as `src`.
 - **Helpers:** the commands below use shell functions the script defines.
   `gt PACKAGE` runs `go test` in `src` and shortens the log: timings become
   `(Ns)` and generated namespace names become `t-xxxxx`. `admin METHOD PATH`
@@ -985,13 +992,12 @@ own, with the same PodSecurity admission file mounted into the API server.
 
 The manifests for this part live in `examples/external-controller/deploy/`:
 `crd.yaml`, `cloud.yaml` and `controller.yaml`. The lab script that applies
-them and runs the steps is `examples/security-lab/labs/11-17.sh`. The objects
-that carry the controls are shown in full below: the controller's
-ServiceAccount, Role, RoleBinding and Deployment, the fake API's NetworkPolicy
-pair, and each CloudBucket the steps apply. The fake API's Deployment and
-Service and the CRD stay in those files and are not repeated here: the fake
-API's Pod carries the same baseline fields as the controller's, with its
-ServiceAccount token turned off. The commands below run from the example
+them and runs the steps is `examples/security-lab/labs/11-17.sh`. Step 7 shows
+every manifest the lab applies from them: the three Namespaces, the
+controller's ServiceAccount, Role, RoleBinding and Deployment, the fake API's
+ServiceAccount, Deployment, Service and NetworkPolicy pair, the two other
+default-deny policies and the CRD. Each CloudBucket the later steps apply is
+shown where it is applied. The commands below run from the example
 directory. The lab itself runs them from its copy of it, as `src/deploy/...`.
 
 The output under each command is from the recording,
@@ -1042,9 +1048,43 @@ Three namespaces hold the parts. `p11-17-cloud` holds the fake API,
 `p11-17-ctl` holds the controller, and `p11-17-apps` holds the CloudBuckets.
 Each one carries the Pod Security labels `enforce`, `audit` and `warn`, all
 set to `restricted`. Each one also gets a `default-deny-ingress`
-NetworkPolicy, so no traffic reaches a Pod until a policy allows it. The lab
-does not send blocked traffic to show the policies refuse it, so they are
-stated here and not demonstrated.
+NetworkPolicy, so no traffic reaches a Pod until a policy allows it.
+Kubernetes documents that a Pod selected by a policy that lists Ingress allows
+only the traffic some policy permits ([network policies][k8s-netpol]). The
+lab does not send blocked traffic to show the policies refuse it, and the
+cluster's CNI has to enforce NetworkPolicy for them to have any effect. Both
+points are cited and not run (see "Cited, not run").
+
+The Namespaces are the same except for the name:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-17-cloud
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-17-ctl
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-17-apps
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+```
 
 The baseline turns the ServiceAccount token off and allows it only for a
 dedicated ServiceAccount. The controller calls the Kubernetes API to watch and
@@ -1202,6 +1242,183 @@ spec:
             matchLabels: {app: bucket-controller}
       ports:
         - {port: 8080, protocol: TCP}
+```
+
+The fake API's Pod carries the same baseline fields as the controller's, with
+its ServiceAccount token turned off. Its ServiceAccount, Deployment and
+Service:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fakecloud
+  namespace: p11-17-cloud
+automountServiceAccountToken: false # it never calls the Kubernetes API
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fakecloud
+  namespace: p11-17-cloud
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: fakecloud}
+  template:
+    metadata:
+      labels: {app: fakecloud}
+    spec:
+      serviceAccountName: fakecloud
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532 # the token Secret volume must be readable by the Pod's group
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: fakecloud
+          image: fakecloud:v1 # built by the lab; the guide's own image tag
+          imagePullPolicy: IfNotPresent
+          args: ["--op-delay=3s", "--read-lag=5s"]
+          ports:
+            - {name: api, containerPort: 8080}
+          readinessProbe:
+            tcpSocket: {port: api}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: token, mountPath: /var/run/cloud, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: token
+          secret: {secretName: cloud-token}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fakecloud
+  namespace: p11-17-cloud
+spec:
+  selector: {app: fakecloud}
+  ports:
+    - {name: api, port: 8080, targetPort: api}
+```
+
+The other two namespaces get the same default-deny policy as the fake API's:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: p11-17-ctl
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: p11-17-apps
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+```
+
+The CRD, with the schema of the four spec fields and the status the controller
+writes:
+
+```yaml
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: cloudbuckets.lab.bookstore.example
+spec:
+  group: lab.bookstore.example
+  scope: Namespaced
+  names:
+    kind: CloudBucket
+    listKind: CloudBucketList
+    plural: cloudbuckets
+    singular: cloudbucket
+    shortNames: ["cb"]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Reason
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].reason
+        - name: External ID
+          type: string
+          jsonPath: .status.externalID
+        - name: Retention
+          type: integer
+          jsonPath: .spec.retentionDays
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: ["spec"]
+          properties:
+            spec:
+              type: object
+              required: ["retentionDays"]
+              properties:
+                retentionDays:
+                  type: integer
+                  minimum: 1
+                  maximum: 365
+                deletionPolicy:
+                  type: string
+                  enum: ["Delete", "Orphan"]
+                  default: Delete
+                onExternalDelete:
+                  type: string
+                  enum: ["Report", "Recreate"]
+                  default: Report
+                adoptExisting:
+                  type: boolean
+                  default: false
+            status:
+              type: object
+              properties:
+                externalID: {type: string}
+                operationID: {type: string}
+                incarnation: {type: integer}
+                observed: {type: boolean}
+                acceptedAt: {type: string, format: date-time}
+                retentionDays: {type: integer}
+                observedGeneration: {type: integer, format: int64}
+                conditions:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: ["type"]
+                  items:
+                    type: object
+                    required: ["type", "status", "reason", "lastTransitionTime"]
+                    properties:
+                      type: {type: string}
+                      status: {type: string}
+                      reason: {type: string}
+                      message: {type: string}
+                      observedGeneration: {type: integer, format: int64}
+                      lastTransitionTime: {type: string, format: date-time}
 ```
 
 The lab applies the three files, then creates the token Secret in the two
@@ -1898,6 +2115,13 @@ deployment "bucket-controller" successfully rolled out
 | Backoff on | 29 s | 147 | 64 | 6 |
 | Backoff off (retry after 100 ms) | 13 s | 939 | 888 | 6 |
 
+The rows are the recording shown here, which is the slowest of three runs on
+the runner. With the backoff on, the three runs were Ready after 16, 21 and 29
+seconds, with 115, 142 and 147 requests, 55 to 68 429s and 3 to 6 500s. With
+it off they took 13 to 14 seconds and 875 to 1077 requests. The comparison
+holds across all three: the backoff run is slower and sends between a sixth
+and a ninth of the requests.
+
 Be clear about the trade. The run with the backoff finished later, 29 seconds
 against 13, and it sent about a sixth of the requests, 147 against 939. In
 this lab the faster run looks better because nothing else calls the API. A
@@ -2167,11 +2391,14 @@ TYPE      REASON           MESSAGE
 Normal    Deleted          bucket bkt-1 is gone from the cloud
 ```
 
-The first two DELETE calls get 202, so the cloud accepted the delete and
-started it. The controller asks again on the next pass. The third call gets
-404, because the bucket is already gone. The controller treats that as done,
-and the finalizer comes off. The cloud counts one delete however often it is
-asked, so the controller can ask again until the bucket is gone.
+`tail -3` shows the last three DELETE calls. Two answered 202 (`op-111` and
+`op-112`), and each started a new operation, because the bucket was still
+being deleted. The third answered 404, because the bucket was gone. The
+controller treats that as done, and the finalizer comes off. Earlier DELETE
+calls, the first 202 and the 503s during the outage, fall outside `tail -3`.
+The fake counts one delete per bucket in its `deletes` counter, however often
+it is asked, and each repeat still returns a new operation ID, so the
+controller can ask again until the bucket is gone.
 
 If the API stays down, or the credential never works again, the object stays
 in Terminating. [08.05][d08]
@@ -2350,10 +2577,11 @@ Each of these changed the lab or its tests. The first was found while the
 tests were written, before any recording. The next three are the first two
 runs on the runner and a try on a Mac.
 
-1. The test of a delete during the read lag took 463 passes and 9 seconds,
-   because the controller kept asking to delete a bucket it had never read.
-   `finalize` now treats a delete the cloud accepted as proof that the bucket
-   was readable, and it asks again after a 404 until it has seen the bucket.
+1. The first version of the test of a delete during the read lag looped until
+   the lag ended, because the controller kept asking to delete a bucket it had
+   never read. `finalize` now treats a delete the cloud accepted as proof that
+   the bucket was readable, and it asks again after a 404 until it has seen the
+   bucket.
 2. Run 1 ([50843606330][run1]) worked end to end, but the fake API took its
    read lag from the current setting. Raising the lag to 20 seconds for the
    crash steps hid the buckets that already existed, and `books` was reported
@@ -2395,6 +2623,17 @@ not a result the lab measured.
   deleted, the bucket is stranded. Only the owner tag can find it, and the lab
   runs no sweeper. A NotFound is not proof of absence either ([EC2 eventual
   consistency][ec2-eventual]).
+- **That default-deny blocks traffic, and that only the controller reaches the
+  fake API.** The lab sends no blocked traffic, so the policies are applied
+  and not tested. Their behaviour, and the need for a network plugin that
+  enforces them, is in the [Kubernetes network policy
+  documentation][k8s-netpol].
+- **The darwin-arm64 path, and the kind download branch.** The script
+  carries pins for Go, kind and envtest on darwin-arm64, with a `shasum`
+  fallback. The pins were checked against the upstream checksums, but no run on
+  a Mac completed, and `setup-envtest list --os darwin --arch arm64` is the
+  only part of that path that ran. The runner has kind preinstalled, so the
+  branch that downloads kind and checks its SHA-256 ran on no recorded run.
 - **Honouring `Retry-After`.** The fake API sends it and the controller uses
   the work queue's backoff only ([RFC 6585, section 4][rfc6585] and
   [RFC 9110, section 10.2.3][rfc9110]).
@@ -2461,10 +2700,13 @@ shows the shape with a 100 ms base and a 1 s cap: an item that fails six
 times waits 67, 184, 339, 586, 826 and 995 ms, a second item's first wait is
 independent of the first, and `Forget` clears the count.
 
-Passing a `RateLimiter` in the options replaces the default one, and the
-default includes an overall token bucket, 10 queries a second with a burst of
-100 ([client-go][drl]). This controller has no overall limit of its own, only
-the per-item one. The production notes say what to add.
+Passing a `RateLimiter` in the options replaces the default one. The stock
+controller already has only a per-item limiter, because the overall token bucket
+(10 queries a second, burst 100) lives in client-go's
+`DefaultTypedControllerRateLimiter` and controller-runtime reaches it only with
+the priority queue off ([client-go][drl], [controller-runtime][crl]). This
+controller has no overall limit of its own either, only the per-item one. The
+production notes say what to add.
 
 ### Status and finalizer writes do not wake the loop
 
@@ -2548,7 +2790,9 @@ controller that reads it has to accept both. The fake API's counters track 401,
 > token bucket for the account in front of every controller and client, and
 > keep the per-item limiter under it. In client-go that is a
 > `TypedBucketRateLimiter` joined to the per-item one with
-> `NewTypedMaxOfRateLimiter`, which is what the default limiter does.
+> `NewTypedMaxOfRateLimiter`, which is how `DefaultTypedControllerRateLimiter`
+> is built. Set it in `Options.RateLimiter`, because controller-runtime does
+> not apply that default while the priority queue is on.
 
 > **In production:** the resync interval is a cost and a decision. A short one
 > finds drift sooner and spends API calls on every bucket, all the time. The
@@ -2776,7 +3020,8 @@ all 12 Ready after 13 seconds
 requests=939 creates=12 replays=0 deletes=0 401=0 429=888 500=6 503=0
 ```
 
-The backoff run took 16 seconds longer and sent 792 fewer requests. In the
+In this recording, which is the slowest of three runs, the backoff run took 16
+seconds longer and sent 792 fewer requests. In the
 lab nothing else calls the API, so the fast run looks better. A real account's
 limit is shared with every other client, and a loop that spends it on refusals
 takes it from them.
@@ -2864,7 +3109,8 @@ by Orphan stays claimable by that name until someone removes it.
 - controller-runtime, [releases][cr-rel]. The v0.25.3 tag is the version this
   chapter reads.
 - Kubebuilder, [v4.16.0][kb-v416].
-- client-go, [workqueue rate limiters][drl].
+- client-go, [workqueue rate limiters][drl], and controller-runtime's
+  [default limiter choice][crl].
 - ACK: [deletion policy][ack-del] and [drift recovery][ack-drift].
 - Config Connector: [managing and deleting resources][cc-del].
 - Azure Service Operator: [annotations][aso-ann] and [adoption][aso-adopt].
@@ -2884,6 +3130,7 @@ by Orphan stays claimable by that name until someone removes it.
 [d08]: ../08-day-2-operations/05-operators-and-crds.md
 [s01]: ../05-security/01-authn-authz-rbac.md
 [k8s-fin]: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
+[k8s-netpol]: https://kubernetes.io/docs/concepts/services-networking/network-policies/
 [api-conv]: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md
 [k8s-store]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiserver/pkg/registry/generic/registry/store.go
 [ec2-eventual]: https://docs.aws.amazon.com/ec2/latest/devguide/eventual-consistency.html
@@ -2895,6 +3142,7 @@ by Orphan stays claimable by that name until someone removes it.
 [cr-loop]: https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.3/pkg/internal/controller/controller.go
 [cr-rel]: https://github.com/kubernetes-sigs/controller-runtime/releases
 [drl]: https://github.com/kubernetes/client-go/blob/v0.37.2/util/workqueue/default_rate_limiters.go
+[crl]: https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.3/pkg/controller/controller.go#L271-L277
 [kb-v416]: https://github.com/kubernetes-sigs/kubebuilder/releases/tag/v4.16.0
 [kb-book]: https://book.kubebuilder.io/
 [envtest-index]: https://raw.githubusercontent.com/kubernetes-sigs/controller-tools/master/envtest-releases.yaml
