@@ -2917,9 +2917,11 @@ three places. The other columns use the unrounded value.
 | 48.0       | 1.011 | none        | 681    | 10.8        |
 | 52.0       | 1.095 | none        | 843    | 13.4        |
 
-Rates 48 and 52 are above the capacity, so no steady state exists there. The
-queue grows for as long as the load lasts. The 681 and 843 ms values belong
-to a 20 s step, and a longer step would show larger values.
+The 1/(1 - rho) value at 43 per second is about 10, not an exact figure,
+because C is good to about 2 percent. Rates 48 and 52 are above the capacity,
+so no steady state exists there. The queue grows for as long as the load
+lasts. The 681 and 843 ms values belong to a 20 s step, and a longer step
+would show larger values.
 
 For the simplest queue the waiting time has a known form. With Poisson
 arrivals, exponential service and one server (M/M/1), the time a request
@@ -2941,10 +2943,15 @@ Kingman's approximation, ca, is then near 0, and the figures below take ca =
 its mean, so cs is near 1. The cap cuts only e^-10, about 0.005 percent of
 draws. With ca = 0 the wait is half the M/M/1 value. The mean time in the
 system is then 21 ms x (1 + 0.5 rho / (1 - rho)): 24, 28, 36, 63 and 122 ms at
-10, 19, 28, 38 and 43 per second. The M/M/1 p95 is ln 20 times the mean: 80,
-105, 154, 315 and 666 ms at the same rates. The observed p95 is 63, 72, 83,
-127 and 373 ms, below the M/M/1 p95 at every rate. Regular arrivals predict
-that. Bursty arrivals sit nearer M/M/1, so an even-arrival lab flatters the
+10, 19, 28, 38 and 43 per second. The M/M/1 mean is 21 ms / (1 - rho): 27,
+35, 51, 105 and 222 ms. Its p95 is ln 20 (3.0) times that mean: 80, 105, 154,
+315 and 666 ms at the same rates. The observed p95 is 63, 72, 83, 127 and 373
+ms, below the M/M/1 p95 at every rate. Regular arrivals predict that. Two
+other things push the observed values down: each step is 20 s from an empty
+queue, which is short of steady state at rho 0.9, and C is good to about 2
+percent, which at rho 0.9 moves 1/(1 - rho) from 10.6 to about 13. Read the
+comparison as shape, not as a test of regular against Poisson arrivals.
+Bursty arrivals sit nearer M/M/1, so an even-arrival lab flatters the
 service.
 
 Kingman's formula is a heavy-traffic approximation. It is a guide to shape
@@ -2970,8 +2977,7 @@ curve. The N+1 and zone-loss arithmetic below scales out from the knee
 measured per Pod, and the HPA target is set in
 [Autoscaling](04-autoscaling.md). The curve here is for one worker in one Pod.
 A Pod with several workers, or several Pods behind one balancer, is another
-curve. Measure that one with the method of this section. The lab did not, and
-this text makes no claim about its direction.
+curve.
 
 #### Coordinated omission
 
@@ -3062,17 +3068,17 @@ make about 1 request in 10 slower than 470 ms, against 1 call in 100. The knee
 and the fan-out compound, so each backend of a fan-out should sit below its
 own knee.
 
-The formula assumes that slow calls are independent, and the paper shows what
-happens when they are not. Its measured fan-out tree has one random leaf
-finishing at 10 ms at the 99th percentile, while all leaf requests together
-finish at 140 ms, which is 14 times as slow ([Tail at Scale][tail-scale],
-Table 1). The paper lists queueing among the causes: "Multiple layers of
-queueing in intermediate servers and network switches amplify this
-variability." When the slowness has one shared cause, such as one saturated
-dependency, the calls are not independent. The formula above then does not
-hold, and hedging cannot help. The paper says the technique "is effective only
-when the latency phenomena that causes variability does not tend to
-simultaneously affect multiple request replicas."
+The paper's Table 1 is a measurement of the effect in a real service: one
+random leaf finishes at 10 ms at the 99th percentile, all leaf requests at 140
+ms, 14 times as slow ([Tail at Scale][tail-scale]). The paper lists queueing
+among the causes: "Multiple layers of queueing in intermediate servers and
+network switches amplify this variability."
+
+The formula assumes independent slow calls. When the slowness has one shared
+cause, such as one saturated dependency, they are not independent. The formula
+then does not hold, and hedging cannot help. The paper says the technique "is
+effective only when the latency phenomena that causes variability does not
+tend to simultaneously affect multiple request replicas."
 
 A hedged request sends a second copy to another replica when the first has
 not answered after a delay, and uses whichever answers first. Dean and
@@ -3089,7 +3095,8 @@ hedges are sent only while the server's token count is above half of
 `max_tokens` ([gRPC request hedging][grpc-hedge]). The page lists Java only.
 It says C++ is "not yet available" and Go "not yet supported".
 
-Envoy sets hedging per route. `hedge_on_per_try_timeout` sends the hedged
+Envoy sets hedging per route or per virtual host (the route overrides the
+virtual host). `hedge_on_per_try_timeout` sends the hedged
 request when a try times out. It needs a RetryPolicy that retries at least one
 error code and sets a maximum number of retries ([Envoy hedging][envoy-hedge];
 [route proto][envoy-hedge-proto]). Envoy does not cancel the original request.
@@ -3104,11 +3111,13 @@ retries each) and the budget that caps concurrent retries are in
 
 The cost, with the lab's numbers (arithmetic, not run):
 
-- A hedge at the call's p95 adds about 5 percent load. At 38 per second that
-  is 39.9 per second, rho = 0.84, still below the knee.
+- A hedge at the call's p95 adds about 5 percent load, spread evenly over the
+  replicas. With 10 calls, each hedged at p95, a request adds 0.5 calls on
+  average (10 x 5 percent). At 38 per second the extra load is 39.9 per
+  second, rho = 0.84, still below the knee.
 - At the knee, 43 per second becomes 45.2 per second, rho = 0.95, past the
-  knee. The hedge then moves the Pod into the region where the 48 per second
-  step had p95 681 ms and 16 dropped iterations.
+  knee. The hedge then moves the Pod between the 43 per second row (p95 373
+  ms) and the 48 per second row (p95 681 ms, 16 dropped iterations).
 - A hedge delay frozen at a quiet-hour p95 is worse. The p95 at 10 per second
   was 63 ms. At 43 per second the p50 is 78 ms, so more than half the calls
   pass 63 ms and hedge. The load is then at least 43 x 1.5 = 64.5 per second,
@@ -3120,10 +3129,7 @@ The cost, with the lab's numbers (arithmetic, not run):
   "while sending just 2% more requests" ([Tail at Scale][tail-scale]). That is
   their result and it was not reproduced here. Their client cancels the losing
   copy. The lab's handler is a sleep (step 19q) that runs to the end even when
-  the client has left, so a hedge against it would pay the full cost of the
-  second copy.
-- With 10 calls, each hedged at p95, a request adds 0.5 calls on average
-  (10 x 5 percent).
+  the client has left, so the losing copy is paid for in full too.
 
 What to do:
 
@@ -3132,11 +3138,6 @@ What to do:
 3. Hedge only idempotent reads, with a live delay and a cap.
 4. Measure the result with an open model, never a closed one (see coordinated
    omission above).
-
-Not run: a fan-out, a hedge. The lab has one single-worker Pod and no caller
-that fans out or cancels. A test would need two or more replicas, a client
-that can cancel, and a fan-out caller. The numbers in this subsection are
-arithmetic on the sweep and on the cited sources.
 
 #### N+1 and zone loss, as arithmetic
 
@@ -3736,7 +3737,10 @@ Checklist:
     percent and 10 times at 90 percent. M/M/1 with random arrivals puts the p95
     at 315 ms for 80 percent and 666 ms for 90 percent. The lab saw 127 and 373
     ms. Its arrivals were regular, not Poisson. With ca = 0, Kingman's form
-    halves the wait, and the means it gives are 63 and 122 ms. The lab's knee
+    halves the wait, and the means it gives are 63 and 122 ms. Two more things
+    push the observed values down: each step is 20 s from an empty queue, and C
+    is good to about 2 percent, which at 90 percent moves 1/(1 - rho) from 10.6
+    to about 13. Read the comparison as shape, not as a test. The lab's knee
     rule, the first rate whose p95 is above three times the lowest, puts the
     knee at 43 per second. See
     [utilisation and waiting time](#utilisation-and-waiting-time).
