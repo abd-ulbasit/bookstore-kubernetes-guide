@@ -6,7 +6,7 @@ the **application** CI/CD pipeline; the infrastructure CI/CD (Terraform)
 lives one directory up at
 [`../terraform/.github/workflows/terraform.yml`](../terraform/.github/workflows/terraform.yml).
 
-> **Honesty note about service names.** This tree's workflows target `app/catalog/`, `app/orders/`, `app/payments-worker/`: the conceptual Bookstore service names used throughout Parts 00-09. The actual `app/` directory currently ships `auth/`, `events/`, `payments-gateway/`, `recommendations/`, `search/` instead. The workflows are the **contract a future build will satisfy**; to run them today, either (a) adapt the `working-directory:` + path filters to one of the existing services, or (b) add stub `catalog/orders/payments-worker` directories with a single `main.go`. The chapter (ch.15.02) discusses this gap explicitly in its Production notes.
+> **Note on service names.** This tree's workflows target `app/catalog/`, `app/orders/` and `app/payments-worker/`, and all three directories exist under `app/`. The workflows are templates: copy one to `.github/workflows/` in a service repository, as the steps below say, and adjust the `working-directory:` and the path filters if your layout differs.
 
 Part 15 ch.02 walks through these workflows in prose. Part 15 ch.03 covers
 the cosign keyless + Kyverno verification arc that this code is the CI half
@@ -20,6 +20,8 @@ ci/
   .github-workflows-catalog.yml            ← catalog service CI/CD
   .github-workflows-orders.yml             ← orders service CI/CD
   .github-workflows-payments-worker.yml    ← payments-worker service CI/CD
+  actions/go-ci/action.yml                 ← composite action: setup-go, vet, test (15.02)
+  cliff.toml                               ← git-cliff release-notes config (15.02)
   sbom-and-sign.sh                         ← local helper: syft + cosign keyless
 ```
 

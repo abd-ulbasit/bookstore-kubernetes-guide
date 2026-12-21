@@ -22,7 +22,38 @@ pipeline · [Part 14
 ch.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md):
 sibling infra CI/CD via OIDC
 
-**You'll know after this:** • author a GitHub Actions workflow with build → test → scan → multi-arch image push to ECR in real stage order · • configure GitHub Actions OIDC trust for ECR push (no static AWS keys, ever) · • design build caching for Go modules + Docker buildx GHA cache to keep CI short · • defeat the "CI ate my repo" footgun (untrusted-PR-with-secrets) with `pull_request_target` discipline · • configure branch protection + required checks that map to environment promotion gates
+**Lab tier:** A, with no cluster (`cluster=none`). The recording covers
+sections 4 to 6 of this chapter; sections 0 to 3 were not recorded. The
+script is
+[`labs/15-02-actions.sh`](../examples/security-lab/labs/15-02-actions.sh) and
+the recording is
+[`evidence/15-02.txt`](../examples/security-lab/evidence/15-02.txt). It ran
+on a GitHub Actions runner (4 vCPU) in about 2 minutes:
+[run 50846526252](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846526252).
+The recording is the second run: run 1
+([50845895544](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50845895544))
+passed as well, and run 2 changed only the footprint step. "Lab step N" in
+this chapter means step N of the script, not a section of the chapter.
+The tools are act 0.2.99 in host mode (`-P ubuntu-latest=-self-hosted`, so
+no container), zizmor 1.31.1 and git-cliff 2.14.2. The script checks each
+download against the checksum its release publishes, and the recording has
+0 failed checks. The script needs `curl`, `git`, `tar`, `awk`, `bash` and
+`node`, because act in host mode runs Node actions on the machine itself.
+
+No cluster and no container were created. The evidence file's header says
+"a kind cluster of 0 nodes": that is the harness's wording for
+`cluster=none`, not a cluster. The footprint, from lab step 8: 61 MB of
+tools, 763 MB in act's cache directory (the Go toolchain and the module
+download) and 26 MB for the rest of the work directory (`du` counts each
+directory once, so the last figure leaves out the first two). Memory
+pressure was 0.00 and the runner used 1.4 GiB of its 15.6 GiB. That fits
+the 4.4 GiB a reader's machine has to spare.
+
+Not run: the runner-side workflow of section 5, the `--debug` re-run,
+release-please, `gh release` and the `$/` form of a local action. Each is
+under [Cited, not run](#cited-not-run).
+
+**You'll know after this:** • author a GitHub Actions workflow with build → test → scan → multi-arch image push to ECR in real stage order · • configure GitHub Actions OIDC trust for ECR push (no static AWS keys, ever) · • design build caching for Go modules + Docker buildx GHA cache to keep CI short · • defeat the "CI ate my repo" footgun (untrusted-PR-with-secrets) with `pull_request_target` discipline · • configure branch protection + required checks that map to environment promotion gates · • run a composite action in act, tie a release tag to the digests it pins, and say what act cannot show
 
 <!-- tags: app-cicd, ci-cd, supply-chain, gitops, eks -->
 
@@ -499,6 +530,518 @@ The catalog workflow does neither. ch.15.03 shows the cosign cert that
 makes the safe pattern *enforceable at admission* via Kyverno
 `verifyImages`.
 
+### 4. A composite action for the steps the Go services share
+
+Each Go template sets up Go the same way in two of its jobs. In the catalog
+template, `actions/checkout` and `actions/setup-go` appear at lines 130 and
+133, and again at 187 and 190. The orders and payments-worker templates
+repeat the pair in the same way. A composite action puts the shared steps
+in one file, and each job calls it with a few inputs.
+
+A composite action has no jobs. The caller's job runs it as one step, the
+caller's log shows that one step, and it cannot read secrets. A
+[reusable workflow](https://docs.github.com/en/actions/concepts/workflows-and-actions/reusable-workflows)
+is the other tool: it has jobs, it can take secrets, and it logs every job
+and step. The rule this chapter uses is short. Steps inside one job go in a
+composite action. Whole jobs, secrets or a different runner go in a reusable
+workflow. The Bookstore already has the reusable workflow:
+`.github/workflows/bookstore-pipeline.yml` starts its `workflow_call` at
+line 28, and `bookstore-pipeline-check.yml` calls it once per service
+through a matrix. [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md)
+covers that call, so this section does not repeat it.
+
+The action lives at `ci/actions/go-ci/action.yml`. The lab copies it to
+`.github/actions/go-ci/` in a throwaway service repository, which is where
+the action's own comment tells a service repository to put it. Lab step 2
+printed its `inputs:` and `runs:` blocks. The name, the description and a
+comment that lists what the action leaves out sit above that part of the
+file.
+
+```bash
+sed -n '/^inputs:/,$p' .github/actions/go-ci/action.yml
+```
+
+<!-- gate: output -->
+```
+inputs:
+  working-directory:
+    description: The service directory, relative to the repository root. It holds go.mod and go.sum.
+    required: true
+  test-flags:
+    description: Flags for go test, separated by spaces.
+    required: false
+    default: '-short -race -count=1'
+  cache:
+    description: 'Use the Go module and build cache, keyed by go.sum. "true" or "false".'
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go from the module's go.mod
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: ${{ inputs.working-directory }}/go.mod
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: ${{ inputs.working-directory }}/go.sum
+    - name: go mod download, go vet, go test
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TEST_FLAGS: ${{ inputs.test-flags }}
+      run: |
+        set -euo pipefail
+        go mod download
+        go vet ./...
+        # The flags are meant to split into words.
+        # shellcheck disable=SC2086
+        go test $TEST_FLAGS ./...
+```
+
+The inputs are `working-directory` (the service directory, with `go.mod`
+and `go.sum`), `test-flags` (default `-short -race -count=1`) and `cache`
+(the setup-go cache, keyed by `go.sum`). The shell step passes the flags
+through `env:`, as `TEST_FLAGS`, and never writes `${{ inputs.test-flags }}`
+into `run:`. The next lab step shows why that matters.
+
+The lab's caller is a workflow with one job. Lab step 2 printed it, and the
+block below cuts it to the step that calls the action:
+
+```bash
+cat .github/workflows/ci.yml
+```
+
+<!-- gate: output -->
+```
+# ...
+      - name: The steps every Go service shares, as one step
+        uses: ./.github/actions/go-ci # zizmor: ignore[self-repository]
+        with:
+          working-directory: app/catalog
+          cache: 'false' # act has no cache service here
+```
+
+The `# zizmor: ignore[self-repository]` comment keeps the `./` form. GitHub
+recommends `$/`, which needs no checkout and needs runner 2.336.0 or newer
+([find and customize
+actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/find-and-customize-actions)).
+This repository keeps `./` because actionlint 1.7.12 rejects `$/`; the
+comment that says so is in `.github/workflows/bookstore-pipeline-check.yml`,
+lines 53 to 55. A `./` action is read from the checked-out workspace, so the
+caller checks out first. The action's own comment lists what it leaves out:
+the checkout, `harden-runner` (which must be the first step of the job, so
+it stays in the caller), secrets, and `golangci-lint` with everything from
+the scan stage on. It runs with whatever permissions the caller's job has.
+
+Lab step 2 then runs zizmor, the workflow linter, on the caller and the
+action:
+
+```bash
+zizmor --offline --no-progress --color never --format plain .github/workflows/ci.yml .github/actions/go-ci/action.yml 2>&1 | grep -v '^ INFO'
+echo "zizmor exit code: ${PIPESTATUS[0]}"
+```
+
+<!-- gate: output -->
+```
+No findings to report. Good job! (1 ignored, 2 suppressed)
+zizmor exit code: 0
+```
+
+The ignored finding is the `self-repository` one above. Lab step 3 is
+deliberate. It writes the same kind of action with the input in `run:`:
+
+```bash
+zizmor --offline --no-progress --color never --format plain .github/actions/go-bad/action.yml 2>&1 | grep -v '^ INFO'
+echo "zizmor exit code: ${PIPESTATUS[0]}"
+```
+
+<!-- gate: output -->
+```
+error[template-injection]: code injection via template expansion
+  --> .github/actions/go-bad/action.yml:11:24
+   |
+11 |       run: go test ${{ inputs.test-flags }} ./...
+   |       ---              ^^^^^^^^^^^^^^^^^ may expand into attacker-controllable code
+# ...
+1 findings (1 unsafe fixes): 0 informational, 0 low, 0 medium, 1 high
+zizmor exit code: 14
+```
+
+zizmor reports `template-injection` and exits with 14, the code for a
+high-severity finding. The `${{ }}` expansion is pasted into the script
+before the shell reads it, so a value with a `;` in it becomes a second
+command. The real action moves the input through `env:`, where the shell
+reads it as data, and lab step 2 is clean.
+
+Lab step 4 runs the caller with act:
+
+```bash
+XDG_CACHE_HOME="$work/act-go" act push -W .github/workflows/ci.yml -P ubuntu-latest=-self-hosted --no-cache-server >"$work/act-go.log" 2>&1; echo "act exit code: $?"
+grep -E '^\[ci/go\] +(⭐|✅|❌|🏁)|^\[ci/go\] +\| (ok|FAIL|--- FAIL)' "$work/act-go.log" | grep -v -E 'Post |Set up job|Complete job'
+```
+
+<!-- gate: output -->
+```
+act exit code: 0
+[ci/go] ⭐ Run Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [7.495362ms]
+[ci/go] ⭐ Run Main The steps every Go service shares, as one step
+[ci/go] ⭐ Run Main Set up Go from the module's go.mod
+[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [5.098363417s]
+[ci/go] ⭐ Run Main go mod download, go vet, go test
+[ci/go]   | ok      github.com/bookstore-platform/catalog   1.068s
+[ci/go]   ✅  Success - Main go mod download, go vet, go test [1m1.174830583s]
+[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m25.999624641s]
+[ci/go] 🏁  Job succeeded
+```
+
+`$work` is the lab's temporary directory. `-P ubuntu-latest=-self-hosted`
+maps the job to the machine running the lab, so there is no container. act
+skipped the real `actions/checkout` and used the working tree it already
+had; the step took 7.5 ms. The action ran as one step, the outer line that
+ends at 1m26s, with the two steps of its `runs:` block inside it, and
+`go test` printed `ok github.com/bookstore-platform/catalog`. act is not
+GitHub. It has no OIDC and ignores several workflow keys, and
+[Part 18 ch.08](../18-devsecops-practice/08-the-pipeline-as-a-target.md)
+covers its limits.
+
+This section does not edit the three templates; changing the files the
+chapter walks through is the owner's call. As a snippet, this is the
+catalog `lint-test` job after the change:
+
+```yaml
+    steps:
+      # harden-runner, when the job uses it, stays the first step.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Go steps shared by the services
+        uses: ./.github/actions/go-ci # zizmor: ignore[self-repository]
+        with:
+          working-directory: app/catalog
+      # golangci-lint and the steps after it stay in the job.
+```
+
+### 5. Concurrency groups and debug logging
+
+The chapter already sets a concurrency group. The `concurrency:` line of
+the skeleton under Quick Reference and the catalog template at line 105
+both put the ref in the group name and set `cancel-in-progress: true`. This
+section explains what that key does, and what the lab could and could not
+show.
+
+The GitHub docs give these rules for a group:
+
+- At most one run in the group is running at a time.
+- By default, at most one run is pending. A newer pending run cancels the
+  older pending run. `queue: max` allows up to 100 pending runs.
+- `cancel-in-progress: true` also cancels the running run.
+- Group names are case-insensitive.
+- The group expression may use the `github`, `inputs`, `vars`, `needs`,
+  `strategy` and `matrix` contexts.
+
+The source for these is
+[Control workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+
+The group design below is the author's reasoning, not a rule from the docs.
+For CI, the group is the ref. A second push to a branch then replaces the
+first, so the checks on a PR always describe its latest commit. A deploy is
+different. A cancelled build can already have pushed an image without
+opening the promotion PR, which leaves a half-finished promotion. So a
+deploy group is keyed by environment, and `cancel-in-progress` is not set on
+it unless there is a written reason. The production notes repeat that.
+
+Lab step 5 shows what act does with the same key. The lab's test workflow,
+`hold.yml`, has this key:
+
+```bash
+grep -A2 '^concurrency:' .github/workflows/hold.yml
+```
+
+<!-- gate: output -->
+```
+concurrency:
+  group: hold-${{ github.ref }}
+  cancel-in-progress: true
+```
+
+The lab then starts two act runs of it, eight seconds apart:
+
+```bash
+XDG_CACHE_HOME="$work/hold-a" act push -W .github/workflows/hold.yml -P ubuntu-latest=-self-hosted --no-cache-server >"$work/hold-a.log" 2>&1 &
+sleep 8
+XDG_CACHE_HOME="$work/hold-b" act push -W .github/workflows/hold.yml -P ubuntu-latest=-self-hosted --no-cache-server >"$work/hold-b.log" 2>&1 &
+wait
+for r in a b; do echo "run $r:"; grep -E 'finished|Job (succeeded|failed)|cancel' "$work/hold-$r.log" | sed 's/^/  /'; done
+```
+
+<!-- gate: output -->
+```
+run a:
+  [hold/hold]   | finished, nothing cancelled this run
+  [hold/hold] 🏁  Job succeeded
+run b:
+  [hold/hold]   | finished, nothing cancelled this run
+  [hold/hold] 🏁  Job succeeded
+```
+
+Both runs printed `finished, nothing cancelled this run` (a line the
+workflow itself prints) and `Job succeeded`. act ignores `concurrency`, as
+its [not supported](https://nektosact.com/not_supported.html) page says, so
+the group never applies. Only a run on GitHub shows a superseded run
+cancelled.
+
+This lab does not record that cancellation. The repository holds a
+dispatch-only workflow for it, `.github/workflows/lab-15-02-runner-side.yml`.
+GitHub starts a `workflow_dispatch` run only from a file on the default
+branch ([events that trigger
+workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)),
+so the file has to be on `main` first. Then two `gh workflow run
+lab-15-02-runner-side.yml --ref main` calls, about 20 seconds apart, put two
+runs in one group, and `gh run list --workflow lab-15-02-runner-side.yml
+--json databaseId,status,conclusion` should show the first `cancelled` and
+the second `success`. That outcome is what the docs say. It is not a
+recording, and the first run has not been made.
+
+Step debug logging is described here and was not run. Setting the secret or
+variable `ACTIONS_STEP_DEBUG` to `true` turns on step debug logging, and
+`ACTIONS_RUNNER_DEBUG` does the same for runner diagnostic logging. The
+secret wins over the variable. The
+[debug logging](https://docs.github.com/en/actions/how-tos/monitor-workflows/enable-debug-logging)
+page says that "anyone who has access to run a workflow can enable runner
+diagnostic logging and step debug logging for a workflow re-run". The other
+way is a re-run with the "Enable debug logging" checkbox, or `gh run rerun
+RUN_ID --debug` from the `gh` CLI. A re-run is allowed up to 30 days after
+the first run, and a run allows at most 50 re-runs
+([re-run workflows and
+jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)).
+The runner-side workflow prints a `::debug::` line in its "Which run is
+this" step, which a plain run does not show, and its header comment says
+so. That line is what
+to look for after `gh run rerun RUN_ID --debug`.
+
+### 6. Release notes and a version tag tied to the digest
+
+Two public conventions tell a tool what a version means. Conventional
+Commits 1.0.0 gives the commit subject a shape:
+`<type>[scope]: <description>`. A `fix` is a patch change, a `feat` is a
+minor change, and a `BREAKING CHANGE:` footer or a `!` after the type is a
+major change. The other types, such as `docs`, `chore` and `ci`, do not
+change the version by themselves. SemVer 2.0.0 says what the numbers mean.
+Major version 0 is initial development, where anything may change. Version
+1.0.0 defines the public API. The sources are the
+[Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
+and [SemVer 2.0.0](https://semver.org/) pages.
+
+Lab step 6 makes notes from a fixture history in a throwaway repository.
+The tag `v0.1.0` marks an earlier release, and five commits follow it:
+
+```bash
+git log --format='%s' v0.1.0..HEAD
+```
+
+<!-- gate: output -->
+```
+WIP stuff
+chore: bump the linter
+docs: explain the retry budget
+fix(orders): reject a negative quantity
+feat(catalog): add the author filter
+```
+
+git-cliff reads those subjects with the config in `ci/cliff.toml`, which
+the lab copies next to the repository. The config keeps only Conventional
+Commits, so `WIP stuff` is not in the notes. Its last parser skips every
+type that has no section, so the `chore` commit is not in them either. The
+command's `grep` drops git-cliff's INFO and WARN log lines.
+
+```bash
+git-cliff --config cliff.toml --unreleased --tag v0.2.0 2>&1 | grep -v -E '^$|INFO|WARN'
+```
+
+<!-- gate: output -->
+```
+# Changelog
+## v0.2.0 (2026-12-21)
+### Added
+- **catalog:** Add the author filter
+### Documentation
+- Explain the retry budget
+### Fixed
+- **orders:** Reject a negative quantity
+```
+
+`--unreleased` lists the commits that are not in a release yet, and `--tag`
+labels them with a version without creating a tag. `--bumped-version` prints
+the next version:
+
+```bash
+git-cliff --config cliff.toml --bumped-version 2>/dev/null
+```
+
+<!-- gate: output -->
+```
+v0.2.0
+```
+
+The `feat` makes the next version a minor bump, v0.2.0 after v0.1.0.
+
+The lab also ran git-cliff on this repository's own history. Its subjects
+start with chapter numbers, such as `00.04: ...`, and only some of them are
+conventional:
+
+```bash
+# This repository, since its v1.0.0 tag: the subjects are chapter-prefixed, not conventional.
+echo "commits since v1.0.0: $(git rev-list --count v1.0.0..HEAD)"
+echo "lines in the notes it writes: $(git-cliff --config full-guide/examples/bookstore-platform/ci/cliff.toml --unreleased --tag v1.0.1 2>/dev/null | grep -c '^- ')"
+echo "next version it proposes: $(git-cliff --config full-guide/examples/bookstore-platform/ci/cliff.toml --bumped-version 2>/dev/null)"
+```
+
+<!-- gate: output -->
+```
+commits since v1.0.0: 1060
+lines in the notes it writes: 16
+next version it proposes: v1.0.1
+```
+
+At the recording, 1060 commits sat between v1.0.0 and HEAD. Only 16 of them
+became lines in the notes, and the next version it proposed was v1.0.1. A
+changelog tool needs the convention before it can say anything useful. This
+config keeps conventional commits only, so the notes are short and true
+rather than long and wrong. These numbers change with every commit; the
+transcript is the record of this one. The dry run created no tag, no commit
+and no release.
+
+[release-please](https://github.com/googleapis/release-please/blob/main/docs/cli.md)
+is the other common tool, and it has `release-pr` and `github-release`
+commands. Its CLI needs `--token` and `--repo-url`, its `--dry-run` still
+needs the token, and no offline mode is documented, so the lab did not run
+it. git-cliff is used here because it needs neither.
+
+Lab step 7 ties a version tag to the digests the release workflow pins. The
+prod overlay's `images/kustomization.yaml` (under
+`full-guide/examples/bookstore/kustomize/overlays/prod/`) pins the catalog
+and orders images by digest. The payments-worker and storefront entries
+still carry placeholder tags (`newTag: 1.0.0`), so `pins` finds two digests
+and no more. The two shell functions the lab uses are printed with
+`declare -f`:
+
+```bash
+declare -f pins tag_matches
+```
+
+<!-- gate: output -->
+```
+pins () 
+{ 
+    awk '/^- digest:/ {d=$3} /^  newName:/ { if (d != "") print "image: " $2 "@" d; d = "" }' "${1:-/dev/stdin}"
+}
+tag_matches () 
+{ 
+    local want got;
+    [ "$(git cat-file -t "refs/tags/$1" 2> /dev/null)" = tag ] || return 1;
+    want=$(git for-each-ref "refs/tags/$1" --format='%(contents)' | grep '^image: ' | sort);
+    got=$(git show "$1^{commit}:images/kustomization.yaml" | pins | sort);
+    [ -n "$want" ] && [ "$want" = "$got" ]
+}
+```
+
+`pins` prints one `image:` line per digest pin. `tag_matches` checks three
+things: the tag is an annotated tag object, the tag message names at least
+one image, and the `image:` lines in the message equal the pins in the pin
+file at the tagged commit. In the lab, `images/kustomization.yaml` is a copy
+of the prod pin file inside the throwaway repository. These are its pins,
+cut to 12 digest characters:
+
+```bash
+pins images/kustomization.yaml | sed 's/@sha256:\(.\{12\}\).*/@sha256:\1.../'
+```
+
+<!-- gate: output -->
+```
+image: ghcr.io/abd-ulbasit/bookstore-catalog@sha256:eaa26ada0a2e...
+image: ghcr.io/abd-ulbasit/bookstore-orders@sha256:78ad1a65b964...
+```
+
+The lab writes an annotated tag whose message holds those lines, and reads
+the tag back:
+
+```bash
+{ echo "bookstore v0.2.0"; echo; pins images/kustomization.yaml; } > "$work/tag-message.txt"
+git tag -a v0.2.0 -F "$work/tag-message.txt"
+git cat-file -t v0.2.0
+git for-each-ref refs/tags/v0.2.0 --format='%(contents)' | sed 's/@sha256:\(.\{12\}\).*/@sha256:\1.../'
+```
+
+<!-- gate: output -->
+```
+tag
+bookstore v0.2.0
+
+image: ghcr.io/abd-ulbasit/bookstore-catalog@sha256:eaa26ada0a2e...
+image: ghcr.io/abd-ulbasit/bookstore-orders@sha256:78ad1a65b964...
+```
+
+The first line, `tag`, is the object type: an annotated tag, not a
+lightweight one. `git tag -a` makes that object, and the
+[git-tag manual](https://git-scm.com/docs/git-tag) says annotated tags are
+meant for release. The check passes:
+
+```bash
+tag_matches v0.2.0 && echo "v0.2.0: the tag records exactly the digests the pin file holds" || echo "v0.2.0: MISMATCH"
+```
+
+<!-- gate: output -->
+```
+v0.2.0: the tag records exactly the digests the pin file holds
+```
+
+Then the lab writes a tag by hand, with a digest of all zeros that the pin
+file does not hold. The function refuses it. That refusal is deliberate:
+
+```bash
+{ echo "bookstore v0.2.1"; echo; echo "image: ghcr.io/abd-ulbasit/bookstore-catalog@sha256:0000000000000000000000000000000000000000000000000000000000000000"; } > "$work/tag-wrong.txt"
+git tag -a v0.2.1 -F "$work/tag-wrong.txt"
+tag_matches v0.2.1 && echo "v0.2.1: ok" || echo "v0.2.1: REFUSED, the tag names a digest the pin file does not hold"
+```
+
+<!-- gate: output -->
+```
+v0.2.1: REFUSED, the tag names a digest the pin file does not hold
+```
+
+Last, the lab adds one more commit, `feat(payments)!: drop the v1
+callback`, and asks git-cliff for the next version. The `!` makes the
+change a breaking one:
+
+```bash
+git-cliff --config cliff.toml --bumped-version 2>/dev/null
+```
+
+<!-- gate: output -->
+```
+v1.0.0
+```
+
+The next version is v1.0.0, a major bump. All of the tags above live in the
+throwaway repository. The lab's own check shows that the guide repository
+has no `v0.2.0` tag, and it never ran `gh release`.
+
+The author's reasoning, not from the docs: the tag belongs on the commit
+that merges the promotion PR
+([Part 15 ch.04](04-multi-environment-promotion.md)), and never on a commit
+on a branch. Then the digests in the tag are the ones that were promoted.
+
+To publish, `gh release create` can use `--verify-tag`, which stops if the
+tag is not already on the remote, and `--notes-from-tag`, which takes the
+notes from the tag annotation. Immutable releases lock a tag to its commit
+and protect the assets. Both are described in the
+[gh release create](https://cli.github.com/manual/gh_release_create) manual
+and the
+[immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+page. The lab did not run them.
+
 ## How it works under the hood
 
 - **OIDC trust between GitHub and AWS.** The
@@ -629,6 +1172,15 @@ makes the safe pattern *enforceable at admission* via Kyverno
 
 ## Production notes
 
+> **In production: keep a composite action small, pinned and secret-free.**
+> A composite action runs with whatever permissions the caller's job has, so
+> every step it adds widens every caller. Pin each action it uses by commit
+> SHA, as the templates do, and keep secrets in the caller.
+
+> **In production: do not set `cancel-in-progress: true` on a group that
+> deploys without writing down why.** A cancelled deploy can stop halfway
+> through a promotion. Put the reason in the workflow file, next to the key.
+
 > **In production: alert on workflow *infrastructure* failures, not just
 > test failures.** A workflow that fails at "Configure AWS credentials" has
 > an infrastructure problem: the OIDC provider drifted, the role's trust
@@ -642,6 +1194,47 @@ makes the safe pattern *enforceable at admission* via Kyverno
 > every PR. Main runs can be slower because they happen on merge. If the
 > integration suite outgrows the PR budget, move its heavy part to a
 > scheduled `nightly` workflow.
+
+## Cited, not run
+
+The lab did not run these. Each claim here is cited and not shown.
+
+- **The two runner-side dispatches.** The first run being cancelled by its
+  concurrency group is not recorded. The workflow
+  `.github/workflows/lab-15-02-runner-side.yml` is dispatch-only, and GitHub
+  starts a `workflow_dispatch` run only from a file on the default branch,
+  so it has to be merged there before it can be dispatched. Section 5 says
+  what to run. The sources are [control workflow
+  concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+  and [events that trigger
+  workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows).
+- **`gh run rerun RUN_ID --debug` and step debug logging.** They need the
+  runner-side workflow on the default branch too. The sources are
+  [re-run workflows and
+  jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+  and [enable debug
+  logging](https://docs.github.com/en/actions/how-tos/monitor-workflows/enable-debug-logging).
+- **A release-please dry run.** Its CLI needs `--token` and `--repo-url` and
+  documents no offline mode, so the chapter cites it and does not run it.
+  The source is the [release-please CLI
+  page](https://github.com/googleapis/release-please/blob/main/docs/cli.md).
+- **`gh release create` and immutable releases.** They are described only.
+  Nothing tags or releases the guide repository. The sources are the [`gh
+  release create` manual](https://cli.github.com/manual/gh_release_create)
+  and the [immutable releases
+  page](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases).
+- **The `uses: $/path` form of a local action.** This repository keeps `./`
+  with a zizmor ignore, because actionlint 1.7.12 rejects `$/`. The source
+  is [find and customize
+  actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/find-and-customize-actions).
+- **act in Docker-container mode, and `harden-runner` under act.** The lab
+  tried Docker mode once on a Mac. The image pull took about 4 minutes under
+  Rosetta, so the lab uses host mode, and the chapter claims nothing about
+  either. act's limits are on its [not
+  supported](https://nektosact.com/not_supported.html) page.
+- **`docker stats` for node containers.** There is no cluster and no
+  container, so the footprint step prints disk use, `/proc/pressure/memory`
+  and `free -m` instead. No etcd fsync or registry-cache notes apply.
 
 ## Quick Reference
 
@@ -673,6 +1266,28 @@ cosign verify \
   --certificate-identity 'https://github.com/GITHUB_ORG/bookstore/.github/workflows/catalog.yml@refs/heads/main' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   'AWS_ACCOUNT_ID.dkr.ecr.AWS_REGION.amazonaws.com/bookstore/catalog@sha256:DIGEST-HEX'
+
+# act, host mode, runs the caller of the composite action (lab step 4):
+act push -W .github/workflows/ci.yml -P ubuntu-latest=-self-hosted --no-cache-server
+
+# zizmor, offline, on a workflow and a composite action (lab step 2):
+zizmor --offline --no-progress --color never --format plain \
+  .github/workflows/ci.yml .github/actions/go-ci/action.yml 2>&1 | grep -v '^ INFO'
+
+# git-cliff: notes for the next version with no tag created, then the next
+# version itself (lab step 6; the config is ci/cliff.toml):
+git-cliff --config cliff.toml --unreleased --tag v0.2.0 2>&1 | grep -v -E '^$|INFO|WARN'
+git-cliff --config cliff.toml --bumped-version 2>/dev/null
+
+# The annotation of a tag, with the digests it records (lab step 7):
+git for-each-ref refs/tags/v0.2.0 --format='%(contents)' | sed 's/@sha256:\(.\{12\}\).*/@sha256:\1.../'
+
+# Not run, from the runner-side workflow's header: dispatch it twice from
+# main to see the first run cancelled, then re-run a finished run with step
+# debug logging on:
+gh workflow run lab-15-02-runner-side.yml --ref main
+gh run list --workflow lab-15-02-runner-side.yml --limit 2 --json databaseId,status,conclusion
+gh run rerun RUN_ID --debug
 ```
 
 Minimal workflow skeleton (the shape; full file in
@@ -822,6 +1437,31 @@ Checklist:
 
    </details>
 
+5. **A job checks out, sets up Go and runs three test commands. A second job
+   deploys with a secret on its own runner. Which tool fits each, and why?**
+   <details><summary>Show answer</summary>
+
+   The test steps are shared steps inside one job, so a composite action
+   fits: the caller runs it as one step. The deploy needs a secret and a
+   different runner. A composite action cannot read secrets and has no jobs,
+   so a reusable workflow fits: it has jobs and can take secrets. The
+   Bookstore already has one, `bookstore-pipeline.yml`.
+
+   </details>
+
+6. **What does `tag_matches` refuse, and why must the tag be annotated?**
+   <details><summary>Show answer</summary>
+
+   It refuses a tag that is not an annotated tag object, a tag whose message
+   has no `image:` lines, and a tag whose `image:` lines differ from the pins
+   at the tagged commit. Lab step 7 refused `v0.2.1`, whose digest is all
+   zeros. The annotation is what carries the digests, and
+   `%(contents)` reads the tag message. A lightweight tag points straight at
+   a commit and has no message of its own, so the function checks the object
+   type first.
+
+   </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.11: Building Platform
@@ -840,3 +1480,27 @@ Checklist:
   cosign keyless: <https://docs.sigstore.dev/cosign/openid_connect/>;
   Trivy: <https://aquasecurity.github.io/trivy/>; syft:
   <https://github.com/anchore/syft>.
+- **GitHub Actions docs, for the extension sections:** [metadata syntax, for
+  composite
+  actions](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax);
+  [reusable workflows and composite actions
+  compared](https://docs.github.com/en/actions/concepts/workflows-and-actions/reusable-workflows);
+  [find and customize
+  actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/find-and-customize-actions);
+  [control workflow
+  concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency);
+  [enable debug
+  logging](https://docs.github.com/en/actions/how-tos/monitor-workflows/enable-debug-logging);
+  [re-run workflows and
+  jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
+- **act:** [not supported](https://nektosact.com/not_supported.html) and
+  [runners](https://nektosact.com/usage/runners.html).
+- **Versions and notes:** [Conventional Commits
+  1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) and [SemVer
+  2.0.0](https://semver.org/); git-cliff
+  [examples](https://git-cliff.org/docs/usage/examples/) and [bump
+  version](https://git-cliff.org/docs/usage/bump-version); the
+  [release-please CLI](https://github.com/googleapis/release-please/blob/main/docs/cli.md);
+  [`gh release create`](https://cli.github.com/manual/gh_release_create) and
+  [immutable
+  releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases).
