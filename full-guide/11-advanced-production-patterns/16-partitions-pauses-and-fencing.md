@@ -52,8 +52,10 @@ partitions, pauses and clock skew. It also found that the optional serializable
 read allowed stale reads, as the documentation says it does. Locks were the
 surprise. The analysis says that "Multiple processes can hold an etcd lock
 concurrently, even in healthy clusters with perfectly synchronized clocks". In
-one lock-protected set test with 1 to 3 s lease TTLs, about 18% of acknowledged
-updates were lost. Its advice is to have the protected resource check a
+a lock-protected set with two-second lease TTLs, five processes and a pause
+every five seconds, Jepsen could reliably lose about 18% of acknowledged
+updates. Its lock test found that 1, 2 and 3 s TTLs generally failed to give
+mutual exclusion. Its advice is to have the protected resource check a
 monotonic fencing token, not to trust the lock alone
 ([Jepsen, etcd 3.4.3][jepsen-etcd]).
 
@@ -91,11 +93,11 @@ defines the read modes by their observable results.
   completed before the read began. A later read never returns an older value.
   etcd reads are linearizable by default. They go through Raft, so a member
   that cannot reach a quorum does not answer them.
-- **Sequential.** Each client sees its own operations in the order it issued
-  them. Other clients may see the same operations in a different order. The
-  etcd documentation names two read modes, linearizable and serializable, and
-  this chapter tests only those two. Sequential is defined here so the table
-  of threats uses the term precisely.
+- **Sequential.** There is one order of all operations that every client
+  agrees on, and it keeps each client's own order. It need not match real
+  time, so a read can return a value older than a write that finished earlier
+  on another client. The etcd documentation names two read modes,
+  linearizable and serializable, and this chapter tests only those two.
 - **Serializable, in the etcd sense.** The member answers from its own copy of
   the store. The etcd documentation calls this a member-local read, and says it
   "may access stale data with respect to quorum". Nothing in a serializable
@@ -126,10 +128,12 @@ its own clock, and it considers the lease free once its own elapsed time passes
 the duration. Two clocks that disagree do not change that rule, because each
 side measures only its own elapsed time.
 
-The client-go library uses the same rule. Its defaults are a 15 s lease, a 10 s
-renew deadline and a 2 s retry period. It rejects a configuration in which the
-lease is not longer than the renew deadline. The lab in this chapter uses 10 s,
-7 s and 2 s, so a drill finishes in under two minutes. The package comment
+The client-go library uses the same rule. Kubernetes core components run
+leader election with a 15 s lease, a 10 s renew deadline and a 2 s retry
+period. The library has no defaults of its own and refuses zero values. It
+also rejects a configuration in which the lease is not longer than the renew
+deadline. The lab in this chapter uses 10 s, 7 s and 2 s, so a drill finishes
+in under two minutes. The package comment
 says plainly what the library does not do: "This implementation does not
 guarantee that only one client is acting as a leader (a.k.a. fencing)"
 ([leaderelection.go, client-go v0.37.2][leaderelection]).
@@ -315,25 +319,27 @@ why it is built the way it is. Steps that fail on purpose are labelled
   ([repository][porcupine]).
 - **Chaos Mesh:** 2.8.7, used in step 5 only.
 - **Runner:** a GitHub-hosted runner. The recorded run is
-  [runs/50853729180][run-url],
+  [runs/50898084875][run-url],
   and its transcript header says `Runner recording`.
-- **Footprint:** the node container peaked at 1,069 MiB of memory. The lab's
-  Pods had a working set of 109 MiB, and `/proc/pressure/memory` recorded 7
-  microseconds of total stall.
+- **Footprint:** the node container peaked at 1,071 MiB of memory. The lab's
+  Pods had a working set of 113 MiB, and `/proc/pressure/memory` recorded 261
+  microseconds of total stall in `some` and 38 in `full`.
 - **How to run it:** from a clone of the repository, on a Linux machine you
   own, with Docker, kind, kubectl, Helm, jq, curl and openssl installed and a
   kubectl context that points at a kind cluster you own, run
   `bash full-guide/examples/security-lab/labs/11-16.sh`. Step 7 reads
   `/proc/pressure/memory`, so it needs a Linux host. The script refuses a
-  context that is not a `kind-` context, a remote Docker engine, and an
+  context that is not a `kind-` context, a remote Docker engine, an
   existing local image named `p11-16-tools:lab`, because it removes that image
-  on exit. It builds its own certificates in a temporary directory, and they go
-  with the lab.
+  on exit, and a cluster that already has Chaos Mesh (its CRDs, or a release
+  named `chaos-mesh`), because step 8 deletes the CRDs. It builds its own
+  certificates in a temporary directory, and they go with the lab.
 - **Variables:** the commands below use `E`, `A` and `C` for the namespaces
   `p11-16-etcd`, `p11-16-apps` and `p11-16-chaos`, `SVC` for the headless
   Service name `etcd.p11-16-etcd.svc`, `NODE` for the kind node container,
-  `TOOLS` for the image `p11-16-tools:lab`, and `MIN`, `MAJ1` and `MAJ2` for
-  the member that will be cut off and the two that stay. `ec POD ARGS` runs
+  `TOOLS` for the image `p11-16-tools:lab`, `MIN`, `MAJ1` and `MAJ2` for
+  the member that will be cut off and the two that stay, and `H` for the pod
+  name of the elector that holds the Lease in step 6. `ec POD ARGS` runs
   `etcdctl` in the `etcd` container of a member through `kubectl exec`, and
   `st POD` prints that member's status line.
 - **Script:** `labs/11-16.sh`. **Transcript:** `evidence/11-16.txt`, in the
@@ -397,7 +403,7 @@ kind load docker-image $TOOLS --name $CL >/dev/null 2>&1; docker exec $NODE cric
 ```
 p11-16-tools:lab 74.6MB
 IMAGE                                           TAG                  IMAGE ID            SIZE
-docker.io/library/p11-16-tools                  lab                  9f8abc8fbbc3d       19.1MB
+docker.io/library/p11-16-tools                  lab                  35995f9c9fb26       19.1MB
 ```
 
 ### Step 2: three etcd members with mutual TLS
@@ -797,10 +803,10 @@ $ wc -l < clean.jsonl; head -3 clean.jsonl
 <!-- gate: output -->
 
 ```
-551
-{"client":0,"group":"seed","kind":"put","key":"/p11-16/hist/k0","arg":"init-0","ok":true,"call":1797872982184926013,"return":1797872983215197160}
-{"client":0,"group":"seed","kind":"put","key":"/p11-16/hist/k1","arg":"init-1","ok":true,"call":1797872983215269619,"return":1797872983216617361}
-{"client":0,"group":"seed","kind":"put","key":"/p11-16/hist/k2","arg":"init-2","ok":true,"call":1797872983216644925,"return":1797872983217668815}
+556
+{"client":0,"group":"seed","kind":"put","key":"/p11-16/hist/k0","arg":"init-0","ok":true,"call":1797887926323544787,"return":1797887927365728907}
+{"client":0,"group":"seed","kind":"put","key":"/p11-16/hist/k1","arg":"init-1","ok":true,"call":1797887927365781527,"return":1797887927366563763}
+{"client":0,"group":"seed","kind":"put","key":"/p11-16/hist/k2","arg":"init-2","ok":true,"call":1797887927366617354,"return":1797887927367539956}
 ```
 
 The first three lines have no `err` or `mode` field. A field appears only
@@ -832,14 +838,14 @@ $ cat clean.jsonl | docker run --rm -i --network none --read-only --cap-drop ALL
 <!-- gate: output -->
 
 ```
-history: 551 operations, 0 reads that failed and were left out, 0 reads skipped by -skip-mode
-/p11-16/hist/k0: 191 operations: linearizable
+history: 556 operations, 0 reads that failed and were left out, 0 reads skipped by -skip-mode
+/p11-16/hist/k0: 192 operations: linearizable
 /p11-16/hist/k1: 167 operations: linearizable
-/p11-16/hist/k2: 193 operations: linearizable
+/p11-16/hist/k2: 197 operations: linearizable
 exit=0
 ```
 
-The clean history has 551 operations, and all three keys are linearizable. The
+The clean history has 556 operations, and all three keys are linearizable. The
 rest of the chapter asks what changes when a partition is added to the same
 workload. The answer depends on which reads the client sends, and the
 checker is what shows it.
@@ -881,7 +887,7 @@ spec:
   securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: probe
-      image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+      image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # busybox:1.36
       command: [sleep, "3600"]
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
       resources: {requests: {cpu: 10m, memory: 8Mi}, limits: {memory: 32Mi}}
@@ -1050,24 +1056,41 @@ enableProfiling: false
 helm install chaos-mesh chaos-mesh-2.8.7.tgz -n p11-16-chaos -f chaos-values.yaml --wait --timeout 5m
 kubectl apply -f partition.yaml; sleep 25
 kubectl -n $E get networkchaos cut-$MIN -o jsonpath='{.status}{"\n"}'
-echo "networkchaos workers started by the controller: $(kubectl -n $C logs deploy/chaos-controller-manager | grep -c 'Starting workers.*networkchaos-pipeline')"
+cm_log_counts 5
 ```
 
 The `partition.yaml` in the bash block is the one from step 5b, below. The
 helm command redirects its output in the lab, and the lab then removes the
-release before the next install.
+release before the next install. `cm_log_counts N` is a function in the lab.
+It reads the controller's log up to N times, 2 s apart, and stops as soon as
+a `Starting workers` line for `networkchaos-pipeline` appears. It then prints
+how many `Starting EventSource` lines, how many `Starting workers` lines and
+how many of those name `networkchaos-pipeline` the log holds. A controller
+starts its workers only after leader election, a few seconds after its Pod is
+ready, so the function waits for them. That wait lets the same count act as a
+control after the second install.
 
 <!-- gate: output -->
 ```text
 {"experiment":{}}
-networkchaos workers started by the controller: 0
+controller log: 87 EventSource lines, 0 workers lines, 0 for networkchaos-pipeline
 ```
 
-In this mode the controller starts its event sources and never starts a
-`networkchaos-pipeline` worker. The NetworkChaos status stays at
-`{"experiment":{}}`, so nothing is cut. The lab waited 25 s, and it did not
-isolate the cause. The mode is the deliberate failure in this step, and the
-next install is the one that works.
+In this mode the controller logs 87 `Starting EventSource` lines and no
+`Starting workers` line at all, for any resource. The NetworkChaos status stays
+at `{"experiment":{}}`, so nothing is cut. The lab waited 25 s and then polled
+for 10 s more, and it did not isolate the cause. The mode is the deliberate
+failure in this step, and the next install is the one that works. The same
+count after that install is the control: it reads above 0, so the 0 above is
+not a log format that the grep cannot match.
+
+The namespace-scoped install in [11.07](07-chaos-engineering.md) is that
+chapter's control on how far the controller reaches. This lab found only that,
+on 2.8.7 in this cluster, a controller installed that way started no worker
+and never reconciled a NetworkChaos. It did not rerun the faults that 11.07
+ran. If you followed 11.07, check that your experiment has a status, with
+`kubectl get networkchaos -o jsonpath='{.status}'`, before you trust what it
+shows. 11.07 needs a follow-up check against this finding.
 
 The second install is the cluster-scoped controller. It injects only into
 namespaces that carry an annotation. Its values file is:
@@ -1100,6 +1123,7 @@ helm install chaos-mesh chaos-mesh-2.8.7.tgz -n p11-16-chaos -f chaos-values.yam
 kubectl annotate namespace p11-16-etcd chaos-mesh.org/inject=enabled
 kubectl -n p11-16-chaos get pods -o custom-columns=POD:.metadata.generateName,READY:.status.containerStatuses[0].ready,PRIVILEGED:.spec.containers[0].securityContext.privileged
 kubectl get clusterrolebinding -o name | grep chaos-mesh-chaos-controller-manager
+cm_log_counts 30
 ```
 
 The script keeps the first three lines of the helm output. The two `Warning`
@@ -1113,18 +1137,23 @@ sets only its seccomp profile.
 
 <!-- gate: output -->
 ```text
-I1221 17:12:05.736344   22261 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": host namespaces (hostPID=true), privileged (container \"chaos-daemon\" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container \"chaos-daemon\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"chaos-daemon\" must set securityContext.capabilities.drop=[\"ALL\"]; container \"chaos-daemon\" must not include \"SYS_PTRACE\" in securityContext.capabilities.add), restricted volume types (volumes \"socket-path\", \"sys-path\", \"lib-modules\" use restricted volume type \"hostPath\"), runAsNonRoot != true (pod or container \"chaos-daemon\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"chaos-daemon\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
-I1221 17:12:05.744794   22261 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"chaos-mesh\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"chaos-mesh\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"chaos-mesh\" must set securityContext.runAsNonRoot=true)"
+I1221 21:21:17.443695   24409 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": host namespaces (hostPID=true), privileged (container \"chaos-daemon\" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container \"chaos-daemon\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"chaos-daemon\" must set securityContext.capabilities.drop=[\"ALL\"]; container \"chaos-daemon\" must not include \"SYS_PTRACE\" in securityContext.capabilities.add), restricted volume types (volumes \"socket-path\", \"sys-path\", \"lib-modules\" use restricted volume type \"hostPath\"), runAsNonRoot != true (pod or container \"chaos-daemon\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"chaos-daemon\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
+I1221 21:21:17.448651   24409 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"chaos-mesh\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"chaos-mesh\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"chaos-mesh\" must set securityContext.runAsNonRoot=true)"
 NAME: chaos-mesh
-LAST DEPLOYED: Mon Dec 21 17:12:03 2026
+LAST DEPLOYED: Mon Dec 21 21:21:16 2026
 NAMESPACE: p11-16-chaos
 namespace/p11-16-etcd annotated
 POD                                    READY   PRIVILEGED
-chaos-controller-manager-55c659bd96-   true    <none>
+chaos-controller-manager-6584b6b4c8-   true    <none>
 chaos-daemon-                          true    true
 clusterrolebinding.rbac.authorization.k8s.io/chaos-mesh-chaos-controller-manager-cluster-level
 clusterrolebinding.rbac.authorization.k8s.io/chaos-mesh-chaos-controller-manager-target-namespace
+controller log: 87 EventSource lines, 46 workers lines, 1 for networkchaos-pipeline
 ```
+
+The last line is the control for step 5a. In this mode the controller started
+46 workers, one of them for `networkchaos-pipeline`, where the
+namespace-scoped install started none.
 
 The controller now has two ClusterRoleBindings, one named `cluster-level` and
 one named `target-namespace`. That is the cost of cluster scope: the
@@ -1134,9 +1163,10 @@ chart's values text above, is which namespaces' Pods can be injected: in this
 lab, only `p11-16-etcd` carries the annotation. The lab did not read what the
 bindings grant.
 
-**5b: cut etcd-1 from the other two members.** The partition is a NetworkChaos
-object. It is applied with the `isolate` function, which runs
-`kubectl apply -f partition.yaml` in this mode. The manifest is complete:
+**5b (deliberate): cut etcd-1 from the other two members; its health check
+fails.** The partition is a NetworkChaos object. It is applied with the
+`isolate` function, which runs `kubectl apply -f partition.yaml` in this mode.
+The manifest is complete:
 
 ```yaml
 apiVersion: chaos-mesh.org/v1alpha1
@@ -1187,7 +1217,7 @@ etcd-0: hasLeader=true isLeader=true raftTerm=2
 https://127.0.0.1:2379 is unhealthy: failed to commit proposal: context deadline exceeded
 Error: unhealthy cluster
 command terminated with exit code 1
-https://127.0.0.1:2379 is healthy: successfully committed proposal: took = 5.065581ms
+https://127.0.0.1:2379 is healthy: successfully committed proposal: took = 3.638121ms
 ```
 
 The health check on etcd-1 fails, because `endpoint health` commits a write
@@ -1246,14 +1276,28 @@ available cluster and the minority side is unavailable"
 operation. Writers run against the majority side, and two readers run against
 etcd-1: one reads linearizably and one reads serializably. Each operation is
 logged to a JSON Lines file with its group, key and either its output or its
-error. The Job is the one from step 2 with different arguments: the writers use
-the two majority members, the readers use etcd-1 only, `-read-consistency=l,s`
-gives the first reader linearizable reads and the second serializable reads,
-`-op-timeout=2s` caps each operation at 2 s, and `-d=10s` runs it for ten
-seconds. The reader clients are numbered from 100, so client 100 is the
-linearizable reader and client 101 is the serializable one. The three `jq`
-queries below count the reads and show the first failure and the first stale
-value.
+error. The Job is the `clean` Job from step 2 with the name `cut` and different
+`args`, which the script writes. Everything else in the manifest is the same.
+The `args` of `cut` are:
+
+```yaml
+          args:
+            - "-write-endpoints=https://etcd-0.etcd.p11-16-etcd.svc:2379,https://etcd-2.etcd.p11-16-etcd.svc:2379"
+            - "-read-endpoints=https://etcd-1.etcd.p11-16-etcd.svc:2379"
+            - "-writers=3"
+            - "-readers=2"
+            - "-read-consistency=l,s"
+            - "-op-timeout=2s"
+            - "-d=10s"
+```
+
+The writers use the two majority members, the readers use etcd-1 only,
+`-read-consistency=l,s` gives the first reader linearizable reads and the
+second serializable reads, `-op-timeout=2s` caps each operation at 2 s, and
+`-d=10s` runs it for ten seconds. The reader clients are numbered from 100, so
+client 100 is the linearizable reader and client 101 is the serializable one.
+The three `jq` queries below count the reads and show the first failure and
+the first stale value.
 
 ```bash
 jq -sc '[.[] | select(.kind == "get")] | group_by(.group) | map({group: .[0].group, reads: length, failed: map(select(.err != null)) | length})[]' cut.jsonl
@@ -1265,16 +1309,16 @@ jq -nc 'first(inputs | select(.group == "reader-s") | {group, key, out})' cut.js
 ```text
 {"group":"reader-l","reads":5,"failed":5}
 {"group":"reader-s","reads":89,"failed":0}
-{"group":"writer","reads":196,"failed":0}
+{"group":"writer","reads":198,"failed":0}
 {"group":"reader-l","key":"/p11-16/hist/k1","err":"context deadline exceeded"}
-{"group":"reader-s","key":"/p11-16/hist/k0","out":"w1-137"}
+{"group":"reader-s","key":"/p11-16/hist/k0","out":"w2-132"}
 ```
 
 All five linearizable reads on etcd-1 failed at the 2 s timeout. All 89
 serializable reads on etcd-1 answered. The `writer` line counts the reads made
-by the writer clients, 196 of them, and none failed. The first value the
-serializable reader returned, for key `k0`, was `w1-137`. Step 5e finds the same
-read.
+by the writer clients, 198 of them, and none failed. The first value the
+serializable reader returned, for key `k0`, was `w2-132`. Step 5e finds the
+same read.
 
 **5e (deliberate): the checker rejects the combined history.** The checker is
 a Go program built in step 1 from
@@ -1289,39 +1333,39 @@ cat clean.jsonl cut.jsonl | docker run --rm -i --network none --read-only --cap-
 
 <!-- gate: output -->
 ```text
-history: 1173 operations, 5 reads that failed and were left out, 0 reads skipped by -skip-mode
-/p11-16/hist/k0: 397 operations: NOT linearizable
-  the longest valid order places 202 of 397 operations and ends with the register at "w2-7";
+history: 1185 operations, 5 reads that failed and were left out, 0 reads skipped by -skip-mode
+/p11-16/hist/k0: 401 operations: NOT linearizable
+  the longest valid order places 203 of 401 operations and ends with the register at "w2-7";
   the earliest operations that fit nowhere after it:
-  client 101, +175.33s to +175.33s: get() = "w1-137"
-  client 2, +175.34s to +175.35s: get() = "w2-7"
-  client 2, +175.40s to +175.40s: cas("w2-7" -> "w2-9") = true
-  ... and 192 more
-/p11-16/hist/k1: 353 operations: NOT linearizable
-  the longest valid order places 171 of 353 operations and ends with the register at "w1-2";
+  client 101, +183.98s to +183.98s: get() = "w2-132"
+  client 2, +183.99s to +183.99s: get() = "w2-7"
+  client 2, +184.05s to +184.05s: cas("w2-7" -> "w2-9") = true
+  ... and 195 more
+/p11-16/hist/k1: 356 operations: NOT linearizable
+  the longest valid order places 171 of 356 operations and ends with the register at "w1-2";
   the earliest operations that fit nowhere after it:
-  client 101, +175.12s to +175.12s: get() = "w3-132"
-  client 2, +175.25s to +175.25s: get() = "w1-2"
-  client 3, +175.31s to +175.31s: get() = "w1-2"
-  ... and 179 more
-/p11-16/hist/k2: 418 operations: NOT linearizable
-  the longest valid order places 196 of 418 operations and ends with the register at "w1-1";
+  client 101, +183.77s to +183.77s: get() = "w3-132"
+  client 2, +183.90s to +183.90s: get() = "w1-2"
+  client 3, +183.96s to +183.96s: get() = "w1-2"
+  ... and 182 more
+/p11-16/hist/k2: 423 operations: NOT linearizable
+  the longest valid order places 200 of 423 operations and ends with the register at "w1-1";
   the earliest operations that fit nowhere after it:
-  client 101, +175.02s to +175.02s: get() = "w2-131"
-  client 3, +175.14s to +175.14s: get() = "w1-1"
-  client 3, +175.17s to +175.18s: cas("w1-1" -> "w3-5") = true
-  ... and 219 more
+  client 101, +183.67s to +183.67s: get() = "w1-140"
+  client 3, +183.79s to +183.79s: get() = "w1-1"
+  client 3, +183.82s to +183.83s: cas("w1-1" -> "w3-5") = true
+  ... and 220 more
 exit=1
 ```
 
 For each key the checker reports the longest valid order it found, then the
 earliest operations that fit nowhere after it. Every `+` time is in seconds
 from the first operation of the concatenated history, so the cut run starts
-about 175 s in: the clean run came first. Read `k0` as an example. The longest
-valid order places 202 of the 397 operations and ends with the register at
+about 184 s in: the clean run came first. Read `k0` as an example. The longest
+valid order places 203 of the 401 operations and ends with the register at
 `w2-7`. The first operation that fits nowhere is client 101's read at
-+175.33 s. Client 101 is the serializable reader, and the read returned
-`w1-137`, the value the first serializable read returned in step 5d. The next
++183.98 s. Client 101 is the serializable reader, and the read returned
+`w2-132`, the value the first serializable read returned in step 5d. The next
 operation in the list is client 2 reading `w2-7` from the majority a hundredth
 of a second later. The cut member answered with a value that the majority no
 longer held, and the checker finds no order that respects real time and
@@ -1346,10 +1390,10 @@ cat clean.jsonl cut.jsonl | docker run --rm -i --network none --read-only --cap-
 
 <!-- gate: output -->
 ```text
-history: 1173 operations, 5 reads that failed and were left out, 89 reads skipped by -skip-mode
-/p11-16/hist/k0: 373 operations: linearizable
-/p11-16/hist/k1: 319 operations: linearizable
-/p11-16/hist/k2: 387 operations: linearizable
+history: 1185 operations, 5 reads that failed and were left out, 89 reads skipped by -skip-mode
+/p11-16/hist/k0: 377 operations: linearizable
+/p11-16/hist/k1: 322 operations: linearizable
+/p11-16/hist/k2: 392 operations: linearizable
 exit=0
 ```
 
@@ -1516,11 +1560,12 @@ holder's last log line is `preparing`, which means it has passed the check and
 not yet written, and stops it then.
 
 The elector's timing flags default to the values the lab uses: a 10 s lease, a
-7 s renew deadline and a 2 s retry period. The client-go defaults are 15 s, 10 s
-and 2 s. The package refuses a configuration where the lease is not longer than
-the renew deadline, or where the renew deadline is not longer than 1.2 times
-the retry period. The drill passes both checks: 10 is greater than 7, and 7 is
-greater than 2.4.
+7 s renew deadline and a 2 s retry period. Kubernetes core components run
+leader election with 15 s, 10 s and 2 s. The library has no defaults and
+refuses zero values. It also refuses a configuration where the lease is not
+longer than the renew deadline, or where the renew deadline is not longer than
+1.2 times the retry period. The drill passes both checks: 10 is greater than
+7, and 7 is greater than 2.4.
 
 ### Step 6a: no fencing (deliberate)
 
@@ -1542,10 +1587,10 @@ the candidates do not need synchronised wall clocks
 Stop the holder and read its state. `lease_line` prints the Lease's holder,
 duration and `leaseTransitions`, and `pid` is the holder's PID on the node,
 found as described above. The script drops the ReplicaSet hash from Pod names,
-so `elector-7d9f8c5b4-nlbl6` prints as `elector-nlbl6`.
+so `elector-7d9f8c5b4-q98jt` prints as `elector-q98jt`.
 
 ```bash
-# the holder is elector-nlbl6; its process is PID 8610 on the node
+# the holder is elector-q98jt; its process is PID 8999 on the node
 lease_line
 docker exec $NODE kill -STOP $pid
 docker exec $NODE sh -c "grep State /proc/$pid/status"
@@ -1555,9 +1600,9 @@ lease_line
 
 <!-- gate: output -->
 ```
-holder=elector-nlbl6 leaseDurationSeconds=10 leaseTransitions=0
+holder=elector-q98jt leaseDurationSeconds=10 leaseTransitions=0
 State:  T (stopped)
-holder=elector-t9mx2 leaseDurationSeconds=10 leaseTransitions=1
+holder=elector-wzjp7 leaseDurationSeconds=10 leaseTransitions=1
 ```
 
 The lease changed hands during the pause. Resume the first holder and read the
@@ -1571,16 +1616,16 @@ short_logs 'started|claimed|stored|REFUSED|stopped|could not'
 
 <!-- gate: output -->
 ```
-17:12:50.788805 elector-nlbl6 started leading, lease transitions = 0
-17:12:56.802681 elector-nlbl6 write 1: stored "holder=elector-nlbl6 token=0 write=1"
-17:13:12.404871 elector-t9mx2 started leading, lease transitions = 1
-17:13:18.420187 elector-t9mx2 write 1: stored "holder=elector-t9mx2 token=1 write=1"
-17:13:23.320798 elector-nlbl6 write 2: stored "holder=elector-nlbl6 token=0 write=2"
-17:13:24.422454 elector-t9mx2 write 2: stored "holder=elector-t9mx2 token=1 write=2"
-17:13:29.323872 elector-nlbl6 write 3: stored "holder=elector-nlbl6 token=0 write=3"
-17:13:30.317750 elector-nlbl6 stopped leading
-17:13:30.425597 elector-t9mx2 write 3: stored "holder=elector-t9mx2 token=1 write=3"
-17:13:36.428776 elector-t9mx2 write 4: stored "holder=elector-t9mx2 token=1 write=4"
+21:22:05.682549 elector-q98jt started leading, lease transitions = 0
+21:22:11.705443 elector-q98jt write 1: stored "holder=elector-q98jt token=0 write=1"
+21:22:26.995016 elector-wzjp7 started leading, lease transitions = 1
+21:22:33.007141 elector-wzjp7 write 1: stored "holder=elector-wzjp7 token=1 write=1"
+21:22:38.087711 elector-q98jt write 2: stored "holder=elector-q98jt token=0 write=2"
+21:22:39.009609 elector-wzjp7 write 2: stored "holder=elector-wzjp7 token=1 write=2"
+21:22:44.089098 elector-q98jt write 3: stored "holder=elector-q98jt token=0 write=3"
+21:22:45.012493 elector-wzjp7 write 3: stored "holder=elector-wzjp7 token=1 write=3"
+21:22:45.086245 elector-q98jt stopped leading
+21:22:51.014965 elector-wzjp7 write 4: stored "holder=elector-wzjp7 token=1 write=4"
 ```
 
 The store keeps the writes in modify order. Read the log and the document key
@@ -1593,20 +1638,20 @@ ec etcd-0 get /p11-16/doc --print-value-only | sed -E 's/elector-[a-z0-9]+-/elec
 
 <!-- gate: output -->
 ```
-holder=elector-nlbl6 token=0 write=1
-holder=elector-t9mx2 token=1 write=1
-holder=elector-nlbl6 token=0 write=2
-holder=elector-t9mx2 token=1 write=2
-holder=elector-nlbl6 token=0 write=3
-holder=elector-t9mx2 token=1 write=3
-holder=elector-t9mx2 token=1 write=4
-holder=elector-t9mx2 token=1 write=4
+holder=elector-q98jt token=0 write=1
+holder=elector-wzjp7 token=1 write=1
+holder=elector-q98jt token=0 write=2
+holder=elector-wzjp7 token=1 write=2
+holder=elector-q98jt token=0 write=3
+holder=elector-wzjp7 token=1 write=3
+holder=elector-wzjp7 token=1 write=4
+holder=elector-wzjp7 token=1 write=4
 ```
 
 The last line is the document key. It holds the same write 4 as the log.
 
 The lease moved as the drill expects. During the pause, `leaseTransitions`
-went from 0 to 1 and `elector-t9mx2` became the holder. When the first holder
+went from 0 to 1 and `elector-wzjp7` became the holder. When the first holder
 woke, it still believed it led, and it wrote twice more. Its write 2 was the
 one it was preparing when it was stopped, so it went out right after the process
 resumed, with no check in between. Its write 3 followed six seconds later. Both
@@ -1682,7 +1727,7 @@ Lease and the keys under `/p11-16/`, so the fence key and the Lease both start
 over.
 
 ```bash
-# the holder is elector-lh5vt; its process is PID 9122 on the node
+# the holder is elector-2hkb6; its process is PID 9506 on the node
 lease_line
 docker exec $NODE kill -STOP $pid
 docker exec $NODE sh -c "grep State /proc/$pid/status"
@@ -1692,9 +1737,9 @@ lease_line
 
 <!-- gate: output -->
 ```
-holder=elector-lh5vt leaseDurationSeconds=10 leaseTransitions=0
+holder=elector-2hkb6 leaseDurationSeconds=10 leaseTransitions=0
 State:  T (stopped)
-holder=elector-ctrg6 leaseDurationSeconds=10 leaseTransitions=1
+holder=elector-5g9ds leaseDurationSeconds=10 leaseTransitions=1
 ```
 
 ```bash
@@ -1705,18 +1750,18 @@ short_logs 'started|claimed|stored|REFUSED|stopped|could not'
 
 <!-- gate: output -->
 ```
-17:13:38.890797 elector-lh5vt started leading, lease transitions = 0
-17:13:38.911515 elector-lh5vt claimed the store with token 0000000000
-17:13:44.913335 elector-lh5vt write 1: stored "holder=elector-lh5vt token=0 write=1"
-17:14:01.287073 elector-ctrg6 started leading, lease transitions = 1
-17:14:01.302308 elector-ctrg6 claimed the store with token 0000000001
-17:14:07.304217 elector-ctrg6 write 1: stored "holder=elector-ctrg6 token=1 write=1"
-17:14:11.427735 elector-lh5vt write 2: REFUSED, the store holds fence 0000000001 and this holder's token is 0000000000
-17:14:13.307560 elector-ctrg6 write 2: stored "holder=elector-ctrg6 token=1 write=2"
-17:14:17.430002 elector-lh5vt write 3: REFUSED, the store holds fence 0000000001 and this holder's token is 0000000000
-17:14:18.422654 elector-lh5vt stopped leading
-17:14:19.311950 elector-ctrg6 write 3: stored "holder=elector-ctrg6 token=1 write=3"
-17:14:25.314747 elector-ctrg6 write 4: stored "holder=elector-ctrg6 token=1 write=4"
+21:22:53.332444 elector-2hkb6 started leading, lease transitions = 0
+21:22:53.345394 elector-2hkb6 claimed the store with token 0000000000
+21:22:59.346950 elector-2hkb6 write 1: stored "holder=elector-2hkb6 token=0 write=1"
+21:23:15.197327 elector-5g9ds started leading, lease transitions = 1
+21:23:15.206947 elector-5g9ds claimed the store with token 0000000001
+21:23:21.208947 elector-5g9ds write 1: stored "holder=elector-5g9ds token=1 write=1"
+21:23:25.786953 elector-2hkb6 write 2: REFUSED, the store holds fence 0000000001 and this holder's token is 0000000000
+21:23:27.211576 elector-5g9ds write 2: stored "holder=elector-5g9ds token=1 write=2"
+21:23:31.788833 elector-2hkb6 write 3: REFUSED, the store holds fence 0000000001 and this holder's token is 0000000000
+21:23:32.784347 elector-2hkb6 stopped leading
+21:23:33.213626 elector-5g9ds write 3: stored "holder=elector-5g9ds token=1 write=3"
+21:23:39.216740 elector-5g9ds write 4: stored "holder=elector-5g9ds token=1 write=4"
 ```
 
 ```bash
@@ -1726,12 +1771,12 @@ ec etcd-0 get /p11-16/doc --print-value-only | sed -E 's/elector-[a-z0-9]+-/elec
 
 <!-- gate: output -->
 ```
-holder=elector-lh5vt token=0 write=1
-holder=elector-ctrg6 token=1 write=1
-holder=elector-ctrg6 token=1 write=2
-holder=elector-ctrg6 token=1 write=3
-holder=elector-ctrg6 token=1 write=4
-holder=elector-ctrg6 token=1 write=4
+holder=elector-2hkb6 token=0 write=1
+holder=elector-5g9ds token=1 write=1
+holder=elector-5g9ds token=1 write=2
+holder=elector-5g9ds token=1 write=3
+holder=elector-5g9ds token=1 write=4
+holder=elector-5g9ds token=1 write=4
 ```
 
 The first holder claimed token `0000000000` and wrote once before the pause.
@@ -1781,38 +1826,42 @@ docker exec $NODE crictl stats -o json | jq -r '[.stats[] | select(.attributes.l
 
 <!-- gate: output -->
 ```
-node container memory peak over the run: 1069 MiB
-bookstore-control-plane 1.008GiB / 15.61GiB
+node container memory peak over the run: 1071 MiB
+bookstore-control-plane 1.009GiB / 15.61GiB
 p11-16-chaos chaos-daemon 12 MiB
-p11-16-chaos chaos-mesh 34 MiB
-p11-16-etcd etcd 20 MiB
-p11-16-etcd etcd 20 MiB
-p11-16-etcd etcd 20 MiB
-working set of the lab Pods, total: 109 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=7
-full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+p11-16-chaos chaos-mesh 35 MiB
+p11-16-etcd etcd 21 MiB
+p11-16-etcd etcd 21 MiB
+p11-16-etcd etcd 22 MiB
+working set of the lab Pods, total: 113 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=261
+full avg10=0.00 avg60=0.00 avg300=0.00 total=38
 ```
 
-The node container peaked at 1,069 MiB over the run, and it ended at 1.008 GiB
-of the 15.61 GiB the runner shows for it. The lab's containers held 109 MiB of
-working set: three etcd members at 20 MiB each, the Chaos Mesh controller
-(`chaos-mesh`) at 34 MiB and the chaos daemon at 12 MiB. Memory pressure
-stalled for a total of 7 microseconds, in both the `some` and the `full` line.
+The node container peaked at 1,071 MiB over the run, and it ended at 1.009 GiB
+of the 15.61 GiB the runner shows for it. The lab's containers held 113 MiB of
+working set: three etcd members at 21 to 22 MiB each, the Chaos Mesh
+controller (`chaos-mesh`) at 35 MiB and the chaos daemon at 12 MiB. Memory
+pressure stalled for a total of 261 microseconds in the `some` line and 38 in
+the `full` line.
 The totals in `/proc/pressure/memory` are in microseconds. See
 [19.02][19-02]
 for pressure stall information.
 
 The recorded run was on a runner with Ubuntu 26.04.1, 4 vCPU and about 16 GiB
-of memory. The whole script ran for 6 min 28 s.
+of memory. The whole script ran for 6 min 9 s.
 
 ### Step 8: clean up
 
 The clean-up removes what the lab made: the Chaos Mesh release, the CRDs it
-installed, the three namespaces and the tools image.
+installed, the three namespaces and the tools image. The lab refuses to start
+on a cluster that already has Chaos Mesh, so the CRDs it deletes here are its
+own. `CM_OURS` is set to 1 just before the lab's own `helm install`, and the
+CRDs are deleted only when it is set, here and in the exit trap.
 
 ```bash
 helm -n $C uninstall chaos-mesh --wait | head -1
-kubectl delete $(kubectl get crd -o name | grep chaos-mesh.org) --wait=false | wc -l
+[ -n "$CM_OURS" ] && kubectl delete $(kubectl get crd -o name | grep chaos-mesh.org) --wait=false | wc -l
 kubectl delete ns $E $A $C --wait=false
 docker rmi $TOOLS | head -1
 ```
@@ -1834,8 +1883,10 @@ before the namespaces are gone.
 ### What did not work the first time
 
 The lab took seven runs to reach the output above. These are the failures, in
-no particular order, and what changed after each. The recorded transcript is
-run 7.
+no particular order, and what changed after each. A review of run 7 then
+added two things: the refusal to run on a cluster that already has Chaos Mesh,
+and the controller-log counts that control step 5a. The recorded transcript is
+the run made after that review.
 
 - A NetworkPolicy did not cut established flows. A new connection to a peer
   port from outside the policy was refused, but the connections opened before
@@ -1856,6 +1907,9 @@ run 7.
   the register.
 - The CRD clean-up used a wrong `kubectl delete` form until run 7. Step 8 shows
   the form that worked.
+- The first count of `networkchaos-pipeline` workers had no control, and the
+  same count after the cluster-scoped install also read 0, because the
+  workers start only after leader election. The count now polls for them.
 
 ### Cited, not run
 
@@ -1945,15 +1999,15 @@ nothing about the state, so the lab leaves failed reads out. Five linearizable
 reads on the cut member hit their 2 s timeout and were left out of the
 history.
 
-Step 3 ran the checker on the clean history of 551 operations, and every key
-passed. Step 5e ran it on the clean and the cut history together, 1,173
+Step 3 ran the checker on the clean history of 556 operations, and every key
+passed. Step 5e ran it on the clean and the cut history together, 1,185
 operations, and every key failed. The 89 serializable reads that the cut member
 answered from its own state during the cut are the reason the combined history
 fails. Step 5f skips them with `-skip-mode=s`, and the same history passes.
 
 `NOT linearizable` is a statement about the recorded history and the model.
 It is not a statement that the system is wrong in general. For this run, no
-order of the 397 operations on `k0` obeys the register model. Two things can
+order of the 401 operations on `k0` obeys the register model. Two things can
 produce that result. Either the system returned a value that no valid order
 allows, or the model or the recording is wrong. A test has to rule out the
 second before it blames the first. The model here is small and the lab checked
@@ -1963,8 +2017,8 @@ the clean history first for that reason.
 
 etcd reads are linearizable by default. The
 [API guarantees][etcd-guarantees] page says
-that "Setting a request's consistency mode to serializable is allowed", and
-that a serializable read "may access stale data with respect to quorum".
+that clients "can configure a request's consistency mode to serializable,
+which may access stale data with respect to quorum".
 Linearized requests go through Raft. A serializable range request is
 member-local: the member answers from the state it has applied, without asking
 the rest of the cluster. The
@@ -2010,20 +2064,24 @@ That definition is the key to the mechanism. A candidate does not compare
 `renewTime` with its own wall clock to decide that the holder has expired. It
 records when it last saw `renewTime` change, and it counts elapsed time from
 that moment on its own clock. Two hosts with different clocks each reach their
-own verdict from elapsed time, and neither needs the clocks to agree.
+own verdict from elapsed time, and neither needs the clocks to show the same
+time.
 
 The client library sets three values for the holder. `LeaseDuration` is how
 long a candidate waits before it takes over. `RenewDeadline` is how long the
 holder keeps trying to renew before it gives up. `RetryPeriod` is the pause
 between attempts. The
 [leaderelection package][leaderelection]
-defaults them to 15 s, 10 s and 2 s, and it refuses a configuration where
-`LeaseDuration` is not greater than `RenewDeadline`, or where `RenewDeadline`
-is not greater than `JitterFactor * RetryPeriod`, with `JitterFactor` at 1.2.
+has no defaults. It refuses zero values, it refuses a configuration where
+`LeaseDuration` is not greater than `RenewDeadline`, and it refuses one where
+`RenewDeadline` is not greater than `JitterFactor * RetryPeriod`, with
+`JitterFactor` at 1.2. The source comments name 15 s, 10 s and 2 s as what core
+clients use, which means components such as kube-controller-manager and
+kube-scheduler.
 
 The lab uses 10 s, 7 s and 2 s. That passes both checks: 10 is greater than
 7, and 7 is greater than 2.4. The shorter values keep a drill short, and they
-follow the same rules as the defaults.
+follow the same rules as the values core components use.
 
 The values trade one thing against another. A shorter lease gives a faster
 takeover after a holder really dies. It also replaces a holder that is only
@@ -2045,6 +2103,14 @@ holder wrote twice more, as writes 2 and 3, and both landed in the store
 between the new holder's writes. It logged `stopped leading` about 7 s after it
 resumed, which is its renew deadline. Those two writes were stale. This drill
 had no fence in the store, so the store accepted them.
+
+Offsets between clocks do not matter, but clocks that run at different rates
+do. A candidate whose clock runs fast reaches the lease duration early and can
+take over while the holder still believes it has time left. The package
+comment says the tolerance is set by `LeaseDuration` and `RenewDeadline`: the
+ratio of the two is about the largest ratio of time passed on the fastest node
+to time passed on the slowest that the election tolerates. The lab did not
+test clock rates.
 
 The lab's history timestamps come from one host clock. A test that runs on
 several hosts cannot assume that, and this lab did not run one. The elapsed
@@ -2081,12 +2147,14 @@ number, and the storage service keeps the highest number it has seen and
 refuses any write with a lower one.
 
 The fence has to be checked by the store. A lock holder that checks its own
-lease is not enough, because the holder is the one that is paused. The
-Jepsen report on etcd 3.4.3 shows the same thing from another side. Jepsen
-found that "Multiple processes can hold an etcd lock concurrently, even in
-healthy clusters with perfectly synchronized clocks". In a lock-protected set
-test with leases of 1 to 3 s, about 18% of the acknowledged updates were lost.
-Its advice is to have the protected resource check a monotonic fencing token
+lease is not enough, because the holder is the one that is paused. The Jepsen
+report on etcd 3.4.3 shows the same thing from another side. Jepsen found that
+"Multiple processes can hold an etcd lock concurrently, even in healthy
+clusters with perfectly synchronized clocks". With two-second lease TTLs, five
+processes and a pause every five seconds, it could reliably lose about 18% of
+the acknowledged updates in a lock-protected set, and its lock test found that
+1, 2 and 3 s TTLs generally failed to give mutual exclusion. Its advice is to
+have the protected resource check a monotonic fencing token
 ([Jepsen, etcd 3.4.3][jepsen-etcd]).
 
 The lab follows that advice on top of a Lease. The elector writes a token with
@@ -2147,7 +2215,7 @@ primaries writing at once, and did the test record one?
 ## Production notes
 
 > **In production:** run the checker in CI, on kind, against a system you
-> operate. The lab script took 6 min 28 s on a 4 vCPU runner, short enough to
+> operate. The lab script took 6 min 9 s on a 4 vCPU runner, short enough to
 > run on every change to the elector or the store's key layout.
 
 > **In production:** keep fault tooling in its own namespace, off any cluster
@@ -2268,6 +2336,7 @@ cat clean.jsonl cut.jsonl | $CHECK -skip-mode=s; echo exit=$?
 ### Pause the holder and read the Lease
 
 ```bash
+H=$(kubectl -n $A get lease p11-16-elector -o jsonpath='{.spec.holderIdentity}')
 cid=$(kubectl -n $A get pod "$H" -o jsonpath='{.status.containerStatuses[0].containerID}'); cid=${cid#containerd://}
 pid=$(docker exec "$NODE" crictl inspect --output go-template --template '{{.info.pid}}' "$cid")
 docker exec $NODE kill -STOP $pid
@@ -2465,7 +2534,7 @@ r, err := ec.Txn(ctx).If(clientv3.Compare(clientv3.Value(fenceKey), "=", fence))
 [leases-page]: https://kubernetes.io/docs/concepts/architecture/leases/
 [porcupine]: https://github.com/anishathalye/porcupine
 [robustness]: https://github.com/etcd-io/etcd/tree/main/tests/robustness
-[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50853729180
+[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50898084875
 [signal7]: https://man7.org/linux/man-pages/man7/signal.7.html
 [19-02]: ../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md
 [11-08-9a]: 08-ha-control-plane-and-etcd.md#9a-two-of-three-down-what-fails-and-what-still-answers
