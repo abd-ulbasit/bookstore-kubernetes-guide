@@ -1879,8 +1879,10 @@ below names its source and the reason it was not run.
 - **ZeRO, FSDP, tensor, pipeline, sequence and expert parallel runs, and real
   MFU.** The [ZeRO][zero], [Megatron-LM][megatron],
   [sequence parallelism][sp], [GShard][gshard], [PaLM][palm] and
-  [Llama 3][llama3] papers, with Table 4 of the last for measured MFU. Not
-  run: the lab ran a calculator, not a model.
+  [Llama 3][llama3] papers, with Table 4 of the last for measured MFU, and
+  the [FSDP2 `fully_shard` page][fsdp2] for `reshard_after_forward`. Not run:
+  the lab ran a calculator, not a model, and it has no multi-node NVLink
+  domain.
 - **RoCE prerequisites and the memlock failure.** The [Cumulus RoCE
   page][cumulus] covers PFC and ECN, and the [NCCL troubleshooting
   page][nccl-ts] covers the GID index and the `ibv_reg_mr` memlock failure.
