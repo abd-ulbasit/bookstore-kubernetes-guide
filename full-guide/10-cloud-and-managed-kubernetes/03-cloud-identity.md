@@ -14,7 +14,7 @@
 > It then turns to the same federation for a CI job, GitHub Actions to GCP
 > and Azure, and reads the tokens on both sides.
 
-**Estimated time:** ~45 min read · ~90 min hands-on
+**Estimated time:** ~60 min read · ~100 min hands-on
 **Prerequisites:** [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): projected SA tokens this chapter exchanges for cloud creds · [Part 10 ch.01](01-managed-kubernetes-model.md): managed-cluster OIDC issuer the federation depends on · [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md): the Actions workflow whose token this chapter federates
 **You'll know after this:** • explain OIDC federation between a Kubernetes SA and a cloud IAM role · • configure EKS IRSA and EKS Pod Identity, and name the trust object each one needs · • compare IRSA, EKS Pod Identity, GKE Workload Identity and Microsoft Entra Workload ID · • debug the audience and trust-condition mismatch class of identity failures · • close the metadata-service path that lets a Pod take the node's role · • scope a workload's cloud permissions to least privilege per SA · • configure GitHub Actions federation to GCP and Azure with an ID-pinned condition · • read the claims of a CI token and of a cluster token and say what each lets a cloud pin
 
@@ -484,10 +484,10 @@ Restart the Pods after you change the annotation.
 The same federation runs the other way. Here the workload is a GitHub
 Actions job. Its issuer is `https://token.actions.githubusercontent.com`,
 and a cloud can trust that issuer and exchange the job's token for a
-short-lived credential. A job gets a token only when it asks for one.
-`permissions: id-token: write` lets the job ask, and it grants no write
-access to the repository or to anything else. What the token can reach is
-decided by the trust condition on the cloud side.
+short-lived credential. A job gets a token only when it asks for one, with
+`permissions: id-token: write`
+([14.07][sub-by-trigger] shows which `sub` each trigger produces). What the
+token can reach is decided by the trust condition on the cloud side.
 
 A cloud key kept in a repository secret is the same wrong answer as a key
 in a Kubernetes Secret: it never expires, and whoever can read the secret
@@ -528,6 +528,9 @@ The provider and the grant:
 ```sh
 # Cited, not run. Placeholders: POOL_ID, PROVIDER_ID, OWNER_ID, REPO_ID,
 # SA_EMAIL, PROJECT_NUMBER.
+# The trailing slash on --issuer-uri is the form Google's page documents.
+# Microsoft Entra, below, wants the issuer to equal the token's `iss`
+# exactly, which has no slash.
 gcloud iam workload-identity-pools create POOL_ID --location="global"
 gcloud iam workload-identity-pools providers create-oidc PROVIDER_ID \
   --location="global" --workload-identity-pool="POOL_ID" \
@@ -540,6 +543,18 @@ gcloud iam service-accounts add-iam-policy-binding SA_EMAIL \
   --member="principalSet://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL_ID/attribute.repository_id/REPO_ID"
 ```
 
+The mapping must set `google.subject`, and Google's page gives 127
+characters as the maximum length of that attribute. GitHub's immutable `sub`
+is about 20 characters longer than the old one, because it adds two numeric
+IDs, and a long owner, repository, branch or environment name can push it
+past the limit. The page does not say what happens then. The grant above
+does not use `sub`, it uses `attribute.repository_id`, but the mapping still
+sets `google.subject` from `sub`. Count the characters of the subject your
+token carries. If it is too long, map `google.subject` to a shorter
+expression. The page does this for Azure DevOps, with
+`assertion.sub.split('/sc/')[1]`. It gives no such expression for GitHub, so
+write and test your own.
+
 The member uses the project number, not the project ID. Google also lets
 you grant roles straight to the federated principal, which it recommends
 (with some API limits); the service account route above is the other one
@@ -550,7 +565,8 @@ it documents. In the job, `google-github-actions/auth` takes
 On Azure, the trust is a federated identity credential on an app
 registration or on a user-assigned managed identity. Its body names the
 issuer, the subject and the audience. This one uses the name-based subject
-of GitHub's default format:
+of GitHub's default format. The issuer has no trailing slash, because Entra
+compares it with the token's `iss` claim exactly:
 
 ```json
 {
@@ -672,6 +688,30 @@ format. The ID condition allows the old and the immutable token, which are
 the same repository on `main`, and refuses the recycled name and the
 feature branch.
 
+**Pin more than the repository.** The IDs say which repository the job runs
+in. They do not say which job. A `ref` pin is only as strong as the rules on
+that branch, because whoever can push to `main` gets a token with that ref.
+A job that names an `environment` waits for that environment's protection
+rules, such as required reviewers, before it starts, so pinning
+`environment` ties the cloud role to that gate. When a job calls a reusable
+workflow, `job_workflow_ref` is the path of that reusable workflow, while
+`workflow_ref` names the caller's. Pinning `job_workflow_ref` limits the
+role to one reviewed workflow file. On Google Cloud, map each claim you
+condition on, as Google's page says, and then use it:
+
+```sh
+# Cited, not run. A variant of the provider above that pins the
+# environment and the workflow file in place of the ref.
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository_id=assertion.repository_id,attribute.repository_owner_id=assertion.repository_owner_id,attribute.environment=assertion.environment,attribute.job_workflow_ref=assertion.job_workflow_ref" \
+  --attribute-condition="assertion.repository_owner_id == 'OWNER_ID' && assertion.repository_id == 'REPO_ID' && assertion.environment == 'production' && assertion.job_workflow_ref == 'OWNER/REPO/.github/workflows/deploy.yml@refs/heads/main'"
+```
+
+On Azure, a job that names an environment has the subject shape
+`repo:OWNER/REPO:environment:production`, and the immutable form is
+`repo:OWNER@OWNER_ID/REPO@REPO_ID:environment:production`. A flexible
+credential can also match `job_workflow_ref`, which Microsoft's page lists
+for GitHub.
+
 Before a repository opts in, ask GitHub what it reports. Step 3 of the
 runner-side workflow in 2f makes this call with the job's own token. The
 workflow's log prints the `Authorization` header as `***`, so the transcript
@@ -698,6 +738,41 @@ the changelog nor the REST page names the preview endpoint, and the lab did
 not find or call one, so do not read this call as a preview of the new
 format.
 
+The account also owns repositories created after 2026-07-15, which GitHub
+puts on the new format, so the same GET shows a real prefix. This one was
+run by hand with the GitHub CLI against `pgoverlay`, a public repository of
+the account created on 2026-07-27. It is a separate recording, not a runner
+step, and the transcript says so:
+
+```sh
+gh api repos/abd-ulbasit/pgoverlay --jq .created_at
+```
+
+<!-- gate: output -->
+```
+2026-07-27T22:09:05Z
+```
+
+```sh
+gh api repos/abd-ulbasit/pgoverlay/actions/oidc/customization/sub | jq -S .
+```
+
+<!-- gate: output -->
+```
+{
+  "sub_claim_prefix": "repo:abd-ulbasit@90849025/pgoverlay@1314314903",
+  "use_default": true,
+  "use_immutable_subject": true
+}
+```
+
+`use_immutable_subject` is `true`, and the prefix carries the owner ID and
+the repository ID after each name, in the shape of the four-payload table.
+A token from a job in this repository has a `sub` that starts with this
+prefix. The lab ran no workflow there and minted no token, so this is the
+prefix GitHub reports and not a decoded token, and the four payloads above
+stay synthetic.
+
 Migrate in this order. Add the new credential or condition beside the old
 one, opt the repository in, validate a run, then delete the old one. Never
 delete first. On Azure, the second credential is the same body with the
@@ -720,7 +795,8 @@ formats, as the table shows.
 ### 2f. Claims read twice: a runner's token and a cluster's token
 
 Both federations pass the same test. The cloud checks the token's signature
-against the issuer's published keys, then its audience, then its subject. A
+against the issuer's published keys, and it checks the audience and the
+subject against what it was set up to trust. A
 CI token carries more claims a condition can pin than a cluster token does.
 The lab decoded one token from each side with the same jq filter, which
 splits the token at its dots and reads the middle part, the payload. The
@@ -823,9 +899,9 @@ claims '' | jq -S '{iss, aud, sub}'
 audience, with the minimum lifetime. The Namespace, ServiceAccount,
 default-deny NetworkPolicy and Pod are written by
 [`labs/10-03-ci-federation.sh`][lab-script] as `ns.yaml`, `sa.yaml` and
-`probe.yaml`, and this part shows their output only. The Pod carries the baseline of
-[01.01](../01-core-workloads/01-pods.md#baseline) and turns the default API
-token off, so the volume below is its only token:
+`probe.yaml`, and this part shows their output only. The Pod carries the
+baseline of [01.01](../01-core-workloads/01-pods.md#baseline) and turns the
+default API token off, so the volume below is its only token:
 
 ```yaml
 # Fragment of the lab's Pod spec.
@@ -1071,10 +1147,12 @@ documented, not applied:
 - Opting a repository into immutable subjects (`PUT` on
   `.../actions/oidc/customization/sub`). It would change a real repository
   setting: <https://docs.github.com/en/rest/actions/oidc>
-- A GitHub token in the immutable format. No repository of this account is
-  on it, so 2e uses synthetic payloads built from GitHub's documented
-  example
+- A decoded GitHub token in the immutable format. The lab ran no workflow
+  in a repository that is on it, so 2e uses synthetic payloads built from
+  GitHub's documented example
   (<https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/>).
+  2e also shows the prefix GitHub reports for one repository that is on it,
+  read by hand.
 - The changelog's preview endpoint. Only the existing GET and its
   `sub_claim_prefix` ran.
 - Google's and Microsoft's evaluation of a claim condition. 2e evaluates
@@ -1696,6 +1774,7 @@ Checklist:
     <https://kubernetes.io/docs/concepts/storage/projected-volumes/>
 
 [lab-script]: ../examples/security-lab/labs/10-03-ci-federation.sh
+[sub-by-trigger]: ../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md#mental-model
 [gh-oidc-gcp]: https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-google-cloud-platform
 [gh-oidc-azure]: https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure
 [wf-10-03]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/bd559863b35acbbb9ffced2e2e4e19d725b5607c/.github/workflows/lab-10-03-runner-side.yml
