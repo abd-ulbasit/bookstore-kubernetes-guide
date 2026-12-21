@@ -57,14 +57,14 @@ Error from server (NotFound): namespaces "p10-04-expose" not found
 
 
 # Step 4a to 4l, recorded later by running examples/security-lab/labs/10-04-lb.sh
-# on a GitHub-hosted runner (Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure,
-# 4 vCPU, about 16 GiB of memory, Docker 29.4.2), through the generic job of
+# on a GitHub-hosted runner (Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws,
+# 4 vCPU, about 15 GiB of memory, Docker 29.4.2), through the generic job of
 # lab-on-runner.yml with no cluster made by the harness: "Runner recording",
-# run URL https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50838303184
+# run URL https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50896143040
 # (attempt 1). The script is the one on branch platform/ext-10-04-lb, run from
-# an uncommitted working tree on top of origin/main 9785fb08 (the harness
-# committed the lab inputs to a temporary branch, 08114fda3bc5, which it
-# deleted; git hash-object gives 08cff1ed5b43fe5a94adfedaf924820c51cf3066 for the script, because a
+# an uncommitted working tree on top of 8b99b47b, the head of that branch (the
+# harness committed the lab inputs to a temporary branch, 66f51d988f64, which it
+# deleted; git hash-object gives 9d4d4dd1af7f6a073c1654031be705aca72f8748 for the script, because a
 # commit id would not survive the rebase onto main). It was run from the
 # repository root. It makes its own kind cluster, so the harness made none:
 # kind v0.33.0, a node image of Kubernetes v1.37.0 pinned by digest (one
@@ -77,9 +77,11 @@ Error from server (NotFound): namespaces "p10-04-expose" not found
 # has no registry cache or mirror, so every image came from its registry;
 # digests are checked as usual. The first line of the harness header, "a kind
 # cluster of 0 nodes", only says the harness made none. The script exited 0 and
-# all 10 of its checks passed. Paths of the checkout and temporary directory are
-# written as <repo> and <tmp>; colour codes are removed and tabs become spaces,
-# as in the transcript above. Nothing else is edited.
+# all 11 of its checks passed. This run added the docker port command of step
+# 4d, which shows the Envoy admin port published on 0.0.0.0 and [::]. Paths of
+# the checkout and temporary directory are written as <repo> and <tmp>; colour
+# codes are removed and tabs become spaces, as in the transcript above. Nothing
+# else is edited.
 ## step 4a: the tools, each at a pinned release; cloud-provider-kind is alpha
 cloud-provider-kind v0.12.0: sha256 5716aca8f01a8517... matches the pin and the published file
 $ kind version; kubectl version --client | head -1; cloud-provider-kind version
@@ -106,12 +108,12 @@ Set kubectl context to "kind-p10-04-lb"
 
 kubectl context: kind-p10-04-lb
 
-the cluster was ready after 50 seconds
+the cluster was ready after 46 seconds
 
 $ kubectl get nodes -o wide
-NAME                      STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                       KERNEL-VERSION             CONTAINER-RUNTIME
-p10-04-lb-control-plane   Ready    control-plane   26s   v1.37.0   172.18.0.3    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-1024-azure (amd64)   containerd://2.3.4
-p10-04-lb-worker          Ready    <none>          12s   v1.37.0   172.18.0.2    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-1024-azure (amd64)   containerd://2.3.4
+NAME                      STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                       KERNEL-VERSION           CONTAINER-RUNTIME
+p10-04-lb-control-plane   Ready    control-plane   26s   v1.37.0   172.18.0.3    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-1021-aws (amd64)   containerd://2.3.4
+p10-04-lb-worker          Ready    <none>          12s   v1.37.0   172.18.0.2    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-1021-aws (amd64)   containerd://2.3.4
 
 $ echo "kind network $subnet; control plane $cp_ip; worker $wk_ip; the host on that network $gw_ip"
 kind network 172.18.0.0/16; control plane 172.18.0.3; worker 172.18.0.2; the host on that network 172.18.0.1
@@ -131,11 +133,11 @@ service/storefront-lb created
 
 $ kubectl -n p10-04-lb-app get pods -o wide
 NAME                          READY   STATUS    RESTARTS   AGE   IP           NODE               NOMINATED NODE   READINESS GATES
-storefront-5c4fdbbf6d-8q47s   1/1     Running   0          8s    10.244.1.2   p10-04-lb-worker   <none>           <none>
+storefront-5c4fdbbf6d-5ndx7   1/1     Running   0          7s    10.244.1.2   p10-04-lb-worker   <none>           <none>
 
 $ kubectl -n p10-04-lb-app get svc storefront-lb -o wide
 NAME            TYPE           CLUSTER-IP    EXTERNAL-IP   PORT(S)   AGE   SELECTOR
-storefront-lb   LoadBalancer   10.96.5.161   <pending>     80/TCP    8s    app=storefront
+storefront-lb   LoadBalancer   10.96.7.237   <pending>     80/TCP    7s    app=storefront
 
 $ kubectl -n p10-04-lb-app get svc storefront-lb -o jsonpath='{.status}{"\n"}{.metadata.finalizers}{"\n"}'
 {"loadBalancer":{}}
@@ -149,7 +151,7 @@ controller.go:96] "Creating new cloud provider" cluster="p10-04-lb"
 
 $ kubectl -n p10-04-lb-app get svc storefront-lb -o wide
 NAME            TYPE           CLUSTER-IP    EXTERNAL-IP   PORT(S)   AGE   SELECTOR
-storefront-lb   LoadBalancer   10.96.5.161   172.18.0.4    80/TCP    10s   app=storefront
+storefront-lb   LoadBalancer   10.96.7.237   172.18.0.4    80/TCP    8s    app=storefront
 
 $ kubectl -n p10-04-lb-app get svc storefront-lb -o jsonpath='{.status}{"\n"}{.metadata.finalizers}{"\n"}'
 {"loadBalancer":{"ingress":[{"ip":"172.18.0.4","ipMode":"Proxy","ports":[{"port":80,"protocol":"TCP"}]}]}}
@@ -164,6 +166,12 @@ kindccm-dc70a5060d73  envoyproxy/envoy:v1.33.2  Up Less than a second
 
 $ docker inspect --format 'privileged={{.HostConfig.Privileged}} restart={{.HostConfig.RestartPolicy.Name}} address={{(index .NetworkSettings.Networks "kind").IPAddress}}' $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb)
 privileged=true restart=on-failure address=172.18.0.4
+
+$ docker port $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb)
+10000/tcp -> 0.0.0.0:32768
+10000/tcp -> [::]:32768
+
+check: the Envoy admin port is published on all host interfaces: ok
 
 check: the Service address is on the kind network: ok
 
@@ -198,30 +206,30 @@ $ kubectl apply -f lb-demo.yaml
 service/lb-demo created
 
 $ kubectl -n p10-04-lb-app get svc lb-demo -o wide
-NAME      TYPE           CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE   SELECTOR
-lb-demo   LoadBalancer   10.96.101.177   172.18.0.5    80:32050/TCP   7s    app=storefront
+NAME      TYPE           CLUSTER-IP     EXTERNAL-IP   PORT(S)        AGE   SELECTOR
+lb-demo   LoadBalancer   10.96.163.22   172.18.0.5    80:32310/TCP   7s    app=storefront
 
 $ curl -sS -m 5 "http://$LB2/hostname"; echo
-storefront-5c4fdbbf6d-8q47s
+storefront-5c4fdbbf6d-5ndx7
 
 ### the load balancer's own view of its backends, with the control plane still labelled
 $ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
-cluster_IPv4_80_TCP::worker:32050::health_flags::healthy
+cluster_IPv4_80_TCP::worker:32310::health_flags::healthy
 
 ### the label removed, as the cloud-provider-kind README says
 $ kubectl label node "$CP" node.kubernetes.io/exclude-from-external-load-balancers-
 node/p10-04-lb-control-plane unlabeled
 
 $ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
-cluster_IPv4_80_TCP::control-plane:32050::health_flags::healthy
-cluster_IPv4_80_TCP::worker:32050::health_flags::healthy
+cluster_IPv4_80_TCP::control-plane:32310::health_flags::healthy
+cluster_IPv4_80_TCP::worker:32310::health_flags::healthy
 
 $ curl -s -m 5 -X POST "http://$LB2:10000/reset_counters"; for i in $(seq 20); do curl -s -m 5 -o /dev/null "http://$LB2/hostname"; done
 OK
 
 $ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::cx_total::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
-cluster_IPv4_80_TCP::control-plane:32050::cx_total::11
-cluster_IPv4_80_TCP::worker:32050::cx_total::9
+cluster_IPv4_80_TCP::control-plane:32310::cx_total::10
+cluster_IPv4_80_TCP::worker:32310::cx_total::10
 
 check: under Cluster both nodes are healthy and both receive connections: ok
 
@@ -237,15 +245,15 @@ control-plane HTTP 503
 worker HTTP 200
 
 $ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
-cluster_IPv4_80_TCP::control-plane:32050::health_flags::/failed_active_hc
-cluster_IPv4_80_TCP::worker:32050::health_flags::healthy
+cluster_IPv4_80_TCP::control-plane:32310::health_flags::/failed_active_hc
+cluster_IPv4_80_TCP::worker:32310::health_flags::healthy
 
 $ curl -s -m 5 -X POST "http://$LB2:10000/reset_counters"; for i in $(seq 20); do curl -s -m 5 -o /dev/null "http://$LB2/hostname"; done
 OK
 
 $ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::cx_total::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
-cluster_IPv4_80_TCP::control-plane:32050::cx_total::0
-cluster_IPv4_80_TCP::worker:32050::cx_total::20
+cluster_IPv4_80_TCP::control-plane:32310::cx_total::0
+cluster_IPv4_80_TCP::worker:32310::cx_total::20
 
 check: under Local the control plane fails its health check and the worker passes: ok
 
@@ -258,8 +266,8 @@ $ kubectl -n p10-04-lb-app scale deployment storefront --replicas=0
 deployment.apps/storefront scaled
 
 $ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
-cluster_IPv4_80_TCP::control-plane:32050::health_flags::/failed_active_hc
-cluster_IPv4_80_TCP::worker:32050::health_flags::/failed_active_hc
+cluster_IPv4_80_TCP::control-plane:32310::health_flags::/failed_active_hc
+cluster_IPv4_80_TCP::worker:32310::health_flags::/failed_active_hc
 
 $ curl -sS -m 5 -o /dev/null "http://$LB2/hostname"; echo "curl exit $?"
 curl: (56) Recv failure: Connection reset by peer
@@ -278,8 +286,8 @@ $ kubectl apply -f lb-classed.yaml
 service/lb-classed created
 
 $ kubectl -n p10-04-lb-app get svc lb-classed
-NAME         TYPE           CLUSTER-IP     EXTERNAL-IP   PORT(S)        AGE
-lb-classed   LoadBalancer   10.96.40.180   <pending>     80:31161/TCP   15s
+NAME         TYPE           CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE
+lb-classed   LoadBalancer   10.96.168.195   <pending>     80:31873/TCP   15s
 
 $ kubectl -n p10-04-lb-app get svc lb-classed -o jsonpath='class={.spec.loadBalancerClass} finalizers={.metadata.finalizers}{"\n"}'
 class=example.com/internal-vip finalizers=
@@ -292,14 +300,14 @@ check: the classed Service has no address and no finalizer: ok
 ## step 4j: the footprint
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps -q --filter label=io.x-k8s.kind.cluster=p10-04-lb) $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb)
 NAME                      MEM USAGE / LIMIT     CPU %
-p10-04-lb-worker          140.1MiB / 15.61GiB   0.77%
-p10-04-lb-control-plane   534.7MiB / 15.61GiB   6.93%
-kindccm-6ba1e6c43a74      14.05MiB / 15.61GiB   0.10%
-kindccm-dc70a5060d73      13.64MiB / 15.61GiB   0.09%
+p10-04-lb-control-plane   528.4MiB / 15.33GiB   5.99%
+p10-04-lb-worker          135.1MiB / 15.33GiB   1.89%
+kindccm-6ba1e6c43a74      14.03MiB / 15.33GiB   0.18%
+kindccm-dc70a5060d73      13.88MiB / 15.33GiB   0.16%
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=133
-full avg10=0.00 avg60=0.00 avg300=0.00 total=124
+some avg10=0.00 avg60=0.00 avg300=0.00 total=56
+full avg10=0.00 avg60=0.00 avg300=0.00 total=52
 
 ## step 4k: delete the Services: the finalizer holds each until its load balancer is gone
 $ kubectl -n p10-04-lb-app delete svc storefront-lb lb-demo lb-classed --wait=true
@@ -318,7 +326,7 @@ check: no load balancer container is left: ok
 ## step 4l: tear down what the lab created
 $ kind delete cluster --name p10-04-lb
 Deleting cluster "p10-04-lb" ...
-Deleted nodes: ["p10-04-lb-worker" "p10-04-lb-control-plane"]
+Deleted nodes: ["p10-04-lb-control-plane" "p10-04-lb-worker"]
 
 $ kind get clusters | wc -l
 No kind clusters found.
