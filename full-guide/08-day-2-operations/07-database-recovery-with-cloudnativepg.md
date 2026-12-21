@@ -285,15 +285,20 @@ steps leave out.
 - **Cleanup.** The script's exit trap deletes the kind cluster, the object
   store container and the scratch directory, so a rerun starts from nothing.
 - **Later recording.** Steps 13b to 13k ran from
-  [`labs/08-07-sync.sh`][link-12], 459 lines, on a GitHub Actions runner. The
-  runner's kind cluster came from
-  the same restricted-default config, with kind v0.33.0 and a Kubernetes
-  1.37.0 node, kubectl v1.37.2, CloudNativePG 1.31.0 and PostgreSQL 16.16. The
-  script makes no cluster of its own and creates `cnpg-system` and
-  `p08-07-sync`, both labelled `restricted`. The Cluster was healthy 55.9
-  seconds after the apply, and the node container peaked at 984 MiB. The exit
-  code is 0, but the script runs with `set +e`, so that says nothing about its
-  steps. The transcript header has the run URL and the runner details.
+  [`labs/08-07-sync.sh`][link-12], 478 lines, on a GitHub Actions runner. The
+  runner's kind cluster came from the same restricted-default config, with
+  kind v0.33.0 and a Kubernetes 1.37.0 node, kubectl v1.37.2, CloudNativePG
+  1.31.0 and PostgreSQL 16.16. kubectl, kind and Helm come pinned from the
+  workflow, and step 13b prints the versions of kubectl, jq and curl. The
+  script makes no cluster of its own and runs only against a kubectl context
+  that starts with `kind-`. Before it makes anything, it refuses to go on if
+  `cnpg-system` or `p08-07-sync` already exists, or if the CloudNativePG
+  CRDs are installed, and it then pins that context in a private kubeconfig.
+  It creates `cnpg-system` and `p08-07-sync`, both labelled `restricted`. The
+  Cluster was healthy 55.5 seconds after the apply, and the node container
+  peaked at 983 MiB. The exit code is 0, but the script runs with `set +e`,
+  so that says nothing about its steps. The transcript header has the run URL
+  and the runner details.
 
 What did not work the first time:
 
@@ -318,11 +323,19 @@ What did not work the first time:
 - The pooled client session did not survive a paused rolling restart, which
   upstream does not document, or a paused switchover, which it does. Steps 15
   and 15c show it, and "Cited, not run" says what that means for this chapter.
-- In the later recording, the fences ran about 11 s and 28 s, not the 8 s
-  and 20 s their labels asked for, because each pass of the script's loop
-  runs two queries. The stuck-insert times are the figures to read.
-- The first fence of step 13g printed `tr: write error: Broken pipe`. The
-  lab did not look into it, and the run went on.
+- In the later recording, the fences ran longer than the 8 s and 20 s their
+  labels asked for, because each pass of the script's loop runs two queries.
+  The stuck-insert times are the figures to read.
+- An earlier recording of the sync script printed `tr: write error: Broken
+  pipe` at the first fence. `head -n 1` closed the pipe in the
+  replica-selection pipeline while `tr` was still writing. It did not change
+  the result, and the script now selects the replicas with `awk`.
+- That earlier recording also timed the asynchronous commit latency on db-1
+  and `required` on db-2, with a failover between them, so the 0.31 ms
+  difference it showed mixed the setting with the move. The script now
+  times both on db-2, three runs each. A shell function named `cut`, added to
+  cut replication, hid the `cut` command in a first rerun, so it has a
+  different name now.
 - The runner's etcd ran with fsync on, because the kind config does not set
   `unsafe-no-fsync`. The host of steps 1 to 18 disables fsync.
 - Four more runs of later revisions of the sync script did not finish. In each
@@ -1723,7 +1736,7 @@ replicates asynchronously, and the failover page says that without
 synchronous replication "some data loss is expected and accepted during
 failover". This run had no loss. It does not show that loss cannot happen.
 [Steps 13b to 13k][sync] have the measured case: with the standbys cut
-off, asynchronous replication lost 44 of 125 acknowledged inserts.
+off, asynchronous replication lost 44 of 116 acknowledged inserts.
 
 `failoverDelay` is the other lever. It defaults to 0 seconds. A value above 0
 makes the operator wait that long, with the primary unhealthy, before it
@@ -1749,41 +1762,42 @@ measurements under each setting. It fences standbys, which keeps their Pods
 and stops PostgreSQL in them ([fencing page][fencing]). It cuts replication
 with a NetworkPolicy, and by ending the WAL sender backends. The `lat`,
 `standbys_gone` and `failover_cut` commands below are the script's own shell
-helpers. The Cluster, the writer Pod and the policies are manifests in the
-script, and they carry the baseline, so this block shows commands and output
-only. The transcript does not print the two `kubectl annotate` commands
-inside the fence helpers, and the script holds them.
+helpers. The full Cluster manifest is the `cat cluster.yaml` at the top of
+step 13c in the transcript, and the writer Pod and the policies are in the
+script, so this block shows commands and output only. The transcript does not
+print the two `kubectl annotate` commands inside the fence helpers, and the
+script holds them.
 
 **What it costs when nothing is wrong.** With the Cluster asynchronous,
-`pg_stat_replication` lists both standbys as `async`. The `lat` helper then
-times 400 single-row inserts, each its own transaction, with `psql` inside
-the primary, after a discarded warm-up of 100.
+`pg_stat_replication` lists both standbys as `async`. The `lat` helper times
+three runs of 400 single-row inserts, each its own transaction, with `psql`
+inside the primary, after a discarded warm-up of 100.
 
 ```bash
 sql "SELECT application_name, state, sync_state FROM pg_stat_replication ORDER BY 1"
+lat async
 ```
 
 <!-- gate: output -->
 ```
 db-2|streaming|async
 db-3|streaming|async
+# ...
+on db-1:
+  run 1, 400 inserts: median 0.30 ms, p95 0.58 ms, max 1.82 ms
+  run 2, 400 inserts: median 0.32 ms, p95 0.56 ms, max 1.72 ms
+  run 3, 400 inserts: median 0.32 ms, p95 0.61 ms, max 1.48 ms
 ```
+
+The failover of step 13e comes next in the script, so db-1 is no longer the
+primary when `required` is set. The script therefore times `async` again on
+the new primary, db-2, and then patches the Cluster to `required` with
+`method: any` and `number: 1` and times that on db-2 too. The operator wrote
+all three Pod names into `synchronous_standby_names`, and both standbys now
+show `quorum` in `sync_state`.
 
 ```bash
-lat async
-```
-
-<!-- gate: output -->
-```
-400 inserts: median 0.57 ms, p95 1.33 ms, p99 2.00 ms, max 5.45 ms
-```
-
-Then the Cluster was patched to `required` with `method: any` and
-`number: 1`. The operator wrote all three Pod names into
-`synchronous_standby_names`, and both standbys now show `quorum` in
-`sync_state`.
-
-```bash
+lat async-after
 kubectl -n "$NS" patch cluster db --type merge -p '{"spec":{"postgresql":{"synchronous":{"method":"any","number":1,"dataDurability":"required"}}}}'
 sql "show synchronous_standby_names"
 sql "SELECT application_name, state, sync_state FROM pg_stat_replication ORDER BY 1"
@@ -1792,6 +1806,11 @@ lat required
 
 <!-- gate: output -->
 ```
+on db-2:
+  run 1, 400 inserts: median 0.30 ms, p95 0.60 ms, max 1.50 ms
+  run 2, 400 inserts: median 0.28 ms, p95 0.59 ms, max 2.52 ms
+  run 3, 400 inserts: median 0.29 ms, p95 0.72 ms, max 2.40 ms
+# ...
 cluster.postgresql.cnpg.io/db patched
 # ...
 ANY 1 ("db-1","db-2","db-3")
@@ -1799,26 +1818,32 @@ ANY 1 ("db-1","db-2","db-3")
 db-1|streaming|quorum
 db-3|streaming|quorum
 # ...
-400 inserts: median 0.88 ms, p95 1.32 ms, p99 2.92 ms, max 4.51 ms
+on db-2:
+  run 1, 400 inserts: median 0.51 ms, p95 0.72 ms, max 2.65 ms
+  run 2, 400 inserts: median 0.53 ms, p95 0.80 ms, max 2.08 ms
+  run 3, 400 inserts: median 0.52 ms, p95 0.66 ms, max 1.94 ms
 ```
 
-The median commit rose from 0.57 ms to 0.88 ms, which is 0.31 ms. The p95
-stayed level, and the p99 rose from 2.00 ms to 2.92 ms. Each commit now
-waits for one standby to write the WAL to disk, as the [PostgreSQL
-documentation][pg-warm-standby] describes. This is one run of 400 inserts.
-The standbys sit on the primary's node, so the figures hold no network hop
-between zones. Read them as a floor, not as the cost in your cluster.
+On the same primary, the median commit went from 0.28 to 0.30 ms
+asynchronous to 0.51 to 0.53 ms with `required`, about 0.23 ms more. The two
+asynchronous figures, one on each side of the failover, differ by at most
+0.04 ms, so the failover did not move the baseline. The p95 ranges overlap
+(0.59 to 0.72 ms against 0.66 to 0.80 ms), and 400 inserts are too few to
+read a p99 from, so only the median is a result here. Each commit now waits
+for one standby to confirm the WAL, as the [PostgreSQL
+documentation][pg-warm-standby] describes. The standbys sit on the primary's
+node, so the figures hold no network hop between zones. Read them as a
+floor, not as the cost in your cluster.
 
 **The standbys gone, the primary alive.** The `standbys_gone` helper fences
 standbys for a number of one-second passes while a writer inserts one row
-every 0.2 s. Each pass runs two queries, so the fences lasted about 11 s
-for 8 passes and about 28 s for 20, not 8 s and 20 s. Read the stuck-insert
-times, not the labels.
+every 0.2 s. Each pass runs two queries, so a fence lasts longer than its
+number of passes. Read the stuck-insert times, not the labels.
 
-With the Cluster still asynchronous (step 13d), fencing both standbys for
-about 11 s changed nothing. 65 of 65 inserts were acknowledged, the longest
-took 0.1 s, and `synchronous_standby_names` stayed empty. With `required`
-and one standby fenced (step 13g), the result was the same: 65 of 65
+With the Cluster still asynchronous (step 13d), fencing both standbys
+changed nothing. 64 of 64 inserts were acknowledged, the longest took under
+0.05 s, and `synchronous_standby_names` stayed empty. With `required`
+and one standby fenced (step 13g), the result was the same: 63 of 63
 acknowledged, the longest 0.1 s, and the list unchanged, so the other
 standby could still confirm each commit. With both fenced, the writer
 stalled:
@@ -1832,25 +1857,24 @@ standbys_gone required 8 2
 fenced: db-1 db-3
 synchronous_standby_names before: 'ANY 1 ("db-1","db-2","db-3")'; after 8 s: 'ANY 1 ("db-1","db-2","db-3")'; changed after: never s
 most backends waiting on SyncRep at once: 1
-both standbys were streaming again 1.6 s after the fence was lifted
-g-required-2: 17 attempts finished, 17 acknowledged, 0 failed; longest single insert 12.8 s; longest gap between acknowledgements 13.0 s
+both standbys were streaming again 1.4 s after the fence was lifted
+g-required-2: 18 attempts finished, 18 acknowledged, 0 failed; longest single insert 10.9 s; longest gap between acknowledgements 11.1 s
 ```
 
 One backend waited in the `SyncRep` wait event, which PostgreSQL describes
 as waiting for confirmation from a remote server ([monitoring statistics
-page][pg-monitoring]). Its insert took 12.8 s and then succeeded. That is
-close to the fence's 11 s plus the 1.6 s the standbys took to stream again.
-The list never changed, so under `required` the primary kept waiting for
-standbys that were not there. This is the cost the replication page names:
-with `required`, writes pause when the required number of standbys is
-unavailable. The page advises it "in clusters with at least three
-instances, to tolerate the loss of one of them" ([replication
-page][cnpg-repl]).
+page][pg-monitoring]). Its insert took 10.9 s and then succeeded, which is
+about as long as no standby was streaming. The list never changed, so under
+`required` the primary kept waiting for standbys that were not there. This
+is the cost the replication page names: with `required`, writes pause when
+the required number of standbys is unavailable. The page advises it "in
+clusters with at least three instances, to tolerate the loss of one of them"
+([replication page][cnpg-repl]).
 
 `preferred` is the other setting. The replication page says writes then
 continue with fewer standbys than requested, and warns that this "may result
 in data loss if all standbys become unavailable". The lab patched the
-Cluster to it and fenced both standbys for about 28 s:
+Cluster to it and fenced both standbys for 20 passes:
 
 ```bash
 kubectl -n "$NS" patch cluster db --type merge -p '{"spec":{"postgresql":{"synchronous":{"dataDurability":"preferred"}}}}'
@@ -1862,21 +1886,23 @@ standbys_gone preferred 20 2
 cluster.postgresql.cnpg.io/db patched
 # ...
 fenced: db-2 db-3
-synchronous_standby_names before: 'ANY 1 ("db-2","db-3")'; after 20 s: ''; changed after: 23.1 s
+synchronous_standby_names before: 'ANY 1 ("db-2","db-3")'; after 20 s: ''; changed after: 21.7 s
 most backends waiting on SyncRep at once: 1
-both standbys were streaming again 1.8 s after the fence was lifted
-g-preferred-2: 22 attempts finished, 22 acknowledged, 0 failed; longest single insert 28.0 s; longest gap between acknowledgements 28.2 s
+both standbys were streaming again 1.4 s after the fence was lifted
+g-preferred-2: 31 attempts finished, 31 acknowledged, 0 failed; longest single insert 23.2 s; longest gap between acknowledgements 23.4 s
 ```
 
-The list did not empty at once. It went empty 23.1 s after the fence. The
-replication page says only healthy replicas are listed, and a fenced Pod is
-not Ready. The default readiness probe fails three times, 10 s apart, before
-the Pod counts as unready ([instance manager page][im]). That fits 23.1 s,
-but the run did not isolate the cause. The insert that was waiting when the
-fence began took 28.0 s, about as long as the whole fence. This recording
-therefore does not show a write completing while the standbys were gone. The
-writer sends one insert at a time, so one stuck insert hides everything
-behind it, and the lab did not test a fresh insert after the list emptied.
+The list did not empty at once. It went empty 21.7 s after the fence began.
+The replication page says only healthy replicas are listed, and a fenced Pod
+is not Ready. The default readiness probe fails three times, 10 s apart,
+before the Pod counts as unready ([instance manager page][im]). That fits
+21.7 s, but the run did not isolate the cause. The insert that was waiting
+when the fence began took 23.2 s, close to the length of the fence. The
+script does not time the fence itself, so this recording cannot say whether
+that insert finished before or after the standbys came back, and it does
+not show a write completing while they were gone. The writer sends one
+insert at a time, so one stuck insert hides everything behind it, and the
+lab did not test a fresh insert after the list emptied.
 
 **The primary deleted while the standbys are cut off.** The `failover_cut`
 helper starts a writer, cuts replication, waits 8 s, and deletes the primary
@@ -1892,19 +1918,19 @@ failover_cut async
 <!-- gate: output -->
 ```
 backends waiting on SyncRep: 0
-primary db-1 is at 0/50B1880, timeline 1
-db-2 has received WAL up to 0/50AF8F0, 8480 bytes behind the primary
-db-3 has received WAL up to 0/50AF8F0, 8680 bytes behind the primary
-a new primary (db-2) was named 4.6 s after the delete; timeline 2
-the Cluster was healthy with three instances 20.3 s after the delete
+primary db-1 is at 0/50DEFB0, timeline 1
+db-2 has received WAL up to 0/50DCE90, 8680 bytes behind the primary
+db-3 has received WAL up to 0/50DCE90, 8880 bytes behind the primary
+a new primary (db-2) was named 6.5 s after the delete; timeline 2
+the Cluster was healthy with three instances 16.9 s after the delete
 from the cut to the new primary's name:
-c-async: 47 attempts finished, 45 acknowledged, 2 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
-  first failure: psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: Connection refused
-acknowledged inserts: 125; rows the new primary holds: 82; acknowledged but missing: 44; present but never acknowledged: 1
+c-async: 48 attempts finished, 45 acknowledged, 3 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
+  first failure: psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  the database system is shutting
+acknowledged inserts: 116; rows the new primary holds: 73; acknowledged but missing: 44; present but never acknowledged: 1
 ```
 
-Both standbys were behind the primary, by 8480 and 8680 bytes, and the
-writer went on with no wait. Of 125 acknowledged inserts, 44 were not on the
+Both standbys were behind the primary, by 8680 and 8880 bytes, and the
+writer went on with no wait. Of 116 acknowledged inserts, 44 were not on the
 new primary. This is the loss that the [failover page][failover] says to
 expect without synchronous replication.
 
@@ -1917,25 +1943,25 @@ failover_cut required
 <!-- gate: output -->
 ```
 backends waiting on SyncRep: 1
-primary db-2 is at 0/50F46F0, timeline 2
-db-1 has received WAL up to 0/50F4628, 200 bytes behind the primary
-db-3 has received WAL up to 0/50F4628, 200 bytes behind the primary
-a new primary (db-1) was named 2.5 s after the delete; timeline 3
-the Cluster was healthy with three instances 13.2 s after the delete
+primary db-2 is at 0/5195C98, timeline 2
+db-1 has received WAL up to 0/5195BD0, 200 bytes behind the primary
+db-3 has received WAL up to 0/5195BD0, 200 bytes behind the primary
+a new primary (db-1) was named 2.3 s after the delete; timeline 3
+the Cluster was healthy with three instances 12.6 s after the delete
 from the cut to the new primary's name:
-c-required: 5 attempts finished, 2 acknowledged, 3 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
+c-required: 4 attempts finished, 1 acknowledged, 3 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
   first failure: WARNING:  canceling the wait for synchronous replication and terminating connection due to administrator comma
-acknowledged inserts: 51; rows the new primary holds: 52; acknowledged but missing: 0; present but never acknowledged: 1
+acknowledged inserts: 53; rows the new primary holds: 54; acknowledged but missing: 0; present but never acknowledged: 1
 ```
 
 One backend was waiting on `SyncRep` when the primary went away, and none of
-the 51 acknowledged inserts was missing on the new primary. The writer
-finished 5 attempts in the window, against 47 with asynchronous replication.
+the 53 acknowledged inserts was missing on the new primary. The writer
+finished 4 attempts in the window, against 48 with asynchronous replication.
 That fits one insert waiting for a confirmation that never came. The
 transcript cuts the warning at 110 characters. The first failure was the
 cancelled wait, and the client got no acknowledgement for that insert.
 
-The new primary holds 52 rows for 51 acknowledged inserts. The asynchronous
+The new primary holds 54 rows for 53 acknowledged inserts. The asynchronous
 run had one such row too. A row can be present without an acknowledgement,
 because an error tells the client only that the acknowledgement did not
 arrive. The [warm-standby page][pg-warm-standby] says the guarantee is only
@@ -1945,44 +1971,54 @@ The lab did not check how the extra row reached the new primary. Make writes
 safe to repeat, for example with a key, so that a client can retry without
 adding a second row.
 
+**Zero missing is not RPO zero on every failover.** The result above holds
+for this fault. The cut blocked the writer, so almost nothing could be
+acknowledged while the standbys were away, and the operator promoted a
+standby that was only 200 bytes behind. With `ANY 1` on three instances, a commit is
+acknowledged once one standby has it. If the primary and that one standby
+are both lost, the surviving replica may not hold the commit, and the
+operator may still promote it. `required` stops acknowledgements. It does not
+make the operator choose the most advanced replica. The [failover
+page][failover] says that "Synchronous replication reduces the risk, but
+the promotion does not check it". Its answer is
+`spec.postgresql.synchronous.failoverQuorum: true`, which makes the operator
+fail over only when it can confirm that the synchronously committed data is
+on the instance it would promote, and which applies to failovers, not
+switchovers. The page presents the field as the native form of an
+experimental feature. This lab did not run it.
+
 **What this recording does not show.**
 
 - Latency across zones. The standbys share the node. [13.03][c1303] covers
   the cross-region replica.
-- `failoverQuorum`, which the failover page calls experimental, and
-  `method: first`. Both are cited, not run.
+- `failoverQuorum`, described above, and `method: first`. Both are cited,
+  not run.
 - A `preferred` run with the primary deleted. Step 13i fenced the standbys
   and left the primary up.
-- More than one recording. Later revisions of the script did not finish on
-  four more runs, and the cause is not known. The transcript header has the
-  details.
+- More than one recording of the failover and fence steps. Other revisions of
+  the script did not finish on four runs, and the cause is not known. The
+  transcript header has the details.
 - A network partition between nodes. The cut was a NetworkPolicy and a
   terminated WAL sender, checked by an empty `pg_stat_replication`, not by a
   packet capture.
 
 The [Cited, not run](#cited-not-run) section lists the rest.
 
-**Footprint.** The footprint stayed small. The node container used 980.9 MiB
-at the end of step 13j and peaked at 984 MiB over the run. The three Pods
-used 136, 142 and 89 MiB, read from each Pod's cgroup `memory.current`.
+**Footprint.** The footprint stayed small. The node container used 967.5 MiB
+at the end of step 13j and peaked at 983 MiB over the run. The three Pods
+used 137, 143 and 89 MiB, read from each Pod's cgroup `memory.current`.
 
 ```bash
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
-```
-
-<!-- gate: output -->
-```
-bookstore-control-plane 980.9MiB / 15.61GiB
-```
-
-```bash
 kubectl -n "$NS" get pods -l cnpg.io/cluster=db -o name | while read -r p; do echo "$p $(kubectl -n "$NS" exec "${p#pod/}" -c postgres -- cat /sys/fs/cgroup/memory.current 2>/dev/null | awk '{printf "%.0f MiB", $1/1048576}')"; done
 ```
 
 <!-- gate: output -->
 ```
-pod/db-1 136 MiB
-pod/db-2 142 MiB
+bookstore-control-plane 967.5MiB / 15.61GiB
+# ...
+pod/db-1 137 MiB
+pod/db-2 143 MiB
 pod/db-3 89 MiB
 ```
 
@@ -3215,20 +3251,25 @@ standbys than requested are available, so the zero-data-loss guarantee lapses
 then. Choose between them with the data's value and your outage budget in
 front of you.
 
-[Steps 13b to 13k][sync] measured both, on one node. The median commit rose
-from 0.57 ms to 0.88 ms. With both standbys fenced, one insert waited 12.8 s
-under `required`. Without synchronous replication, 44 of 125 acknowledged
-inserts were lost when the primary was deleted while the standbys were cut
-off. Under `preferred`, the standby list emptied 23.1 s after both standbys
-were fenced, but the insert that was waiting stayed stuck for 28.0 s, as long
-as the fence. Do not read `preferred` as a setting that avoids the stall until
-you have tested it against your own writers.
+[Steps 13b to 13k][sync] measured both, on one node and in one recording.
+On the same primary, the median commit rose from about 0.29 ms to 0.52 ms.
+With both standbys fenced, one insert waited 10.9 s under `required`, and
+without synchronous replication 44 of 116 acknowledged inserts were lost
+when the primary was deleted while the standbys were cut off. Under
+`preferred`, the standby list emptied 21.7 s after the fence began, but the
+insert in flight still took 23.2 s. Do not read `preferred` as a setting
+that avoids the stall until you have tested it against your own writers.
+The zero missing under `required` is the result of that one fault. With
+`any 1` on three instances, losing the primary and the standby that
+acknowledged a commit can leave a replica without it, and the operator may
+still promote that replica. `failoverQuorum`, described in [the step 13
+block][sync], is the setting aimed at that gap, and the lab did not run it.
 
 **Run three instances.** One primary and two replicas leave a standby in
 place while one replica is rebuilt. The lab ran two instances to keep the
 footprint small. That is fine for a drill, not for a database you have
 promised to keep. The later recording ran three instances. With one standby
-fenced, writes did not stall. With both fenced, one insert waited 12.8 s.
+fenced, writes did not stall. With both fenced, they did.
 
 **Keep object store credentials in a Secret.** The ObjectStore references the
 access key and the secret key by Secret name and key, so the values stay out
@@ -3453,12 +3494,11 @@ installation page says to check the API with `cmctl check api` first.
 primary fails. What can you lose?**
 
 Writes that the old primary acknowledged but had not yet sent to a replica
-can be lost. In step 13e, with the standbys cut off, 44 of 125 acknowledged
+can be lost. In step 13e, with the standbys cut off, 44 of 116 acknowledged
 inserts were missing on the new primary. The failover page says some data
 loss is expected and accepted without synchronous replication. Synchronous
-replication changes that trade-off, and it has its own cost. On one node the
-median commit went from 0.57 ms to 0.88 ms, and with both standbys fenced a
-`required` insert waited 12.8 s.
+replication changes that trade-off, and it has its own cost in commit
+latency and in paused writes, which [steps 13b to 13k][sync] measure.
 
 **3. Why does a restored cluster need its own `serverName`?**
 
@@ -3526,13 +3566,12 @@ after the target. An RFC 3339 timestamp with an offset leaves no doubt.
 down, then both. What happens to writes?**
 
 With one standby down, the other can still confirm each commit, so writes go
-on. In step 13g, 65 of 65 inserts were acknowledged. With both down, a
-commit waits, because no standby can confirm it. In the recording, one
-insert waited 12.8 s, about as long as the fence plus the time the standbys
-took to stream again. `preferred` should keep writing with fewer standbys,
-but in step 13i the insert in flight still waited 28.0 s, so the lab did not
-show a write going through. Test the setting you choose against your own
-writers.
+on. In step 13g, 63 of 63 inserts were acknowledged. With both down, a
+commit waits, because no standby can confirm it, and in the recording one
+insert waited about as long as no standby was streaming. `preferred` should
+keep writing with fewer standbys, but in step 13i the insert in flight still
+waited until about the end of the fence, so the lab did not show a write
+going through. Test the setting you choose against your own writers.
 
 **11. Why can an insert that failed for the client still be on the new
 primary?**

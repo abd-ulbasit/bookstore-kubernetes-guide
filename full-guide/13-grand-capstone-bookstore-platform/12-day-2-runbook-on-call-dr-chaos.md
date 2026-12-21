@@ -609,10 +609,15 @@ ships them.
   failing region that was lost in the failover? The v2 target is
   < 5 minutes. The example CNPG Clusters stream asynchronously (none sets
   `spec.postgresql.synchronous`), so nothing guarantees it: the drill
-  measures it by the timestamp of the last replicated transaction. Only
-  synchronous replication with `dataDurability: required` gives RPO zero,
-  and it pauses writes when the standbys are unavailable
-  ([CNPG replication](https://cloudnative-pg.io/docs/1.30/replication)).
+  measures it by the timestamp of the last replicated transaction.
+  Synchronous replication with `dataDurability: required` is the setting
+  that can give RPO zero, and it pauses writes when the standbys are
+  unavailable (measured in
+  [08.07](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md);
+  [CNPG replication](https://cloudnative-pg.io/docs/1.31/replication)).
+  It does not by itself make the operator promote the most advanced
+  standby, so read the failover quorum section of the
+  [CNPG failover page](https://cloudnative-pg.io/docs/1.31/failover/) too.
 - **Human action time**. How long was the human in the loop?
   Each subsequent drill should reduce this: automation replaces
   manual steps. The point of the monthly cadence: drive this

@@ -611,14 +611,16 @@ run time: 882 seconds
 # examples/security-lab/labs/08-07-sync.sh from the repository root. Runner
 # recording: it ran on a GitHub Actions runner, not on the lab host, through the
 # generic job of lab-on-runner.yml. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50839469770 (attempt 1)
-# Commit: b5ef4cf7dc83598b2d82dee7669c4dea24b2fe9d (the worktree had uncommitted changes)
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50904702730 (attempt 1)
+# Commit: a39396d95d4b3ac56d7a5bdd5f52b6f18bbae517 (the worktree had uncommitted changes)
 # Tier A: a one-node kind cluster that the job made from
 # examples/security-lab/kind/cluster-restricted-default.yaml. kind v0.33.0,
 # node Kubernetes v1.37.0 (node image pinned by digest in that file),
-# containerd 2.3.4, kubectl v1.37.2 (printed by the first command of step
-# 13b). Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB
-# of memory, Docker 29.4.2.
+# containerd 2.3.4. Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU,
+# about 16 GiB of memory, Docker 29.4.2.
+# Tool versions: kubectl v1.37.2, kind v0.33.0 and helm v3.22.1 are pinned by
+# lab-on-runner.yml; step 13b prints kubectl, jq and curl versions (the first
+# three commands). The script uses no other client that it prints a version for.
 # etcd: that config does not set unsafe-no-fsync, so etcd ran with fsync on
 # here, unlike the steps above, which ran on a host that disables it (a later
 # run of the same job printed "unsafe-no-fsync: 0" for its etcd Pod).
@@ -626,24 +628,34 @@ run time: 882 seconds
 # the upstream registries; the steps above used the lab host's pull-through
 # caches. Image digests are pinned as in the steps above.
 # Versions: CloudNativePG 1.31.0 (operator image pinned by digest) and
-# PostgreSQL 16.16 (the minimal-trixie image, pinned by digest). The script
-# prints no other client versions.
+# PostgreSQL 16.16 (the minimal-trixie image, pinned by digest).
 # Exit code 0. The script runs with set +e, so the code says nothing about its
 # steps: read them.
-# This is run 2 of the 6 allowed. Runs 3 to 6, of later revisions of the
-# script, did not finish. On each of them the standbys were not streaming (an
-# empty pg_stat_replication) at some point after step 13c: after a fence of
-# 2 s (run 3, which then waited until the job's 60-minute limit), after the
-# patch to required (run 4), and right after the Cluster became healthy (runs
-# 5 and 6, the second on a kind cluster of the script's own). The cause was
-# not found, so a rerun of this recording can stop early.
+# This replaces an earlier recording of the same script (run 2). The script was
+# changed after that recording, and this is the recording of the committed
+# script: the pre-flight check now refuses when either namespace or the
+# CloudNativePG CRDs already exist, and the script pins the checked context in
+# a private kubeconfig; the commit latency is timed three times on the first
+# primary, then three times on the second primary asynchronous, then three times
+# on the second primary with required; the replica list no longer prints a
+# "tr: write error: Broken pipe" message. An intermediate run of this script
+# (run 7) showed that a helper named cut hid the cut command; it was renamed
+# and is not used here.
+# Runs 3 to 6, of other later revisions of the script, did not finish. On each
+# of them the standbys were not streaming (an empty pg_stat_replication) at some
+# point after step 13c. The cause was not found, so a rerun of this recording
+# can stop early. Run 2, run 7 and this run (run 8) of this script did finish.
 # The fence loops of steps 13d, 13g and 13i run two queries on each pass, so a
-# pass takes about 1.4 s, not 1 s. The 8-pass fences lasted about 11 s and the
-# 20-pass fence about 28 s; read the stuck insert's time (12.8 s and 28.0 s),
-# not the "8 s" and "20 s" the script asked for.
+# pass takes longer than 1 s and a fence lasts longer than the number of passes
+# says: read the stuck insert's time (10.9 s and 23.2 s), not the "8 s" and
+# "20 s" the script asked for.
 ## step 13b: the operator manifest, checked against SHA-256, and installed with its image pinned by digest
 $ kubectl version --client | head -1
 Client Version: v1.37.2
+$ jq --version
+jq-1.8.1
+$ curl --version | head -1 | cut -d' ' -f1-2
+curl 8.18.0
 $ curl -fsSL --retry 3 -o "$DL/cnpg.yaml" "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v$CNPG/cnpg-$CNPG.yaml" && echo "downloaded cnpg-$CNPG.yaml"
 downloaded cnpg-1.31.0.yaml
 $ echo "$CNPG_SHA  $DL/cnpg.yaml" | sha256sum -c - | sed "s|$DL/||"
@@ -663,7 +675,7 @@ $ kubectl -n cnpg-system get pod -l app.kubernetes.io/name=cloudnative-pg -o jso
 ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0@sha256:6ed63fb1eabc...
 $ kubectl get ns cnpg-system -L pod-security.kubernetes.io/enforce
 NAME          STATUS   AGE   ENFORCE
-cnpg-system   Active   12s   restricted
+cnpg-system   Active   11s   restricted
 
 ## step 13c: a three-instance Cluster, asynchronous because nothing else was asked, and its commit latency
 $ cat cluster.yaml
@@ -689,7 +701,7 @@ $ kubectl apply -f cluster.yaml
 Warning: This cluster has no synchronous replication configured. A primary failure can cause data loss for transactions not yet replicated. Consider configuring .spec.postgresql.synchronous to protect against data loss.
 cluster.postgresql.cnpg.io/db created
 
-the Cluster was healthy with three instances 55.9 s after the apply
+the Cluster was healthy with three instances 55.5 s after the apply
 $ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,ROLE:.metadata.labels.cnpg\\.io/instanceRole
 NAME   READY   ROLE
 db-1   true    primary
@@ -709,15 +721,18 @@ db-3|streaming|async
 
 asynchronous, commit latency:
 $ lat async
-400 inserts: median 0.57 ms, p95 1.33 ms, p99 2.00 ms, max 5.45 ms
+on db-1:
+  run 1, 400 inserts: median 0.30 ms, p95 0.58 ms, max 1.82 ms
+  run 2, 400 inserts: median 0.32 ms, p95 0.56 ms, max 1.72 ms
+  run 3, 400 inserts: median 0.32 ms, p95 0.61 ms, max 1.48 ms
 
 ## step 13d: asynchronous, both standbys gone and the primary left alone: the writer does not notice
 $ standbys_gone async 8 2
 fenced: db-2 db-3
 synchronous_standby_names before: ''; after 8 s: ''; changed after: never s
 most backends waiting on SyncRep at once: 0
-both standbys were streaming again 1.7 s after the fence was lifted
-g-async-2: 65 attempts finished, 65 acknowledged, 0 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
+both standbys were streaming again 1.4 s after the fence was lifted
+g-async-2: 64 attempts finished, 64 acknowledged, 0 failed; longest single insert 0.0 s; longest gap between acknowledgements 0.2 s
 
 ## step 13e: asynchronous, a fault (deliberate): replication cut for 8 s, then the primary deleted
 $ cat cut.yaml | sed -n '/^  ingress:/,/^  egress:/p' | head -n 9
@@ -731,17 +746,24 @@ $ cat cut.yaml | sed -n '/^  ingress:/,/^  egress:/p' | head -n 9
   egress:
 $ failover_cut async
 backends waiting on SyncRep: 0
-primary db-1 is at 0/50B1880, timeline 1
-db-2 has received WAL up to 0/50AF8F0, 8480 bytes behind the primary
-db-3 has received WAL up to 0/50AF8F0, 8680 bytes behind the primary
-a new primary (db-2) was named 4.6 s after the delete; timeline 2
-the Cluster was healthy with three instances 20.3 s after the delete
+primary db-1 is at 0/50DEFB0, timeline 1
+db-2 has received WAL up to 0/50DCE90, 8680 bytes behind the primary
+db-3 has received WAL up to 0/50DCE90, 8880 bytes behind the primary
+a new primary (db-2) was named 6.5 s after the delete; timeline 2
+the Cluster was healthy with three instances 16.9 s after the delete
 from the cut to the new primary's name:
-c-async: 47 attempts finished, 45 acknowledged, 2 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
-  first failure: psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: Connection refused
-acknowledged inserts: 125; rows the new primary holds: 82; acknowledged but missing: 44; present but never acknowledged: 1
+c-async: 48 attempts finished, 45 acknowledged, 3 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
+  first failure: psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  the database system is shutting
+acknowledged inserts: 116; rows the new primary holds: 73; acknowledged but missing: 44; present but never acknowledged: 1
 
-## step 13f: quorum-based synchronous replication, dataDurability required (the default), and its commit latency
+## step 13f: the same latency on the new primary, asynchronous and then quorum-based synchronous with dataDurability required (the default)
+$ echo "after the failover of step 13e the primary is $(primary), not the pod of step 13c; asynchronous, commit latency again:"
+after the failover of step 13e the primary is db-2, not the pod of step 13c; asynchronous, commit latency again:
+$ lat async-after
+on db-2:
+  run 1, 400 inserts: median 0.30 ms, p95 0.60 ms, max 1.50 ms
+  run 2, 400 inserts: median 0.28 ms, p95 0.59 ms, max 2.52 ms
+  run 3, 400 inserts: median 0.29 ms, p95 0.72 ms, max 2.40 ms
 $ kubectl -n "$NS" patch cluster db --type merge -p '{"spec":{"postgresql":{"synchronous":{"method":"any","number":1,"dataDurability":"required"}}}}'
 cluster.postgresql.cnpg.io/db patched
 
@@ -753,7 +775,10 @@ $ sql "SELECT application_name, state, sync_state FROM pg_stat_replication ORDER
 db-1|streaming|quorum
 db-3|streaming|quorum
 $ lat required
-400 inserts: median 0.88 ms, p95 1.32 ms, p99 2.92 ms, max 4.51 ms
+on db-2:
+  run 1, 400 inserts: median 0.51 ms, p95 0.72 ms, max 2.65 ms
+  run 2, 400 inserts: median 0.53 ms, p95 0.80 ms, max 2.08 ms
+  run 3, 400 inserts: median 0.52 ms, p95 0.66 ms, max 1.94 ms
 
 ## step 13g: required, one standby gone, then both: the writer's inserts stall while no standby is there
 $ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,ROLE:.metadata.labels.cnpg\\.io/instanceRole
@@ -762,31 +787,30 @@ db-1   replica
 db-2   primary
 db-3   replica
 $ standbys_gone required 8 1
-tr: write error: Broken pipe
-fenced: db-1 
+fenced: db-1
 synchronous_standby_names before: 'ANY 1 ("db-1","db-2","db-3")'; after 8 s: 'ANY 1 ("db-1","db-2","db-3")'; changed after: never s
 most backends waiting on SyncRep at once: 0
-both standbys were streaming again 1.6 s after the fence was lifted
-g-required-1: 65 attempts finished, 65 acknowledged, 0 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
+both standbys were streaming again 1.4 s after the fence was lifted
+g-required-1: 63 attempts finished, 63 acknowledged, 0 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
 $ standbys_gone required 8 2
 fenced: db-1 db-3
 synchronous_standby_names before: 'ANY 1 ("db-1","db-2","db-3")'; after 8 s: 'ANY 1 ("db-1","db-2","db-3")'; changed after: never s
 most backends waiting on SyncRep at once: 1
-both standbys were streaming again 1.6 s after the fence was lifted
-g-required-2: 17 attempts finished, 17 acknowledged, 0 failed; longest single insert 12.8 s; longest gap between acknowledgements 13.0 s
+both standbys were streaming again 1.4 s after the fence was lifted
+g-required-2: 18 attempts finished, 18 acknowledged, 0 failed; longest single insert 10.9 s; longest gap between acknowledgements 11.1 s
 
 ## step 13h: required, a fault (deliberate): replication cut for 8 s, then the primary deleted
 $ failover_cut required
 backends waiting on SyncRep: 1
-primary db-2 is at 0/50F46F0, timeline 2
-db-1 has received WAL up to 0/50F4628, 200 bytes behind the primary
-db-3 has received WAL up to 0/50F4628, 200 bytes behind the primary
-a new primary (db-1) was named 2.5 s after the delete; timeline 3
-the Cluster was healthy with three instances 13.2 s after the delete
+primary db-2 is at 0/5195C98, timeline 2
+db-1 has received WAL up to 0/5195BD0, 200 bytes behind the primary
+db-3 has received WAL up to 0/5195BD0, 200 bytes behind the primary
+a new primary (db-1) was named 2.3 s after the delete; timeline 3
+the Cluster was healthy with three instances 12.6 s after the delete
 from the cut to the new primary's name:
-c-required: 5 attempts finished, 2 acknowledged, 3 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
+c-required: 4 attempts finished, 1 acknowledged, 3 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
   first failure: WARNING:  canceling the wait for synchronous replication and terminating connection due to administrator comma
-acknowledged inserts: 51; rows the new primary holds: 52; acknowledged but missing: 0; present but never acknowledged: 1
+acknowledged inserts: 53; rows the new primary holds: 54; acknowledged but missing: 0; present but never acknowledged: 1
 
 ## step 13i: dataDurability preferred, both standbys gone and the primary left alone
 $ kubectl -n "$NS" patch cluster db --type merge -p '{"spec":{"postgresql":{"synchronous":{"dataDurability":"preferred"}}}}'
@@ -798,36 +822,49 @@ $ sql "show synchronous_standby_names"
 ANY 1 ("db-2","db-3")
 $ standbys_gone preferred 20 2
 fenced: db-2 db-3
-synchronous_standby_names before: 'ANY 1 ("db-2","db-3")'; after 20 s: ''; changed after: 23.1 s
+synchronous_standby_names before: 'ANY 1 ("db-2","db-3")'; after 20 s: ''; changed after: 21.7 s
 most backends waiting on SyncRep at once: 1
-both standbys were streaming again 1.8 s after the fence was lifted
-g-preferred-2: 22 attempts finished, 22 acknowledged, 0 failed; longest single insert 28.0 s; longest gap between acknowledgements 28.2 s
+both standbys were streaming again 1.4 s after the fence was lifted
+g-preferred-2: 31 attempts finished, 31 acknowledged, 0 failed; longest single insert 23.2 s; longest gap between acknowledgements 23.4 s
 
 ## step 13j: the three settings side by side, and the footprint
-commit latency of 400 autocommit inserts, three instances, one node:
-  async: 400 inserts: median 0.57 ms, p95 1.33 ms, p99 2.00 ms, max 5.45 ms
-  required: 400 inserts: median 0.88 ms, p95 1.32 ms, p99 2.92 ms, max 4.51 ms
-both standbys gone (writer inserts every 0.2 s):
-  async, 2 standby(ies) fenced for 8 s: 65 attempts finished, 65 acknowledged, 0 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
-  required, 1 standby(ies) fenced for 8 s: 65 attempts finished, 65 acknowledged, 0 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
-  required, 2 standby(ies) fenced for 8 s: 17 attempts finished, 17 acknowledged, 0 failed; longest single insert 12.8 s; longest gap between acknowledgements 13.0 s
-  preferred, 2 standby(ies) fenced for 20 s: 22 attempts finished, 22 acknowledged, 0 failed; longest single insert 28.0 s; longest gap between acknowledgements 28.2 s
+commit latency, three runs of 400 autocommit inserts each, three instances, one node:
+ async
+  on db-1:
+    run 1, 400 inserts: median 0.30 ms, p95 0.58 ms, max 1.82 ms
+    run 2, 400 inserts: median 0.32 ms, p95 0.56 ms, max 1.72 ms
+    run 3, 400 inserts: median 0.32 ms, p95 0.61 ms, max 1.48 ms
+ async-after
+  on db-2:
+    run 1, 400 inserts: median 0.30 ms, p95 0.60 ms, max 1.50 ms
+    run 2, 400 inserts: median 0.28 ms, p95 0.59 ms, max 2.52 ms
+    run 3, 400 inserts: median 0.29 ms, p95 0.72 ms, max 2.40 ms
+ required
+  on db-2:
+    run 1, 400 inserts: median 0.51 ms, p95 0.72 ms, max 2.65 ms
+    run 2, 400 inserts: median 0.53 ms, p95 0.80 ms, max 2.08 ms
+    run 3, 400 inserts: median 0.52 ms, p95 0.66 ms, max 1.94 ms
+standbys fenced (writer inserts every 0.2 s):
+  async, 2 standby(ies) fenced for 8 s: 64 attempts finished, 64 acknowledged, 0 failed; longest single insert 0.0 s; longest gap between acknowledgements 0.2 s
+  required, 1 standby(ies) fenced for 8 s: 63 attempts finished, 63 acknowledged, 0 failed; longest single insert 0.1 s; longest gap between acknowledgements 0.3 s
+  required, 2 standby(ies) fenced for 8 s: 18 attempts finished, 18 acknowledged, 0 failed; longest single insert 10.9 s; longest gap between acknowledgements 11.1 s
+  preferred, 2 standby(ies) fenced for 20 s: 31 attempts finished, 31 acknowledged, 0 failed; longest single insert 23.2 s; longest gap between acknowledgements 23.4 s
 primary deleted while the standbys were cut off:
-  async: 125 acknowledged, 44 acknowledged but missing
-  required: 51 acknowledged, 0 acknowledged but missing
+  async: 116 acknowledged, 44 acknowledged but missing
+  required: 53 acknowledged, 0 acknowledged but missing
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
-bookstore-control-plane 980.9MiB / 15.61GiB
+bookstore-control-plane 967.5MiB / 15.61GiB
 $ echo "peak of the node container over the run: $(sort -n "$work/mem.log" 2>/dev/null | tail -n 1 | awk '{printf "%.0f MiB", $1}')"
-peak of the node container over the run: 984 MiB
+peak of the node container over the run: 983 MiB
 $ kubectl -n "$NS" get pods -l cnpg.io/cluster=db -o name | while read -r p; do echo "$p $(kubectl -n "$NS" exec "${p#pod/}" -c postgres -- cat /sys/fs/cgroup/memory.current 2>/dev/null | awk '{printf "%.0f MiB", $1/1048576}')"; done
-pod/db-1 136 MiB
-pod/db-2 142 MiB
+pod/db-1 137 MiB
+pod/db-2 143 MiB
 pod/db-3 89 MiB
 $ kubectl -n cnpg-system get pods -o name
-pod/cnpg-controller-manager-656877456f-w9s8f
+pod/cnpg-controller-manager-656877456f-jdkz4
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=13
-full avg10=0.00 avg60=0.00 avg300=0.00 total=13
+some avg10=0.00 avg60=0.00 avg300=0.00 total=9
+full avg10=0.00 avg60=0.00 avg300=0.00 total=9
 
 ## step 13k: tear down what the lab created
 $ kubectl delete ns "$NS" --wait=true
@@ -838,3 +875,4 @@ $ kubectl kustomize op | kubectl delete -f - --ignore-not-found --wait=true 2>&1
       1 customresourcedefinition.apiextensions.k8s.io "clusterimagecatalogs.postgresql.cnpg.io" deleted
       1 customresourcedefinition.apiextensions.k8s.io "clusters.postgresql.cnpg.io" deleted
       1 customresourcedefinition.apiextensions.k8s.io "databaseroles.postgresql.cnpg.io" deleted
+
