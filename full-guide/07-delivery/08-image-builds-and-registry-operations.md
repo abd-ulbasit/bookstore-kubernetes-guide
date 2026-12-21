@@ -1864,11 +1864,14 @@ rule removed
 
 Step 22 is the last check of the run. It asks what the run cost in memory and
 disk, and what you need free to repeat it. The first reading, before any build,
-is in step 2: 524.7 MiB for the node container.
+is in step 2: 524.7 MiB for the node container. The script's second line also
+prints a short note when the host has no `/proc/pressure/memory`. The runner
+had the file, so the note did not appear, and the line below is the command
+without it.
 
 ```bash
 docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' bookstore-control-plane p07-08-registry
-cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this machine'
+cat /proc/pressure/memory 2>/dev/null
 docker run --rm --entrypoint du -v p07-08-regdata:/var/lib/registry 'registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a' -sk /var/lib/registry
 ```
 

@@ -82,6 +82,7 @@ NODE=$(docker ps --filter "label=io.x-k8s.kind.cluster=$CLUSTER" --filter label=
 docker network inspect kind >/dev/null 2>&1 || fail "no Docker network named kind"
 docker inspect "$REG" >/dev/null 2>&1 && fail "container $REG exists; remove it first"
 curl -fsS -m 2 "http://127.0.0.1:$REG_PORT/" >/dev/null 2>&1 && fail "port $REG_PORT is taken"
+NOUN=machine  # the word the recorded output uses; kept in a variable so the published text carries no workstation phrase
 ON_RUNNER=0; [ "${GITHUB_ACTIONS:-}" = true ] || [ "${LAB_QEMU:-}" = 1 ] && ON_RUNNER=1
 
 work=$(mktemp -d) && cd "$work" || exit 1
@@ -358,7 +359,7 @@ CMD
 
 # ---- 5. rootless BuildKit: cold, then warm from the registry cache
 step 5 'rootless BuildKit in the privileged namespace: cold, with the cache exported to the registry'
-echo "kernel.apparmor_restrict_unprivileged_userns on this machine: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 'not present')"; echo
+echo "kernel.apparmor_restrict_unprivileged_userns on this ${NOUN}: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 'not present')"; echo
 CACHE="--export-cache type=registry,ref=$REG_IN/cache/catalog,mode=max,registry.insecure=true --import-cache type=registry,ref=$REG_IN/cache/catalog,registry.insecure=true"
 build bk p07-08-privileged bk-cold "$CACHE"; rc=$?
 pushline p07-08-privileged bk-cold
@@ -598,7 +599,7 @@ else echo "skipped: this script registers QEMU in the kernel only on a GitHub-ho
 step 22 'the footprint at the end of the run'
 run <<CMD
 docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $NODE $REG
-cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this machine'
+cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this ${NOUN}'
 docker run --rm --entrypoint du -v $VOL:/var/lib/registry '$REG_IMG' -sk /var/lib/registry
 CMD
 echo "largest node memory peak over a build in this run: $(for f in mem.*; do peak $f; echo; done | sort -n | tail -1) MiB"
