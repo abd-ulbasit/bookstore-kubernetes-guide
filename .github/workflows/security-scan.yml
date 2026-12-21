@@ -292,7 +292,12 @@ jobs:
           # the tag (00.02 does, from its first appearance); this check reads the
           # version, not the digest.
           want="FROM golang:${GO_VERSION}-alpine"
-          found=$(grep -rnE '^FROM golang:' --include='Dockerfile*' full-guide/examples || true)
+          # One lab Dockerfile is exempt on purpose: 19.02's Go steps compare Go
+          # runtime defaults, so they need the newer toolchain that the chapter's
+          # transcript printed (go1.27.5). It builds a throwaway lab image that
+          # a reader never ships.
+          found=$(grep -rnE '^FROM golang:' --include='Dockerfile*' full-guide/examples \
+            | grep -v 'security-lab/labs/19-02-goruntime/Dockerfile' || true)
           if [ -z "$found" ]; then
             echo "FAIL: no Go builder stages found. The examples moved or the"
             echo "grep is wrong; refusing to pass an empty check."
