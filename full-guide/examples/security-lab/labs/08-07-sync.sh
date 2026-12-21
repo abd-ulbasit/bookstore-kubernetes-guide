@@ -6,14 +6,18 @@
 # context must start with kind-). It makes no cluster of its own, and nothing
 # in it reaches a cloud. It needs Linux x86_64, a local Docker engine, and
 # kubectl, jq, openssl, curl, sha256sum and awk on PATH. Lab clusters are
-# disposable: the kind config the harness uses sets etcd's unsafe-no-fsync,
-# which you must not copy to a cluster you care about.
+# disposable: the local harness's kind config sets etcd's unsafe-no-fsync (the
+# runner's config does not), which you must not copy to a cluster you care
+# about. kubectl, kind and helm come pinned from lab-on-runner.yml (kubectl
+# v1.37.2, kind v0.33.0, helm v3.22.1); jq and curl come from the runner image,
+# and step 13b prints their versions.
 #
 # It installs CloudNativePG v1.31.0 from its release manifest (checked against
 # a published SHA-256, image pinned by digest), then makes one three-instance
 # PostgreSQL 16 Cluster, db, and runs the same measurements three times, by
 # changing only the Cluster's spec.postgresql.synchronous stanza:
-#   1. commit latency: 400 single-row inserts timed by psql in the primary;
+#   1. commit latency: three runs of 400 single-row inserts timed by psql in
+#      the primary, on the first primary and again on the second one;
 #   2. the standbys gone and the primary left alone (the replicas are fenced),
 #      to see whether writes stall or go on;
 #   3. the primary deleted while both standbys are cut off from it (a
@@ -127,20 +131,24 @@ lost() {
   echo "acknowledged inserts: $a; rows the new primary holds: $p; acknowledged but missing: $m; present but never acknowledged: $u"
   echo "$1: $a acknowledged, $m acknowledged but missing" >>"$work/summary.loss"
 }
-# lat LABEL: 400 single-row inserts in autocommit, timed by psql inside the primary (a warm-up of 100 first, discarded).
+# lat LABEL: on the current primary, a warm-up of 100 single-row inserts in autocommit (discarded), then three runs of 400, each timed by psql inside the primary.
 lat() {
-  local batch
-  for batch in 100 400; do
+  local batch k=0
+  : >"$work/lat.$1"
+  echo "on $(primary):" | tee -a "$work/lat.$1"
+  for batch in 100 400 400 400; do
     { echo '\timing on'; for i in $(seq 1 "$batch"); do echo "insert into lat (v) values ($i);"; done; } |
       kubectl -n "$NS" exec -i "$(primary)" -c postgres -- psql -d app -qtA 2>&1 | awk '/^Time:/{print $2}' | sort -n >"$work/lat.raw"
+    [ "$batch" = 400 ] || continue
+    k=$((k+1))
+    awk -v k="$k" '{a[NR]=$1} END{printf "  run %d, %d inserts: median %.2f ms, p95 %.2f ms, max %.2f ms\n", k, NR, a[int(NR*0.5)+1], a[int(NR*0.95)], a[NR]}' "$work/lat.raw" | tee -a "$work/lat.$1"
   done
-  awk -v l="$1" '{a[NR]=$1} END{printf "%d inserts: median %.2f ms, p95 %.2f ms, p99 %.2f ms, max %.2f ms\n", NR, a[int(NR*0.5)+1], a[int(NR*0.95)], a[int(NR*0.99)], a[NR]}' "$work/lat.raw" | tee "$work/lat.$1"
 }
 # fence N...: stop PostgreSQL in the named instances (Pods stay), unfence: lift it.
 fence() { local j; j=$(printf '"%s",' "$@"); kubectl -n "$NS" annotate cluster db "cnpg.io/fencedInstances=[${j%,}]" --overwrite >/dev/null 2>&1; }
 unfence() { kubectl -n "$NS" annotate cluster db cnpg.io/fencedInstances- >/dev/null 2>&1; }
-# cut / heal: replace the allow-database-traffic policy by one that refuses new connections to port 5432 from the database Pods (replication), or put the first back.
-cut() {
+# cut_repl / heal: replace the allow-database-traffic policy by one that refuses new connections to port 5432 from the database Pods (replication), or put the first back.
+cut_repl() {
   kubectl apply -f cut.yaml >/dev/null
   local i
   for i in $(seq 1 40); do
@@ -155,7 +163,7 @@ heal() { kubectl apply -f netpol.yaml >/dev/null; }
 standbys_gone() {
   local L=$1 D=$2 N=$3 R F0 F1 F2 B A W w CH n i S
   writer "g-$L-$N"; sleep 5
-  R=$(replicas | tr ' ' '\n' | head -n "$N" | tr '\n' ' ')
+  R=$(replicas | tr ' ' '\n' | awk -v n="$N" 'NR<=n' | tr '\n' ' ')
   [ -n "$R" ] || { echo "## diagnostics: no replica listed"; kubectl -n "$NS" get pods -L cnpg.io/instanceRole 2>&1 | cut -c1-120; exit 3; }
   B=$(sql 'show synchronous_standby_names')
   # shellcheck disable=SC2086
@@ -169,7 +177,7 @@ standbys_gone() {
     sleep 1
   done
   A=$(sql 'show synchronous_standby_names')
-  echo "fenced: $R"
+  echo "fenced: ${R% }"
   echo "synchronous_standby_names before: '$B'; after $D s: '$A'; changed after: ${CH:-never} s"
   echo "most backends waiting on SyncRep at once: $W"
   F1=$(now); unfence
@@ -188,7 +196,7 @@ failover_cut() {
   local L=$1 OLD C0 N0 T0 r rl
   writer "c-$L"; sleep 5
   C0=$(now)
-  cut || { echo "the standbys were still streaming after the cut"; exit 3; }
+  cut_repl || { echo "the standbys were still streaming after the cut"; exit 3; }
   sleep 8
   OLD=$(primary)
   echo "backends waiting on SyncRep: $(sql "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'SyncRep'")"
@@ -221,11 +229,18 @@ case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null
 ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in kind-*) ;; *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;; esac
 # Refuse before anything is made and before the cleanup trap exists, so a refusal never deletes what it found.
-if kubectl get ns cnpg-system "$NS" >/dev/null 2>&1; then
-  echo "refusing to run: cnpg-system or $NS already exists in $ctx" >&2; exit 2
-fi
+# Each name is tested on its own (one of them existing is enough to refuse), and so is an installed
+# CloudNativePG: its CRDs would be deleted by the cleanup. An unreachable API refuses too.
+kubectl get ns kube-system >/dev/null 2>&1 || { echo "refusing to run: the API server of $ctx does not answer" >&2; exit 2; }
+for n in cnpg-system "$NS"; do
+  kubectl get ns "$n" >/dev/null 2>&1 && { echo "refusing to run: namespace $n already exists in $ctx" >&2; exit 2; }
+done
+kubectl get crd clusters.postgresql.cnpg.io >/dev/null 2>&1 && { echo "refusing to run: CloudNativePG CRDs already exist in $ctx" >&2; exit 2; }
 NODE=${ctx#kind-}-control-plane
 work=$(mktemp -d) && cd "$work" || exit 1
+# From here on every kubectl call uses a kubeconfig that holds only the checked context, so the current context cannot change after the check.
+( umask 077; kubectl config view --minify --flatten --context "$ctx" >"$work/kubeconfig" ) && [ -s "$work/kubeconfig" ] || { echo "refusing to run: could not pin the context $ctx" >&2; exit 2; }
+export KUBECONFIG=$work/kubeconfig
 BIN=$work/bin DL=$work/dl
 mkdir -p "$BIN" "$DL" op
 cleanup() {
@@ -243,6 +258,8 @@ SAMPLER=$!
 echo '## step 13b: the operator manifest, checked against SHA-256, and installed with its image pinned by digest'
 run <<'CMD'
 kubectl version --client | head -1
+jq --version
+curl --version | head -1 | cut -d' ' -f1-2
 curl -fsSL --retry 3 -o "$DL/cnpg.yaml" "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v$CNPG/cnpg-$CNPG.yaml" && echo "downloaded cnpg-$CNPG.yaml"
 echo "$CNPG_SHA  $DL/cnpg.yaml" | sha256sum -c - | sed "s|$DL/||"
 curl -fsSL "https://api.github.com/repos/cloudnative-pg/cloudnative-pg/releases/tags/v$CNPG" | jq -r '.assets[] | select(.name == "cnpg-'"$CNPG"'.yaml") | "GitHub records " + .digest'
@@ -399,8 +416,10 @@ cat cut.yaml | sed -n '/^  ingress:/,/^  egress:/p' | head -n 9
 failover_cut async
 CMD
 
-echo '## step 13f: quorum-based synchronous replication, dataDurability required (the default), and its commit latency'
+echo '## step 13f: the same latency on the new primary, asynchronous and then quorum-based synchronous with dataDurability required (the default)'
 run <<'CMD'
+echo "after the failover of step 13e the primary is $(primary), not the pod of step 13c; asynchronous, commit latency again:"
+lat async-after
 kubectl -n "$NS" patch cluster db --type merge -p '{"spec":{"postgresql":{"synchronous":{"method":"any","number":1,"dataDurability":"required"}}}}'
 CMD
 wait_for '[ -n "$(sql "show synchronous_standby_names")" ]' 24
@@ -437,9 +456,9 @@ CMD
 
 echo '## step 13j: the three settings side by side, and the footprint'
 {
-  echo "commit latency of 400 autocommit inserts, three instances, one node:"
-  for l in async required; do echo "  $l: $(cat "$work/lat.$l")"; done
-  echo "both standbys gone (writer inserts every 0.2 s):"
+  echo "commit latency, three runs of 400 autocommit inserts each, three instances, one node:"
+  for l in async async-after required; do echo " $l"; sed 's/^/  /' "$work/lat.$l"; done
+  echo "standbys fenced (writer inserts every 0.2 s):"
   sed 's/^/  /' "$work/summary.gone"
   echo "primary deleted while the standbys were cut off:"
   sed 's/^/  /' "$work/summary.loss"
