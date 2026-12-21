@@ -1,11 +1,11 @@
 # Runner recording for 10-cloud-and-managed-kubernetes/09-terraform-modules-and-node-images.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50847643881 (attempt 1)
-# Commit: fd003cf508099219ac8ce232eb5a3fd7638b0ed1
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857443421 (attempt 1)
+# Commit: fb3cb96f3c3c9ba2a747b038e82162b225f3452d
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/10-09.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -56,11 +56,11 @@ modules/cluster/versions.tf
 ## step 2: terraform init, then tflint with the terraform ruleset set to "all"
 $ terraform -chdir=modules/cluster init -no-color 2>&1 | grep -E 'Installed|Using|Terraform has been' | sed 's/^- //'
 tflint --chdir=modules/cluster --format compact; echo "tflint exit=$?"
-Installed hashicorp/time v0.14.2 (signed by HashiCorp)
 Installed hashicorp/tls v4.4.2 (signed by HashiCorp)
-Installed hashicorp/null v3.3.2 (signed by HashiCorp)
 Installed hashicorp/cloudinit v2.4.1 (signed by HashiCorp)
+Installed hashicorp/null v3.3.2 (signed by HashiCorp)
 Installed hashicorp/aws v5.100.0 (signed by HashiCorp)
+Installed hashicorp/time v0.14.2 (signed by HashiCorp)
 Terraform has been successfully initialized!
 tflint exit=0
 
@@ -101,8 +101,8 @@ check ok: the module tests pass on Terraform 1.17.3
 $ grep -n 'ref=' main.tf
 terraform init -no-color 2>&1 | grep -E 'Downloading git|Terraform has been'
 terraform test -no-color
-16:  source = "git::file:///tmp/tmp.lPqehDHoH7/repo//modules/cluster?ref=v1.0.0"
-Downloading git::file:///tmp/tmp.lPqehDHoH7/repo?ref=v1.0.0 for cluster...
+16:  source = "git::file:///tmp/tmp.tlPglp9cYT/repo//modules/cluster?ref=v1.0.0"
+Downloading git::file:///tmp/tmp.tlPglp9cYT/repo?ref=v1.0.0 for cluster...
 Terraform has been successfully initialized!
 tests/consumer.tftest.hcl... in progress
   run "reads_the_outputs_it_depends_on"... pass
@@ -127,8 +127,8 @@ check ok: the module's own tests catch the rename
 $ grep -n 'ref=' main.tf
 terraform init -upgrade -no-color 2>&1 | grep -E 'Downloading git|Terraform has been'
 terraform test -no-color 2>&1 | grep -E 'Error|Unsupported|does not have|fail|Failure' | sort | uniq -c
-16:  source = "git::file:///tmp/tmp.lPqehDHoH7/repo//modules/cluster?ref=v1.1.0"
-Downloading git::file:///tmp/tmp.lPqehDHoH7/repo?ref=v1.1.0 for cluster...
+16:  source = "git::file:///tmp/tmp.tlPglp9cYT/repo//modules/cluster?ref=v1.1.0"
+Downloading git::file:///tmp/tmp.tlPglp9cYT/repo?ref=v1.1.0 for cluster...
 Terraform has been successfully initialized!
       1   run "reads_the_outputs_it_depends_on"... fail
       1 Error: Unsupported attribute
@@ -171,7 +171,7 @@ aws_s3_bucket.artifacts: Creation complete after 0s [id=p10-09-artifacts]
 aws_s3_bucket_public_access_block.artifacts: Creation complete after 0s [id=p10-09-artifacts]
 aws_iam_role_policy.read: Creation complete after 0s [id=p10-09-artifact-reader:read-artifacts]
 aws_s3_bucket_policy.tls_only: Creation complete after 0s [id=p10-09-artifacts]
-aws_s3_bucket_versioning.artifacts: Creation complete after 1s [id=p10-09-artifacts]
+aws_s3_bucket_versioning.artifacts: Creation complete after 2s [id=p10-09-artifacts]
 Apply complete! Resources: 6 added, 0 changed, 0 destroyed.
 aws_iam_role.reader
 aws_iam_role_policy.read
@@ -179,7 +179,7 @@ aws_s3_bucket.artifacts
 aws_s3_bucket_policy.tls_only
 aws_s3_bucket_public_access_block.artifacts
 aws_s3_bucket_versioning.artifacts
-p10-09-moto 71.69MiB / 512MiB
+p10-09-moto 71.52MiB / 512MiB
 
 check ok: six resources applied to moto
 
@@ -190,9 +190,13 @@ deny when not TLS, plain http (AWS: denied):         403
 deny when TLS, plain http (AWS: no deny applies):    403
 
 ## step 11: destroy, and confirm nothing is left in the emulator
-$ terraform destroy -auto-approve -no-color 2>&1 | grep -E 'Destroy complete'
+$ terraform state list | grep -vc '^data\.'
+terraform plan -destroy -no-color 2>&1 | grep -E 'has been deleted|^Plan:'
+terraform destroy -auto-approve -no-color 2>&1 | grep -E 'Destroy complete'
 terraform state list | wc -l
 docker exec p10-09-moto python -c "import boto3; print('buckets left:', len(boto3.client('s3', endpoint_url='http://localhost:5000', aws_access_key_id='test', aws_secret_access_key='test', region_name='us-east-1').list_buckets()['Buckets']))"
+6
+Plan: 0 to add, 0 to change, 5 to destroy.
 Destroy complete! Resources: 5 destroyed.
 0
 buckets left: 0
@@ -280,9 +284,9 @@ packer build node.pkr.hcl 2>&1 | grep -E 'Pulling Docker image|Provisioning with
 docker run --rm "p10-09/node-image:0.1.0" sh -c 'cloud-init --version; dpkg-query -W chrony cloud-init-base'
 The configuration is valid.
 ==> node-image.docker.node: Pulling Docker image: ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
-==> node-image.docker.node: Provisioning with shell script: /tmp/packer-shell3768785435
+==> node-image.docker.node: Provisioning with shell script: /tmp/packer-shell3601096559
 ==> node-image.docker.node: Committing the container
-==> node-image.docker.node (docker-tag): Tagging image: sha256:ef09069aed37f1e213d1159a88cf964330f2738cc2a30d848a7d170186bcbd1a
+==> node-image.docker.node (docker-tag): Tagging image: sha256:5bb27857f562286b05bdc7a61b10a528b9bacbd321efcc412902f6ec7b6fa178
 ==> Builds finished. The artifacts of successful builds are:
 --> node-image.docker.node: Imported Docker image: p10-09/node-image:0.1.0 with tags p10-09/node-image:0.1.0
 /usr/bin/cloud-init 26.2-0ubuntu1~26.04.3
@@ -317,7 +321,10 @@ kind-p10-09-node
 p10-09-node-control-plane Ready
 
 ## step 20: ansible-playbook twice against the node container, over community.docker.docker
-$ ansible-playbook -i inventory.ini playbook.yml 2>&1 | grep -E '^(PLAY RECAP|TASK|ok:|changed:|skipping:|p10-09)' | sed 's/  *: /: /; s/ *unreachable.*//'
+$ cat inventory.ini
+ansible-playbook -i inventory.ini playbook.yml 2>&1 | grep -E '^(PLAY RECAP|TASK|ok:|changed:|skipping:|p10-09)' | sed 's/  *: /: /; s/ *unreachable.*//'
+[nodes]
+p10-09-node-control-plane ansible_connection=community.docker.docker ansible_python_interpreter=/usr/bin/python3
 TASK [Install python3 when it is missing (raw needs no Python on the node)] ****
 changed: [p10-09-node-control-plane]
 TASK [Persist the value for the next boot] *************************************
@@ -352,18 +359,18 @@ free -m 2>/dev/null | head -2
 cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
 du -sh "$work/cache-tf" "$work/cache-tofu" "$work/cdk/node_modules" | sed "s#$work/##"
 docker images p10-09/node-image --format 'node image {{.Tag}}: {{.Size}}'
-p10-09-node-control-plane 519.1MiB / 15.33GiB
-terraform -chdir=/tmp/tmp.lPqehDHoH7/repo/modules/cluster: peak resident set 353 MiB, exit 0
-tofu -chdir=/tmp/tmp.lPqehDHoH7/tofu-cluster: peak resident set 307 MiB, exit 0
+p10-09-node-control-plane 525.9MiB / 15.61GiB
+terraform -chdir=/tmp/tmp.tlPglp9cYT/repo/modules/cluster: peak resident set 357 MiB, exit 0
+tofu -chdir=/tmp/tmp.tlPglp9cYT/tofu-cluster: peak resident set 312 MiB, exit 0
                total        used        free      shared  buff/cache   available
-Mem:           15700        2096        5416          57        8580       13603
-some avg10=0.00 avg60=0.00 avg300=0.00 total=7
-full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+Mem:           15983        1963        5793          59        8630       14019
+some avg10=0.00 avg60=0.00 avg300=0.00 total=10
+full avg10=0.00 avg60=0.00 avg300=0.00 total=10
 745M    cache-tf
 747M    cache-tofu
 230M    cdk/node_modules
 node image 0.1.0: 371MB
 
 ## summary
-elapsed: 4 minutes
+elapsed: 5 minutes
 checks failed: 0

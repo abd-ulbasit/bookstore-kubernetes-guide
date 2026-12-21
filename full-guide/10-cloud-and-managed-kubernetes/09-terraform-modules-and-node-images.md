@@ -5,7 +5,7 @@
 > alternatives to Terraform, and bake and configure the node it runs on.
 
 **Estimated time:** ~45 min read · ~30 min hands-on (the lab is scripted,
-about 4 minutes on a runner)
+about 5 minutes on a runner)
 **Prerequisites:** [10.02][r02] for module layout and state ·
 [10.07 Part 2][r07-p2] and [Part 3][r07-p3] for tflint and the mock provider ·
 [00.07][r00-07] for the local kind cluster
@@ -206,9 +206,9 @@ pre-commit config. The module is in [the examples tree][module-dir].
   with the docker plugin 1.1.5, ansible-core 2.22.1 with community.docker
   5.4.2, aws-cdk 2.1151.0 with aws-cdk-lib 2.279.0, moto 5.2.7 by digest, and
   the AWS provider v5.100.0.
-- **Where it ran:** a GitHub-hosted runner, [run 50847643881][run-2], on
-  Ubuntu 26.04.1 LTS with 4 vCPU and about 15 GiB of memory, as the runner
-  reports it. The lab took 4 minutes, ran 14 checks and failed none.
+- **Where it ran:** a GitHub-hosted runner, [run 50857443421][run-3], on
+  Ubuntu 26.04.1 LTS with 4 vCPU and about 16 GiB of memory, as the runner
+  reports it. The lab took 5 minutes, ran 14 checks and failed none.
 - **Script and transcript:** [`labs/10-09.sh`][labs-script] runs every step.
   Its recorded output is [`evidence/10-09.txt`][evidence]. This part quotes
   steps 0 to 8 of that transcript.
@@ -220,12 +220,12 @@ pre-commit config. The module is in [the examples tree][module-dir].
   modules and providers are not hash-pinned by this lab. A real root module
   pins them in its lock file. Apt packages, installed by the Packer build, are
   not hash-pinned either.
-- **Memory:** the kind node used 519.1 MiB, moto 71.69 MiB, and the largest
-  process of `terraform test` peaked at 353 MiB and of `tofu test` at 307 MiB
+- **Memory:** the kind node used 525.9 MiB, moto 71.52 MiB, and the largest
+  process of `terraform test` peaked at 357 MiB and of `tofu test` at 312 MiB
   (`peak_rss`, step 21, reads the largest resident set of any process the
   command started). The kind node, moto and one test run, added together, come
-  to about 944 MiB, under 1 GiB, as an estimate and not a measured total. The
-  runner had 15700 MiB in total (`free -m`, step 21).
+  to about 954 MiB, under 1 GiB, as an estimate and not a measured total. The
+  runner had 15983 MiB in total (`free -m`, step 21).
 - **Disk:** about 745 MB of provider cache for Terraform and 747 MB for
   OpenTofu, since each tool keeps its own. The CDK packages take 230 MB and
   the node image 371 MB.
@@ -233,7 +233,9 @@ pre-commit config. The module is in [the examples tree][module-dir].
   run, several things failed. Each one is named in the step it affects. Run 1
   ([run 50846327682][run-1]) passed every check, but two `check` lines
   printed nothing, because a redirect on the `check` call hid its own output.
-  Run 2, the recording, printed all 14.
+  Run 2 ([run 50847643881][run-2]) printed all 14. Run 3, the recording,
+  is Run 2 plus the review fixes: a check that the kind cluster name is free,
+  the `plan -destroy` count in step 11, and `inventory.ini` printed in step 20.
 - **Remote engines.** The script stops when `DOCKER_HOST` is set or the
   Docker context points at a remote engine. Packer's docker builder does not
   support a remote Docker host either (step 17). Run the lab against a local
@@ -345,6 +347,10 @@ example. These are the changes that matter to a caller:
   }
 ```
 
+  Referencing another variable inside a validation block needs Terraform 1.9
+  ([Terraform 1.9 changelog][tf-changelog-19]), which is why `versions.tf`
+  sets the floor there.
+
 - **Described outputs.** Every output in `outputs.tf` has a `description`.
   Step 6 quotes the one that gets renamed.
 - **No provider aliases.** The copy declared `configuration_aliases`. This
@@ -366,8 +372,8 @@ terraform {
 
 - **No unused data source.** The copy declared `data "aws_partition"` and
   never read it. On the Mac, tflint reported
-  `data "aws_partition" "current" is declared but not used`, and the
-  declaration was removed. Step 2 runs the same linter.
+  `data "aws_partition" "current" is declared but not used` (that output was
+  not kept), and the declaration was removed. Step 2 runs the same linter.
 - **The AWS floor.** `main.tf` asks for the EKS module with `~> 20.31`. Its
   newest 20.x release, 20.37.2, needs an AWS provider of `>= 5.95, < 6.0.0`
   per [its versions.tf][eks-versions]. So the module stops at `~> 5.95`,
@@ -384,11 +390,11 @@ tflint --chdir=modules/cluster --format compact; echo "tflint exit=$?"
 
 <!-- gate: output -->
 ```text
-Installed hashicorp/time v0.14.2 (signed by HashiCorp)
 Installed hashicorp/tls v4.4.2 (signed by HashiCorp)
-Installed hashicorp/null v3.3.2 (signed by HashiCorp)
 Installed hashicorp/cloudinit v2.4.1 (signed by HashiCorp)
+Installed hashicorp/null v3.3.2 (signed by HashiCorp)
 Installed hashicorp/aws v5.100.0 (signed by HashiCorp)
+Installed hashicorp/time v0.14.2 (signed by HashiCorp)
 Terraform has been successfully initialized!
 tflint exit=0
 ```
@@ -406,12 +412,16 @@ plugin "terraform" {
 Per the [rule list][tflint-rules], the `recommended` preset enables
 `terraform_typed_variables`, `terraform_unused_declarations`,
 `terraform_required_providers` and `terraform_required_version`. The `all`
-preset, which is the default, adds the rules a module author needs on top:
+preset adds the rules a module author needs on top:
 `terraform_documented_variables`, `terraform_documented_outputs` and
-`terraform_standard_module_structure`. Every input and output of this module
-therefore needs a description, which is what a README generated from it will
-show. The [10.07 Part 2][r07-p2] section explains tflint plugins and presets,
-so this section does not repeat it.
+`terraform_standard_module_structure`. The bundled ruleset defaults to
+`recommended`, so `.tflint.hcl` sets `preset = "all"` explicitly. The
+[ruleset's configuration page][tflint-config] gives `all` as the default only
+for the ruleset installed as an external plugin. Leave the line out here and
+the three documentation rules do not run. Every input and output of this
+module therefore needs a description, which is what a README generated from it
+will show. The [10.07 Part 2][r07-p2] section explains tflint plugins and
+presets, so this section does not repeat it.
 
 #### Step 3: terraform-docs, and a stale README (deliberate)
 
@@ -634,7 +644,8 @@ now has a `mock_data` default. The second is about an OIDC ARN. A computed ARN
 is unknown at plan time, so the first assertion on it failed with `Unknown
 condition value`. `override_during = plan` fixed that on Terraform, but
 OpenTofu refuses the argument. So the tests assert only outputs that are known
-at plan time.
+at plan time. The output of these Mac failures was not kept, so the runner
+recording does not show them.
 
 #### Step 5: tag it and consume the tag
 
@@ -643,10 +654,26 @@ consumer is a separate root that names the module by its tag. The lab's
 repository is a local directory, so the source uses `git::file://`. Your own
 consumer names a git host, as [10.02][r02] shows.
 
-The consumer root passes three inputs and re-exports an output it depends on.
-`<scratch>` stands for the lab's scratch directory:
+The consumer root has the same provider range as the module, configures the
+AWS provider, passes three inputs and re-exports the two outputs it depends
+on. `<scratch>` stands for the lab's scratch directory. This is the whole
+`main.tf`:
 
 ```hcl
+terraform {
+  required_version = ">= 1.9.0, < 2.0.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.95"
+    }
+  }
+}
+
+provider "aws" {
+  region = "us-east-1"
+}
+
 module "cluster" {
   source = "git::file://<scratch>/repo//modules/cluster?ref=v1.0.0"
 
@@ -655,14 +682,29 @@ module "cluster" {
   vpc_cidr     = "10.60.0.0/16"
 }
 
+output "cluster_name" {
+  description = "Name of the cluster this root manages."
+  value       = module.cluster.cluster_name
+}
+
 output "kubeconfig_command" {
   description = "How the on-call engineer reaches it."
   value       = module.cluster.kubeconfig_command
 }
 ```
 
-Its test keeps its own copy of the mock providers, because they are the root's
-fixture and not the module's, and reads the outputs the root uses:
+Its test, `tests/consumer.tftest.hcl`, keeps its own copy of the mock
+providers, because they are the root's fixture and not the module's. The lab
+does not retype them. It copies the five `mock_provider` blocks, from `aws`
+through `cloudinit`, out of the module's test file (step 4 shows that file),
+and appends one run with `cat`. The copy is this command:
+
+```bash
+sed -n '/^mock_provider "aws"/,/^mock_provider "cloudinit"/p' \
+  "$work/repo/modules/cluster/tests/module.tftest.hcl" >tests/consumer.tftest.hcl
+```
+
+The run that follows the copied blocks reads the outputs the root uses:
 
 ```hcl
 run "reads_the_outputs_it_depends_on" {
@@ -688,7 +730,7 @@ grep -n 'ref=' main.tf
 
 <!-- gate: output -->
 ```text
-16:  source = "git::file:///tmp/tmp.lPqehDHoH7/repo//modules/cluster?ref=v1.0.0"
+16:  source = "git::file:///tmp/tmp.tlPglp9cYT/repo//modules/cluster?ref=v1.0.0"
 ```
 
 `//modules/cluster` selects the directory in the repository, and `?ref=`
@@ -708,7 +750,7 @@ terraform test -no-color
 
 <!-- gate: output -->
 ```text
-Downloading git::file:///tmp/tmp.lPqehDHoH7/repo?ref=v1.0.0 for cluster...
+Downloading git::file:///tmp/tmp.tlPglp9cYT/repo?ref=v1.0.0 for cluster...
 Terraform has been successfully initialized!
 tests/consumer.tftest.hcl... in progress
   run "reads_the_outputs_it_depends_on"... pass
@@ -781,8 +823,8 @@ terraform test -no-color 2>&1 | grep -E 'Error|Unsupported|does not have|fail|Fa
 
 <!-- gate: output -->
 ```text
-16:  source = "git::file:///tmp/tmp.lPqehDHoH7/repo//modules/cluster?ref=v1.1.0"
-Downloading git::file:///tmp/tmp.lPqehDHoH7/repo?ref=v1.1.0 for cluster...
+16:  source = "git::file:///tmp/tmp.tlPglp9cYT/repo//modules/cluster?ref=v1.1.0"
+Downloading git::file:///tmp/tmp.tlPglp9cYT/repo?ref=v1.1.0 for cluster...
 Terraform has been successfully initialized!
       1   run "reads_the_outputs_it_depends_on"... fail
       1 Error: Unsupported attribute
@@ -837,7 +879,8 @@ not install them. It runs them with `pre-commit run`, which is the same set of
 checks without the commit. `language: unsupported` runs the `entry` command as
 it is. On the Mac,
 pre-commit warned that `language: system` is the old name of this setting,
-and that the alias will be removed. The hooks therefore use `unsupported`.
+and that the alias will be removed (not captured in a kept log). The hooks
+therefore use `unsupported`.
 
 The usual alternative is the community
 [antonbabenko/pre-commit-terraform][apt-repo] repository. It wraps the same
@@ -1071,7 +1114,7 @@ aws_s3_bucket.artifacts: Creation complete after 0s [id=p10-09-artifacts]
 aws_s3_bucket_public_access_block.artifacts: Creation complete after 0s [id=p10-09-artifacts]
 aws_iam_role_policy.read: Creation complete after 0s [id=p10-09-artifact-reader:read-artifacts]
 aws_s3_bucket_policy.tls_only: Creation complete after 0s [id=p10-09-artifacts]
-aws_s3_bucket_versioning.artifacts: Creation complete after 1s [id=p10-09-artifacts]
+aws_s3_bucket_versioning.artifacts: Creation complete after 2s [id=p10-09-artifacts]
 Apply complete! Resources: 6 added, 0 changed, 0 destroyed.
 aws_iam_role.reader
 aws_iam_role_policy.read
@@ -1079,12 +1122,12 @@ aws_s3_bucket.artifacts
 aws_s3_bucket_policy.tls_only
 aws_s3_bucket_public_access_block.artifacts
 aws_s3_bucket_versioning.artifacts
-p10-09-moto 71.69MiB / 512MiB
+p10-09-moto 71.52MiB / 512MiB
 ```
 
 This output is from emulation, not AWS. The six resources exist only in
 moto. The ids, such as `p10-09-artifacts`, are names the lab chose, not
-AWS account identifiers. The container used 71.69 MiB of its 512 MiB limit
+AWS account identifiers. The container used 71.52 MiB of its 512 MiB limit
 at this point.
 
 The apply created the resources, and the state lists them. That is all this
@@ -1154,9 +1197,15 @@ returns 403, but AWS would allow the request.
 
 The cause is that moto 5.2.7 stores a bucket policy and enforces its Deny,
 but it ignores the policy's `Condition`. The Deny applies to every request,
-whatever the condition says. The mismatch runs in one direction: a bucket
-that AWS would let accept plain HTTP refuses it in moto. A test run against
-the emulator would fail where the real bucket would pass.
+whatever the condition says. In moto's source (5.2.7, `get_permission` in
+`moto/s3/models.py` and `_check_conditions` in `moto/iam/access_control.py`)
+the bucket policy is evaluated with no request context, so every condition is
+treated as met. For a Deny statement moto over-denies, as measured: a bucket
+that AWS would let accept plain HTTP refuses it in moto, and a test run against
+the emulator would fail where the real bucket would pass. Because moto treats
+a `Condition` as met whatever the request, an `Allow` that carries a
+`Condition` would over-allow, the opposite direction. Only the Deny case was
+run here.
 
 The emulator also does not check who is calling. The
 [moto IAM page][moto-iam] says that by default moto does not enforce IAM,
@@ -1181,9 +1230,12 @@ captured output from the emulator, with the difference stated.
 
 #### Step 11: destroy
 
-Destroy the stack and check that the emulator holds no buckets.
+Count the resources in state, plan the destroy, destroy the stack and check
+that the emulator holds no buckets.
 
 ```bash
+terraform state list | grep -vc '^data\.'
+terraform plan -destroy -no-color 2>&1 | grep -E 'has been deleted|^Plan:'
 terraform destroy -auto-approve -no-color 2>&1 | grep -E 'Destroy complete'
 terraform state list | wc -l
 docker exec p10-09-moto python -c "import boto3; print('buckets left:', len(boto3.client('s3', endpoint_url='http://localhost:5000', aws_access_key_id='test', aws_secret_access_key='test', region_name='us-east-1').list_buckets()['Buckets']))"
@@ -1191,20 +1243,24 @@ docker exec p10-09-moto python -c "import boto3; print('buckets left:', len(boto
 
 <!-- gate: output -->
 ```text
+6
+Plan: 0 to add, 0 to change, 5 to destroy.
 Destroy complete! Resources: 5 destroyed.
 0
 buckets left: 0
 ```
 
-The state is empty, and the emulator lists no buckets. Destroy reports five
-resources destroyed, but the apply created six. The transcript does not say
-which one was not counted. The probe in step 10 ends by deleting the bucket
-policy and the object versions. On a Mac, an earlier destroy failed because the
-versioned bucket still held the object the probe wrote, and the Deny policy
-stood on it. With the policy already gone, Terraform has
-nothing left to destroy for `aws_s3_bucket_policy.tls_only`, and that fits a
-count of five. The line to check is `buckets left: 0`, which is the state of
-the emulator after the run.
+The state is empty, and the emulator lists no buckets. State held six
+resources and the destroy plan counted five. The probe in step 10 removed the
+bucket policy through the emulator's API, outside Terraform, so the refresh
+that a destroy plan runs found `aws_s3_bucket_policy.tls_only` gone and
+dropped it from state before planning. The probe had to remove it, because on
+a Mac an earlier destroy failed (that output was not kept): the versioned
+bucket still held the object the probe wrote, and the Deny policy stood on it.
+The second `grep` pattern, `has been deleted`, matched nothing, so the plan
+output does not name the resource, and the two counts, 6 and 5, are the
+evidence. The line to check is `buckets left: 0`, which is the state of the
+emulator after the run.
 
 ### Part 4: OpenTofu
 
@@ -1248,7 +1304,18 @@ This step is deliberate. The test file in `tofu-cluster` has four
 `mock_resource` default blocks. They cover `aws_iam_role`,
 `aws_iam_policy`, `aws_eks_cluster` and `aws_launch_template`. The
 `terraform-bare` and `tofu-bare` copies remove those four defaults and
-nothing else, and the lab runs the same five runs on each.
+nothing else, and the lab runs the same five runs on each. The lab builds the
+two directories with one `sed` that deletes each `mock_resource` block of the
+module's test file, from its opening line to its closing `  }`, and writes the
+result over the copy's test file:
+
+```bash
+mkdir tofu-bare terraform-bare && cp -R tofu-cluster/. tofu-bare/ && cp -R repo/modules/cluster/. terraform-bare/
+for d in tofu-bare terraform-bare; do sed '/^  mock_resource /,/^  }$/d' "$SRC/modules/cluster/tests/module.tftest.hcl" >"$d/tests/module.tftest.hcl"; done
+```
+
+`$SRC` is the module's source directory in the examples tree. Then run each
+tool:
 
 ```bash
 terraform -chdir=terraform-bare test -no-color 2>&1 | grep -E '^Success|^Failure'
@@ -1284,11 +1351,47 @@ the note that says why they are there.
 
 #### Step 13: a syntax Terraform accepts and OpenTofu refuses (deliberate)
 
-This step is deliberate. A `run` block can take `override_during`, which
-sets whether an override applies during the plan or the apply. Terraform
+This step is deliberate. An `override_resource` block inside a `run` can take
+`override_during`, which sets whether an override applies during the plan or
+the apply. Terraform
 added the argument in 1.11.0, released 2025-02-27
-([Terraform 1.11 changelog][tf-changelog-111]). The file in the `diverge`
-directory uses it, and the same file goes to both tools.
+([Terraform 1.11 changelog][tf-changelog-111]). The `diverge`
+directory holds the whole experiment: one resource, and one test file with a
+single `override_resource` block. The lab writes both files with `cat`.
+`diverge/main.tf`:
+
+```hcl
+terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.95"
+    }
+  }
+}
+
+resource "aws_s3_bucket" "example" {
+  bucket = "p10-09-diverge"
+}
+```
+
+`diverge/diverge.tftest.hcl`:
+
+```hcl
+mock_provider "aws" {}
+
+run "override_during_plan" {
+  command = plan
+
+  override_resource {
+    target          = aws_s3_bucket.example
+    override_during = plan
+    values          = { arn = "arn:aws:s3:::example" }
+  }
+}
+```
+
+The same file goes to both tools.
 
 ```bash
 terraform -chdir=diverge init -no-color 2>&1 | grep -E 'Terraform has been'
@@ -1664,9 +1767,10 @@ Review it with the same questions as the CDK program. Four points stand out:
   The CDK role from step 16 has three action families, so the two programs
   do not grant the same access even though they describe the same bucket.
 - **Secrets end up in state.** A value marked as a secret is stored in the
-  stack's state, encrypted with the stack's encryption provider. The provider
-  is a passphrase by default. Decide who can read the state, and where the
-  passphrase lives, before the first `pulumi up`.
+  stack's state, encrypted with the stack's encryption provider. On Pulumi
+  Cloud the default provider is a service-managed key. A DIY backend uses the
+  passphrase provider, so there you decide where the passphrase lives. On
+  either, decide who can read the state before the first `pulumi up`.
 - **Where the state lives.** [Pulumi Cloud][pulumi-state] is the default
   backend. A DIY backend keeps the state in a local file, an S3-compatible
   store, Azure Blob, GCS or PostgreSQL. Whoever runs the backend controls
@@ -1696,7 +1800,7 @@ on 2026-12-21.
 | Tool | Program in this chapter | Where its state or output goes | Status when checked |
 |---|---|---|---|
 | Terraform or OpenTofu | HCL module, emulator and module tests | State file; OpenTofu can encrypt state (1.7.0 and later) | Terraform 1.17.3, BUSL 1.1; OpenTofu 1.13.12, MPL 2.0 |
-| Pulumi | Python program, read and reviewed only | Pulumi Cloud by default, or a DIY backend; secrets use the stack's encryption provider | CLI v3.282.0 (2026-12-20) |
+| Pulumi | Python program, read and reviewed only | Pulumi Cloud by default, or a DIY backend; secrets use the stack's encryption provider (a service-managed key on Pulumi Cloud, a passphrase on a DIY backend) | CLI v3.282.0 (2026-12-20) |
 | AWS CDK | JavaScript app, run with `cdk synth` offline | CloudFormation template per stack | CLI 2.1151.0, Node.js 22 or later |
 | CDKTF | Not used | HCL through `cdktf synth --hcl` | Sunset set for 2025-12-10, repository archived; last release v0.21.0 (2025-06-04) |
 
@@ -1746,9 +1850,11 @@ image, and the output shows the node reporting 300.
 Packer reads an HCL template and runs a builder. This template uses the docker
 builder. It starts the base image, runs the provisioners inside a container,
 and commits the result as a new image. The container stands in for a machine
-image. The template has the shape of an amazon-ebs template: a source, a build
-with provisioners, and post-processors. Only the source block would change.
-This lab does not run amazon-ebs.
+image. The build block, with its shell provisioner, carries over to a cloud
+builder. The source block and the `docker-tag` post-processor do not. An
+amazon-ebs build has its own source, with a base AMI, an instance type and an
+SSH user, and no `docker-tag` step, and the provisioner's `apt-get` commands
+assume the base image is Ubuntu. This lab does not run amazon-ebs.
 
 The docker builder needs a local Docker Engine. It
 [does not support a Docker remote host][packer-docker],
@@ -1769,9 +1875,10 @@ variable "image_version" {
   default = "0.1.0"
 }
 
-# A container image stands in for a machine image: the template has the same
-# shape as an amazon-ebs one (a source, a build, provisioners), and only the
-# source block changes.
+# A container image stands in for a machine image. The build block carries
+# over to a cloud builder. This source block and the docker-tag post-processor
+# do not: an amazon-ebs build has its own source (a base AMI, an instance type,
+# an SSH user) and no docker-tag step.
 source "docker" "node" {
   image  = "ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd" # ubuntu:26.04
   commit = true
@@ -1808,6 +1915,19 @@ gives for third-party images. The digest is the index digest of
 The docker plugin is pinned to 1.1.5 with `=` in `required_plugins`. Its
 archive was checked against the SHA-256 in the release's checksums file, and
 then installed from that local file with `packer plugins install --path`.
+`packer validate` and `packer build` need the plugin installed first, and the
+lab does that in its tool setup (step 0), before step 17. By hand, on Linux
+amd64:
+
+```bash
+curl -fsSLO https://releases.hashicorp.com/packer-plugin-docker/1.1.5/packer-plugin-docker_1.1.5_linux_amd64.zip
+echo "a91ee2d2f066bed7f8912e5f8d6bb0204df7e07bcbc6723e03b8b4d6437d790f  packer-plugin-docker_1.1.5_linux_amd64.zip" | sha256sum -c -
+mkdir plugin && unzip -oq packer-plugin-docker_1.1.5_linux_amd64.zip -d plugin
+packer plugins install --path plugin/packer-plugin-docker_v1.1.5_x5.0_linux_amd64 github.com/hashicorp/docker
+```
+
+On a Mac, use `shasum -a 256 -c -` and the `darwin_arm64` archive, whose
+checksum is on the release page.
 
 The shell provisioner installs cloud-init, chrony and ca-certificates with apt.
 The packages are not pinned to a hash, so the build takes what the Ubuntu
@@ -1823,9 +1943,9 @@ docker run --rm "p10-09/node-image:0.1.0" sh -c 'cloud-init --version; dpkg-quer
 ```text
 The configuration is valid.
 ==> node-image.docker.node: Pulling Docker image: ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
-==> node-image.docker.node: Provisioning with shell script: /tmp/packer-shell3768785435
+==> node-image.docker.node: Provisioning with shell script: /tmp/packer-shell3601096559
 ==> node-image.docker.node: Committing the container
-==> node-image.docker.node (docker-tag): Tagging image: sha256:ef09069aed37f1e213d1159a88cf964330f2738cc2a30d848a7d170186bcbd1a
+==> node-image.docker.node (docker-tag): Tagging image: sha256:5bb27857f562286b05bdc7a61b10a528b9bacbd321efcc412902f6ec7b6fa178
 ==> Builds finished. The artifacts of successful builds are:
 --> node-image.docker.node: Imported Docker image: p10-09/node-image:0.1.0 with tags p10-09/node-image:0.1.0
 /usr/bin/cloud-init 26.2-0ubuntu1~26.04.3
@@ -1924,11 +2044,48 @@ The node exists to be configured. The node image is
 `kindest/node:v1.37.0`, pinned by digest to
 `sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5`.
 It is Debian 13 and has no `python3`, which matters in step 20. The cluster
-config is in [`labs/10-09.sh`][labs-script]. It is the node of [00.07][r00-07]
+config is the file below, which [`labs/10-09.sh`][labs-script] writes to
+`$work/kind.yaml`. It is the node of [00.07][r00-07]
 with the same PodSecurity admission file mounted, so `restricted` stays the
 cluster default, and with one change a disposable cluster can afford: etcd runs
 with `unsafe-no-fsync` because a runner's disk is slow. Never copy that setting
-to a cluster you keep.
+to a cluster you keep. `<repo>` stands for the checkout of the guide:
+
+```yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: p10-09-node
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraMounts:
+      - hostPath: <repo>/full-guide/examples/security-lab/kind/pod-security-admission.yaml
+        containerPath: /etc/kubernetes/policies/pod-security-admission.yaml
+        readOnly: true
+    kubeadmConfigPatches:
+      - |
+        apiVersion: kubeadm.k8s.io/v1beta4
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            - name: admission-control-config-file
+              value: /etc/kubernetes/policies/pod-security-admission.yaml
+          extraVolumes:
+            - name: pod-security-config
+              hostPath: /etc/kubernetes/policies
+              mountPath: /etc/kubernetes/policies
+              readOnly: true
+              pathType: DirectoryOrCreate
+        etcd:
+          local:
+            extraArgs:
+              - name: unsafe-no-fsync
+                value: "true"
+```
+
+Before it creates the cluster, the script stops if a cluster named
+`p10-09-node` already exists, so its cleanup only ever deletes a cluster this
+run made.
 
 ```bash
 kind create cluster --config "$work/kind.yaml" --kubeconfig "$KUBECONFIG" --wait 180s 2>&1 | grep -E 'Ready|Set kubectl|Thanks'
@@ -1959,7 +2116,26 @@ Ansible reaches the node through the
 That connection uses the Docker CLI to run commands inside the container, so
 the container must already exist. There is no SSH. The inventory names the
 node container, sets the connection to `community.docker.docker`, and points
-`ansible_python_interpreter` at `/usr/bin/python3`.
+`ansible_python_interpreter` at `/usr/bin/python3`. The lab writes it with
+`printf`. This is `inventory.ini`:
+
+```ini
+[nodes]
+p10-09-node-control-plane ansible_connection=community.docker.docker ansible_python_interpreter=/usr/bin/python3
+```
+
+The connection plugin comes from the `community.docker` collection, which the
+lab installed in its setup (step 0) from two tarballs it had checked against
+Galaxy's published SHA-256. The playbook command below needs
+`ansible-core` 2.22.1, which came from the hash-pinned lock file
+`tools/requirements.txt`. The collection install, run in the directory that
+holds the two tarballs, is:
+
+```bash
+ansible-galaxy collection install --no-deps -p collections \
+  ./community-library_inventory_filtering_v1-1.1.5.tar.gz ./community-docker-5.4.2.tar.gz
+export ANSIBLE_COLLECTIONS_PATH="$PWD/collections"
+```
 
 The playbook has two plays. The first installs Python on the node, if it is
 missing. The second sets the keepalive time. Here it is in full:
@@ -2009,17 +2185,21 @@ and run commands need Python on the node, and this node has none. The
 does not need Python on the remote system, so it can install Python. It also
 has no change handler, so the task sets `changed_when` from the output. The
 first attempt installed `python3-minimal`. That package lacks the standard
-library, and the run failed with `No module named shutil`. The playbook
-therefore installs the full `python3`.
+library, and the run failed with `No module named shutil` (a Mac shakedown
+whose output was not kept). The playbook therefore installs the full
+`python3`.
 
-The playbook is run twice:
+The playbook is run twice. The first run also prints the inventory:
 
 ```bash
+cat inventory.ini
 ansible-playbook -i inventory.ini playbook.yml 2>&1 | grep -E '^(PLAY RECAP|TASK|ok:|changed:|skipping:|p10-09)' | sed 's/  *: /: /; s/ *unreachable.*//'
 ```
 
 <!-- gate: output -->
 ```text
+[nodes]
+p10-09-node-control-plane ansible_connection=community.docker.docker ansible_python_interpreter=/usr/bin/python3
 TASK [Install python3 when it is missing (raw needs no Python on the node)] ****
 changed: [p10-09-node-control-plane]
 TASK [Persist the value for the next boot] *************************************
@@ -2072,8 +2252,8 @@ have changed the machine this lab runs on.
 
 The lab prints what it used, so you can see whether the setup fits your
 machine. These are the numbers from the recorded run. The kind node container
-used 519.1 MiB. The largest process of each test run peaked at 353 MiB for
-`terraform test` and 307 MiB for `tofu test`. Memory pressure averaged 0.00
+used 525.9 MiB. The largest process of each test run peaked at 357 MiB for
+`terraform test` and 312 MiB for `tofu test`. Memory pressure averaged 0.00
 over 300 seconds. The provider caches were 745 MB and 747 MB, the CDK
 `node_modules` was 230 MB, and the node image is 371 MB.
 
@@ -2091,13 +2271,13 @@ its peak resident set.
 
 <!-- gate: output -->
 ```text
-p10-09-node-control-plane 519.1MiB / 15.33GiB
-terraform -chdir=/tmp/tmp.lPqehDHoH7/repo/modules/cluster: peak resident set 353 MiB, exit 0
-tofu -chdir=/tmp/tmp.lPqehDHoH7/tofu-cluster: peak resident set 307 MiB, exit 0
+p10-09-node-control-plane 525.9MiB / 15.61GiB
+terraform -chdir=/tmp/tmp.tlPglp9cYT/repo/modules/cluster: peak resident set 357 MiB, exit 0
+tofu -chdir=/tmp/tmp.tlPglp9cYT/tofu-cluster: peak resident set 312 MiB, exit 0
                total        used        free      shared  buff/cache   available
-Mem:           15700        2096        5416          57        8580       13603
-some avg10=0.00 avg60=0.00 avg300=0.00 total=7
-full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+Mem:           15983        1963        5793          59        8630       14019
+some avg10=0.00 avg60=0.00 avg300=0.00 total=10
+full avg10=0.00 avg60=0.00 avg300=0.00 total=10
 745M    cache-tf
 747M    cache-tofu
 230M    cdk/node_modules
@@ -2124,7 +2304,7 @@ recorded run ended with:
 
 <!-- gate: output -->
 ```text
-elapsed: 4 minutes
+elapsed: 5 minutes
 checks failed: 0
 ```
 
@@ -2140,8 +2320,9 @@ yourself once your environment has what it needs.
   reviewed, not run. `pulumi preview` needs the AWS provider plugin, which
   Pulumi downloads at run time, and the lab cannot checksum-pin a download it
   does not control. Pulumi keeps state in Pulumi Cloud by default, or in a DIY
-  backend, and secrets use the stack's encryption provider, a passphrase by
-  default ([state and backends][pulumi-state]). The latest CLI release at the
+  backend, and secrets use the stack's encryption provider: a service-managed
+  key on Pulumi Cloud, the passphrase provider on a DIY backend ([state and
+  backends][pulumi-state]). The latest CLI release at the
   time of writing was [v3.282.0][pulumi-release].
 - **Packer `amazon-ebs` and `googlecompute`.** The lab builds one image with
   the docker builder, and the image stands in for a machine image. The two
@@ -2292,8 +2473,8 @@ have to guess. The [raw module][ansible-raw] page states the no-handler rule.
 > this section and were not run. Test them against your own hosts before you
 > rely on them.
 
-> **In production:** the Packer licence terms in the Packer section above
-> apply before you build an image for anyone else.
+> **In production:** check the Packer licence, in the Packer section above,
+> before you offer Packer itself, hosted or embedded, to third parties.
 
 ## Quick Reference
 
@@ -2629,14 +2810,17 @@ chapter. These pages are the reference for each one.
 [pulumi-state]: https://www.pulumi.com/docs/iac/concepts/state-and-backends/ "checked 2026-12-21"
 [run-1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846327682
 [run-2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50847643881
+[run-3]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857443421
 [s3-examples]: https://docs.aws.amazon.com/AmazonS3/latest/userguide/example-bucket-policies.html "checked 2026-12-21"
 [structure]: https://developer.hashicorp.com/terraform/language/modules/develop/structure "checked 2026-12-21"
 [terratest]: https://terratest.gruntwork.io/docs/ "checked 2026-12-21"
+[tf-changelog-19]: https://github.com/hashicorp/terraform/blob/v1.9/CHANGELOG.md "checked 2026-12-21"
 [tf-changelog-111]: https://github.com/hashicorp/terraform/blob/v1.11/CHANGELOG.md "checked 2026-12-21"
 [tf-license]: https://raw.githubusercontent.com/hashicorp/terraform/v1.17.3/LICENSE "checked 2026-12-21"
 [tf-release]: https://releases.hashicorp.com/terraform/1.17.3/ "checked 2026-12-21"
 [tfdocs-output]: https://terraform-docs.io/user-guide/configuration/output/ "checked 2026-12-21"
 [tflint-rules]: https://github.com/terraform-linters/tflint-ruleset-terraform/blob/main/docs/rules/README.md "checked 2026-12-21"
+[tflint-config]: https://github.com/terraform-linters/tflint-ruleset-terraform/blob/main/docs/configuration.md "checked 2026-12-21"
 [tfsources]: https://developer.hashicorp.com/terraform/language/modules/sources "checked 2026-12-21"
 [tofu-changelog-17]: https://github.com/opentofu/opentofu/blob/v1.7/CHANGELOG.md "checked 2026-12-21"
 [tofu-changelog-18]: https://github.com/opentofu/opentofu/blob/v1.8/CHANGELOG.md "checked 2026-12-21"
