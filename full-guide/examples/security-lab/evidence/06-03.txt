@@ -1069,3 +1069,249 @@ $ kind delete cluster --name "$CLUSTER"
 Deleting cluster "p06-03-collector" ...
 Deleted nodes: ["p06-03-collector-control-plane" "p06-03-collector-worker"]
 
+# Step 10a to 10g, recorded later by running examples/security-lab/labs/06-03-timing.sh
+# on a GitHub-hosted runner, through the generic job of lab-on-runner.yml (the harness's
+# "Runner recording" header is not kept in this file). Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50843545873 (attempt 1)
+# Commit: 193a61aee4347b8c06c01eae49eee5a3af724f84, the harness's temporary commit of the
+# worktree on top of bd559863b35acbbb9ffced2e2e4e19d725b5607c, with the script
+# (the temporary branch is deleted after the run). The lab used cluster=none: the harness
+# header reads "a kind cluster of 0 nodes" for that reason. The script made its own kind
+# cluster, p06-03-timing, of one control-plane node, Kubernetes v1.37.0 (kind v0.33.0, node
+# image pinned by digest, the Pod Security default of examples/security-lab/kind), kubectl
+# v1.37.2. kind and kubectl were downloaded at those releases and matched the SHA-256
+# published beside each (step 10a). etcd ran with unsafe-no-fsync: the lab cluster is
+# disposable. The runner starts clean each time, with no image cache and no registry
+# mirror, so every image was pulled from its registry (docker.io, ghcr.io) in that run.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory,
+# Docker 29.4.2, OpenSSL 3.5.5 (it made the certificate of the front door). The CNI is
+# kind's default (kindnet), which enforced the NetworkPolicies: the client's request to the
+# second hop timed out in step 10b.
+# Images, each pinned by digest in the script: Envoy distroless-v1.40.2 (the three proxies),
+# the OpenTelemetry Collector contrib image 0.167.0 and curlimages/curl 8.10.1 (curl 8.10.1).
+# The namespace ran as p06-03-timing. The script exited 0 and all six of its checks passed.
+# The proxies stand in for storefront, orders and payments, because the Bookstore's
+# binaries emit no spans. Each injects a fixed delay (30, 60 and 120 ms) with Envoy's fault
+# filter, so the own time of each hop has a known answer. The Collector's debug exporter
+# printed the spans; the chapter's Tempo was not used. All spans come from one node, so
+# they share one clock.
+# What did not work before this recording (two earlier runs, both on runners):
+#  - The first run's request lines ran together: curl reads a -w format file with its line
+#    ends removed, so every line of timing.fmt now ends in \n. With no request ID the helper
+#    found no spans, five checks failed, and the ledger had nothing to print.
+#  - The first run's check of the reused connection passed with empty numbers. The ledger
+#    checks now fail when the number is missing.
+#  - Step 10d's first version printed helper calls as echo commands. It now prints the
+#    request ID, the trace ID and the span count as comments.
+#  - The second run was the same script without the line that prints how long the spans
+#    took to reach the Collector (step 10c); this recording adds it. That run's numbers
+#    were close to this one's.
+## step 10a: the tools, each at a pinned release and checked against a published SHA-256, and a kind cluster of one node
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+
+$ kind version; kubectl version --client | head -1; openssl version
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+OpenSSL 3.5.5 27 Jan 2026 (Library: OpenSSL 3.5.5 27 Jan 2026)
+
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p06-03-timing" ...
+Set kubectl context to "kind-p06-03-timing"
+
+kubectl context: kind-p06-03-timing
+
+the cluster was ready after 39 seconds
+
+$ kubectl get nodes
+NAME                          STATUS   ROLES           AGE   VERSION
+p06-03-timing-control-plane   Ready    control-plane   21s   v1.37.0
+
+## step 10b: a restricted namespace, default-deny policies, a Collector, three proxies and a client
+$ grep -H -o 'fixed_delay: [0-9.]*s' envoy-storefront.yaml envoy-orders.yaml envoy-payments.yaml
+envoy-storefront.yaml:fixed_delay: 0.030s
+envoy-orders.yaml:fixed_delay: 0.060s
+envoy-payments.yaml:fixed_delay: 0.120s
+
+$ kubectl apply -f workloads.yaml
+namespace/p06-03-timing created
+serviceaccount/collector created
+serviceaccount/client created
+service/collector created
+deployment.apps/collector created
+pod/client created
+serviceaccount/storefront created
+service/storefront created
+deployment.apps/storefront created
+serviceaccount/orders created
+service/orders created
+deployment.apps/orders created
+serviceaccount/payments created
+service/payments created
+deployment.apps/payments created
+
+$ kubectl -n "$NS" create secret generic storefront-tls --from-file=tls.crt --from-file=tls.key
+secret/storefront-tls created
+
+$ kubectl -n "$NS" create configmap collector-config --from-file=collector.yaml
+configmap/collector-config created
+
+$ kubectl -n "$NS" create configmap envoy-storefront --from-file=envoy.yaml=envoy-storefront.yaml
+configmap/envoy-storefront created
+
+$ kubectl -n "$NS" create configmap envoy-orders --from-file=envoy.yaml=envoy-orders.yaml
+configmap/envoy-orders created
+
+$ kubectl -n "$NS" create configmap envoy-payments --from-file=envoy.yaml=envoy-payments.yaml
+configmap/envoy-payments created
+
+$ kubectl -n "$NS" create configmap client-files --from-file=tls.crt --from-file=timing.fmt
+configmap/client-files created
+
+$ kubectl apply -f policies.yaml
+networkpolicy.networking.k8s.io/default-deny-all created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/client-egress created
+networkpolicy.networking.k8s.io/storefront created
+networkpolicy.networking.k8s.io/orders created
+networkpolicy.networking.k8s.io/payments created
+networkpolicy.networking.k8s.io/collector created
+
+$ kubectl -n "$NS" rollout status deploy/collector deploy/storefront deploy/orders deploy/payments --timeout=240s
+Waiting for deployment "collector" rollout to finish: 0 of 1 updated replicas are available...
+deployment "collector" successfully rolled out
+Waiting for deployment "storefront" rollout to finish: 0 of 1 updated replicas are available...
+deployment "storefront" successfully rolled out
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+Waiting for deployment "payments" rollout to finish: 0 of 1 updated replicas are available...
+deployment "payments" successfully rolled out
+
+$ kubectl -n "$NS" wait --for=condition=Ready pod/client --timeout=120s
+pod/client condition met
+
+$ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,RESTARTS:.status.containerStatuses[0].restartCount
+NAME                         READY   RESTARTS
+client                       true    0
+collector-744cf78969-b7vd4   true    0
+orders-786c545479-ckljq      true    0
+payments-8cbbb6979-txjzs     true    0
+storefront-cb4b58459-p6vft   true    0
+
+# Deliberate: the policies let the client reach the front door only. The second hop is not open to it (curl exits 28 after its 4-second limit).
+$ kubectl -n "$NS" exec client -- curl -sS -m 4 -o /dev/null "http://orders:8080/"; echo "curl exit code: $?"
+curl: (28) Connection timed out after 4002 milliseconds
+command terminated with exit code 28
+curl exit code: 28
+
+## step 10c: one request, timed by curl
+$ cat timing.fmt
+request     %header{x-request-id}\n
+namelookup  %{time_namelookup}\n
+connect     %{time_connect}\n
+appconnect  %{time_appconnect}\n
+pretransfer %{time_pretransfer}\n
+firstbyte   %{time_starttransfer}\n
+total       %{time_total}\n
+
+$ kubectl -n "$NS" exec client -- curl -s -o /dev/null --cacert /files/tls.crt -w @/files/timing.fmt https://storefront/ | tee curl-1.txt
+request     f97a3e7b-34e1-9644-a24d-be10419a21a6
+namelookup  0.001423
+connect     0.001774
+appconnect  0.007133
+pretransfer 0.007217
+firstbyte   0.221258
+total       0.221308
+
+# the five spans had reached the Collector 5 seconds after the response (the tracer sends spans in batches; polled once a second)
+
+## step 10d: the same request, as spans
+# The response carries x-request-id. Every proxy puts it on its server span as the tag guid:x-request-id, so it finds the trace.
+# x-request-id of the response: f97a3e7b-34e1-9644-a24d-be10419a21a6
+# trace ID of the spans that carry it: 21249b7650e6e330bb1f61d97665b03c
+# spans in that trace: 5, from 3 services
+$ spans "$REQ1"
+   start duration     self  span
+     0.0    213.4     30.4  storefront server ingress
+    30.3    183.1      1.3    storefront client router orders egress
+    31.3    181.7     60.5      orders server ingress
+    91.8    121.2      1.6        orders client router payments egress
+    92.8    119.6    119.6          payments server ingress
+
+check: the request's trace has five spans from three services: ok
+
+check: each hop's own time is within its injected delay and the delay plus 40 ms: ok
+
+## step 10e: both views, one ledger
+# The rows under "wait for the first byte" add up to it. Nothing before it is in any span: the proxies started their spans when the request arrived.
+$ ledger req-1.txt "first request"
+milliseconds                                    first request
+dns lookup                                                1.4
+tcp connect                                               0.4
+tls handshake                                             5.4
+request sent                                              0.1
+wait for the first byte                                 214.0
+  outside every span                                      0.6
+  storefront, own time                                   30.4
+  storefront to orders, connect and transfer              1.3
+  orders, own time                                       60.5
+  orders to payments, connect and transfer                1.6
+  payments, own time                                    119.6
+download of the body                                      0.0
+total (curl time_total)                                 221.3
+
+check: the spans fit inside curl's wait for the first byte: ok
+
+## step 10f: two more requests in one curl run: a new connection with warm hops, then the same connection reused
+$ kubectl -n "$NS" exec client -- curl -s -o /dev/null -o /dev/null --cacert /files/tls.crt -w @/files/timing.fmt https://storefront/ https://storefront/ | tee curl-2.txt
+request     c0fc3d17-1665-9f6c-9edf-01e87b802c95
+namelookup  0.001413
+connect     0.001715
+appconnect  0.006485
+pretransfer 0.006567
+firstbyte   0.220803
+total       0.220871
+request     76bb48f1-9887-95cd-9d90-c52840b997e4
+namelookup  0.000046
+connect     0.000000
+appconnect  0.000000
+pretransfer 0.000262
+firstbyte   0.211601
+total       0.211651
+
+$ ledger req-all.txt "first request" "new connection" "reused"
+milliseconds                                    first request   new connection           reused
+dns lookup                                                1.4              1.4              0.0
+tcp connect                                               0.4              0.3              0.0
+tls handshake                                             5.4              4.8              0.0
+request sent                                              0.1              0.1              0.2
+wait for the first byte                                 214.0            214.2            211.3
+  outside every span                                      0.6              0.7              0.1
+  storefront, own time                                   30.4             30.3             30.3
+  storefront to orders, connect and transfer              1.3              1.1              0.5
+  orders, own time                                       60.5             60.4             60.3
+  orders to payments, connect and transfer                1.6              1.3              0.5
+  payments, own time                                    119.6            120.5            119.5
+download of the body                                      0.0              0.1              0.0
+total (curl time_total)                                 221.3            220.9            211.7
+
+check: all three requests have five spans from three services and hop times near the injected delays: ok
+
+check: the reused connection spent under 1 ms on DNS, TCP and TLS together: ok
+
+check: the new connection paid for a TLS handshake: ok
+
+## step 10g: the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter "name=$CLUSTER" --format '{{.Names}}')
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory
+NAME                          MEM USAGE / LIMIT     CPU %
+p06-03-timing-control-plane   685.9MiB / 15.61GiB   15.05%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=2
+full avg10=0.00 avg60=0.00 avg300=0.00 total=2
+
+all checks passed
+
+$ kind delete cluster --name "$CLUSTER"
+Deleting cluster "p06-03-timing" ...
+Deleted nodes: ["p06-03-timing-control-plane"]
+
