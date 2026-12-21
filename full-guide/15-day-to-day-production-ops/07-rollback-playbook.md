@@ -13,16 +13,39 @@
 
 **Estimated time:** ~30 min read · ~90 min hands-on, about 20 minutes more
 for steps 5a to 5l
-**Prerequisites:** [Part 15 ch.06](./06-progressive-delivery-in-production.md): automated canary rollback is the first layer · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): backup + DR underpinning data rollback · [Part 14 ch.14](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md): Velero that anchors cluster-shaped rollback
+**Prerequisites:** [Part 15 ch.06](./06-progressive-delivery-in-production.md): automated canary rollback is the first layer · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): backup + DR underpinning data rollback · [Part 14 ch.14](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md): Velero that anchors cluster-shaped rollback · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a local kind cluster for steps 5a to 5l
 **Lab tier:** A (kind). Steps 0 to 5 are illustrative. Steps 5a to 5l are
-run: run them only against a kind cluster you own.
-**Extra recording:** steps 5a to 5l run
-`examples/security-lab/labs/15-07-migrations.sh` on a kind cluster with one
-node. The transcript is `examples/security-lab/evidence/15-07.txt`. It was
-recorded on a GitHub-hosted runner (4 vCPU, about 16 GiB), and the script
-took about 3 minutes there, cluster set-up not counted. At the end the Pods
-used under 1.1 GiB of memory and the database was 1021 MB. The peak disk use
-was not measured.
+run: run them only against a kind cluster you own. They are the output of
+[`labs/15-07-migrations.sh`](../examples/security-lab/labs/15-07-migrations.sh),
+shown in pieces, and the recording is
+[`evidence/15-07.txt`](../examples/security-lab/evidence/15-07.txt).
+**Extra recording:** the script ran on a kind cluster with one node
+(Kubernetes v1.37.0, kind v0.33.0, kubectl v1.37.2) on a GitHub Actions
+runner (4 vCPU, about 16 GiB): [run
+50898942271](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50898942271).
+It took about 3.5 minutes there, cluster set-up not counted, and passed 31
+checks. Runs 1 to 3 used earlier versions of the script. Run 3 failed one
+check, that the writer's longest pause during the backfill was under a
+second, and the script was changed to check the server's lock waits instead.
+Run 4 passed 29 checks. Run 5, the recording, added the advisory-lock step
+of 5j. At the end the Pods used under 1.1 GiB of memory and the database was
+1021 MB. The peak disk use was not measured.
+
+To run it yourself you need `kubectl`, `docker` and `openssl`, and a kind
+cluster built as in Part 00 ch.07, with the `restricted` Pod Security default.
+The script makes no cluster of its own. From the repository root, with
+the current context set to that cluster:
+
+```sh
+bash full-guide/examples/security-lab/labs/15-07-migrations.sh
+```
+
+It stops at the start if the context does not begin with `kind-`, if the
+Docker engine is remote, or if a `p15-07-*` namespace already exists, because
+its cleanup deletes the namespace it creates. The Postgres and writer
+Deployments, the grants and the `writer_report()` function that the commands
+below call live only in the script. Typing 5a to 5l by hand does not work
+without them, so run the script.
 
 **You'll know after this:** • name the three rollback layers (code, data, config) and the tools that own each (Argo CD/Rollouts/Helm, Postgres PITR/S3 versioning/Velero, Argo CD git-revert) · • apply the decision tree that picks the right layer per symptom · • avoid the forward-compatible-schema footgun that turns code rollback into data corruption · • weigh the canary-blast-radius trade-off during peak traffic when deciding "rollback now or pause" · • run the monthly rollback drill that keeps every runbook fresh · • run a schema change on a live table without a long stop to its writers
 
@@ -554,8 +577,9 @@ server-log lines in 5c and 5h come from. The table `orders` holds 4,000,000
 rows. The lab builds its own namespace, `p15-07-db`, at `restricted`, with a
 default-deny ingress NetworkPolicy and one allow rule: only Pods labelled
 `db-client` reach Postgres on 5432. Step 5l deletes the namespace. The
-Postgres and writer Deployments and the grants are long, so the lab script
-holds them.
+Postgres and writer Deployments, the grants and `writer_report()` are long,
+and they live only in the lab script. The commands in 5a to 5l call them
+(`deploy/postgres`, `deploy/writer`, the `app` role).
 
 #### 5a and 5b: the table, the writer and its rate
 
@@ -655,21 +679,21 @@ kubectl logs -n p15-07-db deploy/postgres | grep -m1 'still waiting for RowExclu
 CREATE INDEX
       step      | seconds | writes | longest_gap_ms 
 ----------------+---------+--------+----------------
- 5c plain index |    1.58 |      0 |           1581
+ 5c plain index |    1.80 |      0 |           1839
 # ...
-2026-12-21 16:27:42.421 UTC [191] LOG:  process 191 still waiting for RowExclusiveLock on relation 16386 of database 16384 after 1000.053 ms at character 13
+2026-12-21 21:22:17.938 UTC [192] LOG:  process 192 still waiting for RowExclusiveLock on relation 16386 of database 16384 after 1000.066 ms at character 13
 ```
 
 The build holds `ShareLock`, and the writer's `RowExclusiveLock` is not
-granted. The build took 1.58 s. The writer made no writes in that window and
-its longest gap was 1581 ms. The server log names the wait too.
+granted. The build took 1.80 s. The writer made no writes in that window and
+its longest gap was 1839 ms. The server log names the wait too.
 
 #### 5d and 5e: CONCURRENTLY, and what it cannot do
 
 `CREATE INDEX CONCURRENTLY` builds without a lock that stops inserts,
 updates or deletes. It scans the table twice and waits for transactions that
 were open when it started ([`CREATE INDEX`][pg-createindex]). Here the build
-took 2.30 s, and the writer kept going: 45 writes, with a longest gap of 137
+took 2.73 s, and the writer kept going: 53 writes, with a longest gap of 128
 ms.
 
 ```sh
@@ -687,7 +711,7 @@ DROP INDEX
 CREATE INDEX
         step         | seconds | writes | longest_gap_ms 
 ---------------------+---------+--------+----------------
- 5d concurrent index |    2.30 |     45 |            137
+ 5d concurrent index |    2.73 |     53 |            128
 (1 row)
 # ...
         index        | indisvalid 
@@ -794,7 +818,7 @@ SQL
 ALTER TABLE
         step        | seconds | writes | longest_gap_ms 
 --------------------+---------+--------+----------------
- 5f no lock_timeout |    7.91 |      1 |           7919
+ 5f no lock_timeout |    7.90 |      0 |           7922
 (1 row)
 ```
 
@@ -821,7 +845,7 @@ ERROR:  canceling statement due to lock timeout
 RESET
         step        | seconds | writes | longest_gap_ms 
 --------------------+---------+--------+----------------
- 5f lock_timeout 1s |    1.00 |      1 |           1024
+ 5f lock_timeout 1s |    1.00 |      1 |           1033
 (1 row)
 ```
 
@@ -877,7 +901,7 @@ ALTER TABLE
 
 A volatile default rewrites the whole table and its indexes. The lab uses
 `clock_timestamp()`. The file changed from 16386 to 16411, and the writer
-paused for 11.6 s:
+paused for 16.2 s:
 
 ```sh
 kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
@@ -899,7 +923,7 @@ ALTER TABLE
 # ...
         step         | seconds | writes | longest_gap_ms 
 ---------------------+---------+--------+----------------
- 5g volatile default |   11.67 |      3 |          11648
+ 5g volatile default |   16.19 |      2 |          16173
 (1 row)
 ```
 
@@ -941,7 +965,7 @@ deployment.apps/writer restarted
 deployment "writer" successfully rolled out
 ```
 
-Before the backfill, 4,000,730 rows lack the new value and 14 rows written
+Before the backfill, 4,000,743 rows lack the new value and 15 rows written
 by the new code have it:
 
 ```sh
@@ -952,13 +976,13 @@ kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SEL
 ```text
  rows_to_backfill | rows_written_by_new_code | last_old_row | table_size 
 ------------------+--------------------------+--------------+------------
-          4000730 |                       14 |      4000730 | 323 MB
+          4000743 |                       15 |      4000743 | 323 MB
 (1 row)
 ```
 
 The backfill is one `UPDATE` per id range of 500,000, each in its own
 transaction because each is its own `psql -c`. The `IS NULL` test makes a
-rerun safe. Eight batches are full and the ninth has 730 rows. The lab counts
+rerun safe. Eight batches are full and the ninth has 743 rows. The lab counts
 the lock waits and checkpoints in the server log before and after:
 
 ```sh
@@ -976,20 +1000,23 @@ echo "lock waits logged during the backfill: $(( $(kubectl logs -n p15-07-db dep
 batch from id 0: UPDATE 500000
 batch from id 500000: UPDATE 500000
 # ...
-batch from id 4000000: UPDATE 730
+batch from id 4000000: UPDATE 743
 lock waits logged during the backfill: 0; checkpoints started: 4
     step     | seconds | writes | longest_gap_ms 
 -------------+---------+--------+----------------
- 5h backfill |   48.06 |    950 |           1149
+ 5h backfill |   50.13 |    985 |           1096
 (1 row)
 ```
 
-The backfill took 48 s, the writer made 950 writes, and its longest gap was
-1149 ms. The server logged no lock wait during the run, and four checkpoints
+The backfill took 50 s, the writer made 985 writes, and its longest gap was
+1096 ms. The server logged no lock wait of one second or more during the run
+(`log_lock_waits` logs a wait only after it passes `deadlock_timeout`, 1 s by
+default, so a shorter wait would not appear), and four checkpoints
 started. The lab does not show what caused the pause, and this page does not
-claim a cause. Across four runs of the script the pause was 52, 149, 1064
-and 1149 ms. The first two were short, and the last two came with four
-checkpoints and no lock wait. The recorded run is the fourth.
+claim a cause. Across five runs of the script the pause was 52, 149, 1064,
+1096 and 1149 ms. Only runs 4 and 5 counted lock waits and checkpoints
+(the earlier versions of the script did not), and both logged no lock wait
+and four checkpoints. The recorded run is the fifth.
 
 The table is larger afterwards. Every updated row left a dead version behind:
 
@@ -1001,7 +1028,7 @@ kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SEL
 ```text
  rows_left_to_backfill | table_size | dead_row_versions 
 -----------------------+------------+-------------------
-                     0 | 615 MB     |           4000682
+                     0 | 615 MB     |           4000636
 (1 row)
 ```
 
@@ -1036,7 +1063,7 @@ The vacuum cleared the dead row versions, and the table stayed at 615 MB.
 A plain `SET NOT NULL` on an existing column scans the table under `ACCESS
 EXCLUSIVE` ([`ALTER TABLE`][pg-altertable]). The lab runs it on `channel`,
 the column from 5g, which has a default. The default does not skip the scan:
-it took 0.39 s, and the writer made no writes in that window.
+it took 0.41 s, and the writer made no writes in that window.
 
 ```sh
 kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
@@ -1050,7 +1077,7 @@ SQL
 ALTER TABLE
          step          | seconds | writes | longest_gap_ms 
 -----------------------+---------+--------+----------------
- 5i plain set not null |    0.39 |      0 |            395
+ 5i plain set not null |    0.41 |      0 |            445
 ```
 
 The route that avoids the pause has four statements. `ADD CONSTRAINT ...
@@ -1078,23 +1105,23 @@ SQL
 <!-- gate: output -->
 ```text
 ALTER TABLE
-Time: 3.632 ms
+Time: 3.346 ms
       conname       | convalidated 
 --------------------+--------------
  total_eur_not_null | f
 # ...
 ALTER TABLE
-Time: 354.965 ms
+Time: 353.355 ms
       conname       | convalidated 
 --------------------+--------------
  total_eur_not_null | t
 (1 row)
 
-Time: 0.319 ms
+Time: 0.380 ms
 ALTER TABLE
-Time: 0.627 ms
+Time: 0.787 ms
 ALTER TABLE
-Time: 2.083 ms
+Time: 2.198 ms
 # ...
       step      | seconds | writes | longest_gap_ms 
 ----------------+---------+--------+----------------
@@ -1102,8 +1129,8 @@ Time: 2.083 ms
 ```
 
 `convalidated` is `f` after `NOT VALID` and `t` after `VALIDATE`. The
-`VALIDATE` took 355 ms, and the writer's longest gap was 50 ms, the same as
-the baseline. `SET NOT NULL` took 0.63 ms, against 390 ms for the plain form,
+`VALIDATE` took 353 ms, and the writer's longest gap was 50 ms, the same as
+the baseline. `SET NOT NULL` took 0.79 ms, against 410 ms for the plain form,
 because the scan was skipped. Postgres 18 can set the `NOT VALID` attribute on
 a NOT NULL constraint itself ([release notes][pg18-notes]). The lab runs
 Postgres 16, so it uses the `CHECK` route, and it did not run 17 or 18.
@@ -1125,11 +1152,24 @@ command terminated with exit code 1
 ```
 
 The migration runs as a Job, and only the Job's Pods carry the table owner's
-credentials. The lab keeps two scripts in a ConfigMap. `bare.sh` runs the
-change and nothing else. `guarded.sh` takes an advisory lock, creates a
+credentials. The lab uses the `postgres` superuser for brevity. In production
+use a dedicated migration role that owns the schema objects and has no other
+rights. The lab keeps two scripts in a ConfigMap. `bare.sh` runs the change
+and nothing else. `guarded.sh` takes an advisory lock, creates a
 `schema_migrations` table if it is missing, and runs the change only if
 version `0008` is not recorded. The lock lasts until the session ends, so a
-second runner waits for the first.
+second runner waits for the first. The script sets `lock_timeout` to 0
+around the lock, and the reason is shown after the Job's result.
+
+The change and the record of it run in one transaction (`BEGIN`, `ALTER
+TABLE`, `INSERT INTO schema_migrations`, `COMMIT`). Without that, a Pod that
+died between the two statements would leave the column with no version
+recorded, and the rerun would fail on "column already exists", which is the
+failure the guard is there to prevent. That works for `ALTER TABLE`, which is
+transactional DDL. A statement that cannot run in a transaction, such as
+`CREATE INDEX CONCURRENTLY` (5d), needs an idempotent form instead: `IF NOT
+EXISTS`, and a check of `indisvalid` (5e) before the version counts as
+recorded.
 
 ```sh
 kubectl apply -f - <<'YAML'
@@ -1141,12 +1181,17 @@ data:
     psql -X -v ON_ERROR_STOP=1 -c "ALTER TABLE orders ADD COLUMN shipped_at timestamptz"
   guarded.sh: |
     psql -X -v ON_ERROR_STOP=1 <<'SQL'
+    SELECT current_setting('lock_timeout') AS lt \gset
+    SET lock_timeout = 0;
     SELECT pg_advisory_lock(15070);
+    SET lock_timeout = :'lt';
     CREATE TABLE IF NOT EXISTS schema_migrations (version text PRIMARY KEY);
     SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '0008') AS todo \gset
     \if :todo
+      BEGIN;
       ALTER TABLE orders ADD COLUMN packed_at timestamptz;
       INSERT INTO schema_migrations VALUES ('0008');
+      COMMIT;
       \echo applied 0008
     \else
       \echo 0008 already applied, nothing to do
@@ -1255,9 +1300,8 @@ job.batch/migrate-guarded created
 job.batch/migrate-guarded condition met
 succeeded=3 failed= completedIndexes=0-2
       2 0008 already applied, nothing to do
-      1 CREATE TABLE
-      1 INSERT 0 1
-      1 NOTICE:  relation "schema_migrations" already exists, skipping
+      1 COMMIT
+      2 NOTICE:  relation "schema_migrations" already exists, skipping
       1 applied 0008
  version 
 ---------
@@ -1267,8 +1311,63 @@ succeeded=3 failed= completedIndexes=0-2
 
 All three Pods succeeded. One applied the change and recorded it, and two
 found it recorded, so `schema_migrations` holds one row. `--tail=2` keeps
-only each Pod's last two lines, so the `CREATE TABLE` and `NOTICE` lines are
-what that cut left of the table-creation step, not a separate result.
+only each Pod's last two lines, so the `COMMIT` and `NOTICE` lines are what
+that cut left of the earlier steps, not a separate result.
+
+The advisory lock is why a second runner waits, and `lock_timeout` limits
+that wait too. The Job sets `lock_timeout=3s` for its session, and
+a `pg_advisory_lock` call that waits longer than that is cancelled the same
+way as a table lock. That is why `guarded.sh` sets the timeout to 0 before
+the lock and puts the old value back after it. Runs 1 to 4 of the lab used a
+`guarded.sh` without those two lines. They passed because the migration took
+milliseconds, so no Pod waited long enough to fail. The next two commands
+hold the lock for 8 s from one session and ask for it from another. The
+first failure is deliberate:
+
+```sh
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT pg_advisory_lock(15070), pg_sleep(8)" >/dev/null 2>&1 &
+sleep 2
+SECONDS=0
+kubectl exec -n p15-07-db deploy/postgres -- env PGOPTIONS='-c lock_timeout=3s' psql -U postgres -d shop -X -v ON_ERROR_STOP=1 -c "SELECT pg_advisory_lock(15070)"
+rc1=$?; s1=$SECONDS
+echo "lock_timeout=3s: exit code $rc1 after $s1 s"
+wait
+```
+
+<!-- gate: output -->
+```text
+ERROR:  canceling statement due to lock timeout
+command terminated with exit code 1
+lock_timeout=3s: exit code 1 after 3 s
+```
+
+With the timeout set to 0 for the wait, the same request waits for the
+holder and gets the lock:
+
+```sh
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT pg_advisory_lock(15070), pg_sleep(8)" >/dev/null 2>&1 &
+sleep 2
+SECONDS=0
+kubectl exec -n p15-07-db deploy/postgres -- env PGOPTIONS='-c lock_timeout=3s' psql -U postgres -d shop -X -v ON_ERROR_STOP=1 -c "SET lock_timeout = 0" -c "SELECT pg_advisory_lock(15070)"
+rc2=$?; s2=$SECONDS
+echo "SET lock_timeout = 0 first: exit code $rc2 after $s2 s"
+wait
+```
+
+<!-- gate: output -->
+```text
+SET
+ pg_advisory_lock 
+------------------
+ 
+(1 row)
+
+SET lock_timeout = 0 first: exit code 0 after 6 s
+```
+
+Without the fix, any migration that ran longer than 3 s would make every
+waiting Pod fail, and with `backoffLimitPerIndex: 0` the Job would end
+`Failed`. The other way to bound the wait is a retry loop around the lock.
 
 #### 5k and 5l: the footprint, and the teardown
 
@@ -1280,12 +1379,12 @@ cat /proc/pressure/memory 2>/dev/null || true  # the host's memory pressure; Lin
 
 <!-- gate: output -->
 ```text
-node container: 778.9MiB / 15.61GiB memory, 23.01% cpu
-some avg10=0.00 avg60=0.00 avg300=0.00 total=217976
-full avg10=0.00 avg60=0.00 avg300=0.00 total=216638
+node container: 785.5MiB / 15.61GiB memory, 16.90% cpu
+some avg10=0.00 avg60=0.00 avg300=0.00 total=178318
+full avg10=0.00 avg60=0.00 avg300=0.00 total=177049
 ```
 
-The node container used 779 MiB, and the host's memory pressure averages
+The node container used 786 MiB, and the host's memory pressure averages
 were all zero. The next command reads the two Pods' cgroups, the database
 size and the images the Pods run:
 
@@ -1300,14 +1399,14 @@ kubectl get pods -n p15-07-db -o jsonpath='{range .items[*]}{.spec.containers[0]
 
 <!-- gate: output -->
 ```text
-postgres: 1020 MiB in the cgroup, anon 6 MiB, file 987 MiB, shmem 141 MiB
+postgres: 1016 MiB in the cgroup, anon 6 MiB, file 983 MiB, shmem 141 MiB
 writer: 3 MiB in the cgroup, anon 1 MiB, file 0 MiB, shmem 0 MiB
 database size: 1021 MB
       8 postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 uid=70
 ```
 
-Postgres read 1020 MiB against its 1 GiB limit. Almost all of that is the
-`file` figure, 987 MiB, which includes the 141 MiB of shared memory
+Postgres read 1016 MiB against its 1 GiB limit. Almost all of that is the
+`file` figure, 983 MiB, which includes the 141 MiB of shared memory
 ([cgroup v2][cgroup-v2]). Page cache that is not shared memory can be given
 back, so the reading is not the memory Postgres needs. The writer used 3 MiB,
 and the database was 1021 MB. The lab did not measure the peak disk use
@@ -1388,12 +1487,22 @@ review standard requires:
     index, which you drop and build again (or rebuild with `REINDEX INDEX
     CONCURRENTLY`).
 - Migrations may add NOT NULL constraints **only** when no row holds a
-  NULL (a default covers new rows, a backfill covers old ones), and only
-  through the CHECK route. A plain `SET NOT NULL` scans the table under
-  `ACCESS EXCLUSIVE`, and a default does not skip that scan: on the lab's
-  4M rows it stopped the writer for 0.39 s (step 5i). The route is
+  NULL (the dual write or a default covers new rows, a backfill covers old
+  ones), and only through the CHECK route. A plain `SET NOT NULL` scans the
+  table under `ACCESS EXCLUSIVE`, and a default does not skip that scan: on
+  the lab's 4M rows it stopped the writer for 0.41 s (step 5i). The route is
   `CHECK (col IS NOT NULL) NOT VALID`, then `VALIDATE CONSTRAINT`, then
-  `SET NOT NULL`, which skips the scan, then drop the CHECK.
+  `SET NOT NULL`, which skips the scan, then drop the CHECK. The CHECK
+  route removes the lock pause. It does not remove the rollback hazard.
+  `SET NOT NULL` is a contract step: after it, a code version that omits
+  the column (with no default) or writes NULL fails every `INSERT`, so a
+  code rollback to the binary from before the dual write breaks. A default
+  saves only the writer that omits the column, and it fills in the default
+  value, not the value the new code would have computed. Run `SET NOT NULL`
+  only after every code version you might roll back to writes the column
+  (in 5h, after the dual-write rollout and the backfill). This is why the
+  pre-flight check in the code-rollback runbook still stops on a `NOT NULL`
+  in the migration diff.
 - Migrations may NOT drop columns, drop tables, rename columns,
   change column types in a single deploy. Those changes are
   three-deploy sequences.
@@ -1414,48 +1523,52 @@ writer's baseline.
 
 | Change | Lock (docs) | Writer in the lab |
 |---|---|---|
-| `CREATE INDEX` | `SHARE` | 0 writes, pause 1581 ms |
-| `CREATE INDEX CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` | 45 writes, pause 137 ms |
-| `ADD COLUMN`, behind an 8 s reader | `ACCESS EXCLUSIVE` | pause 7919 ms |
-| the same, `lock_timeout` 1 s | `ACCESS EXCLUSIVE` | gives up at 1.00 s, pause 1024 ms |
+| `CREATE INDEX` | `SHARE` | 0 writes, pause 1839 ms |
+| `CREATE INDEX CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` | 53 writes, pause 128 ms |
+| `ADD COLUMN`, behind an 8 s reader | `ACCESS EXCLUSIVE` | pause 7922 ms |
+| the same, `lock_timeout` 1 s | `ACCESS EXCLUSIVE` | gives up at 1.00 s, pause 1033 ms |
 | `ADD COLUMN ... DEFAULT 'web'` | `ACCESS EXCLUSIVE`, no rewrite | pause 50 ms |
-| `... DEFAULT clock_timestamp()` | `ACCESS EXCLUSIVE`, rewrites the table | pause 11648 ms |
-| backfill, batches of 500,000 | `ROW EXCLUSIVE` per batch | pause 1149 ms, no lock wait logged |
-| `SET NOT NULL`, plain | `ACCESS EXCLUSIVE`, scans the table | 0 writes, pause 395 ms |
+| `... DEFAULT clock_timestamp()` | `ACCESS EXCLUSIVE`, rewrites the table | pause 16173 ms |
+| backfill, batches of 500,000 | `ROW EXCLUSIVE` per batch | pause 1096 ms, no lock wait of 1 s logged |
+| `SET NOT NULL`, plain | `ACCESS EXCLUSIVE`, scans the table | 0 writes, pause 445 ms |
 | `CHECK ... NOT VALID`, `VALIDATE`, `SET NOT NULL`, drop | `ACCESS EXCLUSIVE` for the short steps, `SHARE UPDATE EXCLUSIVE` for `VALIDATE` | 7 writes, pause 50 ms |
 
 The cost of a build, a rewrite or a scan grows with the table, because each
 reads every row. The lab's table is small, at 4M rows and 230 MB, so read
 the pauses as a lower bound for a bigger one. The numbers also vary from run
-to run. Across four runs of the script, the plain build stopped the writer
-for 1.2 to 2.3 s and the volatile rewrite for 6.1 to 14.1 s. This page
-quotes the fourth run, the recorded one.
+to run. Across five runs of the script, the plain build stopped the writer
+for 1.2 to 2.3 s and the volatile rewrite for 6.0 to 16.2 s. Runs 1 to 3
+used earlier versions of the script (see the header), and this page quotes
+the fifth run, the recorded one.
 
-**The guard every migration carries.** Three settings keep a migration from
-holding the table, and a fourth keeps other sessions from doing it.
+**The guard every migration carries.** Two settings keep a migration from
+holding the table, and a third keeps other sessions from doing it.
 `lock_timeout` makes a DDL statement give up instead of queueing behind a
 long reader, and the migration then retries it. `statement_timeout` stops a
 build or a backfill that runs too long. The lab's Job sets both with
 `PGOPTIONS` (`lock_timeout=3s`, `statement_timeout=60s`), and 5e and 5f show
-each one firing. The lab retried by hand in 5f. It did not build a retry
-loop with backoff, and the Job does not retry a failed index
-(`backoffLimitPerIndex: 0`), so that loop belongs in the migration runner.
-`idle_in_transaction_session_timeout` ends a session that opened a
-transaction and went idle, since such a session keeps its locks and can hold
-the queue open. Set the first two on the migration's session or in
-`PGOPTIONS`, not in `postgresql.conf`: the docs do not recommend a server-wide
-value for either ([client settings][pg-timeouts]).
+each one firing. `lock_timeout` also bounds the wait for an advisory lock,
+so the wait that makes a second runner queue fails after 3 s unless the
+script lifts the timeout around the lock (5j shows both). The lab retried by
+hand in 5f. It did not build a retry loop with backoff, and the Job does
+not retry a failed index (`backoffLimitPerIndex: 0`), so that loop belongs
+in the migration runner. `idle_in_transaction_session_timeout` ends a
+session that opened a transaction and went idle, since such a session keeps
+its locks and can hold the queue open. Set the first two on the migration's
+session or in `PGOPTIONS`, not in `postgresql.conf`: the docs do not
+recommend a server-wide value for either ([client settings][pg-timeouts]).
 
-**Where the migration runs.** Run it once, before the rollout, as a Job. An
-Argo CD `PreSync` hook runs before the manifests are applied, and a failed
-hook stops the sync ([Argo CD hooks][argo-hooks]). A Helm `pre-upgrade` hook
-that is a Job makes Helm wait for it, and a failure fails the release ([Helm
-hooks][helm-hooks]). Neither was run here. An init container in every
-replica is the alternative. Each Pod has its own, so the DDL runs once per
-Pod ([init containers][init-containers]). It also needs credentials that can
-run DDL, and the application's role cannot (5j). Giving the init container the
-owner's credentials puts them in every replica. The lab's Job of three Pods
-stands in for three replicas, and the unguarded script failed in two of them.
+**Where the migration runs.** Run it once, before the rollout, as a Job and
+not as an init container: N replicas would each run the change and race
+([Part 01 ch.07](../01-core-workloads/07-jobs-and-cronjobs.md) covers the
+Job, including Indexed Jobs and `backoffLimitPerIndex`). A hook runs it in
+the release: the Argo CD `PreSync` hook ([Part 07
+ch.04](../07-delivery/04-gitops-argocd.md), [hooks][argo-hooks]) or a Helm
+`pre-upgrade` hook ([Part 07 ch.01](../07-delivery/01-packaging-helm.md),
+[hooks][helm-hooks]). Neither was run here. What this lab adds is the
+measured result of the unguarded Job against the guarded one (two of three
+Pods failed), the owner credential that only the Job carries, because the
+application's role cannot run DDL (5j), and the two timeouts in `PGOPTIONS`.
 Take a backup before a rewrite ([Part 08
 ch.02](../08-day-2-operations/02-backup-and-dr.md) and [Part 14
 ch.14](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md)). The
@@ -1531,15 +1644,17 @@ abort doesn't scale up stable; stable is already at 100%.
 > deploy step.** Give each DDL statement a `lock_timeout` and each build or
 > backfill a `statement_timeout`, set on the migration's own session. Run it
 > once, as a Job before the rollout, with the owner credential held only by
-> that Job. The lab's metadata-only `ADD COLUMN` stopped the writer for 7.9 s
+> that Job (a dedicated migration role in production, not the superuser the
+> lab uses). The lab's metadata-only `ADD COLUMN` stopped the writer for 7.9 s
 > behind an eight-second reader (5f), and a volatile default stopped it for
-> 11.6 s (5g). The first did no work and still stalled the writer, because it
+> 16.2 s (5g). The first did no work and still stalled the writer, because it
 > waited for the lock.
 
 > **In production:** **A backfill competes for I/O even when it takes no
-> lock.** The lab's backfill logged no lock wait, and the writer still paused
-> for 1149 ms in the recorded run (52 to 1149 ms across four runs). Run it in
-> batches, watch the writer's latency, and vacuum afterwards. The lab's
+> lock.** The lab's backfill logged no lock wait of one second or more, and
+> the writer still paused for 1096 ms in the recorded run (52 to 1149 ms
+> across five runs). Run it in batches, watch the writer's latency, and
+> vacuum afterwards. The lab's
 > batches had no pause between them, and a pause is the first thing to add.
 > Expect the table not to shrink: it went from 323 MB to 615 MB and stayed
 > there after the vacuum.
@@ -1566,32 +1681,22 @@ abort doesn't scale up stable; stable is already at 100%.
 ## Cited, not run
 
 Steps 5a to 5l ran plain `psql`, an advisory lock and a Job on Postgres 16.16.
-These parts were not run. Each claim is cited, or marked as measured here.
+Items marked inline as not run or as measured here (the peak disk use, the
+lock queue in 5f, the init container, the 17 and 18 releases) are not
+repeated. These parts were not run, and each claim is cited:
 
-- **pgroll, Atlas and gh-ost.** None of them was run. The facts about them
-  (versions and what each does) come from their own pages, read on
-  2026-12-21: [pgroll][pgroll], [Atlas apply][atlas-apply] and
-  [gh-ost][gh-ost].
-  The Atlas lint codes come from the [lint page][atlas-lint], which marks the
-  `PG1xx` and `PG3xx` checks as Atlas Pro features.
+- **pgroll, Atlas and gh-ost.** The facts about them (versions and what each
+  does) come from their own pages, read on 2026-12-21: [pgroll][pgroll],
+  [Atlas apply][atlas-apply] and [gh-ost][gh-ost]. The Atlas lint codes come
+  from the [lint page][atlas-lint], which marks the `PG1xx` and `PG3xx`
+  checks as Atlas Pro features.
 - **`REINDEX INDEX CONCURRENTLY`.** The [`CREATE INDEX` page][pg-createindex]
   lists it as the other recovery from an `INVALID` index. The lab dropped and
   rebuilt the index with `DROP INDEX CONCURRENTLY` instead.
-- **Postgres 17 and 18.** The lab ran 16.16 only. The one item cited for 18 is
-  the release note that `ALTER TABLE` can set the `NOT VALID` attribute of a
-  NOT NULL constraint ([18.0 release notes][pg18-notes]).
-- **Peak disk use.** The lab measured the database size at the end (1021 MB),
-  not the peak during the volatile-default rewrite or the backfill.
-- **The lock queue in 5f.** This is measured here, not documented. The
-  [explicit-locking page][pg-locking] lists which lock modes conflict, and it
-  does not say that a waiting request holds back the ones behind it.
 - **Argo CD `PreSync` and Helm `pre-upgrade` hooks.** The [Argo CD
   page][argo-hooks] and the [Helm page][helm-hooks] describe running the
   migration from a hook. The lab shows the Job pattern directly and ran
   neither hook.
-- **Init containers in a Deployment.** The hazard of one init container per
-  replica is shown by an Indexed Job of three Pods that run the unguarded
-  script. The lab did not run a Deployment with init containers.
 
 ## Quick Reference
 
@@ -1717,16 +1822,16 @@ Drill them monthly.
 
    </details>
 
-7. **A plain `CREATE INDEX` on a 4M-row table stopped the writer for 1.6 s
+7. **A plain `CREATE INDEX` on a 4M-row table stopped the writer for 1.8 s
    in the lab. What changes with `CONCURRENTLY`, what does it cost, and how
    does a migration tool that wraps each file in a transaction break it?**
    <details><summary>Show answer</summary>
 
    `CONCURRENTLY` takes `SHARE UPDATE EXCLUSIVE` where a plain build takes
-   `SHARE`, so writes keep going. In the lab the writer made 45 writes during
-   a 2.30 s build, and its longest gap was 137 ms. The cost: the build scans
+   `SHARE`, so writes keep going. In the lab the writer made 53 writes during
+   a 2.73 s build, and its longest gap was 128 ms. The cost: the build scans
    the table twice, it waits for transactions that were open when it started,
-   and it takes longer than the plain build (2.30 s against 1.58 s here). If
+   and it takes longer than the plain build (2.73 s against 1.80 s here). If
    it fails, it leaves an `INVALID` index. Queries ignore that index, but
    writes still pay for it, so check `indisvalid`, then drop the index and
    build it again. A tool that wraps the file in `BEGIN` and `COMMIT` breaks
@@ -1744,7 +1849,7 @@ Drill them monthly.
    queued behind the `ALTER TABLE`. (The lab measured that queue. The Postgres
    locking page does not describe it.) Set `lock_timeout`, 1 s in the lab, so
    the change gives up while the reader is still running. The writer paused
-   for 1024 ms that time. Then retry once the reader has finished. Also find
+   for 1033 ms that time. Then retry once the reader has finished. Also find
    the long transaction before the migration starts. A session that sits idle
    in a transaction keeps its locks, which is what
    `idle_in_transaction_session_timeout` is for.
@@ -1789,7 +1894,6 @@ Drill them monthly.
 [pg-timeouts]: https://www.postgresql.org/docs/16/runtime-config-client.html
 [pg18-notes]: https://www.postgresql.org/docs/18/release-18.html
 [k8s-jobs]: https://kubernetes.io/docs/concepts/workloads/controllers/job/
-[init-containers]: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
 [atlas-apply]: https://atlasgo.io/versioned/apply
 [atlas-lint]: https://atlasgo.io/lint/analyzers
 [pgroll]: https://github.com/xataio/pgroll

@@ -26,7 +26,8 @@
 #   5h  expand, then dual write, then a backfill in batches
 #   5i  NOT NULL: a plain SET NOT NULL against CHECK ... NOT VALID, VALIDATE
 #   5j  migrations as an Indexed Job, not an init container in every replica;
-#       the app role cannot run DDL
+#       the app role cannot run DDL; lock_timeout also bounds the wait for
+#       the advisory lock that makes a second runner wait
 #   5k  the footprint
 #   5l  teardown
 #
@@ -35,11 +36,12 @@
 # of the authoring spec, with uid 70 (the postgres user of the alpine image).
 # The cleanup deletes the namespace. It refuses to start if one exists.
 #
-# Four steps are labelled deliberate: a concurrent build inside a transaction
+# Five steps are labelled deliberate: a concurrent build inside a transaction
 # block, a build cancelled by statement_timeout, an ALTER TABLE cancelled by
-# lock_timeout, and an unguarded migration run by three Pods at once. One more
+# lock_timeout, an unguarded migration run by three Pods at once, and an
+# advisory-lock wait cancelled by lock_timeout. One more
 # is a refusal: the app role runs DDL. Nothing here is insecure on purpose.
-# The run takes about 4 minutes on a runner, most of it the backfill and the
+# The run takes about 3.5 minutes on a runner, most of it the backfill and the
 # table rewrite.
 set +e
 
@@ -528,12 +530,17 @@ data:
     psql -X -v ON_ERROR_STOP=1 -c "ALTER TABLE orders ADD COLUMN shipped_at timestamptz"
   guarded.sh: |
     psql -X -v ON_ERROR_STOP=1 <<'SQL'
+    SELECT current_setting('lock_timeout') AS lt \gset
+    SET lock_timeout = 0;
     SELECT pg_advisory_lock(15070);
+    SET lock_timeout = :'lt';
     CREATE TABLE IF NOT EXISTS schema_migrations (version text PRIMARY KEY);
     SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '0008') AS todo \gset
     \if :todo
+      BEGIN;
       ALTER TABLE orders ADD COLUMN packed_at timestamptz;
       INSERT INTO schema_migrations VALUES ('0008');
+      COMMIT;
       \echo applied 0008
     \else
       \echo 0008 already applied, nothing to do
@@ -607,6 +614,27 @@ kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SEL
 CMD
 check 'the guarded run: three Pods succeeded, one migration recorded' '[ "$(kubectl get job migrate-guarded -n $NS -o jsonpath="{.status.succeeded} {.status.failed}")" = "3 " ] && [ "$(q "SELECT count(*) FROM schema_migrations")" = 1 ]'
 check 'the guarded column exists once' '[ "$(q "SELECT count(*) FROM information_schema.columns WHERE table_name = '"'"'orders'"'"' AND column_name = '"'"'packed_at'"'"'")" = 1 ]'
+echo '# deliberate: lock_timeout also bounds the wait for an advisory lock, so a runner that waits longer than the timeout fails'
+run <<'CMD'
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT pg_advisory_lock(15070), pg_sleep(8)" >/dev/null 2>&1 &
+sleep 2
+SECONDS=0
+kubectl exec -n p15-07-db deploy/postgres -- env PGOPTIONS='-c lock_timeout=3s' psql -U postgres -d shop -X -v ON_ERROR_STOP=1 -c "SELECT pg_advisory_lock(15070)"
+rc1=$?; s1=$SECONDS
+echo "lock_timeout=3s: exit code $rc1 after $s1 s"
+wait
+CMD
+check 'with lock_timeout=3s the waiting session gave up on the advisory lock' '[ "$rc1" != 0 ] && [ "$s1" -le 5 ]'
+run <<'CMD'
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT pg_advisory_lock(15070), pg_sleep(8)" >/dev/null 2>&1 &
+sleep 2
+SECONDS=0
+kubectl exec -n p15-07-db deploy/postgres -- env PGOPTIONS='-c lock_timeout=3s' psql -U postgres -d shop -X -v ON_ERROR_STOP=1 -c "SET lock_timeout = 0" -c "SELECT pg_advisory_lock(15070)"
+rc2=$?; s2=$SECONDS
+echo "SET lock_timeout = 0 first: exit code $rc2 after $s2 s"
+wait
+CMD
+check 'with lock_timeout set to 0 for the wait, the session waited longer than 3 s and got the lock' '[ "$rc2" = 0 ] && [ "$s2" -ge 4 ]'
 echo
 
 # ---- 5k ---------------------------------------------------------------------
