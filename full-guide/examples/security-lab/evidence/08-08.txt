@@ -1,7 +1,7 @@
 # Runner recording for 08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846843942 (attempt 1)
-# Commit: fd0f2a36a35c4c75881826a3d77f2e831b10fc26
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50858581081 (attempt 1)
+# Commit: d28d6238f3a11b9781f08821cd6f5e90136d6f16
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -97,17 +97,19 @@ shellcheck exit=0
 
 ## step 8: the bats tests, including the dry-run path
 $ bats "$OPS/bash/test"
-1..6
+1..8
 ok 1 old logs are archived and removed, new logs and other files stay
 ok 2 a second run changes nothing
 ok 3 a run that stopped after archiving finishes by removing the original
 ok 4 --dry-run prints each step and changes nothing
 ok 5 a failing gzip leaves no scratch directory and does not remove the original
 ok 6 bad arguments are refused with status 2
+ok 7 a file whose name is already archived with other content is kept, not archived over
+ok 8 a TERM during gzip exits 143 and leaves no scratch directory
 
 ## step 9 (deliberate): a destructive step that skips act, caught by the dry-run test
-$ diff "$OPS/bash/archive-old.sh" bug-bash/archive-old.sh; bats bug-bash/test 2>&1 | grep -E '^(not ok|ok|#)' | head -9
-51c51
+$ diff "$OPS/bash/archive-old.sh" bug-bash/archive-old.sh; bats bug-bash/test 2>&1 | grep -E '^(not ok|ok|#)' | head -11
+61c61
 <   act rm -- "$file"
 ---
 >   rm -- "$file"
@@ -120,12 +122,14 @@ not ok 4 --dry-run prints each step and changes nothing
 #   `contains "dry-run: rm -- $SRC/old.log"' failed
 ok 5 a failing gzip leaves no scratch directory and does not remove the original
 ok 6 bad arguments are refused with status 2
+ok 7 a file whose name is already archived with other content is kept, not archived over
+ok 8 a TERM during gzip exits 143 and leaves no scratch directory
 
 ## part A, Python: the client patterns with the API faked at the client boundary
 ## step 10: pytest, 23 tests, no cluster and no network
 $ python -m pytest -q -p no:cacheprovider "$OPS/python/tests"
 .......................                                                  [100%]
-23 passed in 1.57s
+23 passed in 1.63s
 
 ## step 11 (deliberate): a planted bug, the Job that is still running counts as finished
 $ diff "$OPS/python/clean_jobs.py" bug-py/clean_jobs.py; python -m pytest -q -p no:cacheprovider bug-py/tests 2>&1 | grep -E '^(FAILED|[0-9]+ (passed|failed))' | cut -c1-110
@@ -135,32 +139,32 @@ $ diff "$OPS/python/clean_jobs.py" bug-py/clean_jobs.py; python -m pytest -q -p 
 >     return job.metadata.creation_timestamp
 FAILED bug-py/tests/test_clean_jobs.py::test_only_old_completed_jobs_are_deleted_across_pages - AssertionError
 FAILED bug-py/tests/test_clean_jobs.py::test_an_active_job_is_never_deleted_however_old - AssertionError: asse
-2 failed, 21 passed in 3.54s
+2 failed, 21 passed in 1.76s
 
 ## part A, cloud API offline: boto3 against moto, in this process
 ## step 12: the S3 sweep in each mode, a throttled listing, and where moto is not AWS
 $ cd "$OPS/python" && python demo_s3.py
 ## dry run of the tag step
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-01.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-02.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-03.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-04.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-05.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-01.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-02.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-03.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-04.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-05.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
 {"action": "summary", "delete": false, "done": 0, "dry_run": true, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=2 objects now: 8
 ## tag step
-{"action": "tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": false, "done": 6, "dry_run": false, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=2 objects now: 8
 ## dry run of the delete step
-{"action": "would-delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "would-delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": true, "done": 0, "dry_run": true, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=1 objects now: 8
 ## delete step
-{"action": "delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": true, "done": 6, "dry_run": false, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=1 objects now: 2
@@ -208,6 +212,15 @@ job.batch/running-1 created
 job.batch/old-3 created
 job.batch/old-4 created
 
+$ for spec in old-1:p08-08-a old-2:p08-08-a keep-1:p08-08-a old-3:p08-08-b old-4:p08-08-other; do
+  kubectl wait --for=condition=complete "job/${spec%%:*}" -n "${spec##*:}" --timeout=180s
+done
+job.batch/old-1 condition met
+job.batch/old-2 condition met
+job.batch/keep-1 condition met
+job.batch/old-3 condition met
+job.batch/old-4 condition met
+
 $ kubectl get jobs -A -l ops.bookstore.example/keep --no-headers -o custom-columns=NAMESPACE:.metadata.namespace,JOB:.metadata.name,SUCCEEDED:.status.succeeded,ACTIVE:.status.active
 p08-08-a       keep-1      1        <none>
 p08-08-a       old-1       1        <none>
@@ -251,13 +264,18 @@ $ kubectl apply -f cronjob.yaml && kubectl get cronjob job-cleaner -n p08-08-ops
 cronjob.batch/job-cleaner created
 concurrencyPolicy=Forbid schedule=17 3 * * * args=["--older-than=60s","--dry-run"]
 
+$ while [ $(( $(date +%s) - OLD_DONE )) -lt 75 ]; do sleep 3; done
+job_yaml fresh-1 p08-08-a 'echo done' | kubectl apply -f - && kubectl wait --for=condition=complete job/fresh-1 -n p08-08-a --timeout=120s
+job.batch/fresh-1 created
+job.batch/fresh-1 condition met
+
 ## step 21: the dry run, started by hand from the CronJob
 $ kubectl create job dry-run-1 --from=cronjob/job-cleaner -n p08-08-ops && kubectl wait --for=condition=complete job/dry-run-1 -n p08-08-ops --timeout=120s && kubectl logs job/dry-run-1 -n p08-08-ops
 job.batch/dry-run-1 created
 job.batch/dry-run-1 condition met
 {"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-1", "namespace": "p08-08-a"}
 {"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-2", "namespace": "p08-08-a"}
-{"action": "would-delete", "age_seconds": 81, "dry_run": true, "job": "old-3", "namespace": "p08-08-b"}
+{"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-3", "namespace": "p08-08-b"}
 {"action": "summary", "dry_run": true, "keep-label": 1, "namespaces": 2, "not-complete": 1, "too-young": 1, "would-delete": 3}
 
 $ kubectl get jobs -A -l ops.bookstore.example/keep --no-headers -o custom-columns=NAMESPACE:.metadata.namespace,JOB:.metadata.name; kubectl get pods -A -l 'job-name in (old-1,old-2,old-3)' --no-headers | wc -l | tr -d ' '
@@ -276,8 +294,8 @@ $ kubectl patch cronjob job-cleaner -n p08-08-ops --type=json -p '[{"op":"replac
 cronjob.batch/job-cleaner patched
 job.batch/real-1 created
 job.batch/real-1 condition met
-{"action": "delete", "age_seconds": 87, "dry_run": false, "job": "old-1", "namespace": "p08-08-a"}
-{"action": "delete", "age_seconds": 87, "dry_run": false, "job": "old-2", "namespace": "p08-08-a"}
+{"action": "delete", "age_seconds": 86, "dry_run": false, "job": "old-1", "namespace": "p08-08-a"}
+{"action": "delete", "age_seconds": 86, "dry_run": false, "job": "old-2", "namespace": "p08-08-a"}
 {"action": "delete", "age_seconds": 86, "dry_run": false, "job": "old-3", "namespace": "p08-08-b"}
 {"action": "summary", "delete": 3, "dry_run": false, "keep-label": 1, "namespaces": 2, "not-complete": 1, "too-young": 1}
 
@@ -303,6 +321,12 @@ old-4
 
 check ok: the refused run failed its Job and old-4 survived
 ## step 25 (deliberate): a dry run that deletes, because the server ignores the query parameter when a body is sent
+$ for n in trap-1 trap-2; do job_yaml $n p08-08-a 'echo done' | kubectl apply -f -; done; kubectl wait --for=condition=complete job/trap-1 job/trap-2 -n p08-08-a --timeout=120s
+job.batch/trap-1 created
+job.batch/trap-2 created
+job.batch/trap-1 condition met
+job.batch/trap-2 condition met
+
 $ python -c "
 from kubernetes import client, config
 config.load_kube_config(); batch = client.BatchV1Api()
@@ -313,6 +337,10 @@ job.batch/trap-2
 
 check ok: the dry run in the body kept its Job, the one in the query did not
 ## step 26 (deliberate): a delete through the API with no propagation policy orphans the Pods
+$ job_yaml orphan-demo p08-08-a 'echo done' | kubectl apply -f - && kubectl wait --for=condition=complete job/orphan-demo -n p08-08-a --timeout=120s
+job.batch/orphan-demo created
+job.batch/orphan-demo condition met
+
 $ python -c "from kubernetes import client, config; config.load_kube_config(); client.BatchV1Api().delete_namespaced_job('orphan-demo', 'p08-08-a')" && sleep 5 && kubectl get job orphan-demo -n p08-08-a --ignore-not-found --no-headers | wc -l | tr -d ' ' && kubectl get pods -n p08-08-a -l job-name=orphan-demo --no-headers -o custom-columns=POD:.metadata.generateName,OWNER:.metadata.ownerReferences
 0
 orphan-demo-   <none>
@@ -321,8 +349,8 @@ check ok: the Pod outlived its deleted Job
 ## part B, server-side apply from Python
 ## step 27: apply a ConfigMap key as the field manager ops-script, twice
 $ python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info; python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info; kubectl get cm settings -n p08-08-a --show-managed-fields -o json | jq -c '.metadata.managedFields[] | {manager, operation}'
-applied settings resourceVersion=1168 data={'log_level': 'info'}
-applied settings resourceVersion=1168 data={'log_level': 'info'}
+applied settings resourceVersion=1142 data={'log_level': 'info'}
+applied settings resourceVersion=1142 data={'log_level': 'info'}
 {"manager":"ops-script","operation":"Apply"}
 
 ## step 28: another manager takes the field with kubectl
@@ -343,7 +371,7 @@ exit=1
 
 ## step 30: with --force it takes the field back, on purpose
 $ python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info --force; kubectl get cm settings -n p08-08-a --show-managed-fields -o json | jq -c '.metadata.managedFields[] | {manager, operation}'
-applied settings resourceVersion=1172 data={'log_level': 'info'}
+applied settings resourceVersion=1146 data={'log_level': 'info'}
 {"manager":"ops-script","operation":"Apply"}
 
 check ok: ops-script owns log_level again
@@ -351,11 +379,11 @@ check ok: ops-script owns log_level again
 $ docker stats --no-stream --format 'node container now: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
 awk '{v=$1; if (v ~ /GiB$/) {sub(/GiB/, "", v); v *= 1024} else {sub(/MiB/, "", v)} if (v > m) m = v} END {printf "node container peak: %d MiB in %d samples\n", m, NR}' samples.txt
 cat /proc/pressure/memory 2>/dev/null || true  # the host's memory pressure; Linux only
-node container now: 621.8MiB / 15.61GiB memory, 9.42% cpu
-node container peak: 626 MiB in 28 samples
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1304
-full avg10=0.00 avg60=0.00 avg300=0.00 total=666
+node container now: 623MiB / 15.61GiB memory, 7.59% cpu
+node container peak: 624 MiB in 27 samples
+some avg10=0.00 avg60=0.00 avg300=0.00 total=822
+full avg10=0.00 avg60=0.00 avg300=0.00 total=193
 
-runtime: 174 seconds
+runtime: 163 seconds
 ## done
 failed checks: 0
