@@ -14,7 +14,7 @@
 > with automatic rollback. A last part moves a service that runs outside the
 > cluster behind a weighted Gateway API route and rolls it back by weight.
 
-**Estimated time:** ~30 min read · ~90 min hands-on
+**Estimated time:** ~40 min read · ~100 min hands-on
 **Prerequisites:** [Part 07 ch.04](04-gitops-argocd.md) (Argo CD syncs a `Rollout` once its project allows the kind) · [Part 01 ch.08](../01-core-workloads/08-deployment-strategies.md): RollingUpdate gradually shifts 100% of users · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): Prometheus is the analysis-metric source · [Part 05 ch.03](../05-security/03-supply-chain.md): a canary does not verify signatures; admission does
 **You'll know after this:** • distinguish blue-green, canary and experiment release strategies · • convert a Deployment into an Argo Rollouts `Rollout` with traffic steps · • write `AnalysisTemplate`/`AnalysisRun` against Prometheus (success-rate and p95) · • set up automated promotion and automated rollback on failed analysis · • run the catalog as a metric-gated canary, and watch a silent canary fail closed · • move a service that runs outside the cluster behind a weighted route, and roll it back by editing the weights
 
@@ -102,8 +102,9 @@ Each row names a threat that gets past the canary alone.
 | Stable traffic hides a failing canary | The queries filter on the canary's pod-template hash, so only the canary's Pods are judged | this chapter |
 | The gate is weakened by an edit to an AnalysisTemplate or a Rollout | Who may edit either is an RBAC question, and every change goes through the GitOps review | [05.01](../05-security/01-authn-authz-rbac.md), [07.04](04-gitops-argocd.md) |
 | The canary is looser than the stable build | The canary's Pod template is the stable template, and the restricted namespace refuses any Pod that lacks the baseline | [01.08](../01-core-workloads/08-deployment-strategies.md), [05.02](../05-security/02-pod-security.md) |
-| A hand-written EndpointSlice points at an address nothing health-checks | The slice carries the manual `managed-by` value, the old side keeps running while the weights move, and the rollback is a weight edit | section 5 of this chapter |
-| The moved workload can reach more than its state | Default-deny egress on its Pods and one `ipBlock` allow for the state's address and port. Readiness keeps a Pod that cannot reach its state out of the Service | [02.06](../02-networking/06-network-policies.md) |
+| A hand-written EndpointSlice points at an address nothing health-checks | The old side keeps running while the weights move, and the rollback is a weight edit | section 5 of this chapter |
+| Someone with write access to EndpointSlices sends the Service's traffic to addresses it could not otherwise reach | Only the migration owner's role has create and update on `endpointslices` in that namespace, and the slice carries the manual `managed-by` value so its owner is visible | [02.02](../02-networking/02-services.md), [05.01](../05-security/01-authn-authz-rbac.md) |
+| The moved workload can reach more than its state | Default-deny egress on its Pods and one `ipBlock` allow for the state's address and port. Readiness marks a Pod that cannot reach its state not ready, so it receives no traffic | [02.06](../02-networking/06-network-policies.md) |
 
 Two limits remain. A canary limits which users get a bad build and for how
 long. It does not undo what the build did to them, so a rollback restores code
@@ -193,7 +194,8 @@ own, `p07-05-mig`. It was recorded later, as steps 10a to 10o, on a
 GitHub-hosted runner and not on the lab host, and it exited 0 with every
 check ok. It is Tier A. Besides the cluster it creates four containers (two
 of them short-lived) and one image on the Docker host, and removes them at
-the end. How to run it is in section 5.
+the end. The images it pulled and the build cache stay in the Docker cache.
+How to run it is in section 5.
 
 ### 0. Prerequisites: fresh cluster + the four images (self-bootstrapping)
 
@@ -1071,238 +1073,98 @@ kubectl get clusterrole,clusterrolebinding | grep -c argo-rollouts
 
 **Tier A (kind).** Run this only against a cluster and a Docker host you own.
 
-Most services do not start in a cluster. The strangler pattern moves one out
-of an old system a piece at a time: a facade sends most requests to the old
-side at first, then shifts a growing share to the new one until the old side
-takes none and can be switched off. Fowler wrote it up on 22 August 2024 as
-the [strangler fig application](https://martinfowler.com/bliki/StranglerFigApplication.html),
-and the [Azure Architecture Center](https://learn.microsoft.com/en-us/azure/architecture/patterns/strangler-fig)
-describes the same facade and shift. Here the facade is a weighted route.
-
-This part runs the pattern with stand-ins. The VM is a plain container on the
-kind Docker network, running the catalog image with its settings in one env
-file. The state that stays behind is a Valkey container beside it. The facade
-is Traefik with the Gateway API, the controller set up in
-[02.05](../02-networking/05-gateway-api.md) at chart 42.2.0 with the v1.7.0
-standard CRDs. [02.04](../02-networking/04-ingress.md) covers the Ingress API
-that Gateway API succeeds. Draining the old side is the subject of
+The strangler pattern moves a service out of an old system a piece at a time:
+a facade sends most requests to the old side, then shifts a growing share to
+the new one until the old side takes none
+([Fowler, 22 August 2024](https://martinfowler.com/bliki/StranglerFigApplication.html);
+[Azure Architecture Center](https://learn.microsoft.com/en-us/azure/architecture/patterns/strangler-fig)).
+Here the facade is a weighted route. The VM is a plain container on the kind
+Docker network, running the catalog image from one env file. The state that
+stays behind is a Valkey container beside it. The facade is Traefik with the
+Gateway API from [02.05](../02-networking/05-gateway-api.md), chart 42.2.0
+with the v1.7.0 standard CRDs (the Traefik documentation now names v1.7.0,
+checked 2026-12-21). Draining the old side is
 [06.05](../06-production-readiness/05-reliability-and-disruptions.md), and the
-NetworkPolicy rules come from [02.06](../02-networking/06-network-policies.md).
-The Traefik documentation now names Gateway API v1.7.0 as its standard
-version (checked 2026-12-21), so this part uses that release.
+NetworkPolicy rules are [02.06](../02-networking/06-network-policies.md).
 
-The lab is [`07-05-migrate.sh`](../examples/security-lab/labs/07-05-migrate.sh).
-Its recording is steps 10a to 10o, and the sections below say which step each
-output came from. The script made its own kind cluster, `p07-05-mig`: one
-control plane, kind v0.33.0, Kubernetes v1.37.0, with two restricted
-namespaces, `p07-05-edge` for Traefik and `p07-05-app` for everything else
-(`$NS` below). A GitHub-hosted runner ran it, and it exited 0 with
-`checks failed: 0`. To run it yourself, work from `full-guide/` and run
-`bash examples/security-lab/labs/07-05-migrate.sh`. It refuses to run if a
-cluster of that name exists, and it refuses a remote Docker engine. On macOS
-with Colima or Docker Desktop, set `TMPDIR` to a directory under your home
-first, because the kind node mounts a file from it. The script holds the
-manifests this part does not print, which are the namespaces, the other
-NetworkPolicies, the client Pod and the Traefik values. What did not run is
-listed at the end of this part, under "Cited, not run".
-
-Step 10a checks each tool against its published SHA-256 before the cluster is
-made. The first two checks read:
-
-<!-- gate: output -->
-```text
-kind v0.33.0: sha256 aee6151561422756... matches the pin and the published value
-kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published value
-```
-
-Step 10b makes the cluster and reports what it serves:
-
-```bash
-kubectl get nodes
-kubectl version -o json | jq -r '.serverVersion.gitVersion'
-```
-
-<!-- gate: output -->
-```text
-NAME                       STATUS   ROLES           AGE   VERSION
-p07-05-mig-control-plane   Ready    control-plane   21s   v1.37.0
-# ...
-v1.37.0
-```
+The lab is [`07-05-migrate.sh`](../examples/security-lab/labs/07-05-migrate.sh),
+recorded as steps 10a to 10o. It made its own kind cluster, `p07-05-mig`
+(kind v0.33.0, Kubernetes v1.37.0), with two restricted namespaces,
+`p07-05-edge` for Traefik and `p07-05-app` for the rest (`$NS` below). A
+GitHub-hosted runner ran it, and it exited 0 with `checks failed: 0`. Run it
+from `full-guide/` with `bash examples/security-lab/labs/07-05-migrate.sh`. It
+refuses to run if a cluster of that name exists or the Docker engine is
+remote. On macOS with Colima or Docker Desktop, set `TMPDIR` to a directory
+under your home first. The script holds the manifests this part does not
+print.
 
 #### What the service has to do before it moves
 
-A service can move only if it already behaves the way a Pod expects. Four
-properties matter here, and each has a source in the twelve-factor app:
-
-- Config comes from the environment
-  ([III, config](https://12factor.net/config)).
-- Logs go to stdout as an event stream
-  ([XI, logs](https://12factor.net/logs)).
-- The process exits cleanly on SIGTERM
-  ([IX, disposability](https://12factor.net/disposability)).
-- It answers health endpoints, as
-  [01.02](../01-core-workloads/02-health-and-lifecycle.md) explains for Pods.
-
-Step 10c starts the stand-ins on the kind network. The state is Valkey 9.2.2
-with protected mode off, because the catalog's Redis client sets no password.
-That is acceptable here only because the container is on the kind network and
-publishes no port. Valkey's
-[security page](https://valkey.io/topics/security/) says that with the default
-configuration and no password it answers only on loopback. The VM stand-in is
-the catalog image with its settings in one env file (`PORT`, `LOG_LEVEL` and
-`REDIS_ADDR`, set to the state's address). The lab prints the names without
-their values:
+A service can move only if it already behaves the way a Pod expects: config
+from the environment ([III](https://12factor.net/config)), logs to stdout
+([XI](https://12factor.net/logs)), a clean exit on SIGTERM
+([IX](https://12factor.net/disposability)), and health endpoints
+([01.02](../01-core-workloads/02-health-and-lifecycle.md)). In step 10c the
+VM reads `PORT`, `LOG_LEVEL` and `REDIS_ADDR` from its env file, and the lab
+prints the names without their values (`cut -d= -f1 vm.env`). The state is
+Valkey 9.2.2 with protected mode off, because the catalog's Redis client sets
+no password. That is acceptable only because the container publishes no port
+and sits on the kind network.
 
 ```bash
-docker run -d --name p07-05-state --network kind --user 999:1000 \
-  --read-only --tmpfs /data --cap-drop ALL --security-opt no-new-privileges \
-  "$VALKEY" --save '' --appendonly no --protected-mode no | cut -c1-12
-cut -d= -f1 vm.env
-docker run -d --name p07-05-vm --network kind --env-file vm.env \
-  --user 65532:65532 --read-only --cap-drop ALL \
-  --security-opt no-new-privileges --memory 64m "$IMG" | cut -c1-12
-```
-
-<!-- gate: output -->
-```text
-a71d269fecf0
-# ...
-PORT
-LOG_LEVEL
-REDIS_ADDR
-# ...
-4c516af9b143
-```
-
-A client on the kind network asks the VM for its health and readiness, as the
-Pods will later. `vmcurl` is the lab's helper for a curl container on that
-network, and `$VMIP` is the VM's address there:
-
-```bash
-vmcurl -s http://$VMIP:8080/healthz
-vmcurl -s http://$VMIP:8080/readyz
 docker logs p07-05-vm | jq -r '.msg'
 ```
 
 <!-- gate: output -->
 ```text
-{"status":"ok"}
-# ...
-{"status":"ready"}
-# ...
 DB_DSN unset; serving in-memory sample books
 redis cache configured
 catalog listening
 ```
 
-The VM logs one JSON object per line to stdout, and the last command reads
-the message field.
-
-Step 10d tests the stop path on purpose. This is a deliberate negative
-control. A shell loop as PID 1 has no SIGTERM handler, so the kernel does not
-deliver the signal to it, as
-[pid_namespaces(7)](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html)
-explains. The
-[Docker stop reference](https://docs.docker.com/reference/cli/docker/container/stop/)
-sends SIGTERM first and SIGKILL after the timeout, and the
-[Pod lifecycle page](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)
-does the same for a Pod, with a default grace period of 30 seconds. So
-`docker stop` waits out its timeout and then kills the loop:
+Step 10d tests the stop path on purpose. A shell loop as PID 1 drops SIGTERM,
+for the reason [01.02](../01-core-workloads/02-health-and-lifecycle.md)
+gives, so on a VM-style host `docker stop` waits out its timeout, kills it,
+and the exit code is 137. The catalog handles the signal and exits 0:
 
 ```bash
-docker run -d --name p07-05-legacy --user 65534:65534 --read-only \
-  --cap-drop ALL --security-opt no-new-privileges "$BUSYBOX" \
-  sh -c 'while true; do sleep 1; done' | cut -c1-12
-t=$SECONDS; docker stop -t 3 p07-05-legacy; echo "docker stop took at least $((SECONDS-t)) s"
+docker stop -t 3 p07-05-legacy   # sh -c 'while true; do sleep 1; done'
 docker inspect -f 'exit code {{.State.ExitCode}}' p07-05-legacy
-```
-
-<!-- gate: output -->
-```text
-b020bb92f2d5
-# ...
-p07-05-legacy
-docker stop took at least 3 s
-# ...
-exit code 137
-```
-
-The catalog handles the same signal. It stops within the second and exits 0:
-
-```bash
-docker run -d --name p07-05-probe --user 65532:65532 --read-only \
-  --cap-drop ALL --security-opt no-new-privileges "$IMG" | cut -c1-12
-sleep 1
-t=$SECONDS; docker stop -t 3 p07-05-probe; echo "docker stop took at least $((SECONDS-t)) s"
+docker stop -t 3 p07-05-probe    # the catalog image
 docker inspect -f 'exit code {{.State.ExitCode}}' p07-05-probe
-docker logs p07-05-probe | jq -r '.msg'
+docker logs p07-05-probe | jq -r '.msg' | tail -n 2
 ```
 
 <!-- gate: output -->
 ```text
-f33d34fdff69
-# ...
-p07-05-probe
-docker stop took at least 0 s
+exit code 137
 # ...
 exit code 0
 # ...
-DB_DSN unset; serving in-memory sample books
-catalog listening
 shutdown signal received
 shutdown complete
 ```
 
-What else changes on a real VM. None of these was run here. Each line names
-the property it touches:
-
-- Files on local disk: the new side cannot see them. Anything the service
-  keeps there needs a home both sides reach, as the cache has below.
-- A scheduled job on the host: it stays on the VM unless something else runs
-  it, so moving the service does not move it.
-- Host names or addresses in the config: config is what varies between
-  deploys (III), so the new side needs its own values.
-- A session in process memory: it stays on the side that holds it (see "The
-  cutover, sessions and the database").
-- A log file instead of stdout: the app now owns the log path, which XI says
-  it should not.
-- A start script that does not `exec` the process: the shell is PID 1 and
-  ignores SIGTERM, as the 137 above showed (IX).
+Not run: on a real VM, files on local disk need a home both sides reach, a
+scheduled job stays on the VM unless something else runs it, and a start
+script that does not `exec` the process leaves the shell as PID 1, which
+gives the 137 above.
 
 #### The VM behind the Gateway: a Service without a selector
 
 A Service with no selector gets no EndpointSlice from the control plane. You
-write the slice yourself, and the Service sends traffic to the addresses in
-it. The
+write the slice, and the Service sends traffic to the addresses in it. The
 [Services page](https://kubernetes.io/docs/concepts/services-networking/service/#services-without-selectors)
-lists "migrating a workload to Kubernetes" as a use of this, and the
-[EndpointSlice page](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)
-sets the rules. The label `kubernetes.io/service-name` ties the slice to its
-Service. Endpoint IPs cannot be loopback or link-local. A hand-written slice
-should set `endpointslice.kubernetes.io/managed-by` to a value that names the
-manual management, such as `cluster-admins`, and not `controller`. The
-Endpoints API is deprecated since v1.33, so write the slice and not the
-Endpoints object
-([the deprecation post](https://kubernetes.io/blog/2025/04/24/endpoints-deprecation/)).
-
-The Service and the slice, as step 10f applies them. The lab writes the VM's
-address on the kind network. This page shows `192.0.2.10`, an address from the
-documentation range, in its place:
+lists "migrating a workload to Kubernetes" as a use. The label
+`kubernetes.io/service-name` ties the slice to its Service, and
+`endpointslice.kubernetes.io/managed-by` should name the manual management,
+such as `cluster-admins`, and not `controller`. The address rules and the move
+from Endpoints to EndpointSlice are in
+[02.02](../02-networking/02-services.md). Step 10f applies `Service/catalog-vm`
+(port 8080, no `selector`) and this slice. The lab writes the VM's address,
+and this page shows `192.0.2.10`, from the documentation range:
 
 ```yaml
-apiVersion: v1
-kind: Service
-metadata:
-  name: catalog-vm
-  namespace: p07-05-app
-spec:
-  # No selector: Kubernetes creates no EndpointSlice for this Service.
-  ports:
-    - name: http
-      port: 8080
-      targetPort: 8080
----
 apiVersion: discovery.k8s.io/v1
 kind: EndpointSlice
 metadata:
@@ -1313,268 +1175,82 @@ metadata:
     endpointslice.kubernetes.io/managed-by: cluster-admins
 addressType: IPv4
 ports:
-  - name: http
-    appProtocol: http
-    protocol: TCP
-    port: 8080
+  - {name: http, appProtocol: http, protocol: TCP, port: 8080}
 endpoints:
-  - addresses:
-      - 192.0.2.10
-    conditions:
-      ready: true
+  - addresses: ["192.0.2.10"]
+    conditions: {ready: true}
 ```
 
-The Gateway sits in the app namespace, and its listener takes routes from
-that namespace only. Traefik, in the edge namespace, serves it. The route
-sends `books.example.test` to the Service and has one backend, so all traffic
-goes to the VM:
+A Gateway on port 8000, served by Traefik, takes routes from its own
+namespace. The route sends `books.example.test` to one backend, the VM:
 
 ```yaml
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata:
-  name: bookstore
-  namespace: p07-05-app
-spec:
-  gatewayClassName: traefik
-  listeners:
-    - name: http
-      port: 8000
-      protocol: HTTP
-      hostname: "*.example.test"
-      allowedRoutes:
-        namespaces:
-          from: Same
----
-apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
-metadata:
-  name: catalog
-  namespace: p07-05-app
+metadata: {name: catalog, namespace: p07-05-app}
 spec:
-  parentRefs:
-    - name: bookstore
-  hostnames:
-    - books.example.test
+  parentRefs: [{name: bookstore}]
+  hostnames: [books.example.test]
   rules:
     - backendRefs:
-        - name: catalog-vm
-          port: 8080
-          weight: 100
+        - {name: catalog-vm, port: 8080, weight: 100}
 ```
 
-Step 10e had installed the Gateway API CRDs from the standard channel, the
-two namespaces, Traefik and the default-deny policies. Two of its outputs
-matter here, the CRD channel and the accepted GatewayClass:
-
-```bash
-kubectl get crd httproutes.gateway.networking.k8s.io \
-  -o jsonpath='{.metadata.annotations.gateway\.networking\.k8s\.io/channel}{"\n"}'
-kubectl get gatewayclass
-```
+The lab lists the slice and the route's conditions, then sends 20 requests
+from a client Pod. `who` counts the answering side from `ServiceAddr` in
+Traefik's JSON access log:
 
 <!-- gate: output -->
 ```text
-standard
-# ...
-NAME      CONTROLLER                      ACCEPTED   AGE
-traefik   traefik.io/gateway-controller   True       14s
-```
-
-The lab applies the three files, then lists the slice and the route's
-conditions:
-
-```bash
-kubectl apply -f vm-service.yaml -f gw.yaml -f route.yaml
-kubectl -n "$NS" get endpointslices -o custom-columns=\
-'NAME:.metadata.name,'\
-'SERVICE:.metadata.labels.kubernetes\.io/service-name,'\
-'MANAGED-BY:.metadata.labels.endpointslice\.kubernetes\.io/managed-by,'\
-'READY:.endpoints[*].conditions.ready'
-kubectl -n "$NS" get httproute catalog -o jsonpath=\
-'{range .status.parents[*].conditions[*]}'\
-'{.type}={.status} ({.reason}){"\n"}{end}'
-```
-
-<!-- gate: output -->
-```text
-service/catalog-vm created
-endpointslice.discovery.k8s.io/catalog-vm-1 created
-gateway.gateway.networking.k8s.io/bookstore created
-httproute.gateway.networking.k8s.io/catalog created
-# ...
 NAME           SERVICE      MANAGED-BY       READY
 catalog-vm-1   catalog-vm   cluster-admins   true
 # ...
 Accepted=True (Accepted)
 ResolvedRefs=True (ResolvedRefs)
-```
-
-Two lab helpers do the counting from here on. `load N PATH` sends N requests
-from a client Pod through the Gateway and prints the status codes, counted.
-`who` counts which side answered, from Traefik's JSON access log, whose
-`ServiceAddr` field is the address the controller sent to. Twenty requests:
-
-```bash
-load 20 /books
-who
-```
-
-<!-- gate: output -->
-```text
-     20 200
 # ...
      20 VM
-```
-
-One access-log line shows what `who` reads. The lab shows the VM's address as
-`<the VM address>`, because it belongs to the Docker network:
-
-```bash
-alog | tail -n 1 | jq -c '{RequestHost, RequestPath, DownstreamStatus,
-  ServiceAddr: (.ServiceAddr | sub("^[0-9.]+"; "<the VM address>")),
-  ServiceName: (.ServiceName | sub(".*-svc-"; "svc-"))}'
-```
-
-<!-- gate: output -->
-```text
-{"RequestHost":"books.example.test","RequestPath":"/books","DownstreamStatus":200,"ServiceAddr":"<the VM address>:8080","ServiceName":"svc-p07-05-app-catalog-vm-0@kubernetesgateway"}
 # ...
-check: the route resolved its references: ok
 check: all 20 requests were answered by the VM: ok
 ```
 
-The residual risk is that nothing in the cluster checks the VM. The slice
-says `ready: true` because its author wrote it, and no probe stands behind
-it. The lab did not stop the VM while it served traffic, so what a dead VM
-looks like at the Gateway was not observed. The VM's firewall must also allow
-the node network, and the slice is yours to update whenever the VM's address
-changes.
+The residual risk is that nothing in the cluster checks the VM. The slice says
+`ready: true` because its author wrote it. The lab did not stop the VM while
+it served traffic, so what a dead VM looks like at the Gateway was not
+observed. The VM's firewall must allow the node network, and the slice is
+yours to update when the VM's address changes. The slice is also a
+hand-written routing table. Write access to EndpointSlices lets a user send a
+Service's traffic to addresses it could not otherwise reach (the
+CVE-2021-25740 row of [02.02](../02-networking/02-services.md)), so only the
+migration owner's role should have create and update on `endpointslices` in
+that namespace ([05.01](../05-security/01-authn-authz-rbac.md)).
 
 #### The same service in the cluster, and its way back to the old state
 
 The cluster copy is a Deployment of the same image, `bookstore/catalog:p07-05`,
-built on the runner and loaded into the kind node with `kind load`. It uses
-the same env names as the VM, and `REDIS_ADDR` points at the Valkey container
-on the VM side. The state's address on the kind network is shown as
-`192.0.2.11`. The Deployment carries the baseline, and its namespace is
-`restricted`:
+built on the runner and loaded into the kind node. The script holds the full
+manifest, with the baseline of the restricted namespace. The lines that matter
+for the move:
 
 ```yaml
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: catalog
-  namespace: p07-05-app
-automountServiceAccountToken: false
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: catalog
-  namespace: p07-05-app
-  labels:
-    app: catalog
-spec:
-  replicas: 2
-  selector:
-    matchLabels:
-      app: catalog
-  template:
-    metadata:
-      labels:
-        app: catalog
-    spec:
-      serviceAccountName: catalog
-      automountServiceAccountToken: false
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: catalog
-          image: bookstore/catalog:p07-05
-          imagePullPolicy: Never # loaded into the node with kind load
-          env:
-            - name: PORT
-              value: "8080"
-            - name: LOG_LEVEL
-              value: info
-            - name: REDIS_ADDR
-              value: "192.0.2.11:6379"
-          ports:
-            - containerPort: 8080
-          readinessProbe:
-            httpGet:
-              path: /readyz
-              port: 8080
-            initialDelaySeconds: 30
-            periodSeconds: 2
-            failureThreshold: 2
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: 8080
-            periodSeconds: 10
-          resources:
-            requests:
-              cpu: 20m
-              memory: 16Mi
-            limits:
-              memory: 64Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          volumeMounts:
-            - name: tmp
-              mountPath: /tmp
-      volumes:
-        - name: tmp
-          emptyDir: {}
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: catalog
-  namespace: p07-05-app
-spec:
-  selector:
-    app: catalog
-  ports:
-    - name: http
-      port: 8080
-      targetPort: 8080
+containers:
+  - name: catalog
+    image: bookstore/catalog:p07-05
+    imagePullPolicy: Never # loaded into the node with kind load
+    env: # PORT and LOG_LEVEL as on the VM; the state's address is 192.0.2.11
+      - {name: REDIS_ADDR, value: "192.0.2.11:6379"}
+    readinessProbe:
+      httpGet: {path: /readyz, port: 8080}
+      initialDelaySeconds: 30
+      periodSeconds: 2
+      failureThreshold: 2
 ```
 
-Step 10g denies egress on purpose. This is a deliberate failure. Step 10e had
-already applied a default-deny egress policy to the catalog Pods, long before
-the Pods exist. Applying it first matters. In an earlier local trial, the
-Pods became Ready when the policy went in with the Deployment, because a
-connection opened before the policy was programmed stayed allowed:
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: default-deny-egress
-  namespace: p07-05-app
-spec:
-  podSelector:
-    matchLabels:
-      app: catalog
-  policyTypes:
-    - Egress
-```
-
-With no egress rule, the catalog cannot reach the state:
+Step 10g denies egress on purpose. Step 10e had already applied a
+default-deny egress policy to the catalog Pods, before the Pods exist, because
+in an earlier local trial the Pods became Ready when the policy went in with
+the Deployment (a connection opened before the policy was programmed stayed
+allowed). With no egress rule, the catalog cannot reach the state:
 
 ```bash
-kubectl -n "$NS" get networkpolicy
-kubectl -n "$NS" get pods -l app=catalog
 kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=catalog \
   -o jsonpath='ready endpoints: {.items[0].endpoints[*].conditions.ready}{"\n"}'
 kubectl -n "$NS" logs -l app=catalog --tail=3 \
@@ -1583,73 +1259,37 @@ kubectl -n "$NS" logs -l app=catalog --tail=3 \
 
 <!-- gate: output -->
 ```text
-NAME                    POD-SELECTOR   AGE
-allow-edge-to-catalog   app=catalog    63s
-default-deny-egress     app=catalog    63s
-default-deny-ingress    <none>         63s
-# ...
-NAME                       READY   STATUS    RESTARTS   AGE
-catalog-6fc8dd5454-hnlbt   0/1     Running   0          45s
-catalog-6fc8dd5454-hvf9f   0/1     Running   0          45s
-# ...
 ready endpoints: false false
 # ...
 readyz: redis not ready: context canceled
-# ...
-check: no catalog Pod is ready while its egress is denied: ok
 ```
 
-Readiness is the guard here. A Pod that fails its probe is left out of the
-Service's endpoint list, so the denied Pods never receive traffic.
-
-The readiness probe waits 30 seconds before its first check, and that delay
-is part of the test. On kindnet, a new Pod's first seconds are not filtered
-by policy, and the catalog keeps the connection that its first check opens. A
-probe that ran at once would pass and hide the denial. The 08.06 lab saw the
-same thing: a probe connected through a policy that should have dropped it
-(the `probe` comment in
-[`labs/08-06.sh`](../examples/security-lab/labs/08-06.sh)). A reader on
-another CNI may not need the delay.
+Readiness is the guard here. A Pod that fails its probe stays in the
+EndpointSlice with `ready=false`, and the proxy and the Gateway controller
+send it no traffic. The probe waits 30 seconds before its first check, and
+that delay is part of the test. On kindnet, a new Pod's first seconds are not
+filtered by policy, and the catalog keeps the connection that its first check
+opens, so a probe that ran at once would pass and hide the denial (the
+`probe` comment in [`labs/08-06.sh`](../examples/security-lab/labs/08-06.sh)
+saw the same). A reader on another CNI may not need the delay.
 
 Step 10h fixes the policy. One `ipBlock` for the state's address, on port
 6379, opens egress to the Valkey container and nothing else:
 
 ```yaml
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-state-on-the-vm-side
-  namespace: p07-05-app
-spec:
-  podSelector:
-    matchLabels:
-      app: catalog
-  policyTypes:
-    - Egress
-  egress:
-    - to:
-        - ipBlock:
-            cidr: 192.0.2.11/32
-      ports:
-        - port: 6379
+egress:
+  - to: [{ipBlock: {cidr: 192.0.2.11/32}}]
+    ports: [{port: 6379}]
 ```
 
 The [NetworkPolicy page](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
 says `ipBlock` should name cluster-external addresses, and that whether a
 Service IP is rewritten before or after policy is undefined. That is why the
-lab reaches the Valkey container by its address, with no Service in between.
-
-```bash
-kubectl apply -f allow-state.yaml
-kubectl -n "$NS" rollout status deploy/catalog --timeout=120s
-```
+lab reaches the Valkey container by its address, with no Service between. The
+rollout then completed and both Pods were Ready:
 
 <!-- gate: output -->
 ```text
-networkpolicy.networking.k8s.io/allow-state-on-the-vm-side created
-# ...
-Waiting for deployment "catalog" rollout to finish: 0 of 2 updated replicas are available...
-Waiting for deployment "catalog" rollout to finish: 1 of 2 updated replicas are available...
 deployment "catalog" successfully rolled out
 # ...
 check: both catalog Pods are ready: ok
@@ -1659,106 +1299,48 @@ check: both catalog Pods are ready: ok
 
 In a `backendRefs` list, a weight is not a percentage. A backend receives its
 weight divided by the sum of all weights in the list. A weight of 0 means no
-traffic, and an omitted weight counts as 1. The
-[traffic-splitting guide](https://gateway-api.sigs.k8s.io/guides/traffic-splitting/)
-and the [BackendRef source](https://github.com/kubernetes-sigs/gateway-api/blob/v1.7.0/apis/v1/shared_types.go)
-say the same. Only the `rules` of the route change. At 90 and 10 they read:
+traffic, and an omitted weight counts as 1
+([traffic-splitting guide](https://gateway-api.sigs.k8s.io/guides/traffic-splitting/),
+[BackendRef source](https://github.com/kubernetes-sigs/gateway-api/blob/v1.7.0/apis/v1/shared_types.go)).
+Only the route's `rules` change. The lab applied weights 90/10 (step 10i),
+50/50 (10j), 0/100 (10k) and, as the rollback, 100/0 (10l). At 90 and 10:
 
 ```yaml
 rules:
   - backendRefs:
-      - name: catalog-vm
-        port: 8080
-        weight: 90
-      - name: catalog
-        port: 8080
-        weight: 10
+      - {name: catalog-vm, port: 8080, weight: 90}
+      - {name: catalog, port: 8080, weight: 10}
 ```
 
-The lab applies the same route with other weights. The four states are:
-
-| State | `catalog-vm` weight | `catalog` weight | Step |
-|-------|---------------------|------------------|------|
-| 90/10 | 90 | 10 | 10i |
-| 50/50 | 50 | 50 | 10j |
-| 0/100 | 0 | 100 | 10k |
-| 100/0 | 100 | 0 | 10l (rollback) |
-
-At 90/10, the lab sent 100 requests and counted the sides:
-
-```bash
-kubectl apply -f route.yaml
-load 100 /books
-who
-```
+At each of the first three it sent 100 requests and counted the sides with
+`load 100 /books` and `who`:
 
 <!-- gate: output -->
 ```text
-httproute.gateway.networking.k8s.io/catalog configured
-# ...
-    100 200
-# ...
      90 VM
      10 cluster
 # ...
 check: about 10 of 100 requests reached the cluster: ok
-```
-
-At 50/50 the counts were 50 and 50, and at 0/100 all 100 requests went to the
-cluster:
-
-<!-- gate: output -->
-```text
+# ...
      50 VM
      50 cluster
 # ...
-check: about 50 of 100 requests reached the cluster: ok
-```
-
-<!-- gate: output -->
-```text
     100 cluster
 # ...
-check: all 100 requests reached the cluster: ok
 check: none reached the VM: ok
 ```
 
 These are counts of 100 requests under Traefik's weighted round robin. They
-say what this controller did in this run. They are not a promise about other
-controllers or other sample sizes.
-
-At 50/50, one client sent ten requests in a row. It did not stick to one side:
-
-```bash
-load 10 /books
-side | tr '\n' ' '; echo
-```
+say what this controller did in this run, not what another controller or
+sample size would do. At 50/50, one client's ten requests alternated between
+the sides, so anything the old side kept in memory is invisible to the new
+side. The cache is shared. The lab deleted the entry, then sent four
+requests. The first side to answer wrote it (MISS), and the other read it
+(HIT):
 
 <!-- gate: output -->
 ```text
 VM cluster VM cluster VM cluster VM cluster VM cluster 
-# ...
-check: one client reached both sides: ok
-```
-
-So anything the old side kept in memory is invisible to the new side. The
-last part of this section comes back to that.
-
-The two sides also share state. The lab deleted the cache entry, then sent
-four requests. The first side to answer wrote the entry (MISS), and the other
-side read it (HIT):
-
-```bash
-docker exec p07-05-state valkey-cli del catalog:books
-xcache 4
-side | tr '\n' ' '; echo
-docker exec p07-05-state valkey-cli ttl catalog:books \
-  | awk '{print ($1 > 0 && $1 <= 30) ? "one entry in the shared Valkey, with a TTL of 30 seconds or less" : "unexpected TTL " $1}'
-```
-
-<!-- gate: output -->
-```text
-1
 # ...
 MISS HIT HIT HIT 
 # ...
@@ -1767,20 +1349,14 @@ VM cluster VM cluster
 one entry in the shared Valkey, with a TTL of 30 seconds or less
 ```
 
-This is the state-stays-put pattern. The compute moves between the two sides,
-and the state does not. While both sides run, both read and write the same
-store.
+This is the state-stays-put pattern: the compute moves, the state does not,
+and while both sides run they read and write the same store.
 
-Step 10l is a deliberate failure. The lab sets the route back to 50/50 and
-scales the cluster side to zero, so the route still sends it half the
-traffic. The lab runs those two commands with their output discarded, so
-only the requests are shown:
-
-```bash
-kubectl -n "$NS" scale deploy/catalog --replicas=0
-load 40 /books
-who
-```
+Step 10l is a deliberate failure. The lab sets 50/50 and scales the cluster
+side to zero, so the route still sends it half the traffic. The 503s mean the
+controller had no ready endpoint to send that half to. The rollback is one
+route edit, to weights 100 and 0. The VM was still there, so it answered all
+40 requests, with no redeploy:
 
 <!-- gate: output -->
 ```text
@@ -1790,195 +1366,78 @@ who
      20 VM
      20 no backend
 # ...
-check: with no ready Pod, half of the requests found no backend: ok
-```
-
-The 503s mean the controller had no ready endpoint to send half the traffic
-to. The rollback is one route edit, to weights 100 and 0. The VM was still
-there, so it answered all 40 requests, and no redeploy was needed:
-
-```bash
-kubectl apply -f route.yaml
-load 40 /books
-who
-```
-
-<!-- gate: output -->
-```text
 httproute.gateway.networking.k8s.io/catalog configured
-# ...
-     40 200
 # ...
      40 VM
 # ...
 check: after the rollback all 40 requests were answered by the VM: ok
 ```
 
-The `trafficRouting` bullet under
-[How it works under the hood](#how-it-works-under-the-hood) names the Gateway
-API as one place where Argo Rollouts can drive weights from steps and
-analysis. This part is the manual version. Nothing here ran Argo Rollouts'
-Gateway API support.
-
-The lab then scaled the Deployment back to two and measured what the whole
-arrangement costs, in step 10m: the VM, its state, Traefik and two catalog
-Pods:
-
-```bash
-docker stats --no-stream --format \
-  'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' "$CP" p07-05-state p07-05-vm
-docker exec "$CP" crictl stats -o json | jq -r \
-  '"working set of every container in the node: \([.stats[].memory.workingSetBytes.value | tonumber] | add / 1048576 | floor) MiB"'
-docker exec "$CP" crictl stats -o json | jq -r '.stats[]
-  | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p07-05"))
-  | "\(.attributes.labels["io.kubernetes.pod.namespace"]) \(.attributes.metadata.name) \(.memory.workingSetBytes.value | tonumber / 1048576 | floor) MiB"' | sort
-cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
-```
-
-<!-- gate: output -->
-```text
-NAME                       MEM USAGE / LIMIT     CPU %
-p07-05-mig-control-plane   901.4MiB / 15.61GiB   17.47%
-p07-05-state               8.051MiB / 15.61GiB   0.17%
-p07-05-vm                  3.328MiB / 64MiB      0.00%
-# ...
-working set of every container in the node: 683 MiB
-# ...
-p07-05-app catalog 2 MiB
-p07-05-app catalog 2 MiB
-p07-05-app curl 0 MiB
-p07-05-edge traefik 26 MiB
-# ...
-some avg10=0.00 avg60=0.00 avg300=0.00 total=9
-full avg10=0.00 avg60=0.00 avg300=0.00 total=6
-```
-
-The footprint is small. The three containers held about 0.9 GiB, Traefik's
-working set was 26 MiB, and each catalog Pod's was 2 MiB. The memory pressure
-averages on the runner read 0.00.
+Argo Rollouts can drive these weights from steps and analysis (the
+`trafficRouting` bullet under [How it works](#how-it-works-under-the-hood)).
+This part is the manual version, and Argo Rollouts' Gateway API support was
+not run. Step 10m measured the arrangement: the node container, Valkey and
+the VM held about 0.9 GiB, Traefik 26 MiB and each catalog Pod 2 MiB, so it
+fits a small machine.
 
 #### The cutover, sessions and the database
 
-The cutover is step 10n. The lab sets the route to 0 and 100, then to one
-backend, and deletes the VM's Service:
-
-```yaml
-rules:
-  - backendRefs:
-      - name: catalog
-        port: 8080
-```
+In step 10n the lab set the route to one backend, `catalog`, and deleted the
+VM's Service. The hand-written slice stayed (`catalog-vm-1` was still
+listed), so the lab deleted it by name, then stopped the VM:
 
 ```bash
-kubectl apply -f route-final.yaml
 kubectl -n "$NS" delete service catalog-vm
 kubectl -n "$NS" get endpointslices -o custom-columns=\
 'NAME:.metadata.name,SERVICE:.metadata.labels.kubernetes\.io/service-name'
-```
-
-<!-- gate: output -->
-```text
-httproute.gateway.networking.k8s.io/catalog configured
-# ...
-service "catalog-vm" deleted from p07-05-app namespace
-# ...
-NAME            SERVICE
-catalog-pdqzh   catalog
-catalog-vm-1    catalog-vm
-```
-
-Deleting the Service did not delete the hand-written slice. The
-`catalog-vm-1` slice was still listed, so the lab deleted it by name. Then it
-stopped the VM and checked its exit code and log:
-
-```bash
 kubectl -n "$NS" delete endpointslice catalog-vm-1
 docker stop -t 10 p07-05-vm
 docker inspect -f 'exit code {{.State.ExitCode}}' p07-05-vm
-docker logs p07-05-vm | jq -r '.msg' | tail -n 2
-load 20 /books
 ```
 
 <!-- gate: output -->
 ```text
+NAME            SERVICE
+catalog-pdqzh   catalog
+catalog-vm-1    catalog-vm
+# ...
 endpointslice.discovery.k8s.io "catalog-vm-1" deleted from p07-05-app namespace
 # ...
-p07-05-vm
-# ...
 exit code 0
-# ...
-shutdown signal received
-shutdown complete
-# ...
-     20 200
 # ...
 check: every request after the cutover was answered: ok
 ```
 
-Step 10o checks the API and removes the containers, the cluster and the
-image:
+Step 10o removed the containers, the cluster and the `bookstore/catalog:p07-05`
+image. The images it pulled and the build cache stay in the Docker cache:
+`docker system df` shows their size, and `docker rmi` and
+`docker builder prune` free it.
 
-<!-- gate: output -->
-```text
-check: the API answers: ok
-checks failed: 0
-the lab ran for 3 minutes
-```
-
-```bash
-docker rm -f p07-05-vm p07-05-state
-kind delete cluster --name "$CLUSTER"
-docker rmi "$IMG"
-```
-
-The sessions and the database below are text only, and were not run.
-
-Sessions. A session held in one process's memory is lost when the next request
-lands on the other side. The lab showed the alternation, not a session.
-Options, cheapest first: move the session into the shared store before
-traffic moves (Valkey, here); make the session a signed cookie; or use
+The sessions and the database below are text only, and were not run. A
+session held in one process's memory is lost when the next request lands on
+the other side. Options, cheapest first: move the session into the shared
+store before traffic moves (Valkey, here); make it a signed cookie; or use
 stickiness. Do not plan on HTTPRoute `sessionPersistence`. It is in the
 experimental channel only, and in v1.7.0 its comment reads "Deprecated: use
 the Backend resource for session persistence (GEP-4894)"
 ([httproute_types.go](https://github.com/kubernetes-sigs/gateway-api/blob/v1.7.0/apis/v1/httproute_types.go)).
 Traefik's behaviour for it was not tested.
 
-The database. The state stays where it is while the compute moves, as the
+The state of a database stays where it is while the compute moves, as the
 cache did. Two writers are the risk, so one side writes at a time. The schema
-change the new version needs goes first and must be backward compatible.
-The [rollback playbook, 15.07](../15-day-to-day-production-ops/07-rollback-playbook.md),
+change the new version needs goes first and must be backward compatible; the
+[rollback playbook, 15.07](../15-day-to-day-production-ops/07-rollback-playbook.md),
 explains that expand-contract shape. Moving the database itself is a separate
-cutover with its own rollback. No database was moved here. Only the shared
-cache was shared.
+cutover with its own rollback, and none was run here.
 
 #### Cited, not run
 
-The lab did not run these. Each is stated and cited, not shown:
-
-- **A real VM or a systemd unit.** A container stands in for the VM. Its
-  PID 1 is the catalog, so what a start script or an init system does with
-  SIGTERM was not tested. The
-  [pid_namespaces(7) page](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html)
-  is the source for the PID 1 rule shown above.
-- **Moving a database.** Only the Valkey cache was shared. See the database
-  paragraph above.
-- **Session stickiness and `sessionPersistence`.** Traefik's weighted round
-  robin alternated one client between the sides, which the lab showed. The
-  HTTPRoute field is cited to the
-  [v1.7.0 source](https://github.com/kubernetes-sigs/gateway-api/blob/v1.7.0/apis/v1/httproute_types.go)
-  and was not applied.
-- **A second Gateway implementation.** [02.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md)
-  runs Envoy Gateway. This lab used Traefik only, so the counts above say
-  nothing about how another controller splits traffic.
-- **TLS to the VM.** The listener is plain HTTP on port 8000, and the
-  Gateway reaches the VM over plain HTTP on port 8080.
-- **A health check on the hand-written endpoint.** The slice's `ready: true`
-  is a statement by its author, and the
-  [EndpointSlice page](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)
-  defines `ready` as serving and not terminating. Nothing in the lab probed
-  the VM's address from the Gateway's side.
-- **A cloud load balancer in front.** Traefik's Service was a ClusterIP, and
-  the requests came from a client Pod inside the cluster.
+The lab used no real VM or systemd unit (so what a start script does with
+SIGTERM was not tested), moved no database, applied no `sessionPersistence`,
+used Traefik only (Envoy Gateway is in
+[02.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md)), used
+plain HTTP to the VM, put no cloud load balancer in front, and probed nothing
+at the hand-written endpoint from the Gateway's side.
 
 ## How it works under the hood
 
@@ -2276,11 +1735,11 @@ Checklist:
 
    First the egress policy on the Pods. A default-deny egress rule with no
    allow for the state's address and port keeps a Pod from reaching its cache,
-   its readiness probe fails, and the Service leaves it out of its endpoints.
-   Then the EndpointSlice, to see whether the Pods are listed and ready.
-   Caveat: on kindnet a new Pod's first seconds are not filtered, so a probe
-   that runs at once can pass while the policy is still wrong. Judge the Pod
-   after the readiness delay, not during it.
+   its readiness probe fails, the slice lists it with `ready=false`, and
+   nothing sends it traffic. Then the EndpointSlice, to see whether the Pods
+   are listed and ready. Caveat: on kindnet a new Pod's first seconds are not
+   filtered, so a probe that runs at once can pass while the policy is still
+   wrong. Judge the Pod after the readiness delay, not during it.
 
    </details>
 
