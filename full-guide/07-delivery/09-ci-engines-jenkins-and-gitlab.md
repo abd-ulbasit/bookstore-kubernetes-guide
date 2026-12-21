@@ -7,7 +7,7 @@
 
 **Estimated time:** about 75 min read (an estimate from the length) · about 10
 min hands-on for Parts A and B (the recorded run took 355 s) · Part C is
-runner evidence only (399 s on a 4 vCPU runner with about 15 GiB)
+runner evidence only (502 s on a 4 vCPU runner with about 16 GiB)
 
 **Tier:** A, kind on your machine for Parts A and B. Part C needs more memory
 than a small host has, so it is runner evidence only. Run the lab only
@@ -100,9 +100,9 @@ The image build is the hard case, and Part A shows it. A rootless BuildKit
 container needs an unconfined seccomp profile, which `restricted` refuses, so
 the builder gets a namespace of its own at `privileged`, a ServiceAccount
 with no rights, and an admission policy that narrows what that namespace may
-admit. Step 4 of Part A measures the least the builder needs, and step 11
-shows the policy refusing a privileged hostPath Pod while it still admits the
-builder.
+admit. Step 4 of Part A shows the builder refused by `restricted`, and
+failing to map user IDs when escalation is off. Step 11 shows the policy
+refusing a privileged hostPath Pod while it still admits the builder.
 
 The table below compares the six engines on the attributes that matter for
 that boundary. It is a comparison of design, not a ranking. Each cell is
@@ -113,7 +113,7 @@ than a few words.
 |---|---|---|---|---|---|---|
 | Where state lives | GitHub holds the queue, dispatch, status and logs | The GitLab server, with its own state | `$JENKINS_HOME` on the controller's volume | The Azure DevOps service | Kubernetes objects: each run is a resource | The Workflow object itself, a live object in the cluster |
 | How agents scale | Runner scale set through ARC; one ephemeral runner Pod per job | Kubernetes executor; one job Pod per job | Kubernetes plugin; one agent Pod per agent, deleted after the build | Microsoft-hosted VM per job, or self-hosted agents; KEDA can scale a pool (agents page, 2026-11-18) | One Pod per Task run | Templates usually run a container; Argo schedules it as a Pod |
-| How secrets reach a job | Secrets are held in GitHub; a job asks for `id-token: write` to get an OIDC token ([07.03](03-cicd-pipeline.md)); runner Pods are in [18.09](../18-devsecops-practice/09-runners-and-repository-governance.md) | `id_tokens` gives a job OIDC tokens for third-party services | Jenkins credentials in `$JENKINS_HOME`, or a Kubernetes Secret mounted into the agent Pod (the lab's choice) | Variable groups and service connections; workload identity federation avoids stored secrets (connect-to-azure page, 2026-12-03) | Not in the cited overview; read the Tekton docs before you rely on it | Not in the cited concepts page; read the Argo docs before you rely on it |
+| How secrets reach a job | Secrets are held in GitHub; a job asks for `id-token: write` to get an OIDC token ([07.03](03-cicd-pipeline.md)); runner Pods are in [18.09](../18-devsecops-practice/09-runners-and-repository-governance.md) | `id_tokens` gives a job OIDC tokens for third-party services | Jenkins credentials in `$JENKINS_HOME`, or a Kubernetes Secret mounted into the agent Pod (the lab's choice) | Variable groups and service connections; workload identity federation avoids stored secrets (connect-to-azure page, 2026-12-03) | Not covered by the cited overview, and not researched here (listed under Cited, not run) | Not covered by the cited concepts page, and not researched here (listed under Cited, not run) |
 | Tenancy | Runner tenancy is the subject of [18.09](../18-devsecops-practice/09-runners-and-repository-governance.md) | One namespace for all job Pods, or one per job with `namespace_per_job` | One controller serves every job; agents run in one agent namespace | Microsoft-hosted jobs get a fresh VM; a self-hosted pool is a set of machines you run (agents page, 2026-11-18) | Runs live in the namespace that holds them | Workflows live in the namespace that holds them |
 | What a compromised job can reach | Its runner Pod, until the Pod is deleted after one job | Its job Pod, its ServiceAccount and its namespace | Its agent Pod and that Pod's ServiceAccount, in the agent namespace | A fresh VM that is discarded, or a self-hosted agent's machine (agents page, 2026-11-18) | The Task's Pod and its ServiceAccount | The template's Pod and its ServiceAccount |
 
@@ -182,8 +182,8 @@ control this chapter teaches and the chapter that goes deeper.
 | Threat | Control this chapter teaches | Where it goes deeper |
 |---|---|---|
 | A Jenkinsfile author asks for a privileged Pod | Pod Security level `restricted` on the agent namespace, plus a ValidatingAdmissionPolicy for the namespace that needs more | [05.02](../05-security/02-pod-security.md), [05.07](../05-security/07-admission-control-and-policy-as-code.md) |
-| A build reads credentials it does not need | Agent ServiceAccount with no rights, and no Secret readable from the agent namespace | [05.01](../05-security/01-authn-authz-rbac.md), [18.10](../18-devsecops-practice/10-secrets-practice-and-leak-response.md) |
-| A build reaches a service in another namespace | NetworkPolicy that refuses traffic from the build namespace to the registry, and a credential at the registry | [02.06](../02-networking/06-network-policies.md) |
+| A build reads credentials it does not need | Agent ServiceAccount with no rights; the push Secret sits in a namespace that only trusted Jenkinsfile authors can create Pods in, or is replaced by OIDC | [05.01](../05-security/01-authn-authz-rbac.md), [18.10](../18-devsecops-practice/10-secrets-practice-and-leak-response.md) |
+| Another namespace reaches the registry or the controller | Default-deny ingress, an allow from the builds namespace only to the registry (port 5000) and the controller (ports 8080, 50000), and a credential at the registry | [02.06](../02-networking/06-network-policies.md) |
 | The controller itself becomes the target | Builds run on agents only, the controller's ServiceAccount cannot read Secrets, and the pipeline is treated as attack surface | [18.08](../18-devsecops-practice/08-the-pipeline-as-a-target.md), [18.09](../18-devsecops-practice/09-runners-and-repository-governance.md) |
 | Plugins change under the controller | Pinned plugin versions in the chart values, reviewed when they change | [18.05](../18-devsecops-practice/05-dependency-attacks-and-update-automation.md) |
 | A long-lived push credential is stored in the engine | Short-lived OIDC tokens for a cloud or a registry, not a stored key | [10.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md) |
@@ -217,20 +217,34 @@ ServiceAccount in the lab could neither create Pods nor read Secrets. The
 controller's ServiceAccount could create agent Pods in the agent namespace,
 and could not read its Secrets.
 
+That is not the whole answer for the push credential. The lab's
+`registry-push` Secret sits in the agent namespace, so a Pod created there
+can mount it with a `secretKeyRef`, and creating a Pod is all that takes. No
+right to read Secrets is needed. The credential is scoped to the namespace,
+not to a job. Keep one namespace for each level of trust, and treat the right
+to edit a Jenkinsfile as the right to use every Secret in that namespace.
+
 Jenkins also masks a secret value in the console log wherever the value
 appears. Masking is not a control on its own. In the lab, a user name of three
 letters was masked inside an unrelated word, so the word "labs" printed as
 "****s". Read masking as hygiene for the log, and keep the secret out of the
 agent's reach.
 
-### A build reaches a service in another namespace
+### The registry accepts only the builds namespace
 
-The lab tested this with a NetworkPolicy. It refused the registry from the
-Jenkins namespace, with an HTTP status of 000, which means no connection. The
-registry answered a build in the builds namespace with 401 when the request
-had no credential. Both results are the point: the network refuses the wrong
-namespace, and the registry refuses a request without a credential. Neither
-one relies on the build being honest.
+The lab tested the ingress side with a NetworkPolicy. The three namespaces
+have default-deny ingress, and one allow rule opens the registry's port 5000
+to the builds namespace. A probe Pod in the Jenkins namespace, which has no
+allow rule, could not reach the registry: curl reported an HTTP status of 000,
+which means no connection. The same probe in the builds namespace reached the
+registry, and the registry answered 401 because the request had no credential.
+Both results are the point: the network refuses the wrong namespace, and the
+registry refuses a request without a credential. Neither one relies on the
+caller being honest.
+
+This lab sets no egress policy, so it did not test what a build can reach.
+A build Pod can still call the API server and the node and cloud metadata
+addresses. [02.06](../02-networking/06-network-policies.md) covers egress.
 
 ### The controller becomes the target
 
@@ -251,7 +265,7 @@ covers runner Pods and the GitHub runner controller.
 
 ### Plugins change under the controller
 
-The chart pins four plugins in `controller.installPlugins`. Its
+The chart values pin five plugins in `controller.installPlugins`. Its
 `installLatestPlugins` setting means that the dependencies of those plugins
 are fetched at their latest versions. So the pin covers only the plugins you
 list, and a plugin that arrives as a dependency is not pinned by you. Jenkins
@@ -373,8 +387,9 @@ script runs a command inside a helper function, from the script.
 
 - **Tier A.** The lab runs on a kind cluster. Parts A and B were recorded on
   a GitHub-hosted runner: Ubuntu 26.04.1, kernel 7.0, 4 vCPU and about 16 GiB,
-  with Docker 29.4.2. Part C was recorded on another runner VM of the same
-  size class: Ubuntu 26.04.1, 4 vCPU and about 15 GiB, with Docker 29.4.2.
+  with Docker 29.4.2. Part C was recorded in its own run, on a runner VM of
+  the same size class: Ubuntu 26.04.1, 4 vCPU and about 16 GiB, with Docker
+  29.4.2.
 - **Versions.** kind v0.33.0 with the node image for Kubernetes v1.37.0,
   kubectl v1.37.2, Helm v3.22.1. Jenkins chart 5.15.20, Jenkins LTS 2.580.3,
   Kubernetes plugin 4568.v451eb_61b_83ea_, Configuration as Code plugin
@@ -407,15 +422,16 @@ script runs a command inside a helper function, from the script.
   `jnlp`, 662 MiB for `go` and 571 MiB for `buildkit`. The node container's
   highest sample was 2413 MiB and it stood at 1.37 GiB at the end. The whole
   script took 355 seconds.
-- **Memory, Part C.** The GitLab CE container used 2.4 GiB of anonymous memory
-  while idle, with a `memory.peak` of 3856 MiB that includes page cache. This
+- **Memory, Part C.** The GitLab CE container held 2.53 GiB when it became
+  ready. After the pipeline ran, it used 2.4 GiB of anonymous memory, with a
+  `memory.peak` of 3912 MiB that includes page cache. This
   part is labelled "runner, not reproducible on a small host". The script
-  refuses to start unless at least 7000 MiB is available. GitLab's
-  [install requirements][r7] list
-  8 vCPU and 16 GB as the baseline for a single node. The whole Part C script
-  took 399 seconds.
+  refuses to start unless at least 7000 MiB is available, and it also stops
+  on a host that does not report its available memory in `/proc/meminfo`.
+  GitLab's [install requirements][r7] list 8 vCPU and 16 GB as the baseline
+  for a single node. The whole Part C script took 502 seconds.
 - **What did not work the first time.** Parts A and B were recorded six
-  times and Part C seven times, and the last recording of each is the one
+  times and Part C eight times, and the last recording of each is the one
   this chapter quotes. The list below is from the earlier ones.
   - Two Configuration as Code sources set `disableRememberMe`: the chart's
     default configuration and a configScript. Jenkins refused to boot with
@@ -439,11 +455,14 @@ script runs a command inside a helper function, from the script.
 ### Before you start
 
 You need a Linux host with a running Docker engine, kind v0.33.0, kubectl
-v1.37.2, Helm v3.22.1, `jq`, `curl`, and passwordless `sudo` for step 1. The
-script writes its manifests into its working directory and runs each command
-from there, so run it from a directory you can write to. The script deletes
-that directory when it exits, so keep any output you want from the transcript
-before you run it again.
+v1.37.2, Helm v3.22.1, `jq`, `curl`, `git` and `tar`. On Ubuntu 24.04 and
+later the lab also needs `kernel.apparmor_restrict_unprivileged_userns=0`.
+On a GitHub Actions runner the script sets it. On any other host it stops and
+asks you to set it yourself, on a throwaway host, because the setting applies
+to the whole machine. The script writes its manifests into its working
+directory and runs each command from there, so run it from a directory you can
+write to. The script deletes that directory when it exits, so keep any output
+you want from the transcript before you run it again.
 
 The lab cluster is the restricted kind cluster from
 [chapter 00.07][r8] and its
@@ -452,6 +471,16 @@ the cluster-wide default is `restricted`. Part A's namespaces set their own
 labels on top of that default.
 
 ### Part A: Jenkins on kind, configured as code
+
+Not every object in Part A is shown as a manifest below. The shown manifests
+are the namespaces, the network policies, the registry, the chart values and
+the Jenkinsfile. The ServiceAccount `p07-09-agent`, the `registry-htpasswd`
+and `registry-push` Secrets and the `jenkinsfile` ConfigMap are made by
+`kubectl create` commands, which this part prints where the object first
+matters. The probe Pods of step 4 and the `nettest` Pod of step 8 are written
+by [`labs/07-09.sh`][r3] only. `nettest` and `probe-restricted` run as the
+`default` ServiceAccount of their namespace, with its token not mounted. The
+other probes run as `p07-09-agent`.
 
 #### Step 1: the host and the cluster
 
@@ -483,8 +512,9 @@ v3.22.1
 The lab's own note says that the runner VM restricts unprivileged user
 namespaces on Ubuntu 24.04 and later. A rootless builder cannot create its
 user namespace while that restriction is on. The VM is discarded after the
-run, so the lab lifts the restriction. Do this on a throwaway VM only. The
-setting is host-wide.
+run, so on a GitHub Actions runner the script lifts the restriction itself. On
+any other host it prints a message and exits, and you run the command below
+yourself. Do this on a throwaway VM only. The setting is host-wide.
 
 ```bash
 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -630,7 +660,16 @@ It serves HTTP with htpasswd authentication. The script creates the htpasswd
 entry with `htpasswd -B` from the `httpd:2.4-alpine` image, stores it in the
 `registry-htpasswd` Secret, and creates the `registry-push` Secret in the
 builds namespace. That Secret holds a Docker `config.json`, a username and a
-password. The password is generated and is never printed.
+password. The password is generated and is never printed. These are the
+commands, and the ServiceAccount that the agent Pods use, with its token
+not mounted:
+
+```bash
+kubectl -n p07-09-registry create secret generic registry-htpasswd --from-file=htpasswd
+kubectl -n p07-09-builds create serviceaccount p07-09-agent
+kubectl -n p07-09-builds patch serviceaccount p07-09-agent -p '{"automountServiceAccountToken":false}'
+kubectl -n p07-09-builds create secret generic registry-push --from-file=config.json --from-literal=username=ci-pusher --from-file=password=password.txt
+```
 
 ```yaml
 apiVersion: v1
@@ -841,7 +880,8 @@ check: the rootless builder maps a user namespace when escalation is allowed: ok
 The namespace is the boundary. `restricted` refuses the builder's shape and
 `privileged` admits it only with a warning. The registry entry for
 `p07-09-builds` says the lab also runs a ValidatingAdmissionPolicy that allows
-unconfined seccomp only on a container named `buildkit`.
+unconfined seccomp only on a container named `buildkit`. A container name is
+not an identity, and step 11 shows what that policy does not cover.
 
 #### Step 5: the chart, the digest check, the values file
 
@@ -946,10 +986,30 @@ Four points about it:
   controller's ServiceAccount. The chart's values file is
   [here][r18].
 
-Install the chart with the values file and the job. The `--wait` flag holds
-the command until the controller is ready, up to nine minutes.
+The job file is short enough to show whole. Job DSL reads it, and the job's
+pipeline script is the Jenkinsfile that the ConfigMap mounts at
+`/var/jenkins_jobs`. Creating the job needs no click in the web interface.
+
+```yaml
+jobs:
+  - script: |
+      pipelineJob('catalog-ci') {
+        description('07.09: test, rootless build, push, record the digest')
+        definition {
+          cps {
+            script(new File('/var/jenkins_jobs/Jenkinsfile').text)
+            sandbox(true)
+          }
+        }
+      }
+```
+
+The script creates the ConfigMap from the Jenkinsfile in the repository, and
+then installs the chart with the values file and the job. The `--wait` flag
+holds the command until the controller is ready, up to nine minutes.
 
 ```bash
+kubectl -n p07-09-jenkins create configmap jenkinsfile --from-file=Jenkinsfile=full-guide/examples/bookstore/ci/jenkins/Jenkinsfile
 helm upgrade --install j ./jenkins-5.15.20.tgz -n p07-09-jenkins -f values.yaml --set-file controller.JCasC.configScripts.jobs=jobs.yaml --wait --timeout 9m 2>&1 | grep -E '^(NAME|STATUS|REVISION|Release|Error)'
 kubectl -n p07-09-jenkins get pods,pvc
 kubectl -n p07-09-jenkins get pod j-jenkins-0 -o json | jq -r '.spec.containers[] | "\(.name): image \(.image | split("@")[1][0:19])... readOnlyRootFilesystem=\(.securityContext.readOnlyRootFilesystem) allowPrivilegeEscalation=\(.securityContext.allowPrivilegeEscalation) seccomp=\(.securityContext.seccompProfile.type) drop=\(.securityContext.capabilities.drop // [] | join(","))"'
@@ -1068,7 +1128,7 @@ digest check come next. The builder itself is covered in chapter 07.08
 <!-- link-later: 07.08 -->.
 
 [r1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857314441
-[r2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857352591
+[r2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50898273244
 [r3]: ../examples/security-lab/labs/07-09.sh
 [r4]: ../examples/security-lab/evidence/07-09.txt
 [r5]: ../examples/security-lab/labs/07-09-gitlab.sh
@@ -1101,9 +1161,11 @@ and DAST stages of 07.03 are not run in Jenkins. A build that passes here has
 not passed those gates. Chapter 07.03 is where they are taught.
 
 The agent is declared with the `kubernetes` block. The YAML string inside it
-is the Pod. Its first two lines are `apiVersion: v1` and `kind: Pod`, which
-are left out of the pieces below. The Pod runs under the `p07-09-agent`
-ServiceAccount, and it does not mount that ServiceAccount's token:
+is the Pod. Its first two lines are `apiVersion: v1` and `kind: Pod`. The
+piece below leaves them out, because a bare `kind:` line in a non-YAML fence
+would be read as a manifest by the guide's gates, and the file in the
+repository has them. The Pod runs under the `p07-09-agent` ServiceAccount, and
+it does not mount that ServiceAccount's token:
 
 ```groovy
 pipeline {
@@ -1586,6 +1648,17 @@ namespace, and the `Deny` action makes it refuse requests instead of warning.
 The rules are written as CEL expressions, which
 [05.07](../05-security/07-admission-control-and-policy-as-code.md) covers in
 depth.
+
+The policy narrows the namespace. It does not make it safe, and its limits
+matter. A container name is not an identity: the exceptions for Unconfined
+seccomp and for the two capabilities key on the name `buildkit`, and anyone who
+writes a Jenkinsfile for this namespace can give a container that name. The
+five rules also say nothing about `hostPID`, `hostIPC`, `hostPort`, an
+Unconfined AppArmor profile on any other container, or `runAsUser: 0`. The lab
+checked one Pod of the builder's shape, `probe-esc`, and not the real agent
+Pod, and it applied the policy after the build. A real boundary is a
+separate namespace for each level of trust, or user namespaces for the Pods.
+The lab leaves the policy as written and states the limit.
 
 Apply the policy, then run the same dry runs again:
 
@@ -2073,10 +2146,18 @@ pipeline is not supported by gitlab-ci-local". The warning comes from
 `src/parser-includes.ts` in the release ([source][g-src]). A pipeline that
 leans on a multi-project trigger gets no check from this tool for that job.
 
-Three limits follow, and each is stated as what the lab did not do.
+Four limits follow. Three are stated as what the lab did not do, and one is
+what the tool's source says it does not do.
 
 - The README has no table of supported keywords. The lab ran the keywords in
   the file above and no others, so any other keyword is untested here.
+- The 4.79.1 source names five things the tool skips, each with a warning.
+  `trigger:` with `include:` and a `project` or a `template` is a no-op
+  ([`job.ts`][g-job], lines 1833 and 1836). Functions in a `$[[ ... ]]`
+  interpolation block are a no-op ([`parser.ts`][g-parser], line 440). A
+  `needs:` entry with a `project` or a `pipeline` key is ignored
+  ([`validator.ts`][g-validator], lines 61 and 65). A file that depends on any
+  of them passes this tool without those parts being checked.
 - There is no GitLab server in Part B. The `id_tokens` keyword, protected
   variables and the environment records of a real server were not run. This
   is not a claim about the tool: the README does not say what it does with
@@ -2224,6 +2305,9 @@ run here.
 [g-rel]: https://github.com/firecow/gitlab-ci-local/releases/tag/4.79.1
 [g-src]: https://github.com/firecow/gitlab-ci-local/blob/4.79.1/src/parser-includes.ts
 [g-dir]: ../examples/bookstore/ci/gitlab/
+[g-job]: https://github.com/firecow/gitlab-ci-local/blob/4.79.1/src/job.ts
+[g-parser]: https://github.com/firecow/gitlab-ci-local/blob/4.79.1/src/parser.ts
+[g-validator]: https://github.com/firecow/gitlab-ci-local/blob/4.79.1/src/validator.ts
 [az-tpl]: https://learn.microsoft.com/en-us/azure/devops/pipelines/process/templates
 [az-stage]: https://learn.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/stages-stage
 [az-job]: https://learn.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/jobs-job
@@ -2239,15 +2323,15 @@ run here.
 **Runner, not reproducible on a small host.** This part needs more free
 memory than most laptops and small servers have. The lab script refuses to
 start when less than 7000 MiB is available. The run behind these numbers
-started with 13642 MiB available. GitLab's [requirements page][ref-1] asks
+started with 13844 MiB available. GitLab's [requirements page][ref-1] asks
 for 8 vCPU and 16 GB for a single node, and gives 8 GB as the minimum in a
 memory-constrained environment. The [memory-constrained settings
 page][ref-2] lists a floor of 2 GB of RAM plus 1 GB of swap, with the
 settings used below.
 
 The numbers in this part come from one run on the runner VM: Ubuntu
-26.04.1 LTS, 4 vCPU, about 15 GiB, kind v0.33.0 and Kubernetes v1.37.0.
-The whole script took 399 seconds, far inside the 60-minute job limit.
+26.04.1 LTS, 4 vCPU, about 16 GiB, kind v0.33.0 and Kubernetes v1.37.0.
+The whole script took 502 seconds, far inside the 60-minute job limit.
 Treat this part as a record of what one run measured. It is not a recipe a
 small host can repeat, and the chapter does not cite it as one.
 
@@ -2264,7 +2348,7 @@ kubectl get nodes
 <!-- gate: output -->
 ```
 NAME                      STATUS   ROLES           AGE   VERSION
-bookstore-control-plane   Ready    control-plane   35s   v1.37.0
+bookstore-control-plane   Ready    control-plane   37s   v1.37.0
 ```
 
 Then read how much memory the host can still give before GitLab takes its
@@ -2272,7 +2356,7 @@ share. The script stops below 7000 MiB here.
 
 <!-- gate: output -->
 ```
-MemAvailable before: 13642 MiB
+MemAvailable before: 13844 MiB
 ```
 
 Step 2 runs GitLab CE 19.7.0 as one container. The image is pinned by
@@ -2322,10 +2406,10 @@ docker run -d --name p07-09-gitlab --hostname gitlab.lab.test \
 
 <!-- gate: output -->
 ```
-9c46f2fba4ea
+644b850169f7
 ```
 
-The image pull took 25 seconds. GitLab answered `/-/readiness` after 119
+The image pull took 37 seconds. GitLab answered `/-/readiness` after 160
 seconds. Check the memory the container holds at that point, and which
 version it runs:
 
@@ -2335,7 +2419,7 @@ docker stats --no-stream --format 'gitlab container: {{.MemUsage}} ({{.MemPerc}}
 
 <!-- gate: output -->
 ```
-gitlab container: 2.41GiB / 6GiB (40.17% of its 6 GiB limit), 0.18% CPU
+gitlab container: 2.534GiB / 6GiB (42.24% of its 6 GiB limit), 38.51% CPU
 ```
 
 ```bash
@@ -2384,8 +2468,13 @@ with the `create_runner` scope. The
 [users API page][ref-5]
 has the request. The lab keeps the token in a variable and in a Kubernetes
 Secret named `runner-token`, which the values file below names. The transcript
-does not show the commands that create the Secret. The token never appears in
-the output.
+does not show the command that creates the Secret, because its value is the
+token. Here it is, with the variable the script holds the token in. The token
+never appears in the output.
+
+```bash
+kubectl -n p07-09-gl-runner create secret generic runner-token --from-literal=runner-registration-token= --from-literal=runner-token="$RTOK"
+```
 
 Step 4 has two namespaces, both at `restricted`. The manager runs in one. The
 job Pods run in the other, so the Role that lets the runner drive them does
@@ -2398,6 +2487,7 @@ metadata:
   name: p07-09-gl-runner
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
@@ -2406,8 +2496,17 @@ metadata:
   name: p07-09-gl-jobs
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: p07-09-job, namespace: p07-09-gl-jobs}
+automountServiceAccountToken: false
 ```
+
+The ServiceAccount `p07-09-job` is the identity of every job Pod. The values
+file below names it as `service_account`, and its token is not mounted.
 
 The runner comes from the `gitlab/gitlab-runner` chart at version 0.96.0.
 Check the tarball's sha256 against the chart index before you install it.
@@ -2503,7 +2602,8 @@ resources:
 
 The `rbac.rules` list is the documented verb list for the job namespace. It is
 not left empty. With an empty list, the chart grants every verb on every
-resource in the namespace, so the lab writes each rule out.
+resource of the core API group in the job namespace, so the lab writes each
+rule out.
 
 The manager's own container keeps the chart's default for the root
 filesystem, which is writable. This part does not change that, so the manager
@@ -2578,7 +2678,7 @@ REVISION: 1
 
 # ...
 NAME                               READY   STATUS    RESTARTS   AGE
-r-gitlab-runner-65cff5fcbb-pbds5   1/1     Running   0          64s
+r-gitlab-runner-65cff5fcbb-8brc2   1/1     Running   0          66s
 
 # ...
 pods: create,delete,get,list,watch
@@ -2606,7 +2706,7 @@ with the catalog source. The commit came back as:
 
 <!-- gate: output -->
 ```
-{"short_id":"e6408cbd","title":"catalog and its pipeline","lines_added":542}
+{"short_id":"e0e01d7b","title":"catalog and its pipeline","lines_added":542}
 ```
 
 The `lines_added` figure counts every file in the commit, so it says nothing
@@ -2618,28 +2718,28 @@ glapi GET "/projects/$PID/pipelines/$PL/jobs?per_page=20" | jq -r 'sort_by(.id) 
 
 <!-- gate: output -->
 ```
-verify  dockerfile-lint success 8s  p07-09 kubernetes executor
-verify  secrets success 10s p07-09 kubernetes executor
-verify  vet success 30s p07-09 kubernetes executor
-test    unit    success 27s p07-09 kubernetes executor
-build   build   success 25s p07-09 kubernetes executor
-build   smoke   success 10s p07-09 kubernetes executor
+verify  dockerfile-lint success 11s p07-09 kubernetes executor
+verify  secrets success 8s  p07-09 kubernetes executor
+verify  vet success 40s p07-09 kubernetes executor
+test    unit    success 39s p07-09 kubernetes executor
+build   build   success 35s p07-09 kubernetes executor
+build   smoke   success 7s  p07-09 kubernetes executor
 deploy  deploy-staging  manual  0s  -
 ```
 
 <!-- gate: output -->
 ```
-pipeline status: success after 113 seconds
+pipeline status: success after 142 seconds
 ```
 
 Six jobs passed on the Kubernetes executor. `deploy-staging` stayed manual,
-and it never ran, so it has no runner. The pipeline finished in 113 seconds.
+and it never ran, so it has no runner. The pipeline finished in 142 seconds.
 
 While the jobs ran, the runner created Pods in `p07-09-gl-jobs`. Each job
 Pod has a `build` container and a `helper` container. A job with a service
-adds one more container, named after the service's alias. The Pod names
-below carry the runner's ID and a job suffix. The lab lists the distinct
-Pods and their containers:
+adds one more container, named after the service's alias. The real Pod
+names carry the runner's ID and a job suffix, and the script replaces them
+with `runner-...`. The lab lists the distinct container sets it saw:
 
 ```bash
 sort -u pods-seen.txt | sed 's/-[a-z0-9]*$//' | sort -u | head -12
@@ -2647,17 +2747,15 @@ sort -u pods-seen.txt | sed 's/-[a-z0-9]*$//' | sort -u | head -12
 
 <!-- gate: output -->
 ```
-runner-bs0l-uyth-project-1-concurrent-0-1lxgwgs7: containers build,helper
-runner-bs0l-uyth-project-1-concurrent-0-5bdgesn1: containers build,helper
-runner-bs0l-uyth-project-1-concurrent-0-6vccmmki: containers build,helper
-runner-bs0l-uyth-project-1-concurrent-0-ch15kief: containers build,helper
-runner-bs0l-uyth-project-1-concurrent-0-rn1npi9o: containers build,helper,web
-runner-bs0l-uyth-project-1-concurrent-1-o8vbgwrq: containers build,helper
+runner-...: containers build,helper
+runner-...: containers build,helper,web
 ```
 
-Five of the six Pods have `build` and `helper` only. One has a third
-container, `web`, which is the service named by its alias. The service
-container is the one the security context covers below.
+The script's `jq` step writes each Pod's name as `runner-...`, so the two
+lines are the two shapes of Pod, not six Pods. Most have `build` and `helper`
+only. The `smoke` job declares a service, so its Pod has a third container,
+`web`, which is the service named by its alias. The service container is the
+one the security context covers below.
 
 The lab saved one Pod's spec as the runner wrote it. The `memory_limits`
 block is left out here, because it is not part of the security context:
@@ -2669,7 +2767,7 @@ tail -1 pod-sample.txt | jq .
 <!-- gate: output -->
 ```
 {
-  "pod": "runner-bs0l-uyth-project",
+  "pod": "runner-j3i0jgte-project-",
   "podSecurity": {
     "fsGroup": 65532,
     "runAsGroup": 65532,
@@ -2748,28 +2846,29 @@ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}} ({{.MemPerc}})' p07-
 
 <!-- gate: output -->
 ```
-p07-09-gitlab: 2.704GiB / 6GiB (45.06%)
-bookstore-control-plane: 875.9MiB / 15.33GiB (5.58%)
+p07-09-gitlab: 2.686GiB / 6GiB (44.76%)
+bookstore-control-plane: 891.2MiB / 15.61GiB (5.58%)
 ```
 
 The footprint lines the lab recorded after the run:
 
 <!-- gate: output -->
 ```
-MemAvailable now: 10950 MiB
-Pods on the node, peak (memory.peak, which counts page cache): 1714 MiB
-GitLab container, anonymous memory now: 2404 MiB
-GitLab container, memory.peak (counts page cache): 3856 MiB
-total script time: 399 seconds
+MemAvailable now: 11257 MiB
+Pods on the node, peak (memory.peak, which counts page cache): 1678 MiB
+GitLab container, anonymous memory now: 2396 MiB
+GitLab container, memory.peak (counts page cache): 3912 MiB
+total script time: 502 seconds
 ```
 
-GitLab CE held 2.7 GiB when idle, and 2.4 GiB of that was anonymous memory,
-which cache cannot give back. Its `memory.peak` was 3856 MiB. That figure
-counts page cache, so read it as a ceiling and not as the working set. The
-kind node container used 876 MiB, and the Pods on the node peaked at 1714 MiB.
-At the end the runner VM had 10950 MiB available.
+GitLab CE held 2.5 GiB when it became ready (step 2). After the pipeline had
+run it held 2.7 GiB, and 2.4 GiB of that was anonymous memory, which cache
+cannot give back. Its `memory.peak` was 3912 MiB. That figure counts page
+cache, so read it as a ceiling and not as the working set. The kind node
+container used 891 MiB, and the Pods on the node peaked at 1678 MiB. At the
+end the runner VM had 11257 MiB available.
 
-Together, GitLab and the kind node held about 3.6 GiB of the runner's 15 GiB.
+Together, GitLab and the kind node held about 3.6 GiB of the runner's 16 GiB.
 That is the cost this part measured, and it is why the 7000 MiB check exists.
 
 Part C builds no image. A job here cannot run `docker build`, because the job
@@ -2941,20 +3040,26 @@ backups around each engine's own store, not around the job Pods.
 ### Why rootless BuildKit needs SETUID, SETGID and no no-new-privs
 
 A rootless builder starts a user namespace and writes a UID and GID mapping
-into it. The mapping is written by `newuidmap` and `newgidmap`. Those helpers
-need to set the mapping for the ranges the build asks for, and they need
-two capabilities to do it: SETUID and SETGID
-([BuildKit rootless docs][u4]).
+into it. A process that maps more than its own ID needs `CAP_SETUID` and
+`CAP_SETGID`, as the [user_namespaces(7) page][u10] says, and the image's
+`newuidmap` and `newgidmap` helpers write the mapping for it. The
+[BuildKit rootless docs][u4] describe the rootless mode and its caveats. They
+do not name these capabilities, so the reasoning here rests on the lab's own
+observations and on the Linux pages.
 
-The lab showed each side of this. With `allowPrivilegeEscalation: false`,
+The lab showed one side of this. With `allowPrivilegeEscalation: false`,
 `newuidmap` failed with "Could not set caps". That field sets the
-no-new-privs flag on the container. With no-new-privs set, a setuid helper
-cannot gain the privileges it needs, so the helper runs without them. The
-builder needs `allowPrivilegeEscalation: true`.
+no-new-privs flag on the container. With the flag set, the kernel does not let
+a setuid helper or a file capability add privileges on `execve`, which the
+[kernel's no_new_privs page][u11] states, so the helper runs without what it
+needs. The builder needs `allowPrivilegeEscalation: true`.
 
-With every capability dropped, the builder failed with "operation not
-permitted" in the earlier runs. Dropping ALL removes SETUID and SETGID along
-with the rest. The working form drops ALL and adds back exactly those two:
+The other side is not in the committed transcript. In an earlier recording,
+dropping every capability made the builder fail with "operation not
+permitted". Dropping ALL removes SETUID and SETGID with the rest, which fits
+that failure, but the final transcript has no probe that drops ALL and adds
+nothing back, so read this as an observation from earlier runs and not as a
+recorded result. The working form drops ALL and adds back exactly those two:
 `drop: ["ALL"]` followed by `add: ["SETUID", "SETGID"]`. Nothing else comes
 back.
 
@@ -2980,10 +3085,12 @@ privileged Pod with a hostPath in the agent namespace. The
 only fills in fields the Pod leaves unset, so a Pod that sets
 `privileged: true` keeps it.
 
-What closes the gap is a ValidatingAdmissionPolicy bound to the agent
+What narrows the gap is a ValidatingAdmissionPolicy bound to the agent
 namespace. It refused the privileged hostPath Pod and still admitted the
-builder's own shape. The namespace is the unit the admission policy and the
-RBAC are written against, so that is where the boundary has to sit.
+builder's own shape. It is not a full answer: its exceptions key on a
+container name that a Jenkinsfile author chooses. The namespace is the unit
+the admission policy and the RBAC are written against, so that is where the
+boundary has to sit.
 
 ## Production notes
 
@@ -3087,7 +3194,10 @@ Each has its source.
   columns of the comparison table.** They are cited only. Sources: the
   [ARC page][arc], the [Tekton overview][tekton] and the [Argo Workflows
   concepts][argo]. [18.09][ch1809] owns the GitHub runner runs, and
-  [12.07][ch1207] owns Tekton and Argo Workflows for ML pipelines.
+  [12.07][ch1207] owns Tekton and Argo Workflows for ML pipelines. The
+  "How secrets reach a job" cells for Tekton and Argo have no source: neither
+  cited page covers it, so the chapter makes no claim there. Read each
+  project's own documentation on Secrets before you rely on either engine.
 
 [az-env]: https://learn.microsoft.com/en-us/azure/devops/pipelines/process/environments
 [az-vg]: https://learn.microsoft.com/en-us/azure/devops/pipelines/library/variable-groups
@@ -3192,12 +3302,16 @@ Checklist before a Jenkins or GitLab change reaches a cluster:
   what the builder needs. Only the agent namespace is `privileged`.
 - No Pod in a `restricted` namespace sets `privileged`, a hostPath or host
   networking.
-- Every plugin, chart and image is pinned by version or digest, with the tag
-  in a comment.
+- The top-level plugins, the chart and every image are pinned by version or
+  digest, with the tag in a comment. The resolved plugin list is recorded and
+  reviewed on each upgrade, because the dependencies float.
 - The controller's ServiceAccount cannot read Secrets in the agent namespace.
+  Anyone who can create a Pod there can still mount a Secret that sits there,
+  so only trusted Jenkinsfile authors may, or the Secret is replaced by OIDC.
 - The job ServiceAccount has no rights in its own namespace.
-- A ValidatingAdmissionPolicy is bound to the agent namespace and refuses
-  privileged Pods and hostPath volumes.
+- A ValidatingAdmissionPolicy is bound to the agent namespace and narrows
+  what it admits: it refuses privileged Pods and hostPath volumes. Its
+  exceptions key on a container name, so it is not a boundary by itself.
 - `master.key` is in a backup that is stored apart from the job
   configuration.
 - One agent namespace per team, and none shared between teams.
@@ -3214,22 +3328,29 @@ Checklist before a Jenkins or GitLab change reaches a cluster:
    or hostPath Pod there. `restrictedPssSecurityContext` only sets fields the
    Pod leaves unset, so a Pod that asks for `privileged: true` keeps it. The
    ValidatingAdmissionPolicy bound to the namespace refuses the privileged
-   hostPath shape and still admits the builder's own shape. It is the rule
-   that closes the gap the namespace label leaves open.
+   hostPath shape and still admits the builder's own shape. It narrows the gap
+   the namespace label leaves open. It does not close it, because its
+   exceptions key on a container name that a Jenkinsfile author chooses.
 
-2. Dropping ALL broke the rootless builder. Which two capabilities fix it?
+2. The lab's rootless builder drops ALL capabilities and adds two back. Which
+   two, and what did the lab show about them?
 
-   SETUID and SETGID. `newuidmap` and `newgidmap` need them to write the UID
-   and GID mapping. Drop ALL, then add back exactly those two, and keep
-   `allowPrivilegeEscalation: true` so the setuid helper can run.
+   SETUID and SETGID. Writing the UID and GID mapping needs them. The lab's
+   working form drops ALL, adds back exactly those two, and keeps
+   `allowPrivilegeEscalation: true`. The committed transcript shows that
+   turning escalation off makes `newuidmap` fail with "Could not set caps".
+   Dropping every capability failed in an earlier recording that is not in
+   the transcript, so the need for both capabilities is the reasoning from
+   the Linux pages, backed by that earlier run.
 
 3. A Secret is mounted into a Pod in a shared namespace. What does the mount
    protect, and what does it not?
 
-   The mount limits which Pod is given the value. It does not protect the
-   value from anyone else who can read the Secret. Any Pod in the namespace
-   that the RBAC lets read Secrets, or that can exec into the mounting Pod,
-   can read the same value. Only namespace separation and RBAC protect it.
+   The mount limits what the kubelet hands one Pod. It does not stop any other
+   Pod created in that namespace from mounting the same Secret, because
+   creating a Pod is enough. No right to read Secrets is needed. Protect it
+   with one namespace for each level of trust, and control who can edit
+   Jenkinsfiles.
 
 4. A GitLab job sets `needs: []`. What does that do?
 
@@ -3240,7 +3361,7 @@ Checklist before a Jenkins or GitLab change reaches a cluster:
 5. The GitLab Runner chart's `rbac.rules` default is an empty list. Why is
    that a problem?
 
-      With `rbac.create` on and the list empty, the chart renders one rule that
+   With `rbac.create` on and the list empty, the chart renders one rule that
    grants every verb on every resource of the core API group in the job
    namespace, which includes Secrets. Once you add a rule, a field you leave
    out is a wildcard too: a missing or empty `apiGroups` means the core
@@ -3300,6 +3421,8 @@ Checklist before a Jenkins or GitLab change reaches a cluster:
 [u3]: https://github.com/jenkinsci/helm-charts/blob/main/charts/jenkins/values.yaml
 [u4]: https://github.com/moby/buildkit/blob/v0.35.2/docs/rootless.md
 [u5]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+[u10]: https://man7.org/linux/man-pages/man7/user_namespaces.7.html
+[u11]: https://docs.kernel.org/userspace-api/no_new_privs.html
 [u6]: https://www.jenkins.io/doc/book/system-administration/backing-up/
 [u7]: https://docs.gitlab.com/runner/executors/kubernetes/
 [u8]: https://github.com/firecow/gitlab-ci-local/blob/4.79.1/README.md
