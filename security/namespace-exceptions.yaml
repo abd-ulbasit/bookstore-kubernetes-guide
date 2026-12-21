@@ -135,6 +135,23 @@ exceptions:
     chapter: 11-advanced-production-patterns/07-chaos-engineering.md
     expires: 2027-06-30
 
+  - namespace: p11-16-chaos
+    level: privileged
+    reason: >-
+      Chaos Mesh's chaos-daemon sets hostPID, mounts the node's container
+      runtime socket, /sys and /lib/modules through hostPath, and runs a
+      privileged container, so it can enter a target Pod's network namespace to
+      cut it. Baseline forbids all of that. The lab installs the controller in
+      cluster scope with enableFilterNamespace, because the namespace-scoped
+      install never reconciled a NetworkChaos in the recorded run. The
+      controller therefore holds cluster-wide ClusterRoleBindings, and it
+      injects only into namespaces annotated chaos-mesh.org/inject=enabled (the
+      lab annotates p11-16-etcd only). Audit and warn stay at restricted. The
+      11.16 lab script deletes the namespace, the chart and the CRDs at the end.
+    upstream: https://github.com/chaos-mesh/chaos-mesh/blob/v2.8.7/helm/chaos-mesh/values.yaml
+    chapter: 11-advanced-production-patterns/16-partitions-pauses-and-fencing.md
+    expires: 2027-06-30
+
   - namespace: velero
     level: privileged
     reason: >-

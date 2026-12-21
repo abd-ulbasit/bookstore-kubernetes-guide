@@ -1055,8 +1055,10 @@ second read.
 read "may access stale data with respect to quorum", and it is opt-in. In
 [11.08](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md) a
 member cut off from the quorum refuses the default read and still answers a
-read with `--consistency=s`. 11.16 <!-- link-later: 11.16 --> defines these
-terms by what a client can observe and checks them under a partition.
+read with `--consistency=s`.
+[11.16](../11-advanced-production-patterns/16-partitions-pauses-and-fencing.md)
+defines these terms by what a client can observe and checks them under a
+partition.
 
 ### Watching by hand
 

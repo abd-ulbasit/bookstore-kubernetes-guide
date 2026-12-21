@@ -438,7 +438,7 @@ kubectl apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $C
+  name: p11-16-chaos
   labels:
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/audit: restricted
