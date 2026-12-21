@@ -2007,7 +2007,7 @@ Each row is one service. The cost column uses the unit that the page uses.
    detectors in Container Threat Detection, such as Added Binary Executed
    and Added Library Loaded, are off by default, because of the performance
    cost on workloads with heavy file I/O ([overview][gcp-ctd-overview]).
-   GKE operations are in chapter 10.11 <!-- link-later: 10.11 -->, and AKS
+   GKE operations are in [10.11](11-gke-for-eks-engineers.md), and AKS
    operations are in [10.12][p10-12].
 
 The review questions in "The GCP side" ask which allow applies, what caps it,
