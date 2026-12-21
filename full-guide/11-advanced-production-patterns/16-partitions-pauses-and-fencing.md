@@ -318,7 +318,16 @@ why it is built the way it is. Steps that fail on purpose are labelled
 - **Chaos Mesh:** 2.8.7, used in step 5 only.
 - **Runner:** a GitHub-hosted runner. The recorded run is
   [runs/50898084875][run-url],
-  and its transcript header says `Runner recording`.
+  and its transcript header says `Runner recording`. After that run, three
+  indirect Go modules in `examples/partition-lab/go.mod` were raised to
+  releases that fix published advisories: `golang.org/x/net` v0.64.0,
+  `golang.org/x/text` v0.44.0 and `google.golang.org/grpc` v1.83.2. The
+  script was run again on a runner with them and exited 0, with the same
+  verdicts at each step (the history rejected with the serializable reads and
+  accepted without them, the stale writes landing in 6a, both refused in 6b).
+  In that rerun the cut member was `etcd-0`, the counts and values differed and
+  the image was 74.8 MB in Docker. The transcript and every number in this
+  chapter come from the recorded run, not the rerun.
 - **Footprint:** the node container peaked at 1,071 MiB of memory. The lab's
   Pods had a working set of 113 MiB, and `/proc/pressure/memory` recorded 261
   microseconds of total stall in `some` and 38 in `full`.
