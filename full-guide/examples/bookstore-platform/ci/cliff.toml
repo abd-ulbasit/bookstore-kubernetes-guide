@@ -9,6 +9,16 @@
 # reach the notes: filter_unconventional drops every other subject, so a
 # history that is not conventional produces an empty changelog, not a wrong one.
 
+# There is no [bump] table, so git-cliff's defaults apply: a breaking commit
+# on a 0.x version proposes 1.0.0, and 1.0.0 declares a public API (SemVer
+# 2.0.0). A team that is not ready for that adds the table below, and a
+# breaking commit then bumps the minor version while the major is 0:
+# https://git-cliff.org/docs/configuration/bump
+#
+# [bump]
+# breaking_always_bump_major = false
+# features_always_bump_minor = false  # also makes a feat bump the patch at 0.x
+
 [changelog]
 header = "# Changelog\n"
 body = """

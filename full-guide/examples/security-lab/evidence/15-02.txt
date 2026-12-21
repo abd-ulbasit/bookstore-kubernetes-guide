@@ -1,7 +1,7 @@
 # Runner recording for 15-day-to-day-production-ops/02-application-cicd-pipelines.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846526252 (attempt 1)
-# Commit: 1d088850cf4d611671c7a57037befaf4ac6c6bcb
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50900495839 (attempt 1)
+# Commit: df075b98d0dd825e4c4811513cab21fa8fcb06f2
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -115,14 +115,14 @@ $ XDG_CACHE_HOME="$work/act-go" act push -W .github/workflows/ci.yml -P ubuntu-l
 grep -E '^\[ci/go\] +(⭐|✅|❌|🏁)|^\[ci/go\] +\| (ok|FAIL|--- FAIL)' "$work/act-go.log" | grep -v -E 'Post |Set up job|Complete job'
 act exit code: 0
 [ci/go] ⭐ Run Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [7.495362ms]
+[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [15.443593ms]
 [ci/go] ⭐ Run Main The steps every Go service shares, as one step
 [ci/go] ⭐ Run Main Set up Go from the module's go.mod
-[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [5.098363417s]
+[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [8.788202899s]
 [ci/go] ⭐ Run Main go mod download, go vet, go test
-[ci/go]   | ok      github.com/bookstore-platform/catalog   1.068s
-[ci/go]   ✅  Success - Main go mod download, go vet, go test [1m1.174830583s]
-[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m25.999624641s]
+[ci/go]   | ok      github.com/bookstore-platform/catalog   1.083s
+[ci/go]   ✅  Success - Main go mod download, go vet, go test [1m7.577479973s]
+[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m38.064809432s]
 [ci/go] 🏁  Job succeeded
 
 CHECK ok: act ran the composite action and the job succeeded
@@ -172,7 +172,7 @@ CHECK ok: git-cliff proposes v0.2.0 for a feat since v0.1.0
 $ echo "commits since v1.0.0: $(git rev-list --count v1.0.0..HEAD)"
 echo "lines in the notes it writes: $(git-cliff --config full-guide/examples/bookstore-platform/ci/cliff.toml --unreleased --tag v1.0.1 2>/dev/null | grep -c '^- ')"
 echo "next version it proposes: $(git-cliff --config full-guide/examples/bookstore-platform/ci/cliff.toml --bumped-version 2>/dev/null)"
-commits since v1.0.0: 1060
+commits since v1.0.0: 1063
 lines in the notes it writes: 16
 next version it proposes: v1.0.1
 
@@ -225,16 +225,22 @@ v1.0.0
 CHECK ok: git-cliff proposes v1.0.0 after a breaking change
 CHECK ok: no tag was created in the guide repository (v0.2.0 is absent there)
 ## step 8: the footprint
-$ du -sh "$work/bin" "$work/act-go" "$work" 2>/dev/null | sed "s#$work#WORK#"
+$ du -sh "$work/bin" "$work/act-go" "$work/gopath" "$work/gocache" "$work" 2>/dev/null | sed "s#$work#WORK#"
+command -v go >/dev/null 2>&1 && go env GOPATH GOCACHE GOMODCACHE | sed "s#$work#WORK#"
 [ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this machine"
 free -m 2>/dev/null | sed -n 1,2p
 61M WORK/bin
-763M    WORK/act-go
+285M    WORK/act-go
+251M    WORK/gopath
+478M    WORK/gocache
 26M WORK
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1
-full avg10=0.00 avg60=0.00 avg300=0.00 total=1
+WORK/gopath
+WORK/gocache
+WORK/gopath/pkg/mod
+some avg10=0.00 avg60=0.00 avg300=0.00 total=11
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
                total        used        free      shared  buff/cache   available
-Mem:           15982        1459       11467          47        3446       14522
+Mem:           15983        1447       11449          49        3479       14535
 
 no cluster and no container were created, so there is no docker stats to take
 ## done: 0 check(s) failed

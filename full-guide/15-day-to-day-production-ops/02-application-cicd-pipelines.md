@@ -14,7 +14,8 @@
 > seam (two-repo), and the security-side rules that make a multi-service,
 > multi-environment, multi-team CI safe at the platform level.
 
-**Estimated time:** ~30 min read · ~90 min hands-on
+**Estimated time:** ~45 min read · ~90 min hands-on (the lab job ran about
+2.5 minutes)
 **Prerequisites:** [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md):
 generic CI you'll now deepen for multi-service ECR · [Part 15
 ch.01](./01-pr-to-production-lifecycle.md): loop stages that frame the
@@ -23,31 +24,45 @@ ch.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md):
 sibling infra CI/CD via OIDC
 
 **Lab tier:** A, with no cluster (`cluster=none`). The recording covers
-sections 4 to 6 of this chapter; sections 0 to 3 were not recorded. The
-script is
-[`labs/15-02-actions.sh`](../examples/security-lab/labs/15-02-actions.sh) and
-the recording is
-[`evidence/15-02.txt`](../examples/security-lab/evidence/15-02.txt). It ran
-on a GitHub Actions runner (4 vCPU) in about 2 minutes:
-[run 50846526252](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846526252).
-The recording is the second run: run 1
-([50845895544](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50845895544))
-passed as well, and run 2 changed only the footprint step. "Lab step N" in
-this chapter means step N of the script, not a section of the chapter.
-The tools are act 0.2.99 in host mode (`-P ubuntu-latest=-self-hosted`, so
-no container), zizmor 1.31.1 and git-cliff 2.14.2. The script checks each
-download against the checksum its release publishes, and the recording has
-0 failed checks. The script needs `curl`, `git`, `tar`, `awk`, `bash` and
-`node`, because act in host mode runs Node actions on the machine itself.
+sections 4 to 6 of this chapter; sections 0 to 3 were not recorded. The script
+is [`labs/15-02-actions.sh`](../examples/security-lab/labs/15-02-actions.sh)
+and the recording is
+[`evidence/15-02.txt`](../examples/security-lab/evidence/15-02.txt). It ran on
+a GitHub Actions runner (4 vCPU) in about 2.5 minutes: [run
+50900495839](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50900495839).
+The recording is the third run: two earlier runs
+([50845895544](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50845895544)
+and
+[50846526252](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846526252))
+passed as well, before the script moved the Go caches under its work
+directory. "Lab step N" in this chapter means step N of the script, not a
+section of the chapter. The tools are act 0.2.99 in host mode (`-P
+ubuntu-latest=-self-hosted`, so no container), zizmor 1.31.1 and git-cliff
+2.14.2. The script checks each download against the checksum its release
+publishes, and the recording has 0 failed checks. The script needs `curl`,
+`git`, `tar`, `awk`, `bash` and `node`, because act in host mode runs Node
+actions on the machine itself.
 
 No cluster and no container were created. The evidence file's header says
 "a kind cluster of 0 nodes": that is the harness's wording for
-`cluster=none`, not a cluster. The footprint, from lab step 8: 61 MB of
-tools, 763 MB in act's cache directory (the Go toolchain and the module
-download) and 26 MB for the rest of the work directory (`du` counts each
-directory once, so the last figure leaves out the first two). Memory
-pressure was 0.00 and the runner used 1.4 GiB of its 15.6 GiB. That fits
-the 4.4 GiB a reader's machine has to spare.
+`cluster=none`, not a cluster. Everything the lab writes is under its
+temporary directory, which it removes at the end. That includes Go's own
+caches: the script sets `GOPATH`, `GOCACHE` and `GOMODCACHE` there, because
+`XDG_CACHE_HOME` does not move them. On macOS Go keeps its build cache in
+`~/Library/Caches/go-build`, and the module cache is `~/go/pkg/mod` on every
+system. The footprint, from lab step 8: 61 MB of tools, 285 MB in act's
+cache directory (the Go toolchain `actions/setup-go` downloads, and its
+clone of that action), 251 MB of downloaded Go modules, 478 MB of Go build
+cache and 26 MB for the rest of the work directory, 1.1 GB in all (`du`
+counts each directory once, so the last figure leaves out the other four).
+Before the script moved the Go caches, the same step reported 763 MB for
+act's cache directory, which is 285 MB plus 478 MB: on the runner that
+number was the toolchain and the build cache, and the modules sat outside
+it. Memory pressure was 0.00 and the runner used 1.4 GiB of its 15.6 GiB.
+That fits the 4.4 GiB a reader's machine has to spare. A separate pass of
+the script on an arm64 Mac, outside the recording, left the file counts of
+`~/Library/Caches/go-build` and `~/go/pkg/mod` unchanged and exited 0 with
+no failed check.
 
 Not run: the runner-side workflow of section 5, the `--debug` re-run,
 release-please, `gh release` and the `$/` form of a local action. Each is
@@ -536,7 +551,12 @@ Each Go template sets up Go the same way in two of its jobs. In the catalog
 template, `actions/checkout` and `actions/setup-go` appear at lines 130 and
 133, and again at 187 and 190. The orders and payments-worker templates
 repeat the pair in the same way. A composite action puts the shared steps
-in one file, and each job calls it with a few inputs.
+in one file, and each job calls it with a few inputs. The two jobs do not
+run the same tests, though: `lint-test` runs `go vet`, then lint, then the
+unit tests with coverage, and `integration-test` runs one test with
+`-run TestPostgresRepo_Contract -timeout=5m` and has no `go vet`. The action
+takes the flags as an input, so the second job could call it with those
+flags, and it would then also run `go vet`.
 
 A composite action has no jobs. The caller's job runs it as one step, the
 caller's log shows that one step, and it cannot read secrets. A
@@ -623,16 +643,19 @@ cat .github/workflows/ci.yml
 ```
 
 The `# zizmor: ignore[self-repository]` comment keeps the `./` form. GitHub
-recommends `$/`, which needs no checkout and needs runner 2.336.0 or newer
-([find and customize
+recommends `$/`, which needs no checkout ([find and customize
 actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/find-and-customize-actions)).
-This repository keeps `./` because actionlint 1.7.12 rejects `$/`; the
-comment that says so is in `.github/workflows/bookstore-pipeline-check.yml`,
-lines 53 to 55. A `./` action is read from the checked-out workspace, so the
-caller checks out first. The action's own comment lists what it leaves out:
-the checkout, `harden-runner` (which must be the first step of the job, so
-it stays in the caller), secrets, and `golangci-lint` with everything from
-the scan stage on. It runs with whatever permissions the caller's job has.
+That page says the syntax is not available on GitHub Enterprise Server. The
+[GitHub changelog post for
+it](https://github.blog/changelog/2026-07-01-reference-same-repository-actions-with-self-repository-syntax/)
+says it needs runner 2.336.0 or newer. This repository keeps `./` because
+actionlint 1.7.12 rejects `$/`; the comment that says so is in
+`.github/workflows/bookstore-pipeline-check.yml`, lines 53 to 55. A `./`
+action is read from the checked-out workspace, so the caller checks out first.
+The action's own comment lists what it leaves out: the checkout,
+`harden-runner` (which must be the first step of the job, so it stays in the
+caller), secrets, and `golangci-lint` with everything from the scan stage on.
+It runs with whatever permissions the caller's job has.
 
 Lab step 2 then runs zizmor, the workflow linter, on the caller and the
 action:
@@ -648,8 +671,12 @@ No findings to report. Good job! (1 ignored, 2 suppressed)
 zizmor exit code: 0
 ```
 
-The ignored finding is the `self-repository` one above. Lab step 3 is
-deliberate. It writes the same kind of action with the input in `run:`:
+The ignored finding is the `self-repository` one above. The 2 suppressed are
+pedantic audits that zizmor hides by default, `anonymous-definition` and
+`concurrency-limits`, both on `ci.yml`; `--pedantic` shows them. The second is
+the one that asks a workflow for a `concurrency` key, which section 5
+explains. Lab step 3 is deliberate. It writes the same kind of action with the
+input in `run:`:
 
 ```bash
 zizmor --offline --no-progress --color never --format plain .github/actions/go-bad/action.yml 2>&1 | grep -v '^ INFO'
@@ -669,10 +696,12 @@ zizmor exit code: 14
 ```
 
 zizmor reports `template-injection` and exits with 14, the code for a
-high-severity finding. The `${{ }}` expansion is pasted into the script
-before the shell reads it, so a value with a `;` in it becomes a second
-command. The real action moves the input through `env:`, where the shell
-reads it as data, and lab step 2 is clean.
+high-severity finding. What is new here is where the expression sits: in a
+composite action's `run:`, an input is attacker-controllable whenever a caller
+passes it something an attacker controls, such as a PR title. The injection
+and the `env:` fix run in [Part 18 ch.08, Part
+1](../18-devsecops-practice/08-the-pipeline-as-a-target.md#part-1-template-injection-then-the-env-fix).
+The real action uses that fix, and lab step 2 is clean.
 
 Lab step 4 runs the caller with act:
 
@@ -685,30 +714,33 @@ grep -E '^\[ci/go\] +(⭐|✅|❌|🏁)|^\[ci/go\] +\| (ok|FAIL|--- FAIL)' "$wor
 ```
 act exit code: 0
 [ci/go] ⭐ Run Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [7.495362ms]
+[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [15.443593ms]
 [ci/go] ⭐ Run Main The steps every Go service shares, as one step
 [ci/go] ⭐ Run Main Set up Go from the module's go.mod
-[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [5.098363417s]
+[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [8.788202899s]
 [ci/go] ⭐ Run Main go mod download, go vet, go test
-[ci/go]   | ok      github.com/bookstore-platform/catalog   1.068s
-[ci/go]   ✅  Success - Main go mod download, go vet, go test [1m1.174830583s]
-[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m25.999624641s]
+[ci/go]   | ok      github.com/bookstore-platform/catalog   1.083s
+[ci/go]   ✅  Success - Main go mod download, go vet, go test [1m7.577479973s]
+[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m38.064809432s]
 [ci/go] 🏁  Job succeeded
 ```
 
-`$work` is the lab's temporary directory. `-P ubuntu-latest=-self-hosted`
-maps the job to the machine running the lab, so there is no container. act
-skipped the real `actions/checkout` and used the working tree it already
-had; the step took 7.5 ms. The action ran as one step, the outer line that
-ends at 1m26s, with the two steps of its `runs:` block inside it, and
-`go test` printed `ok github.com/bookstore-platform/catalog`. act is not
-GitHub. It has no OIDC and ignores several workflow keys, and
-[Part 18 ch.08](../18-devsecops-practice/08-the-pipeline-as-a-target.md)
-covers its limits.
+`$work` is the lab's temporary directory. `-P ubuntu-latest=-self-hosted` is
+act's host mode, with no container ([Part 18 ch.08, Part
+0](../18-devsecops-practice/08-the-pipeline-as-a-target.md#part-0-the-tools)
+explains it). act skipped the real `actions/checkout` and used the working
+tree it already had; the step took 15 ms. The action ran as one step, the
+outer line that ends at 1m38s, with the two steps of its `runs:` block inside
+it, and `go test` printed `ok github.com/bookstore-platform/catalog`. act is
+not GitHub: [Part 18
+ch.08](../18-devsecops-practice/08-the-pipeline-as-a-target.md#part-0-the-tools)
+lists what it leaves out.
 
 This section does not edit the three templates; changing the files the
 chapter walks through is the owner's call. As a snippet, this is the
-catalog `lint-test` job after the change:
+catalog `lint-test` job after the change. The action's default flags have no
+coverage, so the call passes the template's own flags, and `coverage.out`
+lands in `app/catalog`, the path the upload step reads:
 
 ```yaml
     steps:
@@ -720,12 +752,24 @@ catalog `lint-test` job after the change:
         uses: ./.github/actions/go-ci # zizmor: ignore[self-repository]
         with:
           working-directory: app/catalog
-      # golangci-lint and the steps after it stay in the job.
+          test-flags: >-
+            -short -race -count=1
+            -coverpkg=./... -coverprofile=coverage.out
+      # golangci-lint and the coverage upload-artifact step stay in the job.
 ```
+
+This is a trade-off, not a free refactor. The template runs `go vet`, then
+`golangci-lint`, then the tests, so a lint failure stops the job before the
+slow race-detector run. The action runs `go mod download`, `go vet` and
+`go test` in one step, so after the change the tests run before
+`golangci-lint`. A team that wants the cheap checks first splits the action
+into two, or keeps lint ahead of the call in its own job.
 
 ### 5. Concurrency groups and debug logging
 
-The chapter already sets a concurrency group. The `concurrency:` line of
+[Part 15 ch.01](01-pr-to-production-lifecycle.md) frames the loop that
+these runs sit inside. The chapter already sets a concurrency group. The
+`concurrency:` line of
 the skeleton under Quick Reference and the catalog template at line 105
 both put the ref in the group name and set `cancel-in-progress: true`. This
 section explains what that key does, and what the lab could and could not
@@ -735,7 +779,9 @@ The GitHub docs give these rules for a group:
 
 - At most one run in the group is running at a time.
 - By default, at most one run is pending. A newer pending run cancels the
-  older pending run. `queue: max` allows up to 100 pending runs.
+  older pending run. `queue: max` allows up to 100 pending runs, and the
+  docs say combining it with `cancel-in-progress: true` is a workflow
+  validation error.
 - `cancel-in-progress: true` also cancels the running run.
 - Group names are case-insensitive.
 - The group expression may use the `github`, `inputs`, `vars`, `needs`,
@@ -749,8 +795,18 @@ For CI, the group is the ref. A second push to a branch then replaces the
 first, so the checks on a PR always describe its latest commit. A deploy is
 different. A cancelled build can already have pushed an image without
 opening the promotion PR, which leaves a half-finished promotion. So a
-deploy group is keyed by environment, and `cancel-in-progress` is not set on
-it unless there is a written reason. The production notes repeat that.
+deploy group is keyed by what it deploys, the environment or the service,
+and `cancel-in-progress` is not set on it unless there is a written reason.
+The guide's own example is `.github/workflows/bookstore-release.yml`, lines
+91 to 93: `group: bookstore-release-${{ inputs.service }}` with
+`cancel-in-progress: false`.
+
+That is not the whole answer. By the docs' rule above, the default queue still
+holds one pending run, so a second dispatch for the same service replaces a
+first one that is still waiting. The waiting deploy is dropped, while nothing
+that is running is cancelled. If every deploy must run, in order, the group
+needs `queue: max`; the docs' own deploy example uses it. The production notes
+repeat that.
 
 Lab step 5 shows what act does with the same key. The lab's test workflow,
 `hold.yml`, has this key:
@@ -816,6 +872,16 @@ RUN_ID --debug` from the `gh` CLI. A re-run is allowed up to 30 days after
 the first run, and a run allows at most 50 re-runs
 ([re-run workflows and
 jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)).
+
+To re-run only what failed, add `--failed`: `gh run rerun RUN_ID --failed
+--debug`. `gh run rerun` also takes `-j JOB_ID` for one job, so `gh run
+rerun RUN_ID -j JOB_ID --debug` re-runs that job with debug on ([`gh run
+rerun`](https://cli.github.com/manual/gh_run_rerun)). The docs say that when
+you re-run failed jobs or a specific job, GitHub also re-runs the jobs that
+depend on them, and that the "Re-run failed jobs" menu entry has the same
+"Enable debug logging" checkbox as "Re-run all jobs". `--failed` needs a run
+that has failed jobs. The runner-side workflow succeeds, so for it the
+command is `gh run rerun RUN_ID --debug` alone.
 The runner-side workflow prints a `::debug::` line in its "Which run is
 this" step, which a plain run does not show, and its header comment says
 so. That line is what
@@ -872,9 +938,12 @@ git-cliff --config cliff.toml --unreleased --tag v0.2.0 2>&1 | grep -v -E '^$|IN
 - **orders:** Reject a negative quantity
 ```
 
-`--unreleased` lists the commits that are not in a release yet, and `--tag`
-labels them with a version without creating a tag. `--bumped-version` prints
-the next version:
+The commit dates in the fixture are fixed, but the date in the `## v0.2.0`
+heading is the day the lab ran, because git-cliff stamps a `--tag` on
+unreleased commits with the current time. A rerun on another day prints
+another date. `--unreleased` lists the commits that are not in a release yet,
+and `--tag` labels them with a version without creating a tag.
+`--bumped-version` prints the next version:
 
 ```bash
 git-cliff --config cliff.toml --bumped-version 2>/dev/null
@@ -900,12 +969,12 @@ echo "next version it proposes: $(git-cliff --config full-guide/examples/booksto
 
 <!-- gate: output -->
 ```
-commits since v1.0.0: 1060
+commits since v1.0.0: 1063
 lines in the notes it writes: 16
 next version it proposes: v1.0.1
 ```
 
-At the recording, 1060 commits sat between v1.0.0 and HEAD. Only 16 of them
+At the recording, 1063 commits sat between v1.0.0 and HEAD. Only 16 of them
 became lines in the notes, and the next version it proposed was v1.0.1. A
 changelog tool needs the convention before it can say anything useful. This
 config keeps conventional commits only, so the notes are short and true
@@ -986,7 +1055,10 @@ image: ghcr.io/abd-ulbasit/bookstore-orders@sha256:78ad1a65b964...
 The first line, `tag`, is the object type: an annotated tag, not a
 lightweight one. `git tag -a` makes that object, and the
 [git-tag manual](https://git-scm.com/docs/git-tag) says annotated tags are
-meant for release. The check passes:
+meant for release. A tag that records digests says what was released. It does
+not say that your pipeline built the image behind each digest; that is the
+signature and provenance check of [Part 15
+ch.03](03-image-signing-and-provenance.md). Here the tag check passes:
 
 ```bash
 tag_matches v0.2.0 && echo "v0.2.0: the tag records exactly the digests the pin file holds" || echo "v0.2.0: MISMATCH"
@@ -1024,9 +1096,19 @@ git-cliff --config cliff.toml --bumped-version 2>/dev/null
 v1.0.0
 ```
 
-The next version is v1.0.0, a major bump. All of the tags above live in the
-throwaway repository. The lab's own check shows that the guide repository
-has no `v0.2.0` tag, and it never ran `gh release`.
+The next version is v1.0.0, a major bump. This config has no `[bump]` table,
+so a breaking commit on 0.2.0 crosses from 0 to 1. SemVer says 1.0.0 defines
+the public API, so crossing to it should be a decision, not a side effect of
+one commit. A team that is not ready sets `breaking_always_bump_major = false`
+under `[bump]`; git-cliff's [bump
+configuration](https://git-cliff.org/docs/configuration/bump) says a breaking
+change then bumps the minor version while the major is 0, and
+`features_always_bump_minor = false` makes a feature bump the patch. Run
+outside the lab on this fixture, the two settings gave v0.3.0 and v0.2.1, so
+they are not in the recording. `ci/cliff.toml` carries the table as a comment.
+All of the tags above live in the throwaway repository. The lab's own check
+shows that the guide repository has no `v0.2.0` tag, and it never ran `gh
+release`.
 
 The author's reasoning, not from the docs: the tag belongs on the commit
 that merges the promotion PR
@@ -1180,6 +1262,11 @@ page. The lab did not run them.
 > **In production: do not set `cancel-in-progress: true` on a group that
 > deploys without writing down why.** A cancelled deploy can stop halfway
 > through a promotion. Put the reason in the workflow file, next to the key.
+> `cancel-in-progress: false` alone still drops a waiting deploy: the
+> default queue keeps one pending run and replaces an older pending one.
+> Use `queue: max` when every deploy must run, in order. It cannot be
+> combined with `cancel-in-progress: true`. `bookstore-release.yml` shows
+> the group; it does not set `queue`.
 
 > **In production: alert on workflow *infrastructure* failures, not just
 > test failures.** A workflow that fails at "Configure AWS credentials" has
@@ -1208,8 +1295,8 @@ The lab did not run these. Each claim here is cited and not shown.
   concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
   and [events that trigger
   workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows).
-- **`gh run rerun RUN_ID --debug` and step debug logging.** They need the
-  runner-side workflow on the default branch too. The sources are
+- **`gh run rerun RUN_ID --debug`, `--failed` and step debug logging.** They
+  need the runner-side workflow on the default branch too. The sources are
   [re-run workflows and
   jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
   and [enable debug
@@ -1224,13 +1311,18 @@ The lab did not run these. Each claim here is cited and not shown.
   and the [immutable releases
   page](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases).
 - **The `uses: $/path` form of a local action.** This repository keeps `./`
-  with a zizmor ignore, because actionlint 1.7.12 rejects `$/`. The source
-  is [find and customize
+  with a zizmor ignore, because actionlint 1.7.12 rejects `$/`. The
+  recommendation, and that it is not available on GitHub Enterprise Server,
+  come from [find and customize
   actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/find-and-customize-actions).
+  The runner version, 2.336.0 or newer, comes from the [changelog
+  post](https://github.blog/changelog/2026-07-01-reference-same-repository-actions-with-self-repository-syntax/).
 - **act in Docker-container mode, and `harden-runner` under act.** The lab
-  tried Docker mode once on a Mac. The image pull took about 4 minutes under
-  Rosetta, so the lab uses host mode, and the chapter claims nothing about
-  either. act's limits are on its [not
+  uses host mode because the medium image act pulls by default, the
+  `catthehacker/ubuntu` `act-24.04` image, is 560 MiB compressed (2.32 GB
+  unpacked), and the chapter claims nothing about either mode beyond that.
+  The act default is on its [runners
+  page](https://nektosact.com/usage/runners.html). act's limits are on its [not
   supported](https://nektosact.com/not_supported.html) page.
 - **`docker stats` for node containers.** There is no cluster and no
   container, so the footprint step prints disk use, `/proc/pressure/memory`
@@ -1288,6 +1380,11 @@ git for-each-ref refs/tags/v0.2.0 --format='%(contents)' | sed 's/@sha256:\(.\{1
 gh workflow run lab-15-02-runner-side.yml --ref main
 gh run list --workflow lab-15-02-runner-side.yml --limit 2 --json databaseId,status,conclusion
 gh run rerun RUN_ID --debug
+
+# Not run: re-run only the failed jobs of a failed run, or one job, with
+# debug on. The jobs that depend on them re-run too:
+gh run rerun RUN_ID --failed --debug
+gh run rerun RUN_ID -j JOB_ID --debug
 ```
 
 Minimal workflow skeleton (the shape; full file in

@@ -23,6 +23,10 @@ name: lab-15-02-runner-side
 #
 #   gh run rerun RUN_ID --debug
 #
+# `gh run rerun RUN_ID --failed --debug` re-runs only the failed jobs (and the
+# jobs that depend on them) of a run that has some. This workflow succeeds, so
+# use --debug alone here.
+#
 # It touches nothing outside this repository, holds no secret, creates no tag,
 # no release and no cloud object, and reads the repository with contents: read.
 # It is dispatch-only, so it runs by hand once the file is on the default
