@@ -1,0 +1,36 @@
+# Host configuration for one running node: one sysctl value, set the way a
+# fleet playbook would set it. Run twice: the first run changes the node, the
+# second changes nothing.
+- name: Bootstrap Python on a node that has none
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Install python3 when it is missing (raw needs no Python on the node)
+      ansible.builtin.raw: >-
+        test -x /usr/bin/python3 ||
+        { apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 && echo INSTALLED; }
+      register: bootstrap
+      changed_when: "'INSTALLED' in bootstrap.stdout"
+
+- name: Set the keepalive time on the node
+  hosts: nodes
+  gather_facts: false
+  vars:
+    keepalive: "300"
+  tasks:
+    - name: Persist the value for the next boot
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/92-keepalive.conf
+        content: "net.ipv4.tcp_keepalive_time = {{ keepalive }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Read the live value
+      ansible.builtin.command: sysctl -n net.ipv4.tcp_keepalive_time
+      register: live
+      changed_when: false
+
+    - name: Apply it now when it differs
+      ansible.builtin.command: sysctl -w net.ipv4.tcp_keepalive_time={{ keepalive }}
+      when: live.stdout != keepalive

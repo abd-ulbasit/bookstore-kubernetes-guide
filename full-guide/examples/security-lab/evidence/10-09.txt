@@ -1,0 +1,369 @@
+# Runner recording for 10-cloud-and-managed-kubernetes/09-terraform-modules-and-node-images.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50847643881 (attempt 1)
+# Commit: fd003cf508099219ac8ce232eb5a3fd7638b0ed1
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/10-09.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 0: the tools, at pinned releases, each checked against a published checksum
+verified tf.zip sha256 c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+verified tofu.zip sha256 8b3aaaedb04ee0744419d9af85b19f86f7c2e9573c1624bb6cadd3d7ed4634db
+verified tflint.zip sha256 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
+verified docs.tgz sha256 246f1a3211c9dbbed4c4af82b856dbd40acda78816ac8cdb5203c2869b659c76
+verified packer.zip sha256 9d625866a239583652e6ea210234abfd6416a27459cd482e5a03a845b9726d6c
+verified plugin.zip sha256 a91ee2d2f066bed7f8912e5f8d6bb0204df7e07bcbc6723e03b8b4d6437d790f
+verified bin/kind sha256 aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+verified lif.tgz sha256 cbb9e86c5b1720df21e940cedcd2f3e1226c38262623e090a883712610733851
+verified docker-col.tgz sha256 d8aed3c4f2abe9db0d5495baefa4abdf6cba2a62e43119636af06dd819a75700
+
+$ terraform version | head -1; tofu version | head -1; tflint --version | head -1
+terraform-docs --version; packer version; kind version
+ansible --version | head -1; pre-commit --version; ansible-galaxy collection list 2>/dev/null | grep community
+Terraform v1.17.3
+OpenTofu v1.13.12
+TFLint version 0.66.0
+terraform-docs version v0.25.1 d73141f linux/amd64
+Packer v1.16.3
+kind v0.33.0 go1.26.7 linux/amd64
+ansible [core 2.22.1]
+pre-commit 4.7.0
+community.docker                         5.4.2  
+community.library_inventory_filtering_v1 1.1.5  
+
+## part 1: a module made usable
+## step 1: the module is a directory with the standard files, and its own examples and tests
+$ find modules/cluster -type f -not -path '*/.terraform/*' | sort
+modules/cluster/.gitignore
+modules/cluster/.terraform-docs.yml
+modules/cluster/.tflint.hcl
+modules/cluster/README.md
+modules/cluster/examples/basic/main.tf
+modules/cluster/examples/complete/main.tf
+modules/cluster/main.tf
+modules/cluster/outputs.tf
+modules/cluster/tests/module.tftest.hcl
+modules/cluster/variables.tf
+modules/cluster/versions.tf
+
+## step 2: terraform init, then tflint with the terraform ruleset set to "all"
+$ terraform -chdir=modules/cluster init -no-color 2>&1 | grep -E 'Installed|Using|Terraform has been' | sed 's/^- //'
+tflint --chdir=modules/cluster --format compact; echo "tflint exit=$?"
+Installed hashicorp/time v0.14.2 (signed by HashiCorp)
+Installed hashicorp/tls v4.4.2 (signed by HashiCorp)
+Installed hashicorp/null v3.3.2 (signed by HashiCorp)
+Installed hashicorp/cloudinit v2.4.1 (signed by HashiCorp)
+Installed hashicorp/aws v5.100.0 (signed by HashiCorp)
+Terraform has been successfully initialized!
+tflint exit=0
+
+## step 3: terraform-docs fills the README. Before it runs, the check fails (deliberate: a stale README)
+$ terraform-docs modules/cluster --output-check; echo "exit=$?"
+terraform-docs modules/cluster
+terraform-docs modules/cluster --output-check; echo "exit=$?"
+grep -c '^| <a name' modules/cluster/README.md
+grep -A4 '## Inputs' modules/cluster/README.md | cut -c1-150
+Error: modules/cluster/README.md is out of date
+exit=1
+modules/cluster/README.md updated successfully
+modules/cluster/README.md is up to date
+exit=0
+21
+## Inputs
+
+| Name | Description | Type | Default | Required |
+| ---- | ----------- | ---- | ------- | :------: |
+| <a name="input_cluster_name"></a> [cluster\_name](#input\_cluster\_name) | Name of the EKS cluster, unique per account and region. Also the prefix o
+
+## step 4: terraform test, one run per example on mock providers (10.07 Part 3 explains the mock)
+$ terraform -chdir=modules/cluster test -no-color
+tests/module.tftest.hcl... in progress
+  run "basic_example"... pass
+  run "complete_example"... pass
+  run "defaults_plan"... pass
+  run "public_endpoint_without_cidrs_is_refused"... pass
+  run "open_world_cidr_is_refused"... pass
+tests/module.tftest.hcl... tearing down
+tests/module.tftest.hcl... pass
+
+Success! 5 passed, 0 failed.
+
+check ok: the module tests pass on Terraform 1.17.3
+
+## step 5: commit, tag v1.0.0, and consume the tag from a separate root
+$ grep -n 'ref=' main.tf
+terraform init -no-color 2>&1 | grep -E 'Downloading git|Terraform has been'
+terraform test -no-color
+16:  source = "git::file:///tmp/tmp.lPqehDHoH7/repo//modules/cluster?ref=v1.0.0"
+Downloading git::file:///tmp/tmp.lPqehDHoH7/repo?ref=v1.0.0 for cluster...
+Terraform has been successfully initialized!
+tests/consumer.tftest.hcl... in progress
+  run "reads_the_outputs_it_depends_on"... pass
+tests/consumer.tftest.hcl... tearing down
+tests/consumer.tftest.hcl... pass
+
+Success! 1 passed, 0 failed.
+
+check ok: the consumer test passes against v1.0.0
+
+## step 6: a planted breaking change (deliberate): kubeconfig_command is renamed kubeconfig, and the author tags it as a minor release
+$ git diff --stat | tail -1
+terraform -chdir=modules/cluster test -no-color 2>&1 | grep -E 'Error|Unsupported|fail|Failure' | sort | uniq -c
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+      1   run "basic_example"... fail
+      1 Error: Unsupported attribute
+      1 Failure! 0 passed, 1 failed, 4 skipped.
+      1 tests/module.tftest.hcl... fail
+
+check ok: the module's own tests catch the rename
+
+$ grep -n 'ref=' main.tf
+terraform init -upgrade -no-color 2>&1 | grep -E 'Downloading git|Terraform has been'
+terraform test -no-color 2>&1 | grep -E 'Error|Unsupported|does not have|fail|Failure' | sort | uniq -c
+16:  source = "git::file:///tmp/tmp.lPqehDHoH7/repo//modules/cluster?ref=v1.1.0"
+Downloading git::file:///tmp/tmp.lPqehDHoH7/repo?ref=v1.1.0 for cluster...
+Terraform has been successfully initialized!
+      1   run "reads_the_outputs_it_depends_on"... fail
+      1 Error: Unsupported attribute
+      1 Failure! 0 passed, 1 failed.
+      1 This object does not have an attribute named "kubeconfig_command".
+      1 tests/consumer.tftest.hcl... fail
+
+check ok: the consumer's test catches the tag it should not take
+
+## part 2: pre-commit runs fmt, validate, tflint and terraform-docs
+## step 7: all four hooks pass on the tagged module
+$ pre-commit run --all-files
+terraform fmt............................................................Passed
+terraform validate.......................................................Passed
+tflint...................................................................Passed
+terraform-docs (fails if README is stale)................................Passed
+
+check ok: pre-commit passes on v1.0.0
+
+## step 8: a badly formatted file stops the commit (deliberate)
+$ pre-commit run --all-files 2>&1 | grep -E 'Passed|Failed|^[+-] +required_version'
+terraform fmt............................................................Failed
+-  required_version   = ">= 1.9.0, < 2.0.0"
++  required_version = ">= 1.9.0, < 2.0.0"
+terraform validate.......................................................Passed
+tflint...................................................................Passed
+terraform-docs (fails if README is stale)................................Passed
+
+check ok: pre-commit refuses an unformatted file
+
+## part 3: an apply against an emulator (moto, 5.2.7). This is emulation, not AWS.
+## step 9: apply a bucket, versioning, a public access block, a role, an inline policy and a bucket policy
+$ terraform init -no-color 2>&1 | grep -E 'Terraform has been'
+terraform apply -auto-approve -no-color 2>&1 | grep -E 'Creation complete|Apply complete'
+terraform state list | grep -v '^data\.'
+docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' p10-09-moto
+Terraform has been successfully initialized!
+aws_iam_role.reader: Creation complete after 0s [id=p10-09-artifact-reader]
+aws_s3_bucket.artifacts: Creation complete after 0s [id=p10-09-artifacts]
+aws_s3_bucket_public_access_block.artifacts: Creation complete after 0s [id=p10-09-artifacts]
+aws_iam_role_policy.read: Creation complete after 0s [id=p10-09-artifact-reader:read-artifacts]
+aws_s3_bucket_policy.tls_only: Creation complete after 0s [id=p10-09-artifacts]
+aws_s3_bucket_versioning.artifacts: Creation complete after 1s [id=p10-09-artifacts]
+Apply complete! Resources: 6 added, 0 changed, 0 destroyed.
+aws_iam_role.reader
+aws_iam_role_policy.read
+aws_s3_bucket.artifacts
+aws_s3_bucket_policy.tls_only
+aws_s3_bucket_public_access_block.artifacts
+aws_s3_bucket_versioning.artifacts
+p10-09-moto 71.69MiB / 512MiB
+
+check ok: six resources applied to moto
+
+## step 10: what the emulator gets wrong (the bucket denies plain HTTP; moto 5.2.7 ignores the condition)
+$ docker exec -i p10-09-moto python - < "$work/probe.py"
+no policy, plain http:                               200
+deny when not TLS, plain http (AWS: denied):         403
+deny when TLS, plain http (AWS: no deny applies):    403
+
+## step 11: destroy, and confirm nothing is left in the emulator
+$ terraform destroy -auto-approve -no-color 2>&1 | grep -E 'Destroy complete'
+terraform state list | wc -l
+docker exec p10-09-moto python -c "import boto3; print('buckets left:', len(boto3.client('s3', endpoint_url='http://localhost:5000', aws_access_key_id='test', aws_secret_access_key='test', region_name='us-east-1').list_buckets()['Buckets']))"
+Destroy complete! Resources: 5 destroyed.
+0
+buckets left: 0
+
+check ok: state is empty after destroy
+
+## part 4: OpenTofu 1.13.12
+## step 12: the same module tests, unchanged, under tofu test
+$ tofu -chdir=tofu-cluster init -no-color 2>&1 | grep -E 'OpenTofu has been'
+tofu -chdir=tofu-cluster test -no-color 2>&1 | grep -E '^  run|^Success|^Failure|^tests'
+OpenTofu has been successfully initialized!
+tests/module.tftest.hcl... pass
+  run "basic_example"... pass
+  run "complete_example"... pass
+  run "defaults_plan"... pass
+  run "public_endpoint_without_cidrs_is_refused"... pass
+  run "open_world_cidr_is_refused"... pass
+Success! 5 passed, 0 failed.
+
+check ok: the module tests pass on OpenTofu 1.13.12
+
+## step 12b: the same file without its four mock_resource defaults. Terraform passes, OpenTofu fails (deliberate)
+$ terraform -chdir=terraform-bare test -no-color 2>&1 | grep -E '^Success|^Failure'
+tofu -chdir=tofu-bare test -no-color 2>&1 | grep -E 'invalid ARN|^Failure|^Success' | sed -E 's/\([A-Za-z0-9]+\)/(random)/' | sort | uniq -c
+Success! 5 passed, 0 failed.
+      2 Error: "policy_arn" (random) is an invalid ARN: arn: invalid prefix
+      1 Error: "role_arn" (random) is an invalid ARN: arn: invalid prefix
+      1 Failure! 0 passed, 1 failed, 4 skipped.
+
+## step 13: a test with override_during (Terraform 1.11 and later) runs on Terraform and is refused by OpenTofu (deliberate)
+$ terraform -chdir=diverge init -no-color 2>&1 | grep -E 'Terraform has been'
+terraform -chdir=diverge test -no-color 2>&1 | grep -E '^  run|^Success|^Failure|Unsupported|not expected'
+tofu -chdir=diverge init -no-color 2>&1 | grep -E 'OpenTofu has been'
+tofu -chdir=diverge test -no-color 2>&1 | grep -E '^  run|^Success|^Failure|Unsupported|not expected'
+Terraform has been successfully initialized!
+  run "override_during_plan"... pass
+Success! 1 passed, 0 failed.
+Error: Unsupported argument
+An argument named "override_during" is not expected here.
+
+## step 14: state encryption: OpenTofu writes the state encrypted, Terraform has no such block
+$ tofu init -no-color 2>&1 | grep -E 'OpenTofu has been'
+tofu apply -auto-approve -no-color 2>&1 | grep -E 'Apply complete'
+jq -r 'keys | join(" ")' terraform.tfstate
+echo "plaintext hits in the state file: $(grep -c bookstore-secret-value terraform.tfstate)"
+tofu state list
+terraform validate -no-color 2>&1 | grep -E 'Error|Unsupported block' | head -2
+OpenTofu has been successfully initialized!
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
+encrypted_data encryption_version lineage meta serial
+plaintext hits in the state file: 0
+terraform_data.note
+Error: Unsupported block type
+
+check ok: the encrypted state file holds no plaintext
+
+## part 5: AWS CDK, synthesised offline
+verified aws-cdk-2.1151.0.tgz sha512-4oR/AQfajnFs5x69z/u6qgsimrG9Wv5feqjCqnhIbdojRqJKnAJBW8lqFgV/+7BWfptKlZyBy
+verified aws-cdk-lib-2.279.0.tgz sha512-beYzen9rzw7GAtLypYJAC3jEGlH9jLtI0bx/dHt2EP74nZhvd3dJGSsUGSfxYRPzMo1Zng
+verified constructs-10.8.1.tgz sha512-98yGXYyhePqPYh3cYu8nzBERmAhC0DONe3UD03okK0nehZ7hYP4wgZuf02a04+uOWxnTJ5Rp
+## step 15: cdk synth needs no AWS account: the stack names its account and region
+$ npx --no-install cdk --version
+npx --no-install cdk synth --app 'node app.js' -o cdk.out --no-version-reporting --no-notices --quiet; echo "exit=$?"
+jq -r '.Resources | to_entries[] | "\(.value.Type)  \(.key)"' cdk.out/artifacts.template.json
+2.1151.0 (build a163dc3)
+87 feature flags are not configured. Run 'cdk flags --unstable=flags' to learn more.
+exit=0
+AWS::S3::Bucket  Artifacts82DD59A1
+AWS::S3::BucketPolicy  ArtifactsPolicy6E9058CC
+AWS::IAM::Role  ReaderF7BF189D
+AWS::IAM::Policy  ReaderDefaultPolicy151F3818
+
+## step 16: what a reviewer reads in the template: the policy grantRead wrote, against the one Terraform wrote
+$ jq -c '.Resources | to_entries[] | select(.value.Type == "AWS::IAM::Policy") | .value.Properties.PolicyDocument.Statement[] | {Action}' cdk.out/artifacts.template.json
+jq -c '.Resources | to_entries[] | select(.value.Type == "AWS::S3::BucketPolicy") | .value.Properties.PolicyDocument.Statement[] | {Effect, Action, Condition}' cdk.out/artifacts.template.json
+{"Action":["s3:GetObject*","s3:GetBucket*","s3:List*"]}
+{"Effect":"Deny","Action":"s3:*","Condition":{"Bool":{"aws:SecureTransport":"false"}}}
+
+check ok: cdk synth wrote a template with a bucket and a role
+
+## part 6: node images and host configuration
+## step 17: Packer builds an image from an HCL template (a container image stands in for a machine image)
+$ packer validate node.pkr.hcl
+packer build node.pkr.hcl 2>&1 | grep -E 'Pulling Docker image|Provisioning with|Committing|Tagging image|Imported Docker image: p10|Builds finished' | cut -c1-150
+docker run --rm "p10-09/node-image:0.1.0" sh -c 'cloud-init --version; dpkg-query -W chrony cloud-init-base'
+The configuration is valid.
+==> node-image.docker.node: Pulling Docker image: ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+==> node-image.docker.node: Provisioning with shell script: /tmp/packer-shell3768785435
+==> node-image.docker.node: Committing the container
+==> node-image.docker.node (docker-tag): Tagging image: sha256:ef09069aed37f1e213d1159a88cf964330f2738cc2a30d848a7d170186bcbd1a
+==> Builds finished. The artifacts of successful builds are:
+--> node-image.docker.node: Imported Docker image: p10-09/node-image:0.1.0 with tags p10-09/node-image:0.1.0
+/usr/bin/cloud-init 26.2-0ubuntu1~26.04.3
+chrony  4.8-2ubuntu1
+cloud-init-base 26.2-0ubuntu1~26.04.3
+
+check ok: Packer built the image
+
+## step 18: cloud-init schema on a good user-data file, then on one with a planted typo (deliberate)
+$ ci < user-data.yaml
+ci < user-data-bad.yaml
+Valid schema /tmp/user-data
+exit=0
+Invalid user-data /tmp/user-data
+Error: Cloud config schema errors: write_files.0: Additional properties are not allowed ('permission' was unexpected)
+
+Error: Invalid schema: user-data
+
+exit=1
+
+check ok: cloud-init schema refuses the typo
+
+## step 19: a one-node kind cluster, to give Ansible a node to configure
+$ kind create cluster --config "$work/kind.yaml" --kubeconfig "$KUBECONFIG" --wait 180s 2>&1 | grep -E 'Ready|Set kubectl|Thanks'
+kubectl config current-context
+kubectl get nodes --no-headers | awk '{print $1, $2}'
+ • Waiting ≤ 3m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 3m0s for control-plane = Ready ⏳
+ • Ready after 18s 💚
+Set kubectl context to "kind-p10-09-node"
+kind-p10-09-node
+p10-09-node-control-plane Ready
+
+## step 20: ansible-playbook twice against the node container, over community.docker.docker
+$ ansible-playbook -i inventory.ini playbook.yml 2>&1 | grep -E '^(PLAY RECAP|TASK|ok:|changed:|skipping:|p10-09)' | sed 's/  *: /: /; s/ *unreachable.*//'
+TASK [Install python3 when it is missing (raw needs no Python on the node)] ****
+changed: [p10-09-node-control-plane]
+TASK [Persist the value for the next boot] *************************************
+changed: [p10-09-node-control-plane]
+TASK [Read the live value] *****************************************************
+ok: [p10-09-node-control-plane]
+TASK [Apply it now when it differs] ********************************************
+changed: [p10-09-node-control-plane]
+PLAY RECAP *********************************************************************
+p10-09-node-control-plane: ok=4    changed=3
+
+$ ansible-playbook -i inventory.ini playbook.yml 2>&1 | grep -E '^(PLAY RECAP|TASK|ok:|changed:|skipping:|p10-09)' | sed 's/  *: /: /; s/ *unreachable.*//'
+docker exec p10-09-node-control-plane sysctl net.ipv4.tcp_keepalive_time
+TASK [Install python3 when it is missing (raw needs no Python on the node)] ****
+ok: [p10-09-node-control-plane]
+TASK [Persist the value for the next boot] *************************************
+ok: [p10-09-node-control-plane]
+TASK [Read the live value] *****************************************************
+ok: [p10-09-node-control-plane]
+TASK [Apply it now when it differs] ********************************************
+skipping: [p10-09-node-control-plane]
+PLAY RECAP *********************************************************************
+p10-09-node-control-plane: ok=3    changed=0
+net.ipv4.tcp_keepalive_time = 300
+
+check ok: the second ansible run changes nothing
+
+## step 21: the footprint of this lab on the machine that runs it
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' p10-09-node-control-plane
+for e in terraform tofu; do d=repo/modules/cluster; [ $e = tofu ] && d=tofu-cluster; peak_rss $e -chdir="$work/$d" test -no-color; done
+free -m 2>/dev/null | head -2
+cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+du -sh "$work/cache-tf" "$work/cache-tofu" "$work/cdk/node_modules" | sed "s#$work/##"
+docker images p10-09/node-image --format 'node image {{.Tag}}: {{.Size}}'
+p10-09-node-control-plane 519.1MiB / 15.33GiB
+terraform -chdir=/tmp/tmp.lPqehDHoH7/repo/modules/cluster: peak resident set 353 MiB, exit 0
+tofu -chdir=/tmp/tmp.lPqehDHoH7/tofu-cluster: peak resident set 307 MiB, exit 0
+               total        used        free      shared  buff/cache   available
+Mem:           15700        2096        5416          57        8580       13603
+some avg10=0.00 avg60=0.00 avg300=0.00 total=7
+full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+745M    cache-tf
+747M    cache-tofu
+230M    cdk/node_modules
+node image 0.1.0: 371MB
+
+## summary
+elapsed: 4 minutes
+checks failed: 0

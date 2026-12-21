@@ -1009,6 +1009,10 @@ Which one? [14.01][ch-14-01] gives the rule for Terragrunt. An HCP Terraform
 shop that wants one deployment per environment, each with its own state, gets
 that shape from Stacks.
 
+Writing a module that others consume, running it under OpenTofu, and reading
+the same bucket in Pulumi and AWS CDK are [10.09][ch-10-09]. `terraform test`
+with a mock provider is [10.07 Part 3][ch-10-07-p3].
+
 #### Cited, not run
 
 These claims come from upstream documentation, checked 2026-12-18. No lab
@@ -1035,6 +1039,8 @@ step ran them:
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50325857102
 [ch-14-01]: ../14-eks-in-production-a-to-z/01-terraform-state-in-production.md
 [ch-10-07]: 07-iac-scanning-and-cloud-iam-guardrails.md
+[ch-10-07-p3]: 07-iac-scanning-and-cloud-iam-guardrails.md#part-3-terraform-test-with-a-mock-provider
+[ch-10-09]: 09-terraform-modules-and-node-images.md
 [local-backend]: https://developer.hashicorp.com/terraform/language/backend/local
 [ch-14-07]: ../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md
 [ch-18-05]: ../18-devsecops-practice/05-dependency-attacks-and-update-automation.md

@@ -1,0 +1,2 @@
+ansible-core==2.22.1
+pre-commit==4.7.0

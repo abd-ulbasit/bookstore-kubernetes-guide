@@ -1,0 +1,11 @@
+#cloud-config
+# First-boot configuration for one node: runs once, as root, before anything else.
+package_update: false
+write_files:
+  - path: /etc/sysctl.d/91-first-boot.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      net.ipv4.tcp_keepalive_time = 300
+runcmd:
+  - [sysctl, --system]
