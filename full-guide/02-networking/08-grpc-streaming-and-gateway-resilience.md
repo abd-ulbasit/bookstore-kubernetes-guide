@@ -139,9 +139,9 @@ running. The step numbers refer to the lab transcript.
 |---|---|---|
 | Pinned load: one HTTP/2 connection sends every RPC to one Pod, and an uneven rollout leaves old connections where they were (steps 5, 8) | A GRPCRoute on the gateway balances each call. A server-side maximum connection age makes clients reconnect and balance again | [02.05](05-gateway-api.md) |
 | A stream that stopped early and is taken for a finished one: `done_event=False` on every stopped stream, with `http_end=cut (IncompleteRead)` for some and `http_end=clean` for the deliberate `bye` (steps 9, 13, 14) | Explicit route and idle timers, a bye event from the server before it stops, and a client check on the stream's own final event | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
-| Retry storm: three retries on 5xx turn 400 client requests into 1600 backend requests (step 16) | A retry budget at 20 percent of concurrent requests, which brings it to 488 (step 17) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
-| Retries at three layers multiply: 27 requests at the backend for one client request (step 20e) | Retry at one layer, and put a budget at each ([step 20f](#step-20f-a-retry-budget-at-every-layer)) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
-| A request outlives its caller: 10 calls left 30 tries and 150.0 s of backend work (step 20d) | Pass the remaining time on in a header, and stop when it is gone | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
+| Retry storm: three retries on 5xx turn 400 client requests into 1600 backend requests (step 16) | A retry budget at 20 percent of concurrent requests, which brings it to 488 (step 17) | [Handling overload][sre-overload] |
+| Retries at three layers multiply: 27 requests at the backend for one client request (step 20e) | Retry at one layer; where a layer must retry, give it a budget ([step 20f](#step-20f-a-retry-budget-at-every-layer)) | [Handling overload][sre-overload] |
+| A request outlives its caller: 10 calls left 30 tries and 150.0 s of backend work (step 20d) | Pass the remaining time on in a header, and stop when it is gone | [gRPC deadlines][grpc-deadlines], [Addressing cascading failures][sre] |
 | A bad Pod serves a share of traffic: 168 of the 468 upstream requests went to it (step 18) | Passive health checking ejects a Pod after consecutive 5xx responses; the bad Pod then got 4 of 304 (step 19) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
 | Unbounded streams hold gateway resources (steps 9 to 11) | Set the route timeout on purpose, and set a stream idle timeout beside it | [02.05](05-gateway-api.md) |
 | Plaintext h2c between gateway and backend (cited, not run) | Declare the protocol with `appProtocol: kubernetes.io/h2c` only where the backend speaks cleartext HTTP/2, and encrypt the hop with BackendTLSPolicy. Not run in this chapter | [Service appProtocol][app-proto] |
@@ -2290,14 +2290,30 @@ single request.
 ### Part C, second half: jitter, deadlines and amplification (steps 20a to 20h)
 
 The first half of Part C counted one layer of retries. This half is a second
-script, `labs/02-08-retries.sh`, run with `bash` on a fresh kind cluster of its
-own. It refuses the same clusters as the first script and exits with status 2
-on the same conditions. It uses the same Envoy Gateway, v1.10.1. Step 20a
-checks the install file against its pin and the digest GitHub publishes before
-anything is applied, as step 1 does.
+script,
+[`labs/02-08-retries.sh`](../examples/security-lab/labs/02-08-retries.sh),
+that needs a fresh kind cluster of its own. It refuses the same clusters as
+the first script and exits with status 2 on the same conditions. It uses the
+same Envoy Gateway, v1.10.1. Step 20a checks the install file against its pin
+and the digest GitHub publishes before anything is applied, as step 1 does.
 
-Step 20b builds the namespace `p02-08-retries`, which is restricted, and a load
-client `lg`. It also builds one backend, six second-hop servers (`api1`,
+**Run it.** The script refuses a cluster that already has a Gateway API CRD.
+The first script installs those CRDs and removes them when it ends, so the
+cluster of the first script can be used again only after that script has
+finished and cleaned up. The simplest course is to delete that cluster and
+make a new one. As before, the cluster config mounts a file by a path relative
+to `full-guide/`, so create the cluster from there and run the script from the
+repository root:
+
+```bash
+(cd full-guide && kind create cluster --name bookstore \
+  --config examples/security-lab/kind/cluster-restricted-default.yaml)
+bash full-guide/examples/security-lab/labs/02-08-retries.sh
+kind delete cluster --name bookstore
+```
+
+Step 20b builds the namespace `p02-08-retries`, which is restricted, and a
+load client `lg`. It also builds one backend, six second-hop servers (`api1`,
 `api3`, `api4`, `apib`, `apid0` and `apid1`) that differ only in their
 environment, one Gateway, five HTTPRoutes (`a1`, `g3`, `all3`, `all4` and
 `bud`) and four BackendTrafficPolicies. The backend counts the requests it
@@ -2354,8 +2370,9 @@ g3       g3      2         <none>
 The first attempt of each client is one burst by definition, so the lab counts
 retries only. Here sixty clients make five attempts each against a backend
 that fails every call. The backoff base is 1 s and the cap is 8 s. Full jitter
-means a wait drawn uniformly between 0 and min(cap, base x 2^n), where n is
-the retry number.
+means a wait drawn uniformly between 0 and min(cap, base x 2^n), where n is 0
+for the wait before the first retry, so that wait is drawn from 0 to base.
+This is the lab's own scheme, and it differs from Envoy's, described below.
 
 ```bash
 lg herd 60 5 1.0 8 nojitter
@@ -2384,11 +2401,12 @@ retries. With full jitter the busiest window holds 13, and the retries reach
 86 of the 100 ms buckets instead of 7. The busiest window with jitter was 12
 to 16 across the three runs of the script.
 
-Envoy Gateway's own retry backoff is already fully jittered. Its default base
-interval is 25 ms, so the first retry waits between 0 and 24 ms
-([router filter][envoy-router]). Steps 16 and 17 used that backoff. This step
-did not read the delays Envoy computed, and it sets its backoff in the client,
-not in the proxy.
+Envoy Gateway's own retry backoff is already fully jittered. Envoy draws the
+wait before retry N from 0 to (2^N - 1) x base, a different formula from the
+lab's. Its default base interval is 25 ms, so the first retry waits
+between 0 and 24 ms ([router filter][envoy-router]). Steps 16 and 17 used that
+backoff. This step did not read the delays Envoy computed, and it sets its
+backoff in the client, not in the proxy.
 
 The limit is that every client makes the same number of attempts here. Jitter
 spreads the attempts that happen, and it does not reduce how many there are.
@@ -2404,9 +2422,9 @@ ends ([gRPC deadlines][grpc-deadlines]). In this step the client has a
 patience of 1 s, and it sends the time it has left in the `X-Deadline-Ms`
 header. Two second hops answer the same calls. `apid0` (`PROPAGATE` 0) ignores
 the header and tries three times, with 3 s per try. `apid1` (`PROPAGATE` 1)
-gives each try the time left less 100 ms, and it passes the rest on less 50 ms.
-The backend stops at that time and answers 504. The backend hangs for 5 s, so
-without a stop time it works the full 5 s on every try.
+gives each try the time left less 100 ms, and it passes the rest on less 50
+ms. The backend stops at that time and answers 504. The backend hangs for 5 s,
+so without a stop time it works the full 5 s on every try.
 
 The budget is arithmetic. The client's 1000 ms, less a 100 ms reserve, leaves
 about 900 ms for the first try. The trail below reports `allowed 899 ms`,
@@ -2461,21 +2479,30 @@ lg stats
 backend started=10 busy=8.5 s aborted=10
 ```
 
-Without the header, the client saw `client timeout` for all ten calls, at 1.0 s
-each. The backend still did the work: 30 tries of 5 s each, which is 150.0 s
-for ten calls that nobody waited for. With the header, the client got a 504 at
-0.9 s. The trail of one call shows that the first try was allowed 899 ms and
-got a 504 after 851 ms, and that the second try was not made because no time
-was left. The backend started 10 tries and worked for 8.5 s, which is ten times
-about 850 ms. It abandoned all ten.
+The client sends `X-Deadline-Ms` on every call, to both second hops. The
+difference is whether the second hop passes the deadline on. When the second
+hop ignored the header (`apid0`), the client saw `client timeout` for all ten
+calls, at 1.0 s each. The backend still did the work: 30 tries of 5 s each,
+which is 150.0 s for ten calls that nobody waited for. When the second hop
+passed the deadline on (`apid1`), the client got a 504 at 0.9 s. The trail of
+one call shows that the first try was allowed 899 ms and got a 504 after 851
+ms, and that the second try was not made because no time was left. The backend
+started 10 tries and worked for 8.5 s, which is ten times about 850 ms. It
+abandoned all ten.
+
+The 150.0 s depends partly on this backend, which never checks whether the
+caller is still there. That is common for plain HTTP handlers. A gRPC server
+is told when the caller's deadline passes and can stop its own work. An
+explicit deadline still helps when a hop retries or fans out, because the
+next hop needs to know how much time is left.
 
 Three sources frame this. gRPC can pass a deadline on to outgoing calls on its
 own, and it does so by default in Java and Go. It sends the time left, not the
 clock time, so clock skew does not matter ([gRPC deadlines][grpc-deadlines]).
 This lab passes its own header instead. Envoy's route timeout includes all
 retries, so backoff counts against it ([router filter][envoy-router]). The SRE
-book says that after the deadline the client does not care what work the server
-does ([Addressing cascading failures][sre]).
+book says that after the deadline the client does not care what work the
+server does ([Addressing cascading failures][sre]).
 
 #### Step 20e (deliberate): retries at three layers
 
@@ -2486,7 +2513,9 @@ bottom for one client request. Four attempts at each of three layers give
 five-deep stack with three retries at each layer, which raises the load on the
 database 243 times, 3^5 ([Builders' Library][aws-builders]). The lab does not
 run five layers. A retry count is one less than the attempts: `numRetries: 2`
-is three attempts.
+is three attempts. By that rule AWS's 243 counts three attempts per layer
+(3^5). With three retries, meaning four attempts, the same stack would be
+4^5 = 1024.
 
 ```bash
 for a in 3 4; do echo "$a attempts at each of 3 layers: $a x $a x $a = $((a*a*a)) requests at the bottom for one client request"; done
@@ -2599,9 +2628,12 @@ backend requests=150 (1.50 per client request)
 Without budgets, 100 client requests make 2700 backend requests, which is
 27.00 each. With a budget at the client, at the second hop and at the gateway
 on the `bud` route, the same 100 requests make 150, which is 1.50 each. The
-ratio was about 1.5 in every run, between 1.47 and 1.55. Every client request
-still got a 502. The budget does not repair the failing backend. It lowers the
-load that the failure puts on the backend.
+ratio was about 1.5 in every run, between 1.47 and 1.55. The run did not
+remove the budgets one at a time, so it does not rank them. The 1.5 sits above
+the SRE book's 1.1 because each of three layers admits some extra attempts,
+and the gateway's `minRetryConcurrency` of 3 lets some retries through. Every
+client request still got a 502. The budget does not repair the failing
+backend. It lowers the load that the failure puts on the backend.
 
 ### Part D: migrating 02.04's Ingress, and what the lab used
 
@@ -2909,9 +2941,10 @@ here.
   spike in the busiest window and not the count. Source: [AWS Architecture
   Blog][aws-backoff].
 - **Five layers of retries.** The AWS Builders' Library gives 3^5 = 243 times
-  the load for a five-deep stack with three retries at each layer. The lab
-  measured 27 and 64 with three layers. Source: [Builders'
-  Library][aws-builders].
+  the load for a five-deep stack with three retries at each layer. That 243
+  counts three attempts per layer. Three retries, meaning four attempts,
+  would give 4^5 = 1024. The lab measured 27 and 64 with three layers.
+  Source: [Builders' Library][aws-builders].
 
 ## How it works under the hood
 
@@ -3425,12 +3458,13 @@ spec:
    attempts are one more.
 
 10. **Why 150.0 s of backend work against 8.5 s, when the client saw a failure
-    both times (step 20d).** What did the header change?
+    both times (step 20d).** What did passing the deadline on change?
 
-    *Answer:* Without the header, the second hop kept three tries going, and
-    the backend had no signal that the caller had left. With the header, the
-    second hop passed a stop time on, and the backend stopped at it. The 8.5 s
-    is ten tries of about 850 ms each. The client's timeout ended only its own
+    *Answer:* The client sent the header to both second hops. The one that
+    ignored it (`apid0`) kept three tries going, and the backend had no signal
+    that the caller had left. The one that passed the deadline on (`apid1`)
+    gave the backend a stop time, and the backend stopped at it. The 8.5 s is
+    ten tries of about 850 ms each. The client's timeout ended only its own
     wait.
 
 ## Further reading

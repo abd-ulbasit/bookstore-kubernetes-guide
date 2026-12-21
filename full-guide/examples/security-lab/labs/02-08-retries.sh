@@ -22,7 +22,7 @@
 # labelled restricted first, plus its CRDs and the Gateway API CRDs that the
 # release bundles) and creates one namespace, p02-08-retries, labelled
 # restricted, with a default-deny ingress NetworkPolicy and explicit allows, one
-# ServiceAccount, a Gateway with six HTTPRoutes and four BackendTrafficPolicies,
+# ServiceAccount, a Gateway with five HTTPRoutes and four BackendTrafficPolicies,
 # and small stdlib Python Deployments (a client, one backend, six second-hop
 # servers) that carry the section 1 baseline, in a python:3.13-slim image pinned
 # by digest. It deletes all of it at the end. A kind node is a container on the
@@ -111,7 +111,7 @@ kubectl version --client | head -1
 kubectl get nodes -o custom-columns='NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion'
 CMD
 
-echo '## step 20b: Envoy Gateway in a restricted namespace, the servers, the gateway and six routes'
+echo '## step 20b: Envoy Gateway in a restricted namespace, the servers, the gateway and five routes'
 sed -i.bak "s#image: envoyproxy/gateway:$EG_V#image: $EG_IMG#" install.yaml
 have_cluster=1
 kubectl create namespace envoy-gateway-system >/dev/null 2>&1
@@ -400,7 +400,7 @@ wait_until 240 kubectl -n $NS wait --for=condition=Programmed gateway/gw --timeo
 wait_until 120 kubectl -n envoy-gateway-system wait --for=condition=Available deploy -l gateway.envoyproxy.io/owning-gateway-name=gw --timeout=5s
 GWSVC=$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=gw -o jsonpath='{.items[0].metadata.name}')
 GW=$(kubectl -n envoy-gateway-system get svc $GWSVC -o jsonpath='{.spec.clusterIP}')   # an address, so a stalled DNS lookup cannot enter a timing
-# route NAME BACKEND: one HTTPRoute with the path /NAME. The six routes differ in the second hop they reach
+# route NAME BACKEND: one HTTPRoute with the path /NAME. The five routes differ in the second hop they reach
 # and in whether a BackendTrafficPolicy retries at the gateway
 route() {
   cat <<YAML | kubectl apply -f - >/dev/null
