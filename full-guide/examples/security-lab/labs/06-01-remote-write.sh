@@ -2,7 +2,7 @@
 # Lab 06.01, remote write step: a plain Prometheus sends its samples to a
 # stand-in for a managed metric backend, and the lab measures what that costs.
 # Tier A (kind). Its output is appended to the chapter's transcript as steps
-# 16a to 16j.
+# 17a to 17j.
 #
 # What it shows. VictoriaMetrics single-node stands in for the backend: it
 # serves HTTPS with a self-signed certificate and demands HTTP Basic auth, as
@@ -46,7 +46,7 @@ K=kubectl
 PROM_IMAGE=quay.io/prometheus/prometheus@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd
 # quay.io/victoriametrics/victoria-metrics:v1.158.0
 VM_IMAGE=quay.io/victoriametrics/victoria-metrics@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af
-# python:3.14-alpine
+# python:3.14-alpine, as pinned by 06-08; the tag has moved since
 PY_IMAGE=python@sha256:fc403c2c50f4565c87acd31ec1c134cd3bbd7819a35f3018307515d7ed1f6c86
 # curlimages/curl:8.10.1
 CURL_IMAGE=curlimages/curl@sha256:d9b4541e214bcd85196d6e92e2753ac6d0ea699f0af5741f8c6cccbfcf00ef4b
@@ -72,7 +72,7 @@ wait_for() { local limit=$1 t0=$SECONDS; until eval "$2" >/dev/null 2>&1; do [ $
 # Fail closed: a lab step that cannot build what the next step needs stops here.
 need() { eval "$1" >/dev/null 2>&1 || { echo "stopping: $1 failed" >&2; exit 3; }; }
 
-echo '## step 16a: a clean start; a namespace labelled restricted, default deny, and the credentials'
+echo '## step 17a: a clean start; a namespace labelled restricted, default deny, and the credentials'
 run <<'CMD'
 kubectl get ns p06-01-rw 2>&1 | tail -1
 CMD
@@ -173,7 +173,7 @@ kubectl -n p06-01-rw create secret generic rw-credentials --from-literal=passwor
 kubectl -n p06-01-rw get secrets --no-headers | awk '{print $1, $2, $3}'
 CMD
 
-echo '## step 16b: the receiver: HTTPS and Basic auth, then what each kind of request gets'
+echo '## step 17b: the receiver: HTTPS and Basic auth, then what each kind of request gets'
 cat > receiver.yaml <<YAML
 apiVersion: v1
 kind: ServiceAccount
@@ -318,7 +318,7 @@ CMD
 # shell, so it is still defined.
 need 'declare -F vq'
 
-echo '## step 16c: Prometheus with remote_write over HTTPS and Basic auth, and a stand-in catalog'
+echo '## step 17c: Prometheus with remote_write over HTTPS and Basic auth, and a stand-in catalog'
 cat > catalog.py <<'PY'
 import os, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -401,7 +401,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: catalog
-          # python:3.14-alpine
+          # python:3.14-alpine, as pinned by 06-08; the tag has moved since
           image: $PY_IMAGE
           args: ["python", "-u", "-B", "/app/catalog.py"]
           ports:
@@ -517,7 +517,7 @@ need 'declare -F pq'
 
 # snap prints the numbers the chapter reads: what Prometheus holds, what it
 # sends, what it costs on disk, and what the receiver holds.
-echo '## step 16d: the baseline: active series, samples per second, bytes sent and the WAL'
+echo '## step 17d: the baseline: active series, samples per second, bytes sent and the WAL'
 run <<'CMD'
 snap() {
   printf 'series in the Prometheus head          %s\n' "$(pqn prometheus_tsdb_head_series '%.0f')"
@@ -552,7 +552,7 @@ run <<'CMD'
 awk -v s="$HEAD1" -v a="$APP1" -v sent="$SENT1" 'BEGIN {printf "%d series / 15 s scrape interval = %.1f samples per second expected; appended %.1f, sent %.1f\n", s, s/15, a, sent}'
 CMD
 
-echo '## step 16e: a release adds a user_id label (100 users) to the request counter'
+echo '## step 17e: a release adds a user_id label (100 users) to the request counter'
 run <<'CMD'
 kubectl set env deploy/catalog -n p06-01-rw USERS=100
 kubectl rollout status deploy/catalog -n p06-01-rw --timeout=180s
@@ -575,7 +575,7 @@ awk -v a="$HEAD1" -v b="$HEAD2" -v c="$APP1" -v d="$APP2" -v e="$WAL1" -v f="$WA
   printf "WAL growth, bytes per second  %6d -> %6d  x%.1f\n", e, f, f/e }'
 CMD
 
-echo '## step 16f: the same numbers in four billing units (list prices read 2026-12-21; not a quote)'
+echo '## step 17f: the same numbers in four billing units (list prices read 2026-12-21; not a quote)'
 # price SERIES_PER_REPLICA REPLICAS SCRAPE_SECONDS. The unit differs by vendor:
 #   AMP and GCP bill samples ingested; Grafana Cloud bills active series (and
 #   data points per minute above its included 1 DPM); Datadog bills custom
@@ -586,10 +586,14 @@ echo '## step 16f: the same numbers in four billing units (list prices read 2026
 #   $0.06 per million samples to 50B, $0.048 to 250B, $0.036 to 500B, $0.024.
 # Grafana Cloud Pro, grafana.com/pricing and the metrics invoice docs: from
 #   $6.50 per 1k series, 1 DPM included, billable = max(series, DPM / 1).
-#   The $19 platform fee and the 10k series it includes are left out.
+#   The $19 platform fee and the 10k series it includes are left out. The
+#   pricing page also lists automatic volume discounts at higher usage, which
+#   the flat $6.50 does not model, so the Grafana figures are upper bounds.
 # Datadog list price, datadoghq.com/pricing/list: $5 per 100 custom metrics a
 #   month. One Prometheus series is counted as one custom metric here, which is
 #   an assumption: how the Agent maps series to custom metrics is not read.
+#   The separate list price of $0.10 per 100 ingested custom metrics is not
+#   added either.
 # Storage, queries, collectors and data transfer are not included anywhere.
 run <<'CMD'
 price() {
@@ -614,7 +618,7 @@ price "$PER2" 100 15 "after the release, 100 replicas, 15 s scrape" "$BPS2_PER"
 price "$PER1" 100 60 "before the release, 100 replicas, 60 s scrape" "$BPS1_PER"
 CMD
 
-echo '## step 16g: stop sending the user_id series with write_relabel_configs; the local copy keeps them'
+echo '## step 17g: stop sending the user_id series with write_relabel_configs; the local copy keeps them'
 cat > prometheus.yml <<'YAML'
 global:
   scrape_interval: 15s
@@ -661,7 +665,7 @@ run <<'CMD'
 awk -v app="$APP3" -v sent="$SENT3" 'BEGIN {printf "appended %.1f samples/s locally, sent %.1f samples/s to the receiver\n", app, sent}'
 CMD
 
-echo '## step 16h: deliberate: the receiver rotates its password and Prometheus still holds the old one'
+echo '## step 17h: deliberate: the receiver rotates its password and Prometheus still holds the old one'
 NEW=$(openssl rand -hex 16)
 need '[ -n "$NEW" ]'
 BREAK_START=$(date +%s)
@@ -696,7 +700,7 @@ echo "up{job=\"catalog\"} samples over the last $WIN s: Prometheus holds $P, the
 echo "missing from the receiver: $((P - V)) samples, about $(( (P - V) * 15 )) s of data at a 15 s scrape interval"
 CMD
 
-echo '## step 16i: what the whole thing weighs'
+echo '## step 17i: what the whole thing weighs'
 run <<'CMD'
 kubectl get --raw "/api/v1/nodes/$(kubectl get nodes -o name | head -1 | cut -d/ -f2)/proxy/stats/summary" | jq -r '.pods[] | select(.podRef.namespace=="p06-01-rw") | "\(.podRef.name | split("-")[0]) \((.memory.workingSetBytes / 1048576) | floor) MiB"' | sort
 kubectl get --raw "/api/v1/nodes/$(kubectl get nodes -o name | head -1 | cut -d/ -f2)/proxy/stats/summary" | jq -r '[.pods[] | select(.podRef.namespace=="p06-01-rw") | .memory.workingSetBytes] | add / 1048576 | floor | "the four Pods together: \(.) MiB"'
@@ -704,7 +708,7 @@ docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUP
 cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this host"
 CMD
 
-echo '## step 16j: tear down what the lab created'
+echo '## step 17j: tear down what the lab created'
 run <<'CMD'
 kubectl delete ns p06-01-rw --wait=true --timeout=180s
 kubectl get ns p06-01-rw 2>&1 | tail -1
