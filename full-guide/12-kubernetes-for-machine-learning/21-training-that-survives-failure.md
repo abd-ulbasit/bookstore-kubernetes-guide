@@ -130,7 +130,7 @@ run stops making progress, or makes progress it cannot prove.
 | Slow storage makes each save and load longer than the interval | Asynchronous saves that stage to CPU memory, and a measured save time against the interval. Step 11 has the CPU caveat | [03.04](../03-config-and-storage/04-persistent-storage.md) |
 | A torn checkpoint, half written when the rank dies | A commit protocol: write to `*.partial`, rename, update `latest`, and load only what `latest` names | The commit protocol, below |
 | A restart loop burns the whole budget on one bad node | A bounded `maxRestarts`, and an ignore-budget action only for the eviction path | The restart ladder, below |
-| Anyone who can write to the checkpoint volume can change model weights, and the next resume loads them | The volume is mounted only into the training Pods, in a namespace at `restricted`, with a default-deny NetworkPolicy around the ranks. None of these checks the contents of a checkpoint, so the control is who may mount the claim, plus a checksum or signed manifest. The lab applies the mount, the `restricted` level and the NetworkPolicy, and does not test who may mount the claim or a checksum | [12.04](04-distributed-training.md) denies traffic from outside the group, [02.06](../02-networking/06-network-policies.md), [05.02](../05-security/02-pod-security.md) and the last test question |
+| Anyone who can write to the checkpoint volume can change model weights, and the next resume loads them | The volume is mounted only into the training Pods, in a namespace at `restricted`, with a default-deny NetworkPolicy around the ranks. None of these checks the contents of a checkpoint, so the control is who may mount the claim, plus a checksum or signed manifest. The lab applies the mount, the `restricted` level and the NetworkPolicy, and does not test who may mount the claim or a checksum | [12.04](04-distributed-training.md) denies traffic from outside the group, [02.06](../02-networking/06-network-policies.md), [05.02](../05-security/02-pod-security.md) and test question 5 |
 | Operator RBAC lets someone change a runtime template for every run that uses it | Least-privilege RBAC on `TrainingRuntime` and `ClusterTrainingRuntime`, since the template sets the restart policy. Named here and not exercised by the lab | [05.01](../05-security/01-authn-authz-rbac.md) |
 
 ## Diagrams
@@ -180,10 +180,10 @@ save that dies half way leaves a `*.partial` directory that nothing reads.
 ```
 
 Two details matter in practice. A rename onto a directory that already exists
-fails. A run that resumes from an older step and saves the same step number
-again has to remove the old `step-N/` first, as the lab does. The last step
-keeps two checkpoints, not one, so that a save which fails after the rename
-still leaves an older good checkpoint to fall back to.
+and is not empty fails. A run that resumes from an older step and saves the
+same step number again has to remove the old `step-N/` first, as the lab does.
+The last step keeps two checkpoints, not one, so that a save which fails after
+the rename still leaves an older good checkpoint to fall back to.
 
 ## The arithmetic of a checkpoint
 
@@ -237,6 +237,12 @@ The unit tests run with `python3 -I -m unittest discover -s calc`.
 Every calculator command in the lab runs with `python3 -I`, which isolates
 Python from the environment variables and the user site packages.
 
+The calculator and its tests import only `argparse`, `math`, `sys` and
+`unittest` from the standard library. The `Python 3.14.4` line is the
+`python3` that was on the runner when the lab was recorded. It is not a pin:
+the lab does not run Part A in a pinned image, unlike the training image
+later. The tests passed on that version, and the lab did not try another.
+
 ### How long it takes to write
 
 Step 3 sizes a 70 billion parameter model, then works out how long the write
@@ -266,9 +272,13 @@ python3 -I calc/checkpoint_calc.py write --size-gb 980 --mibs 2000 --writers 64
 The first four lines are the sizes. The 16 byte row is the full training
 state in GPU memory, 1,120 GB: it counts the 2 bytes of gradients, and a
 checkpoint does not keep gradients. The 14 byte `mixed-adam` row is the fp16
-weights plus the 12 bytes of optimizer state, 980 GB, and it is the size of a
-checkpoint that can resume Adam. The 2 byte row is the bf16 weights alone,
-140 GB, which can serve a model and cannot resume training.
+weights plus the 12 bytes of optimizer state, 980 GB. The 14 is this
+chapter's assumption, not a figure from the ZeRO paper, which gives 16 for
+training memory and no checkpoint size. It is a conservative size for a
+checkpoint that can resume Adam: a framework that keeps the fp32 master copy
+and the optimizer state can rebuild the fp16 copy from them, and checkpoint
+12 bytes per parameter, the `optimizer-only` row. The 2 byte row is the bf16
+weights alone, 140 GB, which can serve a model and cannot resume training.
 
 The write times come from two more calls of the same script, `write
 --size-gb 980 --mibs 2000` with `--writers 1` and with `--writers 64`. The
@@ -514,8 +524,9 @@ this lab was written.
 `RestartJob` and `RestartJobAndIgnoreMaxRestarts` are behind the alpha feature
 gate `RestartJob`, which defaults to off. While it is off, the webhook refuses
 both actions. The failure policy docs do not mention the gate. It is listed in
-[`features.go`][jobset-features], with four other alpha gates: `InPlaceRestart`,
-`ElasticJobSet`, `ExecutionAttemptsTracking` and `JobSetActiveDeadlineSeconds`.
+[`features.go`][jobset-features], with five other alpha gates: `InPlaceRestart`,
+`ElasticJobSet`, `ExecutionAttemptsTracking`, `JobSetActiveDeadlineSeconds` and
+`JobSetWorkloadAwareSchedulingAPI`.
 
 The chart sets gates through the `controller.featureGates` map. This is the
 values file that turns the gate on:
@@ -601,7 +612,8 @@ delete.
 
 Two APIs give you a multi-node PyTorch run, and they differ in shape. The
 legacy `PyTorchJob` comes from the Training Operator, in `kubeflow.org`.
-[12.04](04-distributed-training.md) installs v1.9.4, published on 2026-08-18.
+[12.04](04-distributed-training.md) pins v1.9.4, published on 2026-08-18, and
+reads its manifests.
 The `TrainJob` comes from Kubeflow Trainer v2, in
 `trainer.kubeflow.org/v1alpha1`. The latest stable release is v2.4.0,
 published on 2026-11-06, and the [README][trainer-readme] says the project is
@@ -609,7 +621,11 @@ in alpha and its APIs may change.
 
 A reader in 2026 meets both. `PyTorchJob` stays in manifests written for the
 Training Operator, and 12.04 shows it as not run. `TrainJob` is where Trainer
-v2 puts its work. The [migration guide][migration] says v2 introduces new
+v2 puts its work. Existing clusters and manifests run `PyTorchJob`, on
+Training Operator v1.9.x, whose source the [README][trainer-readme] says the
+community maintains only on the `release-1.9` branch. New work targets
+`TrainJob`, which is alpha, so pin the Trainer version and re-read the types
+before each upgrade. The [migration guide][migration] says v2 introduces new
 APIs that replace the older framework-specific CRDs, and it states no
 maturity level, so the README's alpha label is the one to weigh. Kueue
 integrates TrainJob from Trainer v2.0.0 on ([Kueue docs][kueue-trainjob]),
@@ -644,6 +660,8 @@ JobSet from step 9, applies a TrainingRuntime called `torch-cpu` and runs a
 TrainJob called `first`. The JobSet it creates carries the runtime's policy,
 and its one replicated job is an Indexed Job with two Pods and
 `backoffLimit: 0`:
+
+<!-- gate: output -->
 
 ```text
 {"maxRestarts":2,"restartStrategy":"Recreate"}
@@ -689,8 +707,10 @@ rank, and elastic behaviour never shows: drill 1 shows both ranks recreated
 after one delete. There is a second shape that can work, and the chapter does
 not run it: one Indexed Job with `completions: 2`, a `backoffLimit` above 0
 and a `podFailurePolicy`. The Job controller then replaces the failed Pod
-inside the same Job, and no JobSet rule fires. It is not expressible as a
-TrainJob either, since elastic is the TODO above.
+inside the same Job, and no JobSet rule fires. A TrainJob has no field for a
+node range: `numNodes` is one number, as the TODO above says. Whether a
+`--nnodes=1:2` flag in `trainer.command` can override the injected
+`PET_NNODES` was not tried.
 
 Two `torchrun` facts matter. The default rendezvous backend is `static`, so
 c10d has to be chosen with `--rdzv-backend`. In the elastic agent, a failed
@@ -703,7 +723,8 @@ Two decisions follow from this section. The restart policy of a TrainJob is
 set in the runtime template, not on the TrainJob. Elastic membership is a
 JobSet pattern with one child Job per rank, not a TrainJob field. Make both
 choices before the first node fails. What the other ranks' collectives do
-while a rank is gone is the subject of chapter 12.22 <!-- link-later: 12.22 -->.
+while a rank is gone is the subject of
+[12.22](22-collectives-parallelism-and-the-gpu-fabric.md).
 
 ## Hands-on: a training run that is killed on purpose
 
@@ -719,8 +740,11 @@ captured block comes from the CPU stand-in described at the top of the chapter.
 
 Run the script only against a machine you own. It refuses to run if a kind
 cluster of its name exists or if the Docker engine is remote, and it deletes
-its own cluster, image and work directory when it ends. Steps that fail on
-purpose are labelled deliberate.
+its own cluster, image and work directory when it ends. Four failures are
+labelled deliberate in the transcript: the refused rule of step 9, the third
+kill of step 12, the second plain delete of step 14 and the loss of rank 0 in
+step 15. The hung rank of step 16 and the 2 s grace period of step 17 also
+fail on purpose, and the transcript does not label them.
 
 ### Lab header
 
@@ -830,8 +854,8 @@ the one writable path beside `/tmp`. Each operator is installed into its own
 `restricted` namespace, and the charts' default security contexts passed
 without an exception: the three controller Pods were admitted and ran, as the
 outputs of steps 9, 10 and 18 show. The values files set only the image
-digests, the `RestartJob` gate, Trainer's `jobset.install: false` and Kueue's
-list of integrations.
+digests, the `RestartJob` gate, Trainer's `jobset.install: false` and, for
+Kueue, a replacement manager config with three integrations.
 
 **Step 6: the cluster.** The lab creates one control-plane node and one
 worker. Both ranks run on the worker, so the one local-path volume, which is
@@ -1190,12 +1214,24 @@ itself still takes the same time. The `ckpt-done` lines report a
 `total_s` of 3.61 to 3.62 seconds for the background write.
 The run averages 0.411 seconds per step, saves included.
 
-The per-step average falls by less than the blocked time suggests. The
-program finishes a pending save before it starts the next one, and the saves
-are ten steps apart, which is about 2 seconds of steps (the sync run's
-0.564 seconds per step, less what its saves add). That is less than one write
-of 3.6 seconds, so part of each write is waited for at the next save. The
-`blocked_s` column is the clean one.
+The per-step average falls by much less than the blocked time. The program
+finishes a pending save before it starts the next one, and the saves are ten
+steps apart, which is about 2 seconds of steps (the sync run's 0.564 seconds
+per step, less what its saves add). That is less than one write of 3.6
+seconds, so part of each write is waited for at the next save. `train.py`
+makes that wait before it starts the timer, so `blocked_s` in the async run
+is the staging cost only and leaves the wait out. The measured gain is the
+change in the per-step average: 0.153 seconds over 42 steps is about
+6.4 seconds, or about 1.6 seconds for each of the 4 saves. The blocked time
+removed per save is about 3.6 seconds. Use the per-step average to say what
+asynchronous saves bought, and `blocked_s` only for what staging costs. The
+lab does not log the wait on the previous write.
+
+An asynchronous save also commits late. The rename and the update of
+`latest` happen when the next save, or the end of the run, finishes the
+pending write. In this lab a rank that fails during a write, or before the
+next save, leaves `latest` naming a checkpoint that is up to one interval
+older than the last save started.
 
 **Do not read this as "async is cheap".** On a GPU, the main cost of
 `async_save` is the device-to-host copy that stages the state, and a CPU run
@@ -1214,9 +1250,9 @@ follow use synchronous saves.
 
 Three things to take from this measurement:
 
-- The gain is the blocked time per save, not the write time. The write
-  still takes about 3.6 seconds here, and it still has to finish before a
-  checkpoint can be used.
+- The gain is smaller than the blocked time removed: about 1.6 seconds per
+  save here, against 3.6 seconds. The write still takes about 3.6 seconds,
+  and it still has to finish before a checkpoint can be used.
 - The throttle sets the write time. On real storage the numbers change,
   and the lab does not measure real storage.
 - Asynchronous saves keep a copy of the state in CPU memory while the
@@ -1615,6 +1651,11 @@ el-rank-1-0-cs5p4   Running   2026-12-21T21:29:40Z
 world=2 resumed step=40 saved_world=1 from=step-000040 load_s=0.13 wsum=-307.947813
 ```
 
+The elastic drill did not time the resume, and it did not record the last step
+before either loss. Rank 1 was lost at step 25 or later and the group resumed
+at step 20, so at least 5 steps were lost. The step lost for rank 0 is not
+known.
+
 The three restarts so far (one for rank 1, then two more) all count towards the
 budget of `RestartJob`, which the JobSet's source shares with `maxRestarts`:
 3 of the 6 allowed. A real run needs that budget sized for the failures it
@@ -1701,6 +1742,7 @@ show it:
 
 ```bash
 kubectl -n "$NS" get events --field-selector involvedObject.kind=Job -o custom-columns=REASON:.reason,MESSAGE:.message | grep DeadlineExceeded | head -n 2 | cut -c1-140
+js_status hang2
 ```
 
 <!-- gate: output -->
@@ -1725,8 +1767,9 @@ that lasts days it can only be set to the longest run you would accept, and it
 bounds a hang loosely. On GPUs the collective bound is the NCCL watchdog and
 `TORCH_NCCL_ASYNC_ERROR_HANDLING`. This chapter cites them and does not run
 them. The Llama 3 paper says it uses PyTorch's built-in NCCL flight recorder,
-and that its communication library "automatically times out when such a stall
-is detected" ([arXiv 2407.21783][llama3], section 3.3.4).
+and that its system monitors the communication library and "automatically
+times out when such a stall is detected" ([arXiv 2407.21783][llama3],
+section 3.3.4).
 
 #### Drill 6: a SIGTERM flush, inside and outside the grace period
 
@@ -1784,7 +1827,8 @@ in the run directory: latest step-000040 step-000048 step-000070.partial (latest
 ```
 
 The old rank 0 had reached step 70. Reading the program, rank 1 was killed
-2 s into a save that takes 3.6 s, and rank 0's collective then failed. The log
+2 s after its SIGTERM, which was part way through a save that takes 3.6 s,
+and rank 0's collective then failed. The log
 quotes only the line of the save call, as a traceback frame, because the
 program re-raises the collective error. The directory `step-000070.partial` is
 left behind. `latest` still points at `step-000048`, so the new rank resumed
@@ -1807,8 +1851,11 @@ model, see [12.03](03-batch-and-gang-scheduling.md) and
 [12.16](16-sharing-a-gpu-fleet.md).
 
 Install Kueue with the chart, then wait for the controller. The chart's
-manager runs under `restricted` in its own namespace, and the values file adds
-the TrainJob framework to the list of integrations:
+manager runs under `restricted` in its own namespace. The lab's values file
+replaces the whole manager config, and keeps only three integrations:
+`batch/job`, `jobset` and `trainjob`. On a cluster of your own, add the
+TrainJob line to the chart's default list and do not copy this file over it,
+or you lose the chart's other settings and integrations:
 
 ```bash
 helm install kueue "kueue-$KUEUE_V.tgz" -n "$KQNS" --wait --timeout 5m -f kueue-values.yaml 2>&1 | grep -E '^(NAME|NAMESPACE|STATUS)'
@@ -1914,6 +1961,9 @@ the TrainJob, `QuotaReserved` and `Admitted` for the urgent Job, and later
 `Admitted` again for the TrainJob once the quota came back. Kueue decided who
 holds the capacity, and the framework decided what the run kept. Nothing about
 the checkpoint passed through Kueue.
+
+The drill gives steps lost and does not give the time to resume: it did not
+time the gap between the eviction and the first new step.
 
 #### The footprint
 
@@ -2046,8 +2096,9 @@ what was not checked. None of them shows output in this chapter.
   recorder.** These are the GPU side of a collective timeout. The lab has no
   GPU, so nothing here runs them, and its 20 s timeout is a gloo process-group
   timeout on CPU. The Llama 3 paper says it uses PyTorch's NCCL flight recorder
-  and that its communication library "automatically times out when such a stall
-  is detected" ([Llama 3][llama3], section 3.3.4).
+  and that its system monitors the communication library and "automatically
+  times out when such a stall is detected" ([Llama 3][llama3],
+  section 3.3.4).
 - **Elastic training under a TrainJob, and with one Indexed Job of
   `completions: 2`.** A TrainJob with `numNodes: 2` becomes one Indexed Job,
   and its API has no field for `--nnodes=1:2`: the source carries a TODO at
@@ -2277,7 +2328,7 @@ the restart policy of every run that uses it, and verify a checksum or a
 signed manifest of each committed checkpoint before a resume loads it. Loading
 a checkpoint that others can write is the same risk as loading an untrusted
 pickle, which [12.04](04-distributed-training.md) covers under "Outside
-weights and data". The last test question returns to this.
+weights and data". Test question 5 returns to this.
 
 ## Quick Reference
 

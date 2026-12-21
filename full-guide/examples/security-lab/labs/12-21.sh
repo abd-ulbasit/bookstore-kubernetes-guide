@@ -14,8 +14,9 @@
 # recipe plus numpy), runs a TrainJob to completion, and then, on JobSets, each failure drill:
 # a group restart until maxRestarts, an eviction that does not spend the restart budget, a
 # torchrun elastic run with a RestartJob rule, a restore at another world size, a hung rank, a
-# SIGTERM flush inside and outside the grace period, and a Kueue preemption with a resume. Steps
-# that fail on purpose are labelled "deliberate". It ends with the memory footprint.
+# SIGTERM flush inside and outside the grace period, and a Kueue preemption with a resume. Four
+# failures are labelled "deliberate" (steps 9, 12, 14 and 15); the hang of step 16 and the 2 s grace
+# period of step 17 fail on purpose without the label. It ends with the memory footprint.
 #
 # The cluster. etcd runs with unsafe-no-fsync: the lab cluster is disposable and the disk may
 # be slow. Never set it on a cluster whose data you need. The script refuses to run if a kind
