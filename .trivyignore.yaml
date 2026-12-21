@@ -261,12 +261,12 @@ misconfigurations:
   - id: KSV-0001
     paths:
       - full-guide/07-delivery/08-image-builds-and-registry-operations.md
-    statement: "The rootless BuildKit and buildah Jobs set allowPrivilegeEscalation: true. The user namespace setup runs newuidmap, and the chapter's step 8 shows the BuildKit build failing with 'newuidmap: Could not set caps' when the field is false. The Pods run as UID 1000 with every capability dropped but SETUID and SETGID, in the registered namespace p07-08-privileged (chapter 07.08)."
+    statement: "The rootless BuildKit and buildah Jobs as run set allowPrivilegeEscalation: true. The chapter's step 8 shows the BuildKit build failing with 'newuidmap: Could not set caps' when the field is false. For buildah only the Job as run was shown to build, and the lab did not test it with the field false. The Pods run as UID 1000 with every capability dropped but SETUID and SETGID, in the registered namespace p07-08-privileged (chapter 07.08)."
     expired_at: 2027-06-30
   - id: KSV-0030
     paths:
       - full-guide/07-delivery/08-image-builds-and-registry-operations.md
-    statement: "The rootless BuildKit and buildah Jobs set seccompProfile Unconfined. BuildKit's rootless guide asks for it so that unshare and mount are allowed, and the chapter's step 8 shows the build failing with RuntimeDefault. Registered namespace p07-08-privileged (chapter 07.08)."
+    statement: "The rootless BuildKit and buildah Jobs as run set seccompProfile Unconfined. BuildKit's rootless guide asks for it so that unshare and mount are allowed, and the chapter's step 8 shows the BuildKit build failing with RuntimeDefault. For buildah only the Job as run was shown to build; the lab did not test it with RuntimeDefault. Registered namespace p07-08-privileged (chapter 07.08)."
     expired_at: 2027-06-30
   - id: KSV-0012
     paths:

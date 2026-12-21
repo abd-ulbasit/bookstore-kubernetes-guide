@@ -252,11 +252,11 @@ the build runs as root. Kaniko's upstream repository
 ([GoogleContainerTools/kaniko](https://github.com/GoogleContainerTools/kaniko))
 is archived, last pushed 2025-06-03. A maintained fork is
 [chainguard-forks/kaniko](https://github.com/chainguard-forks/kaniko). Chapter
-[07.08](../07-delivery/08-image-builds-and-registry-operations.md) builds the
-same service with that fork, buildah and rootless BuildKit, and shows the level
-each needs. Strimzi
-0.40.0, the version pinned here, still builds with Kaniko. A newer release
-exists: on 2026-12-12 the latest stable release on Strimzi's [releases
+[07.08](../07-delivery/08-image-builds-and-registry-operations.md) runs that
+fork, buildah and rootless BuildKit on the guide's catalog service and shows
+the Pod Security level each Job runs at. Strimzi's own build Pod is a different
+workload. Strimzi 0.40.0, the version pinned here, still builds with Kaniko. A
+newer release exists: on 2026-12-12 the latest stable release on Strimzi's [releases
 page][strimzi-releases] was 1.3.1, published 2026-11-04. The chapter was not
 rerun on it, so the pin stays. Strimzi has moved the Connect build to Buildah
 (beta and on by default in 1.0.0, GA in 1.3.0, per its changelog). Its

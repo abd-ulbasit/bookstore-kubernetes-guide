@@ -12,7 +12,7 @@ min hands-on with the script (the recorded lab step took about 11.5 minutes)
 
 **Tier:** A, kind on your machine. Run the lab only against clusters you own.
 The whole recording is from a GitHub-hosted runner. The multi-arch step runs
-only on a runner, or with `LAB_QEMU=1`.
+only on an amd64 host that is a runner or has `LAB_QEMU=1` set.
 
 **Prerequisites:** [00.02](../00-foundations/02-containers-and-images.md):
 image layers and tags · [05.02](../05-security/02-pod-security.md): the
@@ -73,7 +73,9 @@ says what it does and does not give you.
 
 A builder is a Job. It reads a build context from a ConfigMap, pulls the base
 layers the Dockerfile names, runs each step in order and pushes the result. The
-registry has three jobs at once. It is the source of the base layers, the
+ConfigMap is a lab device: it caps the context at 1 MiB, so a real build takes
+a git context, which BuildKit and Kaniko both support, or fetches the source in
+an init container or from an object store. The registry has three jobs at once. It is the source of the base layers, the
 cache that a later build imports from, and the place each node pulls the
 finished image from.
 
@@ -119,7 +121,11 @@ and buildah ran with seccomp `Unconfined` and AppArmor `Unconfined`, and
 Pod Security refuses both values below the `privileged` level. The rule in the
 table applies to all three. Each builder goes into its own namespace, at the
 lowest level it works at, and the exception is written down with a reason and
-an expiry. [05.09][ch0509] covers how that record is kept and reviewed.
+an expiry. The lab found that level for BuildKit, field by field, in step 8 and
+for the Kaniko fork in steps 10 and 11. For buildah it showed only that the
+Job as run, with every field `Unconfined` or added, builds at `privileged`. It
+did not look for the minimum, so `privileged` is the level of the Job as run
+and not a proven floor. [05.09][ch0509] covers how that record is kept and reviewed.
 
 ## Diagrams
 
@@ -159,6 +165,10 @@ privileged         BuildKit  seccomp and AppArmor Unconfined,    yes
                              SETUID and SETGID added
 privileged         buildah   as BuildKit                         yes
 ```
+
+For buildah, "as BuildKit" means the Job as run, with the same fields set. The
+lab did not search for buildah's minimum fields, so this table says what each
+level admits for that Job and not the least that buildah needs.
 
 ## Hands-on with the Bookstore
 
@@ -210,9 +220,10 @@ MiB before any build and 845.4 MiB at the end, with a highest peak of 982 MiB
 during one build (buildah). The registry container used 25.27 MiB at the end,
 and its data volume held 736,888 KiB.
 
-The multi-arch step runs only on a runner, or where you set `LAB_QEMU=1`,
-because it registers QEMU in the kernel of the machine that runs Docker. It is
-described in its own section.
+The multi-arch step runs only on an amd64 host that is a runner or has
+`LAB_QEMU=1` set, because it registers QEMU in the kernel of the machine that
+runs Docker. On Apple silicon, `LAB_QEMU=1` still prints `skipped` and does
+nothing. The step is described in its own section.
 
 The first run, [50842104754][lab-run1], did not pass. The second left a leak
 check hit. The script now handles each of these:
@@ -221,8 +232,11 @@ check hit. The script now handles each of these:
   `unshare(CLONE_NEWUSER)`. containers/storage treats a root process that lacks
   `CAP_SYS_ADMIN` as rootless. buildah then re-executes itself in a new user
   namespace, and the container cannot create one.
-  The fix is to run buildah as a non-root user, which the rootless Job does.
-  Step 11 still runs the root case once, on purpose.
+  The rootless Job runs because its whole `securityContext` (non-root,
+  `Unconfined` seccomp, escalation allowed, `SETUID` and `SETGID`) lets that
+  namespace be created. Non-root alone is not enough: the `bh-r` Job of step 11
+  runs as UID 1000 and fails the same way. Step 11 also runs the root case once,
+  on purpose.
 - Kaniko failed on `unlinkat //product_uuid`. kind mounts that file into every
   container, and Kaniko tries to delete it. A real cluster does not have it, so
   the flag `--ignore-path=/product_uuid` is a kind detail and not part of the
@@ -436,8 +450,10 @@ builder asks for them.
 
 - `seccompProfile.type: Unconfined` turns the seccomp filter off. BuildKit's
   rootless guide asks for it "for allowing several syscalls such as `unshare`
-  (used by runc) and `mount` (used by snapshotters, etc)". buildah makes the
-  same calls.
+  (used by runc) and `mount` (used by snapshotters, etc)". buildah's working
+  Job in this lab used the same field, and buildah also asks for a user and a
+  mount namespace, but the lab did not run it with a different seccomp profile,
+  so it shows no more than that.
 - `appArmorProfile.type: Unconfined` turns the AppArmor profile off. The same
   guide asks for it "for allowing mounting filesystems, etc." and says it is
   not needed when the host does not use AppArmor. The kind node does not run
@@ -720,7 +736,12 @@ BuildKit:
 - **`--oci-worker-no-process-sandbox`.** The guide offers this flag in place of
   `systempaths=unconfined`, and says using it "is discouraged". It cannot
   terminate processes that did not exit during an `ExecOp`, so a build that
-  leaves a process running can leave it behind until the Pod ends.
+  leaves a process running can leave it behind until the Pod ends. The guide's
+  next sentence is the one that matters for exposure: the flag "allows ExecOp
+  containers to kill (and potentially ptrace depending on the seccomp
+  configuration) an arbitrary process in the BuildKit daemon container"
+  ([rootless guide][buildkit-rootless]). With seccomp `Unconfined`, as here, a
+  `RUN` step can signal or trace `buildkitd`. The lab did not try it.
 - **An `emptyDir` on BuildKit's data directory.** The guide says to mount one
   on `/home/user/.local/share/buildkit` to avoid a mount error. Nothing in the
   Job is a host path.
@@ -728,9 +749,10 @@ BuildKit:
 The Pod is not a privileged container. It still needs seccomp and AppArmor
 turned off, and the namespace label has to allow that.
 
-Step 8 is the test that tells the fields apart. It builds the same one-line
-Dockerfile six times, starting from the working Job. Each time one field is put
-back to its restricted value. The namespace is `privileged`, so the results
+**Deliberate step.** Step 8 is the test that tells the fields apart. It builds
+the same one-line Dockerfile six times, starting from the working Job. Each time
+one field is put back to its restricted value. Four of the builds fail, and the
+failures are the point. The namespace is `privileged`, so the results
 are about the kernel and the kubelet, not about admission.
 
 <!-- gate: output -->
@@ -792,11 +814,6 @@ The Job sets these to avoid needing `/dev/fuse`:
 - No `/dev/fuse` volume. The Job mounts only `emptyDir` and `configMap`
   volumes.
 
-A note from preparing the lab, not recorded output: before the empty
-`overlay.mount_program=` was set, the context overlay failed with
-`exec /usr/bin/fuse-overlayfs: exit status 1`, because no `/dev/fuse` was
-present. The transcript does not contain that run.
-
 The Dockerfile's `FROM` lines use short names such as `golang`. BuildKit
 expands them to `docker.io/library/golang`, as the step table above shows.
 buildah needs to be told where to look for a short name, so the Job writes a
@@ -817,9 +834,18 @@ digest of catalog:bh-cold = sha256:140570abe56c7dbfef7a0649571a5e1caf8b4147ffb0f
 
 The buildah Job has the same shape as the BuildKit Job. It runs as UID 1000,
 with seccomp and AppArmor `Unconfined`, escalation allowed and the two
-capabilities added, and the `privileged` namespace admits it for the same
-reason. The restricted-field run, below, shows what the kernel does when buildah
+capabilities added, and the `privileged` namespace admits it, because the
+`baseline` level refuses `Unconfined` values. The restricted-field run, below, shows what the kernel does when buildah
 asks for a user namespace without them.
+
+For buildah the lab ran three Jobs: this one, which builds, the same Job with
+every restricted field, which fails, and a root Job with `RuntimeDefault`
+seccomp at `baseline`, which fails. It never ran rootless buildah with
+`RuntimeDefault` seccomp, no AppArmor override, escalation allowed and
+`SETUID` and `SETGID` added, which is the case that would show whether buildah
+needs `privileged` at all. So `privileged` is the level of the Job as run. The
+lab did not find buildah's minimum fields, and the claim in this chapter is
+only that the Job as run builds at `privileged`.
 
 ### The Kaniko fork
 
@@ -1011,12 +1037,14 @@ Each builder gives up something to avoid something else.
 
 | Builder | Level | Runs as | What it exposes |
 |---|---|---|---|
-| Rootless BuildKit | `privileged`, because the label must allow `Unconfined` seccomp and AppArmor | UID 1000, unprivileged Pod | Seccomp and AppArmor are off for the build. Two capabilities are added. No host path in the build Pod, but the `privileged` label admits `hostPath` for any Pod in the namespace |
-| buildah | `privileged`, for the same reason | UID 1000, unprivileged Pod | Seccomp and AppArmor are off. The build uses a user namespace and chroot isolation. Two capabilities are added. No host path in the build Pod, but the `privileged` label admits `hostPath` for any Pod in the namespace |
+| Rootless BuildKit | `privileged`, because the label must allow `Unconfined` seccomp and AppArmor | UID 1000, unprivileged Pod | Seccomp and AppArmor are off for the build. Two capabilities are added. With `--oci-worker-no-process-sandbox` and seccomp `Unconfined`, a `RUN` step can kill, and may ptrace, a process in the BuildKit daemon container (per the rootless guide, not tried here). No host path in the build Pod, but the `privileged` label admits `hostPath` for any Pod in the namespace |
+| buildah | `privileged`, the level of the Job as run. The lab did not look for a lower one | UID 1000, unprivileged Pod | Seccomp and AppArmor are off. The build uses a user namespace and chroot isolation. Two capabilities are added. No host path in the build Pod, but the `privileged` label admits `hostPath` for any Pod in the namespace |
 | Kaniko fork | `baseline` | Root, with eight capabilities added and a writable root filesystem | A root process in the Pod, with a writable root filesystem that Kaniko must delete between stages. The only one of the three that `baseline` admits |
 
 The first two rows need a namespace that allows the `Unconfined` values, and
-the only label that allows them is `privileged`. That is a real exception, and
+the only label that allows them is `privileged`. For BuildKit, step 8 showed
+that the build needs them. For buildah, the Job as run set them and built, and
+the lab did not test whether a smaller set would do. That is a real exception, and
 it needs a record with a reason and an expiry. [05.09][ch0509] covers how
 exception entries are kept and checked. Every other namespace stays at the
 default. The label has a cost beyond the build Pod, which the section "Why the
@@ -1114,18 +1142,21 @@ bk-src: succeeded in privileged, container ran 40 s, node memory peak 944 MiB
 The Dockerfile sets `WORKDIR /src`, copies `go.mod` and `go.sum` alone, runs
 `go mod download`, and only then copies the rest of the source with `COPY . .`
 and runs the build. A layer is reused when its inputs have not changed. The
-module files did not change, so the `COPY go.mod go.sum ./` step is CACHED, and
-that is the only step of the module path that is. The source did change, so
+module files did not change, so `WORKDIR /src` and `COPY go.mod go.sum ./` are
+CACHED. The source did change, so
 `COPY . .` runs again, and so does the build after it, which took 17.3 seconds.
 
 The `go mod download` step is not marked CACHED. It shows 12.5 seconds here,
-against 5.9 seconds in the cold build. The table does not say whether the step
-ran or was fetched from the cache, and the lab does not explain it. That means
-this run does not demonstrate the layer-order benefit the Dockerfile's comment
-promises: the one step the ordering is meant to save was rerun. To confirm it,
-compare the `--import-cache` hits step by step between the cold and the edited
-build. The unchanged build above, with every step CACHED, is the proof the lab
-does give.
+against 5.9 seconds in the cold build. The lab cannot tell a rerun from a
+cached layer that the fresh Pod had to pull from the registry and unpack. The
+step summary prints CACHED only when BuildKit logged CACHED, and a cache hit
+that downloads its layer is logged as DONE with the download time. So the 12.5
+seconds may be a registry pull, and the lab does not settle it. The evidence
+for the layer order that the lab does have is the CACHED `COPY go.mod go.sum`
+line, and the unchanged build above, with every step CACHED. To tell the two
+cases apart on your own run, read `kubectl logs job/bk-src` around
+`[build 4/6]`: an import shows a layer download, and a rerun shows `go`
+output. The recording did not keep that excerpt.
 
 The whole edit took 40 seconds, against 42 for the cold build. After an edit
 this small, the compile is most of the work, and the cache gains almost
@@ -1183,7 +1214,8 @@ export KO_DEFAULTBASEIMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5
 ```
 
 The build runs on the catalog's source directory (`$CATALOG` is that
-directory in the script). Step 13 prints the Go version, then runs ko. `time` is
+directory in the script, and `$work` is the script's temporary directory).
+Step 13 prints the Go version, then runs ko. `time` is
 the shell's, and the final `cat` prints the image reference that ko wrote to a
 file:
 
@@ -1330,10 +1362,23 @@ The arm64 binary runs under emulation.
 **Why this runs only on a runner.** The installer runs a privileged container
 and changes the kernel of the Docker host, and the change stays until the host
 reboots. The script therefore runs it only when `GITHUB_ACTIONS=true` or
-`LAB_QEMU=1`. A GitHub-hosted runner is a throwaway VM, so the change costs
-nothing there. On your own machine, set `LAB_QEMU=1` only if you accept a
-kernel change that lasts until a reboot. Otherwise skip the step and read the
-numbers below.
+`LAB_QEMU=1`, and only on an amd64 host. A GitHub-hosted runner is a throwaway
+VM, so the change costs nothing there. On your own amd64 machine, set
+`LAB_QEMU=1` only if you accept a kernel change that lasts until a reboot. On
+Apple silicon the script prints `skipped` whatever you set. Otherwise skip the
+step and read the numbers below.
+
+**The builder and the timed build.** The script creates a `docker-container`
+builder, pinned by digest, with `network=host` so that the builder can reach
+`localhost:5001` on the host. The lab ran only with this builder and did not
+try the default one. It then builds one platform at a time, with `--no-cache`,
+and times each build with the shell's `$SECONDS`:
+
+```bash
+docker buildx create --name p07-08-multi --driver docker-container --driver-opt network=host --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c --use
+docker buildx inspect --bootstrap
+docker buildx build --progress=plain --no-cache --platform linux/arm64 --output type=image,name=localhost:5001/catalog:arm64,push=true,registry.insecure=true "$CATALOG"
+```
 
 **The timings.** Step 21 builds the catalog Dockerfile for each platform alone,
 without the cache. The amd64 build is native, and the arm64 build runs its
@@ -1366,7 +1411,7 @@ linux/arm64: exit 0, 236 s wall
 The arm64 `go build` step took 219.8 seconds, which is 12.8 times the native
 step of 17.2 seconds. The whole arm64 build took 236 seconds, 8.1 times the 29
 seconds of the amd64 build. These are one runner's readings, not a benchmark.
-Earlier runs of the same script measured 313, 337 and 248 seconds for arm64,
+Four earlier runs of the same script measured 313, 337, 266 and 248 seconds for arm64,
 so the arm64 time moves by about a hundred seconds from run to run. Read the
 ratio as the signal and the seconds as one run.
 
@@ -1418,7 +1463,11 @@ crane manifest localhost:5001/catalog-ko:ko-multi | jq -c '[.manifests[].platfor
 
 For a Go service, ko takes the third strategy from the Docker page with no
 Dockerfile at all. Both platforms took 19 seconds, against 236 seconds for the
-QEMU build of arm64 alone. A multi-stage Dockerfile can cross-compile the same
+QEMU build of arm64 alone. That comparison is not like for like. ko ran on a
+host whose Go module and build cache step 13 had already warmed (33 seconds
+cold, 19 seconds for two platforms), and the Docker builds used `--no-cache`,
+so 19 seconds against 236 overstates the gap. The 12.8 times between the two
+`go build` steps is the like-for-like figure. A multi-stage Dockerfile can cross-compile the same
 way. A build that needs native code for the other architecture goes back to
 QEMU, or to a native builder for that platform.
 
@@ -1736,7 +1785,8 @@ route to the web, removes the node's own copy of the mirrored image, and
 checks which Pods can still start. The rule goes on the lab node only,
 `bookstore-control-plane`, and nowhere else. It refuses the node's HTTP and
 HTTPS traffic to anything outside the kind network, which here is
-`172.18.0.0/16`:
+`172.18.0.0/16`. The script reads that value from `docker network inspect
+kind`, and yours may differ, so take it from there:
 
 ```bash
 docker exec bookstore-control-plane iptables -I OUTPUT 1 -p tcp -m multiport --dports 80,443 ! -d 172.18.0.0/16 -j REJECT && echo "rule added: the node's HTTP and HTTPS to anything outside 172.18.0.0/16 is refused"
@@ -1767,8 +1817,9 @@ spec:
 ```
 
 With the rule in place, the script scales the Deployment to zero, waits for its
-Pod to go, removes the node's own copy of the redis image with `crictl rmi`,
-scales back to one replica and applies `webpull.yaml`. The node's copy must go,
+Pod to go, removes the node's own copy of the redis image with `crictl rmi`
+(script only: it looks up the image ID with `docker exec bookstore-control-plane
+crictl images` and passes it to `crictl rmi`), scales back to one replica and applies `webpull.yaml`. The node's copy must go,
 or the new Pod would start without any pull. The transcript records the
 removal:
 
@@ -1808,10 +1859,6 @@ Remove the rule once you have read the events. The script removes it with
 ```text
 rule removed
 ```
-
-The containerd side of this, the `hosts.toml` file that points `localhost:5001`
-at the mirror, belongs to [19.03][ch1903], and this section does not repeat
-it.
 
 ### The footprint
 
@@ -1854,7 +1901,7 @@ runs.
 ### Cleanup
 
 The script deletes everything it made when it exits: the four namespaces, the
-registry container and its volume, the buildx builder, the containerd
+registry container and its volume, the `p07-08-multi` buildx builder from the multi-arch step, the containerd
 `hosts.toml` on the node and, if it is still there, the iptables rule. To check
 by hand after a run, `docker ps -a --filter name=p07-08` should print nothing,
 and `kubectl get ns | grep p07-08` should print nothing once the namespaces
@@ -1942,12 +1989,9 @@ that.
 ### How the node finds localhost:5001
 
 The builder Pods push to `p07-08-registry:5000`, the registry's name on the
-kind network. The host and the node use `localhost:5001`. containerd reads a
-per-host file, `certs.d/<host>/hosts.toml`, which gives it another address for
-the name. The lab's file maps `localhost:5001` to the registry on the kind
-network, so a Deployment that names `localhost:5001/mirror/redis` pulls from
-it. The file is shown in [07.03][ch0703], and [19.03][ch1903] owns the node
-side.
+kind network, and the host and the node use `localhost:5001`. The `hosts.toml`
+mapping is explained once, in step 1. [07.03][ch0703] step 0b shows the same
+file, and [19.03][ch1903] owns the node side.
 
 ### Why the socket is worse than a rootless builder
 
@@ -1987,13 +2031,20 @@ These are the controls to put around the namespace:
 > **In production:** give the builders a node pool of their own, and a
 > namespace for each builder. Each builder namespace above `restricted` gets an
 > entry in the exceptions registry with a reason and an expiry within 12 months.
-> Only the BuildKit and buildah namespace needs `privileged`, and the Kaniko
+> The BuildKit and buildah Jobs as run need `privileged`, and the Kaniko
 > namespace runs at `baseline`. The `privileged` label admits `hostPath`,
 > privileged containers and `hostNetwork` for every Pod there, so limit who can
 > create Pods and Jobs with RBAC, keep nothing else in that namespace, and
 > admit only the Job's exact fields with a ValidatingAdmissionPolicy or a
 > Kyverno policy ([05.07][ch0507]). The lab ran all three builders on one kind
 > node and did not test a dedicated pool or those controls.
+
+> **In production:** do not run untrusted Dockerfiles in a builder that other
+> tenants' builds share. The BuildKit rootless guide says the
+> `--oci-worker-no-process-sandbox` flag lets a build step kill, and perhaps
+> ptrace, a process in the daemon container, and the lab's builders run with
+> seccomp `Unconfined`. Give each tenant its own builder Job, so one tenant's
+> `RUN` step cannot reach another's build.
 
 > **In production:** the lab's registry is plain HTTP, and the builds pass
 > `--insecure` and `registry.insecure=true`. That is for a kind lab only. The
@@ -2010,7 +2061,8 @@ These are the controls to put around the namespace:
 > arm64 build took 236 seconds, and its `go build` step took 219.8 seconds
 > against 17.2 seconds natively, which is 12.8 times as long. [14.09][ch1409]
 > covers the emulation cost and Graviton. ko cross-compiled both platforms in
-> 19 seconds with no emulation.
+> 19 seconds with no emulation, on a host with a warm Go cache, so do not read
+> that against the 236 seconds.
 
 > **In production:** set memory limits on every builder container. The lab's
 > Jobs request 250m CPU and 512 MiB and limit memory to 2 GiB, but the lab
@@ -2038,18 +2090,25 @@ item.
   device plugin. Red Hat's guide says that using `fuse-overlayfs` "requires
   people running the Buildah container to provide the /dev/fuse device", and
   the project's own example for the stable image runs with seccomp unconfined
-  and `/dev/fuse` ([image_build][buildah-image-build]). A test on Docker for a
-  Mac, which is not recorded output, failed with
-  `exec /usr/bin/fuse-overlayfs: exit status 1` when the device was missing.
-  Source: [Red Hat's guide][redhat-buildah].
+  and `/dev/fuse` ([image_build][buildah-image-build]). Source: [Red Hat's
+  guide][redhat-buildah].
+- **buildah at `baseline` with the fields BuildKit's ablation points to.** The
+  lab ran only the all-`Unconfined` buildah Job, which builds at `privileged`.
+  It did not run rootless buildah with `RuntimeDefault` seccomp, no AppArmor
+  override, escalation allowed and `SETUID` and `SETGID` added, so it did not
+  find the fields buildah needs. Source: buildah's [rootless tutorial][buildah-tutorial],
+  which runs buildah in an OpenShift Pod under the `anyuid` constraint, with
+  `cap_kill`, `cap_setgid` and `cap_setuid` as the extras. That is another
+  platform's setup, and it does not settle the question for Pod Security.
 - **buildah's registry cache and a warm buildah run.** The lab ran only the
   cold buildah build, on `vfs` storage. `buildah build --layers --cache-from
   --cache-to` is the cache path the manual describes, and it was not run. The
   lab has no buildah build time with a cache. Source: buildah's [build manual
   page][buildah-build].
 - **BuildKit with `hostUsers: false`, `procMount: Unmasked` and a `Localhost`
-  seccomp profile.** Not run, because they need node changes or Kubernetes
-  features the lab did not set up. The rootless guide says `procMount:
+  seccomp profile.** Not run. The user namespaces feature is stable from
+  Kubernetes v1.36, but [05.02][ch0502] shows it failing on the guide's kind
+  node, so it was not tried here, and the other two fields were not set up. The rootless guide says `procMount:
   Unmasked` "depends on `hostUsers: false`". The `restricted` level accepts a
   `Localhost` seccomp type, where `Unconfined` is refused. Sources: the
   [rootless guide][buildkit-rootless] and the [Pod Security
@@ -2226,10 +2285,11 @@ Checklist for a new builder:
 
    The arm64 `go build` step took 219.8 seconds under QEMU, against 17.2
    seconds natively, which is 12.8 times as long, and every build pays that.
-   The lab is one runner, and earlier runs ranged from 236 to 337 seconds, so
-   read the ratio and not the seconds. Compare it with a native arm64 builder,
+   The lab is one runner, and the four earlier runs ranged from 248 to 337
+   seconds, so read the ratio and not the seconds. Compare it with a native arm64 builder,
    or with a cross-compiling build as ko does: both platforms took 19 seconds
-   with no emulation.
+   with no emulation, though on a host whose Go cache was warm, so the 12.8
+   ratio is the fair figure.
 
    </details>
 
