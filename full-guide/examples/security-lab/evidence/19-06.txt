@@ -536,3 +536,181 @@ NAME                         STATUS   ROLES    AGE   VERSION
 p19-06-other-control-plane   Ready    <none>   50s   v1.37.0
 
 ## step 15: cleanup runs on exit: the cluster, the store and the temporary directory
+
+# Step 6b to 6g, recorded later by running examples/security-lab/labs/19-06-fio.sh
+# (the etcd disk check with fio). It ran on a GitHub-hosted runner (ubuntu-latest, amd64),
+# not on a lab host: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50844243608 (attempt 1)
+# Commit: 95ad85b47e9bc397732939562947f2953b47021c, the harness's temporary commit of the
+# lab script on top of origin/main bd559863b35acbbb9ffced2e2e4e19d725b5607c.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory,
+# Docker 29.4.2. The script made its own one-node kind cluster (kind v0.33.0, Kubernetes
+# v1.37.0, node image pinned by digest), so the harness header's kind line does not apply;
+# kubectl v1.37.2. etcd ran with unsafe-no-fsync (lab clusters are disposable), which is why
+# step 6c reads the disk with fio and not etcd's histogram. The runner starts clean, with no
+# registry cache: the node image and alpine were pulled from their registries. Tools: fio
+# 3.43-r0 from alpine 3.25.1 (pinned by digest), built into the local image p19-06-fio:3.43-r0;
+# no archive was downloaded. The disk is the runner's: its numbers say nothing about another
+# machine. The script exited 0.
+## step 6b: a one-node cluster and a pinned fio image
+$ kind create cluster --name "$CLUSTER" --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 600s 2>&1 | grep -E 'Creating cluster|Set kubectl context|ERROR|rror'
+kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion
+Creating cluster "p19-06-fio" ...
+Set kubectl context to "kind-p19-06-fio"
+NAME                       VERSION
+p19-06-fio-control-plane   v1.37.0
+
+kubectl context: kind-p19-06-fio
+
+$ cat Dockerfile
+docker build --quiet --tag "$IMAGE" . >/dev/null && docker run --rm "$IMAGE" fio --version
+# alpine:3.25.1, pinned by digest; the fio package is pinned by version.
+FROM alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+RUN apk add --no-cache fio=3.43-r0
+USER 65534:65534
+fio-3.43
+
+$ kind load docker-image "$IMAGE" --name "$CLUSTER" >/dev/null 2>&1
+docker exec "$NODE" crictl images 2>/dev/null | awk 'NR==1 || /p19-06-fio/ {print $1, $2}'
+IMAGE TAG
+docker.io/library/p19-06-fio 3.43-r0
+
+$ kubectl create namespace "$NS"
+kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+kubectl -n "$NS" create serviceaccount fio
+kubectl -n "$NS" apply -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+YAML
+namespace/p19-06-fio created
+namespace/p19-06-fio labeled
+serviceaccount/fio created
+networkpolicy.networking.k8s.io/default-deny created
+
+## step 6c: where etcd and the volumes sit, and what etcd measures here
+$ docker exec "$NODE" df -T /var/lib/etcd /var/lib/kubelet | awk '{print $1, $2, $7}'
+Filesystem Type Mounted
+/dev/root ext4 /var
+/dev/root ext4 /var
+
+$ docker exec "$NODE" grep -n 'unsafe-no-fsync' /etc/kubernetes/manifests/etcd.yaml
+docker exec "$NODE" curl -s http://127.0.0.1:2381/metrics | grep -E '^etcd_disk_(wal_fsync|backend_commit)_duration_seconds_count'
+34:    - --unsafe-no-fsync=true
+etcd_disk_backend_commit_duration_seconds_count 120
+etcd_disk_wal_fsync_duration_seconds_count 2
+
+## step 6d: the etcd test on a disk-backed emptyDir
+$ cat fio-disk.yaml
+kubectl apply -f fio-disk.yaml
+kubectl -n "$NS" wait --for=condition=Ready pod/fio-disk --timeout=180s
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fio-disk
+  namespace: p19-06-fio
+spec:
+  serviceAccountName: fio
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: fio
+      image: p19-06-fio:3.43-r0   # built in step 6b from alpine, pinned by digest
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: {cpu: 100m, memory: 64Mi}
+        limits: {memory: 256Mi}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: data, mountPath: /data}
+  volumes:
+    - name: tmp
+      emptyDir: {}
+    - name: data
+      emptyDir: {}   # the volume under test
+pod/fio-disk created
+pod/fio-disk condition met
+
+$ kubectl -n "$NS" exec fio-disk -- grep ' /data ' /proc/self/mounts | awk '{print $1, $2, $3}'
+/dev/root /data ext4
+
+# In the Pod, three times (the report goes to /tmp and is read back; the excerpt is its sync lines):
+$ fio --rw=write --ioengine=sync --fdatasync=1 --directory=/data --size=22m --bs=2300 --name=run1
+  fsync/fdatasync/sync_file_range/syncfs:
+    sync (usec): min=43, max=3183, avg=158.22, stdev=103.34
+    sync percentiles (usec):
+     |  1.00th=[   49],  5.00th=[   52], 10.00th=[   55], 20.00th=[   59],
+     | 30.00th=[   68], 40.00th=[   88], 50.00th=[  186], 60.00th=[  200],
+     | 70.00th=[  215], 80.00th=[  233], 90.00th=[  258], 95.00th=[  285],
+     | 99.00th=[  363], 99.50th=[  453], 99.90th=[ 1139], 99.95th=[ 1336],
+     | 99.99th=[ 1450]
+
+$ for n in run1 run2 run3; do printf '%s: ' "$n"; summary "$work/fio-disk-$n.out"; done
+run1: 10029 fdatasync calls, p50 186 us, p99 363 us, p99.9 1139 us, max 3184 us
+run2: 10029 fdatasync calls, p50 178 us, p99 355 us, p99.9 955 us, max 1275 us
+run3: 10029 fdatasync calls, p50 178 us, p99 347 us, p99.9 1074 us, max 10150 us
+
+$ for n in run1 run2 run3; do printf '%s: ' "$n"; verdict "$work/fio-disk-$n.out"; done
+run1: p99 is 363 us: under etcd's 10 ms
+run2: p99 is 355 us: under etcd's 10 ms
+run3: p99 is 347 us: under etcd's 10 ms
+
+## step 6e: the same test on a memory-backed emptyDir
+$ sed -e 's/name: fio-disk/name: fio-mem/' -e 's/emptyDir: {}   # the volume under test/emptyDir: {medium: Memory, sizeLimit: 64Mi}/' fio-disk.yaml >fio-mem.yaml
+diff fio-disk.yaml fio-mem.yaml
+kubectl apply -f fio-mem.yaml
+kubectl -n "$NS" wait --for=condition=Ready pod/fio-mem --timeout=180s
+4c4
+<   name: fio-disk
+---
+>   name: fio-mem
+35c35
+<       emptyDir: {}   # the volume under test
+---
+>       emptyDir: {medium: Memory, sizeLimit: 64Mi}
+pod/fio-mem created
+pod/fio-mem condition met
+
+$ kubectl -n "$NS" exec fio-mem -- grep ' /data ' /proc/self/mounts | awk '{print $1, $2, $3}'
+tmpfs /data tmpfs
+
+$ for n in run1 run2 run3; do printf '%s: ' "$n"; summary "$work/fio-mem-$n.out"; done
+run1: 10029 fdatasync calls, p50 1 us, p99 2 us, p99.9 16 us, max 27 us
+run2: 10029 fdatasync calls, p50 1 us, p99 2 us, p99.9 12 us, max 18 us
+run3: 9118 fdatasync calls, p50 2 us, p99 2 us, p99.9 13 us, max 84 us
+
+$ for n in run1 run2 run3; do printf '%s: ' "$n"; verdict "$work/fio-mem-$n.out"; done
+run1: p99 is 2 us: under etcd's 10 ms
+run2: p99 is 2 us: under etcd's 10 ms
+run3: p99 is 2 us: under etcd's 10 ms
+
+check: the slowest tmpfs p99 (2 us) is below the fastest disk p99 (347 us): yes
+
+## step 6f: deliberate failure: the same test without fdatasync
+# Deliberate. Buffered writes with no sync: the test looks fast and says nothing about etcd.
+$ fio --rw=write --ioengine=sync --directory=/data --size=22m --bs=2300 --name=nosync
+nosync: no fdatasync samples; write IOPS 257154
+nosync: no p99: the test did not sync
+
+## step 6g: footprint
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
+cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this host"
+p19-06-fio-control-plane 601.8MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=3
+full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+
+## done
