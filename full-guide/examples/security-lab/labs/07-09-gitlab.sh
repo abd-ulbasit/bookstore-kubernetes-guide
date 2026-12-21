@@ -2,7 +2,7 @@
 # Chapter 07.09, part C: GitLab CE and a GitLab Runner with the Kubernetes executor,
 # one pipeline run. Tier A (kind), RUNNER ONLY: it needs about 6 GiB for GitLab CE
 # and its image, so it is not reproducible on a small host and the script stops
-# when MemAvailable is below 7000 MiB.
+# when MemAvailable is below 7000 MiB or cannot be read (no /proc/meminfo).
 #
 # What it shows. GitLab CE 19.7.0 starts as a container on the kind Docker network
 # with the memory-constrained settings of GitLab's own documentation. A runner
@@ -56,10 +56,11 @@ ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in kind-*) ;; *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;; esac
 NODE="${ctx#kind-}-control-plane"
 docker inspect "$NODE" >/dev/null 2>&1 || { echo "no kind node container $NODE" >&2; exit 2; }
-if [ -r /proc/meminfo ]; then
-  avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
-  [ "$avail" -ge 7000 ] || { echo "MemAvailable is $avail MiB; this part needs 7000 MiB or more and is runner evidence only" >&2; exit 2; }
-fi
+# The memory guard fails closed: a host without /proc/meminfo (macOS, for one) cannot
+# prove it has the memory, so the script stops there too.
+[ -r /proc/meminfo ] || { echo "cannot read MemAvailable from /proc/meminfo; this part is runner evidence only" >&2; exit 2; }
+avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+[ -n "$avail" ] && [ "$avail" -ge 7000 ] || { echo "MemAvailable is ${avail:-unknown} MiB; this part needs 7000 MiB or more and is runner evidence only" >&2; exit 2; }
 for ns in p07-09-gl-runner p07-09-gl-jobs; do
   kubectl get ns "$ns" >/dev/null 2>&1 && { echo "namespace $ns exists; delete it first" >&2; exit 2; }
 done
