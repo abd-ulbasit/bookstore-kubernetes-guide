@@ -38,7 +38,8 @@ runner job took about 17 minutes)
 <!-- tags: ml, training, checkpoints, jobset, kueue, fault-tolerance -->
 
 This chapter runs on a CPU stand-in. Two CPU ranks run `torchrun` over gloo in
-the torch 2.15.0+cpu image of [12.12](12-gpu-fleet-operations.md). Nothing in
+the torch 2.15.0+cpu image of [12.12](12-gpu-fleet-operations.md). torch
+2.15.0 is 12.12's pin; 2.16.0 appeared on 2026-12-17 and was not run. Nothing in
 it measures a GPU, NCCL or real storage speed: the writer is throttled to
 20 MiB/s to stand in for a slow tier, and the sizes and timings in every
 captured block are those of a model small enough to train on a runner. The
@@ -123,7 +124,7 @@ run stops making progress, or makes progress it cannot prove.
 
 | Threat | Control this chapter teaches | Where it goes deeper |
 |---|---|---|
-| Node loss takes a rank and its local disk with it | Checkpoints on a volume that outlives the node, and a restart that the JobSet policy allows. The lab's local-path volume is node-local, so it shows the protocol and not a node loss | [12.12](12-gpu-fleet-operations.md) for the fleet |
+| Node loss takes a rank and its local disk with it | Checkpoints on a volume that outlives the node, and a restart that the JobSet policy allows. The lab's local-path volume is node-local, so it shows the protocol and not a node loss. On a real node loss the Pod stays until the 300 s default toleration runs out ([taint-based evictions][taint-eviction]), a wait the drills skip | [12.12](12-gpu-fleet-operations.md) for the fleet |
 | Eviction and drain stop a rank during normal maintenance | A rule on `DisruptionTarget` in the Job's `podFailurePolicy`, so the JobSet restart can skip `maxRestarts` | [01.07](../01-core-workloads/07-jobs-and-cronjobs.md) and [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
 | Preemption by a higher-priority workload | Kueue suspends and re-admits the TrainJob, and the run resumes from its last committed checkpoint | [12.03](03-batch-and-gang-scheduling.md) for queues |
 | A hung rank blocks every other rank in a collective | A process-group timeout turns the hang into a failure the controller can count, and `activeDeadlineSeconds` bounds it from outside | Drill 5. The GPU watchdog is listed under [Cited, not run](#cited-not-run) |
@@ -370,6 +371,12 @@ the work since the last save is done again. Drill 1 measures the two parts on
 the stand-in. The kill to the first new step took 6 to 7 seconds, of which the
 load was 0.12 seconds, and the steps lost were 0 and 9 of a 10-step interval.
 These are the numbers of a model that loads in a fraction of a second.
+
+The drills here are a floor for R, not an estimate of it. On a real node loss
+the Pod is removed only after the not-ready or unreachable toleration runs out,
+which is 300 s by default ([taint-based evictions][taint-eviction]). The drills
+(a plain delete, an eviction) skip that wait. Measure R with a node-loss test,
+and tune `tolerationSeconds` on the training Pods.
 
 The lab's output agrees with that model. At 2,078 s the checkpoint share is
 2.9 percent and the failure share is 3.7 percent. Their sum is 6.6 percent,
@@ -671,6 +678,26 @@ and its one replicated job is an Indexed Job with two Pods and
 The block above is quoted from step 10 and shown in full there. To change the
 policy, change the runtime template. Every TrainJob that uses the runtime then
 gets the same policy.
+
+This is the part of the lab's TrainingRuntime that carries it. It is a
+fragment of what `12-21.sh` generates, not a manifest to apply, and it leaves
+out the Pod spec:
+
+```yaml
+spec:
+  template:
+    spec:
+      failurePolicy:
+        maxRestarts: 2
+      replicatedJobs:
+        - name: node
+          template:
+            metadata:
+              labels:
+                trainer.kubeflow.org/trainjob-ancestor-step: trainer
+            spec:
+              backoffLimit: 0
+```
 
 Trainer also injects the environment that `torchrun` reads: `PET_NNODES`,
 `PET_NPROC_PER_NODE`, `PET_NODE_RANK`, `PET_MASTER_ADDR` and `PET_MASTER_PORT`.
@@ -1181,7 +1208,7 @@ Step 11 measures what a save costs the training loop. It is a loop over two
 JobSets that differ only in `--mode`, with 10 steps between saves. The state
 is 75 MiB. The writer is throttled to 20 MiB/s, which is a stand-in for a slow
 storage tier and not a measurement of any real storage. The lab runs the same
-42 steps twice, first with synchronous saves and then with asynchronous saves.
+40 steps twice, first with synchronous saves and then with asynchronous saves.
 
 <!-- gate: output -->
 
@@ -1204,6 +1231,11 @@ ckpt-done step-000040 total_s=3.62
 0.411 s per step over 42 steps, saves included
 ```
 
+The per-step figure is the time from the `start` line to the `done` line,
+divided by the 41 gaps between the 42 log lines that carry `step=`. The label
+"over 42 steps" in the transcript counts those 42 lines, the `start` and
+`done` lines included, and not the 40 training steps.
+
 Read the `blocked_s` column first. With synchronous saves, the training
 loop waits for each save to finish. Every save blocks for 3.61 to 3.62
 seconds, and the run averages 0.564 seconds per step, saves included.
@@ -1221,8 +1253,8 @@ per step, less what its saves add). That is less than one write of 3.6
 seconds, so part of each write is waited for at the next save. `train.py`
 makes that wait before it starts the timer, so `blocked_s` in the async run
 is the staging cost only and leaves the wait out. The measured gain is the
-change in the per-step average: 0.153 seconds over 42 steps is about
-6.4 seconds, or about 1.6 seconds for each of the 4 saves. The blocked time
+change in the per-step average: 0.153 seconds over 41 intervals is about
+6.3 seconds, or about 1.6 seconds for each of the 4 saves. The blocked time
 removed per save is about 3.6 seconds. Use the per-step average to say what
 asynchronous saves bought, and `blocked_s` only for what staging costs. The
 lab does not log the wait on the previous write.
@@ -1535,13 +1567,21 @@ The evictions do not count because of the JobSet rule's action. The lab's rule
 the JobSet rule had something to match. A plain delete never gets the
 condition, so it never reaches the rule.
 
-Two cautions for production. A rule on `DisruptionTarget` matches every reason
-the condition can carry, and the [disruption page][disruptions] lists them:
-preemption, node-pressure eviction, a drain and a garbage-collected Pod each
-set a different one. Each one needs its own rule if you want a different action
-for it. And the lab observed only the Eviction API and a plain delete. Check
-which reason your cluster sets for a spot reclaim or a preemption before you
-trust the budget to hold. The production notes below list them.
+Two cautions for production. A Job's `onPodConditions` pattern matches a
+condition type and a status and nothing else: the
+`PodFailurePolicyOnPodConditionsPattern` in the [Kubernetes API types][batch-types]
+has a `type` and a `status` and no `reason`. So one rule on `DisruptionTarget`
+covers every reason the condition can carry, and the [disruption page][disruptions]
+lists them: preemption, node-pressure eviction, a drain and a garbage-collected
+Pod. The JobSet rule only sees the Job's reason `PodFailurePolicy`, so all of
+them take the one JobSet action. The API cannot give a drain one action and a
+preemption another. With `RestartJobSetAndIgnoreMaxRestarts` that makes every
+`DisruptionTarget` exit a free restart with no cap, a node-pressure eviction
+loop included. Alert when `status.restarts` grows while
+`status.restartsCountTowardsMax` does not, and keep `activeDeadlineSeconds` as
+the outer bound. And the lab observed only the Eviction API and a plain delete.
+Check which reason your cluster sets for a spot reclaim or a preemption before
+you trust the budget to hold. The production notes below list them.
 
 #### Drill 4: torchrun elastic with a RestartJob rule
 
@@ -1553,6 +1593,20 @@ job. That action recreates only the Job that failed and leaves the other Job
 running. It is an alpha action behind a feature gate, so the gate from step 9
 has to be on. Each rule name must be free of hyphens, which is why the rule is
 `oneRank`.
+
+This is the elastic launch as `12-21.sh` generates it, written out. These are
+fragments of a rank's Pod spec, not a manifest to apply. The command goes in
+the container, the variable in its `env`, and `--fail-backoff` belongs to
+the training program's own arguments. `$n` is the JobSet's name, `el` here:
+
+```bash
+torchrun --nnodes=1:2 --nproc-per-node=1 --rdzv-backend=c10d \
+  --rdzv-endpoint=$n-rank-0-0.$n:29400 --rdzv-id=$n \
+  --rdzv-conf=last_call_timeout=5,keep_alive_interval=2,keep_alive_max_attempt=3 \
+  --max-restarts=3
+# env of every elastic Pod:  TORCH_DISABLE_SHARE_RDZV_TCP_STORE=1
+# arguments of train.py, after the torchrun ones:  --fail-backoff 8
+```
 
 The drill has three moves: lose rank 1, bring it back, then lose rank 0,
 which hosts the c10d store.
@@ -1661,10 +1715,11 @@ budget of `RestartJob`, which the JobSet's source shares with `maxRestarts`:
 3 of the 6 allowed. A real run needs that budget sized for the failures it
 expects.
 
-**What made scale-up work.** Three settings together made a late replacement
-of rank 1 join a running rank 0, and the lab sets all three. The cause is
-observed, not fully explained. The first attempts, without them, are not in
-the recording (see the last section of this part).
+**What was set when scale-up worked.** A late replacement of rank 1 joined a
+running rank 0 in the recorded run, and the lab sets the three settings below.
+No run without them is in the transcript, so the three are present in the
+working run and not shown to be necessary. The first attempts, without them,
+are not in the recording (see the last section of this part).
 
 - `TORCH_DISABLE_SHARE_RDZV_TCP_STORE=1`, set in every elastic Pod. torch reads
   it in two places in [dynamic_rendezvous.py][dr] at v2.15.0, lines 1162 and
@@ -2001,8 +2056,8 @@ The two node containers read 2.36 GiB together. The `some` line of the memory
 pressure was 0.00 over ten seconds in the first sample, so the node was not
 short of memory. The controllers used 22 to 61 MiB each, and the Pods of the
 queued TrainJob, both ranks and the three controllers together, came to
-1,019 MiB. The rest of the two containers is the kind nodes themselves: the
-kubelet, the runtime, etcd and the API server. Both samples are single
+1,019 MiB. The rest was not broken down. It includes the kind node processes
+and whatever else the two containers hold. Both samples are single
 readings, not a peak over the run.
 
 The second sample was taken after the preemption and the readmission, at the
@@ -2199,7 +2254,7 @@ creates them again, so the survivor restarts too. The lab showed this: both
 Pod UIDs changed after one rank was deleted. Each Pod gets a stable DNS name
 from the headless Service that JobSet creates for the set. The pattern is
 `<jobset>-<replicatedJob>-<jobIndex>-<podIndex>`, and the lab's first rank
-was `grp-rank-0-0.grp` ([JobSet docs][jobset-fp]). The TrainJob's torch plugin
+was `grp-rank-0-0.grp` ([JobSet concepts][jobset-concepts]). The TrainJob's torch plugin
 uses the same pattern for its rendezvous address: `PET_MASTER_ADDR` is
 `<trainjob>-node-0-0.<trainjob>`. A rank that restarts comes back at the
 same address.
@@ -2227,6 +2282,12 @@ the store and exits, which the lab showed in drill 4 with a
 join a running rank 0. That is a lab observation, read against the variable in
 [`dynamic_rendezvous.py`][dr] at v2.15.0. It is not a documented guarantee.
 
+With c10d, the store lives in the endpoint host's agent, so losing that Pod
+ends the survivor. The options are to accept the group restart, as the lab
+does, or to use the `etcd-v2` backend with an external etcd, which the
+[2.15 elastic page][torch-elastic] still lists as supported. The second option
+was not run.
+
 ## Production notes
 
 **In production, checkpoint to a volume that outlives the node, and keep
@@ -2250,9 +2311,15 @@ blocked time leaves out the device-to-host copy of a GPU run. Pin the torch
 version, and measure the blocked time on your own hardware before you depend
 on it.
 
-**In production, write one rule each for eviction, drain, spot and
-preemption.** These events leave different reasons on the Pod's
-`DisruptionTarget` condition, so each one gets its own rule.
+**In production, decide once whether every disruption is free.** The API
+cannot split them by reason. A Job rule's `onPodConditions` matches the
+condition type and status only, so eviction, drain, scheduler preemption,
+node-pressure eviction and a garbage-collected Pod all take the one
+`DisruptionTarget` rule and the one JobSet action. The reasons below are for
+reading the Pod's condition after the fact, not for choosing a rule. If the
+action ignores the budget, every one of them is a free restart with no cap, so
+alert when `status.restarts` grows while `status.restartsCountTowardsMax` does
+not, and keep `activeDeadlineSeconds` as the outer bound.
 
 - An eviction through the Eviction API, and a node drain, set
   `DisruptionTarget` with the reason `EvictionByEvictionAPI`. A JobSet rule
@@ -2413,8 +2480,8 @@ Checklist before you run a training job on a shared cluster:
 - `terminationGracePeriodSeconds` is longer than one save.
 - `activeDeadlineSeconds` is set on the child Jobs or the TrainJob, sized for
   the run, and the process-group timeout is the tight bound.
-- A rule exists for each way a Pod can leave, and the runbook says that a plain
-  `kubectl delete pod` spends the budget.
+- The runbook says which exits are free (any `DisruptionTarget`) and which are
+  counted (everything else, including a plain `kubectl delete pod`).
 - Trainer, JobSet and Kueue are pinned, and the `RestartJob` gate is set on
   purpose.
 - Only the training Pods mount the checkpoint claim, and anything that only
@@ -2510,7 +2577,9 @@ recreated in both cases.
   restart dumps", Future Generation Computer Systems 22(3), 303-312, 2006
   (online 2004). This chapter did not open the paper. The formula is taken as
   quoted in Aupy, Robert, Vivien and Zaidouni, "Checkpointing algorithms and
-  fault prediction" [aupy].
+  fault prediction" [aupy]. The paper's headline result is a higher-order
+  expression; the first-order form quoted here is the one Aupy et al.
+  attribute to Daly.
 - Rajbhandari, Rasley, Ruwase and He, "ZeRO: Memory Optimizations Toward
   Training Trillion Parameter Models" [zero]. Section 3.1 gives the 16 bytes
   per parameter of mixed-precision Adam, of which a checkpoint keeps 14.
@@ -2526,11 +2595,13 @@ recreated in both cases.
 [aupy]: https://arxiv.org/abs/1302.3752
 [constants]: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/distributed/constants.py
 [dcp]: https://docs.pytorch.org/docs/2.15/distributed.checkpoint.html
+[batch-types]: https://github.com/kubernetes/api/blob/v0.37.0/batch/v1/types.go
 [disruptions]: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-conditions
 [dr]: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/distributed/elastic/rendezvous/dynamic_rendezvous.py
 [gp3]: https://docs.aws.amazon.com/ebs/latest/userguide/general-purpose.html
 [jobdocs]: https://kubernetes.io/docs/concepts/workloads/controllers/job/
 [jobset-features]: https://github.com/kubernetes-sigs/jobset/blob/v0.13.1/pkg/features/features.go
+[jobset-concepts]: https://jobset.sigs.k8s.io/docs/concepts/
 [jobset-fp]: https://jobset.sigs.k8s.io/docs/tasks/failure_policy/
 [jobset-types]: https://github.com/kubernetes-sigs/jobset/blob/v0.13.1/api/jobset/v1alpha2/jobset_types.go
 [kueue-021-2]: https://github.com/kubernetes-sigs/kueue/releases/tag/v0.21.2
@@ -2543,6 +2614,7 @@ recreated in both cases.
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50897762717
 [state-dict-saver]: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/distributed/checkpoint/state_dict_saver.py
 [torch-api]: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/distributed/elastic/agent/server/api.py
+[taint-eviction]: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/#taint-based-evictions
 [torch-elastic]: https://docs.pytorch.org/docs/2.15/elastic/run.html
 [trainer-docs]: https://trainer.kubeflow.org/en/latest/
 [trainer-install]: https://trainer.kubeflow.org/en/latest/operator-guides/installation.html
