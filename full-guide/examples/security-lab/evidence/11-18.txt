@@ -1,4 +1,4 @@
-# Runner recording for 11-advanced-production-patterns/18-a-stateful-operator-membership-quorum-and-upgrades.md.
+# Runner recording for 11-advanced-production-patterns/18-a-stateful-operator.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
 # https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50852568448 (attempt 1)
 # Commit: b90628549a9463cd70064f45babee1f32cb86e23
