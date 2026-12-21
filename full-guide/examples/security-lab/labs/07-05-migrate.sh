@@ -20,13 +20,14 @@
 # cluster of that name exists, and checks that the kubectl context starts with
 # kind-. In it: Gateway API CRDs (standard channel), Traefik in namespace
 # p07-05-edge, and namespace p07-05-app with the catalog, a client Pod, the
-# Gateway, the route and NetworkPolicies. On the Docker host: three containers,
+# Gateway, the route and NetworkPolicies. On the Docker host: four containers,
 # p07-05-state (Valkey), p07-05-vm (the catalog as the "VM"), and short-lived
 # p07-05-legacy and p07-05-probe, plus the image bookstore/catalog:p07-05. Both
 # namespaces are labelled restricted and every workload carries the section 1
 # baseline. Traefik is the one workload that mounts a ServiceAccount token (the
-# chart's RBAC). Everything is removed at the end. Nothing here reaches a cloud
-# account.
+# chart's RBAC). The containers, the cluster and the image are removed at the
+# end; the images it pulled and the build cache stay in the Docker cache.
+# Nothing here reaches a cloud account.
 #
 # The cluster. etcd runs with unsafe-no-fsync: the lab cluster is disposable and
 # the lab host's disk may be slow, so the fsync is skipped. Never set it on a
