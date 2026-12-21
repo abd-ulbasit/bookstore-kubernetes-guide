@@ -4,9 +4,9 @@
 > single source of truth, what the scheduler and controllers actually decide,
 > and how the control plane is made highly available.
 
-**Estimated time:** ~25 min read · ~25 min hands-on (after ch.07; the watch lab is about 10 of those, 100 seconds of it deliberate waits)
+**Estimated time:** ~30 min read · ~25 min hands-on (after ch.07; the watch lab is about 10 of those, 100 seconds of it deliberate waits)
 **Prerequisites:** [Part 00 ch.03](03-architecture-overview.md): what the control plane is at a glance. For the hands-on, a kind cluster from [ch.07](07-local-cluster-setup.md), plus `curl` and `jq` for the watch section.
-**You'll know after this:** • describe the API server request pipeline (auth, admission, validation, storage) · • explain why etcd is the single source of truth and what its quorum requires · • read a Secret's value back out of etcd and say why that matters · • articulate what the scheduler and controllers actually decide · • understand how the control plane is made highly available (replicated API servers, etcd quorum, leader election) · • predict failure modes when a control-plane component goes down · • read a list, a watch and a continue token on the wire and say what 410 Gone means for a client
+**You'll know after this:** • describe the API server request pipeline (auth, admission, validation, storage) · • explain why etcd is the single source of truth and what its quorum requires · • read a Secret's value back out of etcd and say why that matters · • articulate what the scheduler and controllers actually decide · • understand how the control plane is made highly available (replicated API servers, etcd quorum, leader election) · • predict failure modes when a control-plane component goes down · • read a list, a watch and a continue token on the wire and say what 410 Gone means for a client · • say which reads can be stale and what a controller may rely on
 
 <!-- tags: foundations, control-plane, api-server, etcd, scheduler, ha -->
 
@@ -63,7 +63,9 @@ belong to [ch.05](05-node-components.md) and
 ## kube-apiserver: the front door
 
 The API server is a (horizontally scalable, otherwise **stateless**) REST
-server. On this cluster it is the only control-plane component configured with
+server. Each one keeps its own watch cache, a copy of the objects, so two of
+them can answer the same read differently. On this cluster the API server is
+the only control-plane component configured with
 etcd client flags, so the policies that guard a write run in its pipeline.
 Every `kubectl`, controller, kubelet, and custom client request runs the same
 gauntlet:
@@ -155,8 +157,10 @@ server is the door, etcd is the room everything is kept in.
 **Why Raft / why an odd number of members.** etcd runs as a small cluster (3 or
 5 members). One member is the elected **leader**; all writes go through it and
 are committed only once a **majority (quorum)** has durably persisted them.
-This guarantees a single, linearizable history (no split-brain) and survival of
-minority failures:
+This gives all writes one total order, and default reads see that order
+(no split-brain). Serializable reads and watches are not linearizable; see
+[What a read promises](#what-a-read-promises). The cluster survives minority
+failures:
 
 | etcd members | Quorum (majority) | Failures tolerated |
 |---|---|---|
@@ -697,6 +701,10 @@ exit, but only a namespace it made itself. Its output is the second
 recording in `examples/security-lab/evidence/00-04.txt`, steps 6b to 6i, and
 every output block below is quoted from it, with `# ...` where lines are cut.
 
+The section [What a read promises](#what-a-read-promises) adds no recording
+and no script. Its claims are cited to the upstream docs and source, and it
+reads steps 6c and 6h of this same transcript.
+
 What ran: a fresh one-node kind cluster from
 `examples/security-lab/kind/cluster-restricted-default.yaml`, on a lab
 host with 4 vCPU and about 7 GiB of memory. The versions were kind v0.33.0 and node Kubernetes v1.37.0. The
@@ -871,7 +879,9 @@ for a list:
 Most Recent is a quorum read in principle. With etcd 3.4.31 or later, or
 3.5.13 or later, Kubernetes 1.37 serves it from the watch cache instead,
 using etcd progress notifications. That is the `ConsistentListFromCache`
-gate, stable since 1.34. This describes 1.37 as of 2026-12-12. A first
+gate. It was alpha in 1.28, beta in 1.31 and stable in 1.34, and 1.37 removed
+the gate (CHANGELOG-1.37), so the behaviour has no switch. This describes 1.37
+as of 2026-12-12. A first
 page with `limit` is served the same way, as the counts below show.
 
 The last row is easy to trip over. With no `resourceVersionMatch`, an
@@ -951,6 +961,104 @@ that only compare for equality. The
 `apiserver_storage_list_total` metric behind the counts is alpha, and
 [11.09](../11-advanced-production-patterns/09-performance-and-scalability.md)
 already reads it.
+
+### What a read promises
+
+The tables above say which version comes back. They do not say which store
+answered, or what the client may rely on. The docs name three levels: Most
+Recent (version unset), Any (`0`) and Not older than (any other version). They
+are defined in the API concepts section
+[Semantics for get and list](https://kubernetes.io/docs/reference/using-api/api-concepts/#semantics-for-get-and-list).
+
+The table below is the 1.37 answer, checked on 2026-12-21 from the source and
+the docs. Step 6c counted the list rows. The get rows, the 504 and the 429 were
+not run.
+
+| Request | Answered by | If it cannot answer |
+|---|---|---|
+| list, version unset | watch cache | etcd after 3 s |
+| get, version unset | etcd | no cache read at all |
+| get or list at `"0"` | watch cache | any version it holds |
+| get at N, list NotOlderThan N | watch cache | 504 after 3 s (docs) |
+| list Exact N, continue token | cache snapshot | etcd, else 410 |
+
+A list with the version unset reads the current revision from etcd with a
+quorum range request that returns no data. It then waits for the watch cache to
+reach that revision and serves the list from the cache. If the cache does not
+get there in 3 s, the list falls back to etcd. The alpha gate
+`ConsistentListFromCacheSkipTimeoutFallback` (1.37, off by default) answers 429
+with a 1 s retry instead. KEP-2340 describes the algorithm, and
+[11.09](../11-advanced-production-patterns/09-performance-and-scalability.md)
+covers its cost. A get with the version unset is served by etcd, because a
+consistent GET is not served from the cache. Step 6c's three cache reads, with
+no version, with `"0"` and with `limit=5`, all went to the cache.
+
+A get or NotOlderThan list at a version the cache has not reached waits up to
+3 s, in `blockTimeout` in `cacher/watch_cache.go`. Then it fails with "Too large
+resource version". The docs give 504 for that error. This guide did not check
+the status code in the source, and the lab never sent such a request. Exact and
+continue tokens go to a cache snapshot when one exists, else to etcd. A version
+that has been compacted gives 410 Gone, which step 6h shows for an Exact list.
+Step 6c ran NotOlderThan and Exact at 608: the first returned 609, the current
+state, and the second returned the old value of `cm-04`.
+
+The closing count in step 6h reads `etcd=2 watchcache=23`. It is the only etcd
+entry in the transcript's counts, and the transcript does not say which of the
+step's requests went there. One rule sits under all of this: a consistent LIST
+needs etcd's quorum for the revision read, while a `"0"` read from a ready cache
+does not. The 11.08 run in step 9a, which has no quorum, is linked here and not
+repeated.
+[11.08](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md)
+words the cause of its timeouts, and this section does not restate it.
+
+**What a controller can rely on.** The docs and the source give these three.
+
+- Versions compare only within one resource type. A Pod and a Deployment cannot
+  be compared
+  ([Resource versions](https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-versions)).
+- A conditional write with a stale version is refused with 409 Conflict. A
+  decision made from an old read and committed with that version cannot
+  overwrite a newer write. See
+  [11.14](../11-advanced-production-patterns/14-controller-engineering-and-testing.md)
+  "Conflicts", and question 3 of Test your understanding below.
+- A list's version is where its watch starts; the relist in step 6h does this by
+  hand. An item's version says when that item last changed, not how fresh the
+  read was. Not older than guarantees the collection's version, not the items'
+  versions.
+
+**What it cannot rely on.** Each of these needs a precondition, a floor or a
+second read.
+
+- A `"0"` read is not monotonic. Behind a load balancer, two reads can reach two
+  API servers with two caches, and the second can be older. The client-go
+  reflector guards against this (`reflector.go`, v0.37.0): it relists at the
+  last version it saw, it asks for `"0"` only on the first list, it turns paging
+  off so the list is served from the cache, and it relists at the empty version
+  after a 410 or a too-large error. The lab cannot show a rewind, because kind
+  has one API server.
+- Your own write is visible to the next cached read. This is an inference, not
+  a quoted rule: the write's response carries the object at its new version, and
+  Not older than returns data at least that new. So pass that version as the
+  floor of the next list, or ask for a Most Recent read. The controller-runtime
+  version of this is in
+  [11.14](../11-advanced-production-patterns/14-controller-engineering-and-testing.md)
+  "Read-your-writes in controller-runtime".
+- There is no single point in time across kinds. Versions of two kinds do not
+  compare, each informer is its own stream, and etcd "does not ensure
+  linearizability for watch operations". Clients are expected to check the
+  revision of each event.
+- A read-then-act with no precondition is not protected by any read level. Count
+  the Pods, then create one, and a second writer can do the same. Use a write
+  that carries the version it read, which the server refuses with 409 if the
+  object has moved on.
+
+**etcd's own levels.** etcd reads are linearizable by default. A serializable
+read "may access stale data with respect to quorum", and it is opt-in. In
+[11.08](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md) a
+member cut off from the quorum refuses the default read and still answers a
+read with `--consistency=s`. Defining these terms by what a client can observe,
+and checking a recorded history for them under a partition, is the work of
+11.16 <!-- link-later: 11.16 -->.
 
 ### Watching by hand
 
@@ -1403,13 +1511,36 @@ none was run:
   sends no request. Sources: `features/known_features.go` and
   `tools/cache/reflector.go` at client-go v0.37.0, and `shared_informer.go`
   and `delta_fifo.go` on the client-go master branch.
+- Rewinding across API servers. A `resourceVersion=0` read can return an older
+  list when a load balancer sends it to an API server whose cache is behind
+  another's. The docs describe this under Any. Kind has one API server, so the
+  lab cannot show it. Sources: the API concepts section *Semantics for get and
+  list*, and `cacher/delegator.go` at v1.37.0.
+- The 3 s wait and the 504. A get or a NotOlderThan list at a version the cache
+  has not reached waits up to 3 s (`blockTimeout`, `cacher/watch_cache.go` at
+  v1.37.0), then fails with "Too large resource version". The docs give 504.
+  The lab never asked for a version the cache had not reached, and the HTTP
+  status that error maps to was not read in the source.
+- Reading your own write with Not older than. The recipe in What a read
+  promises is an inference from two documented rules, and no recording shows
+  it. A lagging API server answering Not older than with the 504 is not
+  tested either, because kind has one API server.
+- The 429 variant. With the alpha gate
+  `ConsistentListFromCacheSkipTimeoutFallback` (off by default, new in 1.37),
+  the server answers 429 with a 1 s retry instead of falling back to etcd.
+  Sources: `cacher/delegator/interface.go` at v1.37.0 and CHANGELOG-1.37.
+- The alpha metric `apiserver_watch_cache_consistent_read_total`, with labels
+  group, resource, success and fallback, is in `cacher/metrics/metrics.go` at
+  v1.37.0. The lab did not read it.
 - The stages of the cache features, as of 2026-12-12, from the feature-gate
   pages for 1.37. `ConsistentListFromCache` was alpha in 1.28 to 1.30, beta
-  and on in 1.31 to 1.33, and stable in 1.34. `ListFromCacheSnapshot` was
-  alpha in 1.33 and beta and on from 1.34. `WatchList` was alpha in 1.27 to
-  1.31, beta and on in 1.32, beta but off in 1.33, and beta and on from 1.34
-  to 1.37. It is not stable. The lab shows the 1.37 behaviour only. The
-  pages are listed under Further reading.
+  and on in 1.31 to 1.33, and stable in 1.34. The gate was removed in 1.37
+  (CHANGELOG-1.37). The feature-gate page still lists it as stable with no end
+  version, so the changelog is the source for the removal.
+  `ListFromCacheSnapshot` was alpha in 1.33 and beta and on from 1.34.
+  `WatchList` was alpha in 1.27 to 1.31, beta and on in 1.32, beta but off in
+  1.33, and beta and on from 1.34 to 1.37. It is not stable. The lab shows the
+  1.37 behaviour only. The pages are listed under Further reading.
 - A watch that gets 410 from an etcd compaction alone. It did not happen
   here: the watch cache answered every watch until its own history moved
   past the version. Lists are different, as the 410 section says.
@@ -1437,6 +1568,10 @@ check these in order:
    etcd. The metric is alpha, and
    [11.09](../11-advanced-production-patterns/09-performance-and-scalability.md)
    reads it.
+   For the consistent-read path, compare
+   `apiserver_watch_cache_consistent_read_total` by its `fallback` label
+   (labels: group, resource, success, fallback). The metric is alpha, is in
+   `cacher/metrics/metrics.go` at v1.37.0, and the lab did not run it.
 5. A resync is not a refetch. It replays the local store to the handlers.
    Only a relist asks the server again.
 
@@ -1508,6 +1643,8 @@ kubectl get --raw "/api/v1/namespaces/$NS/configmaps?limit=5"  # one request, no
 kubectl proxy --port=0                              # random port, no token
 curl -sSG "$BASE" --data-urlencode limit=5          # one page + continue token
 curl -sSN "$BASE?watch=true&allowWatchBookmarks=true&resourceVersion=$RV"
+# a list at least as new as R0, a version read earlier (R0 is set in step 6c)
+curl -sS "$BASE?resourceVersion=$R0&resourceVersionMatch=NotOlderThan" | jq -c '{rv: .metadata.resourceVersion, items: (.items|length)}'
 kubectl -n "$NS" get configmaps --chunk-size=5 -v=6 # the requests kubectl sends
 # etcd, on a control-plane node. kubeadm certificate paths, as the kind lab
 # uses them. etcd refuses clients without a certificate it trusts.
@@ -1545,6 +1682,8 @@ Control-plane checklist:
 - [ ] AuthN configured (certs/OIDC), RBAC least-privilege, admission policy enforced
 - [ ] Control-plane ↔ kubelet version skew within support
 - [ ] Clients handle 410 by relisting, and ask for bookmarks
+- [ ] Clients that need to see their own write pass its version as Not older
+  than, or ask for a Most Recent read
 
 ## Test your understanding
 
@@ -1624,6 +1763,22 @@ Control-plane checklist:
 
    </details>
 
+9. **Your controller reads through a load balancer with `resourceVersion=0`
+   and sees a Pod list older than the one it saw a second ago. Is the API
+   server broken, and what do you change?**
+   <details><summary>Show answer</summary>
+
+   No. `0` is Any: the docs allow data older than the client has already
+   seen, particularly in high availability setups, because each API server
+   answers from its own watch cache. Pass the last version the controller saw
+   with Not older than, which is what the client-go reflector does when it
+   relists, or leave the version unset for a Most Recent read. The unset read
+   costs an etcd revision read each time. Either way a conditional write with
+   a stale version is still refused with 409, so the write is safe even when
+   the read was not (see §What a read promises).
+
+   </details>
+
 ## Further reading
 
 - **Lukša, _Kubernetes in Action_ 2e, ch.3**, the control-plane components and
@@ -1646,7 +1801,8 @@ Control-plane checklist:
   and
   <https://raw.githubusercontent.com/kubernetes/client-go/v0.37.0/features/known_features.go>.
 - **Feature-gate pages** (website, branch `dev-1.37`), stages of
-  `ConsistentListFromCache`, `ListFromCacheSnapshot` and `WatchList`:
+  `ConsistentListFromCache`, `ListFromCacheSnapshot` and `WatchList`, and the
+  1.37 changelog for the gate removal (CHANGELOG-1.37, listed below):
   <https://raw.githubusercontent.com/kubernetes/website/dev-1.37/content/en/docs/reference/command-line-tools-reference/feature-gates/ConsistentListFromCache.md>,
   <https://raw.githubusercontent.com/kubernetes/website/dev-1.37/content/en/docs/reference/command-line-tools-reference/feature-gates/ListFromCacheSnapshot.md>
   and
@@ -1656,3 +1812,23 @@ Control-plane checklist:
   <https://github.com/kubernetes/kubernetes/tree/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage>.
 - **etcd maintenance guide**, the history compaction section:
   <https://etcd.io/docs/v3.6/op-guide/maintenance/>.
+- **Kubernetes API concepts**, sections *Resource versions* and *Semantics for
+  get and list*: what a version compares with, and what each read level
+  promises: <https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-versions>
+  and <https://kubernetes.io/docs/reference/using-api/api-concepts/#semantics-for-get-and-list>.
+- **KEP-2340, Consistent reads from cache**: the revision read, the wait for the
+  cache and the fallback to etcd:
+  <https://github.com/kubernetes/enhancements/blob/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache/README.md>.
+- **etcd API guarantees** (v3.6): linearizable by default, serializable reads
+  and watches that are not linearizable:
+  <https://etcd.io/docs/v3.6/learning/api_guarantees/>.
+- **API server watch cache, v1.37.0**: `cacher/delegator.go` and
+  `cacher/delegator/interface.go`, the read and list paths:
+  <https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/delegator.go>
+  and <https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/delegator/interface.go>.
+- **CHANGELOG-1.37**: the removal of the `ConsistentListFromCache` gate, and the
+  alpha `ConsistentListFromCacheSkipTimeoutFallback` gate:
+  <https://github.com/kubernetes/kubernetes/blob/v1.37.0/CHANGELOG/CHANGELOG-1.37.md>.
+- **11.16** <!-- link-later: 11.16 --> (a planned chapter, named here in plain
+  text for now): what a client observes for each read level, and how a recorded
+  history is checked under a partition.
