@@ -774,7 +774,7 @@ when it wakes up. Section 6 of
 [11.08](08-ha-control-plane-and-etcd.md#6-component-leader-election-the-lease)
 explains the 409 guard on the write, so it is not repeated here. The pause
 drill, a fencing token and the history checker are in
-11.16 <!-- link-later: 11.16 -->.
+[11.16](16-partitions-pauses-and-fencing.md).
 The fencing-token idea is in
 [Martin Kleppmann's 2016 article][kleppmann]. No setting of the three numbers
 changes any of this.
