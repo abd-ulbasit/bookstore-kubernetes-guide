@@ -53,7 +53,7 @@ PYS=docker.io/library/python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefee
 DROPIN=/etc/kubernetes/kubelet.conf.d
 
 # The two remote-engine guards come before the first docker call: node work is
-# a docker exec, so the engine must be on this machine.
+# a docker exec, so the engine must be on the host that runs the script.
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
