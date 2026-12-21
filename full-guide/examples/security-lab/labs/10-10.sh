@@ -251,7 +251,7 @@ aws sts assume-role --role-arn "$TARGET_ROLE" --role-session-name wrong-namespac
 echo "${WRONG_TAGS[1]}"
 CMD
 
-echo '## step 11: DELIBERATE: skip the Pod Identity role. The trust policy names it in aws:PrincipalARN; moto accepts the admin session'
+echo '## step 11: DELIBERATE: skip the Pod Identity role and send no tags. The trust policy pins both; moto accepts the cluster account admin session'
 as_management
 assume "arn:aws:iam::$PROD_EKS:role/OrganizationAccountAccessRole" admin-eks
 run <<'CMD'
@@ -371,7 +371,13 @@ for label, nodes, pods in sizes:
             print(f"  {name:36} cannot run: {holds}")
             continue
         verdict = "fits" if ok else "RUNS OUT"
-        tail = "" if ok else f" (one block of /{prefix} would hold it)"
+        if ok:
+            tail = ""
+        elif name.startswith("VPC CNI"):
+            # A VPC subnet cannot be larger than /16, so this is a total, in several subnets.
+            tail = f" ({2 ** (32 - prefix)} addresses in all: {2 ** max(0, 16 - prefix)} subnets of /16 at most)"
+        else:
+            tail = f" (one block of /{prefix} would hold it)"
         print(f"  {name:36} per node {per:>10} | needs {need:>7} | {holds}: {verdict}{tail}")
 
 print()
