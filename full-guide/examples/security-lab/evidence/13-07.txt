@@ -1,0 +1,290 @@
+# Runner recording for 13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50852025551 (attempt 1)
+# Commit: 0863d676683486a46aa69af4e7e1a4020143532b
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/13-07-global-rl.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the install manifest, checked against a pinned SHA-256 and the digest GitHub publishes
+envoy gateway v1.10.1 install.yaml: sha256 fee298f4b50aecf1... matches the pin and the digest GitHub publishes
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+$ kubectl get nodes -o custom-columns='NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion'
+NAME                      VERSION
+bookstore-control-plane   v1.37.0
+
+## step 2: Redis, in a namespace of its own, labelled restricted, reachable only from the rate limit Pods
+$ kubectl -n p13-07-redis get deploy,svc,networkpolicy
+NAME                    READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/redis   1/1     1            1           4s
+
+NAME            TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)    AGE
+service/redis   ClusterIP   10.96.198.41   <none>        6379/TCP   4s
+
+NAME                                                       POD-SELECTOR   AGE
+networkpolicy.networking.k8s.io/allow-rate-limit-service   app=redis      4s
+networkpolicy.networking.k8s.io/default-deny-ingress       <none>         4s
+$ kubectl -n p13-07-redis exec deploy/redis -c redis -- redis-cli ping
+PONG
+$ kubectl -n p13-07-redis exec deploy/redis -c redis -- redis-server --version
+Redis server v=8.12.2 sha=00000000:1 malloc=jemalloc-5.3.0 bits=64 build=b12806051c993497
+
+check: Redis answers: ok
+
+## step 3: Envoy Gateway with the rate limit backend set to that Redis, the images pinned by digest
+$ kubectl apply --server-side --force-conflicts -f install.yaml 2>&1 | grep -c ' serverside-applied'
+41
+
+$ kubectl -n envoy-gateway-system get deploy envoy-gateway
+NAME            READY   UP-TO-DATE   AVAILABLE   AGE
+envoy-gateway   1/1     1            1           9s
+$ kubectl -n envoy-gateway-system get cm envoy-gateway-config -o jsonpath='{.data.envoy-gateway\.yaml}' | sed -n '/rateLimit:/,/timeout:/p'
+rateLimit:
+  backend:
+    type: Redis
+    redis:
+      url: redis.p13-07-redis.svc.cluster.local:6379
+  failClosed: false
+  timeout: 100ms
+$ kubectl get crd backendtrafficpolicies.gateway.envoyproxy.io -o jsonpath='{.spec.versions[*].name}{"\n"}'
+v1alpha1
+
+check: the rate limit block is in the controller config: ok
+
+## step 4: the app namespace: an echo server, a client, a Gateway with two data-plane replicas, one route
+$ k get gateway,httproute,deploy,pods --no-headers | awk '{print $1, $2, $3}'
+gateway.gateway.networking.k8s.io/gw p13-07-eg 10.96.8.121
+httproute.gateway.networking.k8s.io/shop 13s 
+deployment.apps/lg 1/1 1
+deployment.apps/shop 1/1 1
+pod/lg-56d7476c68-g6wkp 1/1 Running
+pod/shop-55cb477c95-dp9j9 1/1 Running
+$ kubectl -n envoy-gateway-system get pods -l gateway.envoyproxy.io/owning-gateway-name=gw --no-headers | awk '{print $1, $2, $3}'
+envoy-p13-07-app-gw-23d144af-67fff859c8-dgcjl 2/2 Running
+envoy-p13-07-app-gw-23d144af-67fff859c8-vxb62 2/2 Running
+$ lg head $GW:80 acme-books
+HTTP 200
+content-length: 27
+server: BaseHTTP/0.6 Python/3.13.18
+
+check: two data-plane replicas, and a request through the route answers 200: ok
+
+## step 5: a local limit, 20 an hour per tenant (part A)
+$ k get backendtrafficpolicy tenant-local -o jsonpath='{.spec.rateLimit}{"\n"}'
+{"local":{"rules":[{"clientSelectors":[{"headers":[{"invert":false,"name":"x-tenant","type":"Distinct"}]}],"limit":{"requests":20,"unit":"Hour"}}]}}
+$ lg head $GW:80 warmup-local 429
+HTTP 429
+content-length: 18
+content-type: text/plain
+retry-after: 180
+x-ratelimit-limit: 20
+x-ratelimit-remaining: 0
+x-ratelimit-reset: 180
+
+check: a limited request is a 429 with the x-ratelimit headers: ok
+
+## step 6: 80 requests per tenant through the Service: each replica lets 20 through
+$ lg count $GW:80 80 acme-books
+acme-books: 200=40 429=40  (80 requests, slowest 9 ms)
+$ lg count $GW:80 80 northwind-books
+northwind-books: 200=40 429=40  (80 requests, slowest 10 ms)
+
+check: two replicas let twice the limit through, for each tenant: ok
+
+## step 7: the same tenant, sent to one replica at a time, straight to its Pod
+$ lg count $R1:$PORT 30 contoso-books
+contoso-books: 200=20 429=10  (30 requests, slowest 9 ms)
+$ lg count $R2:$PORT 30 contoso-books
+contoso-books: 200=20 429=10  (30 requests, slowest 9 ms)
+
+check: each replica keeps its own bucket: 20 pass on each: ok
+
+## step 8: a request with no x-tenant header matches no rule
+$ lg count $GW:80 40 -
+-: 200=40  (40 requests, slowest 9 ms)
+
+check: no header, no limit: ok
+
+## step 9: the global limit: the same rule, in the rate limit service and Redis (part B)
+$ k get backendtrafficpolicy tenant-global -o jsonpath='{.spec.rateLimit}{"\n"}'
+{"global":{"rules":[{"clientSelectors":[{"headers":[{"invert":false,"name":"x-tenant","type":"Distinct"}]}],"limit":{"requests":20,"unit":"Hour"}}]}}
+$ kubectl -n envoy-gateway-system get deploy,pods -l app.kubernetes.io/name=envoy-ratelimit --no-headers | awk '{print $1, $2, $3}'
+deployment.apps/envoy-ratelimit 1/1 1
+pod/envoy-ratelimit-64ccb4cc58-nxrf5 1/1 Running
+$ kubectl -n envoy-gateway-system get pods -l app.kubernetes.io/name=envoy-ratelimit -o jsonpath='{.items[0].spec.containers[0].image}{"\n"}{.items[0].spec.containers[0].securityContext}{"\n"}'
+docker.io/envoyproxy/ratelimit@sha256:0277b070ac7c1856d7bf430cecc413d84d7cb2023443e8560aaa12d30aba6e55
+{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"privileged":false,"readOnlyRootFilesystem":true,"runAsGroup":65534,"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}}
+
+## step 10: 80 requests per tenant through the Service: one count for both replicas
+$ lg count $GW:80 80 acme-books
+acme-books: 200=20 429=60  (80 requests, slowest 10 ms)
+$ lg count $GW:80 80 northwind-books
+northwind-books: 200=20 429=60  (80 requests, slowest 11 ms)
+
+check: exactly the limit gets through, for each tenant: ok
+
+$ lg head $GW:80 acme-books
+HTTP 429
+content-length: 0
+retry-after: 3465
+x-ratelimit-limit: 20, 20;w=3600
+x-ratelimit-remaining: 0
+x-ratelimit-reset: 3465
+
+## step 11: the same tenant, sent to one replica and then to the other
+$ lg count $R1:$PORT 30 contoso-books
+contoso-books: 200=20 429=10  (30 requests, slowest 10 ms)
+$ lg count $R2:$PORT 30 contoso-books
+contoso-books: 429=30  (30 requests, slowest 9 ms)
+
+check: the second replica passes none: the count is shared: ok
+
+## step 12: what Redis holds
+$ kubectl -n p13-07-redis exec deploy/redis -c redis -- sh -c 'redis-cli --scan | sort | while read key; do echo "$key = $(redis-cli get "$key")"; done'
+p13-07-app/gw/http_httproute/p13-07-app/shop/rule/0/match/0/*_httproute/p13-07-app/shop/rule/0/match/0/*_rule-0-match-0_acme-books_1797872400 = 81
+p13-07-app/gw/http_httproute/p13-07-app/shop/rule/0/match/0/*_httproute/p13-07-app/shop/rule/0/match/0/*_rule-0-match-0_contoso-books_1797872400 = 60
+p13-07-app/gw/http_httproute/p13-07-app/shop/rule/0/match/0/*_httproute/p13-07-app/shop/rule/0/match/0/*_rule-0-match-0_northwind-books_1797872400 = 80
+p13-07-app/gw/http_httproute/p13-07-app/shop/rule/0/match/0/*_httproute/p13-07-app/shop/rule/0/match/0/*_rule-0-match-0_warmup-global_1797872400 = 21
+
+## step 13: deliberate: Redis is stopped (part C); the gateway is at its default, fail open; acme-books is already over its limit
+$ kubectl -n p13-07-redis scale deploy/redis --replicas=0
+deployment.apps/redis scaled
+$ kubectl -n p13-07-redis wait --for=delete pod -l app=redis --timeout=120s
+pod/redis-76895687cd-5xnwf condition met
+$ lg count $GW:80 40 acme-books
+acme-books: 200=40  (40 requests, slowest 103 ms)
+$ kubectl -n envoy-gateway-system logs deploy/envoy-ratelimit --tail=30 | grep -v 'pool' | tail -3 | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g' | cut -c1-220
+time="2026-12-21T17:02:18Z" level=error msg="creating redis connection error : dial tcp <ip>:6379: connect: connection refused"
+time="2026-12-21T17:02:18Z" level=warning msg="rate limit call failed with a Redis error: response returned from Conn: EOF (0 similar errors suppressed)"
+time="2026-12-21T17:02:20Z" level=error msg="creating redis connection error : dial tcp <ip>:6379: connect: connection refused"
+
+check: with Redis down and failClosed false, every request passes: ok
+
+## step 14: deliberate: still no Redis; failClosed: true in the controller config, then the same requests
+$ kubectl -n envoy-gateway-system get cm envoy-gateway-config -o yaml | sed 's/failClosed: false/failClosed: true/' | kubectl replace -f -
+configmap/envoy-gateway-config replaced
+$ kubectl -n envoy-gateway-system rollout restart deploy/envoy-gateway
+deployment.apps/envoy-gateway restarted
+$ kubectl -n envoy-gateway-system rollout status deploy/envoy-gateway --timeout=180s
+Waiting for deployment "envoy-gateway" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "envoy-gateway" rollout to finish: 1 old replicas are pending termination...
+deployment "envoy-gateway" successfully rolled out
+
+$ lg count $GW:80 40 acme-books
+acme-books: 500=40  (40 requests, slowest 108 ms)
+$ lg head $GW:80 acme-books
+HTTP 500
+content-length: 0
+
+check: with Redis down and failClosed true, every request is a 500: ok
+
+## step 15: Redis back: its counters were in memory and are gone
+$ kubectl -n p13-07-redis scale deploy/redis --replicas=1
+deployment.apps/redis scaled
+$ kubectl -n p13-07-redis rollout status deploy/redis --timeout=180s
+Waiting for deployment "redis" rollout to finish: 0 of 1 updated replicas are available...
+deployment "redis" successfully rolled out
+
+$ kubectl -n p13-07-redis exec deploy/redis -c redis -- sh -c 'redis-cli --scan | sort | while read key; do echo "$key = $(redis-cli get "$key")"; done' | sed 's#^.*_rule-0-match-0_##'
+probe-back-0_1797872400 = 1
+probe-back-10_1797872400 = 1
+probe-back-11_1797872400 = 1
+probe-back-12_1797872400 = 1
+probe-back-13_1797872400 = 1
+probe-back-14_1797872400 = 1
+probe-back-15_1797872400 = 1
+probe-back-16_1797872400 = 1
+probe-back-17_1797872400 = 1
+probe-back-18_1797872400 = 1
+probe-back-19_1797872400 = 1
+probe-back-1_1797872400 = 1
+probe-back-20_1797872400 = 1
+probe-back-21_1797872400 = 1
+probe-back-22_1797872400 = 1
+probe-back-23_1797872400 = 1
+probe-back-24_1797872400 = 1
+probe-back-25_1797872400 = 1
+probe-back-26_1797872400 = 1
+probe-back-27_1797872400 = 1
+probe-back-28_1797872400 = 1
+probe-back-29_1797872400 = 1
+probe-back-2_1797872400 = 1
+probe-back-3_1797872400 = 1
+probe-back-4_1797872400 = 1
+probe-back-5_1797872400 = 1
+probe-back-6_1797872400 = 1
+probe-back-7_1797872400 = 1
+probe-back-8_1797872400 = 1
+probe-back-9_1797872400 = 1
+probe-closed-0_1797872400 = 4
+probe-closed-1_1797872400 = 3
+probe-closed-2_1797872400 = 2
+probe-closed-3_1797872400 = 1
+$ lg count $GW:80 80 fabrikam-books
+fabrikam-books: 200=20 429=60  (80 requests, slowest 10 ms)
+$ lg count $GW:80 80 acme-books
+acme-books: 200=20 429=60  (80 requests, slowest 10 ms)
+$ kubectl -n p13-07-redis exec deploy/redis -c redis -- sh -c 'redis-cli --scan | sort | while read key; do echo "$key = $(redis-cli get "$key")"; done' | sed 's#^.*_rule-0-match-0_##'
+acme-books_1797872400 = 80
+fabrikam-books_1797872400 = 80
+probe-back-0_1797872400 = 1
+probe-back-10_1797872400 = 1
+probe-back-11_1797872400 = 1
+probe-back-12_1797872400 = 1
+probe-back-13_1797872400 = 1
+probe-back-14_1797872400 = 1
+probe-back-15_1797872400 = 1
+probe-back-16_1797872400 = 1
+probe-back-17_1797872400 = 1
+probe-back-18_1797872400 = 1
+probe-back-19_1797872400 = 1
+probe-back-1_1797872400 = 1
+probe-back-20_1797872400 = 1
+probe-back-21_1797872400 = 1
+probe-back-22_1797872400 = 1
+probe-back-23_1797872400 = 1
+probe-back-24_1797872400 = 1
+probe-back-25_1797872400 = 1
+probe-back-26_1797872400 = 1
+probe-back-27_1797872400 = 1
+probe-back-28_1797872400 = 1
+probe-back-29_1797872400 = 1
+probe-back-2_1797872400 = 1
+probe-back-3_1797872400 = 1
+probe-back-4_1797872400 = 1
+probe-back-5_1797872400 = 1
+probe-back-6_1797872400 = 1
+probe-back-7_1797872400 = 1
+probe-back-8_1797872400 = 1
+probe-back-9_1797872400 = 1
+probe-closed-0_1797872400 = 4
+probe-closed-1_1797872400 = 3
+probe-closed-2_1797872400 = 2
+probe-closed-3_1797872400 = 1
+
+check: a tenant not seen before: 20 pass, 60 are limited: ok
+
+check: acme-books, limited before, passes requests again: ok
+
+## step 16: the footprint of the whole lab, measured
+$ for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do docker stats --no-stream --format '{{.Name}}  memory {{.MemUsage}}  cpu {{.CPUPerc}}' "$n"; done
+bookstore-control-plane  memory 1.066GiB / 15.61GiB  cpu 9.85%
+$ for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do printf 'memory.peak of the node container (includes page cache): '; docker exec "$n" cat /sys/fs/cgroup/memory.peak 2>/dev/null | awk '{printf "%.0f MiB\n", $1/1048576}'; done
+memory.peak of the node container (includes page cache): 2425 MiB
+$ for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do docker exec "$n" crictl stats 2>/dev/null | awk 'NR>1{v=$4; u=v; gsub(/[0-9.]/,"",u); n=v+0; if(u=="kB")n/=1024; else if(u=="B")n/=1048576; else if(u=="GB")n*=1024; s+=n; c++} END{printf "%d containers, working sets add up to about %.0f MiB\n", c, s}'; done
+18 containers, working sets add up to about 852 MiB
+$ cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory here"
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+
+## step 17: cleanup
+checks failed: 0
