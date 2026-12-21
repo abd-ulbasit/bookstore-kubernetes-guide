@@ -589,9 +589,9 @@ of the snapshot identity.
 
 ### 7. What the client is handed: tokens, a proxy, a CA
 
-A managed database seldom hands the client a password that lives for a year.
-The usual forms are a short-lived token, a proxy that holds the credential,
-or both. The table gives, for four services, what the Pod sends and how long
+Managed databases offer short-lived credentials, a proxy that holds the
+credential, or both, next to ordinary passwords. The table gives, for four
+services, what the Pod sends and how long
 it stays valid. Where a provider page is silent on a lifetime, the table says
 so. Every provider number in this section is cited, not run. The pool,
 rotation, failover and TLS numbers in sections 8 to 11 were measured on the
@@ -601,7 +601,7 @@ reading lists by name. Each page was checked 2026-12-21.
 | Provider | Credential | Lifetime | Application must |
 |---|---|---|---|
 | RDS PostgreSQL | IAM token as password | 15 minutes | Mint per connection |
-| Cloud SQL | Auth Proxy (`--auto-iam-authn`) | Not stated | Sidecar in the Pod |
+| Cloud SQL | Auth Proxy (IAM auth with `--auto-iam-authn`) | Not stated | Sidecar in the Pod |
 | Azure PostgreSQL | Entra token as password | 5 to 60 min | Fetch before connect |
 | RDS Proxy | Proxy holds the credential | Not stated | Connect to proxy |
 
@@ -650,7 +650,14 @@ spec:
         - "--structured-logs"
         - "--port=5432"
         - "--private-ip"             # VPC-native cluster, private IP
+        - "--health-check"           # serves /startup, /liveness, /readiness
+        - "--http-address=0.0.0.0"   # default is localhost: kubelet cannot reach it
+        - "--http-port=9090"         # the default, written out
         - "PROJECT:REGION:INSTANCE"
+      startupProbe:                  # the app container starts after this passes
+        httpGet: {path: /startup, port: 9090}
+        periodSeconds: 1
+        failureThreshold: 60
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
@@ -678,9 +685,18 @@ spec:
       emptyDir: {}
 ```
 
-The flags `--health-check`, `--exit-zero-on-sigterm` and `--max-sigterm-delay`
-were not on the pages read, so this chapter does not use them. Read the flags
-from `cloud-sql-proxy --help` for the release you pin. The memory and CPU
+The three health flags come from the proxy's `cmd/root.go` at v2.28.3 and from
+Google's health-check example at the same tag ([root.go][proxy-root],
+[example][proxy-example]).
+`--health-check` makes the proxy serve `/startup`, `/liveness` and
+`/readiness`. `--http-address` defaults to `localhost` and `--http-port` to
+`9090`. A kubelet `httpGet` probe cannot reach a listener that is bound to
+`localhost`, so the address must be `0.0.0.0` for the probe to work. The
+example says "We strongly recommend adding a startup probe to the proxy
+sidecar". Two more flags are worth reading from the same file for the release
+you pin: `--exit-zero-on-sigterm` makes the proxy exit with 0 instead of 143
+on SIGTERM, and `--max-sigterm-delay` sets how long it waits for connections to
+close after SIGTERM. The fragment does not set them. The memory and CPU
 values above are placeholders, not measurements. See
 [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md) for how to size
 them.
@@ -691,9 +707,9 @@ here [4]. A sidecar does not block Job completion. And the kubelet starts the
 next container once the sidecar has started, which means its process is
 running (or its `startupProbe` has passed), not that it is listening. The
 app can dial `localhost:5432` before the proxy listens, which is the usual
-first failure with this pattern. Give the sidecar a `startupProbe`, with flag
-names read from `cloud-sql-proxy --help` for the pinned release, or have the
-app retry its first connection. Lab step 6o ran a Job with a stand-in
+first failure with this pattern. Give the sidecar a `startupProbe` on
+`/startup`, as the fragment above does, or have the app retry its first
+connection. Lab step 6o ran a Job with a stand-in
 container in the sidecar's place, in a `restricted` namespace. Its last three
 lines were:
 
@@ -761,7 +777,8 @@ for. An admin session can reach a database that has run out of slots for
 everyone else.
 
 The budget is a sum to write down before the Deployment exists. Count what
-the database must hold at once: replicas times pool size, plus the surge
+the database must hold at once: replicas at the HPA's `maxReplicas` times
+pool size, plus the surge
 during a rolling update, plus admin and migration sessions. The sum must stay
 under `max_connections` minus the reserved slots. The lab used `Recreate`, so
 the surge term is arithmetic only here. `max_connections` can only be set at
@@ -802,7 +819,8 @@ The pooler has limits of its own. Transaction mode does not keep session
 state from one transaction to the next, as [08.07 Step 14][step-14] explains
 [6]. The lab's pool values are its own choice. PgBouncer's defaults are
 `default_pool_size` 20, `max_client_conn` 100 and `query_wait_timeout` 120
-seconds [6]. RDS Proxy is the managed form of the same idea. Its limits
+seconds [6]. A CloudNativePG Pooler defaults to a pool size of 10 [14]. RDS
+Proxy is the managed form of the same idea. Its limits
 include one target instance per proxy, and a statement over 16 KB pins the
 session [7].
 
@@ -846,9 +864,10 @@ minutes. The bound comes from Kubernetes. A Secret volume updates "using an
 eventually-consistent approach", and the delay can be as long as the kubelet
 sync period plus the cache propagation delay [8]. The Secrets chapter
 ([03.02][ch-03-02]) covers the mount forms, and a `subPath` mount never
-receives the update [8], so it is the wrong mount for a rotated credential.
+receives the update, so it is the wrong mount for a rotated credential.
 
 The env reader failed 34 of 35 attempts and passed again only after a restart.
+The rollout-on-change remedy is in [15.05][ch-15-05].
 The file reader failed for about a minute or more, then passed with no
 restart, because the file still held the old password until the volume
 updated. The
@@ -858,7 +877,8 @@ tokens [1].
 
 What the application must do follows from that:
 
-- Reread the credential on an authentication failure, and retry once. If the
+- Reread the credential on an authentication failure, and retry once
+  ([11.05][ch-11-05] gives the same design for a Vault-issued password). If the
   file still holds the old value, back off and try again, because the kubelet
   delay is outside the application. AWS Secrets Manager says the same of its
   single-user rotation: there is a short window between the database change
@@ -914,11 +934,14 @@ the failover. The retry and timeout limits in [02.08][ch-02-08] cover how
 retries add up across layers. The client rules:
 
 - Reconnect after a reset, and retry with backoff and jitter. The budget must
-  be longer than the failover. RDS Multi-AZ failover typically takes 60 to 120
-  seconds, and its DNS change means existing connections must be
+  be longer than the failover. RDS Multi-AZ DB instance failover typically
+  takes 60 to 120 seconds, and its DNS change means existing connections must be
   re-established [12].
 - A JVM can cache DNS. Set `networkaddress.cache.ttl` to 60 seconds or less
   [12].
+- PgBouncer caches name lookups for `dns_max_ttl` (default 15 s) and ignores
+  the record's TTL [6]. A pooler in front of a managed endpoint follows a
+  failover at that pace, not at the record's.
 - Through the Cloud SQL Auth Proxy, a failover loses all existing connections,
   so the reconnect rule applies there too [13].
 - A dead connection can hang instead of resetting. Set TCP keepalive or a
@@ -930,7 +953,7 @@ retries add up across layers. The client rules:
 ### 11. TLS: `verify-full`, the CA bundle and what rotates
 
 Lab step 6i read the CA. Its Secret holds two keys, `ca.crt` and `ca.key`, so a
-client needs the certificate only. The key stays with the operator. The lab
+client needs the certificate only [22]. The key stays with the operator. The lab
 copied `ca.crt` into a ConfigMap and mounted that in its TLS client. The
 server certificate names the Services:
 
@@ -989,7 +1012,7 @@ ssl=true TLSv1.3
 
 With the right CA and a name that is not in the certificate, `verify-ca`
 passes and `verify-full` fails (deliberate). The name check is the only
-difference:
+difference, and libpq documents it that way [20]:
 
 <!-- gate: output -->
 ```text
@@ -1032,12 +1055,17 @@ are cited:
   that holds only the roots survives it [15]. For `verify-full`, the host name
   must be the endpoint in the certificate: RDS Proxy cannot be used with
   custom DNS when SSL host name validation is on [7], and an IAM token must be
-  generated for the instance endpoint, not a custom Route 53 name [1].
+  generated for the instance endpoint, not a custom Route 53 name [1]. The RDS
+  bundle is the trust anchor for the instance endpoint. RDS Proxy presents ACM
+  certificates, so the RDS bundle is not the root for a proxy endpoint [15].
 - Azure Database for PostgreSQL: the root CAs are DigiCert Global Root G2 and
   Microsoft RSA Root CA 2017. Intermediates and server certificates rotate
   without notice, so do not pin them. The Azure page writes
   `sslmode=verify-all`, which is not a libpq value. libpq's is `verify-full`,
-  and this chapter uses that [16].
+  and this chapter uses that [16]. The page also notes that with private
+  endpoints or virtual network integration the DNS name may not match the
+  certificate. It then accepts `verify-ca` (root CA checked, name not) in
+  place of `verify-full` [16].
 - Cloud SQL: with a per-instance CA, the CA check alone verifies identity.
   With a shared CA the host name must be checked too. Rotation creates the new
   CA in the "Upcoming" slot, updates every client, then completes the
@@ -1048,16 +1076,20 @@ are cited:
 
 - The Cloud SQL Auth Proxy connecting to a real instance, and
   `--auto-iam-authn` ([GKE page][3], [IAM logins][2]).
-- The proxy flags `--health-check`, `--exit-zero-on-sigterm` and
-  `--max-sigterm-delay`. They were not on the pages read, so the chapter does
-  not state them. Read `cloud-sql-proxy --help` for the pinned release first
-  ([proxy README][proxy-readme]).
+- The proxy's `--health-check`, `--http-address` and `--http-port` flags and
+  the `/startup` probe in the fragment, read from `cmd/root.go` and the
+  health-check example at v2.28.3 ([root.go][proxy-root], [example][proxy-example],
+  [proxy README][proxy-readme]). The lab's sidecar was a stand-in container, so
+  no probe ran against a real proxy.
 - RDS IAM token generation and its 15-minute lifetime ([RDS IAM][1]).
-- RDS Proxy ([RDS Proxy][7]).
-- The Azure Entra token login, valid for 5 to 60 minutes ([Entra][19]).
+- RDS Proxy ([RDS Proxy][7]), and its ACM certificates, which the RDS bundle
+  does not cover ([RDS SSL/TLS][15]).
+- The Azure Entra token login, valid for 5 to 60 minutes ([Entra][19]), and
+  the `verify-ca` exception for private endpoints ([Azure TLS][16]).
 - Provider CA rotation, a provider CA bundle holding two CAs at once, and
   Azure's intermediate-CA rotation ([RDS][15], [Cloud SQL][17], [Azure][16]).
-- Managed-service failover timing: RDS Multi-AZ at 60 to 120 seconds, the DNS
+- Managed-service failover timing: an RDS Multi-AZ DB instance at 60 to 120
+  seconds, the DNS
   change and the JVM DNS cache ([RDS Multi-AZ][12]). A real switchover and
   failover with measured client numbers is [08.07 Step 12][step-12] and
   [Step 13][step-13].
@@ -1364,7 +1396,8 @@ Checklist:
       surge and admin sessions, under `max_connections` minus reserved slots
 - [ ] A client that reads a credential rereads it on an authentication failure,
       and retries once, backing off while the Secret volume catches up
-- [ ] `verify-full` with a CA file and a host name in the connection string;
+- [ ] `verify-full` with a CA file and a host name in the connection string,
+      or `verify-ca` where the provider documents that the name cannot match;
       never `prefer` for a database that holds data
 
 ## Test your understanding
@@ -1420,7 +1453,7 @@ Checklist:
 
    In steady state, 12 x 10 = 120 connections are wanted, and 100 - 3 = 97 are
    open to a non-superuser role. It does not fit. A 25 percent `maxSurge` adds
-   3 Pods (rounded up), so the rollout peaks at 15 x 10 = 150. A pooler
+   3 Pods, so the rollout peaks at 15 x 10 = 150. A pooler
    decouples the server side from the client count: with
    `default_pool_size: "10"` the database sees at most 10 connections for each
    user and database pair, per pooler instance, however many clients connect.
@@ -1534,9 +1567,12 @@ Checklist:
 [ch-03-02]: ../03-config-and-storage/02-secrets.md
 [ch-01-01-s3]: ../01-core-workloads/01-pods.md#3-add-a-logging-sidecar-the-modern-way-native-sidecar
 [step-14]: ../08-day-2-operations/07-database-recovery-with-cloudnativepg.md#step-14-a-pooler-in-front-of-the-read-write-service
+[ch-11-05]: ../11-advanced-production-patterns/05-secrets-at-scale.md
 [ch-15-05]: ../15-day-to-day-production-ops/05-production-secrets-vault-eso.md
 [ch-02-08]: ../02-networking/08-grpc-streaming-and-gateway-resilience.md
 [proxy-readme]: https://github.com/GoogleCloudPlatform/cloud-sql-proxy/blob/main/README.md
+[proxy-root]: https://github.com/GoogleCloudPlatform/cloud-sql-proxy/blob/v2.28.3/cmd/root.go
+[proxy-example]: https://github.com/GoogleCloudPlatform/cloud-sql-proxy/blob/v2.28.3/examples/k8s-health-check/proxy_with_http_health_check.yaml
 [1]: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.IAMDBAuth.html
 [2]: https://docs.cloud.google.com/sql/docs/postgres/iam-logins
 [3]: https://docs.cloud.google.com/sql/docs/postgres/connect-kubernetes-engine
