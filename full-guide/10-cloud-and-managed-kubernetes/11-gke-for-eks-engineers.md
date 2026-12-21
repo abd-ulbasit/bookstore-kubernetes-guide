@@ -41,9 +41,9 @@ the [Part 16 README][p16]
 ## Why this exists
 
 This chapter is taught from Google's documentation, with offline labs. No GKE
-cluster was used for it (owner decision O16), so no step here carries the
-"Run on GKE" marker. Where a real GKE cluster did run a step, the guide says
-so and links the step. Those are the L1 run on 2026-09-03, recorded in
+cluster was used for it, so no step here carries the "Run on GKE" marker.
+Where a real GKE cluster did run a step, the guide says so and links the step.
+Those are the L1 run on 2026-09-03, recorded in
 [examples/gke/README.md][l1], and the steps run on 1.37.1-gke.1552000 on
 2026-11-04: [10.02] (lines 54 and 193), [10.03] (lines 60 and 378),
 [10.04] (lines 497, 541 and 564), [10.05] (lines 237 to 634) and [10.06]
@@ -425,8 +425,12 @@ spec:
           resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
 ```
 
-The refused cases below are fragments of that Deployment, not manifests. The
-lab printed a check line after each case. Those lines are not repeated here.
+This is a reduction of the baseline for a dry run: it leaves out the `/tmp`
+emptyDir and its mount that the baseline lists, because no Pod starts. Add
+them if you copy it to run for real. The refused cases below are fragments of
+that Deployment, not manifests, and the lab script holds the full files,
+including the bare Pod of 10j. The lab printed a check line after each case.
+Those lines are not repeated here.
 
 **10a, the conforming case, is admitted.** The Deployment `ok` above passed a
 server-side dry run:
@@ -526,9 +530,19 @@ The deployments "netadmin" is invalid: : ValidatingAdmissionPolicy 'p10-11-autop
 
 **10j, the same privileged container as a bare Pod, is refused by Pod
 Security before the policy runs.** The lab ran a server-side dry run on a
-bare Pod, `priv-pod`. Its file is in the lab script and is not reproduced
-here. Because Pod Security answered first, the policy's message never
-appeared.
+bare Pod, `priv-pod`. It is the `ok` pod template as a bare Pod, with this
+container `securityContext` fragment (not a manifest):
+
+```yaml
+securityContext:
+  privileged: true
+  allowPrivilegeEscalation: true
+  readOnlyRootFilesystem: true
+  capabilities: {drop: ["ALL"]}
+```
+
+The rest of the file is in the lab script. Because Pod Security answered
+first, the policy's message never appeared.
 
 <!-- gate: output -->
 
@@ -548,6 +562,10 @@ The policy cannot check the following:
 - **No partner allowlists.** Google lets verified partner containers through
   the privileged and host-namespace rules. The policy cannot tell a partner
   container from any other, so it refuses both.
+- **A loose path test.** The hostPath rule tests that the path starts with
+  `/var/log`, with no boundary, so `/var/logs` and `/var/log-x` pass. Autopilot
+  allows only `/var/log`, read-only. The lab did not try those paths, and `..`
+  is already refused by the API server's own validation.
 - **Only some kinds.** It matches Pods, Deployments, DaemonSets and
   StatefulSets. Jobs and CronJobs are not matched.
 - **Only labelled namespaces.** The binding applies only where the namespace
@@ -718,9 +736,15 @@ cluster working, and no node pulled an image through the NAT.
 Cloud NAT is billed three ways. These are the prices on the
 [NAT pricing][natp] page, which shows no update date:
 
-- $0.0014 per VM per hour, for up to 32 VMs.
+- $0.0014 per VM per hour, for up to 32 VMs. Above 32 VMs the gateway costs
+  a flat $0.044 per hour.
 - $0.045 per GiB processed.
 - $0.005 per hour for each external IP.
+
+Processing applies to inbound and outbound bytes. The page also says data
+transfer costs to send traffic from the VM out of the network apply too, so
+internet egress is billed separately, under Google's network pricing. The
+totals below exclude it.
 
 The worked example below uses made-up inputs, for the arithmetic only. Three
 nodes run for a month of about 730 hours, the NAT has one external IP, and 100
@@ -729,7 +753,7 @@ GiB goes through it in the month.
 - VM hours: 3 x 730 x $0.0014 = $3.07
 - Processed data: 100 x $0.045 = $4.50
 - One IP: 730 x $0.005 = $3.65
-- Total: about $11.22 for the month
+- Total: about $11.22 for the month, NAT charges only
 
 ### Logging and monitoring cost
 
@@ -806,9 +830,12 @@ the object it targets ([source][gke-gw]).
 - `GCPBackendPolicy` attaches to a Service, a ServiceImport or an
   InferencePool. It sets `timeoutSec`, `connectionDraining`, `logging` and a
   Cloud Armor `securityPolicy`, among other fields.
-- `HealthCheckPolicy` sets the health check for a backend. Its
-  `checkIntervalSec` defaults to 15. It also has `timeoutSec`, thresholds and
-  a protocol (http, https, grpc or tcp).
+- `HealthCheckPolicy` sets the health check for a backend. It has
+  `checkIntervalSec`, `timeoutSec`, thresholds and a protocol (http, https,
+  http2, grpc or tcp). The page's own text on `checkIntervalSec` disagrees
+  with itself: Google Cloud's default is 15 seconds with no policy, and the
+  prose says a policy that omits the field gets 5 seconds. Set it
+  explicitly.
 
 Two rules matter when you write these:
 
@@ -835,7 +862,7 @@ chapter has no source for, say so.
 | Attaches to | Service, ServiceImport or InferencePool | `targetRefs`; 02.08 targets an HTTPRoute |
 | Timeout | `timeoutSec` | `timeout.http.streamIdleTimeout` (02.08 ran it) |
 | Retries | No retry field in this chapter's sources | `retry` (02.08 ran it) |
-| Health checks | `HealthCheckPolicy`: `checkIntervalSec` (default 15), `timeoutSec`, thresholds, and http, https, grpc or tcp | `healthCheck.active` (02.08 did not run it); passive outlier detection (02.08 ran it) |
+| Health checks | `HealthCheckPolicy`: `checkIntervalSec` (15 s with no policy, 5 s when a policy omits it, so set it), `timeoutSec`, thresholds, and http, https, http2, grpc or tcp | `healthCheck.active` (02.08 did not run it); passive outlier detection (02.08 ran it) |
 | Connection draining | `connectionDraining` | Not covered in 02.08 |
 | WAF and edge protection | Cloud Armor `securityPolicy` | None in this comparison; Cloud Armor is Google Cloud only |
 | Backend TLS | Not a GKE policy: `BackendTLSPolicy` is the Gateway API object | Not run in 02.08, which used plaintext h2c and HTTP |
@@ -909,7 +936,9 @@ clusters, and the legacy dataplane is Calico
 
 Network policy logging is built into Dataplane V2. One object, `NetworkLogging`
 (`networking.gke.io/v1alpha1`), controls it. The object is named `default`,
-there is one per cluster, and the name cannot change. Its spec has
+there is one per cluster, and the name cannot change. GKE creates `default`
+automatically in new Dataplane V2 clusters, so what matters is what its spec
+says. The spec has
 `cluster.allow` and `cluster.deny` blocks. Each block has `log` and `delegate`
 settings.
 
@@ -1011,9 +1040,8 @@ Start a new policy in `DRYRUN_AUDIT_LOG_ONLY`, read the audit log, and only then
 switch to `ENFORCED_BLOCK_AND_AUDIT_LOG`.
 
 Break-glass is the path for an emergency deploy that the policy would stop. The
-Pod carries the label below. The older annotation
-`alpha.image-policy.k8s.io/break-glass` still works. Each use writes an event
-to Cloud Audit Logs ([break-glass][bg]).
+Pod carries the label below. Each use writes an event to Cloud Audit Logs
+([break-glass][bg], page dated 2026-12-10).
 
 ```yaml
 metadata:
@@ -1035,15 +1063,28 @@ decision lives and in what is checked:
 | Where the policy lives | The project's policy, when the cluster uses `PROJECT_SINGLETON_POLICY_ENFORCE` | Kubernetes policy objects in your cluster |
 | What it checks | Attestations are the common use case, with the evaluation modes above | A signature, against a key or an identity |
 | Where it runs | Google's deploy-time enforcement on GKE, Cloud Run, Cloud Service Mesh and GDC | A webhook you install and keep available |
+| Signature check | Continuous validation's Sigstore check: Preview, logs only, Artifact Registry only | `verifyImages`, which can block at admission |
 | Dry run | `DRYRUN_AUDIT_LOG_ONLY` | An audit mode, covered in 05.07 |
 | Emergency bypass | Break-glass label, logged in Cloud Audit Logs | Not covered here |
 
-The page does not say Binary Authorization verifies Sigstore signatures, so
-this chapter does not claim it. Choose by where you want the decision to live
-and what your build produces: attestations, signatures, or both. Neither was
-run here.
+Binary Authorization enforcement is attestor-based. Continuous validation
+(Preview, monitoring only, Artifact Registry only) adds checks including a
+Sigstore signature check ([Sigstore check][bacv], page dated 2026-12-11), so
+it can report unsigned images but does not block them. Choose by where you
+want the decision to live and what your build produces: attestations,
+signatures, or both. Neither was run here.
 
 ## Hands-on: the GKE root under terraform test, and a scanner
+
+Run [labs/10-11.sh][lab] to reproduce this. It downloads and verifies the
+tools, builds `tfbad`, `tfscan` and `private.tfvars`, keeps its own kubeconfig
+and checks the kubectl context. The commands below are an excerpt of what it
+ran, and several depend on files and variables that only the script creates
+(`tfbad`, `tfscan`, `private.tfvars`, `dl/gwapi.yaml`, `dl/cilium.tgz`, `$GW`
+and `mem.txt`). Copy them by hand only after you export `KUBECONFIG` for a
+`kind-p10-11-c` cluster that you created, and check that `kubectl config
+current-context` prints `kind-p10-11-c`. Several of the steps create
+cluster-scoped objects in whatever context is current.
 
 The lab has two parts. Part A, steps 1 to 7, checks the GKE root's settings
 without a Google account: it runs the root's `terraform test` suite against a
@@ -1561,7 +1602,8 @@ the finding the root's variable controls, and the scan confirms it. The
 
 GCP-0075 does not go away, and it is worth a second look. The scanner reads
 the subnetwork resource, where the root does not set the option. Google's
-[private clusters page][private] (dated 2026-12-18) says Private Google Access
+[private clusters page][private] (dated 2026-12-18 when first read, and
+2026-12-21 when read again) says Private Google Access
 is enabled automatically when a cluster is created, unless Shared VPC is
 used. So the finding is the scanner reading Terraform, and it may not describe
 the running subnetwork. This run cannot say which is right. Check the real
@@ -2184,11 +2226,12 @@ first. Each one changed the lab, and each is described here.
 - Run 1: stopped at the Gateway API checksum. GitHub's release API answered
   403 to an unauthenticated runner, so the digest now comes from the release
   page.
-- Run 2: passed 24 checks and failed one. The Pod Security check looked for
-  "violate", and the message says "violates". `kubectl wait` cannot wait on an
-  HTTPRoute's `Accepted` condition, which lives under `status.parents`, so the
-  lab reads it with `jsonpath`. A `jq` expression also failed on a container
-  with no memory figure.
+- Run 2: passed 22 checks and failed one. The Pod Security check looked for
+  "violate", and the message says "violates". Two command failures were not
+  counted as checks. `kubectl wait` cannot wait on an HTTPRoute's `Accepted`
+  condition, which lives under `status.parents`, so the lab reads it with
+  `jsonpath`. A `jq` expression also failed on a container with no memory
+  figure.
 - Run 3: the first request after `Programmed` was refused (curl exit 7),
   because Envoy had not yet received the route. The retry loop in step 13
   handles that.
@@ -2248,8 +2291,9 @@ this chapter links and does not repeat.
 - **Binary Authorization.** Policies, attestations, break-glass and
   `PROJECT_SINGLETON_POLICY_ENFORCE` on a cluster. Only the Terraform setting
   is tested, under the mock. Sources: [overview][baz] (2026-12-15), [policy
-  YAML reference][baypol] (2026-12-10), [break-glass][bagl] and [creating a
-  cluster][bacl] (no page date recorded for the last two).
+  YAML reference][baypol] (2026-12-10), [break-glass][bagl] (2026-12-10) and
+  [creating a cluster][bacl] (2026-12-11). Continuous validation's Sigstore
+  check is from [its own page][bacv] (2026-12-11).
 - **Applying `examples/gke/terraform`.** The mock provider shows that the
   configuration produces the settings, not that GKE accepts them, and a
   nonsense machine type passed. The root was applied on 2026-09-03 (L1), and
@@ -2257,13 +2301,19 @@ this chapter links and does not repeat.
 - **A private cluster with Cloud NAT on a real cluster.** Only the
   configuration (`private_cluster_config`, the node pool's `network_config`,
   the router and NAT resources) is tested offline, and Trivy's GCP-0059 clears.
-  Sources: [private clusters][priv] (2026-12-18) and [private cluster
+  Sources: [private clusters][priv] (2026-12-21) and [private cluster
   concepts][privc] (2026-12-14).
 - **The Part 16 rows with no lab here and no earlier coverage.** State on GCS,
   arm nodes, GitOps bootstrap, security posture and runtime, and multi-cluster
   and DR are marked "waiting" in the mapping table. They wait for Part 16, see
   its [README][p16].
 
+## Background the lab relies on
+
+These four subsections explain things the lab did run: the admission order seen
+in steps 10b to 10j, how Cilium served the Gateway, how the mock provider
+behaved, and how the lab's Cilium relates to Dataplane V2. They rest on the
+cited pages named in each one. They are not part of the cited-only list above.
 
 ### The admission order
 
@@ -2362,8 +2412,9 @@ zonal limit of 1,000 nodes, while CiliumClusterwideNetworkPolicy scales to
 > budget that allows no disruption delays the upgrade and then loses.
 
 > **In production:** Price the NAT before you move nodes to private addresses.
-> Cloud NAT charges per VM hour, per GiB processed and per external IP hour.
-> The arithmetic is in the worked example and in question 9.
+> Cloud NAT charges per VM hour (a flat $0.044 per hour above 32 VMs), per GiB
+> processed and per external IP hour, and internet egress from the VMs is
+> billed on top. The arithmetic is in the worked example and in question 9.
 
 > **In production:** Start with `SYSTEM_COMPONENTS` logging, as the guide's
 > root does, and add workload logs on purpose, with exclusion filters to cut
@@ -2521,11 +2572,11 @@ Checklist before you trust a GKE setting you read here:
 
    Hubble shows flows through the relay while they are still in its ring
    buffer. For a stored record on GKE, search the Cloud Logging `policy-action`
-   log for `jsonPayload.disposition="deny"`. That log exists only where
-   `NetworkLogging` is configured. With `delegate` on, an allow is logged only
-   for a policy that carries the `enable-logging` annotation, and a deny only
-   in a namespace that carries `enable-deny-logging`, as the [policy logging
-   page][netlog] describes.
+   log for `jsonPayload.disposition="deny"`. Records appear only where the
+   `NetworkLogging` spec has `log: true`. With `delegate` on, an allow is
+   logged only for a policy that carries the `enable-logging` annotation, and
+   a deny only in a namespace that carries `enable-deny-logging`, as the
+   [policy logging page][netlog] describes.
 
    </details>
 
@@ -2553,14 +2604,16 @@ Checklist before you trust a GKE setting you read here:
    </details>
 
 9. **A cluster has 6 private nodes for a 730-hour month, moves 200 GiB through
-   NAT and has 1 external IP. Using the prices on Google's page, what does NAT
-   cost that month?**
+   NAT and has 1 external IP. Using the prices on Google's page, what do the
+   NAT charges come to that month?**
    <details><summary>Show answer</summary>
 
    VM hours: 6 x 730 x $0.0014 = $6.13. Processing: 200 x $0.045 = $9.00.
    External IP: 1 x 730 x $0.005 = $3.65. The total is $18.78, and the part
-   that does not depend on traffic is $9.78. This is arithmetic on the page's
-   prices as read on 2026-12-21, not a measured bill.
+   that does not depend on traffic is $9.78. This is arithmetic on the
+   page's prices as read on 2026-12-21, not a measured bill. It covers NAT
+   charges only. Internet egress from the nodes is billed separately and is not
+   in it.
 
    </details>
 
@@ -2672,6 +2725,7 @@ Checked 2026-12-21. The Google pages are listed with their dates under
 [bacl]: https://docs.cloud.google.com/binary-authorization/docs/creating-cluster
 [bayaml]: https://docs.cloud.google.com/binary-authorization/docs/policy-yaml-reference
 [bg]: https://docs.cloud.google.com/binary-authorization/docs/using-breakglass
+[bacv]: https://docs.cloud.google.com/binary-authorization/docs/cv-sigstore-check
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846395869
 [suite]: ../examples/gke/terraform/tests/gke.tftest.hcl
 [tftest]: https://developer.hashicorp.com/terraform/language/tests
