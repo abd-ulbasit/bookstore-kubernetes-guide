@@ -792,3 +792,33 @@ exceptions:
     upstream: https://docs.nvidia.com/networking/display/kubernetes26100/quick-start/macvlan-rdma-shared.html
     chapter: 12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md
     expires: 2027-11-30
+
+  - namespace: p07-08-baseline
+    level: baseline
+    reason: >-
+      The 07.08 lab runs the maintained fork of Kaniko here. The executor
+      unpacks each base image into its own root filesystem and builds as root,
+      so `restricted` (runAsNonRoot, allowPrivilegeEscalation false) refuses
+      it. With seccomp RuntimeDefault, every capability dropped and only the
+      eight that `baseline` allows added back, `baseline` admits it. The same
+      namespace holds one deliberate attempt to run buildah as root with
+      RuntimeDefault seccomp, which `baseline` admits and the build then fails
+      on. The lab deletes the namespace at the end.
+    upstream: https://github.com/chainguard-forks/kaniko#readme
+    chapter: 07-delivery/08-image-builds-and-registries.md
+    expires: 2027-06-30
+
+  - namespace: p07-08-privileged
+    level: privileged
+    reason: >-
+      The 07.08 lab runs rootless BuildKit and rootless buildah here. Both start
+      a user namespace with the setuid helper newuidmap, which needs
+      allowPrivilegeEscalation true, and both need seccompProfile Unconfined
+      and appArmorProfile Unconfined for the unshare and mount calls. The Pod
+      Security Standards forbid Unconfined seccomp and AppArmor at `baseline`,
+      so only `privileged` admits them. The containers run as UID 1000 with
+      every capability dropped except SETUID and SETGID; no Pod is privileged
+      and nothing mounts a host path. The lab deletes the namespace at the end.
+    upstream: https://github.com/moby/buildkit/blob/v0.35.2/docs/rootless.md
+    chapter: 07-delivery/08-image-builds-and-registries.md
+    expires: 2027-06-30
