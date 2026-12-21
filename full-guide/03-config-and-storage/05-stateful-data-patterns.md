@@ -9,11 +9,9 @@
 > drill, and an explicit production recommendation. Section 7 runs a Valkey
 > primary with Sentinel and measures the writes a failover loses.
 
-**Estimated time:** ~15 min read · ~60 min hands-on
+**Estimated time:** ~25 min read · ~80 min hands-on
 **Prerequisites:** [Part 03 ch.04](04-persistent-storage.md): the PV/PVC mechanics being applied · [Part 01 ch.05](../01-core-workloads/05-statefulsets.md): the StatefulSet running the data tier · [Part 03 ch.02](02-secrets.md): the `db-credentials` Secret
-**You'll know after this:** • take and restore a VolumeSnapshot for a Bookstore Postgres clone · • restrict who can create snapshots and clones, and see why PVC RBAC alone is not enough · • rotate a database password after a restore and confirm the old one is refused · • compare managed DB (RDS/Cloud SQL), an operator, and a DIY StatefulSet on failure domains, backup, failover, PITR · • articulate the operator pattern as the real answer for stateful · • reason about data gravity and migration cost · • make and justify a production stateful-on-Kubernetes recommendation · • run a Valkey primary with Sentinel and measure the
-seconds with no writable primary, the writes lost in a partition, and the cost
-of `min-replicas-to-write`
+**You'll know after this:** • take and restore a VolumeSnapshot for a Bookstore Postgres clone · • restrict who can create snapshots and clones, and see why PVC RBAC alone is not enough · • rotate a database password after a restore and confirm the old one is refused · • compare managed DB (RDS/Cloud SQL), an operator, and a DIY StatefulSet on failure domains, backup, failover, PITR · • articulate the operator pattern as the real answer for stateful · • reason about data gravity and migration cost · • make and justify a production stateful-on-Kubernetes recommendation · • run a Valkey primary with Sentinel and measure the seconds with no writable primary, the writes lost in a partition, and the cost of `min-replicas-to-write`
 
 <!-- tags: storage, stateful, operators, cnpg, backups, snapshot-restore, rbac, credentials, valkey, sentinel, failover -->
 
@@ -81,7 +79,7 @@ customer data, and this chapter says exactly what you would.
 Every copy of the data is a second door, and a restore reopens old credentials.
 The table lists the threats specific to this topic. Rows 1 and 4 are run in
 steps 2 and 5 of the hands-on section that follows, and rows 7 and 8 in
-section 7 (steps 10d and 10e, and step 10c). Rows 2, 3, 5 and 6 are design
+section 7 (7d and 7e, and 7c). Rows 2, 3, 5 and 6 are design
 rules with citations; the hands-on does not run them.
 
 | Threat | Control taught here | Goes deeper |
@@ -92,8 +90,8 @@ rules with citations; the hands-on does not run them.
 | A restore brings back the password the database held when the copy was taken, and the old one still logs in | Rotate the role password inside the restored database, then check the old password is refused (step 5, as a stand-in: the snapshot case itself was not run) | [03.02](02-secrets.md) for the Secret; rotation through an external store: [11.05](../11-advanced-production-patterns/05-secrets-at-scale.md) and [15.05](../15-day-to-day-production-ops/05-production-secrets-vault-eso.md) |
 | A snapshot or dump holds credential hashes and any secret the app kept in the data | Treat every copy as secret-bearing: restricted access, volume encryption where the StorageClass sets it, copies kept off the cluster | [08.02](../08-day-2-operations/02-backup-and-dr.md) for backups; volume encryption is a StorageClass property, [03.04](04-persistent-storage.md); etcd encryption, [05.04](../05-security/04-secrets-and-cluster-hardening.md) |
 | One Postgres Pod is a single point of data loss | A managed database, or an operator that runs failover, backup and PITR | [08.05](../08-day-2-operations/05-operators-and-crds.md) |
-| A primary fails over while a client keeps writing to the old one, and the writes it took alone are lost (run in step 10d) | Bound the loss with `min-replicas-to-write` (step 10e), treat refused writes as a signal, and retry on error | [section 7](#7-valkey-with-sentinel-failover-loss-and-bounded-loss) |
-| A Service selects one Pod by ordinal, so after a failover it keeps routing to a replica (run in step 10c) | Clients ask Sentinel for the primary and check `ROLE`; a Service follows labels, not roles | [7c](#7c-a-service-that-points-at-ordinal-0); [02.02](../02-networking/02-services.md) |
+| A primary fails over while a client keeps writing to the old one, and the writes it took alone are lost (run in 7d) | Limit the loss to a window with `min-replicas-to-write` (7e; the window is bounded, not removed, see 7f), treat refused writes as a signal, and retry on error | [section 7](#7-valkey-with-sentinel-failover-loss-and-bounded-loss) |
+| A Service selects one Pod by ordinal, so after a failover it keeps routing to a replica (run in 7c) | Clients ask Sentinel for the primary and check `ROLE`; a Service follows labels, not roles | [7c](#7c-a-service-that-points-at-ordinal-0); [02.02](../02-networking/02-services.md) |
 
 ## Diagrams
 
@@ -906,7 +904,8 @@ tier: a Valkey primary, two replicas and three Sentinels. It does not need
 the Postgres StatefulSet. It is tier A, in its own namespace,
 `p03-05-valkey`, and every image is pinned by digest with the tag in a
 comment, as [01.01](../01-core-workloads/01-pods.md) sets out. The recording
-is steps 10a to 10h of the same evidence file. The script
+is steps 10a to 10h of the same evidence file: 7a to 7f are steps 10a to
+10f there, the footprint is 10g and the tear down is 10h. The script
 [`labs/03-05-valkey.sh`](../examples/security-lab/labs/03-05-valkey.sh) made
 it after the Postgres steps, and each output block below is copied from it.
 
@@ -953,17 +952,19 @@ dir /data
 save ""
 appendonly no
 maxmemory 64mb
-# local only: DEBUG SLEEP stands in for a silent replica in 7f
+# DEBUG SLEEP, from a local connection only, stands in for a replica that stops answering in step 10f.
 enable-debug-command local
 ```
 
-The data is in memory only: no snapshot file, no append-only file, and an
-`emptyDir` for `/data`. A Pod that dies takes its data with it, which is why
-every node must get it back from another node. `protected-mode` is switched
-off from its default of `yes`. The controls on that door are the password,
-which the start script appends to a copy of the file as `requirepass` and
-`masterauth`, and the NetworkPolicies. The password is random. The script puts
-it in the Secret `valkey-auth`, and the Pods read it from there.
+The comment's step 10f is section 7f, as the mapping at the start of this
+section says. The data is in memory only: no snapshot file, no append-only
+file, and an `emptyDir` for `/data`. A Pod that dies takes its data with it,
+which is why every node must get it back from another node. `protected-mode`
+is switched off from its default of `yes`. The controls on that door are the
+password, which the start script appends to a copy of the file as
+`requirepass` and `masterauth`, and the NetworkPolicies. The password is
+random. The script puts it in the Secret `valkey-auth`, and the Pods read it
+from there.
 
 The start scripts choose each Pod's role when it starts. The rule the lab
 depends on is the one in the script's own comment: a Pod that comes back
@@ -991,14 +992,17 @@ sentinel parallel-syncs mymaster 1
 
 Hostname support is optional and off by default, so the lab turns it on with
 `resolve-hostnames` and `announce-hostnames`, and every component must then
-use names the same way
-([Sentinel: IP addresses and DNS names](https://valkey.io/topics/sentinel/)).
-That is why the transcript names every Pod by its DNS name and no address
-prints. The trailing `2` on `sentinel monitor` is the quorum, discussed under
-[How it works](#how-it-works-under-the-hood). `down-after-milliseconds 3000`
-is the silence a Sentinel allows before it marks the primary down, and
-`failover-timeout 15000` bounds a failover attempt. Sentinel rewrites this
-file when it promotes a replica and refuses to start if it cannot write it, so
+use names the same way ([Sentinel: IP addresses and DNS
+names](https://valkey.io/topics/sentinel/)). That is why the transcript names
+every Pod by its DNS name and no address prints. The trailing `2` on `sentinel
+monitor` is the quorum, discussed under [How it
+works](#how-it-works-under-the-hood). `down-after-milliseconds 3000` is the
+silence a Sentinel allows before it marks the primary down, and
+`failover-timeout 15000` is the failover timeout, which Sentinel also uses as
+the base of the delay before it retries a failover against the same primary,
+twice this value ([Sentinel](https://valkey.io/topics/sentinel/), and
+`sentinel.conf` 9.2.2). The lab never reaches it. Sentinel rewrites this file
+when it promotes a replica and refuses to start if it cannot write it, so
 `/sentinel` is an `emptyDir`. The Sentinel page asks for at least three
 instances for a robust deployment, so the lab runs three
 ([Sentinel](https://valkey.io/topics/sentinel/)).
@@ -1416,14 +1420,15 @@ longest wait between two acknowledgements: 30.0s, from t=12.3s
 acknowledged writes lost: 0
 ```
 
-Nothing was lost. The first refusal came at t=12.3 s, when the replica and
-Sentinel links had been closed. With no replica left, the primary refused at
-once, so the refusal followed the closed links, not the max-lag window. This
-step therefore shows the cost of the setting and not the bound on lag, which
-7f measures. The primary refused 2898 writes over a wait of 30.0 s, and the
-writer got an error for each one, so a retry or a message to the user was
-possible. The three runs of this step refused 2679, 2694 and 2898 writes,
-waited 27.8 s, 27.8 s and 30.0 s, and lost none.
+Nothing was lost in this run. The first refusal came at t=12.3 s, when the
+replica and Sentinel links had been closed. With no replica left, the primary
+refused at once, so the refusal followed the closed links, not the max-lag
+window. This step therefore shows the cost of the setting and not the bound on
+lag, which 7f measures, and it does not remove the loss: see the end of 7f.
+The primary refused 2898 writes over a wait of 30.0 s, and the writer got an
+error for each one, so a retry or a message to the user was possible. The
+three runs of this step refused 2679, 2694 and 2898 writes, waited 27.8 s,
+27.8 s and 30.0 s, and lost none.
 
 The cost is availability. The primary refused writes for the whole partition.
 The writer reached the new primary, `valkey-2`, at t=42.3 s, about 24 s after
@@ -1491,6 +1496,21 @@ the acknowledged writes was lost. Writes were accepted again once both
 replicas answered. The bound is on lag, not on partitions: it refuses writes
 when the replicas are silent, even when no link is cut.
 
+The setting limits the loss to a window. It does not remove it. The shipped
+`valkey.conf` says the option "does not GUARANTEE that N replicas will accept
+the write, but will limit the window of exposure for lost writes" to the given
+number of seconds ([valkey.conf
+9.2.2](https://raw.githubusercontent.com/valkey-io/valkey/9.2.2/valkey.conf)).
+With the lab's settings, a write acknowledged in the last
+`min-replicas-max-lag` seconds before the replicas stop answering (2 s here,
+plus up to one ping period, and the run saw about 3 s) can still be lost,
+because until that time passes the primary still counts the replicas as fresh.
+The zero in 7e does not test this window: the links were closed, the replicas
+dropped out at once, and no write was acknowledged while they were silent but
+still counted. 7f had no failover, so its zero does not test the window
+either. For a per-write guarantee, `WAIT` or `WAITAOF` on the writes that
+matter is the alternative, listed under Cited, not run below.
+
 #### Footprint and tear down
 
 The six Valkey and Sentinel Pods used 31 MiB together, and the kind node
@@ -1545,8 +1565,8 @@ The last command printed an empty line, so no node was left cordoned.
 The lab did not run these. Each entry names the page that backs it.
 
 - **A silent packet-drop partition** (at the iptables or `tc` level). The
-  NetworkPolicy on kind left open connections alone, so 10d and 10e close the
-  replica and Sentinel links by hand, and 10f measures the lag rule
+  NetworkPolicy on kind left open connections alone, so 7d and 7e close the
+  replica and Sentinel links by hand, and 7f measures the lag rule
   separately. See the Sentinel page, example 2, "Consistency under partitions"
   ([Sentinel](https://valkey.io/topics/sentinel/)), and the statement that the
   effect on existing connections is implementation defined
@@ -1569,7 +1589,8 @@ The lab did not run these. Each entry names the page that backs it.
   ([Sentinel](https://valkey.io/topics/sentinel/)). The lab password-protects
   the Valkey nodes only.
 - **`WAIT` and `WAITAOF` on each write**, which give acknowledged copies
-  without strong consistency
+  without strong consistency, and are the per-write alternative to the lag
+  window of `min-replicas-to-write`
   ([Replication](https://valkey.io/topics/replication/)).
 - **Clients other than valkey-py**, whose behaviour differs
   ([Sentinel clients](https://valkey.io/topics/sentinel-clients/)).
@@ -1618,7 +1639,10 @@ The lab did not run these. Each entry names the page that backs it.
   and a failover also needs the vote of a majority of the Sentinels
   ([Sentinel](https://valkey.io/topics/sentinel/)). With three Sentinels a
   majority is two, so one Sentinel down still leaves a failover possible. Three
-  is the minimum the same page gives for a robust deployment.
+  is the minimum the same page gives for a robust deployment. The lab puts
+  all three on one node, so it shows the vote and not the placement: spread
+  them across nodes or zones, as the failure-domains bullet below says
+  ([Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md)).
 - **Replication is asynchronous, so acknowledged writes can be lost.** The
   primary acknowledges a write once it has it, and the replicas receive it
   afterwards. The replication page says replication is asynchronous by
@@ -1689,11 +1713,23 @@ The lab did not run these. Each entry names the page that backs it.
 
 > **In production:** **set `min-replicas-to-write` knowing what it trades.**
 > With `min-replicas-to-write 1` and `min-replicas-max-lag 2`, the primary
-> refuses writes when no replica has answered recently. In 7e that meant 2898
-> refused writes and 0 lost. By the rule's definition, the same setting also
-> refuses writes while a lone replica restarts, so a set with one replica
-> refuses writes during each restart of it (not run here). Choose the number
-> from what the application can refuse, and test the refusal path.
+> refuses writes when no replica has answered recently. The loss is limited
+> to that window, not removed: a write acknowledged in the last 2 s before the
+> replicas fall silent can still be lost (7f). In 7e that meant 2898 refused
+> writes and 0 lost, but 7e closed the links and so did not test the window.
+> By the rule's definition, the same setting also refuses writes while a lone
+> replica restarts, so a set with one replica refuses writes during each
+> restart of it (not run here). Choose the number from what the application
+> can refuse, test the refusal path, and use `WAIT` or `WAITAOF` for writes
+> that must not be lost.
+
+> **In production:** **spread the Sentinels and the Valkey Pods across
+> nodes or zones.** All six Pods of this lab share one kind node, so it says
+> nothing about node or zone loss. If one node holds two Sentinels and the
+> primary, losing it takes the quorum and the primary together. Use the
+> placement rules in
+> [Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md) rather than
+> relying on the scheduler.
 
 > **In production:** **size client timeouts together with
 > `down-after-milliseconds`, and test the client by killing the primary.** In
@@ -1830,11 +1866,12 @@ Checklist:
    that can still reach the old primary keeps writing to it, and the old
    primary keeps acknowledging, because from its side nothing has changed.
    When the partition heals, the writes the old primary took alone are lost.
-   In step 10d the writer got 4818 acknowledgements, and 2683 of those writes
+   In 7d the writer got 4818 acknowledgements, and 2683 of those writes
    were lost, with no error. The lookup is correct; the loss comes from the
-   primary's own acknowledgement rule, which is why the fix is
-   `min-replicas-to-write`, not a client change ([Sentinel, example
-   2](https://valkey.io/topics/sentinel/); see §7d of the hands-on).
+   primary's own acknowledgement rule, which is why the control that limits it
+   is `min-replicas-to-write`, not a client change. It limits the loss to a
+   window and does not remove it ([Sentinel, example
+   2](https://valkey.io/topics/sentinel/); see §7d and §7f of the hands-on).
 
    </details>
 
@@ -1844,10 +1881,10 @@ Checklist:
 
    Availability. The primary refuses writes when no replica has answered
    within `min-replicas-max-lag`
-   ([Replication](https://valkey.io/topics/replication/)). In step 10e the
+   ([Replication](https://valkey.io/topics/replication/)). In 7e the
    writer was refused 2898 writes over a 30.0 s wait, with 0 lost, but the
    refusal began when the links were closed, so that step shows the cost and
-   not the lag bound. In step 10f, two replicas that went quiet with their
+   not the lag bound. In 7f, two replicas that went quiet with their
    links open produced 582 refused writes, starting about 3 s after they
    stopped. By the rule, a set with one replica would also refuse writes while
    that replica restarts; the lab did not run that (see §7e and §7f of the
