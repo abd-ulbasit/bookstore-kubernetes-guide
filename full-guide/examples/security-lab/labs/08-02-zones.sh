@@ -20,10 +20,10 @@
 # refuses to run if a cluster of that name exists, and checks that the kubectl
 # context starts with kind-. In it: namespace p08-02-zones, labelled
 # restricted, with a four-replica Deployment named catalog (a stand-in server
-# with the Bookstore catalog's name, labels and scheduling stanza, not the
-# catalog image), a ServiceAccount, two Services (one with PreferSameZone, one
-# with no preference), a PodDisruptionBudget and one
-# client Pod, all with the section 1 baseline. No NetworkPolicy is applied. The
+# with the Bookstore catalog's name and labels, and the spread stanza of
+# chapter 04.02 over the zone key, not the catalog image), a ServiceAccount,
+# two Services (one with PreferSameZone, one with no preference), a
+# PodDisruptionBudget and one client Pod, all with the section 1 baseline. No NetworkPolicy is applied. The
 # cluster is deleted at the end. Nothing here reaches a cloud account, and no
 # cloud zone is involved: the zone names are labels you set.
 #
