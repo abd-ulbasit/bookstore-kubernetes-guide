@@ -1,0 +1,141 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-18-etcd
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# The etcd members run under this account. It has no Role: etcd never calls
+# the Kubernetes API, and the Pods do not mount a token either.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: etcd-member
+  namespace: p11-18-etcd
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: etcd-operator
+  namespace: p11-18-etcd
+automountServiceAccountToken: false
+---
+# One namespace, one Role. Nothing here reads a Secret: the operator's client
+# certificate is mounted as a volume, and the members mount theirs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: etcd-operator
+  namespace: p11-18-etcd
+rules:
+  - apiGroups: ["etcd.lab.bookstore.example"]
+    resources: ["etcdclusters"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["etcd.lab.bookstore.example"]
+    resources: ["etcdclusters/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "delete", "patch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "watch", "create", "update"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["get", "list", "watch", "create", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: etcd-operator
+  namespace: p11-18-etcd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: etcd-operator
+subjects:
+  - kind: ServiceAccount
+    name: etcd-operator
+    namespace: p11-18-etcd
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: p11-18-etcd
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+# Members talk to each other (2380) and the operator, the backup Job and the
+# members' own etcdctl talk to them (2379). Nothing outside the namespace does.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-etcd-from-namespace
+  namespace: p11-18-etcd
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: etcd
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - {protocol: TCP, port: 2379}
+        - {protocol: TCP, port: 2380}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: etcd-operator
+  namespace: p11-18-etcd
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: etcd-operator}
+  template:
+    metadata:
+      labels: {app: etcd-operator}
+    spec:
+      serviceAccountName: etcd-operator
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: manager
+          image: etcd-operator:lab
+          imagePullPolicy: IfNotPresent
+          args: ["--namespace=p11-18-etcd", "--pki-dir=/etc/etcd-operator/pki", "--settle=8s"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 20m, memory: 48Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: pki, mountPath: /etc/etcd-operator/pki, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: pki
+          secret:
+            secretName: etcd-tls
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,520 @@
+# Runner recording for 11-advanced-production-patterns/18-a-stateful-operator-membership-quorum-and-upgrades.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50852568448 (attempt 1)
+# Commit: b90628549a9463cd70064f45babee1f32cb86e23
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/11-18.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: tools, each at a pinned release and checked against its SHA-256
+go.tgz: sha256 625e6b3f71708766... matches the pin
+go1.26.12 unpacked
+kind v0.33.0 is on the machine
+
+$ go version; kind version; kubectl version --client | head -1
+go version go1.26.12 linux/amd64
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+
+$ (cd src && go mod verify 2>&1 | grep -v '^go: downloading')
+all modules verified
+
+## part A: the operator against a real API server (envtest), no cluster
+## step 2: setup-envtest fetches the Kubernetes 1.37 control-plane binaries
+$ go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$SETUP_ENVTEST_V 2>&1 | grep -v '^go: downloading'; setup-envtest version
+setup-envtest version: v0.25.3
+
+envtest-releases.yaml: the index lists SHA-512 1d1c453633b72c16... for envtest-v1.37.0-linux-amd64.tar.gz, the same as the pin
+
+$ "$KUBEBUILDER_ASSETS/kube-apiserver" --version
+Kubernetes v1.37.0
+
+## step 3: go vet, then the tests; the lines starting etcdop_test are what the controller did, in order
+$ (cd src && go vet ./... 2>&1 | grep -v '^go: downloading'; echo "vet: done")
+vet: done
+
+$ (cd src && go test ./internal/etcdop/ -v -count=1 2>&1 | grep -E '^(--- |    etcdop_test|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^(FAIL\s+\S+)\s+[0-9.]+s$/\1/; s/etcdop_test.go:[0-9]+: //; s/^ok.*/ok (package)/' | cut -c1-220)
+--- PASS: TestPlanScaleDownRefusalWhenQuorumWouldBreak (Ns)
+--- PASS: TestPlanScaleDownAllowedWhenAllHealthy (Ns)
+--- PASS: TestPlanUpgradeStepsOfOneMinor (Ns)
+    3 to 5: add-learner etcd-3, promote etcd-3, add-learner etcd-4, promote etcd-4
+    refused: ScaleDownUnsafe: removing etcd-4 would leave 2 healthy of 4 members; quorum for 4 is 3
+    5 to 3: remove etcd-4, delete-pod etcd-4, remove etcd-3, delete-pod etcd-3
+    3 to 5 again: add-learner etcd-5, promote etcd-5, add-learner etcd-6, promote etcd-6
+--- PASS: TestBootstrapScaleUpAndSafeScaleDown (Ns)
+    replace etcd-1: remove etcd-1, add-learner etcd-3, promote etcd-3
+--- PASS: TestReplaceMemberWhoseVolumeIsGone (Ns)
+    upgrade order (first leader etcd-0): update-image etcd-1, update-image etcd-2, move-leader to etcd-1, update-image etcd-0
+--- PASS: TestRollingUpgradeLeaderLast (Ns)
+    operator replaced after: add-learner etcd-3
+    operator replaced after: add-learner etcd-3, promote etcd-3, add-learner etcd-4, promote etcd-4, remove etcd-4
+--- PASS: TestNewOperatorFinishesWhatTheOldOneStarted (Ns)
+ok (package)
+
+## step 4 (deliberate): the planner with the planted bug, build tag bug; the unsafe scale-down is let through
+$ (cd src && go test -tags bug ./internal/etcdop/ -run 'TestPlanScaleDownRefusal' -v -count=1 2>&1 | grep -E '^(--- |    etcdop_test|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^(FAIL\s+\S+)\s+[0-9.]+s$/\1/; s/etcdop_test.go:[0-9]+: //; s/^ok.*/ok (package)/' | cut -c1-230)
+    want a refusal, got {Kind:remove-member Member:etcd-4 ID:5 To:0 Reason: Message:scaling down: removing etcd-4 from the cluster before its pod}
+--- FAIL: TestPlanScaleDownRefusalWhenQuorumWouldBreak (Ns)
+FAIL
+FAIL    bookstore.example/etcd-operator/internal/etcdop
+FAIL
+
+## part B: a one-node kind cluster of this lab's own
+## step 5: create the cluster and check the context
+$ kind create cluster --config kind.yaml
+Creating cluster "p11-18-etcd" ...
+Set kubectl context to "kind-p11-18-etcd"
+kubectl context: kind-p11-18-etcd
+  node/p11-18-etcd-control-plane condition met
+
+## step 6: build the operator image (FROM scratch, user 65532) and load it
+$ docker images etcd-operator --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+etcd-operator:lab 61.6MB
+
+## step 7: the CRD, the operator and its Role, and the certificate pair of the lab
+$ kubectl apply -f src/deploy/crd.yaml
+kubectl apply -f src/deploy/operator.yaml
+customresourcedefinition.apiextensions.k8s.io/etcdclusters.etcd.lab.bookstore.example created
+namespace/p11-18-etcd created
+serviceaccount/etcd-member created
+serviceaccount/etcd-operator created
+role.rbac.authorization.k8s.io/etcd-operator created
+rolebinding.rbac.authorization.k8s.io/etcd-operator created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-etcd-from-namespace created
+deployment.apps/etcd-operator created
+
+$ kubectl get ns p11-18-etcd -o jsonpath='{.metadata.labels}{"\n"}'
+kubectl -n p11-18-etcd get networkpolicy
+{"kubernetes.io/metadata.name":"p11-18-etcd","pod-security.kubernetes.io/audit":"restricted","pod-security.kubernetes.io/enforce":"restricted","pod-security.kubernetes.io/warn":"restricted"}
+NAME                        POD-SELECTOR                  AGE
+allow-etcd-from-namespace   app.kubernetes.io/name=etcd   1s
+default-deny-ingress        <none>                        1s
+
+$ openssl ecparam -name prime256v1 -genkey -noout -out ca.key && openssl req -x509 -new -key ca.key -sha256 -days 2 -subj "/CN=p11-18-etcd-ca" -out ca.crt
+openssl ecparam -name prime256v1 -genkey -noout -out tls.key
+openssl req -new -key tls.key -subj "/CN=p11-18-etcd" -out tls.csr
+printf 'subjectAltName=DNS:*.etcd.p11-18-etcd.svc,DNS:etcd-client.p11-18-etcd.svc,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth,clientAuth\n' > ext.cnf
+openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -sha256 -extfile ext.cnf -out tls.crt 2>&1 | sed 's/^Certificate request self-signature ok/csr ok/'
+openssl x509 -in tls.crt -noout -ext subjectAltName,extendedKeyUsage 2>&1
+kubectl -n p11-18-etcd create secret generic etcd-tls --from-file=ca.crt --from-file=tls.crt --from-file=tls.key
+csr ok
+subject=CN=p11-18-etcd
+X509v3 Subject Alternative Name: 
+    DNS:*.etcd.p11-18-etcd.svc, DNS:etcd-client.p11-18-etcd.svc, DNS:localhost, IP Address:127.0.0.1
+X509v3 Extended Key Usage: 
+    TLS Web Server Authentication, TLS Web Client Authentication
+secret/etcd-tls created
+
+$ kubectl -n p11-18-etcd rollout status deploy/etcd-operator --timeout=180s
+kubectl auth can-i get secrets -n p11-18-etcd --as=system:serviceaccount:p11-18-etcd:etcd-operator
+kubectl auth can-i delete pods -n p11-18-etcd --as=system:serviceaccount:p11-18-etcd:etcd-operator
+kubectl auth can-i create pods -n kube-system --as=system:serviceaccount:p11-18-etcd:etcd-operator
+Waiting for deployment "etcd-operator" rollout to finish: 0 of 1 updated replicas are available...
+deployment "etcd-operator" successfully rolled out
+no
+yes
+no
+
+## step 8: an EtcdCluster of three members, bootstrapped from a static initial cluster
+# ec runs etcdctl in the lowest-numbered running member Pod (kubectl exec POD -c etcd -- etcdctl ARGS); mem prints the member names from etcd's member list
+$ kubectl -n p11-18-etcd apply -f - <<'YAML'
+apiVersion: etcd.lab.bookstore.example/v1alpha1
+kind: EtcdCluster
+metadata:
+  name: etcd
+  namespace: p11-18-etcd
+spec:
+  replicas: 3
+  image: registry.k8s.io/etcd:3.6.18-0@sha256:476376559da943bafe3b507f7066837a7d8e056bac011e81ccea36b1629055e3
+  version: 3.6.18
+  storageSize: 256Mi
+  tlsSecret: etcd-tls
+  backup:
+    schedule: "17 3 * * *"
+YAML
+etcdcluster.etcd.lab.bookstore.example/etcd created
+
+three voting members answer: reached after about 7 second(s)
+$ kubectl -n p11-18-etcd get etcdcluster etcd
+kubectl -n p11-18-etcd get pods -o wide --no-headers | awk '{print $1, $2, $3}'
+mt
+health_table
+NAME   REPLICAS   AVAILABLE   BLOCKED   STEP
+etcd   3          True        False     
+etcd-0 0/1 Running
+etcd-1 1/1 Running
+etcd-2 0/1 Running
+etcd-operator-6dff55f6c7-fcdcq 1/1 Running
+        ID        | STATUS  |  NAME  | IS LEARNER 
+ 48dcdb731372cf98 | started | etcd-0 |      false 
+ ccfc58498d112183 | started | etcd-2 |      false 
+ fefa276c9e961a89 | started | etcd-1 |      false 
+etcd-0  3.6.18  follower    voting
+etcd-1  3.6.18  follower    voting
+etcd-2  3.6.18  leader  voting
+
+$ kubectl -n p11-18-etcd get pod etcd-0 -o jsonpath='{.spec.containers[0].args}' | jq -r '.[] | select(startswith("--initial-cluster") or startswith("--name"))'
+--name=etcd-0
+--initial-cluster=etcd-0=https://etcd-0.etcd.p11-18-etcd.svc:2380,etcd-1=https://etcd-1.etcd.p11-18-etcd.svc:2380,etcd-2=https://etcd-2.etcd.p11-18-etcd.svc:2380
+--initial-cluster-state=new
+--initial-cluster-token=p11-18-etcd-etcd
+
+$ kubectl -n p11-18-etcd get etcdcluster etcd -o json | jq -c '.status | {bootstrapped, nextMember, leader: (.leader | length > 0), members: [.members[] | [.name, .healthy, (.leader // false), .version]]}'
+{"bootstrapped":true,"nextMember":3,"leader":true,"members":[["etcd-0",true,false,"3.6.18"],["etcd-1",true,false,"3.6.18"],["etcd-2",true,true,"3.6.18"]]}
+
+$ ec put /bookstore/orders/1 paid && ec get /bookstore/orders/1
+OK
+/bookstore/orders/1
+paid
+
+## step 8b (deliberate): a Pod in the namespace that holds the CA but no client certificate is refused by the members
+$ kubectl -n p11-18-etcd apply -f - <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: etcd-noclient
+  namespace: p11-18-etcd
+spec:
+  serviceAccountName: etcd-member
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: etcdctl
+      image: registry.k8s.io/etcd:3.6.18-0@sha256:476376559da943bafe3b507f7066837a7d8e056bac011e81ccea36b1629055e3
+      command: ["etcdctl", "--endpoints=https://etcd-client.p11-18-etcd.svc:2379", "--cacert=/pki/ca.crt", "--command-timeout=8s", "member", "list"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {memory: 64Mi}
+      volumeMounts:
+        - {name: pki, mountPath: /pki, readOnly: true}
+  volumes:
+    - name: pki
+      secret:
+        secretName: etcd-tls
+        items:
+          - {key: ca.crt, path: ca.crt}
+YAML
+pod/etcd-noclient created
+
+the Pod has failed: reached after about 10 second(s)
+$ kubectl -n p11-18-etcd logs etcd-noclient | grep -v '^{' | head -2
+kubectl -n p11-18-etcd logs etcd-noclient | jq -rR 'fromjson? | .error // empty' | sed -E 's/.*(remote error: tls: [a-z ]+).*/\1/' | sort -u | head -2
+kubectl -n p11-18-etcd delete pod etcd-noclient --wait=false
+Error: context deadline exceeded
+remote error: tls: certificate required
+pod "etcd-noclient" deleted from p11-18-etcd namespace
+
+## step 9: scale 3 to 5; one member at a time, each added as a learner and promoted before the next
+$ kubectl -n p11-18-etcd patch etcdcluster etcd --type=merge -p '{"spec":{"replicas":5}}'
+etcdcluster.etcd.lab.bookstore.example/etcd patched
+
+member list: etcd-0 etcd-1 etcd-2 etcd-3(learner)
+member list: etcd-0 etcd-1 etcd-2 etcd-3 etcd-4(learner)
+member list: etcd-0 etcd-1 etcd-2 etcd-3 etcd-4
+five voting members answer: reached after about 0 second(s)
+the five Pods are Ready: reached after about 0 second(s)
+$ oplog_new
+mt
+kubectl -n p11-18-etcd get pdb etcd
+ec get /bookstore/orders/1
+add-learner etcd-3
+create-pod etcd-3
+promote etcd-3
+add-learner etcd-4
+create-pod etcd-4
+promote etcd-4
+        ID        | STATUS  |  NAME  | IS LEARNER 
+ 48dcdb731372cf98 | started | etcd-0 |      false 
+ c2413ff4c056ee3f | started | etcd-3 |      false 
+ ccfc58498d112183 | started | etcd-2 |      false 
+ d9377875fa229ef1 | started | etcd-4 |      false 
+ fefa276c9e961a89 | started | etcd-1 |      false 
+NAME   MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+etcd   3               N/A               2                     33s
+/bookstore/orders/1
+paid
+
+## step 9b (deliberate): an even replica count is refused by the CRD
+$ kubectl -n p11-18-etcd patch etcdcluster etcd --type=merge -p '{"spec":{"replicas":4}}'
+The EtcdCluster "etcd" is invalid: spec.replicas: Invalid value: 4: replicas must be odd: an even size adds a member and no fault tolerance
+
+## step 10: two members break, and a scale-down to 3 is asked for
+# a bad image is set by hand on two Pods; their members stop answering, their Pods still exist
+$ kubectl -n p11-18-etcd set image pod/etcd-1 etcd=registry.invalid/etcd:none
+kubectl -n p11-18-etcd set image pod/etcd-2 etcd=registry.invalid/etcd:none
+pod/etcd-1 image updated
+pod/etcd-2 image updated
+
+three of five members answer: reached after about 4 second(s)
+$ kubectl -n p11-18-etcd patch etcdcluster etcd --type=merge -p '{"spec":{"replicas":3}}'
+etcdcluster.etcd.lab.bookstore.example/etcd patched
+
+the operator refuses: reached after about 4 second(s)
+$ kubectl -n p11-18-etcd get etcdcluster etcd
+kubectl -n p11-18-etcd get etcdcluster etcd -o json | jq -r '.status.conditions[] | select(.type == "Blocked" or .type == "Available") | "\(.type)=\(.status) reason=\(.reason): \(.message)"'
+kubectl -n p11-18-etcd get pods --no-headers | awk '{print $1, $2, $3}'
+ec member list -w json | jq -r '.members | length | "members in etcd: \(.)"'
+NAME   REPLICAS   AVAILABLE   BLOCKED   STEP
+etcd   3          True        True      blocked: removing etcd-4 would leave 2 healthy of 4 members; quorum for 4 is 3
+Available=True reason=QuorumHealthy: 3 of 5 voting members healthy; quorum is 3
+Blocked=True reason=ScaleDownUnsafe: removing etcd-4 would leave 2 healthy of 4 members; quorum for 4 is 3
+etcd-0 1/1 Running
+etcd-1 0/1 CrashLoopBackOff
+etcd-2 0/1 ImagePullBackOff
+etcd-3 1/1 Running
+etcd-4 1/1 Running
+etcd-operator-6dff55f6c7-fcdcq 1/1 Running
+members in etcd: 5
+
+# the operator took no step while it refused:
+$ oplog_new
+
+## step 10b: the two Pods are repaired by hand; the same request then goes through
+$ kubectl -n p11-18-etcd set image pod/etcd-1 etcd=registry.k8s.io/etcd:3.6.18-0@sha256:476376559da943bafe3b507f7066837a7d8e056bac011e81ccea36b1629055e3
+kubectl -n p11-18-etcd set image pod/etcd-2 etcd=registry.k8s.io/etcd:3.6.18-0@sha256:476376559da943bafe3b507f7066837a7d8e056bac011e81ccea36b1629055e3
+pod/etcd-1 image updated
+pod/etcd-2 image updated
+
+three voting members answer, nothing in progress: reached after about 7 second(s)
+$ oplog_new
+mem
+kubectl -n p11-18-etcd get pods,pvc --no-headers | awk '{print $1, $2}'
+kubectl -n p11-18-etcd get etcdcluster etcd -o json | jq -r '.status.conditions[] | select(.type == "Blocked") | "\(.type)=\(.status) reason=\(.reason)"'
+kubectl -n p11-18-etcd get pdb etcd
+remove-member etcd-4
+delete-pod etcd-4
+delete-pvc etcd-4
+remove-member etcd-3
+delete-pod etcd-3
+delete-pvc etcd-3
+etcd-0 etcd-1 etcd-2
+pod/etcd-0 1/1
+pod/etcd-1 1/1
+pod/etcd-2 1/1
+pod/etcd-operator-6dff55f6c7-fcdcq 1/1
+persistentvolumeclaim/data-etcd-0 Bound
+persistentvolumeclaim/data-etcd-1 Bound
+persistentvolumeclaim/data-etcd-2 Bound
+persistentvolumeclaim/etcd-backup Pending
+Blocked=False reason=NothingBlocked
+NAME   MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+etcd   2               N/A               1                     60s
+
+## step 11: a member whose volume is gone is replaced, never given the old data directory under a new ID
+the member to lose: etcd-2 (a follower; which members are left after step 10b depends on who leads)
+$ mt
+        ID        | STATUS  |  NAME  | IS LEARNER 
+ 48dcdb731372cf98 | started | etcd-0 |      false 
+ ccfc58498d112183 | started | etcd-2 |      false 
+ fefa276c9e961a89 | started | etcd-1 |      false 
+
+$ kubectl -n p11-18-etcd delete pvc data-etcd-2 --wait=false
+kubectl -n p11-18-etcd delete pod etcd-2 --wait=false
+persistentvolumeclaim "data-etcd-2" deleted from p11-18-etcd namespace
+pod "etcd-2" deleted from p11-18-etcd namespace
+
+member list: etcd-0 etcd-1 etcd-2
+member list: etcd-0 etcd-1 etcd-5(learner)
+member list: etcd-0 etcd-1 etcd-5
+the old member is gone and three voting members answer: reached after about 0 second(s)
+$ oplog_new
+mt
+kubectl -n p11-18-etcd get pods,pvc --no-headers | awk '{print $1, $2}'
+ec get /bookstore/orders/1
+remove-member etcd-2
+add-learner etcd-5
+create-pod etcd-5
+promote etcd-5
+        ID        | STATUS  |  NAME  | IS LEARNER 
+ 48dcdb731372cf98 | started | etcd-0 |      false 
+ 605ddc1389ecf343 | started | etcd-5 |      false 
+ fefa276c9e961a89 | started | etcd-1 |      false 
+pod/etcd-0 1/1
+pod/etcd-1 1/1
+pod/etcd-5 1/1
+pod/etcd-operator-6dff55f6c7-fcdcq 1/1
+persistentvolumeclaim/data-etcd-0 Bound
+persistentvolumeclaim/data-etcd-1 Bound
+persistentvolumeclaim/data-etcd-5 Bound
+persistentvolumeclaim/etcd-backup Pending
+/bookstore/orders/1
+paid
+
+the old member ID is not in the member list any more
+## step 12: the PodDisruptionBudget is sized by quorum, so a drain is held after one eviction
+$ kubectl -n p11-18-etcd get pdb etcd -o jsonpath='{"minAvailable="}{.spec.minAvailable}{" unhealthyPodEvictionPolicy="}{.spec.unhealthyPodEvictionPolicy}{" disruptionsAllowed="}{.status.disruptionsAllowed}{"\n"}'
+minAvailable=2 unhealthyPodEvictionPolicy=IfHealthyBudget disruptionsAllowed=1
+
+# deliberate: kubectl drain evicts through the Eviction API; the first eviction is allowed, the others are refused until the member is back
+$ kubectl drain p11-18-etcd-control-plane --pod-selector=app.kubernetes.io/name=etcd --ignore-daemonsets --delete-emptydir-data --timeout=40s 2>&1 | grep -E '^(node/.* cordoned|evicting pod |pod/.* evicted|error when evicting pods.*violate)' | sed -E 's/^error when evicting pods\/"([a-z0-9-]+)".*(Cannot evict pod as it would violate the pod.s disruption budget\.).*/refused: \1: \2/' | sort -u
+evicting pod p11-18-etcd/etcd-0
+evicting pod p11-18-etcd/etcd-1
+evicting pod p11-18-etcd/etcd-5
+node/p11-18-etcd-control-plane cordoned
+pod/etcd-5 evicted
+refused: etcd-0: Cannot evict pod as it would violate the pod's disruption budget.
+refused: etcd-1: Cannot evict pod as it would violate the pod's disruption budget.
+
+$ kubectl -n p11-18-etcd get pods --no-headers | awk '{print $1, $2, $3}'
+etcd-0 1/1 Running
+etcd-1 1/1 Running
+etcd-5 0/1 Pending
+etcd-operator-6dff55f6c7-fcdcq 1/1 Running
+
+$ kubectl uncordon p11-18-etcd-control-plane
+node/p11-18-etcd-control-plane uncordoned
+
+three voting members answer, nothing in progress: reached after about 1 second(s)
+# what a PodDisruptionBudget does not stop: deleting Pods directly does not ask it
+$ kubectl -n p11-18-etcd delete pod etcd-0 etcd-1  --wait=false
+pod "etcd-0" deleted from p11-18-etcd namespace
+pod "etcd-1" deleted from p11-18-etcd namespace
+
+quorum reported lost: reached after about 2 second(s)
+three voting members answer again, from the same volumes: reached after about 20 second(s)
+$ kubectl -n p11-18-etcd get pods,pvc --no-headers | awk '{print $1, $2}'
+ec get /bookstore/orders/1
+pod/etcd-0 0/1
+pod/etcd-1 1/1
+pod/etcd-5 1/1
+pod/etcd-operator-6dff55f6c7-fcdcq 1/1
+persistentvolumeclaim/data-etcd-0 Bound
+persistentvolumeclaim/data-etcd-1 Bound
+persistentvolumeclaim/data-etcd-5 Bound
+persistentvolumeclaim/etcd-backup Pending
+/bookstore/orders/1
+paid
+
+## step 13: a rolling upgrade from 3.6.18 to 3.7.0; two minors in one step are refused first
+the leader before the upgrade: etcd-5
+$ kubectl -n p11-18-etcd patch etcdcluster etcd --type=merge -p '{"spec":{"image":"registry.k8s.io/etcd:3.7.0-0@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5","version":"3.8.0"}}'
+etcdcluster.etcd.lab.bookstore.example/etcd patched
+
+the operator refuses: reached after about 0 second(s)
+$ kubectl -n p11-18-etcd get etcdcluster etcd -o json | jq -r '.status.conditions[] | select(.type == "Blocked") | "\(.type)=\(.status) reason=\(.reason): \(.message)"'
+kubectl -n p11-18-etcd get pods -o json | jq -r '.items[] | "\(.metadata.name) \(.spec.containers[0].image | sub("@.*"; ""))"'
+Blocked=True reason=UpgradeUnsupported: the cluster runs etcd 3.6 and spec.version is 3.8.0; etcd supports upgrading one minor version at a time, and no downgrade here
+etcd-0 registry.k8s.io/etcd:3.6.18-0
+etcd-1 registry.k8s.io/etcd:3.6.18-0
+etcd-5 registry.k8s.io/etcd:3.6.18-0
+etcd-operator-6dff55f6c7-fcdcq etcd-operator:lab
+
+# deliberate refusal over; the version is corrected to the one the image runs
+$ kubectl -n p11-18-etcd patch etcdcluster etcd --type=merge -p '{"spec":{"version":"3.7.0"}}'
+etcdcluster.etcd.lab.bookstore.example/etcd patched
+
+every member on 3.7.0, nothing in progress: reached after about 36 second(s)
+$ oplog_new
+health_table
+kubectl -n p11-18-etcd get pods -o json | jq -r '.items[] | "\(.metadata.name) \(.spec.containers[0].image | sub("@.*"; "")) restarts=\(.status.containerStatuses[0].restartCount)"'
+ec get /bookstore/orders/1
+update-image etcd-0
+update-image etcd-1
+move-leader etcd-0
+update-image etcd-5
+etcd-0  3.7.0   leader  voting
+etcd-1  3.7.0   follower    voting
+etcd-5  3.7.0   follower    voting
+etcd-0 registry.k8s.io/etcd:3.7.0-0 restarts=1
+etcd-1 registry.k8s.io/etcd:3.7.0-0 restarts=1
+etcd-5 registry.k8s.io/etcd:3.7.0-0 restarts=1
+etcd-operator-6dff55f6c7-fcdcq etcd-operator:lab restarts=0
+/bookstore/orders/1
+paid
+
+## step 14: a snapshot Job, from the CronJob the operator owns, read back with etcdutl
+$ kubectl -n p11-18-etcd get cronjob etcd-backup
+kubectl -n p11-18-etcd create job etcd-backup-manual --from=cronjob/etcd-backup
+kubectl -n p11-18-etcd wait --for=condition=complete job/etcd-backup-manual --timeout=180s
+NAME          SCHEDULE     TIMEZONE   SUSPEND   ACTIVE   LAST SCHEDULE   AGE
+etcd-backup   17 3 * * *   <none>     False     0        <none>          2m58s
+job.batch/etcd-backup-manual created
+job.batch/etcd-backup-manual condition met
+
+$ kubectl -n p11-18-etcd logs job/etcd-backup-manual -c verify
+kubectl -n p11-18-etcd get pvc etcd-backup --no-headers | awk '{print $1, $2}'
+┌──────────┬──────────┬────────────┬────────────┬─────────┐
+│   HASH   │ REVISION │ TOTAL KEYS │ TOTAL SIZE │ VERSION │
+├──────────┼──────────┼────────────┼────────────┼─────────┤
+│ 607b2b36 │        2 │          1 │      29 kB │   3.7.0 │
+└──────────┴──────────┴────────────┴────────────┴─────────┘
+etcd-backup Bound
+
+## step 15: the operator is killed while a learner is being added, and a new one finishes the scale-up
+$ kubectl -n p11-18-etcd patch etcdcluster etcd --type=merge -p '{"spec":{"replicas":5}}'
+etcdcluster.etcd.lab.bookstore.example/etcd patched
+
+a learner is in the member list: reached after about 0 second(s)
+$ mem
+kubectl -n p11-18-etcd get pods --no-headers | awk '{print $1, $2, $3}'
+kubectl -n p11-18-etcd delete pod -l app=etcd-operator --grace-period=0 --force 2>&1 | grep -v Warning
+etcd-0 etcd-1 etcd-5 etcd-6(learner)
+etcd-0 1/1 Running
+etcd-1 1/1 Running
+etcd-5 1/1 Running
+etcd-backup-manual-cf96g 0/1 Completed
+etcd-operator-6dff55f6c7-fcdcq 1/1 Running
+pod "etcd-operator-6dff55f6c7-fcdcq" force deleted from p11-18-etcd namespace
+
+a new operator Pod is running: reached after about 1 second(s)
+five voting members answer, nothing in progress: reached after about 13 second(s)
+# the first operator's steps, then the new one's; each member was added once
+$ printf '%s\n' "$oplog_old" | tail -n +25
+echo '--- the operator Pod was replaced here ---'
+oplog
+add-learner etcd-6
+--- the operator Pod was replaced here ---
+create-pod etcd-6
+promote etcd-6
+add-learner etcd-7
+create-pod etcd-7
+promote etcd-7
+
+$ mem
+kubectl -n p11-18-etcd get etcdcluster etcd
+ec get /bookstore/orders/1
+etcd-0 etcd-1 etcd-5 etcd-6 etcd-7
+NAME   REPLICAS   AVAILABLE   BLOCKED   STEP
+etcd   5          True        False     
+/bookstore/orders/1
+paid
+
+## step 16: the footprint of the cluster at five members
+$ docker stats --no-stream --format 'node container: {{.MemUsage}} (memory), {{.CPUPerc}} (cpu)' p11-18-etcd-control-plane
+docker exec p11-18-etcd-control-plane crictl stats --label io.kubernetes.pod.namespace=p11-18-etcd | awk 'NR == 1 {print "NAME MEM"} $2 == "etcd" || $2 == "manager" {print $2, $4}'
+cat /proc/pressure/memory
+node container: 806.4MiB / 15.33GiB (memory), 16.96% (cpu)
+NAME MEM
+etcd 19.17MB
+etcd 19.25MB
+etcd 17.3MB
+etcd 18.3MB
+etcd 13.9MB
+manager 17.03MB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=70
+full avg10=0.00 avg60=0.00 avg300=0.00 total=14
+
+## step 17: clean up
+Deleting cluster "p11-18-etcd" ...
+Deleted nodes: ["p11-18-etcd-control-plane"]
+removed the image etcd-operator:lab
+done
