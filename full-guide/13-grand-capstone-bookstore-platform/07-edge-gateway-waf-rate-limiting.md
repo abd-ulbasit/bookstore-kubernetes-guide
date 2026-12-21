@@ -3,11 +3,11 @@
 > Gateway API at the edge, Coraza WAF (ModSecurity-compatible OWASP CRS),
 > per-tenant rate limiting via Envoy's local rate limiter.
 
-**Estimated time:** ~45 min read · half-day hands-on
+**Estimated time:** ~45 min read · half-day hands-on · step 8's script runs in a few minutes (3 minutes in the recording)
 **Prerequisites:** [Part 02 ch.05](../02-networking/05-gateway-api.md): Gateway API at the north-south edge · [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md): Istio data plane behind the edge · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenant identity rate-limits key off
-**You'll know after this:** • author an Istio `Gateway` + `HTTPRoute` set at the edge with TLS termination · • deploy Coraza WAF with the OWASP Core Rule Set and verify it blocks SQLi / XSS · • configure Envoy local rate limiter scoped per tenant via headers/JWT claims · • compare local vs global rate limiting and choose for a traffic profile · • plan staged rollout of WAF rules to avoid false-positives killing traffic
+**You'll know after this:** • author an Istio `Gateway` + `HTTPRoute` set at the edge with TLS termination · • deploy Coraza WAF with the OWASP Core Rule Set and verify it blocks SQLi / XSS · • configure Envoy local rate limiter scoped per tenant via headers/JWT claims · • compare local vs global rate limiting and choose for a traffic profile · • plan staged rollout of WAF rules to avoid false-positives killing traffic · • run local and global rate limiting side by side and read what happens when the limiter's Redis is down
 
-<!-- tags: bookstore-v2, security, networking, istio, coraza, multi-tenancy -->
+<!-- tags: bookstore-v2, security, networking, istio, coraza, multi-tenancy, envoy-gateway, rate-limiting -->
 
 ## Why this exists
 
@@ -50,7 +50,7 @@ The chapter ships:
   Envoy WASM filter (an Istio `WasmPlugin`) on the gateway. Runs OWASP
   Core Rule Set v4 (sql-injection, xss, command-injection, path-traversal,
   file-upload, http-protocol-violation rules).
-- **Envoy local rate limiter**: in-process token-bucket per worker,
+- **Envoy local rate limiter**: in-process token bucket per Envoy process,
   keyed per-tenant on the verified JWT claim, which ch.13.04 copies to a
   header.
 
@@ -102,15 +102,19 @@ the application sees it.**
   process, no extra Pods, no extra hop.
 - **Rate limiting: local in-Envoy, keyed per-tenant via the JWT
   claim.** Two flavours of rate-limiter Envoy supports:
-  - **Local**: each Envoy worker maintains its own token-bucket;
-    sum across N workers is approximate. Fast (no extra hop).
+  - **Local**: each Envoy process (each gateway replica) keeps its own
+    token bucket; the sum across N replicas is up to N times the limit.
+    Fast (no extra hop).
   - **Global**: Envoy calls a separate rate-limit-service (RLS) via
     gRPC; the RLS keeps a Redis-backed exact counter. Slower
     (extra hop per request).
   The platform v2 picks **local** because the per-tenant budget is
   per-edge-replica and the approximation is fine at the e-commerce
-  shape. This chapter builds only the local variant. An exact
-  cluster-wide budget needs a global service, which is not built here.
+  shape. On the Istio edge, this chapter builds only the local variant.
+  An exact cluster-wide budget needs a global service, which this chapter
+  builds only in
+  [step 8](#8-local-against-global-rate-limiting-run-on-envoy-gateway),
+  on Envoy Gateway.
 - **Filter ordering matters.** The request passes these stages:
   1. TLS termination (the listener does this).
   2. **WAF (Coraza)**: block known-bad payloads. The `WasmPlugin` runs
@@ -138,7 +142,7 @@ mode, watch the audit log, build a whitelist, flip to `On`.
 | Threat | Control in this chapter | Goes deeper in |
 |---|---|---|
 | Hostile payloads (SQL injection, XSS, path traversal) reach the app | Coraza WAF, OWASP CRS v4, blocks on anomaly score 5. **Not run:** the chapter's lab did not install Istio, and no block was captured | Steps 5 and 7 here; [Coraza](https://coraza.io/docs/) and [OWASP CRS](https://coreruleset.org/docs/) documentation |
-| Abuse volume: one tenant or a bot exhausts shared capacity | Token bucket per tenant on the verified claim; a shared default bucket for the rest. **Not run:** no request was rate limited in a captured run | Step 6 here; quotas in 13.02; [Envoy local rate limit](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/local_rate_limit_filter) |
+| Abuse volume: one tenant or a bot exhausts shared capacity | Token bucket per tenant on the verified claim; a shared default bucket for the rest. **Not run:** no request was rate limited in a captured run. That holds for the Istio edge. The local and global limiters were run on Envoy Gateway ([step 8](#8-local-against-global-rate-limiting-run-on-envoy-gateway)) | Step 6 here; step 8 here; quotas in 13.02; [Envoy local rate limit](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/local_rate_limit_filter) |
 | Forged tokens at the edge | JWT verification and AuthZ on the Gateway API pods (`edge/jwt-policies.yaml`, a copy of 13.04's policies). **Not run** here | Step 2 here; the issuer is set up in 13.04 |
 | The edge CA key: whoever holds it can mint certificates clients trust | The CA is a namespaced Issuer, so only Certificates in `bookstore-platform` can use it. Clients trust only the exported `edge-ca.crt`. Reads of the `edge-ca` Secret remain a limit, enforced with RBAC | Step 2 here; RBAC in [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
 | Bots that look like buyers (no token, many IPs) | Not built here: a bot-management vendor | Production notes |
@@ -190,8 +194,8 @@ Bad user-agent            User-Agent: sqlmap             913100     none — blo
 ```text
 DIMENSION              LOCAL RATE LIMITER           GLOBAL RATE LIMITER (RLS)
 ─────────────────────  ───────────────────────────  ────────────────────────────
-Where                  in Envoy worker (in-process) external gRPC service
-Accuracy               approximate (per-worker)     exact (Redis-backed)
+Where                  in the Envoy process         external gRPC service
+Accuracy               N x limit, per replica       exact (Redis-backed)
 Latency cost           in-process, no extra hop     one extra hop per request
 Operational            zero extra component         RLS Deployment + Redis
 Per-tenant key         x-tenant from verified claim same
@@ -201,9 +205,12 @@ When it wins           per-gateway-replica fine     need exact cluster-wide budg
 ## Hands-on with the Bookstore Platform
 
 Assumes ch.13.04 ran (Istio installed); ch.13.05 and
-13.06 are useful but not strictly required to run this chapter. Every
-output shown in this section is illustrative, not captured: this
-chapter's lab run did not install Istio.
+13.06 are useful but not strictly required to run this chapter. The
+output shown in steps 1 to 7 is illustrative, not captured: this
+chapter's lab run did not install Istio. Step 8 is captured. It was
+recorded later, on Envoy Gateway and not on Istio, by
+`examples/security-lab/labs/13-07-global-rl.sh`, and its transcript is
+`examples/security-lab/evidence/13-07.txt`.
 
 ### 1. Install the Gateway API CRDs
 
@@ -382,6 +389,602 @@ SecRule REQUEST_URI "@beginsWith /api/v1/" "id:1000001,phase:1,pass,nolog,ctl:ru
 4. Set `SecRuleEngine On` again, apply, and confirm the 403 in step 5b
    still returns.
 
+### 8. Local against global rate limiting, run on Envoy Gateway
+
+Steps 1 to 7 are for the Istio edge, and they were not run. This step is the
+captured one. It runs both limiters on Envoy Gateway v1.10.1, on a kind
+cluster with one node and Kubernetes v1.37.0, and not on the Istio edge.
+The Istio wiring stays **not run**: the EnvoyFilter, the Lua filter, and
+the `x-tenant` header that the JWT sets. This lab has no JWT, so the client
+sets `x-tenant` itself. The install is the one in
+[Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md):
+the same release, checked against the same pinned SHA-256.
+
+The local limiter here is Envoy's `local_ratelimit` filter, the filter the
+EnvoyFilter of step 4 inserts. The global limiter is Envoy's `ratelimit`
+filter, which calls a rate limit service. Envoy Gateway runs
+envoyproxy/ratelimit as that service, with Redis behind it. The counting
+behaviour belongs to those filters, so it should carry over to the Istio
+edge. The wiring around them does not carry over, and this lab does not
+test any of it.
+
+The limit is 20 requests an hour per tenant, so the counts are easy to read.
+A real limit is higher. The script is
+`examples/security-lab/labs/13-07-global-rl.sh`. It is tier A (kind). It
+was recorded on a GitHub-hosted runner, and the whole run took about three
+minutes (run 50852025551, 0 checks failed). The transcript is
+`examples/security-lab/evidence/13-07.txt`. "Lab step N" below means step N
+of that transcript, not a step of this chapter. In the script, `k` is
+`kubectl` in the app namespace, and `lg` runs the load client in the `lg`
+Pod. `$GW` is the gateway Service address, `$R1` and `$R2` are the
+addresses of the two replica Pods, and `$PORT` is the port a replica
+listens on.
+
+The script measured its own footprint at the end (lab step 16). The node
+container used 1.066 GiB. The 18 containers inside it had working sets of
+about 852 MiB. Memory pressure read 0.00 on all three averages:
+
+<!-- gate: output -->
+```text
+bookstore-control-plane  memory 1.066GiB / 15.61GiB  cpu 9.85%
+# ...
+memory.peak of the node container (includes page cache): 2425 MiB
+# ...
+18 containers, working sets add up to about 852 MiB
+# ...
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+```
+
+#### Setup
+
+Redis runs first, in a namespace of its own, labelled `restricted` before
+anything is created in it (lab step 2). A default-deny ingress policy
+applies there, plus one allow rule that admits only the rate limit Pods.
+Here is the whole Redis part. The script creates and labels the namespace
+with two `kubectl` commands, and applies the rest as below:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p13-07-redis
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: redis, namespace: p13-07-redis}
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: p13-07-redis}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-rate-limit-service, namespace: p13-07-redis}
+spec:
+  podSelector: {matchLabels: {app: redis}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}
+          podSelector: {matchLabels: {app.kubernetes.io/name: envoy-ratelimit}}
+      ports: [{port: 6379}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: redis, namespace: p13-07-redis}
+spec:
+  selector: {app: redis}
+  ports: [{name: redis, port: 6379, targetPort: 6379}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: redis, namespace: p13-07-redis}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: redis}}
+  template:
+    metadata: {labels: {app: redis}}
+    spec:
+      serviceAccountName: redis
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: redis
+          image: docker.io/library/redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2  # 8.12.2-alpine
+          args: [redis-server, --save, "", --appendonly, "no", --protected-mode, "no"]
+          ports: [{containerPort: 6379}]
+          readinessProbe: {tcpSocket: {port: 6379}, periodSeconds: 2}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+```
+
+The Pod runs as the image's own `redis` user (uid 999, gid 1000), with a
+read-only root filesystem and `emptyDir` volumes for `/data` and `/tmp`.
+`--save ""` and `--appendonly no` keep the counters in memory only, which
+matters in the last part of this step. `--protected-mode no` is needed
+because Redis has no password and clients reach it by Service address. The
+NetworkPolicy is therefore the only control on who can talk to it. That is
+acceptable in a lab. Production adds a password and TLS, as the production
+notes below say.
+
+The rest of the lab is script-only, and the script holds every manifest:
+the echo server and the load client (both with the security baseline and
+their own default-deny policies), the Gateway with two data-plane replicas,
+the route, and the three edits to Envoy Gateway's `install.yaml`. The
+`envoy-gateway-system` namespace is labelled `restricted` before the install.
+This part of the chapter shows the output and the one object the lesson is
+about, the policy.
+
+```sh
+kubectl -n p13-07-redis get deploy,svc,networkpolicy
+```
+
+The Service line is left out below, because it shows a cluster address:
+
+<!-- gate: output -->
+```text
+NAME                    READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/redis   1/1     1            1           4s
+# ...
+NAME                                                       POD-SELECTOR   AGE
+networkpolicy.networking.k8s.io/allow-rate-limit-service   app=redis      4s
+networkpolicy.networking.k8s.io/default-deny-ingress       <none>         4s
+```
+
+```sh
+kubectl -n p13-07-redis exec deploy/redis -c redis -- redis-cli ping
+```
+
+<!-- gate: output -->
+```text
+PONG
+```
+
+Envoy Gateway is installed with the rate limit backend set to that Redis
+(lab step 3). The script edits the controller's `envoy-gateway-config`
+ConfigMap, and its `rateLimit` block reads `failClosed: false` and
+`timeout: 100ms`. The timeout is how long the proxy waits for the rate limit
+service. Envoy Gateway's default is 20 ms, and the script raises it to
+100 ms so a slow Redis reply on a busy runner does not make the gateway fail
+open by accident.
+
+```sh
+kubectl -n envoy-gateway-system get cm envoy-gateway-config -o jsonpath='{.data.envoy-gateway\.yaml}' | sed -n '/rateLimit:/,/timeout:/p'
+```
+
+<!-- gate: output -->
+```text
+rateLimit:
+  backend:
+    type: Redis
+    redis:
+      url: redis.p13-07-redis.svc.cluster.local:6379
+  failClosed: false
+  timeout: 100ms
+```
+
+The app namespace has an echo server, a client, and a Gateway with two
+data-plane replicas (lab step 4). Each replica is a Pod:
+
+```sh
+kubectl -n envoy-gateway-system get pods -l gateway.envoyproxy.io/owning-gateway-name=gw --no-headers | awk '{print $1, $2, $3}'
+```
+
+<!-- gate: output -->
+```text
+envoy-p13-07-app-gw-23d144af-67fff859c8-dgcjl 2/2 Running
+envoy-p13-07-app-gw-23d144af-67fff859c8-vxb62 2/2 Running
+```
+
+The limit is one `BackendTrafficPolicy` on the route. Its local form, for
+the first half of the lab, is:
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: {name: tenant-local, namespace: p13-07-app}
+spec:
+  targetRefs: [{group: gateway.networking.k8s.io, kind: HTTPRoute, name: shop}]
+  rateLimit:
+    local:
+      rules:
+        - clientSelectors: [{headers: [{name: x-tenant, type: Distinct}]}]
+          limit: {requests: 20, unit: Hour}
+```
+
+`Distinct` gives each `x-tenant` value its own bucket. The global form
+(lab step 9) is the same object, named `tenant-global`, with `global` in
+place of `local`. Envoy Gateway creates the rate limit service Deployment
+only when a global policy exists. The two lines below are its image, pinned
+by digest, and its container's security context, which is Envoy Gateway's
+default: no privilege escalation, all capabilities dropped, a read-only root
+filesystem, a non-root user and the `RuntimeDefault` seccomp profile.
+
+<!-- gate: output -->
+```text
+docker.io/envoyproxy/ratelimit@sha256:0277b070ac7c1856d7bf430cecc413d84d7cb2023443e8560aaa12d30aba6e55
+{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"privileged":false,"readOnlyRootFilesystem":true,"runAsGroup":65534,"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}}
+```
+
+#### Local: each replica counts for itself
+
+The local limiter keeps its bucket in the Envoy process. A request for
+tenant `warmup-local`, once that tenant is over its limit, gets a 429
+with the rate limit headers (lab step 5):
+
+```sh
+k get backendtrafficpolicy tenant-local -o jsonpath='{.spec.rateLimit}{"\n"}'
+lg head $GW:80 warmup-local 429
+```
+
+<!-- gate: output -->
+```text
+{"local":{"rules":[{"clientSelectors":[{"headers":[{"invert":false,"name":"x-tenant","type":"Distinct"}]}],"limit":{"requests":20,"unit":"Hour"}}]}}
+# ...
+HTTP 429
+content-length: 18
+content-type: text/plain
+retry-after: 180
+x-ratelimit-limit: 20
+x-ratelimit-remaining: 0
+x-ratelimit-reset: 180
+```
+
+The 429 carries `retry-after` and `x-ratelimit-limit: 20`. It has no
+`x-envoy-ratelimited` header, although the Envoy Gateway local rate limit
+page shows one in its example. The lab did not check what `retry-after`
+counts down to for the local limiter, so do not read it as the window.
+
+Eighty requests for each of two tenants, through the Service (lab step 6):
+
+```sh
+lg count $GW:80 80 acme-books
+lg count $GW:80 80 northwind-books
+```
+
+<!-- gate: output -->
+```text
+acme-books: 200=40 429=40  (80 requests, slowest 9 ms)
+# ...
+northwind-books: 200=40 429=40  (80 requests, slowest 10 ms)
+```
+
+Each tenant got twice its limit through, because two replicas each let 20
+through. Sent straight to one replica at a time (lab step 7), each replica
+keeps its own count:
+
+```sh
+lg count $R1:$PORT 30 contoso-books
+lg count $R2:$PORT 30 contoso-books
+```
+
+<!-- gate: output -->
+```text
+contoso-books: 200=20 429=10  (30 requests, slowest 9 ms)
+# ...
+contoso-books: 200=20 429=10  (30 requests, slowest 9 ms)
+```
+
+A request with no `x-tenant` header matches no rule, so it is not limited
+(lab step 8):
+
+```sh
+lg count $GW:80 40 -
+```
+
+<!-- gate: output -->
+```text
+-: 200=40  (40 requests, slowest 9 ms)
+```
+
+The bucket belongs to the Envoy process, so N replicas give a tenant up to N
+times the limit. The lab tested two replicas, and each tenant got twice its
+limit. Both replicas happened to receive at least 20 requests of each
+tenant. A tenant with fewer than 20 requests on one replica would get less
+than the full 40. Envoy Gateway's local rate limit page says the same: each
+replica allows the full rate. Envoy's `local_ratelimit` filter applies its
+limits per Envoy process by default, and the workers of that process share
+the bucket. A request with no tenant is not limited at all. A rule with no
+`clientSelectors` would apply to all traffic of the route (cited below, not
+run).
+
+#### Global: one count for both replicas
+
+The global limit uses the same rule. The rate limit service and its Redis
+keep one count for the route, and both replicas ask it (lab step 9). The
+rate limit service runs in `envoy-gateway-system`:
+
+```sh
+k get backendtrafficpolicy tenant-global -o jsonpath='{.spec.rateLimit}{"\n"}'
+kubectl -n envoy-gateway-system get deploy,pods -l app.kubernetes.io/name=envoy-ratelimit --no-headers | awk '{print $1, $2, $3}'
+```
+
+<!-- gate: output -->
+```text
+{"global":{"rules":[{"clientSelectors":[{"headers":[{"invert":false,"name":"x-tenant","type":"Distinct"}]}],"limit":{"requests":20,"unit":"Hour"}}]}}
+# ...
+deployment.apps/envoy-ratelimit 1/1 1
+pod/envoy-ratelimit-64ccb4cc58-nxrf5 1/1 Running
+```
+
+Eighty requests per tenant, through the Service (lab step 10). The first 20
+pass, whichever replica they reach, and the rest get 429:
+
+```sh
+lg count $GW:80 80 acme-books
+lg count $GW:80 80 northwind-books
+```
+
+<!-- gate: output -->
+```text
+acme-books: 200=20 429=60  (80 requests, slowest 10 ms)
+# ...
+northwind-books: 200=20 429=60  (80 requests, slowest 11 ms)
+```
+
+The 429 has `retry-after`, the seconds left in the window. The
+`x-ratelimit-limit` header carries the limit and its window in seconds:
+
+```sh
+lg head $GW:80 acme-books
+```
+
+<!-- gate: output -->
+```text
+HTTP 429
+content-length: 0
+retry-after: 3465
+x-ratelimit-limit: 20, 20;w=3600
+x-ratelimit-remaining: 0
+x-ratelimit-reset: 3465
+```
+
+Then 30 requests to each replica, one replica after the other (lab step 11).
+The second replica passes none, because the count is shared:
+
+```sh
+lg count $R1:$PORT 30 contoso-books
+lg count $R2:$PORT 30 contoso-books
+```
+
+<!-- gate: output -->
+```text
+contoso-books: 200=20 429=10  (30 requests, slowest 10 ms)
+# ...
+contoso-books: 429=30  (30 requests, slowest 9 ms)
+```
+
+Redis holds the counters (lab step 12). The key has the route, the rule, the
+tenant, and the epoch second of the start of the hour. The value counts
+every request, limited ones too. It reads 80 for northwind-books, which
+sent 80 requests. It reads 81 for acme-books, because the 80 requests of
+lab step 10 were followed by one `lg head`, which was also counted. It reads
+60 for contoso-books (30 requests to each replica), and 21 for
+`warmup-global`, because the script's warm-up loop sends requests until the
+first 429, and that is the 21st:
+
+```sh
+kubectl -n p13-07-redis exec deploy/redis -c redis -- sh -c 'redis-cli --scan | sort | while read key; do echo "$key = $(redis-cli get "$key")"; done'
+```
+
+<!-- gate: output -->
+```text
+p13-07-app/gw/http_httproute/p13-07-app/shop/rule/0/match/0/*_httproute/p13-07-app/shop/rule/0/match/0/*_rule-0-match-0_acme-books_1797872400 = 81
+p13-07-app/gw/http_httproute/p13-07-app/shop/rule/0/match/0/*_httproute/p13-07-app/shop/rule/0/match/0/*_rule-0-match-0_contoso-books_1797872400 = 60
+p13-07-app/gw/http_httproute/p13-07-app/shop/rule/0/match/0/*_httproute/p13-07-app/shop/rule/0/match/0/*_rule-0-match-0_northwind-books_1797872400 = 80
+p13-07-app/gw/http_httproute/p13-07-app/shop/rule/0/match/0/*_httproute/p13-07-app/shop/rule/0/match/0/*_rule-0-match-0_warmup-global_1797872400 = 21
+```
+
+The number at the end of each key, 1797872400, is divisible by 3600, so the
+window is a fixed hour aligned to the clock, and the `retry-after` value
+agrees with it. A tenant's budget therefore renews at the top of the hour,
+not an hour after its first request. The ratelimit README describes
+epoch-aligned windows for week and longer, not for the hour, so this is what
+the recording showed, not a documented guarantee. The same alignment is why a
+run that straddles the top of an hour can give wrong counts (see the last
+part of this step).
+
+The lab does not measure latency. The slowest request in each count was 9 to
+11 ms, on an idle runner. That is not a benchmark of the extra hop.
+
+#### Redis stopped: fail open, fail closed, and Redis back
+
+These steps are deliberate failures (part C of the lab). Redis is scaled to
+zero, and the gateway is at its default, which is fail open. Acme-books is
+already over its limit:
+
+```sh
+kubectl -n p13-07-redis scale deploy/redis --replicas=0
+kubectl -n p13-07-redis wait --for=delete pod -l app=redis --timeout=120s
+lg count $GW:80 40 acme-books
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/redis scaled
+# ...
+pod/redis-76895687cd-5xnwf condition met
+# ...
+acme-books: 200=40  (40 requests, slowest 103 ms)
+```
+
+The rate limit service logs the Redis failures (lab step 13):
+
+```sh
+kubectl -n envoy-gateway-system logs deploy/envoy-ratelimit --tail=30 | grep -v 'pool' | tail -3 | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g' | cut -c1-220
+```
+
+<!-- gate: output -->
+```text
+time="2026-12-21T17:02:18Z" level=error msg="creating redis connection error : dial tcp <ip>:6379: connect: connection refused"
+time="2026-12-21T17:02:18Z" level=warning msg="rate limit call failed with a Redis error: response returned from Conn: EOF (0 similar errors suppressed)"
+time="2026-12-21T17:02:20Z" level=error msg="creating redis connection error : dial tcp <ip>:6379: connect: connection refused"
+```
+
+Every request passed, though the tenant was over its limit. The slowest took
+103 ms, close to the 100 ms timeout, which fits each request waiting for the
+rate limit service until the timeout and then going through. That is fail
+open: the limit is not enforced while Redis is down, and the edge keeps
+serving.
+
+Next, `failClosed` is set to `true` in the controller config and the
+controller restarts (lab step 14). Then the same tenant gets a 500 for every
+request, with an empty body:
+
+```sh
+kubectl -n envoy-gateway-system get cm envoy-gateway-config -o yaml | sed 's/failClosed: false/failClosed: true/' | kubectl replace -f -
+kubectl -n envoy-gateway-system rollout restart deploy/envoy-gateway
+kubectl -n envoy-gateway-system rollout status deploy/envoy-gateway --timeout=180s
+lg count $GW:80 40 acme-books
+lg head $GW:80 acme-books
+```
+
+<!-- gate: output -->
+```text
+configmap/envoy-gateway-config replaced
+# ...
+deployment.apps/envoy-gateway restarted
+# ...
+deployment "envoy-gateway" successfully rolled out
+# ...
+acme-books: 500=40  (40 requests, slowest 108 ms)
+# ...
+HTTP 500
+content-length: 0
+```
+
+Then Redis comes back (lab step 15). Its counters were in memory, so they
+went with the Pod. The scan below lists no key of any earlier tenant. The 30
+`probe-back` keys are the lab's own requests, one tenant each, sent to see
+Redis answer again. The four `probe-closed` keys are odd. Those tenants were
+only sent during the outage, when every request got a 500, and yet their keys
+hold 4, 3, 2 and 1. That is 10 counts that reached the new Redis after it
+returned. The lab did not establish why. The last part of this step
+returns to it.
+
+```sh
+kubectl -n p13-07-redis scale deploy/redis --replicas=1
+kubectl -n p13-07-redis rollout status deploy/redis --timeout=180s
+kubectl -n p13-07-redis exec deploy/redis -c redis -- sh -c 'redis-cli --scan | sort | while read key; do echo "$key = $(redis-cli get "$key")"; done' | sed 's#^.*_rule-0-match-0_##'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/redis scaled
+# ...
+deployment "redis" successfully rolled out
+# ...
+probe-back-0_1797872400 = 1
+# ...
+probe-back-9_1797872400 = 1
+probe-closed-0_1797872400 = 4
+probe-closed-1_1797872400 = 3
+probe-closed-2_1797872400 = 2
+probe-closed-3_1797872400 = 1
+```
+
+Then a tenant seen before and a new one each get the limit again, and the
+keys read 80 for each. The scan is long, and only the first lines of
+it are quoted:
+
+```sh
+lg count $GW:80 80 fabrikam-books
+lg count $GW:80 80 acme-books
+kubectl -n p13-07-redis exec deploy/redis -c redis -- sh -c 'redis-cli --scan | sort | while read key; do echo "$key = $(redis-cli get "$key")"; done' | sed 's#^.*_rule-0-match-0_##'
+```
+
+<!-- gate: output -->
+```text
+fabrikam-books: 200=20 429=60  (80 requests, slowest 10 ms)
+# ...
+acme-books: 200=20 429=60  (80 requests, slowest 10 ms)
+# ...
+acme-books_1797872400 = 80
+fabrikam-books_1797872400 = 80
+```
+
+The choice is between two costs. Fail open keeps the edge serving while
+quotas are not enforced, which suits a noisy-neighbour limit. Fail closed
+protects a downstream service or a contractual cap, but it turns a Redis
+outage into a 500 for every tenant, so use it only when Redis is highly
+available. In this lab the setting is one value for the controller, so every
+limit shares it.
+
+#### Cited, not run, and the limits of the recording
+
+The recording did not run these. Each one is cited, or stated as a limit.
+
+- **The Istio edge.** The EnvoyFilter, the Lua filter and the JWT-derived
+  `x-tenant` were not run. The two Envoy filters this step ran are
+  documented on the [local rate limit][ef-local] and [rate limit][ef-rl]
+  filter pages. The Threats table says **Not run** for the same reason.
+- **Redis with a password or TLS.** The lab's Redis has neither and relies on
+  the NetworkPolicy. Envoy Gateway takes a `certificateRef` in
+  `RedisTLSSettings`, in its [API types][eg-types].
+- **A highly available Redis.** The lab ran one Redis Pod. The same API
+  types say the Redis `url` can be a comma-separated list for Sentinel and
+  Cluster deployments. The [global rate limit task][eg-global] covers the
+  setup. No failover was run.
+- **A default bucket for requests with no tenant.** The lab shows that a
+  request with no `x-tenant` is not limited. A rule with no
+  `clientSelectors` applies to all traffic of the route, per the
+  [rate limit types][eg-rl-types]. That rule was not run.
+- **The hour boundary.** Redis windows are aligned to the clock hour, so a
+  run that straddles the top of an hour can give wrong counts. The script
+  has no guard for it. Do not start the lab in the last few minutes of an
+  hour.
+- **The first seconds after Redis returns.** In three of the four
+  development runs that got that far, the first requests after Redis
+  returned were not exact. In two runs, acme-books passed 10 requests
+  instead of 20, and in one of them its key read 90 for 80 requests. The
+  recorded run waits for 30 healthy requests first, and it is exact. The 10
+  extra passes are not explained. The rate limit service logs "pool size
+  10", which suggests a pool of 10 connections as the cause, but that is a
+  guess. The counts under the `probe-closed` keys above also add up to 10,
+  and the lab did not tie them to the extra passes. Do not tune alerts on
+  the first minute of a recovery.
+- **The GitHub API in lab step 1.** The script reads the install manifest's
+  digest from the unauthenticated GitHub API, as the first step of
+  [Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md)
+  does. In one run the API answered 403 from a shared address, and the check
+  failed closed before any lab step. A reader on a shared address can hit
+  the same limit. Passing a token would avoid it, and that was not applied
+  or run.
+- **The Envoy proxy version.** The transcript does not record it. The
+  [release matrix][eg-matrix] pairs Envoy Gateway v1.10 with Envoy proxy
+  `distroless-v1.40.x`, and that is the only version this chapter can cite.
+
+[ef-local]: https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/local_rate_limit_filter
+[ef-rl]: https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/rate_limit_filter
+[eg-types]: https://github.com/envoyproxy/gateway/blob/v1.10.1/api/v1alpha1/envoygateway_types.go
+[eg-rl-types]: https://github.com/envoyproxy/gateway/blob/v1.10.1/api/v1alpha1/ratelimit_types.go
+[eg-global]: https://gateway.envoyproxy.io/docs/tasks/traffic/global-rate-limit/
+[eg-matrix]: https://gateway.envoyproxy.io/news/releases/matrix/
+
 ## How it works under the hood
 
 **Gateway API vs Ingress: the semantic differences.**
@@ -443,7 +1046,25 @@ them. Real-time paths with a tight budget may need a smaller rule set.
 > 10, all 10,000 retry simultaneously at second 10. Jitter the
 > `Retry-After` value on the client side (some clients respect it as
 > "wait random(0, N)"). This chapter sends a fixed `10`, and it does
-> not build a global limiter that would smooth the curve.
+> not build a global limiter on the Istio edge that would smooth the
+> curve. A fixed hourly window does not smooth it either (step 8).
+
+> **In production:** **Redis behind the global limiter.** The Redis of
+> step 8 has no password, no TLS and one replica. Production needs auth and
+> TLS. Envoy Gateway's rate limit backend takes a TLS certificate reference
+> (`RedisTLSSettings`, cited, not run). Keep the counters in an HA Redis,
+> or accept a reset on failover: step 8 shows that a restart clears them.
+> The fixed hourly window also means every tenant's budget renews at the
+> same instant, the top of the hour, so plan for that spike.
+
+> **In production:** **Failure mode, and a metric.** Decide what a Redis
+> outage does to your limits. A noisy-neighbour limit can fail open. A
+> contractual cap or a safety control may need to fail closed. In step 8,
+> `failClosed` is one setting for the whole controller, so every limit shares
+> it, and a gateway that can set it per limit would be worth choosing.
+> Alert on the rate limit service's Redis errors, and on the
+> `failure_mode_allowed` counter of Envoy's rate_limit filter, which counts
+> requests let through because the limiter failed (cited, not run).
 
 > **In production:** **WAF blocked but the attacker was legitimate**:
 > the highest-friction misconfiguration. A legitimate customer
@@ -548,6 +1169,40 @@ spec:
     directives_map: { default: ["Include @owasp_crs/*.conf", "SecRuleEngine On"] }
 ```
 
+Rate limiting on Envoy Gateway (step 8). These are fragments, so they have
+no `kind:` line:
+
+```yaml
+# envoy-gateway-config, namespace envoy-gateway-system, key envoy-gateway.yaml
+rateLimit:
+  backend:
+    type: Redis
+    redis:
+      url: redis.p13-07-redis.svc.cluster.local:6379
+  failClosed: false   # true: a Redis outage returns 500 to every request
+  timeout: 100ms      # the default is 20ms
+```
+
+```yaml
+# BackendTrafficPolicy spec: one bucket per x-tenant value
+spec:
+  targetRefs: [{group: gateway.networking.k8s.io, kind: HTTPRoute, name: shop}]
+  rateLimit:
+    local:            # or global: one count, through the rate limit service
+      rules:
+        - clientSelectors: [{headers: [{name: x-tenant, type: Distinct}]}]
+          limit: {requests: 20, unit: Hour}
+```
+
+```sh
+# Toggle the Redis failure mode, then restart the controller
+kubectl -n envoy-gateway-system get cm envoy-gateway-config -o yaml | sed 's/failClosed: false/failClosed: true/' | kubectl replace -f -
+kubectl -n envoy-gateway-system rollout restart deploy/envoy-gateway
+
+# Scan the Redis keys (one count per route, rule, tenant and hour)
+kubectl -n p13-07-redis exec deploy/redis -c redis -- sh -c 'redis-cli --scan | sort | while read key; do echo "$key = $(redis-cli get "$key")"; done'
+```
+
 WAF rule tuning checklist:
 
 - [ ] Start in `DetectionOnly` mode.
@@ -588,7 +1243,7 @@ Checklist (edge wired correctly when all six are yes):
 3. **Compare local rate limiting (per-Envoy) vs global rate limiting (shared service): when do you choose each?**
    <details><summary>Show answer</summary>
 
-   **Local** (Envoy's `local_ratelimit`): each replica counts independently. If you have 10 storefront pods and a 100 req/s/tenant limit, each pod allows 100, total 1000. Simple, no coordination, no latency added. Good when (a) load is roughly balanced across pods, (b) you accept ~10x the limit at peak, (c) you don't have a shared store. **Global** (`global_ratelimit` + Redis or Envoy's RLS): all pods share a counter, hard 100 req/s/tenant total. Adds one network hop per request for the lookup, requires Redis, scales differently. Choose global for hard contractual limits ("tenant X gets exactly 1000 req/min"), local for noisy-neighbor protection where approximations are fine.
+   **Local** (Envoy's `local_ratelimit`): each replica counts independently. If you have 10 storefront pods and a 100 req/s/tenant limit, each pod allows 100, total 1000. Simple, no coordination, no latency added. Good when (a) load is roughly balanced across pods, (b) you accept ~10x the limit at peak, (c) you don't have a shared store. **Global** (`global_ratelimit` + Redis or Envoy's RLS): all pods share a counter, hard 100 req/s/tenant total. Adds one network hop per request for the lookup, requires Redis, scales differently. Choose global for hard contractual limits ("tenant X gets exactly 1000 req/min"), local for noisy-neighbor protection where approximations are fine. The lab measured this multiplier as the replica count: two replicas let twice the limit through, not more, and one shared count let exactly the limit through. [Step 8](#8-local-against-global-rate-limiting-run-on-envoy-gateway) has the transcript.
 
    </details>
 
@@ -603,6 +1258,24 @@ Checklist (edge wired correctly when all six are yes):
    <details><summary>What you should see</summary>
 
    The audit log entry shows `rule_id`, `severity`, `category` (e.g. `942100` SQL Injection), the `matched_data` (the offending substring), the `request_uri`, the `tenant` header. The 403 response includes a request ID that ties back to the log line. The normal request is logged at info level with `rule_id: 0` (no match). The fields together prove (a) which rule fired, (b) what input triggered it, (c) which tenant/request. This is what you give the customer when they complain about a false positive: "rule X fired on input Y because Z." Without rich audit logs, every WAF complaint becomes a black box.
+
+   </details>
+
+6. **The Redis behind your global limiter is down. What does a tenant
+   already over its limit get, what changes the answer, and what is the
+   cost of the other choice?**
+   <details><summary>Show answer</summary>
+
+   With `failClosed: false`, the default, the gateway lets the request
+   through. A tenant over its limit gets a `200`: in lab step 13 of
+   [step 8](#8-local-against-global-rate-limiting-run-on-envoy-gateway),
+   acme-books got `200=40` while it was over its limit. What changes the
+   answer is `failClosed: true`. Then every request gets a `500`, including
+   requests from tenants that are far under their limit (lab step 14). The
+   cost of the other choice: fail open does not enforce quotas during the
+   outage, and fail closed makes a Redis outage an outage of the whole edge
+   for every tenant. Choose by what the limit protects, and make Redis
+   highly available if you choose closed.
 
    </details>
 
@@ -627,3 +1300,19 @@ Checklist (edge wired correctly when all six are yes):
 - **cert-manager CA issuer** <https://cert-manager.io/docs/configuration/ca/>.
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Stateless Service*
   (ch.5)**: the request-response shape WAF + rate-limit specialise.
+- **Envoy Gateway global rate limit task**
+  <https://gateway.envoyproxy.io/docs/tasks/traffic/global-rate-limit/>;
+  the Redis backend and the `BackendTrafficPolicy` form step 8 uses.
+- **Envoy Gateway local rate limit task**
+  <https://gateway.envoyproxy.io/docs/tasks/traffic/local-rate-limit/>;
+  "a single instance of Envoy proxy", which is why each replica counts
+  for itself.
+- **Envoy Gateway API reference**
+  <https://gateway.envoyproxy.io/docs/api/extension_types/>; the
+  `BackendTrafficPolicy` fields.
+- **Envoy rate_limit HTTP filter**
+  <https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/rate_limit_filter>;
+  `failure_mode_deny` and the failure counters.
+- **envoyproxy/ratelimit README**
+  <https://github.com/envoyproxy/ratelimit/blob/main/README.md>; the rate
+  limit service and its Redis behaviour.
