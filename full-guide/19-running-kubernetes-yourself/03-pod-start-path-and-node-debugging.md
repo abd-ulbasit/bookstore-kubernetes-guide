@@ -255,8 +255,8 @@ their own helpers there.
   `security/namespace-exceptions.yaml` with its reason and an expiry of
   2027-06-30.
 - **Script:** [labs/19-03.sh][script] (649 lines).
-- **Evidence:** [evidence/19-03.txt][transcript] (825 lines) is the captured
-  transcript. Lines 1 to 594 record this script, and lines 596 to 825 record
+- **Evidence:** [evidence/19-03.txt][transcript] (836 lines) is the captured
+  transcript. Lines 1 to 594 record this script, and lines 596 to 836 record
   the second script, below.
 - **Touches:** the kind cluster, one Docker container, `p19-03-mirror`, on
   the `kind` network, and node files that the script removes again (a CNI
@@ -299,7 +299,10 @@ Every other image is pinned by digest too, with the tag in the table:
 | `nginxinc/nginx-unprivileged:1.31.7-alpine` | `sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e` |
 
 The digests were read on the recording host. A tag can move, and a digest
-cannot, so check them again before you rely on them.
+cannot, so check them again before you rely on them. The digest is the pin,
+and some tags have moved since: on 2026-12-21 `python:3.13.18-alpine` and
+`python:3.13.18-slim-trixie` pointed at newer builds than the digests in the
+table, so a pull by tag returns different content than the table shows.
 
 Memory and time. Over the run, the two node containers peaked at 1010.7 MiB,
 sampled with a 4 second pause between samples. At the end, the control plane
@@ -2195,14 +2198,15 @@ cluster, `p19-03-exhaustion`, and runs its Pods in the namespace
 namespace, `$W` is the worker's node container and `$DROPIN` is
 `/etc/kubernetes/kubelet.conf.d`. Three helpers of the script read the node:
 `cfg` runs `jq` on the worker kubelet's `configz` answer, `pidsof POD` prints
-four files of the Pod's cgroup on the worker, and `limits NODE` counts the Pod
+four files of the Pod's cgroup on the worker ([19.02](02-cgroups-throttling-and-pressure.md)
+reads that tree), and `limits NODE` counts the Pod
 cgroups on a node by their `pids.max`.
 
 Every Pod in these steps comes from one function of the script. It carries the
 baseline from [01.01](../01-core-workloads/01-pods.md#baseline), and the Pods
 differ only in their name, image, program and sysctls. The scratch `emptyDir`
-has a `sizeLimit` of 64Mi, as 01.01 asks. The `ports` Pod is shown in full in
-the last part of this section.
+has a `sizeLimit` of 64Mi, as 01.01 asks. The `ports` Pod, in the last part of this section, shows what
+differs.
 
 Conntrack is not induced. The conntrack limit and hash table are
 kernel-global, so every kind node and the host share them, while the count is
@@ -2221,7 +2225,7 @@ the per-Pod limit, not `PIDPressure`.
 #### Process IDs: the kubelet's Pod PID limit (steps 20d and 20e)
 
 The kubelet can cap the number of processes in each Pod with `podPidsLimit`.
-Its default is -1, which means no cap. Step 20d reads the value, adds a
+Its default is -1, which means no per-Pod cap. Step 20d reads the value, adds a
 drop-in file with 64 and restarts the kubelet. It uses the same `--config-dir`
 mechanism as step 24b below, and each drop-in file must carry its own
 `apiVersion` and `kind` ([kubelet configuration file][kubelet-config-file]):
@@ -2306,7 +2310,9 @@ its process, and the `ps` line count of 65 shows that it did. The kernel does
 not block a process from joining a cgroup, so `pids.current` can exceed
 `pids.max` ([cgroup v2][cgroup-v2]). That is the probable reason, and the lab
 did not test it. The `ls | wc -l` pipeline needs a fork and fails, and the
-counter rises from 1 to 4:
+counter rises from 1 to 4. The counter counts attempts that hit the limit,
+including the exec path, so one failed command can add more than one. Do not
+read it as one event per command:
 
 ```bash
 kubectl -n $NS exec forker -- ps | wc -l
@@ -2373,10 +2379,15 @@ limit. The lab did not scrape them, and the chapter does not claim that
 `pids.events` is exported.
 
 Cited, not run: a Pod can set its own limit with `spec.resources.limits.pids`.
-That field is Alpha since v1.38 and disabled by default, and the lab cluster is
-v1.37. The `pid.available` eviction signal does not enforce the limit, so a
-fast growth of processes can still reach the node's limit
-([pid-limiting][k8s-pid-limits]).
+That field is Alpha since v1.38 and disabled by default, behind the
+`PerPodPIDLimit` gate on the API server and the kubelet, and it needs cgroup
+v2. The effective limit is the lower of the node's `podPidsLimit` and the
+Pod's value. With a node limit of -1 the Pod's value applies as it is
+([pid-limiting][k8s-pid-limits]). Kubernetes v1.38.0 is out (`stable.txt` at
+dl.k8s.io returned it on 2026-12-21), and a v1.38 node could run the field.
+The guide's labs pin v1.37, and the lab cluster is v1.37, so it was not run.
+The `pid.available` eviction signal does not enforce the limit, so a fast
+growth of processes can still reach the node's limit.
 
 #### Open files: nofile (step 20f)
 
@@ -2405,6 +2416,13 @@ per-process limit, and `ENFILE` is the system-wide limit ([open(2)][man-open]).
 The text of errno 24 depends on the C library: glibc prints `Too many open
 files` and musl prints `No file descriptors available`. To find this error in
 a log, search for the errno or for both strings.
+
+`EMFILE` is not always `RLIMIT_NOFILE`. `inotify_init` also returns it
+when the per-user `fs.inotify.max_user_instances` limit is hit
+([inotify_init(2)][man-inotify-init], [inotify(7)][man-inotify]). Raising `nofile` does not fix that one. Read
+`/proc/PID/limits` first, then `fs.inotify.max_user_instances`. The
+[08.03 playbook](../08-day-2-operations/03-troubleshooting-playbook.md) shows a
+kubelet that failed to restart with "too many open files" from that limit.
 
 Both containers started with a limit of 2147483584, which is very high. It
 comes from containerd's unit on the node. The kind node sets
@@ -2480,28 +2498,16 @@ Error from server (Forbidden): error when creating "swappy.yaml": pods "swappy" 
 The second Pod sets `net.ipv4.ip_local_port_range`, which is on the safe list.
 The Baseline level's allowed values include it, and restricted inherits them
 ([Pod Security Standards][pss]). The sysctl page marks the safe sysctls as
-stable since v1.21 ([sysctl page][k8s-sysctl]). The `ports` manifest is
-complete and carries the baseline. Its range holds 16 ports, 32768 to 32783:
+stable since v1.21 ([sysctl page][k8s-sysctl]). The `ports` Pod is the
+[baseline](../01-core-workloads/01-pods.md#baseline) with a sysctl, an image and a program changed. Its
+range holds 16 ports, 32768 to 32783, and the container's program fills them:
 
 ```yaml
-apiVersion: v1
-kind: Pod
-metadata:
-  name: ports
-  namespace: p19-03-limits
 spec:
-  restartPolicy: Never
-  serviceAccountName: p19-03-app
-  automountServiceAccountToken: false
   securityContext:
-    runAsNonRoot: true
-    runAsUser: 65534
-    runAsGroup: 65534
-    seccompProfile: {type: RuntimeDefault}
     sysctls: [{name: net.ipv4.ip_local_port_range, value: "32768 32783"}]
   containers:
     - name: app
-      # python:3.13.18-alpine, pinned by digest
       image: docker.io/library/python@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
       command: ["python", "-c"]
       args:
@@ -2519,16 +2525,9 @@ spec:
                   clients.append(socket.create_connection(("127.0.0.1", 9000)))
           except OSError as e:
               print(f"connected {len(clients)} times to one address, then errno {e.errno}: {e.strerror}")
-      securityContext:
-        allowPrivilegeEscalation: false
-        readOnlyRootFilesystem: true
-        capabilities: {drop: ["ALL"]}
-      resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 128Mi}}
-      volumeMounts:
-        - {name: tmp, mountPath: /tmp}
-  volumes:
-    - {name: tmp, emptyDir: {sizeLimit: 64Mi}}
 ```
+
+The script holds the whole Pod, with the rest of the baseline.
 
 The Pod's program listens on loopback, then connects to that one address and
 port until a connection fails:
@@ -2581,10 +2580,8 @@ docker exec $W sh -c 'cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/n
 The first is `nf_conntrack_count`, the number of flow entries now allocated,
 and the second is `nf_conntrack_max` ([conntrack sysctls][ct-sysctl]).
 
-In production, port exhaustion is more often TIME_WAIT than established
-connections. A client that opens many short connections to one destination
-leaves each closed connection in TIME_WAIT, and those sockets keep their
-ports. The check is to count them in the network namespace that has the
+A client that opens many short connections to one destination leaves each
+closed connection in TIME_WAIT, and those sockets keep their ports. The check is to count them in the network namespace that has the
 problem, with `ss -s` and `ss -Htan state time-wait | wc -l`. The lab ran
 both on the worker node. The lab did not make the 15 sockets it found on
 purpose, and the count is small, so the commands are only shown working:
@@ -3353,12 +3350,8 @@ makes no claim about how they behave on the lab node.
 - **A multi-arch image as the fix for `exec format error`.** Described in step
   13 and in the production notes, and not run. `docker buildx imagetools
   inspect` shows the platforms behind an index digest.
-- **Per-Pod PID limit.** `spec.resources.limits.pids` is Alpha since v1.38 and
-  disabled by default, behind the `PerPodPIDLimit` gate on the API server and
-  the kubelet, and it needs cgroup v2. The effective limit is the lower of the
-  node's `podPidsLimit` and the Pod's value. With a node limit of -1 the
-  Pod's value applies as it is ([pid-limiting][k8s-pid-limits]). The lab
-  cluster is v1.37, so the field was not run.
+- **Per-Pod PID limit.** `spec.resources.limits.pids`, stated under step 20e
+  above. Not run.
 - **KEP-5758, per-container ulimits.** Alpha since v1.38, behind the
   `ContainerUlimits` gate, as a field of the container's security context
   ([KEP-5758][kep-5758]). Not run.
@@ -3477,7 +3470,8 @@ Checklist before you debug a node:
 - [ ] You read the Pod events for the failing step, not only the status.
 - [ ] Images for a mixed-architecture pool are pinned by index digest.
 - [ ] You delete the debug Pod when you are done, and any capture with it.
-- [ ] You read `pids.events` and `/proc/PID/limits` before you raise a limit.
+- [ ] You read `pids.events` and `/proc/PID/limits` before you raise a limit,
+      and for "too many open files" you also check `fs.inotify.max_user_instances`.
 
 ## Test your understanding
 
@@ -3602,7 +3596,9 @@ Checklist before you debug a node:
    Errno 24 (`EMFILE`) has no fixed text. glibc prints `Too many open files`
    and musl prints `No file descriptors available` (step 20f). Search for the
    errno or for both strings. `EMFILE` is the per-process limit, and the
-   system-wide limit is `ENFILE`.
+   system-wide limit is `ENFILE`. `EMFILE` also comes from `inotify_init` when
+   `fs.inotify.max_user_instances` is hit, and raising `nofile` does not fix
+   that one: read `/proc/PID/limits` first, then the inotify limit.
 
    </details>
 
@@ -3660,6 +3656,8 @@ Checklist before you debug a node:
 [run-exh-1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50837962920
 [man-fork]: https://man7.org/linux/man-pages/man2/fork.2.html
 [man-open]: https://man7.org/linux/man-pages/man2/open.2.html
+[man-inotify]: https://man7.org/linux/man-pages/man7/inotify.7.html
+[man-inotify-init]: https://man7.org/linux/man-pages/man2/inotify_init.2.html
 [man-connect]: https://man7.org/linux/man-pages/man2/connect.2.html
 [ip-sysctl]: https://docs.kernel.org/networking/ip-sysctl.html
 [ct-sysctl]: https://docs.kernel.org/networking/nf_conntrack-sysctl.html
