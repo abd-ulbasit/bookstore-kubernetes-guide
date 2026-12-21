@@ -13,12 +13,14 @@
 > Backup/Restore/Schedule/BackupStorageLocation CRDs), a namespaced backup of
 > `bookstore` **including the PV** with a Postgres pre-backup **consistency
 > hook**, **RPO/RTO**, the **GitOps-DR insight**, and a concrete, ordered
-> **Bookstore DR runbook** for the three real loss scenarios.
+> **Bookstore DR runbook** for the three real loss scenarios. It also lays out
+> the DR tiers as a ladder, and walks through a zone evacuation on kind.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
 **Lab tier:** A (kind). Run this chapter's commands only against clusters you own.
+Step 7 builds its own three-node cluster, runs alone, and needs about 1 GiB.
 **Prerequisites:** [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): storage durability ≠ data safety · [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md): CSI VolumeSnapshot is the PV backup primitive · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): Git holds the desired state Velero doesn't need to re-back-up
-**You'll know after this:** • distinguish the three things to back up: etcd, PV data and Git · • run `etcdctl snapshot save` / `etcdutl snapshot restore` and the stop-apiserver → repoint sequence on kubeadm · • configure Velero with object storage and the CSI-snapshot or node-agent path · • use Postgres pre-backup consistency hooks and reason about RPO/RTO · • execute the Bookstore DR runbook for namespace, cluster and region loss
+**You'll know after this:** • distinguish the three things to back up: etcd, PV data and Git · • run `etcdctl snapshot save` / `etcdutl snapshot restore` and the stop-apiserver → repoint sequence on kubeadm · • configure Velero with object storage and the CSI-snapshot or node-agent path · • use Postgres pre-backup consistency hooks and reason about RPO/RTO · • execute the Bookstore DR runbook for namespace, cluster and region loss · • name the four DR tiers by what each one keeps running in a second place · • evacuate a zone under a disruption budget, and read why a drain stalls
 > • treat a backup as a copy of your Secrets: a private store, scoped keys,
 > and restore rights granted like cluster-admin
 
@@ -99,6 +101,58 @@ replicated into the snapshot*. That gap is exactly why production layers
 snapshots **plus** logical/PITR backups, and why the runbook validates *data
 integrity*, not just *pod readiness*.
 
+### DR tiers: what each one buys
+
+This subsection is documentation, not run: no command in it builds a second
+place or measures one.
+
+Each tier keeps a copy of the service somewhere else. The tiers differ in what
+runs in that second place, and so in what bounds the recovery point (RPO) and
+the recovery time (RTO). The table uses words only. The text of the AWS and
+Google pages gives no RPO or RTO figure per tier, so this guide does not
+invent one. A number comes from your own drill.
+
+| Tier | What runs in the second place | What bounds RPO | What bounds RTO | Cost shape | What it needs from Kubernetes | Where this guide covers it |
+|---|---|---|---|---|---|---|
+| Backup and restore | Nothing that serves. Copies only: Velero backups in an object store in another place, and etcd snapshots for a self-managed control plane | The backup interval, which is the `Schedule` | Rebuilding the cluster, then restoring the data | Lowest while idle; you pay for storage | A backup tool with CSI snapshot support, restore rights, and a way to rebuild the cluster | This chapter, steps 3 to 5 and the runbook; [08.06](06-restore-drills-and-cluster-migration.md) |
+| Pilot light | The core: a database replica and the cluster, with the app not serving | How far the database copy lags behind | Turning the rest on, promoting the data, then a person's decision to send traffic | Low to moderate: the data tier and the cluster run all the time | A cluster in the second place, or a fast way to build one from Git, and the app's manifests in Git | A CloudNativePG replica cluster that a person promotes ([13.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md)); a GitOps rebuild ([14.10](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md)) |
+| Warm standby | The whole service at reduced size, able to take reduced traffic at once | How far the database copy lags behind | Scaling up, then a person's decision to move traffic | Moderate to high: a full stack runs at low size all the time | The same manifests on a second cluster, kept in step, with autoscaling there | The same two links as pilot light, with the service running in the second place |
+| Active/active | Both places serve. AWS describes no failover step for this tier | Replication lag, and backups for corruption, because corruption replicates | The route change, when the other place already has the capacity | Highest: two full stacks, and data written in two places | Two clusters, a way to send users to either, and a rule for conflicting writes | [13.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md) and [14.11](../14-eks-in-production-a-to-z/11-multi-region-active-active-cloud.md) |
+
+[14.17](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md)
+is a worked cross-region example, not a ladder. Read it for how one
+region's runbook is built. It does not rank the tiers.
+
+The line between pilot light and warm standby is the one AWS draws. A pilot
+light cannot process requests until it is turned on: its servers are started,
+its non-core parts are deployed, and it is scaled up. A warm standby can take
+reduced traffic at once and only needs scaling up. If a service must answer
+within minutes at reduced capacity, the rule points to warm standby. Either
+tier still needs a replica of the data.
+
+Failover is a decision. AWS recommends data plane operations for failover,
+because data planes have higher availability goals than control planes. It
+says automatic failover on health checks should be used with caution, and a
+manual, scripted failover is common. The tier decides which copy is ready. A
+person decides when to use it.
+
+Scope picks the tier. For the loss of one data center in a well-architected,
+highly available workload, AWS says backup and restore may be enough. A
+region-level disaster calls for pilot light, warm standby or active/active. A
+zone loss is usually handled inside one cluster, by spreading replicas and
+keeping spare capacity. [Step 7](#7-a-zone-evacuation-on-kind) walks through
+that case. A region loss needs one of the tiers.
+
+Active/active does not replace backups. Corruption replicates to both places,
+so the trap above applies to every tier. Google's planning guide names three
+patterns, cold, warm and hot, and gives no figure for any of them. Its only
+statement about cost is that a smaller RTO and RPO generally cost more.
+
+A tier is a claim until a drill measures it. The restore drill in step 4 and
+the drills in [08.06](06-restore-drills-and-cluster-migration.md) are how a
+recovery time becomes a measured one. Until a drill has run, the RPO and RTO
+for a tier are what the design says, and nothing more.
+
 ## Threats and controls
 
 | Threat | Control in this chapter | Goes deeper |
@@ -108,6 +162,7 @@ integrity*, not just *pod readiness*.
 | A restore recreates Secrets or RBAC with more power than the source had | Restore rights granted like cluster-admin; drills into a scratch namespace | [05.01](../05-security/01-authn-authz-rbac.md) |
 | The chart binds Velero's ServiceAccount to cluster-admin | The chart keeps the binding, because the controller restores cluster-scoped objects. Limit who can drive it: restore rights go to one named group, and no one is granted `pods/exec` in `velero` (the Backup security section) | [05.01](../05-security/01-authn-authz-rbac.md) |
 | An untested backup fails when it is needed | A scheduled restore drill that checks rows, not Pod readiness | Step 4 |
+| A zone evacuation stalls, or overloads the surviving zone | `nodeTaintsPolicy: Honor`, a budget, and spare capacity for the loss of one zone | [Step 7](#7-a-zone-evacuation-on-kind) |
 
 ## Diagrams
 
@@ -203,6 +258,19 @@ and [`DR-RUNBOOK.md`](../examples/bookstore/operators/DR-RUNBOOK.md). It does
 > driver, no backup and no restore: the cluster's storage class cannot take
 > snapshots. Steps 3 and 4 are reader steps, and the `velero` CLI step is cited.
 > Steps 0 and 1, the cluster setup and etcd, are not run either.
+>
+> **Step 7 ran on its own cluster.** Step 7 was recorded later, by the script
+> `examples/security-lab/labs/08-02-zones.sh`, on a GitHub-hosted runner, not
+> on the shared cluster above. It built a three-node kind cluster,
+> `p08-02-zones`, on Kubernetes 1.37.0 (kind v0.33.0, kubectl v1.37.2) and
+> deleted it at the end, with no Velero and no object store. The recorded run
+> is
+> [run 50848290342](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50848290342).
+> What did not work the first time: the first run also exited 0, and its
+> rollout restart also ended three and one, but its probe sent requests only
+> through `catalog`, so it could not show a failure. The second run added
+> `catalog-all` and the `matchLabelKeys` patch. Not run: a real zone, a cloud
+> provider, and a drain under a rolling update with traffic.
 >
 > **MinIO is not installed here.** Its community repository was archived on
 > 2026-04-25 and says it is no longer maintained, and the chart's last release
@@ -900,6 +968,541 @@ kind delete cluster --name bookstore
 no velero cluster objects left
 ```
 
+### 7. A zone evacuation on kind
+
+Step 7 is a Tier A lab, like the steps above, but it builds a cluster of its
+own. It starts a three-node kind cluster named `p08-02-zones`, not the
+`bookstore` cluster of step 0, and it runs alone. The three node containers
+used about 930 MiB of memory in the recorded run (step 9k), so give it the
+machine. The commands below are the ones the lab script runs, in its order.
+From `full-guide/`:
+
+```sh
+bash examples/security-lab/labs/08-02-zones.sh
+```
+
+The script downloads kind and kubectl at pinned releases and checks each
+against the SHA-256 that the project publishes. It needs Docker, curl, jq, awk
+and sed, refuses a remote Docker engine, uses its own kubeconfig file, and
+deletes its cluster at the end. It stops if a kind cluster of that name
+exists. Its kind config adds the `restricted` Pod Security default and runs
+etcd with `unsafe-no-fsync`, which is for a disposable cluster only. Never set
+it on a cluster whose data you need.
+
+The manifests are in the script, not in this chapter, and the commands below
+show the output. Every workload in them carries the baseline from
+[01.01](../01-core-workloads/01-pods.md): the namespace is labelled
+`restricted`, the Pods run as a non-root user with a read-only root filesystem,
+all capabilities dropped and the default seccomp profile, and the ServiceAccount
+token is not mounted. The script applies no NetworkPolicy.
+
+Zones are labels here. Each worker carries `topology.kubernetes.io/zone`,
+which the Kubernetes labels page says you may set yourself. kind has no zones,
+so the script sets them by hand. Nothing reaches a cloud. The `catalog`
+Service is a stand-in: an agnhost 2.68.0 server with the Bookstore catalog's
+name, labels and scheduling stanza, not its image. The layout of the cluster
+is the three-node config in step 1 of
+[04.02](../04-scheduling/02-affinity-taints-topology.md#1-a-multi-node-kind-cluster-so-spreading-has-somewhere-to-spread),
+which has the same zone labels.
+
+Not run here: a real zone, a zonal shift, a volume with zone affinity, a
+node failure, the Descheduler and a standby database. The
+[last part of this step](#cited-not-run)
+cites each. The drain is voluntary, so the node controller's per-zone eviction
+rates are cited, not shown.
+
+#### Cluster, workload and budget
+
+The cluster has one control plane and two workers. The zone labels are the
+`ZONE` column:
+
+```sh
+kubectl get nodes -L topology.kubernetes.io/zone
+```
+
+<!-- gate: output -->
+```
+NAME                         STATUS   ROLES           AGE   VERSION   ZONE
+p08-02-zones-control-plane   Ready    control-plane   28s   v1.37.0   
+p08-02-zones-worker          Ready    <none>          14s   v1.37.0   zone-a
+p08-02-zones-worker2         Ready    <none>          14s   v1.37.0   zone-b
+```
+
+The workload is `catalog`, four replicas. Its spread constraint is hard over the
+zone key, and its budget is `maxUnavailable: 1`. Two Services front it:
+`catalog` with `trafficDistribution: PreferSameZone`, and `catalog-all` with no
+preference. The Service setting is covered in
+[02.02, step 6i](../02-networking/02-services.md#step-6i-trafficdistribution-the-hints-and-where-requests-land),
+and this step only reads it back. The budget is the one set up in
+[06.05 step 1](../06-production-readiness/05-reliability-and-disruptions.md#1-add-poddisruptionbudgets).
+The spread is the same kind of constraint that
+[04.02 step 4](../04-scheduling/02-affinity-taints-topology.md#4-spread-catalog-storefront-across-nodes-ha)
+uses over hostnames.
+
+```sh
+kubectl -n p08-02-zones get deploy catalog -o jsonpath='{.spec.template.spec.topologySpreadConstraints}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+[{"labelSelector":{"matchLabels":{"app":"catalog"}},"maxSkew":1,"topologyKey":"topology.kubernetes.io/zone","whenUnsatisfiable":"DoNotSchedule"}]
+```
+
+With `maxSkew: 1` and `DoNotSchedule`, the placement is two Pods in each zone,
+and the budget allows one eviction:
+
+```sh
+kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+kubectl -n p08-02-zones get pdb catalog -o custom-columns=NAME:.metadata.name,MAX-UNAVAILABLE:.spec.maxUnavailable,ALLOWED:.status.disruptionsAllowed,HEALTHY:.status.currentHealthy
+kubectl -n p08-02-zones get svc catalog -o jsonpath='trafficDistribution={.spec.trafficDistribution}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+      2 worker Running
+      2 worker2 Running
+NAME      MAX-UNAVAILABLE   ALLOWED   HEALTHY
+catalog   1                 1         4
+trafficDistribution=PreferSameZone
+```
+
+#### What one zone costs, measured
+
+The script reads how much CPU each zone asks for, and how much room the other
+zone has. Each worker has 4000m allocatable. Each `catalog` Pod requests 650m,
+which the script derives as one sixth of the 3900m the first worker had free.
+That request comes from the runner's CPU, so the ratios carry to your machine
+and the figures do not.
+
+```sh
+kubectl get nodes,pods -A -o json | jq -r '
+  def m: if endswith("m") then (rtrimstr("m")|tonumber) else (tonumber*1000) end;
+  [.items[] | select(.kind=="Pod" and .spec.nodeName != null)] as $pods
+  | .items[] | select(.kind=="Node" and (.metadata.labels | has("node-role.kubernetes.io/control-plane") | not))
+  | .metadata.name as $n
+  | ([$pods[] | select(.spec.nodeName==$n) | .spec.containers[] | (.resources.requests.cpu // "0") | m] | add) as $req
+  | (.status.allocatable.cpu | m) as $alloc
+  | "\(.metadata.labels["topology.kubernetes.io/zone"]) \($n | sub("^p08-02-zones-";"")) allocatable=\($alloc)m requested=\($req)m"'
+```
+
+<!-- gate: output -->
+```
+zone-a worker allocatable=4000m requested=1400m
+zone-b worker2 allocatable=4000m requested=1420m
+```
+
+The script then works out the fill limit with awk. `ALLOC1`, `REQ1`, `REQ2`
+and `CPU` are variables the script set from the figures above:
+
+```sh
+awk -v alloc="$ALLOC1" -v a="$REQ1" -v b="$REQ2" -v z=2 -v cpu="$CPU" 'BEGIN {
+  printf "zone-a asks for %dm and zone-b for %dm of %dm each (%.0f%% and %.0f%%)\n", a, b, alloc, 100*a/alloc, 100*b/alloc
+  printf "losing zone-a puts its 2 Pods (%dm) on zone-b: %dm of %dm, %.0f%%\n", 2*cpu, b+2*cpu, alloc, 100*(b+2*cpu)/alloc
+  printf "with %d zones, each zone may be filled to (%d-1)/%d = %.0f%% before a zone loss no longer fits\n", z, z, z, 100*(z-1)/z
+}'
+```
+
+<!-- gate: output -->
+```
+zone-a asks for 1400m and zone-b for 1420m of 4000m each (35% and 36%)
+losing zone-a puts its 2 Pods (1300m) on zone-b: 2720m of 4000m, 68%
+with 2 zones, each zone may be filled to (2-1)/2 = 50% before a zone loss no longer fits
+```
+
+The survivor holds 68 percent after the loss, which fits, because it stays
+under 100 percent. The limit is the fill at which the survivor would be exactly
+full: with two zones, (2-1)/2, or 50 percent of each zone. With three zones the
+same arithmetic gives (3-1)/3, or 66.7 percent. The general form is in
+[06.06, N+1 and zone loss, as arithmetic](../06-production-readiness/06-capacity-and-cost.md#n1-and-zone-loss-as-arithmetic),
+which works it from node counts.
+
+#### The drain that does not finish
+
+This part is deliberate. The script cordons the `zone-a` worker and drains it
+with the spread constraint as written, which leaves `nodeTaintsPolicy` at its
+default.
+
+```sh
+kubectl cordon p08-02-zones-worker
+kubectl drain p08-02-zones-worker --ignore-daemonsets --delete-emptydir-data --timeout=45s 2>&1 | awk '!seen[$0]++'
+```
+
+<!-- gate: output -->
+```
+node/p08-02-zones-worker cordoned
+# ...
+evicting pod p08-02-zones/catalog-867f8589b8-qmz98
+evicting pod p08-02-zones/catalog-867f8589b8-9bhf7
+error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/catalog-867f8589b8-qmz98 evicted
+There are pending pods in node "p08-02-zones-worker" when an error occurred: error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s
+pod/catalog-867f8589b8-9bhf7
+error: unable to drain node "p08-02-zones-worker" due to error: error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s, continuing command...
+There are pending nodes to be drained:
+ p08-02-zones-worker
+error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s
+```
+
+The first eviction goes through. The second is refused, and the drain keeps
+retrying until its 45-second timeout ends it. Then the state is read back:
+
+```sh
+kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+kubectl -n p08-02-zones get events --field-selector reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}' | sed 's/ preemption:.*//'
+kubectl -n p08-02-zones get pdb catalog -o custom-columns=NAME:.metadata.name,ALLOWED:.status.disruptionsAllowed,HEALTHY:.status.currentHealthy
+kubectl get node p08-02-zones-worker -o jsonpath='{range .spec.taints[*]}{.key}={.effect}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+```
+      1  Pending
+      1 worker Running
+      2 worker2 Running
+0/3 nodes are available: 1 node(s) didn't match pod topology spread constraints, 1 node(s) had untolerated taint(s), 1 node(s) were unschedulable.
+NAME      ALLOWED   HEALTHY
+catalog   0         3
+node.kubernetes.io/unschedulable=NoSchedule
+```
+
+Why it stops. The default for `nodeTaintsPolicy` is `Ignore`, and the Kubernetes
+page says `Ignore` includes all nodes. So the cordoned worker still counts
+toward zone-a. The replacement Pod cannot go to that node, because it is
+cordoned. Zone-b is the only place left, and a Pod there makes zone-b three
+Pods against zone-a's one: a skew of two, where `maxSkew` is one. The scheduler
+reports the three reasons in its message.
+
+The budget stops the second eviction for a separate reason. It counts healthy
+Pods, and the Pending replacement is not one. With three healthy Pods and a
+requirement of three, the budget allows nothing more. The Eviction API answers
+with a refusal that says to retry later. While the replacement stays Pending,
+it keeps refusing ([API-initiated eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/)).
+The `kubectl drain` page sets `--timeout` as the time to wait before giving up.
+
+[04.02 step 4](../04-scheduling/02-affinity-taints-topology.md#4-spread-catalog-storefront-across-nodes-ha)
+explains the same default on a hostname spread, where it blocks scheduling.
+Here it blocks a drain. The node stays cordoned, with its taint, until someone
+changes the constraint or the budget.
+[06.05 step 4](../06-production-readiness/05-reliability-and-disruptions.md#4-drain-a-node-and-watch-the-budget-pace-it)
+shows the budget pacing a drain on a healthy cluster.
+
+#### The fix, and the drain with traffic
+
+The fix is one field. `nodeTaintsPolicy: Honor` counts only nodes the Pod can
+use: nodes without taints, and tainted nodes the Pod tolerates. A cordoned node
+carries a taint the Pod does not tolerate, so the zone-a node drops out of the
+count, the replacement lands in zone-b, and the skew is zero. The script
+uncordons the node first, then patches the field and rolls the Deployment:
+
+```sh
+kubectl uncordon p08-02-zones-worker
+kubectl -n p08-02-zones patch deployment catalog --type=json -p '[{"op":"add","path":"/spec/template/spec/topologySpreadConstraints/0/nodeTaintsPolicy","value":"Honor"}]'
+kubectl -n p08-02-zones rollout status deployment/catalog --timeout=240s | awk '!seen[$0]++'
+```
+
+<!-- gate: output -->
+```
+node/p08-02-zones-worker uncordoned
+deployment.apps/catalog patched
+Waiting for deployment "catalog" rollout to finish: 2 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 3 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "catalog" rollout to finish: 3 of 4 updated replicas are available...
+deployment "catalog" successfully rolled out
+```
+
+```sh
+kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+```
+
+<!-- gate: output -->
+```
+      2 worker Running
+      2 worker2 Running
+```
+
+Now the second drain. The script starts a probe first. A client Pod in zone-b
+sends 150 rounds to each Service, one request per Service per round, and the
+drain runs while the probe is going:
+
+```sh
+kubectl -n p08-02-zones exec client -- sh -c 'for i in $(seq 150); do for s in catalog catalog-all; do echo "$s $(curl -s -m 2 -o /dev/null -w "%{http_code}" http://$s/hostname)"; done; sleep 0.3; done' > probe.txt 2>&1 &
+sleep 3
+kubectl cordon p08-02-zones-worker
+kubectl drain p08-02-zones-worker --ignore-daemonsets --delete-emptydir-data --timeout=120s 2>&1 | awk '!seen[$0]++'
+```
+
+<!-- gate: output -->
+```
+node/p08-02-zones-worker cordoned
+# ...
+evicting pod p08-02-zones/catalog-687f99cf6c-kkbsw
+evicting pod p08-02-zones/catalog-687f99cf6c-frxhj
+error when evicting pods/"catalog-687f99cf6c-frxhj" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/catalog-687f99cf6c-kkbsw evicted
+pod/catalog-687f99cf6c-frxhj evicted
+node/p08-02-zones-worker drained
+```
+
+The drain finishes this time. The budget refuses once and accepts on retry.
+The probe is read back, with the placement, the budget and the endpoints:
+
+```sh
+sort probe.txt | uniq -c
+kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+kubectl -n p08-02-zones get pdb catalog -o custom-columns=NAME:.metadata.name,ALLOWED:.status.disruptionsAllowed,HEALTHY:.status.currentHealthy
+kubectl -n p08-02-zones get endpointslice -l kubernetes.io/service-name=catalog -o json | jq -r '.items[] | select(.addressType=="IPv4") | .endpoints[] | "\(.nodeName|sub("^p08-02-zones-";"")) zone=\(.zone) hints=\(.hints // "none" | tojson)"' | sort
+```
+
+<!-- gate: output -->
+```
+    150 catalog 200
+    150 catalog-all 200
+      4 worker2 Running
+NAME      ALLOWED   HEALTHY
+catalog   1         4
+worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
+worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
+worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
+worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
+```
+
+All four endpoints are now in zone-b, and each carries a hint that sends
+zone-b clients to zone-b. Every probe request returned 200. The probe's client
+sits in zone-b, which still has endpoints, so this run did not exercise the
+fallback. With `PreferSameZone`, a client whose zone has no endpoints is routed
+cluster-wide, as the Kubernetes networking page describes. That is the case to
+test for an empty zone, and this run does not test it.
+
+This probe shows less than it seems. It is one run, on one cluster, from a
+client that sits only in the surviving zone. Zero failed requests were seen in
+that run, and nothing here says the result holds on every run. A drain under
+real traffic, with a rolling update and a preStop hook, is
+[06.05 step 9](../06-production-readiness/05-reliability-and-disruptions.md#9-a-node-drain-under-the-same-traffic-and-the-drain-recipe),
+and this chapter does not repeat it.
+
+#### The surviving zone at its limit
+
+This part is deliberate. The script scales `catalog` to eight replicas, with
+zone-a still cordoned, to see what the surviving zone can take:
+
+```sh
+kubectl -n p08-02-zones scale deployment/catalog --replicas=8
+```
+
+<!-- gate: output -->
+```
+deployment.apps/catalog scaled
+```
+
+```sh
+kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+kubectl -n p08-02-zones get events --field-selector reason=FailedScheduling --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].message}{"\n"}' | sed 's/ preemption:.*//'
+```
+
+<!-- gate: output -->
+```
+      3  Pending
+      5 worker2 Running
+0/3 nodes are available: 1 Insufficient cpu, 1 node(s) had untolerated taint(s), 1 node(s) were unschedulable.
+```
+
+The zone-b worker holds five of the 650m Pods beside its system Pods, and not
+a sixth. The other three stay Pending, and the message names the CPU. The
+Kubernetes page on topology spread says `DoNotSchedule` keeps a Pod unscheduled
+when no node fits, and AKS's zone page says the same for a strict constraint
+([cited below](#cited-not-run)). The Pods are not lost. They are waiting for
+capacity that the surviving zone does not have. The script then scales back to
+four:
+
+```sh
+kubectl -n p08-02-zones scale deployment/catalog --replicas=4
+```
+
+#### Coming back
+
+Bringing zone-a back does not move anything:
+
+```sh
+kubectl uncordon p08-02-zones-worker
+```
+
+<!-- gate: output -->
+```
+node/p08-02-zones-worker uncordoned
+```
+
+```sh
+kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+```
+
+<!-- gate: output -->
+```
+      4 worker2 Running
+```
+
+The scheduler places new Pods only. Nothing rebalances the running ones, so all
+four stay in zone-b. The Kubernetes page on topology spread says the same: the
+constraints are not kept after Pods are removed, and it names the Descheduler
+for rebalancing. The script does not run the Descheduler.
+
+This part is deliberate too. A plain rollout restart does not restore the
+spread, because the new Pods are placed while the old ones still count:
+
+```sh
+kubectl -n p08-02-zones rollout restart deployment/catalog
+kubectl -n p08-02-zones rollout status deployment/catalog --timeout=240s | awk '!seen[$0]++'
+```
+
+<!-- gate: output -->
+```
+deployment.apps/catalog restarted
+Waiting for deployment "catalog" rollout to finish: 1 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 2 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 3 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "catalog" rollout to finish: 3 of 4 updated replicas are available...
+deployment "catalog" successfully rolled out
+```
+
+```sh
+kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+```
+
+<!-- gate: output -->
+```
+      3 worker Running
+      1 worker2 Running
+```
+
+The restart ends three and one. Adding `matchLabelKeys: [pod-template-hash]`
+makes the constraint count only Pods of the same revision. The Kubernetes page
+marks `matchLabelKeys` as beta since 1.27 and on by default, so it is not GA.
+With the key in place, a second rollout ends two and two:
+
+```sh
+kubectl -n p08-02-zones patch deployment catalog --type=json -p '[{"op":"add","path":"/spec/template/spec/topologySpreadConstraints/0/matchLabelKeys","value":["pod-template-hash"]}]'
+kubectl -n p08-02-zones rollout status deployment/catalog --timeout=240s | awk '!seen[$0]++'
+```
+
+<!-- gate: output -->
+```
+deployment.apps/catalog patched
+Waiting for deployment "catalog" rollout to finish: 1 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 2 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 3 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "catalog" rollout to finish: 3 of 4 updated replicas are available...
+deployment "catalog" successfully rolled out
+```
+
+```sh
+kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+kubectl -n p08-02-zones get pdb catalog -o custom-columns=NAME:.metadata.name,ALLOWED:.status.disruptionsAllowed,HEALTHY:.status.currentHealthy
+```
+
+<!-- gate: output -->
+```
+      2 worker Running
+      2 worker2 Running
+NAME      ALLOWED   HEALTHY
+catalog   1         4
+```
+
+The step ends with the footprint, then the cluster is deleted:
+
+```sh
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p08-02-zones-control-plane p08-02-zones-worker p08-02-zones-worker2
+cat /proc/pressure/memory
+```
+
+<!-- gate: output -->
+```
+NAME                         MEM USAGE / LIMIT     CPU %
+p08-02-zones-control-plane   588.9MiB / 15.61GiB   7.26%
+p08-02-zones-worker          160.7MiB / 15.61GiB   1.62%
+p08-02-zones-worker2         180.4MiB / 15.61GiB   1.42%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1599
+full avg10=0.00 avg60=0.00 avg300=0.00 total=336
+```
+
+```sh
+kind delete cluster --name p08-02-zones
+```
+
+<!-- gate: output -->
+```
+Deleting cluster "p08-02-zones" ...
+Deleted nodes: ["p08-02-zones-worker2" "p08-02-zones-control-plane" "p08-02-zones-worker"]
+```
+
+The three node containers together used about 930 MiB (588.9, 160.7 and 180.4
+MiB). Both memory pressure averages over ten seconds were 0.00.
+
+#### Cited, not run
+
+Nothing in this section was run. Each source below was checked on 2026-12-21.
+The AKS page was last updated on 2026-09-28.
+
+- **EKS zonal shift and zonal autoshift.** A zonal shift cordons the nodes in
+  the impaired zone. It does not terminate them or evict Pods. It removes that
+  zone's Pod endpoints from EndpointSlices, and it is temporary. With zonal
+  autoshift, AWS starts the shift for you when it detects an impairment. It
+  acts on the data plane only, and it does not apply to Fargate. EKS has a
+  fail-safe: if every endpoint sits in the shifted zone, traffic still goes to
+  them. Its requirements include nodes in several zones, capacity for the loss
+  of one zone, and Pods, CoreDNS among them, pre-scaled in every zone. The lab
+  does not do this. It drains, which evicts Pods, and a zonal shift does not
+  evict.
+  ([EKS zonal shift](https://docs.aws.amazon.com/eks/latest/userguide/zone-shift.html))
+- **AKS.** From Kubernetes 1.33, the default scheduler in AKS uses `maxSkew: 1`
+  on the zone key with `ScheduleAnyway`. With `DoNotSchedule`, a Pod stays
+  Pending when no suitable node exists. The Cluster Autoscaler is not
+  zone-aware, so the page advises one node pool per zone when constraints are
+  strict. Its two test methods are cordon and drain of one zone, and Azure
+  Chaos Studio's Compute Zone Down scenario, which this lab does not run.
+  ([AKS zone resiliency](https://learn.microsoft.com/en-us/azure/aks/reliability-zone-resiliency-recommendations))
+- **GKE.** The zone failure tutorial gives three ways to simulate a zone loss:
+  reduce the node pool's zones, use a single-zone node pool, or cordon and drain
+  the failed zone's nodes. The third is this lab's method. The tutorial warns
+  that PodDisruptionBudgets can block the drain, and it says nothing about
+  spread constraints or spare capacity.
+  ([GKE zone failure](https://docs.cloud.google.com/kubernetes-engine/docs/tutorials/simulate-zone-failure))
+- **No counterpart found.** No GKE or AKS feature equivalent to zonal shift was
+  found in these pages. That is a claim about the pages read, not about the
+  products.
+- **Involuntary zone loss.** The node lifecycle controller tracks unhealthy
+  nodes per zone. When the unhealthy share of a zone reaches its threshold (0.55
+  by default), it slows evictions in that zone. In a cluster of at most 50
+  nodes it stops them. If every node in a zone is unhealthy, it evicts at the
+  normal rate. The lab's drain is voluntary and does not reach this path.
+  ([Rate limits on eviction](https://kubernetes.io/docs/concepts/architecture/nodes/#rate-limits-on-eviction))
+- **A volume with zone affinity.** The lab's `catalog` has no volume. A
+  PersistentVolume can carry node affinity that limits which nodes can reach
+  it, and Pods that use it are scheduled only to nodes the affinity selects. A
+  Pod whose volume belongs to the drained zone has no node in the other zone
+  to go to. EKS's page warns that Pods in healthy zones cannot attach to
+  volumes bound to the impaired one, and AKS's page says its default storage
+  class uses zone-redundant disks from AKS 1.29.
+  ([PersistentVolumes, node affinity](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#node-affinity),
+  and [03.04](../03-config-and-storage/04-persistent-storage.md))
+- **The Descheduler.** The topology spread page names it for rebalancing Pods
+  that are already running. The lab shows the problem it solves, in "Coming
+  back", and does not install it.
+  ([Topology spread constraints, known limitations](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/#known-limitations))
+- **A standby database.** The lab has no second cluster and no replica. The
+  pilot light and warm standby rows of the tier table rest on a CloudNativePG
+  replica cluster, which [13.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md)
+  describes and promotes by an explicit change to its spec. Nothing here ran
+  one.
+- **A drain under real traffic.** The probe above has no preStop hook and no
+  rolling update. That drain is
+  [06.05 step 9](../06-production-readiness/05-reliability-and-disruptions.md#9-a-node-drain-under-the-same-traffic-and-the-drain-recipe).
+- **Figures per tier.** The text of the AWS and Google pages gives no RPO or
+  RTO range per tier, so the tier table has none.
+- Cloud load balancers in front of a Service are covered in
+  [10.04](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md).
+  This step does not test them.
+
 ## How it works under the hood
 
 - **etcd snapshot = a consistent copy of the whole key space.** `etcdctl
@@ -1132,6 +1735,21 @@ kubectl get all,configmap,secret,pvc -n bookstore -l app=postgres
 kubectl apply -n argocd -f examples/bookstore/argocd/01-app-of-apps.yaml
 ```
 
+```sh
+# Step 7 (the lab's node and namespace names; use your own): a drain with a
+# timeout, so a stuck budget is an error, not a hang
+kubectl cordon p08-02-zones-worker
+kubectl drain p08-02-zones-worker --ignore-daemonsets --delete-emptydir-data --timeout=45s
+# The cordon shows as this taint on the node
+kubectl get node p08-02-zones-worker -o jsonpath='{range .spec.taints[*]}{.key}={.effect}{"\n"}{end}'
+# The fix: count only nodes the Pod can use
+kubectl -n p08-02-zones patch deployment catalog --type=json -p '[{"op":"add","path":"/spec/template/spec/topologySpreadConstraints/0/nodeTaintsPolicy","value":"Honor"}]'
+# Count only the current revision after a rollout (matchLabelKeys is beta)
+kubectl -n p08-02-zones patch deployment catalog --type=json -p '[{"op":"add","path":"/spec/template/spec/topologySpreadConstraints/0/matchLabelKeys","value":["pod-template-hash"]}]'
+# Where the Pods run, one count per node
+kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+```
+
 Minimal `Backup` skeleton (the shape; full set in `examples/bookstore/operators/`):
 
 ```yaml
@@ -1245,6 +1863,34 @@ Checklist:
 
    </details>
 
+7. **A drain stalls with one Pod Pending and the budget at zero allowed. Name
+   the two objects involved and the one field that unblocks it. Why is raising
+   the budget the wrong fix?**
+   <details><summary>Show answer</summary>
+
+   The two objects are the **PodDisruptionBudget**, which refuses the next
+   eviction while the replacement is Pending, and the **Deployment** whose
+   topology spread constraint keeps that replacement Pending. The field is
+   `nodeTaintsPolicy: Honor` on that constraint, so a cordoned node stops
+   counting toward its zone. Raising the budget lets the drain take a Pod down
+   without a replacement, which spends availability to clear a scheduling
+   problem. The budget is doing its job. See step 7.
+
+   </details>
+
+8. **A service must answer within minutes with reduced capacity, and its
+   database replica already runs in the second place. Pilot light or warm
+   standby? Why?**
+   <details><summary>Show answer</summary>
+
+   Warm standby. It can take reduced traffic at once and only needs scaling up.
+   A pilot light cannot take requests until it is turned on: its servers are
+   started and its non-core parts deployed first. The replica is needed in both
+   tiers, so it does not decide the choice. See the DR tiers in the Mental
+   model.
+
+   </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.4: Container Storage** (stateful
@@ -1268,5 +1914,21 @@ Checklist:
   <https://velero.io/docs/main/csi/>.
 - Pod Security:
   <https://kubernetes.io/docs/concepts/security/pod-security-standards/>.
+- Official: topology spread constraints
+  <https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/>
+- Official: safely drain a node
+  <https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/>
+- Official: API-initiated eviction
+  <https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/>
+- AWS: disaster recovery options in the cloud
+  <https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html>
+- AWS EKS: zonal shift
+  <https://docs.aws.amazon.com/eks/latest/userguide/zone-shift.html>
+- Google Cloud: simulate a zone failure in GKE
+  <https://docs.cloud.google.com/kubernetes-engine/docs/tutorials/simulate-zone-failure>
+- Azure: AKS zone resiliency recommendations
+  <https://learn.microsoft.com/en-us/azure/aks/reliability-zone-resiliency-recommendations>
+- Google Cloud: disaster recovery planning guide
+  <https://docs.cloud.google.com/architecture/dr-scenarios-planning-guide>
 
 [ch1906]: ../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md
