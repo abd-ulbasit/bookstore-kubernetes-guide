@@ -1,0 +1,65 @@
+name: lab-10-03-runner-side
+
+# Chapter 10.03, the steps of the CI federation lab that only a real GitHub
+# Actions run can show: the claims of the OIDC token a job mints. The rest of
+# the lab (labs/10-03-ci-federation.sh) runs through lab-on-runner.yml, whose
+# job has no id-token permission.
+#
+# The job asks GitHub's OIDC provider for a token with id-token: write, decodes
+# the payload (the middle segment, which is only base64url) and prints that. It
+# never prints the token itself: the JWT is masked in the log as soon as it is
+# fetched, it stays in a shell variable, and only the decoded payload goes to
+# the output. The signature segment is dropped before decoding. It calls no
+# cloud: nothing here exchanges the token with Google, Azure or AWS, so no
+# trust object is needed and none is touched.
+#
+# It touches nothing outside this repository and holds no secret. It is
+# dispatch-only, so it runs by hand once the file is on the default branch:
+#   gh workflow run lab-10-03-runner-side.yml --ref main
+
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  claims:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # lets the job request a token; it grants no write access
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+      - name: Read the claims of the token
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          run() { local l; while IFS= read -r l; do [ -z "$l" ] && continue; printf '$ %s\n' "$l"; eval "$l" </dev/null 2>&1; done; echo; }
+          # claims AUDIENCE: request a token, mask it, print its decoded payload.
+          # The variables below are the ones GitHub sets for a job that has
+          # id-token: write; the request token is itself a bearer credential
+          # and is never printed.
+          claims() {
+            local tok
+            tok=$(curl -sS --fail --max-time 30 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}${1:+&audience=$1}" | jq -r .value) || return 1
+            [ -n "$tok" ] || return 1
+            echo "::add-mask::$tok"
+            printf '%s' "$tok" | jq -R 'split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson'
+          }
+          echo '## runner side, step 1: the claims of a token minted for the Azure audience'
+          run <<'CMD'
+          claims 'api://AzureADTokenExchange' | jq -S 'del(.jti)'
+          CMD
+          echo '## runner side, step 2: the same request with no audience asked for'
+          run <<'CMD'
+          claims '' | jq -S '{iss, aud, sub}'
+          CMD
+          echo '## runner side, step 3: the subject prefix GitHub reports for this repository'
+          run <<'CMD'
+          curl -sS --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GH_REPO/actions/oidc/customization/sub" | jq -S .
+          CMD
