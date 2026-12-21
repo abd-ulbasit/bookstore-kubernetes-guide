@@ -195,7 +195,8 @@ THE BOOKSTORE PLATFORM CHOICE: S3 + use_lockfile.
 ```
 
 A team that already runs its pipelines on GitLab CI or Jenkins can see how each
-engine runs on Kubernetes in 07.09 <!-- link-later: 07.09 -->.
+engine runs on Kubernetes in
+[07.09](../07-delivery/09-ci-engines-jenkins-and-gitlab.md).
 
 ## Hands-on with the Bookstore Platform
 

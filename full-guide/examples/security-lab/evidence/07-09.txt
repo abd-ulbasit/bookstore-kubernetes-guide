@@ -1,4 +1,4 @@
-# Runner recording for 07-delivery/09-ci-engines-on-kubernetes-jenkins-and-gitlab-ci.md.
+# Runner recording for 07-delivery/09-ci-engines-jenkins-and-gitlab.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
 # https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857314441 (attempt 1)
 # Commit: 451d3e66f0c3310f75e07b9f39cb5c8705234d81
@@ -342,4 +342,191 @@ controller container, memory.peak:          845 MiB
 total script time so far: 355 seconds
 
 ## step 19: cleanup
+checks failed: 0
+
+# ============================================================================
+# A second recording follows: Part C, labs/07-09-gitlab.sh, from its own runner
+# job (its run URL is in its header below). One file holds both recordings
+# because the evidence gate maps a transcript to its chapter by file name.
+# ============================================================================
+# Runner recording for 07-delivery/09-ci-engines-jenkins-and-gitlab.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857352591 (attempt 1)
+# Commit: 68f4ab8fb9b15a900554d4b411e61903150c0a3a
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/07-09-gitlab.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the host: memory before GitLab, and the kind network
+kind network subnet: 172.18.0.0/16; GitLab will take 172.18.0.200
+MemAvailable before: 13642 MiB
+$ kubectl get nodes
+NAME                      STATUS   ROLES           AGE   VERSION
+bookstore-control-plane   Ready    control-plane   35s   v1.37.0
+
+## step 2: GitLab CE 19.7.0 with the memory-constrained settings, as a container on the kind network
+# the settings (the root password is generated for this run and not shown):
+external_url 'http://172.18.0.200'
+puma['worker_processes'] = 0
+sidekiq['concurrency'] = 10
+prometheus_monitoring['enable'] = false
+gitlab_kas['enable'] = false
+gitlab_rails['env'] = {'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000'}
+gitaly['env'] = {'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000', 'GITALY_COMMAND_SPAWN_MAX_PARALLEL' => '2'}
+gitlab_rails['initial_root_password'] = '<random>'
+
+image pulled after 25 seconds
+$ docker run -d --name p07-09-gitlab --hostname gitlab.lab.test --network kind --ip 172.18.0.200 --shm-size 256m --memory 6g --memory-swap 6g --env GITLAB_OMNIBUS_CONFIG="$(cat omnibus.txt)" gitlab/gitlab-ce:19.7.0-ce.0@sha256:ee679d1bf127f7494bf39b8028193b4fab2dc71705856c19fc6f78ef94fc3716 | cut -c1-12
+9c46f2fba4ea
+
+GitLab answered /-/readiness after 119 seconds
+$ docker stats --no-stream --format 'gitlab container: {{.MemUsage}} ({{.MemPerc}} of its 6 GiB limit), {{.CPUPerc}} CPU' p07-09-gitlab
+gitlab container: 2.41GiB / 6GiB (40.17% of its 6 GiB limit), 0.18% CPU
+
+$ docker exec p07-09-gitlab gitlab-rake gitlab:env:info 2>/dev/null | grep -E '^(GitLab information|Version|Revision|Database adapter)' | head -4
+GitLab information
+Version:    19.7.0
+Revision:   cbde02dd50b
+Version:    14.63.0
+
+## step 3: an API token for root, then a project and a runner created through the API
+creating a personal access token for root with gitlab-rails runner, GitLab's documented way (the token is not shown)
+
+$ glapi GET /user | jq -c '{username, is_admin}'
+{"username":"root","is_admin":true}
+
+$ glapi POST /projects -H 'Content-Type: application/json' --data @- <<<'{"name":"catalog","visibility":"private","initialize_with_readme":false,"default_branch":"main"}' | jq -c '{id, path_with_namespace, default_branch}'
+{"id":1,"path_with_namespace":"root/catalog","default_branch":"main"}
+
+project id: 1
+runner created through POST /user/runners; its glrt- token is held in a variable and a Secret, never printed
+
+## step 4: the runner: a restricted namespace for the manager, a second for the job Pods, a Role cut to GitLab's documented verbs
+chart gitlab-runner 0.96.0: sha256 e5f3aab398fcc1d8... matches the index and the pin
+
+$ helm upgrade --install r ./gitlab-runner-0.96.0.tgz -n p07-09-gl-runner -f values.yaml --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION|Release|Error)'
+Release "r" does not exist. Installing it now.
+NAME: r
+NAMESPACE: p07-09-gl-runner
+STATUS: deployed
+REVISION: 1
+
+$ kubectl -n p07-09-gl-runner get pods
+NAME                               READY   STATUS    RESTARTS   AGE
+r-gitlab-runner-65cff5fcbb-pbds5   1/1     Running   0          64s
+
+$ kubectl -n p07-09-gl-jobs get role -o json | jq -r '.items[] | .metadata.name as $n | .rules[] | "\(.resources|join(",")): \(.verbs|join(","))"'
+pods: create,delete,get,list,watch
+pods/attach,pods/exec: create,delete,get,patch
+pods/log: get,list
+secrets: create,delete,get,update
+configmaps: create,delete,get,list,update
+services: create,get
+serviceaccounts: get
+events: list,watch
+
+$ glapi GET "/runners/all" | jq -c '.[] | {description, runner_type, status, online}'
+{"description":"p07-09 kubernetes executor","runner_type":"project_type","status":"online","online":true}
+
+## step 5: the same .gitlab-ci.yml, committed through the API; the runner picks the pipeline up
+{"short_id":"e6408cbd","title":"catalog and its pipeline","lines_added":542}
+
+pipeline status: success after 113 seconds
+
+check: the pipeline succeeded on the Kubernetes executor: ok
+
+$ glapi GET "/projects/$PID/pipelines/$PL/jobs?per_page=20" | jq -r 'sort_by(.id) | .[] | "\(.stage)\t\(.name)\t\(.status)\t\(.duration // 0 | floor)s\t\(.runner.description // "-")"'
+verify  dockerfile-lint success 8s  p07-09 kubernetes executor
+verify  secrets success 10s p07-09 kubernetes executor
+verify  vet success 30s p07-09 kubernetes executor
+test    unit    success 27s p07-09 kubernetes executor
+build   build   success 25s p07-09 kubernetes executor
+build   smoke   success 10s p07-09 kubernetes executor
+deploy  deploy-staging  manual  0s  -
+
+# the Pods the runner created for the jobs, as seen while they ran
+$ sort -u pods-seen.txt | sed 's/-[a-z0-9]*$//' | sort -u | head -12
+runner-bs0l-uyth-project-1-concurrent-0-1lxgwgs7: containers build,helper
+runner-bs0l-uyth-project-1-concurrent-0-5bdgesn1: containers build,helper
+runner-bs0l-uyth-project-1-concurrent-0-6vccmmki: containers build,helper
+runner-bs0l-uyth-project-1-concurrent-0-ch15kief: containers build,helper
+runner-bs0l-uyth-project-1-concurrent-0-rn1npi9o: containers build,helper,web
+runner-bs0l-uyth-project-1-concurrent-1-o8vbgwrq: containers build,helper
+
+# one build Pod's security context, as the runner wrote it from config.toml
+$ tail -1 pod-sample.txt | jq .
+{
+  "pod": "runner-bs0l-uyth-project",
+  "podSecurity": {
+    "fsGroup": 65532,
+    "runAsGroup": 65532,
+    "runAsNonRoot": true,
+    "runAsUser": 65532,
+    "seccompProfile": {
+      "type": "RuntimeDefault"
+    }
+  },
+  "build": {
+    "allowPrivilegeEscalation": false,
+    "capabilities": {
+      "drop": [
+        "ALL"
+      ]
+    },
+    "privileged": false,
+    "readOnlyRootFilesystem": true,
+    "runAsGroup": 65532,
+    "runAsUser": 65532
+  },
+  "memory_limits": {
+    "build": "1Gi",
+    "helper": "256Mi",
+    "web": "64Mi"
+  },
+  "automount": false
+}
+
+check: a job Pod had a build, a helper and a service container: ok
+
+## step 6: what the runner may do, from its ServiceAccount
+$ kubectl auth can-i create pods -n p07-09-gl-jobs --as=system:serviceaccount:p07-09-gl-runner:r-gitlab-runner
+yes
+
+$ kubectl auth can-i create pods -n p07-09-gl-runner --as=system:serviceaccount:p07-09-gl-runner:r-gitlab-runner
+no
+
+$ kubectl auth can-i create clusterrolebindings --as=system:serviceaccount:p07-09-gl-runner:r-gitlab-runner
+Warning: resource 'clusterrolebindings' is not namespace scoped in group 'rbac.authorization.k8s.io'
+
+no
+
+$ kubectl auth can-i get secrets -n kube-system --as=system:serviceaccount:p07-09-gl-runner:r-gitlab-runner
+no
+
+$ kubectl auth can-i get secrets -n p07-09-gl-jobs --as=system:serviceaccount:p07-09-gl-jobs:p07-09-job
+no
+
+## step 7: the footprint: GitLab CE, the kind node, and the machine
+$ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}} ({{.MemPerc}})' p07-09-gitlab bookstore-control-plane
+p07-09-gitlab: 2.704GiB / 6GiB (45.06%)
+bookstore-control-plane: 875.9MiB / 15.33GiB (5.58%)
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=104209
+full avg10=0.00 avg60=0.00 avg300=0.00 total=89881
+
+MemAvailable now: 10950 MiB
+Pods on the node, peak (memory.peak, which counts page cache): 1714 MiB
+GitLab container, anonymous memory now: 2404 MiB
+GitLab container, memory.peak (counts page cache): 3856 MiB
+total script time: 399 seconds
+
+## step 8: cleanup
 checks failed: 0

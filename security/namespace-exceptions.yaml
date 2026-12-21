@@ -841,5 +841,5 @@ exceptions:
       Unconfined seccomp on any container not named buildkit. The lab deletes
       the namespace at the end.
     upstream: https://github.com/moby/buildkit/blob/v0.35.2/examples/kubernetes/pod.rootless.yaml
-    chapter: 07-delivery/09-ci-engines-on-kubernetes-jenkins-and-gitlab-ci.md
+    chapter: 07-delivery/09-ci-engines-jenkins-and-gitlab.md
     expires: 2027-11-30
