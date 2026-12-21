@@ -2311,6 +2311,11 @@ expected to go. Each cell names a place to look, not a certain cause.
 | Pod that blocks it | `do-not-disrupt` | `safe-to-evict: "false"` |
 | Shared blocker | PodDisruptionBudget | PodDisruptionBudget |
 
+A Pod that stays Pending, or a node that never arrives, can also come from a
+cloud quota or a throttled cloud API call. The provider's error text tells
+those apart from a scheduling problem. [10.06 section 5d][c-10-06] lists the
+texts and shows how to tell a quota from throttling.
+
 The scheduler's own view helps with both. Read `FailedScheduling` and the
 `plugin` label of `scheduler_unschedulable_pods` first (section 5), because a
 Pod that no autoscaler can help, such as one with an unsatisfiable selector,
@@ -2711,4 +2716,5 @@ profiles:
 [ca-kwok-src]: https://github.com/kubernetes/autoscaler/tree/cluster-autoscaler-release-1.36/cluster-autoscaler/cloudprovider/kwok
 [ca-kwok]: https://github.com/kubernetes-sigs/cluster-autoscaler/tree/main/kwok
 [c-19-08]: ../19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md
+[c-10-06]: ../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md#5d-quotas-and-api-throttling-cited-not-run
 [c-06-06]: ../06-production-readiness/06-capacity-and-cost.md#the-full-loop-with-the-cluster-autoscaler
