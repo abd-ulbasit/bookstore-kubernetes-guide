@@ -285,3 +285,44 @@ condition = "AND"
 paths = ['''^full-guide/examples/security-lab/labs/10-11\.sh$''']
 regexTarget = "line"
 regexes = ['''(?m)^GWAPI_SHA=356c2b8e286a964dc20995435659ad1095386329974793af10bbfe3eff977fe5$''']
+
+[[allowlists]]
+description = """07.09 runs a registry on the kind cluster and probes it from the lab \
+host with curl. The curl-auth-user rule reads `-u "ci-pusher:$(cat password.txt)"` \
+as an inline credential, but the password is read from a file at run time and \
+the user name is the lab's own. Two more lines have no credential at all: a \
+readiness probe and an unauthenticated probe of a loopback registry port. Pinned \
+to the rule, the lab script, its transcript and the chapter, and the exact line \
+shapes."""
+targetRules = ["curl-auth-user"]
+condition = "AND"
+paths = [
+  '''^full-guide/examples/security-lab/labs/07-09\.sh$''',
+  '''^full-guide/examples/security-lab/evidence/07-09\.txt$''',
+  '''^full-guide/07-delivery/09-ci-engines-jenkins-and-gitlab\.md$''',
+]
+regexTarget = "line"
+regexes = [
+  '''(?m)^wait_until 30 curl -s -m 2 -o /dev/null http://127\.0\.0\.1:15000/v2/$''',
+  '''(?m)^curl -s -I -u "ci-pusher:\$\(cat password\.txt\)" -H 'Accept: application/vnd\.oci\.image\.index\.v1\+json, application/vnd\.oci\.image\.manifest\.v1\+json' http://127\.0\.0\.1:15000/v2/bookstore/catalog/manifests/b1 \| tr -d '\\r' \| sed -n 's/\^\[Dd\]ocker-\[Cc\]ontent-\[Dd\]igest: //p' >digest-registry\.txt$''',
+  '''(?m)^(\$ )?curl -s -u "ci-pusher:\$\(cat password\.txt\)" http://127\.0\.0\.1:15000/v2/_catalog$''',
+  '''(?m)^(\$ )?curl -s -u "ci-pusher:\$\(cat password\.txt\)" http://127\.0\.0\.1:15000/v2/bookstore/catalog/tags/list$''',
+  '''(?m)^(\$ )?curl -s -m 5 -o /dev/null -w 'no credential: HTTP %\{http_code\}\\n' http://127\.0\.0\.1:15000/v2/$''',
+]
+
+[[allowlists]]
+description = """07.09 lists the installed Jenkins plugins and prints the line \
+`credentials:1526.v40935b_b_7199d`: the Credentials plugin's name and version. \
+generic-api-key reads the word credentials and the version as a key and a \
+value. It is a public plugin version, not a secret. Pinned to the rule, the \
+lab transcript and the chapter, and the one exact line."""
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^full-guide/examples/security-lab/evidence/07-09\.txt$''',
+  '''^full-guide/07-delivery/09-ci-engines-jenkins-and-gitlab\.md$''',
+]
+regexTarget = "line"
+regexes = [
+  '''(?m)^credentials:1526\.v40935b_b_7199d$''',
+]
