@@ -669,3 +669,308 @@ Cilium network devices on the host:                   0
 node containers left:                                 0
 clusters of this lab left:                            0
 
+# Step 10a to 10q, recorded later by running examples/security-lab/labs/11-06-cells.sh
+# from the repository root. Where it ran: a GitHub Actions runner (Ubuntu
+# 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory, Docker
+# 29.4.2), not the lab host, through the workflow lab-on-runner.yml. The harness
+# header reads "Runner recording" and gives the run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50851129887 (attempt 1).
+# The runner committed the files on a temporary branch (commit f8b99fd21a9d,
+# deleted after the run). The script is unchanged since this run.
+# Two kind clusters, p11-06-cell-a and p11-06-cell-b, one control-plane node
+# each, kind v0.33.0, node image kindest/node:v1.37.0 pinned by digest
+# (Kubernetes v1.37.0), kubectl v1.37.2, the default CNI and kube-proxy (no
+# Cilium, no Helm). The router is Envoy 1.40.2 (the distroless image, pinned by
+# digest) and the cells' web tier is busybox 1.36.1 httpd, pinned by digest. The
+# etcd of each cluster ran with unsafe-no-fsync (the clusters are disposable).
+# The runner has no registry cache: images came from their registries. Both
+# clusters hold the PodSecurity admission config of the guide's restricted
+# default. The harness header says "a kind cluster of 0 nodes" because this lab
+# makes its own clusters. The script exited 0.
+# The commands are printed as the script runs them, so $A, $B, $NS and the like
+# appear unexpanded: A and B are kind-p11-06-cell-a and kind-p11-06-cell-b, NS
+# is p11-06-cell, and req, mkroutes, route_of, newlog and tree_sha are functions
+# of the script (req sends one request through the router, mkroutes writes and
+# moves in the route table, newlog prints the router's access log lines since
+# its last call). The request lines read: tenant, path, HTTP status, the cell
+# named in the x-cell response header, then the start of the body. Nothing here
+# is an address: the router is reached on the loopback name localhost.
+## step 10a: the tools at pinned releases, checked against a published SHA-256, and the images by digest
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+pulled by digest: docker.io/envoyproxy/envoy:distroless-v1.40.2
+pulled by digest: busybox
+
+$ kind version; kubectl version --client | head -1
+docker run --rm "$ENVOY" --version | grep -o 'version: .*'
+docker run --rm "$BB" sh -c 'busybox | head -1'
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+version: b2d89e0ae53916f28770771fbdd49c5c99c5c5a2/1.40.2/Clean/RELEASE/BoringSSL
+BusyBox v1.36.1 (2023-05-18 22:34:17 UTC) multi-call binary.
+
+## step 10b: two cells, each a single-node kind cluster of its own
+$ kind create cluster --config kind-p11-06-cell-a.yaml
+Creating cluster "p11-06-cell-a" ...
+Set kubectl context to "kind-p11-06-cell-a"
+kubectl context: kind-p11-06-cell-a
+
+$ kind create cluster --config kind-p11-06-cell-b.yaml
+Creating cluster "p11-06-cell-b" ...
+Set kubectl context to "kind-p11-06-cell-b"
+kubectl context: kind-p11-06-cell-b
+
+$ kubectl config get-contexts -o name | grep -E "^kind-p11-06-cell-" | sort
+kubectl --context $A wait --for=condition=Ready node --all --timeout=180s
+kubectl --context $B wait --for=condition=Ready node --all --timeout=180s
+kubectl --context $A get nodes --no-headers | awk '{print "cell a: " $1 " " $2 " " $5}'
+kubectl --context $B get nodes --no-headers | awk '{print "cell b: " $1 " " $2 " " $5}'
+kind-p11-06-cell-a
+kind-p11-06-cell-b
+node/p11-06-cell-a-control-plane condition met
+node/p11-06-cell-b-control-plane condition met
+cell a: p11-06-cell-a-control-plane Ready v1.37.0
+cell b: p11-06-cell-b-control-plane Ready v1.37.0
+
+## step 10c: the same stack in each cell, in a namespace labelled restricted
+$ for c in $A $B; do
+  kubectl --context $c apply -f cellstack.yaml 2>&1 | grep -E 'namespace|deployment|service/' | sed "s/^/$c: /"
+done
+for c in $A $B; do
+  kubectl --context $c -n $NS rollout status deploy/store --timeout=240s | sed "s/^/$c: /"
+done
+kubectl --context $A get ns $NS -L pod-security.kubernetes.io/enforce --no-headers | awk '{print "cell a namespace " $1 ": enforce=" $NF}'
+kubectl --context $B get pvc,svc,networkpolicy -n $NS --no-headers | awk '{print "cell b: " $1 " " $2}'
+kind-p11-06-cell-a: namespace/p11-06-cell created
+kind-p11-06-cell-a: deployment.apps/store created
+kind-p11-06-cell-a: service/store created
+kind-p11-06-cell-b: namespace/p11-06-cell created
+kind-p11-06-cell-b: deployment.apps/store created
+kind-p11-06-cell-b: service/store created
+kind-p11-06-cell-a: Waiting for deployment "store" rollout to finish: 0 of 1 updated replicas are available...
+kind-p11-06-cell-a: deployment "store" successfully rolled out
+kind-p11-06-cell-b: deployment "store" successfully rolled out
+cell a namespace p11-06-cell: enforce=restricted
+cell b: persistentvolumeclaim/data Bound
+cell b: service/store NodePort
+cell b: networkpolicy.networking.k8s.io/allow-router app=store
+cell b: networkpolicy.networking.k8s.io/default-deny <none>
+
+## step 10d: tenants t1 and t2 live in cell a, t3 and t4 in cell b; no cell holds another cell's tenants
+$ seed $A t1 100; seed $A t2 200
+seed $B t3 300; seed $B t4 400
+echo "cell a holds: $(kubectl --context $A -n $NS exec deploy/store -- ls /data | tr '\n' ' ')"
+echo "cell b holds: $(kubectl --context $B -n $NS exec deploy/store -- ls /data | tr '\n' ' ')"
+cell a holds: t1 t2 
+cell b holds: t3 t4 
+
+## step 10e: the router, an Envoy container on the kind network that picks the cell from a header
+$ docker run --rm --user "$(id -u):$(id -g)" -v "$work/envoy:/etc/envoy:ro" "$ENVOY" --mode validate -c /etc/envoy/envoy.yaml --log-level error
+docker run -d --name $ROUTER --network kind --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 256 -p "$LOOP:$PORT:8080" -v "$work/envoy:/etc/envoy:ro" "$ENVOY" -c /etc/envoy/envoy.yaml --log-level warning --disable-hot-restart --file-flush-interval-msec 100 >/dev/null
+docker inspect $ROUTER --format 'router: user={{.Config.User}} readonly-rootfs={{.HostConfig.ReadonlyRootfs}} cap-drop={{.HostConfig.CapDrop}} memory={{.HostConfig.Memory}} network={{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}'
+echo "routes: $MAP"
+configuration '/etc/envoy/envoy.yaml' OK
+router: user=1001:1001 readonly-rootfs=true cap-drop=[ALL] memory=268435456 network=kind
+routes: t1=a t2=a t3=b t4=b
+
+## step 10f: each tenant reaches its own cell through the one endpoint
+$ for t in t1 t2 t3 t4; do req $t; done
+req t2 /orders
+newlog
+t1 /balance -> 200 cell=a | t1 balance 100 
+t2 /balance -> 200 cell=a | t2 balance 200 
+t3 /balance -> 200 cell=b | t3 balance 300 
+t4 /balance -> 200 cell=b | t4 balance 400 
+t2 /orders -> 200 cell=a | t2 order 1001 
+tenant=t1 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t2 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t3 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t4 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t2 upstream=cell_a code=200 flags=- detail=via_upstream
+
+## step 10g (deliberate): a Pod in another namespace of cell a is refused by the cell's NetworkPolicy; without the policy it is answered
+$ kubectl --context $A apply -f probe.yaml | grep pod/
+kubectl --context $A -n p11-06-probe wait --for=condition=Ready pod/probe --timeout=180s
+kubectl --context $A -n p11-06-probe exec probe -- wget -q -T 5 -O- http://store.$NS.svc.cluster.local:8080/t1/balance; echo "exit code: $?"
+pod/probe created
+pod/probe condition met
+wget: download timed out
+command terminated with exit code 1
+exit code: 1
+
+$ kubectl --context $A -n $NS delete networkpolicy default-deny allow-router
+kubectl --context $A -n p11-06-probe exec probe -- wget -q -T 5 -O- http://store.$NS.svc.cluster.local:8080/t1/balance; echo "exit code: $?"
+kubectl --context $A apply -f cellstack.yaml | grep networkpolicy
+kubectl --context $A -n p11-06-probe exec probe -- wget -q -T 5 -O- http://store.$NS.svc.cluster.local:8080/t1/balance; echo "exit code: $?"
+networkpolicy.networking.k8s.io "default-deny" deleted from p11-06-cell namespace
+networkpolicy.networking.k8s.io "allow-router" deleted from p11-06-cell namespace
+t1 balance 100
+exit code: 0
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-router created
+wget: download timed out
+command terminated with exit code 1
+exit code: 1
+
+## step 10h (deliberate): a tenant the router does not know, and a request with no tenant, get no cell
+$ req t9
+curl -4 -s -m 5 -o /dev/null -w 'no x-tenant header -> %{http_code}\n' "http://localhost:$PORT/balance"
+newlog
+t9 /balance -> 404 cell= | no cell for this tenant 
+no x-tenant header -> 404
+tenant=t9 upstream=- code=404 flags=- detail=direct_response
+tenant=- upstream=- code=404 flags=- detail=direct_response
+
+## step 10i (deliberate): cell b is stopped; its tenants fail and cell a's do not
+$ docker stop $CB-control-plane
+p11-06-cell-b-control-plane
+
+$ for t in t1 t2 t3 t4; do req $t; done
+newlog
+echo "tenants answered: $(for t in t1 t2 t3 t4; do code_is $t 200 && echo $t; done | grep -c .) of 4"
+t1 /balance -> 200 cell=a | t1 balance 100 
+t2 /balance -> 200 cell=a | t2 balance 200 
+t3 /balance -> 503 cell=b | no healthy upstream
+t4 /balance -> 503 cell=b | no healthy upstream
+tenant=t1 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t2 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t3 upstream=cell_b code=503 flags=UH detail=no_healthy_upstream
+tenant=t4 upstream=cell_b code=503 flags=UH detail=no_healthy_upstream
+tenants answered: 2 of 4
+
+## step 10j: cell b is started again and still holds its tenants' data
+$ docker start $CB-control-plane
+p11-06-cell-b-control-plane
+
+$ kubectl --context $B wait --for=condition=Ready node --all --timeout=120s
+for t in t1 t2 t3 t4; do req $t; done
+node/p11-06-cell-b-control-plane condition met
+t1 /balance -> 200 cell=a | t1 balance 100 
+t2 /balance -> 200 cell=a | t2 balance 200 
+t3 /balance -> 200 cell=b | t3 balance 300 
+t4 /balance -> 200 cell=b | t4 balance 400 
+
+## step 10k: shuffle sharding is arithmetic: how many tenants share every worker, enumerated
+$ python3 -I - <<'PY'
+from itertools import combinations
+from math import comb
+W, K = 8, 2
+shards = list(combinations(range(W), K))
+print(f"{W} workers, shards of {K}: {len(shards)} shuffle shards, C({W},{K})")
+bad = shards[0]
+share = {}
+for s in shards:
+    n = len(set(s) & set(bad))
+    share[n] = share.get(n, 0) + 1
+print("one shard per tenant; a bad tenant takes down its two workers; every other shard shares:")
+for n in sorted(share, reverse=True):
+    print(f"  {n} of its workers with the bad tenant's shard: {share[n]} of {len(shards)} shards")
+pairs = [(a, b) for a in shards for b in shards]
+same = sum(1 for a, b in pairs if a == b)
+print(f"two tenants given a shard at random hold the same one: {same} of {len(pairs)} pairs, 1 in {len(pairs) // same}")
+print(f"plain sharding, {W // K} shards of {K} workers: the bad tenant takes down 1 of {W // K} shards, {100 / (W // K):.1f}% of tenants")
+print(f"shuffle sharding: {100 / len(shards):.1f}% of tenants lose both workers; the rest keep at least one")
+W, K = 100, 5
+print(f"{W} workers, shards of {K}: {comb(W, K):,} shuffle shards")
+PY
+8 workers, shards of 2: 28 shuffle shards, C(8,2)
+one shard per tenant; a bad tenant takes down its two workers; every other shard shares:
+  2 of its workers with the bad tenant's shard: 1 of 28 shards
+  1 of its workers with the bad tenant's shard: 12 of 28 shards
+  0 of its workers with the bad tenant's shard: 15 of 28 shards
+two tenants given a shard at random hold the same one: 28 of 784 pairs, 1 in 28
+plain sharding, 4 shards of 2 workers: the bad tenant takes down 1 of 4 shards, 25.0% of tenants
+shuffle sharding: 3.6% of tenants lose both workers; the rest keep at least one
+100 workers, shards of 5: 75,287,520 shuffle shards
+
+## step 10l: move t2 to cell b, part 1: a write lands in cell a, then the router drains t2
+$ kubectl --context $A -n $NS exec deploy/store -- sh -c "echo 't2 order 1002' >> /data/t2/orders"
+req t2 /orders
+mkroutes "t1=a t2=drain t3=b t4=b"
+route_of t2
+t2 /orders -> 200 cell=a | t2 order 1001 t2 order 1002 
+- match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
+direct_response: {status: 503, body: {inline_string: "tenant t2 is being moved, retry shortly\n"}}
+
+$ for t in t1 t2 t3 t4; do req $t; done
+newlog
+t1 /balance -> 200 cell=a | t1 balance 100 
+t2 /balance -> 503 cell= | tenant t2 is being moved, retry shortly 
+t3 /balance -> 200 cell=b | t3 balance 300 
+t4 /balance -> 200 cell=b | t4 balance 400 
+tenant=t1 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t2 upstream=- code=503 flags=- detail=direct_response
+tenant=t3 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t4 upstream=cell_b code=200 flags=- detail=via_upstream
+
+## step 10m (deliberate): the route flipped before the copy sends t2 to a cell that has no data for it
+$ mkroutes "t1=a t2=b t3=b t4=b"
+route_of t2
+- match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
+route: {cluster: cell_b, prefix_rewrite: "/t2/"}
+response_headers_to_add: [{header: {key: x-cell, value: "b"}}]
+
+$ req t2 /orders
+mkroutes "t1=a t2=drain t3=b t4=b"
+route_of t2
+t2 /orders -> 404 cell=b | <HTML><HEAD><TITLE>404 Not Found</TITLE></HEAD> <BODY><H1>40
+- match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
+direct_response: {status: 503, body: {inline_string: "tenant t2 is being moved, retry shortly\n"}}
+
+## step 10n: move t2 to cell b, part 2: copy the tenant's files, then compare a checksum of the tree on both sides
+$ kubectl --context $A -n $NS exec deploy/store -- tar -C /data -cf - t2 | kubectl --context $B -n $NS exec -i deploy/store -- tar -C /data -xf -
+echo "tree of t2 in cell a: $(tree_sha $A)"
+echo "tree of t2 in cell b: $(tree_sha $B)"
+tree of t2 in cell a: 851b9b4f5810be2d
+tree of t2 in cell b: 851b9b4f5810be2d
+
+## step 10o: move t2 to cell b, part 3: flip the route, then remove the old copy
+$ mkroutes "t1=a t2=b t3=b t4=b"
+route_of t2
+- match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
+route: {cluster: cell_b, prefix_rewrite: "/t2/"}
+response_headers_to_add: [{header: {key: x-cell, value: "b"}}]
+
+$ for t in t1 t2 t3 t4; do req $t; done
+req t2 /orders
+kubectl --context $A -n $NS exec deploy/store -- rm -r /data/t2
+echo "cell a holds: $(kubectl --context $A -n $NS exec deploy/store -- ls /data | tr '\n' ' ')"
+echo "cell b holds: $(kubectl --context $B -n $NS exec deploy/store -- ls /data | tr '\n' ' ')"
+newlog
+t1 /balance -> 200 cell=a | t1 balance 100 
+t2 /balance -> 200 cell=b | t2 balance 200 
+t3 /balance -> 200 cell=b | t3 balance 300 
+t4 /balance -> 200 cell=b | t4 balance 400 
+t2 /orders -> 200 cell=b | t2 order 1001 t2 order 1002 
+cell a holds: t1 
+cell b holds: t2 t3 t4 
+tenant=t1 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t2 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t3 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t4 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t2 upstream=cell_b code=200 flags=- detail=via_upstream
+
+## step 10p: the footprint of both cells and the router
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p11-06-')
+NAME                          MEM USAGE / LIMIT
+p11-06-router                 15.85MiB / 256MiB
+p11-06-cell-b-control-plane   476.5MiB / 15.61GiB
+p11-06-cell-a-control-plane   552.4MiB / 15.61GiB
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=7
+full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+
+## step 10q: delete the router and both cells, then check the host for what they left behind
+$ docker rm -f $ROUTER
+kind delete cluster --name $CA 2>&1 | grep -E 'Deleted|Deleting'
+kind delete cluster --name $CB 2>&1 | grep -E 'Deleted|Deleting'
+echo "containers left: $(docker ps -a --format '{{.Names}}' | grep -c '^p11-06-')"
+echo "clusters of this lab left: $(kind get clusters 2>/dev/null | grep -c '^p11-06-')"
+p11-06-router
+Deleting cluster "p11-06-cell-a" ...
+Deleted nodes: ["p11-06-cell-a-control-plane"]
+Deleting cluster "p11-06-cell-b" ...
+Deleted nodes: ["p11-06-cell-b-control-plane"]
+containers left: 0
+clusters of this lab left: 0
