@@ -805,7 +805,7 @@ exceptions:
       RuntimeDefault seccomp, which `baseline` admits and the build then fails
       on. The lab deletes the namespace at the end.
     upstream: https://github.com/chainguard-forks/kaniko#readme
-    chapter: 07-delivery/08-image-builds-and-registries.md
+    chapter: 07-delivery/08-image-builds-and-registry-operations.md
     expires: 2027-06-30
 
   - namespace: p07-08-privileged
@@ -820,5 +820,5 @@ exceptions:
       every capability dropped except SETUID and SETGID; no Pod is privileged
       and nothing mounts a host path. The lab deletes the namespace at the end.
     upstream: https://github.com/moby/buildkit/blob/v0.35.2/docs/rootless.md
-    chapter: 07-delivery/08-image-builds-and-registries.md
+    chapter: 07-delivery/08-image-builds-and-registry-operations.md
     expires: 2027-06-30
