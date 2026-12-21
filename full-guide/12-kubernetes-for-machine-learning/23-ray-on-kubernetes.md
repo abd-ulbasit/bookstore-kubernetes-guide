@@ -108,7 +108,7 @@ and the step is named, or cited from upstream.
 
 | Threat | Control | Goes deeper |
 |---|---|---|
-| Any Pod that reaches the head runs code through the job API | NetworkPolicy by group label, a token, no LoadBalancer Service | Steps 3, 6 and 9; [12.04][c04], [02.06][c0206] |
+| Any Pod that reaches the head runs code through the job API, beside a head token that can patch Pods and delete the RayCluster | NetworkPolicy by group label, a token, no LoadBalancer Service | Steps 3, 6 and 9; [12.04][c04], [02.06][c0206] |
 | The operator's default ClusterRole reads Secrets in every namespace | Read the RBAC before the install, then install scoped to one namespace | Step 2 |
 | A Ray cluster left holding quota | `shutdownAfterJobFinishes`, `activeDeadlineSeconds`, idle termination | Step 9; [12.16][c16] |
 | The autoscaler runs past the team's quota | Kueue holds the extra Pods gated; the ClusterQueue is the cap | Steps 4 and 5 |
@@ -168,15 +168,16 @@ front of it.
 ## The three objects and when to use each
 
 KubeRay's chart installs four CRDs in the `ray.io` group: `RayCluster`,
-`RayJob`, `RayService` and `RayCronJob`, which is alpha and off. Two versions
-are served, `v1` and `v1alpha1`, and `v1` is the storage version. Step 2
-reads that from the CRD. Write new manifests against `ray.io/v1`.
+`RayJob`, `RayService` and `RayCronJob`, which is alpha and off.
+`RayCluster`, `RayJob` and `RayService` serve `v1` and `v1alpha1`, with `v1`
+stored; the alpha `RayCronJob` has `v1` only. Step 2 reads the `RayCluster`
+CRD. Write new manifests against `ray.io/v1`.
 
 | Object | Lives | Use it for | How it ends |
 |---|---|---|---|
 | `RayCluster` | Until you delete it | An interactive or shared cluster, and the autoscaling cluster of steps 4 and 5 | You delete it |
 | `RayJob` | One job | A batch job that needs Ray (steps 8 and 9) | `shutdownAfterJobFinishes: true` deletes the cluster |
-| `RayService` | As long as the application is served | A Ray Serve application that is designed to upgrade without downtime (step 10 saw no failed request in one run and one in another) | You delete it |
+| `RayService` | As long as the application is served | A Ray Serve application that is designed to upgrade without downtime (step 10 saw no failed request in one of five runs) | You delete it |
 
 A `RayJob` creates its own `RayCluster`, submits one job and removes the
 cluster when the job ends. The default `submissionMode` is `K8sJobMode`: the
@@ -279,6 +280,14 @@ autoscaling cluster: it sets `automountServiceAccountToken: true`, because
 the autoscaler sidecar calls the Kubernetes API. KubeRay's controller has
 reconcilers for a dedicated ServiceAccount, Role and RoleBinding for the
 autoscaler ([source][kr-controller]), and no other Ray Pod mounts a token.
+
+That token is least privilege for the autoscaler and still wide for code: the
+Role KubeRay v1.8.0 builds (`rbac.go`) lets the head patch any Pod in the
+namespace, including its labels, and delete its own RayCluster. Ray runs a
+submitted job's driver on the head by default, so anyone who can reach an
+open job API runs code beside that token. The sidecar needs the API, so keep
+the head token only on autoscaling clusters, and close the API with
+`authOptions` (step 9).
 
 ## The dashboard and job API: reachability and tokens
 
@@ -519,16 +528,16 @@ t4    deleted                       serving                       B
 ## Hands-on: Ray on a kind cluster
 
 The lab runs on a kind cluster of its own, with one control plane and two
-workers. It is CPU only, with no GPU, no NCCL and no real object storage, so
-it says nothing about GPU Pods, collectives (chapter 12.22
-<!-- link-later: 12.22 -->) or how fast shared storage is. The script is
+workers. It is CPU only, with no GPU, no NCCL and no real object storage, so it
+says nothing about GPU Pods, collectives
+([12.22](22-collectives-parallelism-and-the-gpu-fabric.md)) or how fast shared
+storage is. The script is
 [labs/12-23.sh](../examples/security-lab/labs/12-23.sh), the five Python
 drivers it bakes into the image are in
-[labs/12-23-app/](../examples/security-lab/labs/12-23-app/) and the
-recording is
-[evidence/12-23.txt](../examples/security-lab/evidence/12-23.txt). Every
-output block below is checked against the recording, in order, and a line
-that reads `# ...` marks lines left out.
+[labs/12-23-app/](../examples/security-lab/labs/12-23-app/) and the recording
+is [evidence/12-23.txt](../examples/security-lab/evidence/12-23.txt). Every
+output block below is checked against the recording, in order, and a line that
+reads `# ...` marks lines left out.
 
 The recording numbers its steps 1 to 15. This chapter groups them into 11
 steps, so the steps named in the earlier sections are these:
@@ -1210,12 +1219,13 @@ scale-up as a new slice of one Workload. The
 lists the requirements. In Kueue v0.21.1 the `ElasticJobsViaWorkloadSlices`
 gate is on by default, so the lab sets nothing for it.
 
-The autoscaler `env` values are the ones Kueue's guide recommends with a
-quota. The head has `num-cpus: "0"`, so no task runs on it. The head is the
-one Pod that mounts a token, because the autoscaler sidecar calls the API.
+The autoscaler `env` values are the ones Kueue's guide recommends with a quota.
+The head has `num-cpus: "0"`, so no task is scheduled on it (a job driver still
+runs there). The head is the one Pod that mounts a token, because the
+autoscaler sidecar calls the API.
 
-This manifest has no `authOptions`, so its job API is open to the group
-label, as step 6 shows. Step 9 and the Quick Reference add the token.
+This manifest deliberately has no `authOptions`, so that step 6 can show its
+job API open to the group label. Step 9 and the Quick Reference add the token.
 
 ```yaml
 apiVersion: ray.io/v1
@@ -1885,6 +1895,11 @@ spec:
   resources: {requests: {storage: 1Gi}}
 ```
 
+On the lab's local-path class the volume is world-writable, which is why no
+`fsGroup` is set. On a class that creates root-owned volumes, add
+`fsGroup: 100` to the head and worker Pod `securityContext`; this was not
+run.
+
 `train.yaml` in full. The head's `num-cpus: "0"` keeps tasks off it, the
 `submitterPodTemplate` gives the submitter the same baseline as the Ray Pods,
 and `activeDeadlineSeconds: 1500` bounds the whole job:
@@ -1993,7 +2008,11 @@ and one worker node held 3.6 GiB.
 Then the script deletes one worker with no grace period, a deliberate step:
 the worker dies in the middle of the run.
 
+`RC` is the RayJob's cluster name and `WK` is one of its workers:
+
 ```bash
+RC=$(kubectl -n p12-23-ray get rayjob train -o jsonpath="{.status.rayClusterName}")
+WK=$(kubectl -n p12-23-ray get pod -l ray.io/cluster=$RC,ray.io/node-type=worker -o jsonpath="{.items[0].metadata.name}")
 kubectl -n p12-23-ray delete pod $WK --grace-period=0 --force
 ```
 
@@ -2099,10 +2118,11 @@ class Hello:
 app = Hello.bind()
 ```
 
-The RayService has no queue label and no autoscaler, so Kueue did not count
-it. It also has no `authOptions`, so its job API is open to the group label,
-as step 6 shows for `elastic`. Step 9 and the Quick Reference add the token.
-Everything else follows the baseline. `hello-v1.yaml` in full:
+The RayService has no queue label and no autoscaler, so Kueue did not count it.
+It deliberately has no `authOptions`, to compare with step 9, so its job API is
+open to the group label, as step 6 shows for `elastic`. Step 9 and the Quick
+Reference add the token. Everything else follows the baseline. `hello-v1.yaml`
+in full:
 
 ```yaml
 apiVersion: ray.io/v1
@@ -2217,7 +2237,12 @@ hello-g4qpn-head-pxn47/ray-head                                current  1079 MiB
 hello-g4qpn-workers-worker-csmm5/ray-worker                    current   542 MiB  peak   547 MiB
 ```
 
+`RC1` is the cluster the RayService serves from, and `H` is its head (the
+`elastic` cluster is gone by this step):
+
 ```bash
+RC1=$(kubectl -n p12-23-ray get rayservice hello -o jsonpath="{.status.activeServiceStatus.rayClusterName}")
+H=$(kubectl -n p12-23-ray get pod -l ray.io/cluster=$RC1,ray.io/node-type=head -o jsonpath="{.items[0].metadata.name}")
 kubectl -n p12-23-ray exec $H -c ray-head -- python /opt/app/actor_demo.py create
 ```
 
@@ -2247,7 +2272,10 @@ hello-g4qpn-head-m4sd4 1/1 Running 0
 hello-g4qpn-workers-worker-csmm5 1/1 Running 0
 ```
 
+`H2` is the same head lookup, made after the delete:
+
 ```bash
+H2=$(kubectl -n p12-23-ray get pod -l ray.io/cluster=$RC1,ray.io/node-type=head -o jsonpath="{.items[0].metadata.name}")
 kubectl -n p12-23-ray exec $H2 -c ray-head -- python /opt/app/actor_demo.py look
 ```
 
@@ -2327,13 +2355,12 @@ answer v1     361 requests, first at +0s, last at +40s
 answer v2    1047 requests, first at +40s, last at +155s
 ```
 
-That is the zero downtime upgrade that Ray documents for a RayService. It
-is one run, and another run of the same script did not match it. The earlier
-recording (runner [run 50859527412][run-prev]) saw one failed request at
-+33 s and no answer from +33 s to +36 s, in 1,307 requests, and its
-recording does not show why. So read the upgrade as designed to avoid
-downtime, with a switch that can cost a request or a few seconds, and set
-your own client timeouts and retries for it.
+That is the zero downtime upgrade that Ray documents for a RayService, and
+this recording is the exception. Four of the five recordings of this script
+saw one failed request at the switch, at about +33 s, with no answer for 2 to
+3 s (runner [run 50859527412][run-prev] is the one committed earlier). This
+recording, the fifth, saw none, and none of them shows why. Read the upgrade
+as one that can cost a request, and set client timeouts and retries for it.
 
 ```bash
 kubectl -n p12-23-ray get raycluster --no-headers | awk '{print $1, $2}'
@@ -2412,9 +2439,12 @@ Size from the peak column and not from the request. The Train head asks for
 ([01.03][c0103]). The first limit of 2Gi left a margin of 226 MiB over that
 peak, which is why the lab uses 3Gi. Set your own limits from your own
 measurements, with a margin. The lab also sets `object-store-memory` to
-104857600 bytes (100 MiB) on the head and on each worker, and these peaks
-were measured with it. On a small machine, lower the worker count first, and
-budget for two clusters during a RayService upgrade, not for one.
+104857600 bytes (100 MiB) on the head and on each worker, and these peaks were
+measured with it. `object-store-memory` of 100 MiB is a lab setting to keep
+Pods small; it caps what tasks can share through the object store. Size it for
+your data and give `/dev/shm` an `emptyDir` with `medium: Memory` when you do
+(not run here). On a small machine, lower the worker count first, and budget
+for two clusters during a RayService upgrade, not for one.
 
 ## Cited, not run
 
@@ -2496,7 +2526,7 @@ Changing `spec.serveConfigV2` re-applies the Serve config in place. Changing
 `spec.rayClusterConfig` creates the pending cluster, and when it is ready the
 Serve Service moves to it and the old cluster is deleted. That is the
 zero downtime upgrade of step 10. It is designed to avoid downtime, and the
-lab saw no failed request in one run and one in another. The fields the
+lab saw no failed request in one of five runs. The fields the
 autoscaler owns do not start one.
 
 **Kueue.** Kueue wraps each Ray object in a Workload. The head and each
