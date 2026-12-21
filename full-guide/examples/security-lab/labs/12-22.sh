@@ -348,19 +348,19 @@ cat >ns.yaml <<YAML
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $NSR
+  name: p12-22-ranks
   labels: {pod-security.kubernetes.io/enforce: restricted, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/warn: restricted}
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $NSB
+  name: p12-22-base
   labels: {pod-security.kubernetes.io/enforce: baseline, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/warn: restricted}
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $NSF
+  name: p12-22-fabric
   labels: {pod-security.kubernetes.io/enforce: privileged, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/warn: restricted}
 YAML
 for n in $NSR $NSB $NSF; do cat >>ns.yaml <<YAML
