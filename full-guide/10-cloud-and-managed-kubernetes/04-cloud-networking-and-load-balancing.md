@@ -64,7 +64,8 @@ Kubernetes* (Pod Networking / Service Routing).
 > **Nothing in this chapter runs on AWS or AKS.** Their load balancer, DNS and
 > CNI behaviour is cited from each provider's documentation (checked
 > 2026-10-31, links under Further reading), not run. The cross-zone and Azure
-> load balancer notes are cited the same way, checked 2026-12-21. The GKE
+> load balancer notes are cited the same way, checked 2026-12-21 (the GKE
+> Service parameters page again on 2026-12-22). The GKE
 > notes say what was run on GKE 1.37.1-gke.1552000 (2026-11-04). What also
 > runs is on kind lab clusters: the dry-runs that show the Bookstore objects are
 > unchanged, one Service that shows what a cloud controller is asked to build,
@@ -671,7 +672,13 @@ it. Part 4d prints the binding with `docker port`. The tool also serves every
 kind cluster on the engine, not only the one you name. Run it on a machine you
 own that no other host can reach, which a laptop on a shared network is not.
 If you cannot be sure, block inbound traffic to the ephemeral port range with
-a host firewall. Stop the tool when you finish. The flags below turn Gateway
+a host firewall. Stop the tool when you finish. The proxy image is Envoy v1.33.2, published 2025-03-26. Envoy's last 1.33
+release is v1.33.14 (2025-12-10), and upstream backports security fixes only
+for versions released in the last 12 months ([Envoy release
+policy][envoy-releases-md]), so treat the proxy as unpatched. The latest
+Envoy was v1.40.2 (2026-10-27). All of this was checked on 2026-12-22. The
+tool picks the image, not the lab, and the cluster is disposable. The flags
+below turn Gateway
 API off, so the tool installs no CRDs, and turn the default Ingress off, so it
 handles Services only.
 
@@ -703,7 +710,12 @@ storefront-lb   LoadBalancer   10.96.7.237   <pending>     80/TCP    7s    app=s
 **With the controller.** The controller starts, and the same Service gets an
 address on the kind subnet (the Service was 8 seconds old at this check).
 Its status carries `ip`, `ipMode` and the port list. `ipMode` is `VIP` by
-default, and this controller writes `Proxy`. The field is stable in
+default, and this controller writes `Proxy`. With `VIP`, traffic is delivered
+to the node with the destination set to the load balancer's IP and port. With
+`Proxy`, the destination is the node's IP and node port, or the Pod's IP and
+port, and service implementations may use that to adjust routing
+([Service load balancer IP mode][k8s-lb-ipmode]). This emulator is a proxy,
+so it writes `Proxy`. The field is stable in
 Kubernetes 1.32 ([KEP-1860][kep-1860]). The cleanup finalizer keeps the
 Service in the API until the controller has removed its container. The events
 show the two steps, `docker inspect` shows the privilege from the previous
@@ -765,7 +777,9 @@ Service gets an address anyway. The source range `10.0.0.0/16` is enforced,
 and a client outside it is reset. The tool enforces the range with a
 source-prefix match on the Envoy listener (`proxy.go` in v0.12.0), so a
 client outside the range matches no filter chain. This step fails on
-purpose. Widening the
+purpose. Both attempts end in the same reset, so the recording does not
+separate the two causes. The first rests on `proxy.go`, the second on the
+empty node port (Envoy lists the backend as `worker:0`). Widening the
 range to the kind subnet does not help, because the Service has no node port
 for Envoy to send to. Envoy still lists the worker as healthy, since its
 check goes to the kube-proxy health port, 10256, and not to the traffic port.
@@ -816,7 +830,10 @@ the control plane `node.kubernetes.io/exclude-from-external-load-balancers`
 ([labels and taints][k8s-exclude]), so Envoy starts with one backend. Removing
 the label, as the cloud-provider-kind README describes, adds the control
 plane. The lab then sends 20 requests under `Cluster` and counts them per
-node. Both nodes are healthy, and the split is 10 and 10. `$LB2` is the
+node. Both nodes are healthy, and the split is 10 and 10. The tool configures
+Envoy with a random choice (`lb_policy: RANDOM` in `proxy.go`, v0.12.0), so
+another run can give 11 and 9. The point is that both nodes receive
+connections. `$LB2` is the
 `lb-demo` address, and `$CP` is the control-plane node's name.
 
 ```sh
@@ -854,17 +871,17 @@ cluster_IPv4_80_TCP::control-plane:32310::cx_total::10
 cluster_IPv4_80_TCP::worker:32310::cx_total::10
 ```
 
-Under `Local`, the health-check node port comes from the Service, and the lab
-reads it into `$HCP`. The control plane has no `storefront` Pod, so it
-answers 503 and Envoy marks it failed. The worker answers 200, and all 20
-requests go to the worker. The by-hand probe of that node port is in
-[Part 02 ch.07](../02-networking/07-service-data-path.md), and the source IP
-trade-off is in [Part 02 ch.02](../02-networking/02-services.md). Neither is
-repeated here.
+Under `Local`, the health-check node port comes from the Service. The control
+plane has no `storefront` Pod, so that port answers 503 and Envoy marks the
+node failed. The worker answers 200, and all 20 requests go to the worker.
+[Part 02 ch.07](../02-networking/07-service-data-path.md) probes the node
+port by hand and shows the 503 and the 200. This step shows the load
+balancer's view of the same check. The source IP trade-off is in
+[Part 02 ch.02](../02-networking/02-services.md), and neither is repeated
+here.
 
 ```sh
 kubectl -n p10-04-lb-app patch svc lb-demo --type merge -p '{"spec":{"externalTrafficPolicy":"Local"}}'
-for n in "$cp_ip" "$wk_ip"; do printf '%s ' "$n"; curl -s -m 5 -o /dev/null -w 'HTTP %{http_code}\n' "http://$n:$HCP/healthz"; done | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
 curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
 curl -s -m 5 -X POST "http://$LB2:10000/reset_counters"; for i in $(seq 20); do curl -s -m 5 -o /dev/null "http://$LB2/hostname"; done
 curl -s -m 5 "http://$LB2:10000/clusters" | grep '::cx_total::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
@@ -873,12 +890,6 @@ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::cx_total::' | sed "s/$cp_ip/
 <!-- gate: output -->
 ```
 service/lb-demo patched
-```
-
-<!-- gate: output -->
-```
-control-plane HTTP 503
-worker HTTP 200
 ```
 
 <!-- gate: output -->
@@ -1117,8 +1128,8 @@ load balancer containers left: 0
   "shared"` in the cloud provider configuration, and the default,
   `servicenodeport`, is one probe per Service. Whether an AKS user can change
   that setting was not checked. When every probe fails, the load balancer
-  sends no new flows, and established TCP flows continue
-  ([custom probes][azure-probe]).
+  sends no new flows, and established TCP flows continue when the pool has
+  more than one back-end instance ([custom probes][azure-probe]).
   **Application Gateway for Containers (AGC)** is configured by the ALB
   Controller from Ingress and Gateway API objects. It is not the AGIC add-on,
   and its annotations differ. An AGC Ingress uses
@@ -1203,21 +1214,26 @@ The Kubernetes API does not say how a cloud load balancer checks its backends,
 so each provider decides ([Kubernetes Services][k8s-svc]). The Kubernetes side
 is what [step 4a][step-4a] showed. With `externalTrafficPolicy: Local` the
 health check answers per node, and the exclude label removes a node from the
-backend list. Zone preference inside the cluster is a separate field,
+backend list. Zone preference inside the cluster is the field
 `trafficDistribution: PreferSameZone`, taught in
 [Part 02 ch.02](../02-networking/02-services.md#step-6i-trafficdistribution-the-hints-and-where-requests-land).
-It is not repeated here.
+On GKE the same field also turns on zonal affinity for an internal
+LoadBalancer Service, as the table shows. The in-cluster test is not repeated
+here.
 
 | Load balancer | Default | Knob | What is metered |
 |---|---|---|---|
 | [AWS NLB][aws-nlb-cz] | Off | `load_balancing.cross_zone.enabled` | EC2 data transfer when on |
+| [AWS NLB][aws-nlb-attr] zone routing of client DNS | Not stated on the page read | `dns_record.client_routing_policy`: `availability_zone_affinity` (100 percent zonal affinity), `partial_availability_zone_affinity` (85 percent) or `any_availability_zone` (0 percent) | Not stated on the pages read |
 | [AWS ALB][aws-elb-how] | On at the load balancer | Off per target group | Not stated on the pages read |
 | Cloud Load Balancing internal passthrough, [zonal affinity][gcp-zonal], a backend service you manage | Ignores zones (`ZONAL_AFFINITY_DISABLED`) | `ZONAL_AFFINITY_STAY_WITHIN_ZONE` or `ZONAL_AFFINITY_SPILL_CROSS_ZONE` on the backend service | Inter-zone transfer |
-| GKE internal LoadBalancer Service, [zonal affinity][gke-svc-lb] | Not stated on the page read | Needs GKE subsetting. GKE sets `ZONAL_AFFINITY_SPILL_CROSS_ZONE` with spillover ratio 0.0 on the backend service it manages | Not stated on the pages read |
+| GKE internal LoadBalancer Service, [zonal affinity][gke-lb-params] | Not stated on the page read | `spec.trafficDistribution: PreferSameZone` on the Service. It needs GKE subsetting. GKE sets `ZONAL_AFFINITY_SPILL_CROSS_ZONE` with spillover ratio 0.0 on the backend service it manages | Not stated on the pages read |
 | GKE external, [weighted][gke-svc-lb] | Off | `networking.gke.io/weighted-load-balancing: pods-per-node` | Not stated on the pages read |
 | [Azure Standard LB][azure-lb-az] | Zone-redundant front end sends to healthy back ends in any zone | None on the page read | Not stated on the pages read |
 
-Three notes on the table. On AWS, the controller sets the NLB attribute from a
+The `dns_record.client_routing_policy` row is AWS's counterpart to the GCP
+zonal affinity rows. It is cited from the NLB page, not run. Three notes on
+the table. On AWS, the controller sets the NLB attribute from a
 Service annotation (a fragment, applied to your own Service):
 
 ```yaml
@@ -1228,11 +1244,14 @@ metadata:
 ```
 
 The Cloud Load Balancing row is the plain setting, for a backend service you
-own. A GKE user cannot set `STAY_WITHIN_ZONE` on the backend
-service that GKE manages. For a GKE internal LoadBalancer Service, zonal
-affinity needs GKE subsetting, and GKE sets `ZONAL_AFFINITY_SPILL_CROSS_ZONE`
-with a spillover ratio of 0.0. The page read does not name the field or
-annotation that turns it on, so this chapter does not either. Weighted load
+own. GKE manages the backend service of a GKE internal LoadBalancer Service
+and sets `ZONAL_AFFINITY_SPILL_CROSS_ZONE` with a spillover ratio of 0.0, so
+ask for zonal affinity through the Service, not the backend service. The
+switch is `spec.trafficDistribution: PreferSameZone`, the field of
+[02.02 step 6i](../02-networking/02-services.md#step-6i-trafficdistribution-the-hints-and-where-requests-land).
+It needs GKE subsetting, which is on by default from GKE 1.36. The page lists
+it as Preview from GKE 1.33.3-gke.1392000 and generally available from GKE 1.36
+([GKE Service parameters][gke-lb-params]). Weighted load
 balancing needs `externalTrafficPolicy: Local`, GKE 1.31.0-gke.1506000 or
 later, and a backend-service-based external passthrough load balancer, which
 GKE 1.37 and later creates by default ([GKE LoadBalancer
@@ -1246,7 +1265,7 @@ contains the back-end instance" ([Azure availability zones][azure-lb-az]).
 transfer charges ([AWS target groups][aws-tg-cz]). The dollar figures are in
 [14.08](../14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md). Google
 lists USD 0.01 per GiB between zones of a region in one VPC network, and
-prices GKE traffic between nodes in a region as VM-to-VM
+prices data transfer to GKE in the same region as VM-to-VM traffic
 ([network pricing][gcp-net-price]). Azure's bandwidth page lists data transfer
 within the same Availability Zone as free and shows no inter-zone row
 ([Azure bandwidth][azure-bw]). This chapter quotes no AWS or Azure per-GB
@@ -1257,10 +1276,12 @@ to targets in its own zone, so a zone with few Pods gives each of them a
 larger share. Question 8 works AWS's own example. Cross-zone off at the load
 balancer does not stop the second hop inside the cluster. With
 `externalTrafficPolicy: Cluster`, kube-proxy can forward a connection to a Pod
-in another zone, and that hop is a separate cross-zone charge. `Local`, IP
-targets or `trafficDistribution` avoid it. See
-[02.02](../02-networking/02-services.md) for the hop, the SNAT and
-`trafficDistribution`. This chapter did not run it. When a zone has no healthy
+in another zone, and that hop is a separate cross-zone charge. `Local` sends
+only to node-local endpoints ([Kubernetes virtual IPs][k8s-vips]), and an AWS
+NLB with IP targets sends straight to the Pod IP, with no extra hop through
+the worker nodes ([AWS Load Balancer Controller][aws-lb-svc]). See
+[02.02](../02-networking/02-services.md) for the hop and the SNAT. This
+chapter did not run it. When a zone has no healthy
 target, an NLB removes that zone's address from DNS ([AWS NLB health
 checks][aws-nlb-hc]). For zone design in a managed cluster, see
 [10.01](01-managed-kubernetes-model.md).
@@ -1372,7 +1393,7 @@ curl -s -m 5 "http://<LB-IP>:10000/clusters" | grep '::health_flags::'
 # Cross-zone and Azure probes, cited and not run (cross-zone section):
 #   AWS NLB cross-zone, a Service annotation, off by default:
 #   service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
-#   GKE internal LB Service: zonal affinity needs GKE subsetting.
+#   GKE internal LB Service: spec.trafficDistribution: PreferSameZone (needs GKE subsetting).
 #   Azure Standard LB probe settings, as Service annotations:
 #   service.beta.kubernetes.io/azure-load-balancer-health-probe-protocol
 #   service.beta.kubernetes.io/azure-load-balancer-health-probe-request-path
@@ -1559,6 +1580,12 @@ Checklist:
   [Docker daemon security][docker-security],
   [AWS how Elastic Load Balancing works][aws-elb-how],
   [AWS NLB cross-zone][aws-nlb-cz],
+  [AWS NLB attributes][aws-nlb-attr],
+  [AWS Load Balancer Controller Service annotations][aws-lb-svc],
+  [GKE LoadBalancer Service parameters][gke-lb-params] (read again 2026-12-22),
+  [Envoy releases][envoy-releases] and
+  [Envoy release policy][envoy-releases-md] (both checked 2026-12-22),
+  [Kubernetes Service load balancer IP mode][k8s-lb-ipmode],
   [AWS target group attributes][aws-tg-cz],
   [AWS NLB health checks][aws-nlb-hc],
   [AWS ALB health checks][aws-alb-hc],
@@ -1606,6 +1633,10 @@ Checklist:
 [k8s-vips]: https://kubernetes.io/docs/reference/networking/virtual-ips/
 [k8s-exclude]: https://kubernetes.io/docs/reference/labels-annotations-taints/#node-kubernetes-io-exclude-from-external-load-balancers
 [aws-nlb-cz]: https://docs.aws.amazon.com/elasticloadbalancing/latest/network/network-load-balancers.html#cross-zone-load-balancing
+[aws-nlb-attr]: https://docs.aws.amazon.com/elasticloadbalancing/latest/network/network-load-balancers.html#load-balancer-attributes
+[envoy-releases]: https://github.com/envoyproxy/envoy/releases
+[envoy-releases-md]: https://github.com/envoyproxy/envoy/blob/main/RELEASES.md
+[k8s-lb-ipmode]: https://kubernetes.io/docs/concepts/services-networking/service/#load-balancer-ip-mode
 [aws-elb-how]: https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/how-elastic-load-balancing-works.html#cross-zone-load-balancing
 [aws-tg-cz]: https://docs.aws.amazon.com/elasticloadbalancing/latest/network/edit-target-group-attributes.html#target-group-cross-zone
 [aws-cur]: https://docs.aws.amazon.com/cur/latest/userguide/cur-data-transfers-charges.html
