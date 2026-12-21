@@ -67,6 +67,11 @@ def test_an_empty_prefix_is_refused():
         s3_sweep.main(["lab-bucket", "", "--older-than-days", "1"], s3=object())
 
 
+def test_a_negative_age_is_refused():
+    with pytest.raises(SystemExit):
+        s3_sweep.main(["lab-bucket", "tmp/", "--older-than-days", "-1"], s3=object())
+
+
 def test_the_client_retries_slowdown_and_gets_the_answer(s3):
     left = [2]
 

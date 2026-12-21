@@ -166,7 +166,7 @@ diff "$OPS/bash/archive-old.sh" bug-bash/archive-old.sh; bats bug-bash/test 2>&1
 CMD
 
 echo '## part A, Python: the client patterns with the API faked at the client boundary'
-echo '## step 10: pytest, 23 tests, no cluster and no network'
+echo '## step 10: pytest, 24 tests, no cluster and no network'
 run <<'CMD'
 python -m pytest -q -p no:cacheprovider "$OPS/python/tests"
 CMD
@@ -487,7 +487,7 @@ done
 run <<'CMD'
 kubectl get jobs -A -l ops.bookstore.example/keep --no-headers -o custom-columns=NAMESPACE:.metadata.namespace,JOB:.metadata.name; kubectl get pods -A -l 'job-name in (old-1,old-2,old-3)' --no-headers | wc -l | tr -d ' '
 CMD
-expect 'three old Jobs are gone with their Pods' "[ \"\$(kubectl get jobs -A -l ops.bookstore.example/keep --no-headers | wc -l | tr -d ' ')\" = 4 ]"
+expect 'three old Jobs are gone with their Pods' "[ \"\$(kubectl get jobs -A -l ops.bookstore.example/keep --no-headers | wc -l | tr -d ' ')\" = 4 ] && [ \"\$(kubectl get pods -A -l 'job-name in (old-1,old-2,old-3)' --no-headers | wc -l | tr -d ' ')\" = 0 ]"
 expect 'keep-1, fresh-1, running-1 and old-4 survived' "kubectl get job keep-1 fresh-1 running-1 -n p08-08-a && kubectl get job old-4 -n p08-08-other"
 
 echo '## step 24 (deliberate): someone labels a namespace the Role does not cover, and the cleaner is refused there'
