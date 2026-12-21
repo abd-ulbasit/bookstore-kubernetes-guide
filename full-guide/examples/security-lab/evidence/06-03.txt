@@ -1096,7 +1096,7 @@ Deleted nodes: ["p06-03-collector-control-plane" "p06-03-collector-worker"]
 # filter, so the own time of each hop has a known answer. The Collector's debug exporter
 # printed the spans; the chapter's Tempo was not used. All spans come from one node, so
 # they share one clock.
-# What did not work before this recording (two earlier runs, both on runners):
+# What did not work before this recording (four earlier runs, all on runners):
 #  - The first run's request lines ran together: curl reads a -w format file with its line
 #    ends removed, so every line of timing.fmt now ends in \n. With no request ID the helper
 #    found no spans, five checks failed, and the ledger had nothing to print.

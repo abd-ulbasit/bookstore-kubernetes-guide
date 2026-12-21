@@ -218,14 +218,17 @@ runner by running `examples/security-lab/labs/06-03-timing.sh`. The script
 makes its own one-node kind cluster, so these steps need none of steps 1 to
 9. They need `docker`, because kind runs its node as a container, and
 `curl`, `openssl` and `sha256sum` (or `shasum`). The run is
-[run 50843545873](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50843545873),
+[run 50851978913](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50851978913),
 attempt 1, and it exited 0 with six checks passing. The fourth header in the
 transcript lists the runner: Ubuntu 26.04.1 LTS, a machine with 4 vCPU, and
 Docker 29.4.2. It also lists OpenSSL 3.5.5, Envoy v1.40.2, Collector 0.167.0
-and curl 8.10.1, and what two earlier runs found. The first run lost the line
+and curl 8.10.1, and what four earlier runs found. The first run lost the line
 ends of the curl format file, so its helpers found no spans, and one of its
-checks passed on empty numbers. The second run passed, and differs from the
-recording only in the line that prints how long the spans took to arrive.
+checks passed on empty numbers. The second run was the same script without
+the line that prints how long the spans took to arrive, and the third added
+that line. The fourth got curl exit code 7 in step 10b. After a review the
+label of the check of each hop's own time changed, and this recording
+replaced the third run's.
 
 ### 0. Prerequisites (self-bootstrapping)
 
@@ -3008,6 +3011,9 @@ firstbyte   %{time_starttransfer}\n
 total       %{time_total}\n
 ```
 
+`%header{name}` was added in curl 7.84.0, and the lab image has 8.10.1. On an
+older curl the request line would not work, so check `curl --version` first.
+
 Then the curl run, which writes the file's fields for one request:
 
 ```bash
@@ -3031,7 +3037,8 @@ each phase is a difference of two fields:
 - DNS lookup: `namelookup`.
 - TCP connect: `connect` minus `namelookup`.
 - TLS handshake: `appconnect` minus `connect`.
-- Request sent: `pretransfer` minus `appconnect`.
+- Request sent: `pretransfer` minus `appconnect`. The manual does not name
+  this interval, so calling it "request sent" is the lab's reading.
 - Wait for the first byte: `firstbyte` minus `pretransfer`.
 
 The manual does not say what the times are on a reused connection. Step 10f
@@ -3060,6 +3067,11 @@ intervals overlap, so subtract the length of their union, not the sum of their
 durations. A child that outlives its parent, or runs detached, breaks the
 formula too. This lab has none of these, so it did not test them. That caveat
 is the author's reasoning, not a cited source.
+
+The helpers read the debug exporter's text output. Its README warns that the
+output format is not guaranteed and may change at any time, so the helpers
+are tied to Collector 0.167.0. For real use, read spans from the trace
+backend's API.
 
 The spans reach the Collector in batches, not at once. The script polled once
 a second, and all five spans had arrived 5 seconds after the response. The
@@ -3092,8 +3104,8 @@ spans that carry it, and the span count:
 The script then checks that the trace has five spans from three services, and
 that each hop's own time is between 90 percent of its injected delay and the
 delay plus 40 ms. The bound is loose on the low side on purpose: payments'
-own time can read a little under its 120 ms delay (two earlier recordings of
-this lab read 119.6 and 119.5 ms):
+own time can read a little under its 120 ms delay (an earlier recording
+read 119.6 ms and 119.5 ms in two of its requests, and another read 119.4):
 
 <!-- gate: output -->
 ```
@@ -3211,14 +3223,19 @@ Three things to read in it:
   `connect` and `appconnect`, so the ledger raises each time to the one
   before it. The reused request's "request sent" is then `pretransfer` minus
   `namelookup`: 0.145 - 0.042 = 0.1 ms.
-- The own times barely move: 31.4, 31.4 and 30.2 ms for the storefront, 61.4,
-  61.4 and 61.3 for orders, and 120.6, 121.4 and 120.5 for payments.
-- The two gaps between proxies fall from 1.1 and 1.2 ms in the first request
-  to 0.3 and 0.4 ms in the reused one. The middle request has 0.9 and 0.5.
-  Each column is one request, so a difference under a millisecond may be
-  noise. The lab did not look inside Envoy, so it does not show why the gaps
-  fall. A pooled connection between the proxies would fit, but the lab did
-  not look at it, so it does not show that either.
+- The own times of orders and payments barely move: 61.4, 61.4 and 61.3 ms
+  for orders, and 120.6, 121.4 and 120.5 for payments. The storefront's
+  falls by 1.2 ms, from 31.4 and 31.4 to 30.2. Earlier recordings of this lab
+  showed no such fall (30.4 against 30.3 in one, 30.4 against 30.2 in
+  another), which points to noise.
+- The wait for the first byte falls by 3.3 ms, from 216.3 to 213.0. The two
+  gaps between proxies account for about 1.6 ms of it: they fall from 1.1
+  and 1.2 ms in the first request to 0.3 and 0.4 ms in the reused one. The
+  middle request has 0.9 and 0.5. The storefront's own time accounts for
+  1.2 ms. Each column is one request, so a difference under a millisecond may
+  be noise. The lab did not look inside Envoy, so it does not show why the
+  gaps fall. A pooled connection between the proxies would fit, but the lab
+  did not look at it, so it does not show that either.
 
 ### 10g. Footprint and cleanup {#timing-cleanup}
 
@@ -3584,31 +3601,32 @@ Checklist:
 
     </details>
 
-11. **curl reports 221.3 ms in total and the first span lasts 213.4 ms. Where
-    are the other 7.9 ms, and why is none of it in a trace? (Step 10e.)**
+11. **curl reports 222.1 ms in total and the first span lasts 215.7 ms. Where
+    are the other 6.4 ms, and why is none of it in a trace? (Step 10e.)**
     <details><summary>Show answer</summary>
 
-    DNS (1.4 ms), TCP connect (0.4 ms) and TLS handshake (5.4 ms) come before
-    the first span. Request sent (0.1 ms), outside every span (0.6 ms) and the
-    body (0.0 ms) make up the rest: 1.4 + 0.4 + 5.4 + 0.1 + 0.6 + 0.0 = 7.9.
-    None is in a trace, because the proxies started their spans when the
-    request arrived.
+    DNS (1.1 ms), TCP connect (0.4 ms) and TLS handshake (4.2 ms), 5.7 ms
+    together, come before the first span. Request sent (0.1 ms), outside every
+    span (0.5 ms) and the body (0.1 ms) make up the rest: 1.1 + 0.4 + 4.2 +
+    0.1 + 0.5 + 0.1 = 6.4. None is in a trace, because the proxies started
+    their spans when the request arrived.
 
     </details>
 
-12. **In step 10f the own times of the reused request match the first
-    request's, but the gaps between proxies fall from 1.3 and 1.6 ms to
-    0.5 ms. What does the ledger show, and what does it not show? (Step
-    10f.)**
+12. **In step 10f the wait for the first byte falls from 216.3 to 213.0 ms on
+    the reused connection, and the gaps between proxies fall from 1.1 and
+    1.2 ms to 0.3 and 0.4 ms. What does the ledger show, and what does it not
+    show? (Step 10f.)**
     <details><summary>Show answer</summary>
 
-    It shows that the saving is in the self time of the client spans, the
-    connect and transfer between two proxies, and not in the proxies' own
-    time. It does not show why. Each column is one request, so a difference
-    under a millisecond may be noise. The middle request had 1.1 and 1.3 ms,
-    close to the first, so the lab does not isolate a pooled connection as the
-    cause. The lab did not look inside Envoy's pool, so a pool would fit the
-    numbers, and that is all that can be said.
+    The wait fell 3.3 ms. About 1.6 ms of it is in the two gaps, the connect
+    and transfer between two proxies, and 1.2 ms is in the storefront's own
+    time, so the saving is not only in the client spans. It does not show why.
+    Each column is one request, so a difference under a millisecond may be
+    noise. The middle request had 0.9 and 0.5 ms, and earlier recordings
+    showed no fall in the storefront's own time. The lab did not look inside
+    Envoy's pool, so a pool would fit the gaps, and that is all that can be
+    said.
 
     </details>
 
