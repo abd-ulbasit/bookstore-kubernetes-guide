@@ -464,7 +464,13 @@ case len(found) == 1:
 One match is adopted and nothing is created. No match creates as usual. Two
 matches are refused with the reason `AmbiguousAdoption`, because a guess could
 attach the object to the wrong bucket. The tag carries the namespace, so a
-CloudBucket in another namespace writes a different tag and does not match. A
+CloudBucket in another namespace of the same cluster writes a different tag and
+does not match. It does not carry the cluster: dev, staging and prod clusters
+that write into one cloud account can each hold `shop/books`, and with
+`adoptExisting` one cluster can adopt another's bucket or see
+`AmbiguousAdoption`. For an account shared by more than one cluster, put a
+cluster identifier in the tag value, from a `--cluster-id` flag or the UID of
+the `kube-system` namespace. This lab's controller does not do that. A
 unit test with a bucket tagged for another owner shows it is ignored. No
 cluster step runs a tenant claiming another tenant's bucket.
 
@@ -548,7 +554,9 @@ limiter (5 ms up to 1000 s) and an overall token bucket (10 queries a second,
 burst 100) ([client-go v0.37.2][drl]). controller-runtime uses it only when
 the priority queue is switched off. The priority queue is on by default, and
 with it and no `Options.RateLimiter` the controller gets the per-item limiter
-alone, with no overall bucket ([`controller.go` at v0.25.3][crl]).
+alone, with no overall bucket ([`controller.go` at v0.25.3][crl]). Chapter
+[11.14][c14] quotes client-go's `DefaultTypedControllerRateLimiter`, which
+controller-runtime v0.25.3 applies only with the priority queue off.
 
 This controller sets a per-item exponential limiter of its own, with a base of
 500 ms and a cap of 30 s, and spreads each wait between half and the whole of
@@ -609,7 +617,7 @@ Each cell is a statement from the pages listed after the table.
 | Project | Delete | Drift | Adopt an existing resource | Cloud ID |
 |---|---|---|---|---|
 | ACK | `services.k8s.aws/deletion-policy`: `delete` (default) or `retain` | Every 10 hours by default. `reconcile.defaultResyncPeriod` sets it | `services.k8s.aws/adoption-policy`: `adopt` or `adopt-or-create`, behind the ResourceAdoption gate | `status.ackResourceMetadata.arn` |
-| Config Connector | Deleted by default. The annotation `cnrm.cloud.google.com/deletion-policy: abandon` keeps it | Periodic, after a jittered interval. The annotation `cnrm.cloud.google.com/reconcile-interval-in-seconds` overrides it | An optional, immutable `spec.resourceID` acquires an existing resource | Not stated in the docs read |
+| Config Connector | Deleted by default. The annotation `cnrm.cloud.google.com/deletion-policy: abandon` keeps it | Periodic, after a jittered interval. The annotation `cnrm.cloud.google.com/reconcile-interval-in-seconds` overrides it | An optional, immutable `spec.resourceID` acquires an existing resource | `spec.resourceID`; some resources also expose `status.externalRef`, per resource (see each resource's reference page) |
 | Azure Service Operator | `serviceoperator.azure.com/reconcile-policy`: `manage` (default), `skip` or `detach-on-delete` | `AZURE_SYNC_PERIOD` (`azureSyncPeriod` in Helm), 1h by default | Adopts by default a resource with the same name in the same resource group, and updates it to match the spec | The annotation `serviceoperator.azure.com/resource-id`, the ARM resource ID |
 | Crossplane | `deletionPolicy` on legacy managed resources: `Delete` (default) or `Orphan` | The managed reconciler polls every 1 minute by default. Providers may set their own | `managementPolicies` (beta, default `*`). `Observe` only observes | The annotation `crossplane.io/external-name` |
 
@@ -630,7 +638,8 @@ Sources, checked 2026-12-21:
 Three notes on the table. The ACK adoption docs call `AdoptedResource` no
 longer the recommended approach, so the table names the annotation instead.
 The annotation sits behind the ResourceAdoption gate. The Config Connector
-page does not say where the ID appears in status, so that cell stays open.
+`StorageBucket` reference page has no `status.externalRef`, and the field is
+per resource, so the cell names the gap as "per resource".
 The `deletionPolicy` row comes from the v1.20 page, because the v2.5 page does
 not describe the field.
 
@@ -705,6 +714,13 @@ recording. Lines the script trimmed are marked `# ...`.
   arguments and waits for the roll-out. `apilog PATTERN` filters the fake
   API's own log and shortens the UID in a key to `<uid>`. `storm` and `spread`
   are the two helpers of step 13. Each output block shows what a helper prints.
+  The commands also use these shell variables, which the script sets:
+  `CLOUD=p11-17-cloud`, `CTL=p11-17-ctl` and `APPS=p11-17-apps` are the three
+  namespaces; `ARGS="--watch-namespace=p11-17-apps --resync=10s"` is the two
+  flags the controller's Deployment starts with, so
+  `ctl_args $ARGS --backoff=false` means those two flags plus one more; `node=p11-17-ctl-control-plane` is the
+  kind node's container. `memlog` is the file of the script's 5-second sampler
+  of the node's memory.
 - **Checks that stop the script:** each download is checked against its
   SHA-256 (Go and kind). The envtest index's SHA-512 for the host's tarball
   is compared with a pin that matches the one in the 11.14 lab. `go mod verify`
@@ -1006,8 +1022,13 @@ as `admin`, `await`, `cbs`, `evs` or `apilog`, the lab script defines it.
 
 #### Step 5: the cluster and the context
 
-The lab writes `kind.yaml` and then creates the cluster. Once the file is in
-place, the reader runs the same command:
+The lab writes `kind.yaml` and then creates the cluster. The file is the
+heredoc that starts at `cat > kind.yaml` in `labs/11-17.sh`, about 30 lines.
+It names the node image by digest, mounts the Pod Security admission
+configuration of `examples/security-lab/kind/`, and carries the kubeadm patches
+that turn on that admission configuration and set etcd's `unsafe-no-fsync`
+(a speed-up for a throwaway lab cluster that must never reach a real one).
+Once the file is in place, the reader runs the same command:
 
 ```bash
 kind create cluster --config kind.yaml
@@ -1088,7 +1109,7 @@ metadata:
 
 The baseline turns the ServiceAccount token off and allows it only for a
 dedicated ServiceAccount. The controller calls the Kubernetes API to watch and
-update CloudBuckets, so it has its own ServiceAccount and mounts the token.
+patch CloudBuckets, so it has its own ServiceAccount and mounts the token.
 The fake API never calls the Kubernetes API, so its ServiceAccount turns the
 token off.
 
@@ -1114,11 +1135,11 @@ metadata:
 rules:
   - apiGroups: ["lab.bookstore.example"]
     resources: ["cloudbuckets"]
-    # update and patch are for the finalizer.
-    verbs: ["get", "list", "watch", "update", "patch"]
+    # patch is for the finalizer and status; the controller never calls update.
+    verbs: ["get", "list", "watch", "patch"]
   - apiGroups: ["lab.bookstore.example"]
     resources: ["cloudbuckets/status"]
-    verbs: ["get", "update", "patch"]
+    verbs: ["get", "patch"]
   - apiGroups: ["events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch"]
@@ -2398,7 +2419,12 @@ controller treats that as done, and the finalizer comes off. Earlier DELETE
 calls, the first 202 and the 503s during the outage, fall outside `tail -3`.
 The fake counts one delete per bucket in its `deletes` counter, however often
 it is asked, and each repeat still returns a new operation ID, so the
-controller can ask again until the bucket is gone.
+controller can ask again until the bucket is gone. That is the fake's
+behaviour, and this controller relies on it: it sends the DELETE again on every
+poll until a read returns 404. Many real APIs answer a repeat DELETE for a
+bucket that is already deleting with a 409 or a 400, or bill or rate-limit it.
+A controller for a real API should record "delete requested" in status and
+then only read until NotFound. The lab does not do that.
 
 If the API stays down, or the credential never works again, the object stays
 in Terminating. [08.05][d08]
@@ -2593,10 +2619,9 @@ runs on the runner and a try on a Mac.
    the API refused most. Several commands in one block had also printed their
    output together, so the steps were split into blocks of one to three
    commands.
-4. A try on the author's Mac was abandoned. The shared Docker VM was
-   overloaded, and the script's own check stopped with "the control panel did
-   not answer through the port-forward". The recorded runs are all on the
-   runner.
+4. A run on a laptop with a small shared Docker VM stopped at the script's own
+   check ("the control panel did not answer through the port-forward"). The
+   recorded runs are all on the runner.
 
 ### Cited, not run
 
@@ -2704,9 +2729,12 @@ Passing a `RateLimiter` in the options replaces the default one. The stock
 controller already has only a per-item limiter, because the overall token bucket
 (10 queries a second, burst 100) lives in client-go's
 `DefaultTypedControllerRateLimiter` and controller-runtime reaches it only with
-the priority queue off ([client-go][drl], [controller-runtime][crl]). This
-controller has no overall limit of its own either, only the per-item one. The
-production notes say what to add.
+the priority queue off ([client-go][drl], [controller-runtime][crl]). Even
+that bucket paces only the requeues that follow an error, one per `When` call,
+inside one controller's work queue. A `RequeueAfter` result bypasses it, and
+it is per process, so it is no budget for an account. This controller has no
+account-wide limit of its own, only the per-item one. The production notes say
+what to add.
 
 ### Status and finalizer writes do not wake the loop
 
@@ -2786,13 +2814,17 @@ controller that reads it has to accept both. The fake API's counters track 401,
 
 > **In production:** the rate limit belongs to the account, not to a
 > controller. This controller has only a per-item limiter, so three
-> controllers on one account spend its quota three times over. Put one overall
-> token bucket for the account in front of every controller and client, and
-> keep the per-item limiter under it. In client-go that is a
-> `TypedBucketRateLimiter` joined to the per-item one with
-> `NewTypedMaxOfRateLimiter`, which is how `DefaultTypedControllerRateLimiter`
-> is built. Set it in `Options.RateLimiter`, because controller-runtime does
-> not apply that default while the priority queue is on.
+> controllers on one account spend its quota three times over. Put the
+> account's budget in a client-side limiter around the cloud client, such as
+> `golang.org/x/time/rate` with `Limiter.Wait` before each request, and share
+> it between every caller of that account: one process, or a gateway when
+> several processes use the account. A token bucket joined to the per-item
+> limiter with `NewTypedMaxOfRateLimiter` in `Options.RateLimiter` is not that
+> budget. It only spaces the retries after an error, for one controller in one
+> process, and client-go's own comment on the bucket says "This is only for
+> retry speed". A `RequeueAfter` result, which covers every poll, resync and
+> create here, goes through `Forget` and `AddAfter` and never touches it, so
+> normal traffic would still reach the cloud unthrottled.
 
 > **In production:** the resync interval is a cost and a decision. A short one
 > finds drift sooner and spends API calls on every bucket, all the time. The
@@ -2808,7 +2840,8 @@ controller that reads it has to accept both. The fake API's counters track 401,
 > `cnrm.cloud.google.com/deletion-policy: abandon` keeps it. ASO manages by
 > default, and `serviceoperator.azure.com/reconcile-policy: detach-on-delete`
 > leaves the Azure resource when Kubernetes deletes. Crossplane's
-> `deletionPolicy` defaults to `Delete`. Never let a default decide for a
+> `deletionPolicy` on legacy managed resources defaults to `Delete` (the v1.20
+> page; the v2.5 page does not describe the field). Never let a default decide for a
 > bucket that holds data.
 
 > **In production:** cloud-side deletion protection and versioning are the
@@ -2820,7 +2853,9 @@ controller that reads it has to accept both. The fake API's counters track 401,
 > **In production:** the owner tag is the adoption key, so whoever can write it
 > can claim a bucket. Restrict tag writes to the controller's identity with
 > the cloud's own policy tools, and check that with those tools, not by
-> reading the controller's code.
+> reading the controller's code. A `<namespace>/<name>` value is unique only
+> inside one cluster, so when several clusters share an account, add a cluster
+> identifier to the value.
 
 > **In production:** a stored token outlives the Pod and can leak through
 > backups and logs. Prefer workload identity where the cloud offers it, as
@@ -2909,8 +2944,8 @@ Checklist before a CloudBucket controller runs against a real account:
 - [ ] `adoptExisting` is `false` unless an owner has approved the adoption.
 - [ ] Only the controller's identity can write the owner tag in the cloud.
 - [ ] Its ServiceAccount has no `get secrets` and no `delete` on its own kind.
-- [ ] Failures go back to the work queue with a per-item backoff and jitter,
-      under one rate limit for the account.
+- [ ] Calls go through one client-side limiter per account; failures back off
+      per item with jitter.
 - [ ] The resync interval is chosen, and drift is corrected or reported on
       purpose.
 - [ ] Cloud-side deletion protection and versioning are on.
@@ -3036,9 +3071,10 @@ tenant from claiming another tenant's bucket?**
 `adoptExisting: true` in the spec asks for adoption (step 10), and it is off
 by default. Anyone who can create or edit a CloudBucket in a namespace can set
 it, so RBAC on that namespace decides who may ask ([05.01][s01]).
-The match is on the owner tag, whose value is `<namespace>/<name>`, so a
-CloudBucket in another namespace writes a different tag and cannot match this
-bucket. Two matches are refused. `TestAdoptByTag` leaves a bucket tagged for
+The match is on the owner tag, whose value is `<namespace>/<name>`, so within
+one cluster a CloudBucket in another namespace writes a different tag and
+cannot match this bucket. Across clusters that share an account the value can
+repeat, so add a cluster identifier to it. Two matches are refused. `TestAdoptByTag` leaves a bucket tagged for
 another owner alone.
 
 The tag is only as strong as the control over who can write it in the cloud.

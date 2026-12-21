@@ -34,10 +34,10 @@ metadata:
 rules:
   - apiGroups: ["lab.bookstore.example"]
     resources: ["cloudbuckets"]
-    verbs: ["get", "list", "watch", "update", "patch"] # update and patch: the finalizer
+    verbs: ["get", "list", "watch", "patch"] # patch: the finalizer and status; update is never called
   - apiGroups: ["lab.bookstore.example"]
     resources: ["cloudbuckets/status"]
-    verbs: ["get", "update", "patch"]
+    verbs: ["get", "patch"]
   - apiGroups: ["events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch"]

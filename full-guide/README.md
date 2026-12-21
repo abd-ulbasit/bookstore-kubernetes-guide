@@ -375,6 +375,7 @@ Markdown source is authoritative.
 - [13: A CRD API that lasts](11-advanced-production-patterns/13-crd-validation-versions-and-storage-migration.md): CEL rules and the cost budget, ratcheting a tighter schema under live objects, a second version with conversion `None`, `status.storedVersions` and a **StorageVersionMigration**, and how to drop an old version without leaving an object unreadable.
 - [14: Controller engineering and testing](11-advanced-production-patterns/14-controller-engineering-and-testing.md): what a controller does after months on a cluster: a lagging cache, **leader election** with Leases, **envtest**, **Chainsaw** and **kubeconform**, an upgrade over existing objects, and a client-go and Python tool with server-side apply.
 - [15: The platform API: compositions, kro and self-service inference](11-advanced-production-patterns/15-platform-api-compositions-and-kro.md): one self-service `InferenceEndpoint` built twice, as a **Crossplane** v2 composition and as a **kro** graph, with revisions, a **Usage** guard, an offline render check, and **Score** with a security patch.
+- [17: Controllers for external systems](11-advanced-production-patterns/17-controllers-for-external-systems.md): a **CloudBucket** controller against a fake cloud API, the external ID written before anything else, an idempotency key, adoption by owner tag, finalizers with a deletion policy, and backoff under 429 and 500, with envtest tests and fault steps on kind.
 
 ### Part 12: Kubernetes for Machine Learning
 
