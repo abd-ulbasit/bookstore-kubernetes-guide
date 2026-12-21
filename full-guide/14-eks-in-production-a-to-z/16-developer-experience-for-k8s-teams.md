@@ -1040,6 +1040,8 @@ process:
    image tagged with a content hash. Kaniko's upstream repository is
    archived (last push 2025-06-03). The maintained fork is
    [chainguard-forks/kaniko](https://github.com/chainguard-forks/kaniko).
+   Chapter 07.08 <!-- link-later: 07.08 --> runs it next to buildah and
+   rootless BuildKit.
    For an in-cluster build, [Buildah](https://github.com/containers/buildah)
    and [rootless
    BuildKit](https://github.com/moby/buildkit/blob/master/docs/rootless.md)
