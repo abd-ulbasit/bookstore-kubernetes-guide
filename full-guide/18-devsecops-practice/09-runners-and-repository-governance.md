@@ -405,12 +405,13 @@ it only on a kind cluster you own.
 
 ### Lab header
 
-- Run: [run 5 on GitHub Actions][run5], the run whose recording backs every
+- Run: [run 6 on GitHub Actions][run6], the run whose recording backs every
   output block here. The runner is an Ubuntu 26.04.1 machine with 4 vCPU
   and about 15 GiB of memory.
 - Tier A: one kind node, Kubernetes v1.37.0, kind v0.33.0, kubectl v1.37.2,
   Helm v3.22.1. The run took 168 s, and all 25 checks passed.
-- Terraform 1.14.8, with the zip checked against the release SHA-256 sums.
+- Terraform 1.14.8, with the zip checked against the release SHA-256 sums and
+  against the sum pinned in the script before it is unpacked.
 - GitHub provider 6.13.0, used in the policy part of this chapter.
 - ARC chart 0.15.1, pulled by digest. The controller chart digest is
   `sha256:c2497a6dedaaa723322abfe9ea2f5a81b9b8fbb90b38e45d7835b6c7629a3aae`.
@@ -426,7 +427,9 @@ it only on a kind cluster you own.
 
 #### What did not work the first time
 
-The recording is the fifth run. The four before it changed the lab:
+The recording is the sixth run. The first four changed the lab, the fifth was
+the earlier recording, and the sixth reran the lab after step 0 changed so
+that Terraform is unpacked and run only once both checks have passed:
 
 - **Run 1.** Argo CD could not list refs from a repository served as plain
   files by a small HTTP server. The error was `failed to list refs:
@@ -448,7 +451,8 @@ The recording is the fifth run. The four before it changed the lab:
   limit, because
   `status.reconciledAt` did not move on a refresh. The wait now watches
   `status.sync.revision`. Run 4 took 633 s and run 5 took 168 s.
-- **Run 5.** The recording.
+- **Run 5.** It passed in 168 s and was the recording until step 0 changed.
+- **Run 6.** The recording. It passed in 168 s as well.
 
 The transcript turns `/home/runner` into `<home>`, so the output of `touch`
 in step 10 shows `<home>/probe`.
@@ -484,8 +488,9 @@ The two files are 72 and 55 lines.
 ### Step 0: the tools
 
 Step 0 checks the tools before anything runs. The Terraform zip is compared
-with the SHA-256 sums that HashiCorp publishes for the release. A mismatch
-stops the step.
+with the SHA-256 sums that HashiCorp publishes for the release, and with the
+sum pinned in the script. A mismatch in either stops the step before the zip
+is unpacked, so Terraform never runs from a file that failed a check.
 
 ```bash
 curl -fsSLO https://releases.hashicorp.com/terraform/1.14.8/terraform_1.14.8_linux_amd64.zip
@@ -793,7 +798,7 @@ helm install arc charts/gha-runner-scale-set-controller-0.15.1.tgz -n p18-09-con
 <!-- gate: output -->
 ```text
 NAME: arc
-LAST DEPLOYED: Fri Dec 11 02:23:23 2026
+LAST DEPLOYED: Mon Dec 21 22:04:38 2026
 NAMESPACE: p18-09-controller
 ```
 
@@ -804,7 +809,7 @@ kubectl -n p18-09-controller get pods
 <!-- gate: output -->
 ```text
 NAME                                     READY   STATUS    RESTARTS   AGE
-arc-gha-rs-controller-74c6b956b9-zrt8c   1/1     Running   0          2s
+arc-gha-rs-controller-74c6b956b9-xjghq   1/1     Running   0          2s
 
 check: PASS the controller is Running under restricted
 ```
@@ -1655,7 +1660,10 @@ victim Service has an endpoint
 Before any NetworkPolicy exists, the stand-in reaches all three targets. The
 victim answers on port 8080. The API server answers on `/version`. The
 `-k` flag skips certificate checks, so that request shows reachability, not
-identity. `api.github.com` answers on `/zen`.
+identity. `api.github.com` answers on `/zen`. The request carries no
+credential, and in this recording GitHub answered it with HTTP 403, where the
+earlier recording got 200. Either status is a reply from GitHub, so the path
+to it is open.
 
 ```bash
 kubectl -n $T exec standin -- curl -sS -m 5 -o /dev/null -w 'victim http=%{http_code}\n' http://victim.p18-09-victim.svc.cluster.local:8080/
@@ -1681,7 +1689,7 @@ kubectl -n $T exec standin -- curl -sS -m 10 -o /dev/null -w 'api.github.com htt
 
 <!-- gate: output -->
 ```text
-api.github.com http=200
+api.github.com http=403
 ```
 
 That is the starting point. A runner in this namespace reaches a service in
@@ -1810,7 +1818,8 @@ networkpolicy.networking.k8s.io/runner-egress created
 
 Run the same requests again. The victim and the API server now time out,
 which `curl` reports as exit code 28. The request to `api.github.com` still
-returns 200, and DNS still resolves.
+gets its reply (403 in this recording, as before the policy), and DNS still
+resolves.
 
 ```bash
 kubectl -n $T exec standin -- curl -sS -m 5 -o /dev/null -w 'victim http=%{http_code}\n' http://victim.p18-09-victim.svc.cluster.local:8080/; echo "exit=$?"
@@ -1842,7 +1851,7 @@ kubectl -n $T exec standin -- curl -sS -m 10 -o /dev/null -w 'api.github.com htt
 
 <!-- gate: output -->
 ```text
-api.github.com http=200
+api.github.com http=403
 exit=0
 ```
 
@@ -2311,7 +2320,7 @@ terraform apply -no-color tfplan | grep -E 'Creation complete|Apply complete'
 
 <!-- gate: output -->
 ```text
-github_actions_organization_workflow_permissions.token: Creation complete after 1s [id=example-org]
+github_actions_organization_workflow_permissions.token: Creation complete after 0s [id=example-org]
 github_repository_ruleset.release_tags: Creation complete after 3s [id=101]
 github_repository_ruleset.main: Creation complete after 4s [id=102]
 github_actions_organization_permissions.policy: Creation complete after 5s [id=example-org]
@@ -2326,8 +2335,8 @@ jq -c 'select(.method != "GET") | {method, path}' ../requests.jsonl
 
 <!-- gate: output -->
 ```text
-{"method":"PUT","path":"/orgs/example-org/actions/permissions"}
 {"method":"PUT","path":"/orgs/example-org/actions/permissions/workflow"}
+{"method":"PUT","path":"/orgs/example-org/actions/permissions"}
 {"method":"PUT","path":"/orgs/example-org/actions/permissions/selected-actions"}
 {"method":"POST","path":"/repos/example-org/example-repo/rulesets"}
 {"method":"POST","path":"/repos/example-org/example-repo/rulesets"}
@@ -2514,12 +2523,12 @@ gpg --list-keys --keyid-format long --with-colons 2>/dev/null | awk -F: '/^pub/ 
 
 <!-- gate: output -->
 ```text
-5BB72F6D290229F8 p18-09 lab signer
-551012A6B3EA1CFA p18-09 lab other
+ED788F59070FBB63 p18-09 lab signer
+FF73813C4722DEDB p18-09 lab other
 ```
 
-The first key, `5BB72F6D290229F8`, is the trusted one. The second,
-`551012A6B3EA1CFA`, is the one the project must refuse. Your key IDs will
+The first key, `ED788F59070FBB63`, is the trusted one. The second,
+`FF73813C4722DEDB`, is the one the project must refuse. Your key IDs will
 differ, so read them into variables for the later steps:
 
 ```bash
@@ -2571,13 +2580,13 @@ git log --format='%h %G? %GK %s'
 
 <!-- gate: output -->
 ```text
-e8fd0ff G 551012A6B3EA1CFA release v3
-966225e N  release v2
-0b0be90 G 5BB72F6D290229F8 release v1
+99f570c G FF73813C4722DEDB release v3
+4402c0e N  release v2
+a8b2843 G ED788F59070FBB63 release v1
 ```
 
-`%G?` shows `G` for a good signature and `N` for none. C1 is `0b0be90`,
-C2 is `966225e` and C3 is `e8fd0ff`. Each commit is checked with
+`%G?` shows `G` for a good signature and `N` for none. C1 is `a8b2843`,
+C2 is `4402c0e` and C3 is `99f570c`. Each commit is checked with
 `git verify-commit`:
 
 ```bash
@@ -2667,8 +2676,8 @@ git ls-remote http://127.0.0.1:8000/repo.git
 
 <!-- gate: output -->
 ```text
-0b0be90c7bd71b6d14fd993bef146d9c8006a359    HEAD
-0b0be90c7bd71b6d14fd993bef146d9c8006a359    refs/heads/main
+a8b2843dfcdcc10f1f00371d3878fc83b94569fc    HEAD
+a8b2843dfcdcc10f1f00371d3878fc83b94569fc    refs/heads/main
 ```
 
 ```bash
@@ -2767,7 +2776,7 @@ helm install argocd charts/argo-cd-10.11.6.tgz -n p18-09-argocd -f argo-values.y
 <!-- gate: output -->
 ```text
 NAME: argocd
-LAST DEPLOYED: Fri Dec 11 02:24:26 2026
+LAST DEPLOYED: Mon Dec 21 22:05:42 2026
 NAMESPACE: p18-09-argocd
 ```
 
@@ -2779,9 +2788,9 @@ kubectl -n p18-09-argocd get pods
 ```text
 NAME                                  READY   STATUS      RESTARTS   AGE
 argocd-application-controller-0       1/1     Running     0          14s
-argocd-redis-7c66d5bd5f-l7426         1/1     Running     0          14s
-argocd-redis-secret-init-w7lsb        0/1     Completed   0          23s
-argocd-repo-server-6bcbb58d84-vmqq8   1/1     Running     0          14s
+argocd-redis-7c66d5bd5f-l76bf         1/1     Running     0          14s
+argocd-redis-secret-init-b6tg9        0/1     Completed   0          23s
+argocd-repo-server-6bcbb58d84-kc4qs   1/1     Running     0          14s
 ```
 
 ```bash
@@ -2790,8 +2799,8 @@ kubectl -n p18-09-argocd get cm argocd-gpg-keys-cm -o json | jq -r '.data | keys
 
 <!-- gate: output -->
 ```text
-551012A6B3EA1CFA
-5BB72F6D290229F8
+ED788F59070FBB63
+FF73813C4722DEDB
 ```
 
 The keyring holds both keys. The policy below allows only one of them.
@@ -2958,12 +2967,12 @@ look "$C1"; show; sync_now; show
 ```text
 compared after about 6 s
 # ...
-{"sync":"OutOfSync","health":"Missing","revision":"0b0be90","conditions":[]}
+{"sync":"OutOfSync","health":"Missing","revision":"a8b2843","conditions":[]}
 ConfigMap release version: none
 # ...
 {"phase":"Succeeded","message":"successfully synced (all tasks run)"}
 # ...
-{"sync":"Synced","health":"Healthy","revision":"0b0be90","conditions":[]}
+{"sync":"Synced","health":"Healthy","revision":"a8b2843","conditions":[]}
 ConfigMap release version: v1
 ```
 
@@ -2980,18 +2989,18 @@ look "$C2"; show; sync_now; show
 ```text
 compared after about 6 s
 # ...
-{"sync":"OutOfSync","health":"Healthy","revision":"966225e","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}]}
+{"sync":"OutOfSync","health":"Healthy","revision":"4402c0e","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 4402c0e24d115e25f78f1533abd22bce0afeb283 by 'lab <lab>': unsigned (key_id=)"}]}
 ConfigMap release version: v1
 # ...
-{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 4402c0e24d115e25f78f1533abd22bce0afeb283 by 'lab <lab>': unsigned (key_id=)"}
 # ...
-{"sync":"OutOfSync","health":"Healthy","revision":"966225e","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}]}
+{"sync":"OutOfSync","health":"Healthy","revision":"4402c0e","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 4402c0e24d115e25f78f1533abd22bce0afeb283 by 'lab <lab>': unsigned (key_id=)"}]}
 ConfigMap release version: v1
 ```
 
 The key ID is empty because there was no key to report.
 
-Step 27 is deliberate. C3 is signed, but by `551012A6B3EA1CFA`, which is in
+Step 27 is deliberate. C3 is signed, but by `FF73813C4722DEDB`, which is in
 the keyring and not in the project. The message is different:
 
 ```bash
@@ -3003,12 +3012,12 @@ look "$C3"; show; sync_now; show
 ```text
 compared after about 6 s
 # ...
-{"sync":"OutOfSync","health":"Healthy","revision":"e8fd0ff","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)"}]}
+{"sync":"OutOfSync","health":"Healthy","revision":"99f570c","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 99f570c4c9e543c9c6482fa123c09dc36eb8ca52 by 'lab <lab>': signed with unallowed key (key_id=FF73813C4722DEDB)"}]}
 ConfigMap release version: v1
 # ...
-{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)"}
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 99f570c4c9e543c9c6482fa123c09dc36eb8ca52 by 'lab <lab>': signed with unallowed key (key_id=FF73813C4722DEDB)"}
 # ...
-{"sync":"OutOfSync","health":"Healthy","revision":"e8fd0ff","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)"}]}
+{"sync":"OutOfSync","health":"Healthy","revision":"99f570c","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 99f570c4c9e543c9c6482fa123c09dc36eb8ca52 by 'lab <lab>': signed with unallowed key (key_id=FF73813C4722DEDB)"}]}
 ConfigMap release version: v1
 ```
 
@@ -3034,12 +3043,12 @@ look "$C4"; show; sync_now; show
 ```text
 compared after about 6 s
 # ...
-{"sync":"OutOfSync","health":"Healthy","revision":"8f56ff0","conditions":[]}
+{"sync":"OutOfSync","health":"Healthy","revision":"42b2203","conditions":[]}
 ConfigMap release version: v1
 # ...
 {"phase":"Succeeded","message":"successfully synced (all tasks run)"}
 # ...
-{"sync":"Synced","health":"Healthy","revision":"8f56ff0","conditions":[]}
+{"sync":"Synced","health":"Healthy","revision":"42b2203","conditions":[]}
 ConfigMap release version: v4
 ```
 
@@ -3076,12 +3085,12 @@ look "$C5"; show; sync_now; show
 ```text
 compared after about 6 s
 # ...
-{"sync":"OutOfSync","health":"Healthy","revision":"3040994","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)\nGIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}]}
+{"sync":"OutOfSync","health":"Healthy","revision":"19e307b","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 99f570c4c9e543c9c6482fa123c09dc36eb8ca52 by 'lab <lab>': signed with unallowed key (key_id=FF73813C4722DEDB)\nGIT/GPG: Failed verifying revision 4402c0e24d115e25f78f1533abd22bce0afeb283 by 'lab <lab>': unsigned (key_id=)"}]}
 ConfigMap release version: v4
 # ...
-{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)\nGIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 99f570c4c9e543c9c6482fa123c09dc36eb8ca52 by 'lab <lab>': signed with unallowed key (key_id=FF73813C4722DEDB)\nGIT/GPG: Failed verifying revision 4402c0e24d115e25f78f1533abd22bce0afeb283 by 'lab <lab>': unsigned (key_id=)"}
 # ...
-{"sync":"OutOfSync","health":"Healthy","revision":"3040994","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)\nGIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}]}
+{"sync":"OutOfSync","health":"Healthy","revision":"19e307b","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 99f570c4c9e543c9c6482fa123c09dc36eb8ca52 by 'lab <lab>': signed with unallowed key (key_id=FF73813C4722DEDB)\nGIT/GPG: Failed verifying revision 4402c0e24d115e25f78f1533abd22bce0afeb283 by 'lab <lab>': unsigned (key_id=)"}]}
 ConfigMap release version: v4
 ```
 
@@ -3109,9 +3118,9 @@ The history after the seal, newest first, with `G` marking good signatures:
 
 <!-- gate: output -->
 ```text
-bfdd0f5 G seal: history up to v5 reviewed
-3040994 G release v5
-8f56ff0 G release v4
+2acd571 G seal: history up to v5 reviewed
+19e307b G release v5
+42b2203 G release v4
 ```
 
 The seal's comparison and sync both succeed, and the ConfigMap says `v5`:
@@ -3124,12 +3133,12 @@ look "$C6"; show; sync_now; show
 ```text
 compared after about 6 s
 # ...
-{"sync":"OutOfSync","health":"Healthy","revision":"bfdd0f5","conditions":[]}
+{"sync":"OutOfSync","health":"Healthy","revision":"2acd571","conditions":[]}
 ConfigMap release version: v4
 # ...
 {"phase":"Succeeded","message":"successfully synced (all tasks run)"}
 # ...
-{"sync":"Synced","health":"Healthy","revision":"bfdd0f5","conditions":[]}
+{"sync":"Synced","health":"Healthy","revision":"2acd571","conditions":[]}
 ConfigMap release version: v5
 ```
 
@@ -3713,7 +3722,7 @@ The upstream form is:
 `git commit --signoff --gpg-sign --trailer="Argocd-gpg-seal: <justification>"`
 
 Source: [Argo CD source integrity for Git GnuPG][argo-gpg]. The lab's seal was
-the signed head `bfdd0f5`, and strict mode synced it.
+the signed head `2acd571`, and strict mode synced it.
 
 ### Force a refresh
 
@@ -3755,7 +3764,8 @@ is the one Argo CD's application docs give.
    the policy have to allow for that?**
    <details><summary>Show answer</summary>
 
-   `api.github.com` still returned 200 and the victim's name still resolved.
+   `api.github.com` still replied (HTTP 403 in the recording, the same as before
+   the policy) and the victim's name still resolved.
    The victim in the other namespace and the API server both timed out with
    curl exit 28. Default-deny selects every Pod and allows nothing, so the
    policy has to name each allow: DNS to `kube-dns`, and TCP 443 to the
@@ -3876,7 +3886,7 @@ is the one Argo CD's application docs give.
 [rest-actions]: https://docs.github.com/en/rest/actions/permissions
 [rest-perm]: https://docs.github.com/en/rest/actions/permissions
 [rest-rules]: https://docs.github.com/en/rest/repos/rules
-[run5]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48697525959
+[run6]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50907926175
 [secure-use]: https://docs.github.com/en/actions/reference/security/secure-use
 [sha-cl]: https://github.blog/changelog/2025-08-15-github-actions-policy-now-supports-blocking-and-sha-pinning-actions/
 [tag-cl]: https://blog.github.com/changelog/2024-05-29-sunset-notice-tag-protections/

@@ -404,9 +404,11 @@ value in this chapter belongs to anyone.
   kubectl v1.37.2, Helm v3.22.1 and containerd 2.3.4. The script refuses the
   cluster half unless the kubectl context starts with `kind-`. Run it only
   against clusters and repositories you own.
-- **Recorded run.** [Run 5 of 5 on GitHub
-  Actions][run-5-of-5-on-github-actions]. The "Run the lab" step took 2
-  minutes 13 seconds. The runner was Ubuntu 26.04.1 LTS with 4 vCPU, about 16
+- **Recorded run.** [Run 6 on GitHub Actions][run-6-on-github-actions], a
+  rerun after steps 2 and 3 were changed to unpack and run gitleaks and
+  actionlint only once their check has passed. Runs 1 to 5 recorded the script
+  before that change. The "Run the lab" step took 1 minute 49 seconds. The
+  runner was Ubuntu 26.04.1 LTS with 4 vCPU, about 16
   GiB, Docker 29.4.2, git 2.56.1, jq 1.8.1 and Python 3.14.4. Every in-script
   check passed (`checks failed: 0`). Lines that start `check ok` are the
   script's own assertions on what it just did.
@@ -428,9 +430,9 @@ value in this chapter belongs to anyone.
   is pushed to a real remote. The one real credential is a ServiceAccount
   token of the lab cluster, which the lab deletes.
 - **Timings vary.** A file-mounted Secret reached its Pod after 70, 75, 75,
-  55 and 70 seconds in the five runs, and Reloader rolled a Deployment after
-  3, 3, 33 and 3 seconds (runs 2 to 5). The chapter gives the figure of the
-  run it quotes and no fixed number.
+  55, 70 and 55 seconds in the six runs, and Reloader rolled a Deployment
+  after 3, 3, 33, 3 and 3 seconds (runs 2 to 6). The chapter gives the figure
+  of the run it quotes and no fixed number.
 
 **What did not work the first time.** These were fixed in the script before
 run 5.
@@ -483,12 +485,14 @@ docker server 29.4.2
 
 Step 2 fetches gitleaks from its
 [v8.30.1 release](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1).
-`sha256sum -c` fails the step if the tarball does not match.
+`sha256sum -c` fails the step if the tarball does not match, and the `&&` at
+the end of each line means nothing after it runs: the tarball is not unpacked
+and gitleaks does not start.
 
 ```bash
 curl -sSfL -o "gitleaks_8.30.1_linux_x64.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
-echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_8.30.1_linux_x64.tar.gz" | sha256sum -c
-tar -xzf "gitleaks_8.30.1_linux_x64.tar.gz" -C bin gitleaks
+echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_8.30.1_linux_x64.tar.gz" | sha256sum -c &&
+tar -xzf "gitleaks_8.30.1_linux_x64.tar.gz" -C bin gitleaks &&
 gitleaks version
 ```
 
@@ -503,8 +507,8 @@ Step 3 does the same for actionlint, from its
 
 ```bash
 curl -sSfL -o "actionlint_1.7.12_linux_amd64.tar.gz" "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
-echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz" | sha256sum -c
-tar -xzf "actionlint_1.7.12_linux_amd64.tar.gz" -C bin actionlint
+echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz" | sha256sum -c &&
+tar -xzf "actionlint_1.7.12_linux_amd64.tar.gz" -C bin actionlint &&
 actionlint -version | head -1
 ```
 
@@ -764,7 +768,7 @@ documents, and the commit lands.
 
 <!-- gate: output -->
 ```text
-ba12c02 add config
+9bd6669 add config
 ```
 
 **Deliberate.** Step 16 pushes the commit with the token, and the server
@@ -1637,15 +1641,15 @@ dlog p18-10-leak checkout
 <!-- gate: output -->
 ```text
 secret/payments-api-key configured
-file consumer saw the new value after about 70 seconds
+file consumer saw the new value after about 55 seconds
 reporter fingerprint e2d4306f
 checkout fingerprint dc6050a4
 ```
 
-The file consumer, `reporter`, picked up the new value after about 70 seconds
+The file consumer, `reporter`, picked up the new value after about 55 seconds
 in this run. The environment-variable consumer, `checkout`, still shows the
 old fingerprint, `dc6050a4`. The delay is not fixed. It ranged from 55 to 75
-seconds across the five runs, so wait and check, and do not copy a number from
+seconds across the six runs, so wait and check, and do not copy a number from
 one run. `fp`, `dlog` and `wait_log` are small helpers in the script. `fp` is
 the fingerprint, `dlog` reads the last log line of the newest Pod of a
 Deployment so that a Pod still terminating is not read by mistake, and
@@ -2437,7 +2441,7 @@ annotated Deployment logs the new fingerprint after about 3 seconds
 reloaded fingerprint e2d4306f
 plain fingerprint dc6050a4
 ReplicaSets: reloaded 2, plain 1
-time="2026-12-10T23:12:25Z" level=info msg="Changes detected in 'rotate-demo' of type 'SECRET' in namespace 'p18-10-app'; updated 'reloaded' of type 'Deployment' in namespace 'p18-10-app'"
+time="2026-12-21T22:05:59Z" level=info msg="Changes detected in 'rotate-demo' of type 'SECRET' in namespace 'p18-10-app'; updated 'reloaded' of type 'Deployment' in namespace 'p18-10-app'"
 ```
 
 <!-- gate: output -->
@@ -2713,7 +2717,7 @@ environment variable never changes in a running container. The [distribute
 credentials task][distribute-credentials-guide] says a container that reads a
 Secret in an environment variable "will not be seen by the container unless it
 is restarted". In step 37 the file-mounted reader saw the new value after
-about 70 seconds. Over five runs the delay was between 55 and 75 seconds. The
+about 55 seconds. Over six runs the delay was between 55 and 75 seconds. The
 environment-variable reader kept the old value.
 
 **Legacy ServiceAccount tokens.** A `kubernetes.io/service-account-token`
@@ -3056,7 +3060,7 @@ Runbook checklist for a leaked credential:
 [push-protection-from-the-command]: https://docs.github.com/en/code-security/secret-scanning/working-with-secret-scanning-and-push-protection/working-with-push-protection-from-the-command-line
 [removal]: https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository
 [resolving-alerts]: https://docs.github.com/en/code-security/secret-scanning/managing-alerts-from-secret-scanning/resolving-alerts
-[run-5-of-5-on-github-actions]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48669530226
+[run-6-on-github-actions]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50907959087
 [scanning]: https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning
 [serviceaccount-task]: https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/
 [the-secure-use-reference]: https://docs.github.com/en/actions/reference/security/secure-use

@@ -190,13 +190,15 @@ steps 1 to 6. They use their own namespaces, `p06-03-profiling` and
 `p06-03-prof-probe`, and their commands carry those names, so each output
 line can be read against the text. They were recorded in a separate run, later
 than steps 1 to 6, by the script
-`examples/security-lab/labs/06-03-profiling.sh` on a local lab host, not on a
-GitHub Actions runner. The transcript is
-`examples/security-lab/evidence/06-03.txt`, and the second header in it lists
-the cluster and the image versions: Pyroscope 2.5.1, Alloy v1.22.1, golang
-1.27.5 for `go tool pprof`, profilecli 2.5.1 and the curl 8.10.1 image from
-step 4. It also lists the problems that six earlier runs of the script
-found. The recording is the seventh run, and it exited 0. The steps need
+`examples/security-lab/labs/06-03-profiling.sh` on a GitHub-hosted runner,
+through the generic job of `lab-on-runner.yml`, in
+[run 50907891953](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50907891953).
+The transcript is `examples/security-lab/evidence/06-03.txt`, and the second
+header in it lists the cluster and the image versions: Pyroscope 2.5.1, Alloy
+v1.22.1, golang 1.27.5 for `go tool pprof`, profilecli 2.5.1 and the curl
+8.10.1 image from step 4. It also lists the problems that six earlier runs of
+the script found. The recording is the eighth run, the first on a runner, and
+it exited 0. The steps need
 `kubectl`, `docker`, `curl`, `jq` and `sha256sum` (or `shasum`) on your
 machine. The script refuses to run unless that machine is Linux on amd64, and
 unless the Docker engine is local, because the `go` helper in step 8c mounts a
@@ -1282,7 +1284,7 @@ kubectl -n p06-03-profiling get deployment pyroscope -o jsonpath='{.spec.templat
 <!-- gate: output -->
 ```
 NAME                        READY   STATUS    RESTARTS   AGE
-pyroscope-869757d89-shwfx   1/1     Running   0          86s
+pyroscope-869757d89-xvzr9   1/1     Running   0          78s
 grafana/pyroscope@sha256:ffa320ec820b7d0b3c4f043d50c322172a7efad3c66a2eb3e2b3d18b9f58ecbd
 ```
 
@@ -1405,29 +1407,29 @@ go tool pprof -top -nodecount=10 cpu.pb.gz
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: cpu
-Time: 2026-12-12 05:22:20 UTC
-Duration: 10s, Total samples = 13190ms (131.89%)
-Showing nodes accounting for 6610ms, 50.11% of 13190ms total
-Dropped 516 nodes (cum <= 65.95ms)
-Showing top 10 nodes out of 198
+Time: 2026-12-21 22:05:12 UTC
+Duration: 10s, Total samples = 11860ms (118.57%)
+Showing nodes accounting for 5760ms, 48.57% of 11860ms total
+Dropped 478 nodes (cum <= 59.30ms)
+Showing top 10 nodes out of 218
       flat  flat%   sum%        cum   cum%
-    2230ms 16.91% 16.91%     2790ms 21.15%  compress/flate.(*compressor).findMatch
-    2050ms 15.54% 32.45%     5770ms 43.75%  compress/flate.(*compressor).deflate
-     530ms  4.02% 36.47%      640ms  4.85%  github.com/prometheus/common/model.ValidationScheme.IsValidMetricName
-     500ms  3.79% 40.26%      500ms  3.79%  compress/flate.matchLen (inline)
-     380ms  2.88% 43.14%      380ms  2.88%  internal/runtime/syscall/linux.Syscall6
-     260ms  1.97% 45.11%      260ms  1.97%  runtime.memmove
-     180ms  1.36% 46.47%      340ms  2.58%  runtime.tryDeferToSpanScan
-     160ms  1.21% 47.69%     1110ms  8.42%  bufio.(*Writer).WriteString
-     160ms  1.21% 48.90%      580ms  4.40%  compress/flate.(*huffmanBitWriter).writeTokens
-     160ms  1.21% 50.11%      160ms  1.21%  runtime.nextFreeFast
+    1990ms 16.78% 16.78%     2540ms 21.42%  compress/flate.(*compressor).findMatch
+    1480ms 12.48% 29.26%     4690ms 39.54%  compress/flate.(*compressor).deflate
+     500ms  4.22% 33.47%      510ms  4.30%  compress/flate.matchLen (inline)
+     500ms  4.22% 37.69%      500ms  4.22%  internal/runtime/syscall/linux.Syscall6
+     380ms  3.20% 40.89%      580ms  4.89%  github.com/prometheus/common/model.ValidationScheme.IsValidMetricName
+     190ms  1.60% 42.50%      190ms  1.60%  runtime.memmove
+     190ms  1.60% 44.10%      450ms  3.79%  strings.(*byteStringReplacer).WriteString
+     180ms  1.52% 45.62%     6640ms 55.99%  github.com/prometheus/common/expfmt.MetricFamilyToText
+     180ms  1.52% 47.13%      280ms  2.36%  runtime.tryDeferToSpanScan
+     170ms  1.43% 48.57%      970ms  8.18%  bufio.(*Writer).WriteString
 ```
 
 The top of the table is compression. That is the load's doing: asking
 `/metrics` for gzip makes the handler compress its response. The flat column
 is where the time is spent in the function itself. The cum column adds the
 time of the functions it calls. `findMatch` is the hottest leaf. `deflate` is
-on the stack for 43.75% of the samples, but its own flat share is 15.54%, so
+on the stack for 39.54% of the samples, but its own flat share is 12.48%, so
 most of that time is in the functions it calls.
 
 Now the same profile sorted by cum. The `-cum` flag sorts by the cumulative
@@ -1442,20 +1444,20 @@ go tool pprof -top -cum -nodecount=10 cpu.pb.gz
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: cpu
-Time: 2026-12-12 05:22:20 UTC
-Duration: 10s, Total samples = 13.19s (131.89%)
-Showing nodes accounting for 0, 0% of 13.19s total
-Dropped 516 nodes (cum <= 0.07s)
-Showing top 10 nodes out of 198
+Time: 2026-12-21 22:05:12 UTC
+Duration: 10s, Total samples = 11.86s (118.57%)
+Showing nodes accounting for 0, 0% of 11.86s total
+Dropped 478 nodes (cum <= 0.06s)
+Showing top 10 nodes out of 218
       flat  flat%   sum%        cum   cum%
-         0     0%     0%     11.08s 84.00%  net/http.(*conn).serve
-         0     0%     0%     11.04s 83.70%  github.com/grafana/pyroscope/v2/pkg/pyroscope.(*Pyroscope).initServer.HTTPMiddleware.func4.1
-         0     0%     0%     11.04s 83.70%  github.com/grafana/pyroscope/v2/pkg/util.init.func1.1
+         0     0%     0%      9.54s 80.44%  github.com/grafana/pyroscope/v2/pkg/pyroscope.(*Pyroscope).initServer.HTTPMiddleware.func4.1
+         0     0%     0%      9.54s 80.44%  github.com/grafana/pyroscope/v2/pkg/util.init.func1.1
 # ...
-         0     0%     0%     10.99s 83.32%  github.com/grafana/pyroscope/v2/pkg/util/http.(*Log).Wrap.func1
+         0     0%     0%      9.50s 80.10%  github.com/grafana/pyroscope/v2/pkg/util/http.(*Log).Wrap.func1
+         0     0%     0%      9.49s 80.02%  net/http.(*conn).serve
 ```
 
-`net/http.(*conn).serve` has a flat value of 0 and a cum of 84.00%. It runs
+`net/http.(*conn).serve` has a flat value of 0 and a cum of 80.02%. It runs
 no code of its own in these samples. It is on the stack of most of them,
 because it calls the handler chain below it. The flat column names the leaf
 that spends the time. The cum column says which path the time went through.
@@ -1472,23 +1474,23 @@ go tool pprof -top -nodecount=8 -sample_index=inuse_space heap.pb.gz
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: inuse_space
-Time: 2026-12-12 05:22:34 UTC
-Showing nodes accounting for 9968.97kB, 58.15% of 17142.23kB total
-Showing top 8 nodes out of 156
+Time: 2026-12-21 22:05:26 UTC
+Showing nodes accounting for 8583.19kB, 52.72% of 16279.75kB total
+Showing top 8 nodes out of 146
       flat  flat%   sum%        cum   cum%
- 3610.34kB 21.06% 21.06%  3610.34kB 21.06%  compress/flate.NewWriter
- 1545.60kB  9.02% 30.08%  1545.60kB  9.02%  runtime.mallocgc
- 1184.27kB  6.91% 36.99%  1184.27kB  6.91%  github.com/grafana/dskit/signals.(*Handler).Loop
-    1028kB  6.00% 42.98%     1028kB  6.00%  bufio.NewWriterSize
- 1027.32kB  5.99% 48.98%  1027.32kB  5.99%  regexp.onePassCopy
-  536.37kB  3.13% 52.10%   536.37kB  3.13%  github.com/grafana/dskit/ring.(*Desc).getTokensInfo
-  520.04kB  3.03% 55.14%  1544.11kB  9.01%  github.com/prometheus/client_golang/prometheus.(*Registry).Gather
-  517.02kB  3.02% 58.15%   517.02kB  3.02%  github.com/platinummonkey/go-concurrency-limits/limit/functions.initLog10RootFunc
+ 2707.76kB 16.63% 16.63%  3256.60kB 20.00%  compress/flate.NewWriter
+ 1184.27kB  7.27% 23.91%  1184.27kB  7.27%  github.com/grafana/dskit/signals.(*Handler).Loop
+ 1033.06kB  6.35% 30.25%  1033.06kB  6.35%  github.com/prometheus/client_golang/prometheus.checkMetricConsistency
+ 1033.04kB  6.35% 36.60%  1033.04kB  6.35%  runtime.mallocgc
+    1028kB  6.31% 42.91%     1028kB  6.31%  bufio.NewWriterSize
+  548.84kB  3.37% 46.28%   548.84kB  3.37%  compress/flate.(*compressor).initDeflate (inline)
+  528.17kB  3.24% 49.53%   528.17kB  3.24%  regexp.(*bitState).reset
+  520.04kB  3.19% 52.72%  2577.12kB 15.83%  github.com/prometheus/client_golang/prometheus.(*Registry).Gather
 ```
 
 The heap table lists `compress/flate.NewWriter` near the top, so the
 compression code holds memory too. The `Total samples` line in the CPU header
-is 131.89% of the 10 second window. The process runs on more than one thread
+is 118.57% of the 10 second window. The process runs on more than one thread
 at a time, and the total adds up the samples from all of them, so it can
 exceed the wall-clock window.
 
@@ -1669,18 +1671,18 @@ curl -s -H 'Content-Type: application/json' -d @merge.json "localhost:4040/queri
 
 <!-- gate: output -->
 ```
-seconds from the first poll to a stored profile: 156
-names in the flame graph: 455
-total: 800000000 ns of CPU
+seconds from the first poll to a stored profile: 155
+names in the flame graph: 368
+total: 480000000 ns of CPU
 ```
 
-In the recorded run the first stored profile answered 156 seconds after the
+In the recorded run the first stored profile answered 155 seconds after the
 first poll, about two and a half minutes. The scrape interval explains about
-15 seconds of that, and the run did not trace where the rest went. It could come from Alloy,
-from how Pyroscope v2 flushes segments, or from the lab host, so measure the
-lag on your own deployment before you rely on it. The loop
-waits up to five minutes. The merged query then found 455 names
-in the flame graph and 800000000 ns of CPU, which is 0.80 seconds of CPU
+15 seconds of that, and the run did not trace where the rest went. It could
+come from Alloy, from how Pyroscope v2 flushes segments, or from the machine
+that ran the lab, so measure the lag on your own deployment before you rely on
+it. The loop waits up to five minutes. The merged query then found 368 names
+in the flame graph and 480000000 ns of CPU, which is 0.48 seconds of CPU
 across the stored scrapes. The poll loop needs `jq`, and so does the check
 that follows it.
 
@@ -1698,14 +1700,16 @@ archive, and the script stops on any other OS or architecture. To run the
 steps elsewhere, take the archive and its line in `checksums.txt` for your own
 OS and architecture, named `profilecli_<version>_<os>_<arch>.tar.gz`
 ([profilecli](https://grafana.com/docs/pyroscope/latest/view-and-analyze-profile-data/profile-cli/)).
-Where `sha256sum` is missing, `shasum -a 256` does the same check.
+Where `sha256sum` is missing, `shasum -a 256` does the same check. The `&&`
+at the end of each line makes the archive unpack, and `profilecli` run for the
+first time, only if both checks before them pass.
 
 ```bash
 curl -fsSL -o profilecli.tar.gz "https://github.com/grafana/pyroscope/releases/download/v2.5.1/profilecli_2.5.1_linux_amd64.tar.gz"
 curl -fsSL -o checksums.txt "https://github.com/grafana/pyroscope/releases/download/v2.5.1/checksums.txt"
-echo "7855959655601f0f564949252b1e249dce4a99c2864c613302be96f1b63e48a1  profilecli.tar.gz" | sha256sum -c -
-grep " profilecli_2.5.1_linux_amd64.tar.gz\$" checksums.txt | cut -d' ' -f1 | grep -qx 7855959655601f0f564949252b1e249dce4a99c2864c613302be96f1b63e48a1 && echo "the release's checksums.txt lists the same digest"
-tar -xzf profilecli.tar.gz profilecli
+echo "7855959655601f0f564949252b1e249dce4a99c2864c613302be96f1b63e48a1  profilecli.tar.gz" | sha256sum -c - &&
+grep " profilecli_2.5.1_linux_amd64.tar.gz\$" checksums.txt | cut -d' ' -f1 | grep -qx 7855959655601f0f564949252b1e249dce4a99c2864c613302be96f1b63e48a1 && echo "the release's checksums.txt lists the same digest" &&
+tar -xzf profilecli.tar.gz profilecli &&
 ./profilecli --version | head -1
 ```
 
@@ -1761,24 +1765,24 @@ level=info msg="query aggregated profile from profile store" url=http://localhos
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: cpu
-Time: 2026-12-12 05:28:33 UTC
-Showing nodes accounting for 660ms, 44.30% of 1490ms total
-Showing top 8 nodes out of 660
+Time: 2026-12-21 22:08:29 UTC
+Showing nodes accounting for 180ms, 37.50% of 480ms total
+Showing top 8 nodes out of 367
       flat  flat%   sum%        cum   cum%
-     230ms 15.44% 15.44%      230ms 15.44%  internal/runtime/syscall/linux.Syscall6
-     190ms 12.75% 28.19%      190ms 12.75%  runtime.futex
-      90ms  6.04% 34.23%      120ms  8.05%  runtime.pcvalue
-      40ms  2.68% 36.91%       40ms  2.68%  runtime.memclrNoHeapPointers
-      30ms  2.01% 38.93%       30ms  2.01%  internal/runtime/maps.probeSeq.next
-      30ms  2.01% 40.94%       30ms  2.01%  runtime.findfunc
-      30ms  2.01% 42.95%       30ms  2.01%  runtime.stkbucket
-      20ms  1.34% 44.30%      110ms  7.38%  runtime.mallocgcSmallScanNoHeader
+      70ms 14.58% 14.58%       70ms 14.58%  internal/runtime/syscall/linux.Syscall6
+      20ms  4.17% 18.75%       20ms  4.17%  runtime.findfunc
+      20ms  4.17% 22.92%       20ms  4.17%  runtime.futex
+      20ms  4.17% 27.08%       50ms 10.42%  runtime.selectgo
+      20ms  4.17% 31.25%       20ms  4.17%  runtime.tryDeferToSpanScan
+      10ms  2.08% 33.33%       10ms  2.08%  compress/flate.(*deflateFast).encode
+      10ms  2.08% 35.42%       10ms  2.08%  github.com/felixge/httpsnoop.(*rwState).doWrite
+      10ms  2.08% 37.50%       10ms  2.08%  github.com/gorilla/mux.(*routeRegexp).Match
 ```
 
-The merged profile holds 1490 ms of samples, the sum of the scrapes in the
-window. That is more than the 800 ms in 8d, because the query ran later and
-more scrapes had arrived. Its top entries differ from the 10 second profile
-taken by hand in 8c, which covered a different window and a heavier load.
+The merged profile holds 480 ms of samples, the sum of the scrapes in the
+window. That is the same total as in 8d, so the store held the same scrapes
+when this query ran. Its top entries differ from the 10 second profile taken
+by hand in 8c, which covered a different window and a heavier load.
 
 The HTTP API is the same one the poll in 8d used, through the Connect
 endpoint `/querier.v1.QuerierService/SelectMergeStacktraces`. The reference
@@ -3537,9 +3541,9 @@ Checklist:
 
    Answer from the two tables in step 8c. `flat` is the time spent inside the
    function itself. `compress/flate.(*compressor).findMatch` has the largest
-   flat share in the table, 16.91%. `cum` counts the time a function is on
+   flat share in the table, 16.78%. `cum` counts the time a function is on
    the stack, including the functions it calls. `net/http.(*conn).serve` has a
-   flat value of 0 and a cum of 84.00%, because it runs no code of its own in
+   flat value of 0 and a cum of 80.02%, because it runs no code of its own in
    those samples and calls the handler chain below it. Read `flat` to find
    the function that spends the time, and `cum` to find the path it went
    through.

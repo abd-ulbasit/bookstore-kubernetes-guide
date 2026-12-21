@@ -147,16 +147,19 @@ policy. [`02-06-admin.sh`](../examples/security-lab/labs/02-06-admin.sh) runs
 them on tier A, a kind cluster that you own, and they need an out-of-tree
 CRD, at the alpha version `v1alpha2`. The Bookstore steps 0 to 6 do not need
 it. The [transcript](../examples/security-lab/evidence/02-06.txt) holds a
-second recording at its end. It was made later, on a lab host with a local
-harness that mirrors the `lab-on-runner.yml` workflow, not on a runner. It
-used kind v0.33.0, Kubernetes v1.37.0 and kubectl v1.37.2.
+second recording at its end. It was made later, on a GitHub Actions runner,
+through the generic job of the `lab-on-runner.yml` workflow, in [run
+50907820241](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50907820241).
+It used kind v0.33.0, Kubernetes v1.37.0 and kubectl v1.37.2.
 
-The recording is the seventh run. The first three runs failed while kind
-started, because the API server or the controller manager did not come up
-while the host was busy with other labs. The fourth and fifth exited 0 but ran
-earlier versions of the script. The sixth came after the script added the
-Accept control in step 6e, and the seventh after a last change that sends
-every command through `kubectl`. The seventh run exited 0.
+The recording is the eighth run, and the first on a runner. The first three
+runs failed while kind started, because the API server or the controller
+manager did not come up while the lab host was busy with other labs. The
+fourth and fifth exited 0 but ran earlier versions of the script. The sixth
+came after the script added the Accept control in step 6e, and the seventh
+after a change that sends every command through `kubectl`. The eighth followed
+the change that makes each `kubectl apply` in step 6a wait for the check of its
+file. It exited 0.
 
 ### 0. Check that the cluster's CNI enforces policy
 
@@ -658,7 +661,9 @@ Upstream publishes no checksum file for the CRD or for the agent manifest. The
 script fetches each at a commit hash and checks it against a SHA-256 that its
 author computed from a download of that commit. The CRD is from the commit of
 the network-policy-api tag v0.2.1. The agent manifest is from the commit of
-the kube-network-policies tag v1.1.3.
+the kube-network-policies tag v1.1.3. The `&&` after each check means a
+manifest is applied only if its hash matches, so a file that does not match
+never reaches the cluster.
 
 ```sh
 work=$(mktemp -d)
@@ -666,8 +671,8 @@ work=$(mktemp -d)
 
 ```sh
 curl -fsSL -o "$work/cnp-crd.yaml" https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/2383f0113b952c1573e8f168a5caa073d26c83fc/config/crd/experimental/policy.networking.k8s.io_clusternetworkpolicies.yaml
-echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.yaml" | (cd "$work" && sha256sum -c -)
-kubectl apply -f "$work/cnp-crd.yaml"
+echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.yaml" | (cd "$work" && sha256sum -c -) &&
+kubectl apply -f "$work/cnp-crd.yaml" &&
 kubectl wait --for=condition=Established crd/clusternetworkpolicies.policy.networking.k8s.io --timeout=60s
 ```
 
@@ -699,10 +704,10 @@ compare.
 
 ```sh
 curl -fsSL -o "$work/install-cnp.yaml" https://raw.githubusercontent.com/kubernetes-sigs/kube-network-policies/d3fc697c1acaa0c8872c262ff3e04d8299eac6b3/install-cnp.yaml
-echo "2ea55cc84fd7580d71431333056eb6e756ab82b4a69816b15570893cdc54f46e  install-cnp.yaml" | (cd "$work" && sha256sum -c -)
-sed -i 's#image: registry.k8s.io/networking/kube-network-policies:v1.1.2-npa-v1alpha2#image: registry.k8s.io/networking/kube-network-policies@sha256:42bd8ca4525be013fcb75b6c0e4db57995ffa043595604d930dd5f4f1b44c604#' "$work/install-cnp.yaml"
-grep 'image:' "$work/install-cnp.yaml"
-kubectl apply -f "$work/install-cnp.yaml"
+echo "2ea55cc84fd7580d71431333056eb6e756ab82b4a69816b15570893cdc54f46e  install-cnp.yaml" | (cd "$work" && sha256sum -c -) &&
+sed -i 's#image: registry.k8s.io/networking/kube-network-policies:v1.1.2-npa-v1alpha2#image: registry.k8s.io/networking/kube-network-policies@sha256:42bd8ca4525be013fcb75b6c0e4db57995ffa043595604d930dd5f4f1b44c604#' "$work/install-cnp.yaml" &&
+grep 'image:' "$work/install-cnp.yaml" &&
+kubectl apply -f "$work/install-cnp.yaml" &&
 kubectl -n kube-system rollout status daemonset/kube-network-policies --timeout=180s
 ```
 
@@ -726,8 +731,8 @@ kubectl get clusternetworkpolicy
 <!-- gate: output -->
 ```text
 NAME                    DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR            AGE
-kindnet                 1         1         1       1            1           kubernetes.io/os=linux   40s
-kube-network-policies   1         1         1       1            1           kubernetes.io/os=linux   3s
+kindnet                 1         1         1       1            1           kubernetes.io/os=linux   37s
+kube-network-policies   1         1         1       1            1           kubernetes.io/os=linux   2s
 No resources found
 ```
 
@@ -1056,9 +1061,9 @@ kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTT
 ```text
 clusternetworkpolicy.policy.networking.k8s.io/deny-client-to-web created
 NAME                 TIER    PRIORITY   AGE
-deny-client-to-web   Admin   10         0s
+deny-client-to-web   Admin   10         1s
 NAME                POD-SELECTOR   AGE
-allow-lab-clients   app=web        6s
+allow-lab-clients   app=web        5s
 # ...
 HTTP 000
 command terminated with exit code 28
@@ -1308,7 +1313,7 @@ kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTT
 clusternetworkpolicy.policy.networking.k8s.io/accept-lab-to-web created
 NAME                        TIER       PRIORITY   AGE
 accept-lab-to-web           Admin      10         0s
-baseline-deny-lab-ingress   Baseline   10         38s
+baseline-deny-lab-ingress   Baseline   10         36s
 # ...
 HTTP 200
 # ...
