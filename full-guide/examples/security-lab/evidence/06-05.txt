@@ -780,3 +780,450 @@ $ kind delete cluster --name "$CLUSTER"
 Deleting cluster "p06-05-zd" ...
 Deleted nodes: ["p06-05-zd-worker" "p06-05-zd-worker2" "p06-05-zd-control-plane"]
 
+
+
+# Step 5y to 5ag, recorded later by running examples/security-lab/labs/06-05-quorum.sh
+# Runner recording: it ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50838945192 (attempt 1)
+# Commit: 8a76f74a9e29d818b3024382dce0df9f8370ce8c (the harness's temporary commit
+# of this worktree, which held the script as committed with this transcript).
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. The script made its own kind cluster, p06-05-q (one
+# control plane and two workers), and no cluster of the harness's was used; the
+# "kind cluster of 0 nodes" in the harness header of other transcripts describes
+# the harness's own cluster. Kubernetes v1.37.0 nodes (kindest/node pinned by
+# digest), kind v0.33.0, kubectl v1.37.2 and etcd 3.7.0 for the three members
+# (registry.k8s.io/etcd pinned by digest, the version kubeadm runs for 1.37).
+# The cluster's own etcd ran with unsafe-no-fsync, as on every lab cluster. The
+# registry caches of the lab host were not in use: a runner pulls from the
+# registries directly. The members keep their data on the cluster's default
+# StorageClass, which is node-local, so each claim is bound to the node its
+# member first ran on. Which worker holds two members is decided by the
+# scheduler: this recording had two on p06-05-q-worker2 and one on
+# p06-05-q-worker, and the script reads the spread before it drains. In the
+# first run the spread was the other way round, and the steps went the same
+# way with the nodes swapped. The script exited 0 after 3 minutes.
+# What did not work the first time: the first run's budget in step 5ad had the
+# policy AlwaysAllow, and then the second drain evicted all three members (the
+# last one was Running but not Ready by then), so step 5ae had no member left
+# to show; step 5ad now keeps the default policy, and step 5ae changes it. The
+# first run also used a Pod name that was empty after that loss. The second run
+# printed etcdctl's own timestamped warnings, so the two failing commands of
+# step 5ad filter them out with grep, in the command shown.
+## step 5y: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published value
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published value
+
+$ kind version; kubectl version --client | head -1
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+
+## step 5z: a kind cluster of its own: one control plane, two workers, etcd without fsync
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p06-05-q" ...
+Set kubectl context to "kind-p06-05-q"
+
+kubectl context: kind-p06-05-q
+
+the cluster was ready after 53 seconds
+
+$ kubectl get nodes
+NAME                     STATUS   ROLES           AGE   VERSION
+p06-05-q-control-plane   Ready    control-plane   23s   v1.37.0
+p06-05-q-worker          Ready    <none>          13s   v1.37.0
+p06-05-q-worker2         Ready    <none>          13s   v1.37.0
+
+$ kubectl get storageclass
+NAME                 PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
+standard (default)   rancher.io/local-path   Delete          WaitForFirstConsumer   false                  19s
+
+## step 5aa: three etcd members and a budget of maxUnavailable 1: the quorum of three is two
+$ cat etcd.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: etcd, namespace: p06-05-q}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata: {name: etcd, namespace: p06-05-q}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true   # members find each other before any is Ready
+  selector: {app: etcd}
+  ports: [{name: client, port: 2379}, {name: peer, port: 2380}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: etcd, namespace: p06-05-q}
+spec:
+  replicas: 3
+  serviceName: etcd
+  podManagementPolicy: Parallel    # a member is not Ready until a quorum exists
+  selector: {matchLabels: {app: etcd}}
+  template:
+    metadata: {labels: {app: etcd}}
+    spec:
+      serviceAccountName: etcd
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, nodeTaintsPolicy: Honor, labelSelector: {matchLabels: {app: etcd}}}
+      containers:
+        - name: etcd
+          image: registry.k8s.io/etcd@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5 # 3.7.0-0
+          command: [etcd]
+          args:
+            - --name=$(POD_NAME)
+            - --data-dir=/var/lib/etcd/data
+            - --listen-client-urls=http://0.0.0.0:2379
+            - --advertise-client-urls=http://$(POD_NAME).etcd.p06-05-q.svc.cluster.local:2379
+            - --listen-peer-urls=http://0.0.0.0:2380
+            - --initial-advertise-peer-urls=http://$(POD_NAME).etcd.p06-05-q.svc.cluster.local:2380
+            - --initial-cluster-token=p06-05-q
+            - --initial-cluster=etcd-0=http://etcd-0.etcd.p06-05-q.svc.cluster.local:2380,etcd-1=http://etcd-1.etcd.p06-05-q.svc.cluster.local:2380,etcd-2=http://etcd-2.etcd.p06-05-q.svc.cluster.local:2380
+            - --initial-cluster-state=new
+          env:
+            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: ETCDCTL_ENDPOINTS, value: "http://127.0.0.1:2379"}
+            - {name: ETCDCTL_COMMAND_TIMEOUT, value: 5s}
+          ports: [{name: client, containerPort: 2379}, {name: peer, containerPort: 2380}]
+          readinessProbe: {httpGet: {path: /health, port: 2379}, periodSeconds: 2, timeoutSeconds: 2, failureThreshold: 2}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /var/lib/etcd}, {name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
+
+$ cat pdb.yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: etcd, namespace: p06-05-q}
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: etcd}}
+
+$ kubectl apply -f ns.yaml -f netpol.yaml -f etcd.yaml -f pdb.yaml
+namespace/p06-05-q created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-members created
+serviceaccount/etcd created
+service/etcd created
+statefulset.apps/etcd created
+poddisruptionbudget.policy/etcd created
+
+$ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
+NAME     READY   PHASE     NODE
+etcd-0   True    Running   p06-05-q-worker
+etcd-1   True    Running   p06-05-q-worker2
+etcd-2   True    Running   p06-05-q-worker2
+
+$ kubectl get pv -o 'custom-columns=CLAIM:.spec.claimRef.name,NODE:.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]'
+CLAIM         NODE
+data-etcd-1   p06-05-q-worker2
+data-etcd-0   p06-05-q-worker
+data-etcd-2   p06-05-q-worker2
+
+$ kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
+{"expectedPods":3,"currentHealthy":3,"desiredHealthy":2,"disruptionsAllowed":1}
+
+$ kubectl -n p06-05-q exec etcd-0 -- etcdctl member list | cut -d, -f2,3
+ started, etcd-0
+ started, etcd-1
+ started, etcd-2
+
+$ kubectl -n p06-05-q exec etcd-0 -- etcdctl put orders/1 paid
+OK
+
+$ kubectl -n p06-05-q exec etcd-1 -- etcdctl get orders/1
+orders/1
+paid
+
+members on p06-05-q-worker: 1, on p06-05-q-worker2: 2
+
+## step 5ab: first drain: p06-05-q-worker holds one member; the budget allows it
+$ kubectl drain p06-05-q-worker --pod-selector=app=etcd --delete-emptydir-data --timeout=60s
+node/p06-05-q-worker cordoned
+evicting pod p06-05-q/etcd-0
+pod/etcd-0 evicted
+node/p06-05-q-worker drained
+
+$ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
+NAME     READY    PHASE     NODE
+etcd-0   <none>   Pending   <none>
+etcd-1   True     Running   p06-05-q-worker2
+etcd-2   True     Running   p06-05-q-worker2
+
+$ kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
+{"expectedPods":3,"currentHealthy":2,"desiredHealthy":2,"disruptionsAllowed":0}
+
+$ kubectl -n p06-05-q exec etcd-1 -- etcdctl put orders/2 shipped
+OK
+
+$ kubectl -n p06-05-q exec etcd-1 -- etcdctl get orders/ --prefix
+orders/1
+paid
+orders/2
+shipped
+
+## step 5ac: second drain, deliberate: p06-05-q-worker2 holds two members and one is already down; the budget refuses
+$ kubectl drain p06-05-q-worker2 --pod-selector=app=etcd --delete-emptydir-data --timeout=20s; echo "exit status: $?"
+node/p06-05-q-worker2 cordoned
+evicting pod p06-05-q/etcd-2
+evicting pod p06-05-q/etcd-1
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-2
+evicting pod p06-05-q/etcd-1
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-2
+evicting pod p06-05-q/etcd-1
+error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-2
+evicting pod p06-05-q/etcd-1
+error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-2
+evicting pod p06-05-q/etcd-1
+There are pending pods in node "p06-05-q-worker2" when an error occurred: [error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s, error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s]
+pod/etcd-1
+pod/etcd-2
+error: unable to drain node "p06-05-q-worker2" due to error: [error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s, error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s], continuing command...
+There are pending nodes to be drained:
+ p06-05-q-worker2
+error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s
+error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s
+exit status: 1
+
+$ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
+NAME     READY    PHASE     NODE
+etcd-0   <none>   Pending   <none>
+etcd-1   True     Running   p06-05-q-worker2
+etcd-2   True     Running   p06-05-q-worker2
+
+$ kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
+{"expectedPods":3,"currentHealthy":2,"desiredHealthy":2,"disruptionsAllowed":0}
+
+$ kubectl -n p06-05-q exec etcd-1 -- etcdctl put orders/3 refunded
+OK
+
+# the failed drain left p06-05-q-worker2 cordoned: uncordon both nodes, wait for the member to rejoin
+
+$ kubectl uncordon p06-05-q-worker p06-05-q-worker2
+node/p06-05-q-worker uncordoned
+node/p06-05-q-worker2 uncordoned
+
+$ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
+NAME     READY   PHASE     NODE
+etcd-0   True    Running   p06-05-q-worker
+etcd-1   True    Running   p06-05-q-worker2
+etcd-2   True    Running   p06-05-q-worker2
+
+$ kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
+{"expectedPods":3,"currentHealthy":3,"desiredHealthy":2,"disruptionsAllowed":1}
+
+## step 5ad: a budget copied from a Deployment habit, deliberate: minAvailable 1 lets two evictions through and the quorum is lost
+$ cat pdb-min1.yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: etcd, namespace: p06-05-q}
+spec:
+  minAvailable: 1
+  unhealthyPodEvictionPolicy: IfHealthyBudget
+  selector: {matchLabels: {app: etcd}}
+
+$ kubectl apply -f pdb-min1.yaml
+poddisruptionbudget.policy/etcd configured
+
+$ kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
+{"expectedPods":3,"currentHealthy":3,"desiredHealthy":1,"disruptionsAllowed":2}
+
+$ kubectl drain p06-05-q-worker --pod-selector=app=etcd --delete-emptydir-data --timeout=60s
+node/p06-05-q-worker cordoned
+evicting pod p06-05-q/etcd-0
+pod/etcd-0 evicted
+node/p06-05-q-worker drained
+
+$ kubectl drain p06-05-q-worker2 --pod-selector=app=etcd --delete-emptydir-data --timeout=20s; echo "exit status: $?"
+node/p06-05-q-worker2 cordoned
+evicting pod p06-05-q/etcd-2
+evicting pod p06-05-q/etcd-1
+error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/etcd-2 evicted
+evicting pod p06-05-q/etcd-1
+error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-1
+error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-1
+error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-1
+There are pending pods in node "p06-05-q-worker2" when an error occurred: error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s
+pod/etcd-1
+error: unable to drain node "p06-05-q-worker2" due to error: error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s, continuing command...
+There are pending nodes to be drained:
+ p06-05-q-worker2
+error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s
+exit status: 1
+
+$ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
+NAME     READY    PHASE     NODE
+etcd-0   <none>   Pending   <none>
+etcd-1   False    Running   p06-05-q-worker2
+etcd-2   <none>   Pending   <none>
+
+$ kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
+{"expectedPods":3,"currentHealthy":0,"desiredHealthy":1,"disruptionsAllowed":0}
+
+$ kubectl -n p06-05-q exec etcd-1 -- etcdctl put orders/4 lost 2>&1 | grep -v '^{"level"'; echo "exit status: ${PIPESTATUS[0]}"
+Error: context deadline exceeded
+command terminated with exit code 1
+exit status: 1
+
+$ kubectl -n p06-05-q exec etcd-1 -- etcdctl endpoint health 2>&1 | grep -v '^{"level"'; echo "exit status: ${PIPESTATUS[0]}"
+http://127.0.0.1:2379 is unhealthy: failed to commit proposal: context deadline exceeded
+Error: unhealthy cluster
+command terminated with exit code 1
+exit status: 1
+
+## step 5ae: unhealthyPodEvictionPolicy: the default keeps the member that is Running but not Ready; AlwaysAllow lets the drain evict it
+$ kubectl -n p06-05-q get pdb etcd -o jsonpath='{.spec.unhealthyPodEvictionPolicy}{"\n"}'
+IfHealthyBudget
+
+$ kubectl -n p06-05-q patch pdb etcd --type merge -p '{"spec":{"unhealthyPodEvictionPolicy":"AlwaysAllow"}}'
+poddisruptionbudget.policy/etcd patched
+
+$ kubectl -n p06-05-q get pdb etcd -o jsonpath='{.spec.unhealthyPodEvictionPolicy}{"\n"}'
+AlwaysAllow
+
+$ kubectl drain p06-05-q-worker2 --pod-selector=app=etcd --delete-emptydir-data --timeout=60s; echo "exit status: $?"
+node/p06-05-q-worker2 already cordoned
+evicting pod p06-05-q/etcd-1
+pod/etcd-1 evicted
+node/p06-05-q-worker2 drained
+exit status: 0
+
+$ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
+NAME     READY    PHASE     NODE
+etcd-0   <none>   Pending   <none>
+etcd-1   <none>   Pending   <none>
+etcd-2   <none>   Pending   <none>
+
+# the budget sized by quorum again, the nodes uncordoned: the claims are bound to their nodes, so the members come back with their data
+
+$ kubectl apply -f pdb.yaml
+poddisruptionbudget.policy/etcd configured
+
+$ kubectl uncordon p06-05-q-worker p06-05-q-worker2
+node/p06-05-q-worker uncordoned
+node/p06-05-q-worker2 uncordoned
+
+$ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
+NAME     READY   PHASE     NODE
+etcd-0   True    Running   p06-05-q-worker
+etcd-1   True    Running   p06-05-q-worker2
+etcd-2   True    Running   p06-05-q-worker2
+
+$ kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
+{"expectedPods":3,"currentHealthy":3,"desiredHealthy":2,"disruptionsAllowed":1}
+
+$ kubectl -n p06-05-q exec etcd-0 -- etcdctl get orders/ --prefix
+orders/1
+paid
+orders/2
+shipped
+orders/3
+refunded
+
+$ kubectl -n p06-05-q exec etcd-0 -- etcdctl put orders/5 restored
+OK
+
+## step 5af: what a budget does not cover: p06-05-q-worker stopped without warning (docker stop), deliberate
+$ docker stop p06-05-q-worker
+p06-05-q-worker
+
+$ kubectl get nodes
+NAME                     STATUS     ROLES           AGE     VERSION
+p06-05-q-control-plane   Ready      control-plane   2m23s   v1.37.0
+p06-05-q-worker          NotReady   <none>          2m13s   v1.37.0
+p06-05-q-worker2         Ready      <none>          2m13s   v1.37.0
+
+$ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
+NAME     READY   PHASE     NODE
+etcd-0   False   Running   p06-05-q-worker
+etcd-1   True    Running   p06-05-q-worker2
+etcd-2   True    Running   p06-05-q-worker2
+
+$ kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
+{"expectedPods":3,"currentHealthy":2,"desiredHealthy":2,"disruptionsAllowed":0}
+
+$ kubectl -n p06-05-q exec etcd-1 -- etcdctl put orders/6 survived
+OK
+
+$ kubectl -n p06-05-q get events --field-selector reason=Evicted
+No resources found in p06-05-q namespace.
+
+# no eviction was asked for: the budget read the loss afterwards. Start the node again.
+
+$ docker start p06-05-q-worker
+p06-05-q-worker
+
+$ kubectl get nodes
+NAME                     STATUS   ROLES           AGE     VERSION
+p06-05-q-control-plane   Ready    control-plane   2m38s   v1.37.0
+p06-05-q-worker          Ready    <none>          2m28s   v1.37.0
+p06-05-q-worker2         Ready    <none>          2m28s   v1.37.0
+
+$ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
+NAME     READY   PHASE     NODE
+etcd-0   True    Running   p06-05-q-worker
+etcd-1   True    Running   p06-05-q-worker2
+etcd-2   True    Running   p06-05-q-worker2
+
+$ kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
+{"expectedPods":3,"currentHealthy":3,"desiredHealthy":2,"disruptionsAllowed":1}
+
+$ kubectl -n p06-05-q exec etcd-0 -- etcdctl get orders/ --prefix
+orders/1
+paid
+orders/2
+shipped
+orders/3
+refunded
+orders/5
+restored
+orders/6
+survived
+
+## step 5ag: the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p06-05-q-control-plane p06-05-q-worker p06-05-q-worker2
+NAME                     MEM USAGE / LIMIT     CPU %
+p06-05-q-control-plane   588.2MiB / 15.61GiB   9.25%
+p06-05-q-worker          119.1MiB / 15.61GiB   2.88%
+p06-05-q-worker2         200.1MiB / 15.61GiB   5.87%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=717
+full avg10=0.00 avg60=0.00 avg300=0.00 total=675
+
+check: the API answers: ok
+check: three members are Ready: ok
+check: the three orders written before the quorum loss are still there: ok
+check: no node is left cordoned: ok
+checks failed: 0
+the lab ran for 3 minutes
+
+$ kind delete cluster --name "$CLUSTER"
+Deleting cluster "p06-05-q" ...
+Deleted nodes: ["p06-05-q-worker" "p06-05-q-control-plane" "p06-05-q-worker2"]
+
