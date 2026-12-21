@@ -614,7 +614,7 @@ kubectl -n "$NS" rollout status deploy/collector deploy/storefront deploy/orders
 kubectl -n "$NS" wait --for=condition=Ready pod/client --timeout=120s
 kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,RESTARTS:.status.containerStatuses[0].restartCount
 CMD
-echo '# Deliberate: the policies let the client reach the front door only. The second hop is not open to it (curl exits 28 after its 4-second limit).'
+echo '# Deliberate: the policies let the client reach the front door only. The second hop is not open to it (curl fails: exit 28 after its 4-second limit if the packets are dropped, exit 7 if the connection is refused at once).'
 each <<'CMD'
 kubectl -n "$NS" exec client -- curl -sS -m 4 -o /dev/null "http://orders:8080/"; echo "curl exit code: $?"
 CMD
@@ -643,7 +643,7 @@ each <<'CMD'
 spans "$REQ1"
 CMD
 check "the request's trace has five spans from three services" trace_ok "$REQ1"
-check "each hop's own time is within its injected delay and the delay plus 40 ms" hops_ok "$REQ1"
+check "each hop's own time is between 90 percent of its injected delay and the delay plus 40 ms" hops_ok "$REQ1"
 
 echo '## step 10e: both views, one ledger'
 echo '# The rows under "wait for the first byte" add up to it. Nothing before it is in any span: the proxies started their spans when the request arrived.'
