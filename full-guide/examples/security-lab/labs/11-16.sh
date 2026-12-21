@@ -32,9 +32,11 @@
 # and warn at restricted and is in security/namespace-exceptions.yaml), the
 # Chaos Mesh cluster-scoped objects and CRDs, one image
 # p11-16-tools:lab, and a Pod named probe, and removes all of them on exit. It
-# refuses to run if that image already exists. The etcd members share one
-# certificate and the clients share another, both made here and gone with the
-# lab; a real cluster issues one per member (11.12). The elector's Pods keep
+# refuses to run if that image already exists, and if Chaos Mesh is already
+# installed in the cluster (its CRDs or a release named chaos-mesh), because
+# it deletes the CRDs it installed and would delete someone else's. The etcd
+# members share one certificate and the clients share another, both made here
+# and gone with the lab; a real cluster issues one per member (11.12). The elector's Pods keep
 # their ServiceAccount token because they call the API. The cluster's own etcd
 # is unaffected. The harness's kind cluster has unsafe-no-fsync on its etcd (the
 # cluster is disposable; never set that on one whose data you need).
@@ -50,7 +52,7 @@ run() { local cmd; cmd=$(cat); printf '$ %s\n' "$cmd"; eval "$cmd" 2>&1; echo; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
 
 ETCD_IMG='registry.k8s.io/etcd:3.7.0-0@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5'
-BUSYBOX='busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662' # 1.36
+BUSYBOX='busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662' # busybox:1.36
 TOOLS=p11-16-tools:lab
 CM_CHART=2.8.7 CM_SHA=c963e0f4ed2e30c1c7e236477f1c31fcf988b171991801bbe392546948436d38
 CM_CTRL='v2.8.7@sha256:b617afa786a654eb6ba3a947a40d9e20db2bae8f17ded71947d5744dceea2ae4'
@@ -73,13 +75,18 @@ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 docker inspect "$NODE" >/dev/null 2>&1 || { echo "the node $NODE is not a container on this Docker engine" >&2; exit 2; }
 docker image inspect "$TOOLS" >/dev/null 2>&1 && { echo "refusing to run: the image $TOOLS exists here and this script removes it on exit" >&2; exit 2; }
 
+# Chaos Mesh CRDs are cluster-wide: never install over, or delete, someone else's.
+if kubectl get crd -o name 2>/dev/null | grep -q 'chaos-mesh\.org' || helm list -A -q 2>/dev/null | grep -qx chaos-mesh; then
+  echo "refusing to run: Chaos Mesh is already installed here" >&2; exit 2
+fi
 work=$(mktemp -d) && cd "$work" || exit 1
 SAMPLER=
+CM_OURS=   # set to 1 just before this lab's own helm install; only then are the CRDs deleted
 cleanup() {
   [ -n "$SAMPLER" ] && kill "$SAMPLER" 2>/dev/null
   kubectl -n $E delete networkchaos --all --ignore-not-found --wait=false >/dev/null 2>&1
   helm -n $C uninstall chaos-mesh >/dev/null 2>&1
-  kubectl delete $(kubectl get crd -o name 2>/dev/null | grep chaos-mesh.org) --ignore-not-found --wait=false >/dev/null 2>&1
+  [ -n "$CM_OURS" ] && kubectl delete $(kubectl get crd -o name 2>/dev/null | grep chaos-mesh.org) --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl delete ns $E $A $C --ignore-not-found --wait=false >/dev/null 2>&1
   docker rmi "$TOOLS" >/dev/null 2>&1
   cd / && rm -rf "$work"
@@ -372,7 +379,7 @@ spec:
   securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: probe
-      image: $BUSYBOX
+      image: $BUSYBOX # busybox:1.36
       command: [sleep, "3600"]
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
       resources: {requests: {cpu: 10m, memory: 8Mi}, limits: {memory: 32Mi}}
@@ -422,6 +429,17 @@ enableProfiling: false
 YAML
   } > chaos-values.yaml
 }
+# cm_log_counts N: count what the controller's log says about starting up, polling up to N
+# times 2 s for the first networkchaos-pipeline worker (it starts after leader election).
+cm_log_counts() {
+  local n=0 i log
+  for i in $(seq 1 $1); do
+    log=$(kubectl -n $C logs deploy/chaos-controller-manager 2>&1)
+    n=$(printf '%s\n' "$log" | grep -c 'Starting workers.*networkchaos-pipeline')
+    [ "$n" -gt 0 ] && break; sleep 2
+  done
+  echo "controller log: $(printf '%s\n' "$log" | grep -c 'Starting EventSource') EventSource lines, $(printf '%s\n' "$log" | grep -c 'Starting workers') workers lines, $n for networkchaos-pipeline"
+}
 # chart_fetch REPO_URL CHART VERSION PINNED_SHA256: the packaged chart must match the digest the repository
 # index publishes and the pinned one; on a mismatch the file is removed and nothing is installed.
 chart_fetch() {
@@ -463,12 +481,13 @@ spec:
 YAML
 echo "## step 5a: Chaos Mesh $CM_CHART in its own privileged namespace; first the namespace-scoped install that 11.07 used"
 cm_values scoped
+CM_OURS=1
 helm install chaos-mesh chaos-mesh-$CM_CHART.tgz -n $C -f chaos-values.yaml --wait --timeout 5m >/dev/null 2>&1
 kubectl apply -f partition.yaml >/dev/null; sleep 25
 echo '## step 5a (deliberate): in that mode the NetworkChaos is never reconciled, so nothing is cut'
 run <<'CMD'
 kubectl -n $E get networkchaos cut-$MIN -o jsonpath='{.status}{"\n"}'
-echo "networkchaos workers started by the controller: $(kubectl -n $C logs deploy/chaos-controller-manager | grep -c 'Starting workers.*networkchaos-pipeline')"
+cm_log_counts 5
 CMD
 kubectl delete -f partition.yaml >/dev/null 2>&1; helm -n $C uninstall chaos-mesh --wait >/dev/null 2>&1; kubectl -n $C wait --for=delete pod --all --timeout=120s >/dev/null 2>&1
 echo '## step 5a, again: the controller in cluster scope, injecting only into namespaces annotated chaos-mesh.org/inject=enabled'
@@ -478,6 +497,7 @@ helm install chaos-mesh chaos-mesh-$CM_CHART.tgz -n $C -f chaos-values.yaml --wa
 kubectl annotate namespace $E chaos-mesh.org/inject=enabled
 kubectl -n $C get pods -o custom-columns=POD:.metadata.generateName,READY:.status.containerStatuses[0].ready,PRIVILEGED:.spec.containers[0].securityContext.privileged
 kubectl get clusterrolebinding -o name | grep chaos-mesh-chaos-controller-manager
+cm_log_counts 30
 CMD
 fi
 isolate() { if [ "$METHOD" = chaos ]; then kubectl apply -f partition.yaml; else kubectl -n $E label pod $MIN etcd-peer-; fi; }
@@ -644,7 +664,7 @@ CMD
 echo '## step 8: clean up'
 run <<'CMD'
 helm -n $C uninstall chaos-mesh --wait | head -1
-kubectl delete $(kubectl get crd -o name | grep chaos-mesh.org) --wait=false | wc -l
+[ -n "$CM_OURS" ] && kubectl delete $(kubectl get crd -o name | grep chaos-mesh.org) --wait=false | wc -l
 kubectl delete ns $E $A $C --wait=false
 docker rmi $TOOLS | head -1
 CMD
