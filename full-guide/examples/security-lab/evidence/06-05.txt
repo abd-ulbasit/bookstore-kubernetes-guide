@@ -784,10 +784,10 @@ Deleted nodes: ["p06-05-zd-worker" "p06-05-zd-worker2" "p06-05-zd-control-plane"
 
 # Step 5y to 5ag, recorded later by running examples/security-lab/labs/06-05-quorum.sh
 # Runner recording: it ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50838945192 (attempt 1)
-# Commit: 8a76f74a9e29d818b3024382dce0df9f8370ce8c (the harness's temporary commit
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50848819311 (attempt 1)
+# Commit: bbda349554338cbf45b926e8ca17f8406b8b65dd (the harness's temporary commit
 # of this worktree, which held the script as committed with this transcript).
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
 # memory, Docker 29.4.2. The script made its own kind cluster, p06-05-q (one
 # control plane and two workers), and no cluster of the harness's was used; the
 # "kind cluster of 0 nodes" in the harness header of other transcripts describes
@@ -809,7 +809,13 @@ Deleted nodes: ["p06-05-zd-worker" "p06-05-zd-worker2" "p06-05-zd-control-plane"
 # to show; step 5ad now keeps the default policy, and step 5ae changes it. The
 # first run also used a Pod name that was empty after that loss. The second run
 # printed etcdctl's own timestamped warnings, so the two failing commands of
-# step 5ad filter them out with grep, in the command shown.
+# step 5ad filter them out with grep, in the command shown. This is the fourth
+# run, and the recording kept. A review found that the script's work directory
+# came from mktemp under the system temporary directory, which Colima does not
+# share with its VM, so it now sits under $HOME/.cache; no step changed. The
+# order in which kubectl drain evicts the two Pods of a node varies from run to
+# run: here etcd-1 was evicted first and etcd-2 was the member left, where the
+# earlier recording left etcd-1.
 ## step 5y: the tools, each at a pinned release and checked against a published SHA-256
 kind v0.33.0: sha256 aee6151561422756... matches the pin and the published value
 kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published value
@@ -825,17 +831,17 @@ Set kubectl context to "kind-p06-05-q"
 
 kubectl context: kind-p06-05-q
 
-the cluster was ready after 53 seconds
+the cluster was ready after 49 seconds
 
 $ kubectl get nodes
 NAME                     STATUS   ROLES           AGE   VERSION
-p06-05-q-control-plane   Ready    control-plane   23s   v1.37.0
+p06-05-q-control-plane   Ready    control-plane   27s   v1.37.0
 p06-05-q-worker          Ready    <none>          13s   v1.37.0
 p06-05-q-worker2         Ready    <none>          13s   v1.37.0
 
 $ kubectl get storageclass
 NAME                 PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
-standard (default)   rancher.io/local-path   Delete          WaitForFirstConsumer   false                  19s
+standard (default)   rancher.io/local-path   Delete          WaitForFirstConsumer   false                  23s
 
 ## step 5aa: three etcd members and a budget of maxUnavailable 1: the quorum of three is two
 $ cat etcd.yaml
@@ -929,9 +935,9 @@ etcd-2   True    Running   p06-05-q-worker2
 
 $ kubectl get pv -o 'custom-columns=CLAIM:.spec.claimRef.name,NODE:.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]'
 CLAIM         NODE
-data-etcd-1   p06-05-q-worker2
 data-etcd-0   p06-05-q-worker
 data-etcd-2   p06-05-q-worker2
+data-etcd-1   p06-05-q-worker2
 
 $ kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
 {"expectedPods":3,"currentHealthy":3,"desiredHealthy":2,"disruptionsAllowed":1}
@@ -980,30 +986,30 @@ $ kubectl drain p06-05-q-worker2 --pod-selector=app=etcd --delete-emptydir-data 
 node/p06-05-q-worker2 cordoned
 evicting pod p06-05-q/etcd-2
 evicting pod p06-05-q/etcd-1
-error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-evicting pod p06-05-q/etcd-2
-evicting pod p06-05-q/etcd-1
-error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-evicting pod p06-05-q/etcd-2
-evicting pod p06-05-q/etcd-1
 error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
 error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
 evicting pod p06-05-q/etcd-2
 evicting pod p06-05-q/etcd-1
 error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
 error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-evicting pod p06-05-q/etcd-2
 evicting pod p06-05-q/etcd-1
-There are pending pods in node "p06-05-q-worker2" when an error occurred: [error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s, error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s]
+evicting pod p06-05-q/etcd-2
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-1
+evicting pod p06-05-q/etcd-2
+error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-1
+evicting pod p06-05-q/etcd-2
+There are pending pods in node "p06-05-q-worker2" when an error occurred: [error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s, error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s]
 pod/etcd-1
 pod/etcd-2
-error: unable to drain node "p06-05-q-worker2" due to error: [error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s, error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s], continuing command...
+error: unable to drain node "p06-05-q-worker2" due to error: [error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s, error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s], continuing command...
 There are pending nodes to be drained:
  p06-05-q-worker2
-error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s
 error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s
+error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s
 exit status: 1
 
 $ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
@@ -1059,38 +1065,38 @@ $ kubectl drain p06-05-q-worker2 --pod-selector=app=etcd --delete-emptydir-data 
 node/p06-05-q-worker2 cordoned
 evicting pod p06-05-q/etcd-2
 evicting pod p06-05-q/etcd-1
-error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-pod/etcd-2 evicted
-evicting pod p06-05-q/etcd-1
-error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-evicting pod p06-05-q/etcd-1
-error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-evicting pod p06-05-q/etcd-1
-error when evicting pods/"etcd-1" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-evicting pod p06-05-q/etcd-1
-There are pending pods in node "p06-05-q-worker2" when an error occurred: error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s
-pod/etcd-1
-error: unable to drain node "p06-05-q-worker2" due to error: error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s, continuing command...
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/etcd-1 evicted
+evicting pod p06-05-q/etcd-2
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-2
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-2
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-q/etcd-2
+There are pending pods in node "p06-05-q-worker2" when an error occurred: error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s
+pod/etcd-2
+error: unable to drain node "p06-05-q-worker2" due to error: error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s, continuing command...
 There are pending nodes to be drained:
  p06-05-q-worker2
-error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s
+error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s
 exit status: 1
 
 $ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
 NAME     READY    PHASE     NODE
 etcd-0   <none>   Pending   <none>
-etcd-1   False    Running   p06-05-q-worker2
-etcd-2   <none>   Pending   <none>
+etcd-1   <none>   Pending   <none>
+etcd-2   False    Running   p06-05-q-worker2
 
 $ kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
 {"expectedPods":3,"currentHealthy":0,"desiredHealthy":1,"disruptionsAllowed":0}
 
-$ kubectl -n p06-05-q exec etcd-1 -- etcdctl put orders/4 lost 2>&1 | grep -v '^{"level"'; echo "exit status: ${PIPESTATUS[0]}"
+$ kubectl -n p06-05-q exec etcd-2 -- etcdctl put orders/4 lost 2>&1 | grep -v '^{"level"'; echo "exit status: ${PIPESTATUS[0]}"
 Error: context deadline exceeded
 command terminated with exit code 1
 exit status: 1
 
-$ kubectl -n p06-05-q exec etcd-1 -- etcdctl endpoint health 2>&1 | grep -v '^{"level"'; echo "exit status: ${PIPESTATUS[0]}"
+$ kubectl -n p06-05-q exec etcd-2 -- etcdctl endpoint health 2>&1 | grep -v '^{"level"'; echo "exit status: ${PIPESTATUS[0]}"
 http://127.0.0.1:2379 is unhealthy: failed to commit proposal: context deadline exceeded
 Error: unhealthy cluster
 command terminated with exit code 1
@@ -1108,8 +1114,8 @@ AlwaysAllow
 
 $ kubectl drain p06-05-q-worker2 --pod-selector=app=etcd --delete-emptydir-data --timeout=60s; echo "exit status: $?"
 node/p06-05-q-worker2 already cordoned
-evicting pod p06-05-q/etcd-1
-pod/etcd-1 evicted
+evicting pod p06-05-q/etcd-2
+pod/etcd-2 evicted
 node/p06-05-q-worker2 drained
 exit status: 0
 
@@ -1154,9 +1160,9 @@ p06-05-q-worker
 
 $ kubectl get nodes
 NAME                     STATUS     ROLES           AGE     VERSION
-p06-05-q-control-plane   Ready      control-plane   2m23s   v1.37.0
-p06-05-q-worker          NotReady   <none>          2m13s   v1.37.0
-p06-05-q-worker2         Ready      <none>          2m13s   v1.37.0
+p06-05-q-control-plane   Ready      control-plane   2m30s   v1.37.0
+p06-05-q-worker          NotReady   <none>          2m16s   v1.37.0
+p06-05-q-worker2         Ready      <none>          2m16s   v1.37.0
 
 $ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
 NAME     READY   PHASE     NODE
@@ -1180,9 +1186,9 @@ p06-05-q-worker
 
 $ kubectl get nodes
 NAME                     STATUS   ROLES           AGE     VERSION
-p06-05-q-control-plane   Ready    control-plane   2m38s   v1.37.0
-p06-05-q-worker          Ready    <none>          2m28s   v1.37.0
-p06-05-q-worker2         Ready    <none>          2m28s   v1.37.0
+p06-05-q-control-plane   Ready    control-plane   2m43s   v1.37.0
+p06-05-q-worker          Ready    <none>          2m29s   v1.37.0
+p06-05-q-worker2         Ready    <none>          2m29s   v1.37.0
 
 $ kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
 NAME     READY   PHASE     NODE
@@ -1208,13 +1214,13 @@ survived
 ## step 5ag: the footprint, then cleanup
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p06-05-q-control-plane p06-05-q-worker p06-05-q-worker2
 NAME                     MEM USAGE / LIMIT     CPU %
-p06-05-q-control-plane   588.2MiB / 15.61GiB   9.25%
-p06-05-q-worker          119.1MiB / 15.61GiB   2.88%
-p06-05-q-worker2         200.1MiB / 15.61GiB   5.87%
+p06-05-q-control-plane   584.2MiB / 15.33GiB   7.40%
+p06-05-q-worker          116.9MiB / 15.33GiB   1.84%
+p06-05-q-worker2         207MiB / 15.33GiB     5.42%
 
 $ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
-some avg10=0.00 avg60=0.00 avg300=0.00 total=717
-full avg10=0.00 avg60=0.00 avg300=0.00 total=675
+some avg10=0.00 avg60=0.00 avg300=0.00 total=191
+full avg10=0.00 avg60=0.00 avg300=0.00 total=51
 
 check: the API answers: ok
 check: three members are Ready: ok
