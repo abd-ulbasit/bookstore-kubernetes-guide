@@ -1,11 +1,11 @@
 # Runner recording for 18-devsecops-practice/10-secrets-practice-and-leak-response.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48669530226 (attempt 1)
-# Commit: a960bf18dd1e840a0f16c89cd77a79c300e74e8a
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50907959087 (attempt 1)
+# Commit: 0e922f77c17588f1d2783a15f98bf2add492cfd4
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/18-10.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -26,16 +26,16 @@ docker server 29.4.2
 
 ## step 2: download gitleaks and check it against the SHA-256 the release publishes
 $ curl -sSfL -o "gitleaks_8.30.1_linux_x64.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
-echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_8.30.1_linux_x64.tar.gz" | sha256sum -c
-tar -xzf "gitleaks_8.30.1_linux_x64.tar.gz" -C bin gitleaks
+echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_8.30.1_linux_x64.tar.gz" | sha256sum -c &&
+tar -xzf "gitleaks_8.30.1_linux_x64.tar.gz" -C bin gitleaks &&
 gitleaks version
 gitleaks_8.30.1_linux_x64.tar.gz: OK
 8.30.1
 
 ## step 3: download actionlint and check it the same way
 $ curl -sSfL -o "actionlint_1.7.12_linux_amd64.tar.gz" "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
-echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz" | sha256sum -c
-tar -xzf "actionlint_1.7.12_linux_amd64.tar.gz" -C bin actionlint
+echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz" | sha256sum -c &&
+tar -xzf "actionlint_1.7.12_linux_amd64.tar.gz" -C bin actionlint &&
 actionlint -version | head -1
 actionlint_1.7.12_linux_amd64.tar.gz: OK
 1.7.12
@@ -133,7 +133,7 @@ exit=1
 
 ## step 15: deliberate: git commit --no-verify skips the hook, and the commit lands
 $ (cd layers/app && git commit --no-verify -q -m "add config" && git log --format='%h %s' -1)
-ba12c02 add config
+9bd6669 add config
 
 ## step 16: deliberate: the server-side hook refuses the push that the client-side hook let through
 $ (cd layers/app && git push origin main 2>&1 | scrub | sed 's/^remote: //; s/ *$//' | grep -v '^$'; echo "pushed? $(git -C "$work/layers/origin.git" rev-parse --verify -q refs/heads/main >/dev/null && echo yes || echo no)")
@@ -381,7 +381,7 @@ echo "file consumer saw the new value after about $(( ($(date +%s) - t0) / 5 * 5
 dlog p18-10-leak reporter
 dlog p18-10-leak checkout
 secret/payments-api-key configured
-file consumer saw the new value after about 70 seconds
+file consumer saw the new value after about 55 seconds
 reporter fingerprint e2d4306f
 checkout fingerprint dc6050a4
 
@@ -555,7 +555,7 @@ annotated Deployment logs the new fingerprint after about 3 seconds
 reloaded fingerprint e2d4306f
 plain fingerprint dc6050a4
 ReplicaSets: reloaded 2, plain 1
-time="2026-12-10T23:12:25Z" level=info msg="Changes detected in 'rotate-demo' of type 'SECRET' in namespace 'p18-10-app'; updated 'reloaded' of type 'Deployment' in namespace 'p18-10-app'"
+time="2026-12-21T22:05:59Z" level=info msg="Changes detected in 'rotate-demo' of type 'SECRET' in namespace 'p18-10-app'; updated 'reloaded' of type 'Deployment' in namespace 'p18-10-app'"
 
 check ok: Reloader rolled the annotated Deployment
 check ok: the unannotated Deployment still runs the old value
