@@ -79,3 +79,254 @@ namespace "p10-06-karpenter" deleted
 ## step 1: allocatable CPU on the lab node (run 2026-10-31)
 $ kubectl get nodes -o jsonpath='{.items[*].status.allocatable.cpu}{"\n"}'
 4
+
+# Step 4a to 4i, recorded later by running examples/security-lab/labs/10-06-focus.sh
+# Runner recording: it ran on a GitHub-hosted runner (ubuntu-latest), not on a
+# lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50838958512 (attempt 1)
+# Commit: a1e2f4049f242c464dde30ef0777c60c44d6552f (the harness's temporary
+# lab-tmp commit of the worktree that holds the script). Host: Ubuntu 26.04.1
+# LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory.
+# No cluster is involved. The harness header template says "a kind cluster of 0
+# nodes", and the job installed kind v0.33.0, kubectl v1.37.2 and Helm v3.22.1,
+# but the script did not start a cluster or call any of them, so there is no
+# Kubernetes version, no etcd (and so no fsync setting) and no node image. The
+# runner starts clean: there is no image cache and no registry mirror, and the
+# script pulls no image. The script downloads DuckDB v2.0.1 (8d78114e90, MIT)
+# and the FOCUS 1.0 sample file at commit adbdd17a132984d6e8583c149c236d2199c3f5bc,
+# each checked against a pinned SHA-256 before use. The data is the FinOps
+# Foundation's FOCUS-Sample-Data, CC BY 4.0. curl, tar, sha256sum and python3 are
+# the runner image's. Paths of the runner's temporary directory do not appear
+# because the script prints its commands with variables, and the harness removes
+# colour codes; nothing else is edited. The script exited 0.
+## step 4a: the client and the sample file, pinned and checked
+$ curl -fsSL --proto '=https' -o "$ASSET" "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_TAG/$ASSET"
+echo "$ASSET_SHA  $ASSET" | $SHA256 -c -
+duckdb-cli-linux-amd64.tar.gz: OK
+
+$ duckdb --version
+v2.0.1 (Cyanoptera) 8d78114e90
+
+$ curl -fsSL --proto '=https' -o focus.csv.gz "https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-Data/$SAMPLE_COMMIT/FOCUS-1.0/$SAMPLE_FILE"
+echo "$SAMPLE_SHA  focus.csv.gz" | $SHA256 -c -
+focus.csv.gz: OK
+
+## step 4b: loading the file (a read with the defaults fails, deliberate)
+$ duckdb -c "SELECT sum(ContractedCost) FROM read_csv('focus.csv.gz', header=true)" 2>&1 | grep -E '^(Conversion Error|Error when converting)'
+Conversion Error: CSV Error on Line: 93345
+Error when converting column "ContractedCost". Could not convert string "NULL" to 'DOUBLE'
+
+$ duckdb focus.duckdb -markdown -c "
+CREATE OR REPLACE TABLE focus AS
+SELECT * REPLACE (
+  CAST(BilledCost AS DOUBLE) AS BilledCost,
+  CAST(EffectiveCost AS DOUBLE) AS EffectiveCost,
+  CAST(ListCost AS DOUBLE) AS ListCost,
+  CAST(ListUnitPrice AS DOUBLE) AS ListUnitPrice,
+  CAST(ChargePeriodStart AS TIMESTAMP) AS ChargePeriodStart)
+FROM read_csv('focus.csv.gz', header=true, all_varchar=true, nullstr=['NULL', '']);
+SELECT ProviderName, count(*) AS rows_,
+  min(ChargePeriodStart)::DATE AS first_day, max(ChargePeriodStart)::DATE AS last_day,
+  string_agg(DISTINCT BillingCurrency, ',') AS currency
+FROM focus GROUP BY 1 ORDER BY 2 DESC"
+| ProviderName | rows_ | first_day  |  last_day  | currency |
+|--------------|------:|------------|------------|----------|
+| AWS          | 94351 | 2024-09-01 | 2024-09-30 | USD      |
+| Microsoft    | 4964  | 2024-09-01 | 2024-09-19 | USD      |
+| Oracle       | 683   | 2024-09-01 | 2024-09-30 | USD      |
+| Google Cloud | 2     | 2024-03-21 | 2024-03-21 | USD      |
+
+## step 4c: which cost column to trust, before using it
+$ duckdb focus.duckdb -markdown -c "
+SELECT ChargeCategory, count(*) AS n, round(sum(ListCost),2) AS list_cost,
+  round(sum(BilledCost),2) AS billed_cost, round(sum(EffectiveCost),2) AS effective_cost
+FROM focus WHERE ProviderName='AWS' GROUP BY 1 ORDER BY 1"
+| ChargeCategory |   n   | list_cost | billed_cost | effective_cost |
+|----------------|------:|----------:|------------:|---------------:|
+| Credit         | 282   | -1194.37  | -1196.45    | -1189.0        |
+| Purchase       | 3     | 2.32      | 2.32        | 0.0            |
+| Tax            | 6     | 0.0       | 0.0         | 0.0            |
+| Usage          | 94060 | 2066.31   | 2027.75     | 1493.32        |
+
+$ duckdb focus.duckdb -markdown -c "
+SELECT count(*) AS usage_rows,
+  count(*) FILTER (WHERE EffectiveCost = round(EffectiveCost)) AS whole_number_effective,
+  count(*) FILTER (WHERE ListCost > 0 AND EffectiveCost = 0) AS zero_effective_with_list_cost
+FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage'"
+| usage_rows | whole_number_effective | zero_effective_with_list_cost |
+|-----------:|-----------------------:|------------------------------:|
+| 94060      | 94053                  | 61446                         |
+
+## step 4d: cost by service and by tag
+$ duckdb focus.duckdb -markdown -c "
+SELECT ServiceName, count(*) AS n, round(sum(BilledCost),2) AS billed_cost
+FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage'
+GROUP BY 1 ORDER BY 3 DESC LIMIT 6"
+|            ServiceName             |   n   | billed_cost |
+|------------------------------------|------:|------------:|
+| Amazon Elastic Compute Cloud       | 52889 | 1757.01     |
+| Amazon Relational Database Service | 1562  | 73.72       |
+| Datadog                            | 7     | 40.98       |
+| AmazonCloudWatch                   | 7036  | 34.62       |
+| Amazon Virtual Private Cloud       | 5953  | 26.27       |
+| Elastic Load Balancing             | 9688  | 18.19       |
+
+$ duckdb focus.duckdb -markdown -c "
+SELECT coalesce(json_extract_string(Tags, '\$.environment'), '(no environment tag)') AS environment,
+  count(*) AS n, round(sum(BilledCost),2) AS billed_cost
+FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage'
+GROUP BY 1 ORDER BY 3 DESC"
+|     environment      |   n   | billed_cost |
+|----------------------|------:|------------:|
+| dev                  | 40467 | 1640.54     |
+| prod                 | 22614 | 240.38      |
+| (no environment tag) | 30979 | 146.82      |
+
+## step 4e: tagging coverage, the share of spend with no tag
+$ duckdb focus.duckdb -markdown -c "
+SELECT ProviderName, round(sum(BilledCost),2) AS billed_cost,
+  round(100 * coalesce(sum(BilledCost) FILTER (WHERE Tags IS NULL), 0) / sum(BilledCost), 1) AS pct_untagged
+FROM focus WHERE ChargeCategory='Usage' GROUP BY 1 ORDER BY 2 DESC"
+| ProviderName | billed_cost | pct_untagged |
+|--------------|------------:|-------------:|
+| AWS          | 2027.75     | 7.2          |
+| Microsoft    | 567.21      | 2.9          |
+| Oracle       | 19.42       | 0.0          |
+
+$ duckdb focus.duckdb -markdown -c "
+SELECT k AS tag_key, count(*) AS rows_with_key
+FROM (SELECT unnest(json_keys(Tags::JSON)) AS k FROM focus
+      WHERE ProviderName='Microsoft' AND Tags IS NOT NULL)
+GROUP BY 1 ORDER BY 2 DESC LIMIT 8"
+|      tag_key       | rows_with_key |
+|--------------------|--------------:|
+| org                | 3871          |
+| env                | 3796          |
+| CostAllocationTest | 3764          |
+| CostCenter         | 3518          |
+| Project            | 2489          |
+|  org               | 1294          |
+| ComputeType        | 855           |
+| Cost department    | 777           |
+
+## step 4f: a day-over-day spike, found and attributed
+$ duckdb focus.duckdb -markdown -c "
+WITH d AS (SELECT ChargePeriodStart::DATE AS day, sum(BilledCost) AS cost
+           FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage' GROUP BY 1)
+SELECT day, round(cost, 2) AS cost, round(cost - lag(cost) OVER (ORDER BY day), 2) AS rise
+FROM d ORDER BY rise DESC NULLS LAST LIMIT 3"
+|    day     |  cost  | rise  |
+|------------|-------:|------:|
+| 2024-09-24 | 169.0  | 75.36 |
+| 2024-09-30 | 134.27 | 55.27 |
+| 2024-09-23 | 93.64  | 53.11 |
+
+$ spike=$(duckdb focus.duckdb -noheader -csv -c "
+WITH d AS (SELECT ChargePeriodStart::DATE AS day, sum(BilledCost) AS cost
+           FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage' GROUP BY 1)
+SELECT day FROM d ORDER BY cost - lag(cost) OVER (ORDER BY day) DESC NULLS LAST LIMIT 1")
+echo "largest rise: $spike"
+duckdb focus.duckdb -markdown -c "
+SELECT ServiceName, SubAccountName,
+  regexp_extract(ChargeDescription, '([a-z0-9]+\.[a-z0-9]+) Instance Hour', 1) AS instance_type,
+  round(sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike')
+      - sum(BilledCost) FILTER (WHERE ChargePeriodStart::DATE = DATE '$spike' - 1), 2) AS rise
+FROM focus WHERE ProviderName='AWS' AND ChargeCategory='Usage'
+  AND ChargePeriodStart::DATE IN (DATE '$spike', DATE '$spike' - 1)
+GROUP BY ALL ORDER BY rise DESC NULLS LAST LIMIT 5"
+largest rise: 2024-09-24
+|         ServiceName          | SubAccountName | instance_type | rise  |
+|------------------------------|----------------|---------------|------:|
+| Amazon Elastic Compute Cloud | Atlas Orion    | c5.12xlarge   | 24.01 |
+| Amazon Elastic Compute Cloud | Atlas Orion    | g5.4xlarge    | 20.16 |
+| Amazon Elastic Compute Cloud | Atlas Orion    | m4.10xlarge   | 7.64  |
+| Amazon Elastic Compute Cloud | Atlas Orion    | c5.2xlarge    | 6.17  |
+| Amazon Elastic Compute Cloud | Atlas Orion    | g3.4xlarge    | 5.61  |
+
+## step 4g: the Kubernetes lines of the bill
+$ duckdb focus.duckdb -markdown -c "
+SELECT regexp_replace(ChargeDescription, ' in .*', '') AS line, ListUnitPrice AS list_unit_price,
+  PricingUnit AS unit, count(*) AS n, round(sum(BilledCost),2) AS billed_cost
+FROM focus WHERE ProviderName='AWS' AND ServiceName LIKE '%Kubernetes%'
+GROUP BY ALL ORDER BY 5 DESC"
+|               line                | list_unit_price | unit  | n  | billed_cost |
+|-----------------------------------|----------------:|-------|---:|------------:|
+| Amazon EKS cluster usage          | 0.1             | Hours | 72 | 7.1         |
+| Amazon EKS extended support usage | 0.5             | Hours | 4  | 2.0         |
+
+$ duckdb focus.duckdb -markdown -c "
+SELECT count(*) AS rows_, count(*) FILTER (WHERE ResourceType='instance') AS instance_rows,
+  count(*) FILTER (WHERE Tags ILIKE '%eks%' OR Tags ILIKE '%karpenter%' OR Tags ILIKE '%kubernetes.io%') AS rows_naming_a_cluster
+FROM focus WHERE ProviderName='AWS' AND ServiceName='Amazon Elastic Compute Cloud'"
+| rows_ | instance_rows | rows_naming_a_cluster |
+|------:|--------------:|----------------------:|
+| 53025 | 2716          | 0                     |
+
+## step 4h: commitment sizing from the hourly on-demand baseline
+$ duckdb focus.duckdb -markdown -c "
+CREATE OR REPLACE TABLE hourly AS
+WITH span AS (SELECT min(ChargePeriodStart) AS a, max(ChargePeriodStart) AS b
+              FROM focus WHERE ProviderName='AWS'),
+h AS (SELECT unnest(generate_series(a, b, INTERVAL 1 HOUR)) AS t FROM span),
+u AS (SELECT ChargePeriodStart AS t, sum(ListCost) AS usage
+      FROM focus WHERE ProviderName='AWS' AND ServiceName='Amazon Elastic Compute Cloud'
+        AND ChargeCategory='Usage' AND ChargeDescription LIKE '%On Demand%Instance Hour%'
+      GROUP BY 1)
+SELECT h.t, coalesce(u.usage, 0) AS usage FROM h LEFT JOIN u USING (t);
+SELECT count(*) AS hours_, round(sum(usage),2) AS on_demand_total,
+  round(min(usage),3) AS lowest, round(quantile_cont(usage,0.10),3) AS p10,
+  round(quantile_cont(usage,0.25),3) AS p25, round(quantile_cont(usage,0.50),3) AS median,
+  round(avg(usage),3) AS mean, round(max(usage),3) AS highest
+FROM hourly"
+| hours_ | on_demand_total | lowest |  p10  |  p25  | median | mean  | highest |
+|-------:|----------------:|-------:|------:|------:|-------:|------:|--------:|
+| 720    | 1635.84         | 0.0    | 0.027 | 0.201 | 1.013  | 2.272 | 16.909  |
+
+$ duckdb focus.duckdb -markdown -c "
+WITH q AS (SELECT unnest([0.10, 0.20, 0.25, 0.30, 0.40, 0.50, 0.75]) AS p,
+                  unnest(quantile_cont(usage, [0.10, 0.20, 0.25, 0.30, 0.40, 0.50, 0.75])) AS level
+           FROM hourly)
+SELECT 'p' || cast(round(p*100) AS INT) AS commitment_at, round(level,3) AS per_hour,
+  round(100 * sum(least(usage, level)) / (count(*) * level), 1) AS pct_used,
+  round(sum(least(usage, level)) - count(*) * level * (1 - $DISCOUNT), 2) AS saving,
+  round(100 * (sum(least(usage, level)) - count(*) * level * (1 - $DISCOUNT)) / (SELECT sum(usage) FROM hourly), 1) AS pct_of_total
+FROM hourly, q GROUP BY p, level ORDER BY p"
+| commitment_at | per_hour | pct_used | saving  | pct_of_total |
+|---------------|---------:|---------:|--------:|-------------:|
+| p10           | 0.027    | 91.0     | 4.07    | 0.2          |
+| p20           | 0.148    | 85.4     | 16.38   | 1.0          |
+| p25           | 0.201    | 83.5     | 19.56   | 1.2          |
+| p30           | 0.327    | 79.1     | 21.35   | 1.3          |
+| p40           | 0.543    | 73.2     | 12.62   | 0.8          |
+| p50           | 1.013    | 64.4     | -41.04  | -2.5         |
+| p75           | 3.444    | 44.3     | -636.17 | -38.9        |
+
+## step 4i: footprint and cleanup
+$ duckdb focus.duckdb -markdown -c "SELECT tag, round(memory_usage_bytes / 1048576.0, 1) AS memory_mib FROM duckdb_memory() ORDER BY 2 DESC LIMIT 3"
+du -sk bin focus.csv.gz focus.duckdb | awk '{printf "%s %.1f MiB\n", $2, $1 / 1024}'
+command -v free >/dev/null && free -m
+cat /proc/pressure/memory
+|      tag       | memory_mib |
+|----------------|-----------:|
+| ALLOCATOR      | 0.9        |
+| BASE_TABLE     | 0.3        |
+| PARQUET_READER | 0.0        |
+bin 74.5 MiB
+focus.csv.gz 8.8 MiB
+focus.duckdb 8.5 MiB
+               total        used        free      shared  buff/cache   available
+Mem:           15983        1794       12391          47        2149       14188
+Swap:           3071           0        3071
+some avg10=0.00 avg60=0.00 avg300=0.00 total=149
+full avg10=0.00 avg60=0.00 avg300=0.00 total=60
+
+$ python3 -I -c 'import resource, subprocess, sys
+subprocess.run(sys.argv[1:], check=True, stdout=subprocess.DEVNULL)
+div = 1048576 if sys.platform == "darwin" else 1024
+print("peak resident memory of a full read of the file: %.0f MiB" % (resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / div))' "$work/bin/duckdb" -no-agent :memory: -c "CREATE TABLE f AS SELECT * FROM read_csv('focus.csv.gz', header=true, all_varchar=true, nullstr=['NULL', ''])"
+peak resident memory of a full read of the file: 217 MiB
+
+$ cd .. && rm -rf "$work" && echo removed
+removed
+
+## done
