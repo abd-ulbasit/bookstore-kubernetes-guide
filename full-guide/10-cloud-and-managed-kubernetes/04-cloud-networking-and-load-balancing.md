@@ -78,8 +78,9 @@ real cloud LB; ExternalDNS turns the LB's address into a DNS name.**
   toy. On EKS the **Amazon VPC CNI** assigns each Pod a **real secondary IP on
   an ENI** in your subnet. Pods are first-class VPC citizens (great for
   security-group/routing integration, but **Pod density per node is bounded by
-  ENI×IP limits**, and **subnet IPs are a finite, shareable pool**). GKE/AKS
-  default CNIs are VPC-native too (alias IP ranges / Azure CNI). **Cilium**
+  ENI×IP limits**, and **subnet IPs are a finite, shareable pool**). GKE's
+  default CNI is VPC-native too (alias IP ranges), and so are the AKS node-subnet and
+  pod-subnet modes of Azure CNI (the AKS default, Overlay, is not: see [10.12](12-aks-for-eks-engineers.md)). **Cilium**
   (eBPF) is the high-performance, policy-rich choice across all three:
   kube-proxy-free, identity-aware, with FQDN policy.
 - **A Service/Ingress is a *request for cloud infrastructure*.** `Service
@@ -603,7 +604,8 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
   single IPs) raises per-node density dramatically and is the standard fix;
   large or secondary CIDRs address subnet exhaustion. None of this exists on
   kind; it is a genuinely new cloud scaling dimension. GKE (alias IP ranges)
-  and Azure CNI are VPC-native with analogous CIDR-planning concerns; GKE
+  and Azure CNI in node-subnet or pod-subnet mode are VPC-native with analogous
+  CIDR-planning concerns (Azure CNI Overlay is not; see [10.12](12-aks-for-eks-engineers.md)); GKE
   Dataplane V2 / Azure CNI Powered by Cilium use eBPF.
 - **Cilium as a cloud CNI (the eBPF depth).** Cilium replaces iptables-based
   Pod networking and (optionally) **kube-proxy** ([Part 02
