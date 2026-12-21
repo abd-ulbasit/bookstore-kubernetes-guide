@@ -278,3 +278,21 @@ $ curl -sS --max-time 30 -H "Authorization: ***" -H 'Accept: application/vnd.git
   "use_default": true,
   "use_immutable_subject": false
 }
+#
+# The section below is a separate recording, added on 2026-12-22 and not from
+# a runner. It is two read-only calls made by hand with the GitHub CLI, signed
+# in as the repository's owner, against another public repository of the same
+# account, pgoverlay. That repository was created after 2026-07-15, so GitHub
+# put it on the immutable subject format. No workflow ran in it and no token
+# was minted: the output is the prefix GitHub reports, not a decoded token.
+# No cloud was called.
+#
+## local, read-only: the subject prefix of a repository created after 2026-07-15
+$ gh api repos/abd-ulbasit/pgoverlay --jq .created_at
+2026-07-27T22:09:05Z
+$ gh api repos/abd-ulbasit/pgoverlay/actions/oidc/customization/sub | jq -S .
+{
+  "sub_claim_prefix": "repo:abd-ulbasit@90849025/pgoverlay@1314314903",
+  "use_default": true,
+  "use_immutable_subject": true
+}
