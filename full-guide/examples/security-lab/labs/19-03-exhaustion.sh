@@ -4,15 +4,18 @@
 # What it shows. Three limits that a workload hits inside its own Pod, each
 # induced on purpose and read from the Pod and from the node:
 # (1) the kubelet's Pod PID limit (podPidsLimit): a fork loop is refused with
-# EAGAIN, the pids controller's counters on the node say so, and kubectl exec
-# into that Pod fails while a neighbour Pod is untouched; (2) a low nofile
+# EAGAIN, the pids controller's counters on the node say so, and a shell that
+# kubectl exec starts in that Pod cannot fork a pipeline while a neighbour Pod
+# is untouched; (2) a low nofile
 # limit: EMFILE ("Too many open files"), the same error text from a glibc and
 # a musl image, and where the limit a container starts with comes from;
 # (3) ephemeral ports: net.ipv4.ip_local_port_range narrowed for one Pod with
 # a safe sysctl, then connect() fails with EADDRNOTAVAIL, while the node's own
 # range and a neighbour Pod's range stay as they were, and a sysctl that is not
-# safe is refused at admission. Conntrack exhaustion is not induced: a kind
-# node shares the host's conntrack table, so the script only reads its counters.
+# safe is refused at admission. Conntrack exhaustion is not induced: the limit
+# and the hash table are kernel-global, shared by every kind node and the host,
+# so a flood would use memory the host needs; the script only reads the counters.
+# The same step reads the node's socket summary and its TIME_WAIT count.
 #
 # What it creates. Its own kind cluster, p19-03-exhaustion (one control plane,
 # one worker), in its own kubeconfig file, so no cluster of yours is touched.
@@ -128,7 +131,7 @@ $(sed 's/^/          /' "$4")
       volumeMounts:
         - {name: tmp, mountPath: /tmp}
   volumes:
-    - {name: tmp, emptyDir: {}}
+    - {name: tmp, emptyDir: {sizeLimit: 64Mi}}
 YAML
 }
 SLEEP='import time; time.sleep(3600)'
@@ -340,6 +343,7 @@ docker exec $W systemctl show containerd -p LimitNOFILE -p LimitNOFILESoft
 docker exec $W sh -c 'grep "open files" /proc/$(pgrep -x containerd)/limits'
 docker exec $W cat /proc/sys/fs/file-nr
 kubectl explain pod.spec.securityContext --recursive | grep -ic 'rlimit\|nofile\|ulimit'
+kubectl explain pod.spec.containers.securityContext --recursive | grep -ic 'rlimit\|nofile\|ulimit'
 CMD
 
 echo '## step 20g: a namespaced sysctl for one Pod: the unsafe one is refused (deliberate), the safe one narrows the ephemeral ports'
@@ -372,9 +376,14 @@ kubectl -n $NS logs ports
 kubectl -n $NS exec neighbour -- cat /proc/sys/net/ipv4/ip_local_port_range
 docker exec $W cat /proc/sys/net/ipv4/ip_local_port_range
 CMD
-echo 'Conntrack is not induced: kind nodes share the host table. Its counters, read only:'
+echo 'Conntrack is not induced: its limit and hash table are shared with the host. The counters, read only:'
 each <<'CMD'
 docker exec $W sh -c 'cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max'
+CMD
+echo 'The worker node'"'"'s own sockets (not induced): the summary and the TIME_WAIT count, read in the node'"'"'s network namespace:'
+each <<'CMD'
+docker exec $W sh -c 'ss -s | sed -n "1,2p"'
+docker exec $W sh -c 'ss -Htan state time-wait | wc -l'
 CMD
 
 echo '## step 25b: the footprint of this lab, and the cleanup'

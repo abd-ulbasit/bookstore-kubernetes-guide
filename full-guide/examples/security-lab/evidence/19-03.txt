@@ -598,10 +598,10 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=906050907
 # It ran on a GitHub-hosted runner (ubuntu-latest: Ubuntu 26.04.1 LTS, kernel
 # 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2), not on the
 # lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50838725871 (attempt 1)
-# Commit: 7d4a18a78f29cb7cd4325235c746c5a555e4b9d3 (the temporary commit the
-# harness made from the worktree, which held the script as committed on
-# platform/ext-19-03-exhaustion).
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50848781149 (attempt 1)
+# Commit: 5789d811726ed7b5ebea2fad575c209f019e50ae (the temporary commit the
+# harness made from the worktree, which held the script with changes not yet
+# committed on platform/ext-19-03-exhaustion).
 # The script made its own kind cluster, p19-03-exhaustion (one control plane
 # and one worker), from a node image pinned by digest: Kubernetes v1.37.0,
 # containerd 2.3.4. Tools: kind v0.33.0, kubectl v1.37.2, each checked against
@@ -631,7 +631,7 @@ Set kubectl context to "kind-p19-03-exhaustion"
 
 kubectl context: kind-p19-03-exhaustion
 
-the cluster was ready after 47 seconds
+the cluster was ready after 48 seconds
 
 $ kubectl get nodes -o custom-columns=NAME:.metadata.name,KUBELET:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion
 NAME                              KUBELET   RUNTIME
@@ -655,7 +655,7 @@ $ docker exec $W sh -c "mkdir -p $DROPIN; printf ' --config-dir=$DROPIN' >> /etc
 $ printf 'apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\npodPidsLimit: 64\n' | docker exec -i $W sh -c "cat > $DROPIN/20-pids.conf"
 
 $ restart_kubelet
-kubelet restarted: configz answers and the node reported Ready again after about 15s
+kubelet restarted: configz answers and the node reported Ready again after about 16s
 
 $ cfg -c '.kubeletconfig.podPidsLimit'
 64
@@ -756,9 +756,12 @@ $ docker exec $W sh -c 'grep "open files" /proc/$(pgrep -x containerd)/limits'
 Max open files            2147483584           2147483584           files     
 
 $ docker exec $W cat /proc/sys/fs/file-nr
-2889    0   9223372036854775807
+2907    0   9223372036854775807
 
 $ kubectl explain pod.spec.securityContext --recursive | grep -ic 'rlimit\|nofile\|ulimit'
+0
+
+$ kubectl explain pod.spec.containers.securityContext --recursive | grep -ic 'rlimit\|nofile\|ulimit'
 0
 
 ## step 20g: a namespaced sysctl for one Pod: the unsafe one is refused (deliberate), the safe one narrows the ephemeral ports
@@ -797,22 +800,30 @@ $ kubectl -n $NS exec neighbour -- cat /proc/sys/net/ipv4/ip_local_port_range
 $ docker exec $W cat /proc/sys/net/ipv4/ip_local_port_range
 32768   60999
 
-Conntrack is not induced: kind nodes share the host table. Its counters, read only:
+Conntrack is not induced: its limit and hash table are shared with the host. The counters, read only:
 $ docker exec $W sh -c 'cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max'
-197
+202
 262144
 
+The worker node's own sockets (not induced): the summary and the TIME_WAIT count, read in the node's network namespace:
+$ docker exec $W sh -c 'ss -s | sed -n "1,2p"'
+Total: 102
+TCP:   236 (estab 14, closed 216, orphaned 0, timewait 15)
+
+$ docker exec $W sh -c 'ss -Htan state time-wait | wc -l'
+15
+
 ## step 25b: the footprint of this lab, and the cleanup
-peak memory of the two node containers, sampled every few seconds: 683.6MiB
+peak memory of the two node containers, sampled every few seconds: 703.6MiB
 
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $CP $W
-NAME                              MEM USAGE / LIMIT   CPU %
-p19-03-exhaustion-control-plane   527MiB / 15.61GiB   8.62%
-p19-03-exhaustion-worker          169MiB / 15.61GiB   2.13%
+NAME                              MEM USAGE / LIMIT     CPU %
+p19-03-exhaustion-control-plane   526.2MiB / 15.61GiB   7.16%
+p19-03-exhaustion-worker          169.8MiB / 15.61GiB   3.30%
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=414
-full avg10=0.00 avg60=0.00 avg300=0.00 total=382
+some avg10=0.00 avg60=0.00 avg300=0.00 total=2600
+full avg10=0.00 avg60=0.00 avg300=0.00 total=156
 
 $ kubectl delete ns $NS --wait=true
 namespace "p19-03-limits" deleted
