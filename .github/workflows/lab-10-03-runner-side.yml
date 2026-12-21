@@ -39,6 +39,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e
+          exec 3>&1 # the runner reads workflow commands on the step's own stdout
           run() { local l; while IFS= read -r l; do [ -z "$l" ] && continue; printf '$ %s\n' "$l"; eval "$l" </dev/null 2>&1; done; echo; }
           # claims AUDIENCE: request a token, mask it, print its decoded payload.
           # The variables below are the ones GitHub sets for a job that has
@@ -48,7 +49,7 @@ jobs:
             local tok
             tok=$(curl -sS --fail --max-time 30 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}${1:+&audience=$1}" | jq -r .value) || return 1
             [ -n "$tok" ] || return 1
-            echo "::add-mask::$tok"
+            echo "::add-mask::$tok" >&3
             printf '%s' "$tok" | jq -R 'split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson'
           }
           echo '## runner side, step 1: the claims of a token minted for the Azure audience'
