@@ -1982,8 +1982,10 @@ and differs in three ways:
   http://127.0.0.1:2381 --metrics extensive` (both flags are on the
   [configuration page][etcd-config]).
 - `--unsafe-no-fsync` is left off on purpose. With it, etcd skips the
-  fdatasync, and the WAL fsync histogram gets no observations
-  ([wal.go][etcd-wal], v3.7.0), so the disk latency could not be read. The
+  per-write fdatasync, so the count of the WAL fsync histogram stops growing
+  with writes ([wal.go][etcd-wal], v3.7.0: only the sync of a write is
+  skipped, and a couple of directory-fsync observations remain, at WAL
+  creation and at a segment cut), and the disk latency could not be read. The
   cluster is still disposable, and its data directory is a temporary one.
 
 The script needs a Linux host with GNU coreutils, a local Docker engine, jq,
@@ -2044,8 +2046,11 @@ The etcd image has no `tc`, and the members run with every capability dropped.
 So the delay is set from a helper container that joins one member's network
 namespace with `--network container:<name>` ([Docker
 networks][docker-network]). The helper image is Alpine 3.23, pinned by
-digest, with one package pinned by version, `iproute2-tc` 6.17.0-r0. The
-digest of that Alpine tag is:
+digest, with one package pinned by version, `iproute2-tc` 6.17.0-r0. That is a
+pin by digest and package version, not a hash of every file: the package's own
+dependencies come from the same Alpine index, and a rebuild fails closed (the
+script says so and exits 1) if Alpine withdraws that version. The digest of
+that Alpine tag is:
 
 ```text
 alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
@@ -2190,7 +2195,7 @@ go-grpc-prometheus (the `--metrics extensive` flag is on the
   server spends on a `Put`, present only with `--metrics extensive`. The
   summary prints it as "Put, server side".
 - `etcd_network_peer_round_trip_time_seconds{To=...}` (histogram): round trip
-  to each peer, with buckets from 0.1 ms to 3.2768 s.
+  to each peer, with buckets from 0.1 ms to 3.2768 s ([definition][rafthttp-metrics]).
 
 The RTT histogram is not a per-message timer. It observes a smoothed round
 trip, once per round of the peer status check, and a round waits 30 seconds
@@ -2282,7 +2287,8 @@ acknowledgements from a quorum, 2 of 3. The leader and the other follower
 supply that, so the slow member is never waited for, and its own clients pay
 the delay of forwarding their write to the leader (a reading of the numbers,
 not a measurement). Of the metrics that do not measure the write itself
-(leader changes, failed proposals, WAL fsync), none moves. The only one that
+(leader changes, failed proposals, WAL fsync), none moves beyond noise (etcd3's
+fsync p99 bucket goes from 1 ms to 2 ms). The only one that
 does is the RTT histogram to the slow member: its largest bucket is 409.6 ms
 on both other members. The server-side Put time on etcd3 moves too, because
 it is the slow write.
@@ -2294,6 +2300,17 @@ default, that puts the limit at 100 ms of round trip, and the 409.6 ms bucket
 is past it. The run still shows no election, so the figures above do not say
 where the margin ends. That rule was not tested here. Only the numbers above
 were measured.
+
+The 409.6 ms bucket is much higher than the 150 ms that was injected, and the
+reason is a reading, not a trace. The RTT histogram is the smoothed time of an
+HTTP probe between members (over TLS where the peer port has it), not the time
+of one packet. Each leg of that exchange that leaves the delayed member pays the
+delay, and setting up a connection and its TLS handshake adds legs, so a bucket can read two to five times the injected
+delay (the 100 ms delay and the 507.6 ms health check in 10b look like the same
+effect). Compare the 10 times rule with the bucket that was measured, not with
+the number given to `tc`. The summary prints only the round trips to the slow
+member (its third argument), so this table does not show the slow member's own
+view of its peers.
 
 #### 10e. The same delay on the leader
 
@@ -2340,8 +2357,10 @@ probers.
 
 So a slow leader looks like slow writes and a high RTT to one member, not like
 an election. Before blaming the disk, check the fsync histogram, the number
-[ch.09](09-performance-and-scalability.md) treats as the floor. Fsync flat
-with the RTT up points at the network.
+[ch.09](09-performance-and-scalability.md) treats as the floor, and the
+backend commit histogram (`etcd_disk_backend_commit_duration_seconds`), which
+the [metrics page][etcd-metrics] lists beside it and which this lab did not
+read. Fsync flat with the RTT up points at the network.
 
 #### 10f. A delay longer than the election timeout
 
@@ -2470,15 +2489,17 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=1
 ### Cited, not run
 
 These parts are cited from the documentation, or estimated, and were not run.
-The recorded run is one machine with containers, and these need more than that
-or something different.
+They cover sections 7 to 10 (the narrated sections 7 to 9 come after this
+one). The recorded run is one machine with containers, and these need more than
+that or something different.
 
 - The same drills on a three-control-plane, one-worker kind cluster, which is
   what sections 7 and 8 narrate. It was not run in this batch, on the lab
   host or on a runner. About 4 GiB is an estimate made before the work, not
   a measurement. The reader path is the three containers above.
 - Footprint on the small lab host: not measured. The host was full on every
-  start, so all four runs went to a runner. The numbers in step 9c are the
+  start, so every earlier run went to a runner. The two latency runs
+  used a runner too, and the host's fullness was not checked for them. The numbers in step 9c are the
   runner's, from a 16 GiB machine, and the memory pressure there was near zero.
 - A snapshot restored into one member to rejoin a surviving cluster. The
   restore gives the data a new cluster ID, so the member does not match the
@@ -2910,7 +2931,8 @@ kubectl -n kube-system get lease kube-scheduler kube-controller-manager
 #   etcd_disk_wal_fsync_duration_seconds
 #   grpc_server_handling_seconds{grpc_method="Put"} (--metrics extensive)
 #   etcd_network_peer_round_trip_time_seconds{To=...}
-# An empty fsync histogram means --unsafe-no-fsync: leave that flag off.
+# A WAL fsync count that does not grow with writes means --unsafe-no-fsync:
+# leave that flag off.
 # $S is the member to slow; tcm is the NET_ADMIN helper of step 10b.
 tcm $S qdisc add dev eth0 root netem delay 100ms
 tcm $S qdisc del dev eth0 root
@@ -3074,8 +3096,8 @@ Checklist:
     writes through that follower are slow (151.0 ms, against 0.9 ms through
     the other follower). The server-side Put time on that member and the peer
     RTT histogram to it move. The leader and the other follower form a quorum
-    without it. If it is the leader (step 10e), every write through a follower
-    is slow (301.0 ms), and the Put time on that follower and the RTT
+    without it. If it is the leader (step 10e), the writes through the follower
+    tested were slow (301.0 ms; none went through the leader), and the Put time on that follower and the RTT
     histogram to the leader move. In both cases leader changes, failed
     proposals and the fsync histogram stay flat. Only a delay longer
     than the election timeout, 1500 ms in step 10f, changed the leader.
@@ -3087,12 +3109,14 @@ Checklist:
     in the latency lab?**
     <details><summary>Show answer</summary>
 
-    The network. A flat fsync histogram points away from the disk, and the RTT
-    histogram is the one that moved (step 10e). Check which peer's RTT is
-    high, then the path from that member: its egress, its interface and its
+    The network. A flat fsync histogram points away from the disk (the backend
+    commit histogram is the other disk indicator, and the lab did not read it),
+    and the RTT histogram is the one that moved (step 10e). Check which peer's
+    RTT is high, then the path from that member: its egress, its interface and its
     link. The flag was left off because, with `--unsafe-no-fsync`, etcd skips
-    the fdatasync and the fsync histogram gets no observations. An empty
-    histogram could not tell you whether the disk was fine.
+    the per-write fdatasync, and the fsync histogram would not record the
+    writes. A count that does not grow could not tell you whether the disk was
+    fine.
 
     </details>
 

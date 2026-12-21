@@ -833,9 +833,10 @@ p11-08-etcd3
 # network of their own, and a helper image built from Alpine 3.23 (pinned by
 # digest) with the one package iproute2-tc 6.17.0-r0 (tc utility, iproute2-6.17.0).
 # etcd fsync: ON in this recording, unlike steps 7a to 9d. The members run
-# without --unsafe-no-fsync because with that flag etcd never calls fdatasync
-# and etcd_disk_wal_fsync_duration_seconds gets no observations. The data
-# directory was a temporary directory on the runner's disk.
+# without --unsafe-no-fsync because with that flag etcd skips the per-write
+# fdatasync, and the count of etcd_disk_wal_fsync_duration_seconds stops growing
+# with writes (only the directory fsyncs at WAL creation and segment cut are
+# still observed). The data directory was a temporary directory on the runner's disk.
 # Registry caches: a runner has none; it pulled the etcd and Alpine images by
 # digest and the apk package from Alpine's repository while the helper image was
 # built. The transcript does not record the versions of jq, openssl and python3.
