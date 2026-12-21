@@ -231,6 +231,13 @@ misconfigurations:
       - full-guide/06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md
     statement: "The node-exporter DaemonSet sets hostNetwork: true so that its conntrack collector reads the node's own table and its network collectors report the node's interfaces, as the node_exporter README describes for running it in a container (--net=host). The Pod Security baseline forbids hostNetwork, so the Pod runs in the registered namespace p06-08-nodes, which holds nothing else and keeps audit and warn at restricted. It mounts no hostPath volume, shares no host PID namespace, runs as UID 65534, drops every capability and has a read-only root filesystem (chapter 06.08, step 5)."
     expired_at: 2027-11-30
+  # One Pod with hostNetwork in chapter 12.22 (step 14), in the registered
+  # namespace p12-22-fabric.
+  - id: KSV-0009
+    paths:
+      - full-guide/12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md
+    statement: "The hostnet Pod sets hostNetwork: true so that the lab can show that the Pod Security baseline refuses it, that privileged admits it, and that its podIP equals the node's hostIP. It runs in the registered namespace p12-22-fabric, which holds only this Pod and the IPC_LOCK Pod, keeps audit and warn at restricted and is deleted by the lab. It runs as UID 65532, drops every capability, has a read-only root filesystem, mounts no volume and no service account token (chapter 12.22, step 14)."
+    expired_at: 2027-11-30
   # The fake device plugin DaemonSet (step 4) and the pod-resources reader Job
   # (step 5) in chapter 12.11. Each has one container that runs as root and
   # mounts a kubelet directory, in the registered namespace p12-11-plugin.
