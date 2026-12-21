@@ -16,9 +16,12 @@
 > **Bookstore DR runbook** for the three real loss scenarios. It also lays out
 > the DR tiers as a ladder, and walks through a zone evacuation on kind.
 
-**Estimated time:** ~30 min read · ~90 min hands-on
+**Estimated time:** ~45 min read · ~90 min hands-on, plus step 7, whose script
+runs for a few minutes on its own cluster
 **Lab tier:** A (kind). Run this chapter's commands only against clusters you own.
-Step 7 builds its own three-node cluster, runs alone, and needs about 1 GiB.
+Step 7 builds its own three-node cluster and runs alone. Its three node
+containers used about 930 MiB at the end of the recorded run; leave room for
+the VM and the start-up peak.
 **Prerequisites:** [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): storage durability ≠ data safety · [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md): CSI VolumeSnapshot is the PV backup primitive · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): Git holds the desired state Velero doesn't need to re-back-up
 **You'll know after this:** • distinguish the three things to back up: etcd, PV data and Git · • run `etcdctl snapshot save` / `etcdutl snapshot restore` and the stop-apiserver → repoint sequence on kubeadm · • configure Velero with object storage and the CSI-snapshot or node-agent path · • use Postgres pre-backup consistency hooks and reason about RPO/RTO · • execute the Bookstore DR runbook for namespace, cluster and region loss · • name the four DR tiers by what each one keeps running in a second place · • evacuate a zone under a disruption budget, and read why a drain stalls
 > • treat a backup as a copy of your Secrets: a private store, scoped keys,
@@ -117,7 +120,7 @@ invent one. A number comes from your own drill.
 | Backup and restore | Nothing that serves. Copies only: Velero backups in an object store in another place, and etcd snapshots for a self-managed control plane | The backup interval, which is the `Schedule` | Rebuilding the cluster, then restoring the data | Lowest while idle; you pay for storage | A backup tool with CSI snapshot support, restore rights, and a way to rebuild the cluster | This chapter, steps 3 to 5 and the runbook; [08.06](06-restore-drills-and-cluster-migration.md) |
 | Pilot light | The core: a database replica and the cluster, with the app not serving | How far the database copy lags behind | Turning the rest on, promoting the data, then a person's decision to send traffic | Low to moderate: the data tier and the cluster run all the time | A cluster in the second place, or a fast way to build one from Git, and the app's manifests in Git | A CloudNativePG replica cluster that a person promotes ([13.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md)); a GitOps rebuild ([14.10](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md)) |
 | Warm standby | The whole service at reduced size, able to take reduced traffic at once | How far the database copy lags behind | Scaling up, then a person's decision to move traffic | Moderate to high: a full stack runs at low size all the time | The same manifests on a second cluster, kept in step, with autoscaling there | The same two links as pilot light, with the service running in the second place |
-| Active/active | Both places serve. AWS describes no failover step for this tier | Replication lag, and backups for corruption, because corruption replicates | The route change, when the other place already has the capacity | Highest: two full stacks, and data written in two places | Two clusters, a way to send users to either, and a rule for conflicting writes | [13.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md) and [14.11](../14-eks-in-production-a-to-z/11-multi-region-active-active-cloud.md) |
+| Active/active | Both places serve. AWS describes no failover step for this tier | Replication lag, and backups for corruption, because corruption replicates | The route change, when the other place already has the capacity | Highest: two full stacks, both serving. The data is either written in one primary region (AWS calls this "write global") or written in both | Two clusters and a way to send users to either. Writes to one primary need a way to route them there; writes in both places need a rule for conflicting writes | The guide's active/active serves from every region but writes to one primary: [13.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md) and [14.11](../14-eks-in-production-a-to-z/11-multi-region-active-active-cloud.md). It builds no conflict rule |
 
 [14.17](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md)
 is a worked cross-region example, not a ladder. Read it for how one
@@ -127,8 +130,10 @@ The line between pilot light and warm standby is the one AWS draws. A pilot
 light cannot process requests until it is turned on: its servers are started,
 its non-core parts are deployed, and it is scaled up. A warm standby can take
 reduced traffic at once and only needs scaling up. If a service must answer
-within minutes at reduced capacity, the rule points to warm standby. Either
-tier still needs a replica of the data.
+immediately, with no step to turn anything on, the rule points to warm
+standby. If it can wait for a turn-on step of a few minutes, a pilot light
+allows that. The choice is then made on the RTO a drill measures. Either tier
+still needs a replica of the data.
 
 Failover is a decision. AWS recommends data plane operations for failover,
 because data planes have higher availability goals than control planes. It
@@ -145,8 +150,9 @@ that case. A region loss needs one of the tiers.
 
 Active/active does not replace backups. Corruption replicates to both places,
 so the trap above applies to every tier. Google's planning guide names three
-patterns, cold, warm and hot, and gives no figure for any of them. Its only
-statement about cost is that a smaller RTO and RPO generally cost more.
+patterns, cold, warm and hot, and gives no figure for any of them. Its
+statement about the link between cost and the objectives is that smaller RTO
+and RPO values typically cost more to run.
 
 A tier is a claim until a drill measures it. The restore drill in step 4 and
 the drills in [08.06](06-restore-drills-and-cluster-migration.md) are how a
@@ -245,37 +251,36 @@ and [`DR-RUNBOOK.md`](../examples/bookstore/operators/DR-RUNBOOK.md). It does
 *up*; recovery uses GitOps + restore, never an edit of `raw-manifests/*`.
 
 > **What the lab run covered.** The lab for this chapter ran on a shared kind
-> cluster on Kubernetes 1.37.0, under the shared heavy-install lock. The output
-> in this chapter came from a cluster with a different name, and its namespaces
-> carried a `p08-02-` prefix, which the commands here leave out. The run
-> installed the pinned Velero chart on the default path (CSI snapshots, no node
-> agent) into a `restricted` namespace, with placeholder credentials and an
-> object-store endpoint that does not resolve. The controller ran and reported
-> its storage location unavailable. The run read the Pod's settings back,
-> asked the API server to validate the node-agent exception without installing
-> it, validated the three Velero objects with strict field checks, and removed
-> the chart and its CRDs. It ran no object store, no snapshot-capable CSI
-> driver, no backup and no restore: the cluster's storage class cannot take
-> snapshots. Steps 3 and 4 are reader steps, and the `velero` CLI step is cited.
-> Steps 0 and 1, the cluster setup and etcd, are not run either.
->
-> **Step 7 ran on its own cluster.** Step 7 was recorded later, by the script
-> `examples/security-lab/labs/08-02-zones.sh`, on a GitHub-hosted runner, not
-> on the shared cluster above. It built a three-node kind cluster,
-> `p08-02-zones`, on Kubernetes 1.37.0 (kind v0.33.0, kubectl v1.37.2) and
-> deleted it at the end, with no Velero and no object store. The recorded run
-> is
+> cluster on Kubernetes 1.37.0, under the shared heavy-install lock. The
+> output in this chapter came from a cluster with a different name, and its
+> namespaces carried a `p08-02-` prefix, which the commands here leave out.
+> The run installed the pinned Velero chart on the default path (CSI
+> snapshots, no node agent) into a `restricted` namespace, with placeholder
+> credentials and an object-store endpoint that does not resolve. The
+> controller ran and reported its storage location unavailable. The run read
+> the Pod's settings back, asked the API server to validate the node-agent
+> exception without installing it, validated the three Velero objects with
+> strict field checks, and removed the chart and its CRDs. It ran no object
+> store, no snapshot-capable CSI driver, no backup and no restore: the
+> cluster's storage class cannot take snapshots. Steps 3 and 4 are reader
+> steps, and the `velero` CLI step is cited. Steps 0 and 1, the cluster setup
+> and etcd, are not run either.  **Step 7 ran on its own cluster.** Step 7 was
+> recorded later, by the script `examples/security-lab/labs/08-02-zones.sh`,
+> on a GitHub-hosted runner, not on the shared cluster above. Its transcript
+> steps are labelled 9a to 9k in `evidence/08-02.txt`, because they continue
+> the lab's steps 1 to 9. It built a three-node kind cluster, `p08-02-zones`,
+> on Kubernetes 1.37.0 (kind v0.33.0, kubectl v1.37.2) and deleted it at the
+> end, with no Velero and no object store. The recorded run is
 > [run 50848290342](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50848290342).
 > What did not work the first time: the first run also exited 0, and its
 > rollout restart also ended three and one, but its probe sent requests only
 > through `catalog`, so it could not show a failure. The second run added
 > `catalog-all` and the `matchLabelKeys` patch. Not run: a real zone, a cloud
-> provider, and a drain under a rolling update with traffic.
->
-> **MinIO is not installed here.** Its community repository was archived on
-> 2026-04-25 and says it is no longer maintained, and the chart's last release
-> packages a server from December 2024. Point Velero at an S3-compatible bucket
-> that you run, or at a bucket in your own cloud account.
+> provider, and a drain under a rolling update with traffic.  **MinIO is not
+> installed here.** Its community repository was archived on 2026-04-25 and
+> says it is no longer maintained, and the chart's last release packages a
+> server from December 2024. Point Velero at an S3-compatible bucket that you
+> run, or at a bucket in your own cloud account.
 > [14.14](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md)
 > covers cloud buckets, keys and IAM.
 
@@ -973,9 +978,9 @@ no velero cluster objects left
 Step 7 is a Tier A lab, like the steps above, but it builds a cluster of its
 own. It starts a three-node kind cluster named `p08-02-zones`, not the
 `bookstore` cluster of step 0, and it runs alone. The three node containers
-used about 930 MiB of memory in the recorded run (step 9k), so give it the
-machine. The commands below are the ones the lab script runs, in its order.
-From `full-guide/`:
+used about 930 MiB of memory at the end of the recorded run (transcript step
+9k), so give it the machine. The commands below are the ones the lab script
+runs, in its order. From `full-guide/`:
 
 ```sh
 bash examples/security-lab/labs/08-02-zones.sh
@@ -1000,8 +1005,12 @@ Zones are labels here. Each worker carries `topology.kubernetes.io/zone`,
 which the Kubernetes labels page says you may set yourself. kind has no zones,
 so the script sets them by hand. Nothing reaches a cloud. The `catalog`
 Service is a stand-in: an agnhost 2.68.0 server with the Bookstore catalog's
-name, labels and scheduling stanza, not its image. The layout of the cluster
-is the three-node config in step 1 of
+name and labels, not its image. Its scheduling stanza is the one from
+[04.02 step 4](../04-scheduling/02-affinity-taints-topology.md#4-spread-catalog-storefront-across-nodes-ha)
+with the zone as the key. The shipped catalog already sets `nodeTaintsPolicy:
+Honor` on its hostname spread, so it would not stall this way. This step
+leaves the field out, to show the default. The layout of the cluster is the
+three-node config in step 1 of
 [04.02](../04-scheduling/02-affinity-taints-topology.md#1-a-multi-node-kind-cluster-so-spreading-has-somewhere-to-spread),
 which has the same zone labels.
 
@@ -1028,14 +1037,18 @@ p08-02-zones-worker          Ready    <none>          14s   v1.37.0   zone-a
 p08-02-zones-worker2         Ready    <none>          14s   v1.37.0   zone-b
 ```
 
-The workload is `catalog`, four replicas. Its spread constraint is hard over the
-zone key, and its budget is `maxUnavailable: 1`. Two Services front it:
-`catalog` with `trafficDistribution: PreferSameZone`, and `catalog-all` with no
-preference. The Service setting is covered in
+The workload is `catalog`, four replicas. Its spread constraint is hard over
+the zone key, and its budget is `maxUnavailable: 1`. Two Services front it:
+`catalog` with `trafficDistribution: PreferSameZone`, and `catalog-all` with
+no preference. The Service setting is covered in
 [02.02, step 6i](../02-networking/02-services.md#step-6i-trafficdistribution-the-hints-and-where-requests-land),
-and this step only reads it back. The budget is the one set up in
-[06.05 step 1](../06-production-readiness/05-reliability-and-disruptions.md#1-add-poddisruptionbudgets).
-The spread is the same kind of constraint that
+and this step only reads it back. The budget is of the kind set up in
+[06.05 step 1](../06-production-readiness/05-reliability-and-disruptions.md#1-add-poddisruptionbudgets),
+written as `maxUnavailable: 1` because this Deployment has four replicas. It
+leaves `unhealthyPodEvictionPolicy` at its default. Setting it to
+`AlwaysAllow`, as 06.05 does, would not help here: the Pod the budget protects
+is healthy, and the Pending replacement is the problem. The spread is the same
+kind of constraint that
 [04.02 step 4](../04-scheduling/02-affinity-taints-topology.md#4-spread-catalog-storefront-across-nodes-ha)
 uses over hostnames.
 
@@ -1072,7 +1085,7 @@ The script reads how much CPU each zone asks for, and how much room the other
 zone has. Each worker has 4000m allocatable. Each `catalog` Pod requests 650m,
 which the script derives as one sixth of the 3900m the first worker had free.
 That request comes from the runner's CPU, so the ratios carry to your machine
-and the figures do not.
+and the figures, and the Pod counts below, may not.
 
 ```sh
 kubectl get nodes,pods -A -o json | jq -r '
@@ -1164,12 +1177,10 @@ catalog   0         3
 node.kubernetes.io/unschedulable=NoSchedule
 ```
 
-Why it stops. The default for `nodeTaintsPolicy` is `Ignore`, and the Kubernetes
-page says `Ignore` includes all nodes. So the cordoned worker still counts
-toward zone-a. The replacement Pod cannot go to that node, because it is
-cordoned. Zone-b is the only place left, and a Pod there makes zone-b three
-Pods against zone-a's one: a skew of two, where `maxSkew` is one. The scheduler
-reports the three reasons in its message.
+Why it stops. The default for `nodeTaintsPolicy` is `Ignore`, which counts all
+nodes, so the cordoned worker still counts toward zone-a. The replacement can
+only go to zone-b, which would make three Pods against one, a skew of two where
+`maxSkew` is one. The scheduler reports the three reasons in its message.
 
 The budget stops the second eviction for a separate reason. It counts healthy
 Pods, and the Pending replacement is not one. With three healthy Pods and a
@@ -1179,7 +1190,7 @@ it keeps refusing ([API-initiated eviction](https://kubernetes.io/docs/concepts/
 The `kubectl drain` page sets `--timeout` as the time to wait before giving up.
 
 [04.02 step 4](../04-scheduling/02-affinity-taints-topology.md#4-spread-catalog-storefront-across-nodes-ha)
-explains the same default on a hostname spread, where it blocks scheduling.
+explains the mechanism on a hostname spread, where it blocks scheduling.
 Here it blocks a drain. The node stays cordoned, with its taint, until someone
 changes the constraint or the budget.
 [06.05 step 4](../06-production-readiness/05-reliability-and-disruptions.md#4-drain-a-node-and-watch-the-budget-pace-it)
@@ -1190,8 +1201,16 @@ shows the budget pacing a drain on a healthy cluster.
 The fix is one field. `nodeTaintsPolicy: Honor` counts only nodes the Pod can
 use: nodes without taints, and tainted nodes the Pod tolerates. A cordoned node
 carries a taint the Pod does not tolerate, so the zone-a node drops out of the
-count, the replacement lands in zone-b, and the skew is zero. The script
-uncordons the node first, then patches the field and rolls the Deployment:
+count, the replacement lands in zone-b, and the skew is zero.
+
+There is a trade. `DoNotSchedule` with `Honor` keeps the spread, but it can
+leave Pods Pending, as the step with eight replicas below shows.
+`ScheduleAnyway`, which the EKS and AKS pages cited below use as their default,
+keeps Pods running and lets the skew grow. Pick by which failure you can live
+with: an unbalanced zone, or a Pod that waits for capacity.
+
+The script uncordons the node first, then patches the field and rolls the
+Deployment:
 
 ```sh
 kubectl uncordon p08-02-zones-worker
@@ -1269,9 +1288,11 @@ worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
 All four endpoints are now in zone-b, and each carries a hint that sends
 zone-b clients to zone-b. Every probe request returned 200. The probe's client
 sits in zone-b, which still has endpoints, so this run did not exercise the
-fallback. With `PreferSameZone`, a client whose zone has no endpoints is routed
-cluster-wide, as the Kubernetes networking page describes. That is the case to
-test for an empty zone, and this run does not test it.
+fallback. With `PreferSameZone`, a client whose zone has no endpoints is
+routed cluster-wide, as the Kubernetes networking page describes. This run
+does not test it.
+[02.02, step 6j](../02-networking/02-services.md#step-6j-the-fallback-and-the-deprecated-alias)
+does, with a zone that has no Pod.
 
 This probe shows less than it seems. It is one run, on one cluster, from a
 client that sits only in the surviving zone. Zero failed requests were seen in
@@ -1306,8 +1327,10 @@ kubectl -n p08-02-zones get events --field-selector reason=FailedScheduling --so
 0/3 nodes are available: 1 Insufficient cpu, 1 node(s) had untolerated taint(s), 1 node(s) were unschedulable.
 ```
 
-The zone-b worker holds five of the 650m Pods beside its system Pods, and not
-a sixth. The other three stay Pending, and the message names the CPU. The
+On the runner, the zone-b worker holds five of the 650m Pods beside its
+system Pods and the client, and not a sixth. On a machine with a different
+free CPU the count can differ, but some Pods still stay Pending. The other
+three stay Pending here, and the message names the CPU. The
 Kubernetes page on topology spread says `DoNotSchedule` keeps a Pod unscheduled
 when no node fits, and AKS's zone page says the same for a strict constraint
 ([cited below](#cited-not-run)). The Pods are not lost. They are waiting for
@@ -1878,16 +1901,19 @@ Checklist:
 
    </details>
 
-8. **A service must answer within minutes with reduced capacity, and its
-   database replica already runs in the second place. Pilot light or warm
-   standby? Why?**
+8. **A service must answer immediately at reduced capacity, with no step to
+   turn anything on, and its database replica already runs in the second
+   place. Pilot light or warm standby? What if it can wait a few minutes for
+   a scripted turn-on?**
    <details><summary>Show answer</summary>
 
-   Warm standby. It can take reduced traffic at once and only needs scaling up.
-   A pilot light cannot take requests until it is turned on: its servers are
-   started and its non-core parts deployed first. The replica is needed in both
-   tiers, so it does not decide the choice. See the DR tiers in the Mental
-   model.
+   Warm standby for the first case. It can take reduced traffic at once and
+   only needs scaling up. A pilot light cannot take requests until it is
+   turned on: its servers are started and its non-core parts deployed first.
+   If a turn-on step of a few minutes is acceptable, a pilot light allows it,
+   and the choice is then made on the RTO that a drill measures. The replica
+   is needed in both tiers, so it does not decide the choice. See the DR tiers
+   in the Mental model.
 
    </details>
 
