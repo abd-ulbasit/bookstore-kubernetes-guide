@@ -792,21 +792,23 @@ containers left: 0
 # Step 33a to 33j, recorded later by running
 # examples/security-lab/labs/18-11-scope.sh from the workflow lab-on-runner.yml.
 # It ran on a GitHub-hosted runner, not on the lab host, as a Runner recording.
-# Run URL: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50852118847 (attempt 1)
-# Commit: 3882d0eaab6b30de6db8030efce8e1c349d1af4f, the run's temporary lab
-# commit on top of origin/main bd559863 (the branch is deleted after the run).
+# Run URL: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50903392567 (attempt 1)
+# Commit: 619471a5bf9ab18c48dfe6b6cd3eebfa9e0125f9, the run's temporary lab
+# commit on top of the branch head b2a90225 plus uncommitted changes (the
+# branch is deleted after the run).
 # Tier A: a kind cluster of 1 node, Kubernetes v1.37.0 (kind v0.33.0, node image
 # pinned by digest in examples/security-lab/kind), containerd 2.3.4, kubectl
 # v1.37.2, Helm v3.22.1. Kyverno chart 3.9.2 (v1.19.2), as in steps 27 to 29,
 # and busybox 1.38.0 pinned by digest. The script downloads no binary.
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
 # memory, Docker 29.4.2.
 # etcd fsync: on. The runner's cluster comes from cluster-restricted-default.yaml,
 # which carries no unsafe-no-fsync patch. Registry cache: none. The runner pulled
-# every image from its registry. The script exited 0 after 228 s.
+# every image from its registry. The script exited 0 after 203 s.
 # Paths are redacted and colour codes removed as in the first recording above.
-# An earlier recording of the same script (run 50850946807) differed only in
-# that it had no one-sided debug policy step; it is not kept.
+# Earlier recordings of the same script (runs 50850946807 and 50852118847) are
+# not kept. The last change to the script was to the probe function, which now
+# reads wget's exit status from the Pod, and to the step 33j docker filter.
 ## step 33a: the cluster, and a network plugin that enforces NetworkPolicy
 $ kubectl version
 Client Version: v1.37.2
@@ -851,8 +853,8 @@ REVISION: 1
 
 $ kubectl -n p18-11-kyverno get deploy
 NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
-kyverno-admission-controller   1/1     1            1           33s
-kyverno-reports-controller     1/1     1            1           33s
+kyverno-admission-controller   1/1     1            1           15s
+kyverno-reports-controller     1/1     1            1           15s
 
 ## step 33d: a policy in Enforce: a Pod must carry the scope label of its namespace; three deliberate refusals
 $ kubectl apply -f scope-policy.yaml
@@ -989,7 +991,7 @@ pay      shop     8080  DENY     DENY     ok     1.3.2
 vault    pay      8080  DENY     DENY     ok     1.3.2
 matrix: 11 flows, 11 as expected, 0 not
 
-# elapsed: 89s
+# elapsed: 66s
 
 ## step 33h: deliberate, debug policies open the boundary: one side alone is not enough, both sides are, and the matrix notices
 # the ingress half alone: the out-of-scope namespace still refuses to send
@@ -1056,7 +1058,7 @@ pay      shop     8080  DENY     DENY     ok     1.3.2
 vault    pay      8080  DENY     DENY     ok     1.3.2
 matrix: 11 flows, 11 as expected, 0 not
 
-# elapsed: 220s
+# elapsed: 195s
 
 ## step 33i: a label and a taint on the node for in-scope workloads: the scheduler keeps other Pods off
 $ kubectl label node "$NODE" scope.example/pci=cde
@@ -1093,21 +1095,21 @@ $ kubectl wait --for=condition=Ready pod/late-shop -n p18-11-out --timeout=120s
 pod/late-shop condition met
 
 ## step 33j: the footprint
-$ docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
-node container: 1.022GiB / 15.61GiB memory, 18.52% cpu
+$ docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(docker ps -q --filter "name=^${NODE}$")
+node container: 1.08GiB / 15.33GiB memory, 11.38% cpu
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=4
-full avg10=0.00 avg60=0.00 avg300=0.00 total=4
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
 
 $ echo "Pods in the lab namespaces: $(kubectl get pods -A --no-headers | grep -c '^p18-11-')"
 Pods in the lab namespaces: 8
 
 $ kubectl -n p18-11-kyverno get pods --no-headers | awk '{print $1, $3}'
-kyverno-admission-controller-5b5667c-t4wgx Running
-kyverno-reports-controller-fc699687b-wz5cn Running
+kyverno-admission-controller-5b5667c-kzdvv Running
+kyverno-reports-controller-fc699687b-6rfz8 Running
 
-# elapsed: 228s
+# elapsed: 203s
 
 ## lab complete
 ## cleanup: everything this run created

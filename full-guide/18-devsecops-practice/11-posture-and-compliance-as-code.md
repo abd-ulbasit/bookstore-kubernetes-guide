@@ -7,7 +7,7 @@
 > and tests a cardholder-data segmentation matrix for PCI DSS and HIPAA.
 
 **Estimated time:** ~37 min read · ~20 min hands-on (the lab ran 208 s, the
-scoping lab 228 s)
+scoping lab 203 s)
 **Tier:** A, on a kind cluster that a GitHub Actions runner creates. Run
 the lab only against a cluster you own.
 
@@ -240,7 +240,7 @@ transcript of one lab run.
   [`labs/18-11-scope.sh`](../examples/security-lab/labs/18-11-scope.sh) runs
   steps 33a to 33j, which Part 3a quotes. Its output is appended to the same
   transcript, after the first recording's cleanup. The recording is [Actions
-  run 50852118847][scope-run], attempt 1, and the script's own timer read 228 s
+  run 50903392567][scope-run], attempt 1, and the script's own timer read 203 s
   at the end. It is a separate script because it needs neither the Trivy
   Operator nor Prowler, and it downloads no binary. It installs only the
   Kyverno chart, checked against its published digest as in step 27, and it
@@ -250,7 +250,7 @@ transcript of one lab run.
   that already runs Kyverno, as the 18.11 script does. Both scripts use the
   namespace `p18-11-kyverno`, so run them one after the other, not together.
   The runner's cluster had etcd fsync on and no registry cache. At the end,
-  step 33j read 1.022 GiB of memory in the node container, a memory pressure
+  step 33j read 1.08 GiB of memory in the node container, a memory pressure
   reading of 0.00, and 8 Pods in the lab namespaces, two of them Kyverno's.
   The script defines the functions `probe` and `matrix` and the variables
   `work` and `NODE`, which a block pasted on its own shell does not have.
@@ -2611,12 +2611,14 @@ v4.0][saq-d]). The four numbers that matter here are:
 
 The lab's scope steps are in their own script,
 [`labs/18-11-scope.sh`](../examples/security-lab/labs/18-11-scope.sh), which
-the transcript records as steps 33a to 33j. It installs Kyverno the same way
-Part 3 does, with the same chart and the same image digests. The script
-builds its Pods and Services and most of its NetworkPolicies from a few
-lines each, and a part that showed all of them would be mostly repetition.
-This part shows one of each kind in full, says how the others differ, and
-leaves the rest in the script. The lab's two debug policies are shown in full.
+the transcript records as steps 33a to 33j. They sit at the end of the
+transcript, after step 43, though this part places them between steps 33 and
+34. The script installs Kyverno the same way Part 3 does, with the same chart
+and the same image digests. The script builds its Pods and Services and most
+of its NetworkPolicies from a few lines each, and a part that showed all of
+them would be mostly repetition. This part shows one of each kind in full,
+says how the others differ, and leaves the rest in the script. The lab's two
+debug policies are shown in full.
 
 #### Scope as labels, and a policy that holds them
 
@@ -2839,6 +2841,15 @@ automatic rules for Pod controllers. So a Deployment is not tested here. A
 Deployment's refusal would show on its ReplicaSet, when the ReplicaSet tries
 to create the Pods. The lab did not run that case.
 
+A second limit is where the policy stops. It looks at Pods in namespaces that
+already carry `scope.example/pci`. A namespace with no label is invisible to
+it, so a cardholder-data workload in a new, unlabelled namespace is admitted.
+Anyone who can edit a namespace's label can also move it out of scope. The
+scope label on a namespace is a claim, and the policy does not make it true.
+The usual closing controls are RBAC on namespace updates, and a second policy
+that requires the label on every namespace and refuses changes to it. The lab
+ran neither.
+
 #### The matrix
 
 A label is not a boundary. The matrix is the test of the boundary: a list of
@@ -2865,8 +2876,10 @@ Each row is one probe. The script's `probe` function runs `wget -T 3` in the
 source Pod with `kubectl exec`, against the destination's Service. The answer
 is ALLOW when the page comes back, and DENY when the connection times out,
 which is what a dropped packet looks like. A failed name lookup gives DNS-FAIL
-and anything else gives ERROR. Neither is an answer, so a probe that breaks
-counts as a mismatch and can never pass as a DENY. The `matrix` function
+and anything else gives ERROR. The probe reads wget's own exit status from
+the Pod, so a failure of `kubectl exec` itself has no status and is an ERROR
+too. Neither is an answer, so a probe that breaks counts as a mismatch and can
+never pass as a DENY. The `matrix` function
 prints one row per flow and returns a non-zero exit code when any row differs
 from its expected answer.
 
@@ -3103,21 +3116,30 @@ matrix: 11 flows, 11 as expected, 0 not
 ```
 
 The lesson is in the middle run. One open half still passes the matrix,
-because the flow also needs the other half. That is safe only until the other
-half is opened, and the matrix caught it when it was. It is worth running
-after every network change in CI, not only before an audit. Requirement 11.4.5
-asks for testing "after any changes to segmentation controls/methods", and a
-change that opens one side is exactly that change.
+because the flow also needs the other half, and here the other half was
+closed: the matrix has one out-of-scope source namespace, and its egress was
+default-deny. The matrix tests only the sources it lists. In a real cluster,
+a namespace with no egress policy, such as `kube-system`, a team namespace or
+a new one, already has its half open. A debug policy that allows all ingress
+to the CDE is then a breach at once, and a matrix that names no flow from that
+namespace does not notice. So list at least one source from each class of
+namespace, including one with no egress policy. The matrix caught the change
+here only when the second half was opened. It is worth running after every
+network change in CI, not only before an audit. Requirement 11.4.5 asks for
+testing "after any changes to segmentation controls/methods", and a change
+that opens one side is exactly that change.
 
 #### Nodes for in-scope workloads
 
 Namespaces keep Pods apart by label, but the Pods still share the node's
-hardware. The lab adds a label and a `NoSchedule` taint to the one node, to
-keep other Pods off it. The script sets `NODE` to the node's name. It then
-creates two more Pods. `late-shop` is `shop` under another name. `late-pay` is
-`pay` under another name, with these two extra fields in its spec, the
-toleration that lets it onto the tainted node and the selector that sends it
-there:
+hardware. [04.02][ch04-02] builds a dedicated pool from a taint, a toleration
+and required node affinity, and it says which part the scheduler does not
+enforce. This section only adds the scope label to that recipe. The lab puts
+a label and a `NoSchedule` taint on the one node. The script sets `NODE` to
+the node's name. It then creates two more Pods. `late-shop` is `shop` under
+another name. `late-pay` is `pay` under another name, with these two extra
+fields in its spec, the toleration that lets it onto the tainted node and the
+selector that sends it there:
 
 ```yaml
 # late-pay.yaml, the lines added to the Pod spec. A fragment, not a manifest.
@@ -3159,14 +3181,21 @@ late-pay 1/1 Running
 0/1 nodes are available: 1 node(s) had untolerated taint(s). preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
 ```
 
-Kubernetes is explicit that a taint does not move Pods that are already there:
-"No new Pods will be scheduled on the tainted node unless they have a matching
-toleration. Pods currently running on the node are not evicted" ([taints and
-tolerations][k8s-taint]). The toleration lets the in-scope Pod run there. It
-does not pull it there, which is why the lab also gives the in-scope Pod a
-`nodeSelector` for the label. Kubernetes says the taint, the label, the
-toleration and the selector together make a set of dedicated nodes. When the
+A taint does not move Pods that are already there: "No new Pods will be
+scheduled on the tainted node unless they have a matching toleration. Pods
+currently running on the node are not evicted" ([taints and
+tolerations][k8s-taint]). The toleration lets the in-scope Pod run there but
+does not pull it there, so the lab also gives it a `nodeSelector`. When the
 lab removed the taint, `late-shop` ran.
+
+Two things here are not enforced, and the lab ran neither. First, any Pod
+author can add the same toleration and selector, so "keeps other Pods off"
+holds only for Pods that do not ask. Pair the taint with an admission rule
+that allows the toleration only in namespaces labelled `cde`
+([05.07][ch05-07]). Second, the lab's node label, `scope.example/pci`, is one
+a kubelet may set on its own node. A placement label should sit under the
+`node-restriction.kubernetes.io/` prefix, so that a compromised kubelet cannot
+label itself into the scope ([04.02][ch04-02] tests the prefix).
 
 One node cannot show separation. The check here is that the scheduler keeps a
 Pod off the node, which is a mechanism check. It says nothing about whether
@@ -3195,23 +3224,32 @@ implementation specifications, and the table keeps them.
 | (a)(1) access control | - | [05.01][ch05-01], and [02.06][ch02-06] for which workloads may reach which |
 | (a)(2)(i) unique user identification | Required | [05.01][ch05-01] |
 | (a)(2)(ii) emergency access procedure | Required | not covered |
+| (a)(2)(iii) automatic logoff | Addressable | not covered |
 | (a)(2)(iv) encryption and decryption | Addressable | [05.04][ch05-04], for etcd encryption of Secrets only |
 | (b) audit controls | - | [05.08][ch05-08] |
 | (c)(1) integrity | - | Part 4 checksums and [05.03][ch05-03], for the bundle |
+| (c)(2) mechanism to authenticate ePHI | Addressable | Part 4 checksums and [05.03][ch05-03] signing, for the bundle |
 | (d) person or entity authentication | - | [05.01][ch05-01] |
 | (e)(1) transmission security | - | [11.04][ch11-04]: mTLS between two workloads ran; STRICT is cited, not run |
+| (e)(2)(i) integrity controls | Addressable | Part 4 checksums and [05.03][ch05-03], for the bundle |
+| (e)(2)(ii) encryption | Addressable | [11.04][ch11-04] for mTLS between workloads, and [02.04][ch02-04] for TLS at the ingress |
 
 Two cautions. Rows (a)(1) and (a)(2)(iv) are mapped loosely. A NetworkPolicy
 limits which workloads may connect, not which users may sign in, and etcd
 encryption protects Secrets, not ePHI in an application's own storage. The
-checksums in Part 4 protect the bundle's own files, not a patient record. A
+checksums in Part 4 protect the bundle's own files, not a patient record, so
+the (c)(2) and (e)(2)(i) rows show a technique, not ePHI integrity. The
+(e)(2)(ii) row covers two hops, workload to workload and client to ingress,
+and not the whole path of a record. A
 business associate agreement and the Privacy and Breach rules are not
 technical, and this part does not cover them.
 
 A Security Rule proposed rule was published on 2025-01-06 ([Federal
 Register][nprm]). A Federal Register search on 2026-12-21 found no final rule
-for it. eCFR shows 164.312 last amended on 2016-12-30. So the text above is
-the text in force, and the proposed rule is not.
+for it. eCFR's version history for 164.312 has one version, dated
+2016-12-30, and the section's own source note ends at 78 FR 5694
+(2013-01-25). So the text above is the text in force, and the proposed rule is
+not.
 
 ### Part 4: the evidence bundle
 
@@ -3916,8 +3954,10 @@ needs and where it is cited.
 - **The Council's container guidance.** The Council announced an information
   supplement, "Guidance for Containers and Container Orchestration Tools", on
   2022-09-09, and says it does not supersede or replace any PCI requirement
-  ([announcement][pci-containers]). The PDF itself was not read, so no claim
-  in this chapter comes from it.
+  ([announcement][pci-containers]). The announcement links the
+  [PDF][pci-containers-pdf], which answered HTTP 403 to a script, as the
+  standard's PDF does. So it was not read, and no claim in this chapter comes
+  from it.
 - **HIPAA programme work.** Business associate agreements and the Security
   Rule's [proposed rule][nprm] are programme and policy work. A Federal
   Register search on 2026-12-21 found no final rule. HHS's regulatory agenda
@@ -3927,14 +3967,20 @@ needs and where it is cited.
   rules, 18 of them High. The DISA site itself was not reached. AWS publishes
   FIPS endpoints in GovCloud (US) regions that use AWS-LC, such as
   `dynamodb-fips.us-gov-west-1.amazonaws.com` ([AWS FIPS][aws-fips]). FedRAMP
-  and its authorization boundary are named here as reading only. None of this
-  was run, and the FedRAMP FIPS page returned 404, so nothing here states a
-  FedRAMP requirement.
+  and its authorization boundary are named here as reading only. Approved or
+  hardened base images are the other item that reading usually lists. No
+  source for that was read, so the chapter states no image requirement. The
+  guide's own image controls are in [05.03][ch05-03] and [05.07][ch05-07].
+  None of this was run, and the FedRAMP FIPS page returned 404, so nothing
+  here states a FedRAMP requirement.
 - **What the scoping lab does not show.** It probes 11 Pod-to-Pod flows over
   HTTP, on one node. It does not test layer 7 rules, a service mesh's own
   policies, traffic from a node to a Pod, host networking, or separation
   between nodes. The scope policy matches Pods only, so a Deployment's
-  refusal on its ReplicaSet was not run either.
+  refusal on its ReplicaSet was not run either. Nor were an unlabelled
+  namespace, a label edit on a namespace, an admission rule that limits who
+  may add the node toleration, or the `node-restriction.kubernetes.io/` label
+  prefix for placement.
 - **Keyless signing with a transparency log.** The lab signs with a key pair
   it generated and passes `--insecure-ignore-tlog` on verify. Keyless signing
   ties the signature to an identity that the build proves, not to a key file,
@@ -4205,10 +4251,12 @@ The matrix file has five bar-separated fields:
 DENY is a probe that times out after 3 s. The matrix exits non-zero when any
 row differs, and a probe that errors is a mismatch. A flow needs the source's
 egress and the destination's ingress to allow it, so a policy that opens one
-side changes nothing the matrix tests.
+side changes nothing for a source whose own half is closed. Include one source
+from each namespace class, with and without an egress policy.
 
 The matrix is repeatable evidence between the penetration tests that
 requirement 11.4.5 asks for. It does not replace them.
+
 ### Checklist
 
 - [ ] Read the exit code and the report together. Zero alone is not a pass.
@@ -4217,6 +4265,8 @@ requirement 11.4.5 asks for. It does not replace them.
 - [ ] Name the tool, the profile and the controls it ran, and nothing more.
 - [ ] A flow you did not test is a flow you cannot show is refused.
 - [ ] Re-run the matrix after every network change.
+- [ ] Name one source from each class of namespace in the matrix, including
+  one with no egress policy.
 
 ## Test your understanding
 
@@ -4304,11 +4354,15 @@ Why, and is it safe to leave in place?**
 <details>
 <summary>Answer</summary>
 
-It passes because the source side still denies egress. A flow needs both the
-source's egress and the destination's ingress to allow it, so one half on its
-own changes nothing the matrix tests. It is not safe to leave. The other half
-is one edit away, and with both halves the matrix shows 9 of 11. Remove the
-debug policies, and run the matrix again to show the boundary is back.
+It passes because the one out-of-scope source in the matrix still has a
+default-deny egress. A flow needs both the source's egress and the
+destination's ingress to allow it, so for that source one half changes nothing
+the matrix tests. It is not safe to leave. Any namespace with no egress policy
+already has its half open, so the debug ingress rule is a breach for it now,
+and the matrix misses those flows unless a row names a source there. Add one
+source from each class of namespace. With both halves open for `shop`, the
+matrix shows 9 of 11. Remove the debug policies, and run the matrix again to
+show the boundary is back.
 
 </details>
 
@@ -4362,13 +4416,15 @@ debug policies, and run the matrix again to show the boundary is back.
 [pci-scoping]: https://listings.pcisecuritystandards.org/documents/Guidance-PCI-DSS-Scoping-and-Segmentation_v1.pdf
 [pci-v401]: https://blog.pcisecuritystandards.org/just-published-pci-dss-v4-0-1
 [saq-d]: https://listings.pcisecuritystandards.org/documents/PCI-DSS-v4-0-SAQ-D-Service-Provider.pdf
-[ecfr-312]: https://www.ecfr.gov/api/versioner/v1/full/2026-12-01/title-45.xml?part=164&section=164.312
+[ecfr-312]: https://www.ecfr.gov/current/title-45/section-164.312
 [nprm]: https://www.federalregister.gov/documents/2025/01/06/2024-30983/hipaa-security-rule-to-strengthen-the-cybersecurity-of-electronic-protected-health-information
 [k8s-netpol]: https://kubernetes.io/docs/concepts/services-networking/network-policies/
 [k8s-taint]: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
 [aws-fips]: https://aws.amazon.com/compliance/fips
 [stig]: https://cyber.trackr.live/stig/Kubernetes/2/6
 [ch02-06]: ../02-networking/06-network-policies.md
+[ch02-04]: ../02-networking/04-ingress.md
+[ch04-02]: ../04-scheduling/02-affinity-taints-topology.md
 [ch05-04]: ../05-security/04-secrets-and-cluster-hardening.md
 [ch05-05]: ../05-security/05-kernel-isolation.md
 [ch05-07]: ../05-security/07-admission-control-and-policy-as-code.md
@@ -4376,6 +4432,7 @@ debug policies, and run the matrix again to show the boundary is back.
 [ch05-01]: ../05-security/01-authn-authz-rbac.md
 [ch11-04]: ../11-advanced-production-patterns/04-service-mesh.md
 [pci-containers]: https://blog.pcisecuritystandards.org/new-information-supplement-guidance-for-containers-and-container-orchestration-tools
+[pci-containers-pdf]: https://docs-prv.pcisecuritystandards.org/Guidance%20Document/Containers%20and%20Container%20Orchestration%20Tools/Guidance-for-Containers-and-Container-Ochestration-Tools-v1_0.pdf
 
 [x1]: ../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md
 [x2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48683175123
@@ -4388,4 +4445,4 @@ debug policies, and run the matrix again to show the boundary is back.
 [x9]: https://www.whitehouse.gov/wp-content/uploads/2026/01/M-26-05-Adopting-a-Risk-based-Approach-to-Software-and-Hardware-Security.pdf
 [x10]: https://arpio.io/wp-content/uploads/2020/08/trust-services-criteria.pdf
 [x11]: https://nvlpubs.nist.gov/nistpubs/specialpublications/nist.sp.800-218.pdf
-[scope-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50852118847
+[scope-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50903392567
