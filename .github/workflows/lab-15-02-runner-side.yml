@@ -1,0 +1,77 @@
+name: lab-15-02-runner-side
+
+# Chapter 15.02, the steps of the actions lab that only a real GitHub Actions
+# run can show: a concurrency group that cancels a superseded run, the composite
+# action running as one step of a hosted job, and step debug logging. act, which
+# the rest of the lab (labs/15-02-actions.sh) uses, ignores `concurrency`, so
+# only a real run shows a superseded run being cancelled.
+#
+# The job checks out one directory, runs the guide's composite action
+# (full-guide/examples/bookstore-platform/ci/actions/go-ci) on the catalog
+# service, prints which run it is, then waits so that a second dispatch arrives
+# while it is still running. The group below holds one run at a time and
+# cancel-in-progress cancels the older one, so dispatching twice in quick
+# succession leaves the first run cancelled and the second finished:
+#
+#   gh workflow run lab-15-02-runner-side.yml --ref main
+#   gh workflow run lab-15-02-runner-side.yml --ref main
+#   gh run list --workflow lab-15-02-runner-side.yml --limit 2 \
+#     --json databaseId,status,conclusion,createdAt
+#
+# Re-running a finished run with step debug logging turned on prints the
+# ::debug:: line of the last step, which a plain run does not:
+#
+#   gh run rerun RUN_ID --debug
+#
+# It touches nothing outside this repository, holds no secret, creates no tag,
+# no release and no cloud object, and reads the repository with contents: read.
+# It is dispatch-only, so it runs by hand once the file is on the default
+# branch.
+
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+# One run per group. The group name has no input in it, so every dispatch from
+# the same ref lands in the same group.
+concurrency:
+  group: lab-15-02-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actions-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: full-guide/examples/bookstore-platform
+      # A local action is read from the checked-out workspace, so it runs after
+      # the checkout. GitHub now also accepts uses: $/path with no checkout
+      # (runner 2.336.0 or newer); actionlint 1.7.12 rejects that form, so the
+      # older form stays, as in bookstore-pipeline-check.yml.
+      - name: The composite action, as one step
+        uses: ./full-guide/examples/bookstore-platform/ci/actions/go-ci # zizmor: ignore[self-repository]
+        with:
+          working-directory: full-guide/examples/bookstore-platform/app/catalog
+          cache: 'false'
+      - name: Which run is this
+        env:
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          GROUP: lab-15-02-${{ github.workflow }}-${{ github.ref }}
+        run: |
+          echo "run $RUN_ID attempt $RUN_ATTEMPT"
+          echo "concurrency group: $GROUP"
+          echo "::debug::this line is printed only when step debug logging is on"
+      - name: Wait so that a second dispatch arrives while this run is going
+        run: |
+          sleep 120
+          echo "finished: no newer run replaced this one"
