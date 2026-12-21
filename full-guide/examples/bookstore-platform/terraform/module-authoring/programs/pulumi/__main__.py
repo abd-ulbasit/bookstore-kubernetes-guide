@@ -1,4 +1,4 @@
-"""The same bucket and role as emulator/main.tf, in Pulumi (Python).
+"""The bucket and role of emulator/main.tf, without its TLS-only policy, in Pulumi (Python).
 
 Read and reviewed in chapter 10.09, not run: `pulumi preview` needs the AWS
 provider plugin, which Pulumi downloads at run time.

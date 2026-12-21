@@ -1,5 +1,5 @@
 #cloud-config
-# First-boot configuration for one node: runs once, as root, before anything else.
+# First-boot configuration for one node: runs once per instance, as root.
 package_update: false
 write_files:
   - path: /etc/sysctl.d/91-first-boot.conf

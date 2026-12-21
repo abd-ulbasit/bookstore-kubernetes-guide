@@ -85,11 +85,11 @@ export CDK_DISABLE_VERSION_CHECK=1 KUBECONFIG="$work/kubeconfig" PRE_COMMIT_HOME
 # OpenTofu keeps its own provider cache: its registry signs different archives.
 tofu() { TF_PLUGIN_CACHE_DIR="$work/cache-tofu" command tofu "$@"; }
 
-have_cluster=0
+have_cluster=0 have_moto=0 have_image=0
 cleanup() {
-  docker rm -f "$MOTO" >/dev/null 2>&1
+  [ "$have_moto" = 1 ] && docker rm -f "$MOTO" >/dev/null 2>&1
   [ "$have_cluster" = 1 ] && kind delete cluster --name "$CLUSTER" >/dev/null 2>&1
-  docker rmi "$BUILT" >/dev/null 2>&1
+  [ "$have_image" = 1 ] && docker rmi "$BUILT" >/dev/null 2>&1
   cd / && rm -rf "$work"
 }
 trap cleanup EXIT
@@ -315,6 +315,10 @@ cd "$work" || exit 1
 # ---------------------------------------------------------------------------
 echo '## part 3: an apply against an emulator (moto, 5.2.7). This is emulation, not AWS.'
 # ---------------------------------------------------------------------------
+# Refuse a container or image of these names that already exists: cleanup removes only what this run made.
+docker inspect "$MOTO" >/dev/null 2>&1 && { echo "$MOTO already exists; remove it or choose another name" >&2; exit 2; }
+docker image inspect "$BUILT" >/dev/null 2>&1 && { echo "image $BUILT already exists; remove it or choose another tag" >&2; exit 2; }
+have_moto=1 have_image=1
 docker run -d --name "$MOTO" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
   --memory 512m --pids-limit 256 --user 65534:65534 -p "127.0.0.1:$MOTO_PORT:5000" "$MOTO_IMAGE" >/dev/null 2>&1 || { echo "could not start moto" >&2; exit 2; }
 for _ in $(seq 1 30); do curl -fs "http://127.0.0.1:$MOTO_PORT/moto-api/" >/dev/null 2>&1 && break; sleep 1; done
@@ -479,7 +483,7 @@ echo '## step 17: Packer builds an image from an HCL template (a container image
 run <<'CMD'
 packer validate node.pkr.hcl
 packer build node.pkr.hcl 2>&1 | grep -E 'Pulling Docker image|Provisioning with|Committing|Tagging image|Imported Docker image: p10|Builds finished' | cut -c1-150
-docker run --rm "p10-09/node-image:0.1.0" sh -c 'cloud-init --version; dpkg-query -W chrony cloud-init-base'
+docker run --rm --read-only --cap-drop ALL --user 65534:65534 "p10-09/node-image:0.1.0" sh -c 'cloud-init --version; dpkg-query -W chrony cloud-init-base'
 CMD
 check 'Packer built the image' sh -c "docker image inspect '$BUILT' >/dev/null 2>&1"
 
