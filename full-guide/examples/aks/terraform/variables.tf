@@ -24,7 +24,7 @@ variable "cluster_admin_group_id" {
   type        = string
   description = "Object ID of the Entra group that gets the Azure Kubernetes Service RBAC Cluster Admin role."
   validation {
-    condition     = can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.cluster_admin_group_id))
+    condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.cluster_admin_group_id))
     error_message = "cluster_admin_group_id must be the object ID (a GUID) of an Entra group."
   }
 }
@@ -114,8 +114,8 @@ variable "api_authorized_ip_ranges" {
 
 variable "upgrade_channel" {
   type        = string
-  description = "Cluster auto-upgrade channel. node-image is the legacy channel and is refused."
-  default     = "patch"
+  description = "Cluster auto-upgrade channel. stable keeps the cluster on a supported minor version; patch never moves the minor version. node-image is the legacy channel and is refused."
+  default     = "stable"
   validation {
     condition     = contains(["none", "patch", "stable", "rapid"], var.upgrade_channel)
     error_message = "upgrade_channel must be none, patch, stable or rapid."

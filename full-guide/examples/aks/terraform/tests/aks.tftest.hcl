@@ -44,8 +44,8 @@ run "secure_defaults" {
     error_message = "the API server must be private by default"
   }
   assert {
-    condition     = azurerm_kubernetes_cluster.this.automatic_upgrade_channel == "patch" && azurerm_kubernetes_cluster.this.node_os_upgrade_channel == "NodeImage"
-    error_message = "both upgrade channels must be set"
+    condition     = azurerm_kubernetes_cluster.this.automatic_upgrade_channel == "stable" && azurerm_kubernetes_cluster.this.node_os_upgrade_channel == "NodeImage"
+    error_message = "both upgrade channels must be set, with stable for the cluster"
   }
   assert {
     condition     = azurerm_kubernetes_cluster.this.default_node_pool[0].only_critical_addons_enabled == true
@@ -80,7 +80,7 @@ run "nat_gateway_egress" {
   }
   assert {
     condition     = length(azurerm_subnet_nat_gateway_association.this) == 1
-    error_message = "the node subnet must be attached to the NAT gateway before the cluster uses it"
+    error_message = "the node subnet must be attached to the NAT gateway, and the cluster depends on that association"
   }
 }
 

@@ -13,14 +13,16 @@
 #   Part 2  terraform test with a mock azurerm provider: nine plans in memory
 #           that assert the secure shape (local accounts off, Entra with Azure
 #           RBAC, Workload ID, Azure CNI Overlay with Cilium, private API
-#           server, both upgrade channels) and that five bad inputs are refused.
+#           server, the stable upgrade channel and the node OS channel) and
+#           that five bad inputs are refused.
 #   Part 3  A deliberate regression in a copy, which the same tests catch, and
 #           a deliberate omission in the tests, which shows what a mock cannot
 #           invent.
 #   Part 4  The address arithmetic behind the overlay and node-subnet checks,
 #           from terraform console.
-#   Part 5  Trivy 0.76.1 on the root, then on a deliberately weak copy, and the
-#           fix for each finding.
+#   Part 5  Trivy 0.76.1 on the root, then on a deliberately weak copy. The
+#           root fixes four of the five findings; AZU-0067 (LOW) stays as a
+#           known gap.
 #
 # The tools are downloaded here at pinned releases, each checked against the
 # SHA-256 the release publishes; a mismatch stops the script before the file is
@@ -91,6 +93,7 @@ case "$(uname -s)-$(uname -m)" in
     tv_plat=macOS-ARM64;  tv_sha=11a9b6cd2752011b54f01ea4bd0dbfa9f0c41dc6538d5a3f9d23955f471bf4e5 ;;
   *) echo "no pinned download for $(uname -s)-$(uname -m); the checksums for other platforms are on each release page" >&2; exit 2 ;;
 esac
+for t in curl tar unzip jq; do command -v "$t" >/dev/null 2>&1 || fail "missing tool: $t"; done
 fetch "https://releases.hashicorp.com/terraform/${TF_V}/terraform_${TF_V}_${tf_plat}.zip" "$tf_sha" tf.zip || fail "terraform download"
 unzip -oq tf.zip terraform -d bin
 fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_V}/trivy_${TRIVY_V}_${tv_plat}.tar.gz" "$tv_sha" trivy.tgz || fail "trivy download"
@@ -128,7 +131,7 @@ sed -i.bak -e 's#"h1:[^"]*"#"h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="#g'
 run <<'CMD'
 (cd badlock && terraform init -backend=false -input=false -lockfile=readonly 2>&1 | grep -E '^Error|checksums previously'; echo "init exit=${PIPESTATUS[0]}")
 CMD
-check "init refuses a provider that does not match the lock file" bash -c "cd badlock && ! terraform init -backend=false -input=false -lockfile=readonly >/dev/null 2>&1"
+check "init refuses a provider that does not match the lock file" bash -c "cd badlock && terraform init -backend=false -input=false -lockfile=readonly 2>&1 | tr '\\n' ' ' | grep -q 'checksums previously recorded'"
 
 # ---------------------------------------------------------------------------
 echo '## part 2: terraform test against a mock azurerm provider'

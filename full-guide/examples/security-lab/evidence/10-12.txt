@@ -1,7 +1,7 @@
-# Runner recording for 10-cloud-and-managed-kubernetes/12-aks-for-engineers-who-know-eks.md.
+# Runner recording for 10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50839460325 (attempt 1)
-# Commit: c4b70b52595d288968e49b8a035c5cbb22602c23
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846379606 (attempt 1)
+# Commit: 4c23d94cef0f97bace67fbde98583e5167dfa334
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -83,7 +83,7 @@ $ (cd root && grep -E '^\s+error_message' tests/aks.tftest.hcl | sed 's/^ *error
 "the network plugin must be Azure CNI in overlay mode, never kubenet"
 "the Cilium data plane must enforce network policy"
 "the API server must be private by default"
-"both upgrade channels must be set"
+"both upgrade channels must be set, with stable for the cluster"
 "the system pool must carry the CriticalAddonsOnly taint"
 "the second pool must be a user pool"
 "node auto-provisioning must be off unless asked for"
@@ -123,8 +123,8 @@ check ok: the planted regression fails the overlay assertion too
 $ (cd nomock && grep -c mock_data tests/aks.tftest.hcl; terraform test 2>&1 | tee "$work/nomock.log" | grep -E '^  run "secure_defaults"|^Error: expected' | head -3)
 0
   run "secure_defaults"... fail
-Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be a valid UUID, got hooj35wp
-Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be an empty string: got hooj35wp
+Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be a valid UUID, got dbkxtwjh
+Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be an empty string: got dbkxtwjh
 
 check ok: an unset mock value fails the provider's own UUID validation
 
@@ -210,17 +210,17 @@ check ok: terraform test fails the weak copy
 
 ## step 13: footprint, measured
 $ (cd root && peak terraform test)
-peak resident set of the largest process: 189 MiB
+peak resident set of the largest process: 188 MiB
 
 $ (cd root && peak trivy config --quiet --skip-dirs '**/.terraform' .)
-peak resident set of the largest process: 194 MiB
+peak resident set of the largest process: 200 MiB
 
 $ du -sh "$TF_PLUGIN_CACHE_DIR" | cut -f1
 216M
 
 $ [ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this host"
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1
-full avg10=0.00 avg60=0.00 avg300=0.00 total=1
+some avg10=0.00 avg60=0.00 avg300=0.00 total=175
+full avg10=0.00 avg60=0.00 avg300=0.00 total=2
 
-elapsed: 26 seconds
+elapsed: 24 seconds
 checks failed: 0
