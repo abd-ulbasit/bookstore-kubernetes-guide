@@ -222,15 +222,17 @@ as lines to paste into a shell.
 - **Needs, if you run it yourself:** a Linux host with Docker, kind, kubectl
   and `jq`. The node container peaked at 758 MiB over 41 samples taken with a
   4 second pause between samples on the recording (step 9). The Go steps also
-  need Docker build access, a pull of the `golang` image (about 100 MB) and
-  `kind load`. Their node container peaked at 634 MiB over 13 samples (step
-  9b). The lab was recorded on Linux only. It has not been run on macOS, where
-  the node's cgroup tree sits inside Docker's virtual machine.
+  need Docker build access, a pull of the `golang` image (about 75 MB
+  compressed for amd64, per Docker Hub) and `kind load`. Their node container
+  peaked at 634 MiB over 13 samples (step 9b). The lab was recorded on Linux
+  only. It has not been run on macOS, where the node's cgroup tree sits inside
+  Docker's virtual machine.
 - **Touches:** the kind cluster and the node container's CPU set, which the
-  script changes in step 6 and restores. The kubelet's configuration is
-  edited once, inside the node, in step 7c. The Go steps build two local
-  images, load them into the node, and remove them from the Docker host and
-  from the node at the end. Nothing reaches a cloud.
+  script changes in step 6 and restores. The kubelet's configuration is edited
+  once, inside the node, in step 7c. The Go steps build two local images and
+  load them into the node. A successful run removes them from the Docker host
+  and from the node at the end. If the script stops early, the Docker host's
+  copies are removed but the node's are not. Nothing reaches a cloud.
 
 The first recording runs etcd with `unsafe-no-fsync`. That setting trades
 durability for speed, so it is for a throwaway lab only. The cluster of the Go
@@ -1198,8 +1200,11 @@ bookstore-control-plane 4 CPUs
 
 Each Pod has a CPU limit of 1 and a memory limit of 64Mi, and runs `spin 8`.
 The program keeps four goroutines busy for 8 seconds, and a heartbeat sleeps
-for 1 ms in a loop and records how late it wakes. While the cgroup is
-throttled no thread of the program runs, so the lateness is the stall. The
+for 1 ms in a loop and records how late it wakes. That lateness has two
+parts. While the cgroup is throttled no thread of the program runs. And a
+woken heartbeat also waits for a thread behind the busy goroutines, because
+the Go scheduler preempts a goroutine only after it has run for about 10 ms
+([runtime source][goproc]). The lateness is not the throttle stall alone. The
 first Pod, as the script printed it, is below. It carries the baseline from
 [01.01](../01-core-workloads/01-pods.md). The image is one the script built
 and loaded into the node, so it has a tag and `imagePullPolicy: Never`. Its
@@ -1308,15 +1313,25 @@ kubectl -n "$NS" get pod spin-go124 -o jsonpath='{.status.qosClass}{"\n"}'
 Guaranteed
 ```
 
-The limit caps the CPU a Pod can use, and GOMAXPROCS decides how the stall is
-spread. All three Pods had the same 1 CPU quota. With GOMAXPROCS 4, the Go
-1.24 default, the program was throttled in all 81 periods, and its heartbeat
-was late by 84 ms at p50. The Go 1.25 default of 2 cuts that p50 to 19 ms, but
-the program was still throttled in all 80 periods, because four busy
-goroutines on two threads still ask for 2 CPUs of quota against a budget of
-1. GOMAXPROCS 1, set from the downward API, nearly removes the throttling: 14
-of 80 periods. The lab did not print `throttled_usec`, as the list of
-problems above explains.
+The limit caps the CPU a Pod can use, and GOMAXPROCS decides how fast the
+program spends it. All three Pods had the same 1 CPU quota. Two measures
+compare them, and they answer different questions.
+
+`nr_throttled` counts the periods in which the kernel stopped the cgroup. It
+was 81 of 81 with GOMAXPROCS 4, the Go 1.24 default. It was 80 of 80 with the
+Go 1.25 default of 2, because four busy goroutines on two threads still ask
+for 2 CPUs of quota against a budget of 1. It was 14 of 80 with GOMAXPROCS 1,
+set from the downward API, so that setting nearly removes the throttling. The
+lab did not print `throttled_usec`, as the list of problems above explains.
+
+The heartbeat p99 is the better latency comparison: 104.7, 61.5 and 39.3 ms
+for GOMAXPROCS 4, 2 and 1. The p50 is not. It was 83.9 ms with 4 threads,
+where the stall is long enough to move the median, but 19.2 ms with 2 threads
+and 19.1 ms with 1 thread, though the 1 thread Pod was throttled in only 14
+periods. So the 19 ms is mostly not the throttle stall. It fits the heartbeat
+waiting behind four busy goroutines on one or two threads, which the
+scheduler preempts after about 10 ms. The recording does not isolate that
+cause. What it does show is that the p50 does not tell 2 threads from 1.
 
 The heartbeat is a timer inside the program. It is not request latency, and
 the lab timed no request in these steps. The numbers also vary between runs.
@@ -2247,12 +2262,13 @@ Deleted nodes: ["p19-02-cgroups-control-plane"]
 
 Steps 9b and 10b measure and remove the Go steps the same way. At the end of
 that run the node container read 542.9MiB, with a peak of 634 MiB over 13
-samples, and `/proc/pressure/memory` read 0 for both `some` and `full`. Run 1
-read 538.6MiB and a peak of 627 MiB. The Pods ran one at a time, with memory
-limits of 64Mi or 128Mi, so the Pods add little to a node. This cluster ran
-etcd with fsync on, unlike the first recording's, so the two peaks are not a
-like-for-like comparison. Step 10b deletes the namespace, removes both Go
-images with `docker rmi`, and removes them from the node with `crictl rmi`.
+samples, and the three averages of `/proc/pressure/memory` read 0.00 for both
+`some` and `full` (total 593 microseconds). Run 1 read 538.6MiB and a peak of
+627 MiB. The Pods ran one at a time, with memory limits of 64Mi or 128Mi, so
+the Pods add little to a node. This cluster ran etcd with fsync on, unlike the
+first recording's, so the two peaks are not a like-for-like comparison. Step
+10b deletes the namespace, removes both Go images with `docker rmi`, and
+removes them from the node with `crictl rmi`.
 
 ## Decision: do you set a CPU limit?
 
@@ -2313,7 +2329,7 @@ repeats their numbers in one place, with the step that printed each.
 | Request and a limit sized to the burst | `web-wide`, 500m | median 47 ms against 41 ms with no limit, 2 of 63 periods throttled | 5 |
 | Request and a tight limit | `web-limited`, 200m | median 142 ms against 41 ms, at 86m average CPU, 38 of 89 periods throttled | 5 |
 | A busy loop under a limit | `spin-limited`, 200m | 200m used, 150 of 150 periods throttled, against 999m and no counted periods with no limit | 4 |
-| Request and a limit, Go threads sized to the node | `spin-go124`, 1 CPU limit, GOMAXPROCS 4 | 81 of 81 periods throttled, heartbeat p50 83.9 ms. GOMAXPROCS 2 gave p50 19.2 ms and 80 of 80 periods. GOMAXPROCS 1 gave p50 19.1 ms and 14 of 80 periods | 5d |
+| Request and a limit, Go threads sized to the node | `spin-go124`, 1 CPU limit, GOMAXPROCS 4 | 81 of 81 periods throttled, heartbeat p99 104.7 ms. GOMAXPROCS 2 gave 80 of 80 periods and p99 61.5 ms. GOMAXPROCS 1 gave 14 of 80 periods and p99 39.3 ms. The p50 (83.9, 19.2 and 19.1 ms) does not separate the last two | 5d |
 
 Two readings follow. The limit that was more than twice the average still
 tripled the latency, because a limit is checked in each period and not against
@@ -2472,7 +2488,13 @@ trigger rules are in the [kernel PSI documentation][psi].
 
 > **In production:** check the `go` line in go.mod, not only the toolchain
 > image. A new toolchain with an old `go` line keeps the old GODEBUG defaults,
-> so the GOMAXPROCS default stays the old one (steps 5c and 5d).
+> so the GOMAXPROCS default stays the old one (steps 5c and 5d). To get the
+> new default without raising the `go` line, add `godebug containermaxprocs=1`
+> to go.mod or `//go:debug containermaxprocs=1` to the main package
+> ([GODEBUG][godebug]). Neither was run. Before Go 1.25, teams used the
+> [automaxprocs][automaxprocs] and [automemlimit][automemlimit] libraries,
+> which set GOMAXPROCS and GOMEMLIMIT from the cgroup limits. Both are cited,
+> not run.
 
 > **In production:** for a Go service, set GOMEMLIMIT below the memory limit,
 > with headroom, and watch the GC cycles and CPU after the change (step 7e).
@@ -2516,13 +2538,13 @@ transcript.
   `poll()` when stall time crosses a threshold in a window, on `/proc/pressure`
   files or cgroup pressure files. The lab did not use them. The rules are in
   the [kernel PSI documentation][psi].
-- **Multi-threaded runtimes spending quota faster than the clock.** Two parts
-  are cited and not run. For JVM and .NET thread pools, the claim and its
-  mitigation come from the [runbook for CPUThrottlingHigh][runbook]. For Go,
-  the periodic GOMAXPROCS update after an in-place CPU resize is in the
-  [Go 1.25 release notes][go125], and the downward API page says an
-  environment variable is not updated by a resize ([downward API][downward]).
-  Go's start-up default is run in steps 5c and 5d.
+- **Multi-threaded runtimes spending quota faster than the clock.** Two
+  parts are cited and not run. For JVM and .NET thread pools, the claim and
+  its mitigation come from the [runbook for CPUThrottlingHigh][runbook]. For
+  Go, the periodic GOMAXPROCS update after the cgroup CPU limit changes (which
+  an in-place resize does) is in the [Go 1.25 release notes][go125], and the
+  downward API page says an environment variable is not updated by a resize
+  ([downward API][downward]). Go's start-up default is run in steps 5c and 5d.
 - **A parent quota throttling a child that has quota left.** The lab's Pod
   cgroups carried the same quota as their containers. The rule is in the
   [CFS bandwidth documentation][bwc].
@@ -2599,24 +2621,29 @@ quota. `memory.max` kills, and `memory.high` throttles. A rising
 `nr_throttled` against `nr_periods` in `cpu.stat` means the container's own
 limit is holding it back.
 
-Secure forms for a Go service. The first command prints what the lab's Go
-program reports for its Pod, and the second reads the reason an OOM kill left
-behind.
+Secure forms for a Go service. The command reads the reason an OOM kill left
+behind. Replace `POD` with the name of your Pod.
 
 ```bash
-# GOMAXPROCS, cpu.max and the heartbeat, from the program's log (step 5d)
-kubectl -n p19-02-goruntime logs spin-go124
-
 # The reason and exit code of a container that was OOMKilled (step 7e)
-kubectl -n "$NS" get pod mem-nolimit -o jsonpath='{.status.containerStatuses[0].state.terminated.reason} exit code {.status.containerStatuses[0].state.terminated.exitCode}{"\n"}'
+kubectl get pod POD -o jsonpath='{.status.containerStatuses[0].state.terminated.reason} exit code {.status.containerStatuses[0].state.terminated.exitCode}{"\n"}'
 ```
 
 To make GOMAXPROCS follow the limit on a Go program older than 1.25, add an
 `env` entry named `GOMAXPROCS` that reads `limits.cpu` through a
-`resourceFieldRef`, as the third Pod of step 5d does. Set `GOMEMLIMIT` below
-`limits.memory`, with headroom. The GC guide advises leaving 5 to 10 percent.
-The lab used `52MiB` against 64Mi, which is 81 percent, and did not try a
-thinner margin (step 7e).
+`resourceFieldRef`, as the third Pod of step 5d does:
+
+```yaml
+env:
+  - name: GOMAXPROCS
+    valueFrom:
+      resourceFieldRef:
+        resource: limits.cpu
+```
+
+Set `GOMEMLIMIT` below `limits.memory`, with headroom. The GC guide advises
+leaving 5 to 10 percent. The lab used `52MiB` against 64Mi, which is 81
+percent, and did not try a thinner margin (step 7e).
 
 **A restricted Pod with requests, a memory limit and a CPU limit.** The
 baseline is the one from [01.01](../01-core-workloads/01-pods.md). The CPU
@@ -2813,9 +2840,11 @@ rate(container_pressure_cpu_waiting_seconds_total[5m])
    has fewer than 2 CPUs ([runtime package][goruntime]). A 1 CPU limit gives 2,
    as the Go 1.25 Pod in step 5d shows. Two threads that stay busy can use 2
    CPUs of quota against a budget of 1: that Pod was throttled in 80 of 80
-   periods, with a median heartbeat lateness of 19.2 ms. Set GOMAXPROCS to 1
-   from the downward API, which the third Pod in step 5d did (14 of 80 periods
-   throttled), or raise the limit to the burst.
+   periods, with a heartbeat p99 of 61.5 ms. Set GOMAXPROCS to 1 from the
+   downward API, which the third Pod in step 5d did (14 of 80 periods
+   throttled, p99 39.3 ms), or raise the limit to the burst. Do not compare
+   the medians: they were 19.2 and 19.1 ms, because the heartbeat also waits
+   behind busy goroutines in the Go scheduler, and that wait is not throttling.
 
    </details>
 
@@ -2903,6 +2932,9 @@ rate(container_pressure_cpu_waiting_seconds_total[5m])
 [go125]: https://go.dev/doc/go1.25
 [go126]: https://go.dev/doc/go1.26
 [goruntime]: https://pkg.go.dev/runtime
+[goproc]: https://github.com/golang/go/blob/go1.25.0/src/runtime/proc.go
+[automaxprocs]: https://github.com/uber-go/automaxprocs
+[automemlimit]: https://github.com/KimMachineGun/automemlimit
 [godebug]: https://go.dev/doc/godebug
 [gcguide]: https://go.dev/doc/gc-guide
 [downward]: https://kubernetes.io/docs/concepts/workloads/pods/downward-api/
