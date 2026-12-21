@@ -16,7 +16,7 @@
 
 **Estimated time:** ~45 min read · ~90 min hands-on
 **Prerequisites:** [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md): PV/PVC/StorageClass/CSI baseline this chapter specialises to cloud · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): backup story this chapter's snapshots plug into
-**You'll know after this:** • choose between EBS/GCE-PD/Azure-Disk vs EFS/Filestore/Azure-Files for RWO/RWX workloads · • configure StorageClass parameters (type, IOPS, throughput, encryption) per workload · • justify `volumeBindingMode: WaitForFirstConsumer` for zonal disks · • take a VolumeSnapshot of a cloud-backed PVC and restore from it · • plan the AZ-pinning consequences of zonal disks for a stateful workload · • encrypt a storage class with a customer-managed key and keep snapshots under the same key and owner
+**You'll know after this:** • choose between EBS/GCE-PD/Azure-Disk vs EFS/Filestore/Azure-Files for RWO/RWX workloads · • configure StorageClass parameters (type, IOPS, throughput, encryption) per workload · • justify `volumeBindingMode: WaitForFirstConsumer` for zonal disks · • take a VolumeSnapshot of a cloud-backed PVC and restore from it · • plan the AZ-pinning consequences of zonal disks for a stateful workload · • encrypt a storage class with a customer-managed key and keep snapshots under the same key and owner · • size a connection pool against `max_connections`, rotate a database credential under running Pods, and verify a database's TLS certificate with `verify-full`
 
 <!-- tags: cloud, storage, stateful, ebs-csi, eks, day-2 -->
 
@@ -70,6 +70,19 @@ The reference is *Production Kubernetes* (Container Storage).
 > in a lab namespace where this chapter prints `bookstore`. The transcript
 > records both substitutions. A marked GKE run that touched a namespace used
 > a lab namespace in place of `bookstore`, as that step says.
+>
+> **Steps 6a to 6p ran on a stand-in database.** The client-side work in
+> Hands-on sections 7 to 11 ran on a GitHub-hosted runner, on a one-node kind
+> cluster that the script made and deleted. The database was PostgreSQL 16.16
+> under CloudNativePG 1.31.0, standing in for a managed server, so no provider
+> behaviour ran here. Each provider claim is cited from a page checked
+> 2026-12-21 and is **cited, not run**. Step 6o used a stand-in container, not
+> the Cloud SQL Auth Proxy. The run used about 1 GiB of node memory. The first
+> recording failed in one place: the `sslmode=prefer` row with the wrong CA
+> came back empty, because its query joined a NULL column. The query now keeps
+> the row, and the transcript shows that the connection fell back to
+> plaintext. The script is [`10-05-db.sh`][lab-script], and the
+> [transcript][lab-transcript] holds its recording after the earlier steps.
 
 ## Mental model
 
@@ -569,6 +582,460 @@ Restoring is a different grant: `create` on `persistentvolumeclaims` with a
 `dataSource` that names a snapshot. Give it to the same owner, and keep it out
 of the snapshot identity.
 
+### 7. What the client is handed: tokens, a proxy, a CA
+
+A managed database seldom hands the client a password that lives for a year.
+The usual forms are a short-lived token, a proxy that holds the credential,
+or both. The table gives, for four services, what the Pod sends and how long
+it stays valid. Where a provider page is silent on a lifetime, the table says
+so. Every number in this section and the next four is cited, not run. The
+bracketed numbers link to the provider pages, which Further reading lists by
+name. Each page was checked 2026-12-21.
+
+| Provider | Credential | Lifetime | Application must |
+|---|---|---|---|
+| RDS PostgreSQL | IAM token as password | 15 minutes | Mint per connection |
+| Cloud SQL | Auth Proxy (`--auto-iam-authn`) | Not stated | Sidecar in the Pod |
+| Azure PostgreSQL | Entra token as password | 5 to 60 min | Fetch before connect |
+| RDS Proxy | Proxy holds the credential | Not stated | Connect to proxy |
+
+An RDS IAM token is used only to authenticate. It "doesn't affect the session
+after it is established", so an open connection outlives its token. The token
+is about 1 KB, so the driver must not truncate it [1]. Cloud SQL has two IAM
+forms. Automatic IAM uses the proxy with `--auto-iam-authn`. Manual IAM uses
+an OAuth 2.0 token from `gcloud sql generate-login-token` as the password.
+The IAM logins page gives no token lifetime, so none is stated here [2]. An
+Entra token for Azure goes in as the password, is valid for 5 to 60 minutes,
+and should be fetched just before the connection and not stored [19]. RDS
+Proxy pools connections and can require IAM authentication from its clients.
+Towards the database it uses IAM or credentials from Secrets Manager [7].
+
+The Cloud SQL Auth Proxy runs as a native sidecar, an entry under
+`initContainers` with `restartPolicy: Always`. The hop from the application
+to the proxy is not encrypted, so the proxy belongs in the same Pod, and it
+does not pool connections [13]. The fragment below follows the shape of the
+GKE page [3]. It is illustrative and was not applied. The instance name and
+the digest are placeholders. The GKE page sets only `runAsNonRoot`. The rest
+of the fields are this guide's baseline, and they were not tried with the
+proxy. The identity the proxy uses is a Workload Identity setup, covered in
+[ch.03](03-cloud-identity.md), and this fragment does not show it.
+
+```yaml
+# Illustrative, not applied. The instance name and the digest are placeholders.
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532                 # the nonroot UID the GKE page names
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  initContainers:
+    - name: cloud-sql-proxy
+      # Pin by digest. Tag in a comment: v2.28.3, the latest release on
+      # 2026-12-21. The GKE page's example uses 2.14.1, which is older.
+      image: gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:<digest>
+      restartPolicy: Always          # a native sidecar
+      args:
+        - "--auto-iam-authn"
+        - "--structured-logs"
+        - "--port=5432"
+        - "--private-ip"             # VPC-native cluster, private IP
+        - "PROJECT:REGION:INSTANCE"
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:                     # sizes per 01.03: set your own
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {memory: 128Mi}
+  containers:
+    - name: app
+      image: <app image, pinned by digest>   # connects to localhost:5432
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: {cpu: 100m, memory: 128Mi}
+        limits: {memory: 256Mi}
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+```
+
+The flags `--health-check`, `--exit-zero-on-sigterm` and `--max-sigterm-delay`
+were not on the pages read, so this chapter does not use them. Read the flags
+from `cloud-sql-proxy --help` for the release you pin. The memory and CPU
+values above are placeholders, not measurements. See
+[Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md) for how to size
+them.
+
+Native sidecars are stable since Kubernetes 1.33. The feature first appeared
+in 1.28, and its gate is locked on, so it is on in 1.37. The kubelet starts
+the next init container once a sidecar has started, and it stops sidecars
+after the main container. A sidecar does not block Job completion [4]. Lab
+step 6o ran a Job with a stand-in container in the sidecar's place, in a
+`restricted` namespace. Its last three lines were:
+
+<!-- gate: output -->
+```text
+phase=Succeeded
+sidecar started 2026-12-21T16:08:08Z
+app started 2026-12-21T16:08:08Z exitCode=0
+```
+
+The Pod reached `Succeeded`, so the sidecar did not hold the Job open, and the
+sidecar form was admitted at `restricted` on Kubernetes 1.37.0. Both
+containers started within the same second. That is too close to show the
+start order. The kubelet rule in [4] sets the order. The stand-in run does not
+test it.
+
+### 8. The connection budget as arithmetic, and a pooler in front
+
+The lab's database has one instance, with `max_connections` set to 30 in its
+`postgresql.parameters`. Step 6a checked the kind binary and the operator
+manifest against pinned SHA-256 sums before use, and the script stops if
+either differs. Step 6d read the limits back with the lab's `sql` helper,
+which runs a query on the database Pod:
+
+```bash
+sql "select name || ' = ' || setting from pg_settings where name in ('max_connections', 'superuser_reserved_connections', 'reserved_connections') order by 1"
+```
+
+<!-- gate: output -->
+```text
+max_connections = 30
+reserved_connections = 0
+superuser_reserved_connections = 3
+```
+
+Step 6e then ran 4 Pods with 8 connections each, so 4 x 8 = 32 were wanted.
+Thirty slots less 3 reserved for superusers leave 27 for a role without
+SUPERUSER. The lab printed that sum before it applied the Deployment:
+
+<!-- gate: output -->
+```text
+wanted: 4 Pods x 8 connections = 32; open to a role without SUPERUSER: 30 - 3 reserved = 27
+```
+
+The Pods logged this, and the database counted the sessions:
+
+<!-- gate: output -->
+```text
+app-59c6d86789-4f7hj: 6 of 8 connections open
+      2 psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute
+app-59c6d86789-kthmv: 8 of 8 connections open
+app-59c6d86789-p2fmh: 6 of 8 connections open
+      2 psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute
+app-59c6d86789-rk89q: 7 of 8 connections open
+      1 psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute
+$ sql "select usename, count(*) from pg_stat_activity where backend_type = 'client backend' group by 1 order by 1"
+app|27
+postgres|1
+```
+
+Five connections were refused, and the 27 that got in were the slots open to
+`app`. The `postgres` row is the `sql` helper's own session: a superuser still
+connected while the database was full. That is what the reserved slots are
+for. An admin session can reach a database that has run out of slots for
+everyone else.
+
+The budget is a sum to write down before the Deployment exists. Count what
+the database must hold at once: replicas times pool size, plus the surge
+during a rolling update, plus admin and migration sessions. The sum must stay
+under `max_connections` minus the reserved slots. The lab used `Recreate`, so
+the surge term is arithmetic only here. `max_connections` can only be set at
+server start, so raising it needs a restart [5]. A restart is not a quick fix.
+
+Step 6f put a PgBouncer Pooler in front of the same database. It is the Pooler
+that [08.07 Step 14][step-14] builds, and that step has the manifest. Three
+things differ here: the namespace, `instances: 1` (08.07 runs two) and
+`default_pool_size: "10"` (08.07 uses "5"). The lab pointed the app at the
+Pooler with:
+
+```bash
+kubectl -n "$NS" set env deploy/app PGHOST=db-pooler-rw
+```
+
+<!-- gate: output -->
+```text
+app-56688b5df9-29ntp: 8 of 8 connections open
+app-56688b5df9-666bs: 8 of 8 connections open
+app-56688b5df9-knxct: 8 of 8 connections open
+app-56688b5df9-qsq4j: 8 of 8 connections open
+$ sql "select usename, count(*) from pg_stat_activity where backend_type = 'client backend' group by 1 order by 1"
+app|3
+cnpg_pooler_pgbouncer|3
+postgres|1
+```
+
+The same 32 client connections now held 3 server connections for `app`. The
+`cnpg_pooler_pgbouncer` rows are the pooler's own connections to the database.
+
+The pooler has limits of its own. In transaction mode a server connection goes
+back to the pool when the transaction ends, so state kept per session does not
+carry to the next transaction [6]. The lab's pool values are its own choice.
+PgBouncer's defaults are `default_pool_size` 20, `max_client_conn` 100 and
+`query_wait_timeout` 120 seconds [6]. A pool size is per user and database
+pair, and each pooler instance has its own pools, so count the instances. RDS
+Proxy is the managed form of the same idea. Its limits include one target
+instance per proxy, and a statement over 16 KB pins the session [7].
+
+### 9. Rotating the password, and what the application must do
+
+Step 6g is the one place this chapter changes a credential under running
+clients. Three clients read the same Secret, each in a different way.
+`reader-env` read the password once, at start, into an environment variable.
+`reader-file` reread the mounted file before each connection. `reader-held`
+opened one connection before the change and kept it. The change was one patch:
+
+```bash
+kubectl -n "$NS" patch secret db-app-credentials --type merge -p "{\"stringData\":{\"password\":\"$NEWPW\"}}"
+```
+
+<!-- gate: output -->
+```text
+secret/db-app-credentials patched
+# ...
+the first failed login of the client that read the Secret once came 6 seconds after the Secret changed
+the client that rereads the mounted file logged ok again 62 seconds after the Secret changed
+$ view reader-env "$R0"
+reader-env: 35 attempts since the mark, 34 failed; first failure 2 s and last failure 70 s after the mark; last attempt: FAIL
+# ...
+$ view reader-file "$R0"
+reader-file: 35 attempts since the mark, 28 failed; first failure 3 s and last failure 58 s after the mark; last attempt: ok
+# ...
+$ view reader-held "$R0"
+reader-held: 37 attempts since the mark, 0 failed; last attempt: ok
+# ...
+$ view reader-env "$R1"
+reader-env: 6 attempts since the mark, 0 failed; last attempt: ok
+```
+
+The script took the mark just before the patch. It polls every 5 seconds, so
+its 6 and 62 seconds are poll times, a few seconds after the first failure
+(2 s) and the last failure (58 s) that the `view` lines count from the log.
+The 62 seconds is one recording. Over three runs the file reader came back
+after 81, 56 and 62 seconds, so read it as a range. The bound comes from
+Kubernetes. A Secret volume updates "using an
+eventually-consistent approach", and the delay can be as long as the kubelet
+sync period plus the cache propagation delay [8]. A container that mounts the
+Secret with `subPath` does not receive automated Secret updates, so `subPath`
+is the wrong mount for a rotated credential [8].
+
+The env reader failed 34 of 35 attempts and passed again only after a restart.
+The file reader failed for about a minute, then passed with no restart,
+because the file still held the old password until the volume updated. The
+held connection never failed. A password is checked when a connection opens,
+so an open connection keeps working. The IAM token page says the same of its
+tokens [1].
+
+What the application must do follows from that:
+
+- Reread the credential on an authentication failure, and retry once. If the
+  file still holds the old value, back off and try again, because the kubelet
+  delay is outside the application. AWS Secrets Manager says the same of its
+  single-user rotation: there is a short window between the database change
+  and the secret update, and a retry strategy covers it [9].
+- Consider two database users that alternate. AWS Secrets Manager calls this
+  the alternating users strategy and describes it as appropriate for
+  applications that require high availability: both credentials stay valid
+  after a rotation [9]. This chapter did not run it.
+- Where the provider allows it, mint a token for each new connection instead
+  of storing a password. Section 7 has the lifetimes.
+
+In a real cluster the Secret comes from External Secrets. Its
+`refreshInterval` sets how often the operator syncs it from the source. See
+[15.05][ch-15-05] for that setup. The lab patched the Secret by hand, so a patch stood in for
+what the operator writes, and the operator's sync timing was not run here
+[10]. For CloudNativePG, a changed password in a Secret with the label
+`cnpg.io/reload: "true"` is applied at once. Without the label, the change
+waits for a later reconciliation [11]. The lab's Secret carried the label, so
+the database side of the change was prompt. The lab did not run the case
+without the label.
+
+### 10. The database goes away: what a client sees
+
+One instance is not a failover. Lab step 6h deleted the only database Pod with
+a zero grace period, so there was no replica to promote: the clients saw an
+outage until the database Pod came back. The three readers saw this:
+
+```bash
+kubectl -n "$NS" delete pod "$(primary)" --force --grace-period=0
+```
+
+<!-- gate: output -->
+```text
+$ view reader-env "$R2"
+reader-env: 9 attempts since the mark, 1 failed; first failure 5 s and last failure 5 s after the mark; last attempt: ok
+  1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
+$ view reader-file "$R2"
+reader-file: 10 attempts since the mark, 1 failed; first failure 7 s and last failure 7 s after the mark; last attempt: ok
+  1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
+$ view reader-held "$R2"
+reader-held: 2 attempts since the mark, 1 failed; first failure 1 s and last failure 1 s after the mark; last attempt: FAIL
+  1 x psql exited
+```
+
+The two loop clients each failed once with `timeout expired`, the 5 second
+connect timeout the lab set, and then recovered on their own. The held
+connection ended with `psql exited` and did not come back. A client that holds
+one connection has no retry of its own unless the code writes one.
+
+Measured switchover and failover, with two instances, are in [08.07 Step
+12][step-12] and [Step 13][step-13]. Size the client's retry budget to outlast
+the failover. The retry and timeout limits in [02.08][ch-02-08] cover how
+retries add up across layers. The client rules:
+
+- Reconnect after a reset, and retry with backoff and jitter. The budget must
+  be longer than the failover. RDS Multi-AZ failover is "typically 60 to 120
+  seconds", and its DNS change means existing connections must be
+  re-established [12].
+- A JVM can cache DNS. Set `networkaddress.cache.ttl` to 60 seconds or less
+  [12].
+- Through the Cloud SQL Auth Proxy, a failover loses all existing connections,
+  so the reconnect rule applies there too [13].
+
+### 11. TLS: `verify-full`, the CA bundle and what rotates
+
+Step 6i read the CA. Its Secret holds two keys, `ca.crt` and `ca.key`, so a
+client needs the certificate only. The key stays with the operator. The lab
+copied `ca.crt` into a ConfigMap and mounted that in its TLS client. The
+server certificate names the Services:
+
+```bash
+kubectl -n "$NS" get secret db-ca -o jsonpath='{.data}' | jq -r 'keys | join(" ")'
+```
+
+<!-- gate: output -->
+```text
+ca.crt ca.key
+# ...
+$ kubectl -n "$NS" get secret db-server -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -ext subjectAltName | tr -d ' ' | tr ',' '\n' | head -n 6
+X509v3SubjectAlternativeName:
+DNS:db-rw
+DNS:db-rw.p10-05-db
+DNS:db-rw.p10-05-db.svc
+DNS:db-rw.p10-05-db.svc.cluster.local
+DNS:db-r
+```
+
+Steps 6j to 6m ran the same query with different CA files and settings. Two
+results are deliberate failures, and the text says which. `prefer` with a
+wrong CA file connected without SSL. The measured result is `ssl=false`. The
+libpq documentation says `prefer` tries SSL first and, if that fails, a
+non-SSL connection [21], and the server here accepts plaintext. On RDS for
+PostgreSQL 15 and later, `rds.force_ssl` defaults to 1, so the plaintext
+fallback would be refused there [18]. The client would still have verified
+nothing.
+
+<!-- gate: output -->
+```text
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw sslmode=prefer" -tAc "$Q"
+ssl=true TLSv1.3
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw sslmode=prefer sslrootcert=/ca/wrong/ca.crt" -tAc "$Q"
+ssl=false
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw sslmode=require sslrootcert=/ca/wrong/ca.crt" -tAc "$Q"
+psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: SSL error: certificate verify failed
+command terminated with exit code 2
+```
+
+`require` with a root file checked the certificate the way `verify-ca` does,
+so it failed with the wrong CA [21]. `verify-full` with the wrong CA also
+failed (deliberate). With the right CA it passed:
+
+<!-- gate: output -->
+```text
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw sslmode=verify-full sslrootcert=/ca/wrong/ca.crt" -tAc "$Q"
+psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: SSL error: certificate verify failed
+command terminated with exit code 2
+# ...
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw sslmode=verify-full sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+ssl=true TLSv1.3
+```
+
+With the right CA and a name that is not in the certificate, `verify-ca`
+passes and `verify-full` fails (deliberate). The name check is the only
+difference:
+
+<!-- gate: output -->
+```text
+$ kubectl -n "$NS" exec tls-client -- psql "host=db.example.invalid hostaddr=$RWIP sslmode=verify-ca sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+ssl=true TLSv1.3
+$ kubectl -n "$NS" exec tls-client -- psql "host=db.example.invalid hostaddr=$RWIP sslmode=verify-full sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+psql: error: connection to server at "<ip>", port 5432 failed: server certificate for "db-rw" (and 11 other names) does not match host name "db.example.invalid"
+command terminated with exit code 2
+```
+
+Step 6n measured the pooled path. The Pooler presents the cluster's
+certificate, so the certificate still names `db-rw`:
+
+<!-- gate: output -->
+```text
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-pooler-rw sslmode=require" -tAc "$Q"
+ssl=true TLSv1.3
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-pooler-rw sslmode=verify-ca sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+ssl=true TLSv1.3
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-pooler-rw sslmode=verify-full sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+psql: error: connection to server at "db-pooler-rw" (<ip>), port 5432 failed: server certificate for "db-rw" (and 11 other names) does not match host name "db-pooler-rw"
+command terminated with exit code 2
+$ kubectl -n "$NS" exec tls-client -- psql "host=db-rw hostaddr=$PLIP sslmode=verify-full sslrootcert=/ca/right/ca.crt" -tAc "$Q"
+ssl=true TLSv1.3
+```
+
+So `verify-full` to the Pooler's name fails (deliberate). `verify-ca` passes,
+and so does `verify-full` to `db-rw` when the address is the Pooler's. The
+CloudNativePG documentation says the Pooler reuses the cluster's certificates
+by default [14]. That is what this lab's Pooler did. This chapter does not
+claim it for other poolers.
+
+Provider CA bundles differ, and each rotates on its own schedule. All three
+are cited:
+
+- RDS: the global bundle holds the three RDS roots (`rds-ca-rsa2048-g1`,
+  `rds-ca-rsa4096-g1` and `rds-ca-ecc384-g1`). Trust the roots only, not the
+  intermediates [15].
+- Azure Database for PostgreSQL: the root CAs are DigiCert Global Root G2 and
+  Microsoft RSA Root CA 2017. Intermediates and server certificates rotate
+  without notice, so do not pin them. The Azure page writes
+  `sslmode=verify-all`, which is not a libpq value. libpq's is `verify-full`,
+  and this chapter uses that [16].
+- Cloud SQL: with a per-instance CA, the CA check alone verifies identity.
+  With a shared CA the host name must be checked too. Rotation creates the new
+  CA in the "Upcoming" slot, updates every client, then completes the
+  rotation [17].
+
+**Cited, not run.** Each item below rests on the page named, checked
+2026-12-21, and nothing in the lab shows it:
+
+- The Cloud SQL Auth Proxy connecting to a real instance, and
+  `--auto-iam-authn` ([GKE page][3], [IAM logins][2]).
+- The proxy flags `--health-check`, `--exit-zero-on-sigterm` and
+  `--max-sigterm-delay`. They were not on the pages read, so the chapter does
+  not state them. Read `cloud-sql-proxy --help` for the pinned release first
+  ([proxy README][proxy-readme]).
+- RDS IAM token generation and its 15-minute lifetime ([RDS IAM][1]).
+- RDS Proxy ([RDS Proxy][7]).
+- The Azure Entra token login, valid for 5 to 60 minutes ([Entra][19]).
+- Provider CA rotation, a provider CA bundle holding two CAs at once, and
+  Azure's intermediate-CA rotation ([RDS][15], [Cloud SQL][17], [Azure][16]).
+- Managed-service failover timing: RDS Multi-AZ at 60 to 120 seconds, the DNS
+  change and the JVM DNS cache ([RDS Multi-AZ][12]). A real switchover and
+  failover with measured client numbers is [08.07 Step 12][step-12] and
+  [Step 13][step-13].
+- External Secrets Operator refresh timing: a patched Secret stood in for what
+  the operator writes ([ExternalSecret API][10], and [15.05][ch-15-05]).
+- Alternating-users rotation in AWS Secrets Manager ([rotation
+  strategies][9]).
+- Native sidecar start order: the stand-in container started in the same
+  second as the app ([sidecar containers][4]).
+
 ## How it works under the hood
 
 - **A cloud CSI driver is the [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md)
@@ -610,7 +1077,8 @@ of the snapshot identity.
   manages replication + failover: [Part 03
   ch.05](../03-config-and-storage/05-stateful-data-patterns.md) / [Part 08
   ch.05](../08-day-2-operations/05-operators-and-crds.md), or a **managed DB**
-  whose AZ-replication is the provider's job). Snapshots bound *RPO* (how much
+  whose AZ-replication is the provider's job, and [Hands-on sections 7 to
+  11][sec-7] cover the client side). Snapshots bound *RPO* (how much
   you lose), not *availability*: the [Part 08
   ch.02](../08-day-2-operations/02-backup-and-dr.md) RPO/RTO distinction,
   storage-side.
@@ -721,6 +1189,8 @@ of the snapshot identity.
 > **replicated topology** (an operator like CloudNativePG, or a **managed DB**,
 > RDS/Cloud SQL/Azure Database, whose multi-AZ replication is the
 > provider's job: [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md)).
+> The client side of a managed endpoint, the pool budget, rotation and TLS, is
+> in [Hands-on sections 7 to 11][sec-7].
 > A multi-AZ control plane ([ch.01](01-managed-kubernetes-model.md)) does
 > nothing for single-zone data.
 
@@ -778,7 +1248,9 @@ of the snapshot identity.
 > / [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)). The Bookstore
 > Postgres-on-a-StatefulSet is the *teaching* path; the production stance is
 > often a Deployment talking to a managed endpoint, with the DB's DR mostly
-> the provider's job.
+> the provider's job. A managed endpoint changes how the Pod connects, not
+> whether it must plan for limits, rotation, failover and TLS ([Hands-on
+> sections 7 to 11][sec-7]).
 
 ## Quick Reference
 
@@ -802,6 +1274,17 @@ kubectl apply --dry-run=server -f examples/bookstore/raw-manifests/20-postgres-s
 # Snapshot identity: snapshot rows only, no VolumeSnapshotContent row
 kubectl auth can-i --list -n bookstore \
   --as=system:serviceaccount:bookstore:snapshot-operator | grep snapshot
+```
+
+```sh
+# Connection limits, and the sessions each role holds. The lab's sql helper
+# runs psql in the database Pod. Elsewhere, use kubectl exec for the query.
+sql "select name || ' = ' || setting from pg_settings where name in ('max_connections', 'superuser_reserved_connections', 'reserved_connections') order by 1"
+sql "select usename, count(*) from pg_stat_activity where backend_type = 'client backend' group by 1 order by 1"
+# The CA certificate for clients: ca.crt only, never ca.key
+kubectl -n <namespace> get secret db-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
+# verify-full checks the chain and the host name against the certificate
+psql "host=db-rw sslmode=verify-full sslrootcert=ca.crt"
 ```
 
 Minimal cloud StorageClass + the one-line StatefulSet change:
@@ -845,6 +1328,12 @@ Checklist:
       on **block RWO**: never a DB on NFS
 - [ ] `20-postgres-statefulset.yaml` **unchanged** (only `storageClassName` via
       overlay), verified by the kind dry-run
+- [ ] Pool budget written down: replicas x pool size, plus the rolling-update
+      surge and admin sessions, under `max_connections` minus reserved slots
+- [ ] A client that reads a credential rereads it on an authentication failure,
+      and retries once, backing off while the Secret volume catches up
+- [ ] `verify-full` with a CA file and a host name in the connection string;
+      never `prefer` for a database that holds data
 
 ## Test your understanding
 
@@ -891,6 +1380,52 @@ Checklist:
 
    </details>
 
+6. **Twelve replicas each open a pool of 10 connections to a database with
+   `max_connections = 100` and the default 3 superuser slots. Does the budget
+   fit? What changes with a pooler, and with a 25 percent rolling-update
+   surge?**
+   <details><summary>Show answer</summary>
+
+   In steady state, 12 x 10 = 120 connections are wanted, and 100 - 3 = 97 are
+   open to a non-superuser role. It does not fit. A 25 percent `maxSurge` adds
+   3 Pods (rounded up), so the rollout peaks at 15 x 10 = 150. A pooler fixes
+   the server side at its pool size: with `default_pool_size: "10"` the
+   database sees at most 10 connections for each user and database pair, per
+   pooler instance, however many clients connect. Count the instances, because
+   each has its own pools. In the lab, 32 client connections held 3 server
+   connections for `app`.
+
+   </details>
+
+7. **The client that read its password into an environment variable failed 34
+   of 35 attempts after a change. The client that rereads the mounted file
+   failed for about a minute. Why does the first never recover, and why does
+   the second fail at all?**
+   <details><summary>Show answer</summary>
+
+   An environment variable is set when the process starts, so the process keeps
+   the old value until it restarts. The lab's env reader passed again only
+   after a restart. The file reader reads the file each time, so it can pick up
+   the new password. A Secret volume updates only after the kubelet's sync
+   delay, so until then the file still holds the old password and logins fail.
+   The client's fix is to reread on an authentication failure and back off
+   while the file catches up.
+
+   </details>
+
+8. **A connection string says `sslmode=prefer`, and the provider's CA bundle is
+   on disk. What does the client verify, and which setting gives protection
+   against a man in the middle?**
+   <details><summary>Show answer</summary>
+
+   Nothing that stops a man in the middle. `prefer` tries SSL first and falls
+   back to plaintext when the SSL attempt fails. The lab's `prefer` run with a
+   wrong CA file connected with `ssl=false`. For protection, use
+   `sslmode=verify-full` with `sslrootcert` set to the root CA file. That checks
+   the chain, and it checks that the host name matches the certificate.
+
+   </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.4: Container Storage** (CSI in
@@ -925,6 +1460,30 @@ Checklist:
   <https://learn.microsoft.com/en-us/azure/virtual-machines/disk-encryption>;
   Filestore service tiers
   <https://docs.cloud.google.com/filestore/docs/service-tiers>.
+- Lab 10.05 sources for sections 7 to 11, each checked 2026-12-21. The
+  bracketed numbers in those sections link to these pages:
+  - [RDS IAM database authentication][1]
+  - [RDS Proxy][7]
+  - [RDS SSL/TLS][15]
+  - [RDS PostgreSQL SSL][18]
+  - [RDS Multi-AZ failover][12]
+  - [Cloud SQL on GKE][3]
+  - [Cloud SQL Auth Proxy][13] and its [README][proxy-readme]
+  - [Cloud SQL IAM logins][2]
+  - [Cloud SQL server CA][17]
+  - [Entra authentication for Azure Database for PostgreSQL][19]
+  - [Azure Database for PostgreSQL TLS][16]
+  - [libpq SSL support][20]
+  - [libpq connection parameters][21]
+  - [PostgreSQL connection settings][5]
+  - [PgBouncer configuration][6]
+  - [CloudNativePG connection pooling][14]
+  - [CloudNativePG certificates][22]
+  - [CloudNativePG declarative role management][11]
+  - [Kubernetes sidecar containers][4]
+  - [Kubernetes Secrets][8]
+  - [External Secrets ExternalSecret API][10]
+  - [Secrets Manager rotation strategies][9]
 
 [efs-ap]: https://docs.aws.amazon.com/efs/latest/ug/efs-access-points.html
 [fs-access]: https://docs.cloud.google.com/filestore/docs/access-control
@@ -932,3 +1491,34 @@ Checklist:
 [fs-tiers]: https://docs.cloud.google.com/filestore/docs/service-tiers
 [gke-pv]: https://docs.cloud.google.com/kubernetes-engine/docs/concepts/persistent-volumes
 [gke-pd-csi]: https://docs.cloud.google.com/kubernetes-engine/docs/how-to/persistent-volumes/gce-pd-csi-driver
+[lab-transcript]: ../examples/security-lab/evidence/10-05.txt
+[lab-script]: ../examples/security-lab/labs/10-05-db.sh
+[sec-7]: #7-what-the-client-is-handed-tokens-a-proxy-a-ca
+[step-12]: ../08-day-2-operations/07-database-recovery-with-cloudnativepg.md#step-12-a-writer-through-the-read-write-service-then-a-switchover
+[step-13]: ../08-day-2-operations/07-database-recovery-with-cloudnativepg.md#step-13-a-failover-with-the-primary-pod-deleted
+[step-14]: ../08-day-2-operations/07-database-recovery-with-cloudnativepg.md#step-14-a-pooler-in-front-of-the-read-write-service
+[ch-15-05]: ../15-day-to-day-production-ops/05-production-secrets-vault-eso.md
+[ch-02-08]: ../02-networking/08-grpc-streaming-and-gateway-resilience.md
+[proxy-readme]: https://github.com/GoogleCloudPlatform/cloud-sql-proxy/blob/main/README.md
+[1]: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.IAMDBAuth.html
+[2]: https://docs.cloud.google.com/sql/docs/postgres/iam-logins
+[3]: https://docs.cloud.google.com/sql/docs/postgres/connect-kubernetes-engine
+[4]: https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
+[5]: https://www.postgresql.org/docs/18/runtime-config-connection.html
+[6]: https://www.pgbouncer.org/config.html
+[7]: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html
+[8]: https://kubernetes.io/docs/concepts/configuration/secret/
+[9]: https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotation-strategy.html
+[10]: https://external-secrets.io/latest/api/externalsecret/
+[11]: https://cloudnative-pg.io/docs/1.31/declarative_role_management/
+[12]: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.Failover.html
+[13]: https://docs.cloud.google.com/sql/docs/postgres/sql-proxy
+[14]: https://cloudnative-pg.io/docs/1.31/connection_pooling/
+[15]: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html
+[16]: https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/concepts-networking-ssl-tls
+[17]: https://docs.cloud.google.com/sql/docs/postgres/configure-ssl-instance
+[18]: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html
+[19]: https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/security-entra-configure
+[20]: https://www.postgresql.org/docs/18/libpq-ssl.html
+[21]: https://www.postgresql.org/docs/18/libpq-connect.html
+[22]: https://cloudnative-pg.io/docs/1.31/certificates/
