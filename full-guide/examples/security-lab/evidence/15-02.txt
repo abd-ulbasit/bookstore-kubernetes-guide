@@ -1,0 +1,240 @@
+# Runner recording for 15-day-to-day-production-ops/02-application-cicd-pipelines.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846526252 (attempt 1)
+# Commit: 1d088850cf4d611671c7a57037befaf4ac6c6bcb
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/15-02-actions.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: download act, zizmor and git-cliff, each checked against its published checksum
+$ curl -fsSL -o "$ACT_ASSET" "https://github.com/nektos/act/releases/download/$ACT/$ACT_ASSET" && verify 256 "$ACT_ASSET" "$ACT_SHA"
+act_Linux_x86_64.tar.gz: SHA-256 OK
+$ curl -fsSL -o "$ZZ_ASSET" "https://github.com/zizmorcore/zizmor/releases/download/v$ZIZMOR/$ZZ_ASSET" && verify 256 "$ZZ_ASSET" "$ZZ_SHA"
+zizmor-x86_64-unknown-linux-gnu.tar.gz: SHA-256 OK
+$ curl -fsSL -o "$GC_ASSET" "https://github.com/orhun/git-cliff/releases/download/v$CLIFF/$GC_ASSET" && verify 512 "$GC_ASSET" "$GC_SHA"
+git-cliff-2.14.2-x86_64-unknown-linux-gnu.tar.gz: SHA-512 OK
+
+$ act --version
+act version 0.2.99
+$ zizmor --version
+zizmor 1.31.1
+$ git-cliff --version
+git-cliff 2.14.2
+
+## step 2: the composite action, the workflow that calls it, and zizmor on both
+$ cat .github/workflows/ci.yml
+name: ci
+on:
+  push:
+permissions: {}
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The steps every Go service shares, as one step
+        uses: ./.github/actions/go-ci # zizmor: ignore[self-repository]
+        with:
+          working-directory: app/catalog
+          cache: 'false' # act has no cache service here
+
+$ sed -n '/^inputs:/,$p' .github/actions/go-ci/action.yml
+inputs:
+  working-directory:
+    description: The service directory, relative to the repository root. It holds go.mod and go.sum.
+    required: true
+  test-flags:
+    description: Flags for go test, separated by spaces.
+    required: false
+    default: '-short -race -count=1'
+  cache:
+    description: 'Use the Go module and build cache, keyed by go.sum. "true" or "false".'
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go from the module's go.mod
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: ${{ inputs.working-directory }}/go.mod
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: ${{ inputs.working-directory }}/go.sum
+    - name: go mod download, go vet, go test
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TEST_FLAGS: ${{ inputs.test-flags }}
+      run: |
+        set -euo pipefail
+        go mod download
+        go vet ./...
+        # The flags are meant to split into words.
+        # shellcheck disable=SC2086
+        go test $TEST_FLAGS ./...
+
+$ zizmor --offline --no-progress --color never --format plain .github/workflows/ci.yml .github/actions/go-ci/action.yml 2>&1 | grep -v '^ INFO'
+echo "zizmor exit code: ${PIPESTATUS[0]}"
+No findings to report. Good job! (1 ignored, 2 suppressed)
+zizmor exit code: 0
+
+CHECK ok: zizmor reports nothing on the composite action and its caller
+## step 3: DELIBERATE, the same kind of action with an input written into run:
+$ zizmor --offline --no-progress --color never --format plain .github/actions/go-bad/action.yml 2>&1 | grep -v '^ INFO'
+echo "zizmor exit code: ${PIPESTATUS[0]}"
+error[template-injection]: code injection via template expansion
+  --> .github/actions/go-bad/action.yml:11:24
+   |
+11 |       run: go test ${{ inputs.test-flags }} ./...
+   |       ---              ^^^^^^^^^^^^^^^^^ may expand into attacker-controllable code
+   |       |
+   |       this run block
+   |
+   = note: audit confidence → High
+   = note: this finding has an auto-fix
+   = help: audit documentation → https://docs.zizmor.sh/audits/#template-injection
+
+1 findings (1 unsafe fixes): 0 informational, 0 low, 0 medium, 1 high
+zizmor exit code: 14
+
+CHECK ok: zizmor flags the input written into run: as template-injection (deliberate)
+## step 4: act runs the caller, so the composite action runs
+$ XDG_CACHE_HOME="$work/act-go" act push -W .github/workflows/ci.yml -P ubuntu-latest=-self-hosted --no-cache-server >"$work/act-go.log" 2>&1; echo "act exit code: $?"
+grep -E '^\[ci/go\] +(⭐|✅|❌|🏁)|^\[ci/go\] +\| (ok|FAIL|--- FAIL)' "$work/act-go.log" | grep -v -E 'Post |Set up job|Complete job'
+act exit code: 0
+[ci/go] ⭐ Run Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [7.495362ms]
+[ci/go] ⭐ Run Main The steps every Go service shares, as one step
+[ci/go] ⭐ Run Main Set up Go from the module's go.mod
+[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [5.098363417s]
+[ci/go] ⭐ Run Main go mod download, go vet, go test
+[ci/go]   | ok      github.com/bookstore-platform/catalog   1.068s
+[ci/go]   ✅  Success - Main go mod download, go vet, go test [1m1.174830583s]
+[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m25.999624641s]
+[ci/go] 🏁  Job succeeded
+
+CHECK ok: act ran the composite action and the job succeeded
+CHECK ok: go test ran on the catalog service inside the action
+## step 5: act ignores concurrency, so two runs of a cancelling group both finish
+$ grep -A2 '^concurrency:' .github/workflows/hold.yml
+concurrency:
+  group: hold-${{ github.ref }}
+  cancel-in-progress: true
+
+$ XDG_CACHE_HOME="$work/hold-a" act push -W .github/workflows/hold.yml -P ubuntu-latest=-self-hosted --no-cache-server >"$work/hold-a.log" 2>&1 &
+sleep 8
+XDG_CACHE_HOME="$work/hold-b" act push -W .github/workflows/hold.yml -P ubuntu-latest=-self-hosted --no-cache-server >"$work/hold-b.log" 2>&1 &
+wait
+for r in a b; do echo "run $r:"; grep -E 'finished|Job (succeeded|failed)|cancel' "$work/hold-$r.log" | sed 's/^/  /'; done
+run a:
+  [hold/hold]   | finished, nothing cancelled this run
+  [hold/hold] 🏁  Job succeeded
+run b:
+  [hold/hold]   | finished, nothing cancelled this run
+  [hold/hold] 🏁  Job succeeded
+
+CHECK ok: both runs finished, as act does not apply concurrency
+## step 6: release notes with git-cliff, from Conventional Commits
+$ git log --format='%s' v0.1.0..HEAD
+WIP stuff
+chore: bump the linter
+docs: explain the retry budget
+fix(orders): reject a negative quantity
+feat(catalog): add the author filter
+
+$ git-cliff --config cliff.toml --unreleased --tag v0.2.0 2>&1 | grep -v -E '^$|INFO|WARN'
+# Changelog
+## v0.2.0 (2026-12-21)
+### Added
+- **catalog:** Add the author filter
+### Documentation
+- Explain the retry budget
+### Fixed
+- **orders:** Reject a negative quantity
+
+$ git-cliff --config cliff.toml --bumped-version 2>/dev/null
+v0.2.0
+
+CHECK ok: git-cliff proposes v0.2.0 for a feat since v0.1.0
+# This repository, since its v1.0.0 tag: the subjects are chapter-prefixed, not conventional.
+$ echo "commits since v1.0.0: $(git rev-list --count v1.0.0..HEAD)"
+echo "lines in the notes it writes: $(git-cliff --config full-guide/examples/bookstore-platform/ci/cliff.toml --unreleased --tag v1.0.1 2>/dev/null | grep -c '^- ')"
+echo "next version it proposes: $(git-cliff --config full-guide/examples/bookstore-platform/ci/cliff.toml --bumped-version 2>/dev/null)"
+commits since v1.0.0: 1060
+lines in the notes it writes: 16
+next version it proposes: v1.0.1
+
+CHECK ok: git-cliff read the repository history without creating a tag
+## step 7: a version tag tied to the digests the release workflow pins
+$ declare -f pins tag_matches
+pins () 
+{ 
+    awk '/^- digest:/ {d=$3} /^  newName:/ { if (d != "") print "image: " $2 "@" d; d = "" }' "${1:-/dev/stdin}"
+}
+tag_matches () 
+{ 
+    local want got;
+    [ "$(git cat-file -t "refs/tags/$1" 2> /dev/null)" = tag ] || return 1;
+    want=$(git for-each-ref "refs/tags/$1" --format='%(contents)' | grep '^image: ' | sort);
+    got=$(git show "$1^{commit}:images/kustomization.yaml" | pins | sort);
+    [ -n "$want" ] && [ "$want" = "$got" ]
+}
+
+$ pins images/kustomization.yaml | sed 's/@sha256:\(.\{12\}\).*/@sha256:\1.../'
+image: ghcr.io/abd-ulbasit/bookstore-catalog@sha256:eaa26ada0a2e...
+image: ghcr.io/abd-ulbasit/bookstore-orders@sha256:78ad1a65b964...
+
+$ { echo "bookstore v0.2.0"; echo; pins images/kustomization.yaml; } > "$work/tag-message.txt"
+git tag -a v0.2.0 -F "$work/tag-message.txt"
+git cat-file -t v0.2.0
+git for-each-ref refs/tags/v0.2.0 --format='%(contents)' | sed 's/@sha256:\(.\{12\}\).*/@sha256:\1.../'
+tag
+bookstore v0.2.0
+
+image: ghcr.io/abd-ulbasit/bookstore-catalog@sha256:eaa26ada0a2e...
+image: ghcr.io/abd-ulbasit/bookstore-orders@sha256:78ad1a65b964...
+
+
+$ tag_matches v0.2.0 && echo "v0.2.0: the tag records exactly the digests the pin file holds" || echo "v0.2.0: MISMATCH"
+v0.2.0: the tag records exactly the digests the pin file holds
+
+CHECK ok: the tag v0.2.0 matches the pin file
+# DELIBERATE: a tag written by hand, with a digest that is not in the pin file.
+$ { echo "bookstore v0.2.1"; echo; echo "image: ghcr.io/abd-ulbasit/bookstore-catalog@sha256:0000000000000000000000000000000000000000000000000000000000000000"; } > "$work/tag-wrong.txt"
+git tag -a v0.2.1 -F "$work/tag-wrong.txt"
+tag_matches v0.2.1 && echo "v0.2.1: ok" || echo "v0.2.1: REFUSED, the tag names a digest the pin file does not hold"
+v0.2.1: REFUSED, the tag names a digest the pin file does not hold
+
+CHECK ok: the hand-written tag v0.2.1 is refused (deliberate)
+# A breaking change after the tag moves the next version to a major one.
+$ git-cliff --config cliff.toml --bumped-version 2>/dev/null
+v1.0.0
+
+CHECK ok: git-cliff proposes v1.0.0 after a breaking change
+CHECK ok: no tag was created in the guide repository (v0.2.0 is absent there)
+## step 8: the footprint
+$ du -sh "$work/bin" "$work/act-go" "$work" 2>/dev/null | sed "s#$work#WORK#"
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this machine"
+free -m 2>/dev/null | sed -n 1,2p
+61M WORK/bin
+763M    WORK/act-go
+26M WORK
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1
+               total        used        free      shared  buff/cache   available
+Mem:           15982        1459       11467          47        3446       14522
+
+no cluster and no container were created, so there is no docker stats to take
+## done: 0 check(s) failed
