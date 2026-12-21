@@ -435,3 +435,198 @@ $ kind delete cluster --name "$CLUSTER"
 Deleting cluster "p19-02-cgroups" ...
 Deleted nodes: ["p19-02-cgroups-control-plane"]
 
+
+# Steps 5c, 5d, 7e, 9b and 10b, recorded later by running
+# examples/security-lab/labs/19-02-goruntime.sh against a kind cluster that the
+# harness made first. It is a separate run from the one above: a new Go
+# program (labs/19-02-goruntime/), built in the golang image pinned by digest.
+# It ran on a GitHub-hosted runner (ubuntu-latest, 4 vCPU, about 16 GiB), not on
+# the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50838684017 (attempt 1)
+# Commit: e8ab3e0818a8e63259cc53f3f7379a1ceae71357 (the harness's temporary
+# lab-tmp commit of the worktree; the lab script and program are the ones
+# committed with this transcript).
+# Cluster: one node, Kubernetes v1.37.0 (node image pinned by digest), kind
+# v0.33.0, kubectl v1.37.2, Helm v3.22.1, containerd 2.3.4, Docker 29.4.2,
+# Go 1.27.5 in the pinned golang:1.27.5-alpine3.25 image. The cluster comes
+# from cluster-restricted-default.yaml, which does not turn etcd fsync off, so
+# etcd ran with fsync on. The runner starts clean: no registry mirror and no
+# warm image cache, so the golang image was pulled from the registry by digest
+# during the run. The script exited 0. The letters place each step next to
+# the step above that it extends (5b, 7d, 9 and 10). The cluster in this run
+# is named bookstore, not p19-02-cgroups, and its namespace is p19-02-goruntime,
+# not p19-02-lab.
+## step 5c: one Go program, built twice in a pinned golang image, loaded into the cluster
+$ kubectl create namespace "$NS" && kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+namespace/p19-02-goruntime created
+namespace/p19-02-goruntime labeled
+
+$ docker run --rm --entrypoint go "$GOIMG" version
+go version go1.27.5 linux/amd64
+
+$ docker build -q --build-arg GOLINE=1.24 -t "$IMG:go124" "$SRC" >/dev/null && docker build -q --build-arg GOLINE=1.25.0 -t "$IMG:go125" "$SRC" >/dev/null && docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' "$IMG" | sort
+p19-02-gorun:go124 2.49MB
+p19-02-gorun:go125 2.49MB
+
+$ kind load docker-image "$IMG:go124" "$IMG:go125" --name "$KC" >/dev/null 2>&1 && docker exec "$NODE" crictl images 2>/dev/null | awk -v i="$IMG" '$1 ~ i {print $1 ":" $2}' | sort
+docker.io/library/p19-02-gorun:go124
+docker.io/library/p19-02-gorun:go125
+
+$ for t in go124 go125; do docker run --rm "$IMG:$t" info | head -1; done
+go1.27.5 NumCPU=4 GOMAXPROCS=4 GODEBUG defaults: containermaxprocs=0 updatemaxprocs=0
+write /dev/stdout: broken pipe
+go1.27.5 NumCPU=4 GOMAXPROCS=4 GODEBUG defaults: (none: the Go 1.25 defaults)
+
+## step 5d: GOMAXPROCS and throttling under a 1 CPU limit on a node with more CPUs
+$ cat spin-go124.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: spin-go124
+  namespace: p19-02-goruntime
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: p19-02-gorun:go124
+      imagePullPolicy: Never
+      args: ["spin", "8"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: {cpu: "1", memory: 64Mi}
+        limits: {cpu: "1", memory: 64Mi}
+      env:
+        []
+
+$ diff spin-go124.yaml spin-go125.yaml; diff spin-go124.yaml spin-go124-env.yaml
+4c4
+<   name: spin-go124
+---
+>   name: spin-go125
+17c17
+<       image: p19-02-gorun:go124
+---
+>       image: p19-02-gorun:go125
+4c4
+<   name: spin-go124
+---
+>   name: spin-go124-env
+29c29,32
+<         []
+---
+>         - name: GOMAXPROCS
+>           valueFrom:
+>             resourceFieldRef:
+>               resource: limits.cpu
+
+$ kubectl get node -o jsonpath='{.items[0].metadata.name} {.items[0].status.capacity.cpu} CPUs{"\n"}'
+bookstore-control-plane 4 CPUs
+
+# Go 1.24 defaults: GOMAXPROCS is the number of CPUs of the node
+$ kubectl -n p19-02-goruntime logs spin-go124
+go1.27.5 NumCPU=4 GOMAXPROCS=4 GODEBUG defaults: containermaxprocs=0 updatemaxprocs=0
+cpu.max="100000 100000" memory.max="67108864" GOMEMLIMIT: none
+heartbeat lateness: p50 83.9 ms, p99 104.7 ms, max 109.1 ms
+cpu.stat over 8 s: nr_periods 81, nr_throttled 81
+
+# Go 1.25 defaults: GOMAXPROCS follows the CPU limit, but is never below 2
+$ kubectl -n p19-02-goruntime logs spin-go125
+go1.27.5 NumCPU=4 GOMAXPROCS=2 GODEBUG defaults: (none: the Go 1.25 defaults)
+cpu.max="100000 100000" memory.max="67108864" GOMEMLIMIT: none
+heartbeat lateness: p50 19.2 ms, p99 61.5 ms, max 62.8 ms
+cpu.stat over 8 s: nr_periods 80, nr_throttled 80
+
+# Go 1.24 defaults with GOMAXPROCS from the CPU limit through the downward API
+$ kubectl -n p19-02-goruntime logs spin-go124-env
+go1.27.5 NumCPU=4 GOMAXPROCS=1 GODEBUG defaults: containermaxprocs=0 updatemaxprocs=0
+cpu.max="100000 100000" memory.max="67108864" GOMEMLIMIT: none
+heartbeat lateness: p50 19.1 ms, p99 39.3 ms, max 39.3 ms
+cpu.stat over 8 s: nr_periods 80, nr_throttled 14
+
+$ kubectl -n "$NS" get pod spin-go124 -o jsonpath='{.status.qosClass}{"\n"}'
+Guaranteed
+
+## step 7e: GOMEMLIMIT against a 64 MiB memory limit (the first Pod is killed on purpose)
+$ diff mem-nolimit.yaml mem-gomemlimit.yaml; diff mem-nolimit.yaml mem-roomy.yaml
+4c4
+<   name: mem-nolimit
+---
+>   name: mem-gomemlimit
+29c29
+<         []
+---
+>         - {name: GOMEMLIMIT, value: 52MiB}
+4c4
+<   name: mem-nolimit
+---
+>   name: mem-roomy
+26,27c26,27
+<         requests: {cpu: 100m, memory: 64Mi}
+<         limits: {memory: 64Mi}
+---
+>         requests: {cpu: 100m, memory: 128Mi}
+>         limits: {memory: 128Mi}
+
+# deliberate: 40 MiB of live data and 200 MiB of garbage a second, no GOMEMLIMIT, 64 MiB limit
+$ kubectl -n p19-02-goruntime logs mem-nolimit
+go1.27.5 NumCPU=4 GOMAXPROCS=4 GODEBUG defaults: (none: the Go 1.25 defaults)
+cpu.max="max 100000" memory.max="67108864" GOMEMLIMIT: none
+live data 40 MiB, memory.current 42 MiB
+
+$ kubectl -n "$NS" get pod mem-nolimit -o jsonpath='{.status.containerStatuses[0].state.terminated.reason} exit code {.status.containerStatuses[0].state.terminated.exitCode}{"\n"}'
+OOMKilled exit code 137
+
+$ kubectl -n p19-02-goruntime logs mem-gomemlimit
+go1.27.5 NumCPU=4 GOMAXPROCS=4 GODEBUG defaults: (none: the Go 1.25 defaults)
+cpu.max="max 100000" memory.max="67108864" GOMEMLIMIT: 52 MiB
+live data 40 MiB, memory.current 42 MiB
+survived 6 s: GC cycles 293, peak memory.current 48 MiB, memory.events: low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 sock_throttled 0
+
+$ kubectl -n p19-02-goruntime logs mem-roomy
+go1.27.5 NumCPU=4 GOMAXPROCS=4 GODEBUG defaults: (none: the Go 1.25 defaults)
+cpu.max="max 100000" memory.max="134217728" GOMEMLIMIT: none
+live data 40 MiB, memory.current 42 MiB
+survived 6 s: GC cycles 32, peak memory.current 86 MiB, memory.events: low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 sock_throttled 0
+
+$ kubectl -n "$NS" get pod mem-nolimit mem-gomemlimit mem-roomy -o custom-columns=POD:.metadata.name,PHASE:.status.phase,REASON:.status.containerStatuses[0].state.terminated.reason
+POD              PHASE       REASON
+mem-nolimit      Failed      OOMKilled
+mem-gomemlimit   Succeeded   Completed
+mem-roomy        Succeeded   Completed
+
+## step 9b: footprint of the Go steps, measured
+$ docker stats --no-stream --format '{{.Name}} memory {{.MemUsage}}' "$NODE"
+bookstore-control-plane memory 542.9MiB / 15.61GiB
+
+$ sort -n "$work/mem.log" | awk '{v[NR]=$1} END{printf "node container memory: peak %.0f MiB over %d samples\n", v[NR], NR}'
+node container memory: peak 634 MiB over 13 samples
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=593
+full avg10=0.00 avg60=0.00 avg300=0.00 total=593
+
+## step 10b: cleanup of the Go steps
+$ kubectl delete namespace "$NS" --wait=true
+namespace "p19-02-goruntime" deleted
+
+$ docker rmi "$IMG:go124" "$IMG:go125"
+Untagged: p19-02-gorun:go124
+Deleted: sha256:fd6912548f356dcc909e0056f5cca316fb68007d61c92a95071e901836c0978b
+Untagged: p19-02-gorun:go125
+Deleted: sha256:8c02396abd1155dca491096d29fbbe410a1a3ef1ce1574eae555c5acd2db9729
+
+$ docker exec "$NODE" crictl rmi "docker.io/library/$IMG:go124" "docker.io/library/$IMG:go125"
+Deleted: docker.io/library/p19-02-gorun:go125
+Deleted: docker.io/library/p19-02-gorun:go124
+
