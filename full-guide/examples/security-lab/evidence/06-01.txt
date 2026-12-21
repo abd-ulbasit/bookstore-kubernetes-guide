@@ -1188,3 +1188,342 @@ $ kubectl get pods -A --no-headers | awk '{print $4}' | sort | uniq -c
 $ helm list -A
 NAME                    NAMESPACE   REVISION    UPDATED                                 STATUS      CHART                           APP VERSION
 kube-prometheus-stack   monitoring  1           2026-10-31 17:13:42.263134974 +0000 UTC deployed    kube-prometheus-stack-92.16.1   v0.94.2    
+
+
+# Step 16a to 16j, recorded later by running
+# examples/security-lab/labs/06-01-remote-write.sh from full-guide/ on a
+# GitHub Actions runner (a hosted 4 vCPU machine with about 16 GiB of memory,
+# not the lab host), through the generic job of lab-on-runner.yml:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50843484719
+# (attempt 1). The script ran as it stands in this commit. The commit the
+# workflow records is a temporary one the harness made on top of the branch's
+# HEAD (9785fb085b529b7dd50eb13233d5c85a671b0d4b) to carry the script:
+# f1b065f3d85a2ecf7a3e28245cc3811752b9a7df.
+# Tier A: a kind cluster of one node, Kubernetes v1.37.0 (kind v0.33.0, node
+# image pinned by digest in examples/security-lab/kind, containerd 2.3.4),
+# kubectl v1.37.2, OpenSSL 3.5.5 for the certificate and the passwords. The
+# runner job sets neither the etcd unsafe-no-fsync option nor a registry
+# cache, and the kind cluster is the generic job's own, not the one the
+# chapter's earlier steps used. Images, each pinned by digest in the script:
+# Prometheus v3.16.0, VictoriaMetrics v1.158.0 (the version 13.09 pins),
+# curl 8.10.1 and python:3.14-alpine. Nothing is downloaded to the runner, so
+# no checksum is checked. The certificate is self-signed and lasts one day; the
+# passwords are random and are never printed. The lab's Pods are in a new
+# namespace, p06-01-rw, labelled restricted. The script exited 0. Its need()
+# guards stop it if a step cannot build what the next one uses, and it has no
+# other assertions: the transcript is the evidence. Two earlier runs of this
+# script are not part of this file: in the first the client Pod could not read
+# its Secret (a missing fsGroup), and the second had one more step, a read of
+# the TSDB status endpoint, which 06.08 already shows. The
+# node container used 764 MiB in all, and the four Pods 137 MiB.
+## step 16a: a clean start; a namespace labelled restricted, default deny, and the credentials
+$ kubectl get ns p06-01-rw 2>&1 | tail -1
+Error from server (NotFound): namespaces "p06-01-rw" not found
+
+$ kubectl apply -f namespace.yaml -f netpol.yaml
+kubectl get ns p06-01-rw --show-labels | awk 'NR>1 {print $1, $3}'
+namespace/p06-01-rw created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/prometheus created
+networkpolicy.networking.k8s.io/catalog created
+networkpolicy.networking.k8s.io/victoriametrics created
+networkpolicy.networking.k8s.io/client created
+p06-01-rw 0s
+
+$ openssl version | awk '{print $1, $2}'
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+  -subj "/CN=victoriametrics" -addext "subjectAltName=DNS:victoriametrics,DNS:victoriametrics.p06-01-rw.svc" \
+  -keyout tls.key -out tls.crt 2>/dev/null
+openssl x509 -in tls.crt -noout -subject -ext subjectAltName | sed 's/^ *//'
+PW=$(openssl rand -hex 16)
+echo "password length: ${#PW} characters, generated at run time, not printed"
+OpenSSL 3.5.5
+subject=CN=victoriametrics
+X509v3 Subject Alternative Name: 
+DNS:victoriametrics, DNS:victoriametrics.p06-01-rw.svc
+password length: 32 characters, generated at run time, not printed
+
+$ kubectl -n p06-01-rw create secret tls receiver-tls --cert=tls.crt --key=tls.key
+kubectl -n p06-01-rw create secret generic receiver-credentials --from-literal=password="$PW"
+kubectl -n p06-01-rw create secret generic rw-credentials --from-literal=password="$PW" --from-file=ca.crt=tls.crt
+kubectl -n p06-01-rw get secrets --no-headers | awk '{print $1, $2, $3}'
+secret/receiver-tls created
+secret/receiver-credentials created
+secret/rw-credentials created
+receiver-credentials Opaque 1
+receiver-tls kubernetes.io/tls 2
+rw-credentials Opaque 2
+
+## step 16b: the receiver: HTTPS and Basic auth, then what each kind of request gets
+$ kubectl apply -f receiver.yaml
+kubectl rollout status deploy/victoriametrics -n p06-01-rw --timeout=180s
+kubectl wait pod/client -n p06-01-rw --for=condition=Ready --timeout=120s
+serviceaccount/victoriametrics created
+deployment.apps/victoriametrics created
+service/victoriametrics created
+serviceaccount/client created
+pod/client created
+Waiting for deployment "victoriametrics" rollout to finish: 0 of 1 updated replicas are available...
+deployment "victoriametrics" successfully rolled out
+pod/client condition met
+
+$ kubectl exec -n p06-01-rw deploy/victoriametrics -- /victoria-metrics-prod -version
+kubectl get deploy victoriametrics -n p06-01-rw -o jsonpath='{range .spec.template.spec.containers[0].args[*]}{@}{"\n"}{end}'
+kubectl exec -n p06-01-rw deploy/victoriametrics -- /victoria-metrics-prod -help 2>&1 | grep -A2 -- '-httpAuth.password '
+victoria-metrics-20261204-140607-tags-v1.158.0-0-g6d5ff24883
+-storageDataPath=/data
+-retentionPeriod=1d
+-httpListenAddr=:8428
+-tls
+-tlsCertFile=/tls/tls.crt
+-tlsKeyFile=/tls/tls.key
+-httpAuth.username=lab
+-httpAuth.password=file:///auth/password
+  -httpAuth.password value
+        Password for HTTP server's Basic Auth. The authentication is disabled if -httpAuth.username is empty
+        Flag value can be read from the given file when using -httpAuth.password=file:///abs/path/to/file or -httpAuth.password=file://./relative/path/to/file.
+
+$ vq() { kubectl exec -n p06-01-rw client -- sh -c 'curl -sSG --cacert /creds/ca.crt -u "lab:$(cat /creds/password)" "https://victoriametrics:8428$0" --data-urlencode "query=$1" ${2:+--data-urlencode "time=$2"}' "$1" "$2" "$3"; }
+for t in "no credentials:" "wrong password:-u lab:wrong" "right password:-u lab:\$(cat /creds/password)"; do
+  label=${t%%:*}; opt=${t#*:}
+  code=$(kubectl exec -n p06-01-rw client -- sh -c "curl -s -o /dev/null -w '%{http_code}' --cacert /creds/ca.crt $opt https://victoriametrics:8428/api/v1/query?query=1")
+  echo "/api/v1/query, $label HTTP $code"
+done
+kubectl exec -n p06-01-rw client -- curl -s -o /dev/null -w '/health, no credentials: HTTP %{http_code}\n' --cacert /creds/ca.crt https://victoriametrics:8428/health
+kubectl exec -n p06-01-rw client -- curl -s -o /dev/null -w '/api/v1/write, no credentials: HTTP %{http_code}\n' --cacert /creds/ca.crt -X POST https://victoriametrics:8428/api/v1/write
+/api/v1/query, no credentials HTTP 401
+/api/v1/query, wrong password HTTP 401
+/api/v1/query, right password HTTP 200
+/health, no credentials: HTTP 200
+/api/v1/write, no credentials: HTTP 401
+
+## step 16c: Prometheus with remote_write over HTTPS and Basic auth, and a stand-in catalog
+$ kubectl -n p06-01-rw create configmap catalog-script --from-file=catalog.py
+kubectl -n p06-01-rw create configmap prometheus-config --from-file=prometheus.yml
+kubectl apply -f workloads.yaml
+kubectl rollout status deploy/catalog -n p06-01-rw --timeout=180s
+kubectl rollout status deploy/prometheus -n p06-01-rw --timeout=180s
+configmap/catalog-script created
+configmap/prometheus-config created
+serviceaccount/catalog created
+deployment.apps/catalog created
+service/catalog created
+serviceaccount/prometheus created
+deployment.apps/prometheus created
+Waiting for deployment "catalog" rollout to finish: 0 of 1 updated replicas are available...
+deployment "catalog" successfully rolled out
+Waiting for deployment "prometheus" rollout to finish: 0 of 1 updated replicas are available...
+deployment "prometheus" successfully rolled out
+
+$ kubectl exec -n p06-01-rw deploy/prometheus -c prometheus -- /bin/prometheus --version 2>&1 | head -1
+kubectl get deploy -n p06-01-rw -o json | jq -c '.items[] | .spec.template.spec | {sa: .serviceAccountName, automount: .automountServiceAccountToken, user: .securityContext.runAsUser, ro: .containers[0].securityContext.readOnlyRootFilesystem, image: (.containers[0].image | split("@")[1][:19])}'
+prometheus, version 3.16.0 (branch: HEAD, revision: e2e28adeee2c5883d000fc82aca6008cfbf7e96d)
+{"sa":"catalog","automount":false,"user":65534,"ro":true,"image":"sha256:fc403c2c50f4"}
+{"sa":"prometheus","automount":false,"user":65534,"ro":true,"image":"sha256:933205452322"}
+{"sa":"victoriametrics","automount":false,"user":65534,"ro":true,"image":"sha256:ba4d76cc1259"}
+
+$ pq() { kubectl exec -n p06-01-rw deploy/prometheus -c prometheus -- wget -qO- "http://localhost:9090/api/v1/query?query=$(jq -rn --arg q "$1" '$q|@uri')${2:+&time=$2}" | jq -r '.data.result[0].value[1] // "0"'; }
+pqn() { pq "$1" | awk -v f="${2:-%.1f}" '{printf f, $1}'; }
+wait_for 180 'vq /api/v1/query "up{job=\"catalog\"}" | jq -e ".data.result | length > 0"' && echo "the receiver answers an authenticated query for up{job=\"catalog\"}"
+vq /api/v1/query 'up{job="catalog"}' | jq -c '.data.result[] | {job: .metric.job, cluster: .metric.cluster, up: .value[1]}'
+the receiver answers an authenticated query for up{job="catalog"}
+{"job":"catalog","cluster":"p06-01-lab","up":"1"}
+
+## step 16d: the baseline: active series, samples per second, bytes sent and the WAL
+$ snap() {
+  printf 'series in the Prometheus head          %s\n' "$(pqn prometheus_tsdb_head_series '%.0f')"
+  printf 'series of the catalog job              %s\n' "$(pqn 'count({job="catalog"})' '%.0f')"
+  printf 'samples appended per second            %s\n' "$(pqn 'rate(prometheus_tsdb_head_samples_appended_total[1m])')"
+  printf 'samples sent per second (attempts)     %s\n' "$(pqn 'sum(rate(prometheus_remote_storage_samples_total[1m]))')"
+  printf 'samples failed per second              %s\n' "$(pqn 'sum(rate(prometheus_remote_storage_samples_failed_total[1m]))')"
+  printf 'bytes sent per second (compressed)     %s\n' "$(pqn 'sum(rate(prometheus_remote_storage_bytes_total[1m]))' '%.0f')"
+  printf 'bytes per sample sent                  %s\n' "$(pqn 'sum(rate(prometheus_remote_storage_bytes_total[1m]))/sum(rate(prometheus_remote_storage_samples_total[1m]))' '%.2f')"
+  printf 'requests per second                    %s\n' "$(pqn 'sum(rate(prometheus_remote_storage_sent_batch_duration_seconds_count[1m]))' '%.2f')"
+  printf 'average request duration, ms           %s\n' "$(pqn '1000*sum(rate(prometheus_remote_storage_sent_batch_duration_seconds_sum[1m]))/sum(rate(prometheus_remote_storage_sent_batch_duration_seconds_count[1m]))')"
+  printf 'shards in use (max 10)                 %s\n' "$(pqn 'sum(prometheus_remote_storage_shards)' '%.0f')"
+  printf 'seconds behind the WAL                 %s\n' "$(pqn 'max(prometheus_remote_storage_highest_timestamp_in_seconds)-max(prometheus_remote_storage_queue_highest_sent_timestamp_seconds)' '%.0f')"
+  printf 'WAL size on disk, bytes                %s\n' "$(pqn prometheus_tsdb_wal_storage_size_bytes '%.0f')"
+  printf 'WAL growth, bytes per second           %s\n' "$(pqn 'deriv(prometheus_tsdb_wal_storage_size_bytes[1m])' '%.0f')"
+  printf 'series in the receiver                 %s\n' "$(vq /api/v1/series/count | jq -r '.data[0]')"
+}
+sleep 100
+snap
+kubectl exec -n p06-01-rw deploy/prometheus -c prometheus -- du -sk /prometheus/wal
+series in the Prometheus head          1122
+series of the catalog job              305
+samples appended per second            74.8
+samples sent per second (attempts)     74.8
+samples failed per second              0.0
+bytes sent per second (compressed)     1424
+bytes per sample sent                  19.03
+requests per second                    0.16
+average request duration, ms           1.6
+shards in use (max 10)                 1
+seconds behind the WAL                 0
+WAL size on disk, bytes                67587
+WAL growth, bytes per second           367
+series in the receiver                 1087
+76  /prometheus/wal
+
+$ awk -v s="$HEAD1" -v a="$APP1" -v sent="$SENT1" 'BEGIN {printf "%d series / 15 s scrape interval = %.1f samples per second expected; appended %.1f, sent %.1f\n", s, s/15, a, sent}'
+1122 series / 15 s scrape interval = 74.8 samples per second expected; appended 74.8, sent 74.8
+
+## step 16e: a release adds a user_id label (100 users) to the request counter
+$ kubectl set env deploy/catalog -n p06-01-rw USERS=100
+kubectl rollout status deploy/catalog -n p06-01-rw --timeout=180s
+sleep 100
+snap
+deployment.apps/catalog env updated
+Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
+deployment "catalog" successfully rolled out
+series in the Prometheus head          7145
+series of the catalog job              6245
+samples appended per second            472.3
+samples sent per second (attempts)     472.3
+samples failed per second              0.0
+bytes sent per second (compressed)     7085
+bytes per sample sent                  15.00
+requests per second                    0.56
+average request duration, ms           1.6
+shards in use (max 10)                 1
+seconds behind the WAL                 0
+WAL size on disk, bytes                410425
+WAL growth, bytes per second           2722
+series in the receiver                 7119
+
+$ awk -v a="$HEAD1" -v b="$HEAD2" -v c="$APP1" -v d="$APP2" -v e="$WAL1" -v f="$WAL2" -v g="$BPS1" -v h="$BPS2" 'BEGIN {
+  printf "series in the head           %6d -> %6d  x%.1f\n", a, b, b/a
+  printf "samples appended per second  %6.1f -> %6.1f  x%.1f\n", c, d, d/c
+  printf "bytes sent per second        %6d -> %6d  x%.1f\n", g, h, h/g
+  printf "WAL growth, bytes per second  %6d -> %6d  x%.1f\n", e, f, f/e }'
+series in the head             1122 ->   7145  x6.4
+samples appended per second    74.8 ->  472.3  x6.3
+bytes sent per second          1424 ->   7085  x5.0
+WAL growth, bytes per second     367 ->   2722  x7.4
+
+## step 16f: the same numbers in four billing units (list prices read 2026-12-21; not a quote)
+$ price() {
+  awk -v s="$1" -v n="$2" -v i="$3" -v label="$4" -v bps="$5" 'function tier(x, lo, hi, p) { return (x > lo ? ((x > hi ? hi : x) - lo) * p : 0) }
+  BEGIN {
+    series = s * n; sps = series / i; m = sps * 2592000
+    amp = tier(m, 40e6, 2e9, 0.90/1e7) + tier(m, 2e9, 252e9, 0.35/1e7) + tier(m, 252e9, 1e15, 0.16/1e7)
+    gcp = tier(m, 0, 50e9, 0.06/1e6) + tier(m, 50e9, 250e9, 0.048/1e6) + tier(m, 250e9, 500e9, 0.036/1e6) + tier(m, 500e9, 1e15, 0.024/1e6)
+    dpm = series * (60 / i); bill = (dpm > series ? dpm : series)
+    graf = bill / 1000 * 6.50
+    dd = series / 100 * 5
+    printf "%s: %d series, %.0f samples/s, %.2f billion samples per 30 days\n", label, series, sps, m/1e9
+    printf "  %-40s $%9.0f\n", "Amazon Managed Prometheus, ingestion", amp
+    printf "  %-40s $%9.0f\n", "Google Cloud Managed Prometheus", gcp
+    printf "  %-40s $%9.0f\n", "Grafana Cloud Pro (" bill " billable series)", graf
+    printf "  %-40s $%9.0f\n", "Datadog custom metrics", dd
+    printf "  %-40s %10.0f GB\n", "sent over the network, compressed", m * bps / 1e9
+  }'
+}
+price "$PER1" 100 15 "before the release, 100 replicas, 15 s scrape" "$BPS1_PER"
+price "$PER2" 100 15 "after the release, 100 replicas, 15 s scrape" "$BPS2_PER"
+price "$PER1" 100 60 "before the release, 100 replicas, 60 s scrape" "$BPS1_PER"
+before the release, 100 replicas, 15 s scrape: 30500 series, 2033 samples/s, 5.27 billion samples per 30 days
+  Amazon Managed Prometheus, ingestion     $      291
+  Google Cloud Managed Prometheus          $      316
+  Grafana Cloud Pro (122000 billable series) $      793
+  Datadog custom metrics                   $     1525
+  sent over the network, compressed               100 GB
+after the release, 100 replicas, 15 s scrape: 624500 series, 41633 samples/s, 107.91 billion samples per 30 days
+  Amazon Managed Prometheus, ingestion     $     3883
+  Google Cloud Managed Prometheus          $     5780
+  Grafana Cloud Pro (2498000 billable series) $    16237
+  Datadog custom metrics                   $    31225
+  sent over the network, compressed              1619 GB
+before the release, 100 replicas, 60 s scrape: 30500 series, 508 samples/s, 1.32 billion samples per 30 days
+  Amazon Managed Prometheus, ingestion     $      115
+  Google Cloud Managed Prometheus          $       79
+  Grafana Cloud Pro (30500 billable series) $      198
+  Datadog custom metrics                   $     1525
+  sent over the network, compressed                25 GB
+
+## step 16g: stop sending the user_id series with write_relabel_configs; the local copy keeps them
+$ kubectl -n p06-01-rw create configmap prometheus-config --from-file=prometheus.yml --dry-run=client -o yaml | kubectl replace -f -
+wait_for 240 'kubectl exec -n p06-01-rw deploy/prometheus -c prometheus -- grep -q user_id /etc/prometheus/prometheus.yml' && echo "the new file reached the Pod"
+kubectl exec -n p06-01-rw deploy/prometheus -c prometheus -- kill -HUP 1
+sleep 5
+echo "config reload succeeded: $(pqn prometheus_config_last_reload_successful '%.0f')"
+sleep 100
+snap
+configmap/prometheus-config replaced
+the new file reached the Pod
+config reload succeeded: 1
+series in the Prometheus head          7146
+series of the catalog job              6245
+samples appended per second            472.4
+samples sent per second (attempts)     72.4
+samples failed per second              0.0
+bytes sent per second (compressed)     1428
+bytes per sample sent                  19.72
+requests per second                    0.16
+average request duration, ms           1.3
+shards in use (max 10)                 1
+seconds behind the WAL                 0
+WAL size on disk, bytes                864990
+WAL growth, bytes per second           2769
+series in the receiver                 7120
+
+$ awk -v app="$APP3" -v sent="$SENT3" 'BEGIN {printf "appended %.1f samples/s locally, sent %.1f samples/s to the receiver\n", app, sent}'
+appended 472.4 samples/s locally, sent 72.4 samples/s to the receiver
+
+## step 16h: deliberate: the receiver rotates its password and Prometheus still holds the old one
+$ T0=$SECONDS
+echo "samples failed so far: $(pqn 'sum(prometheus_remote_storage_samples_failed_total)' '%.0f'), retried: $(pqn 'sum(prometheus_remote_storage_samples_retried_total)' '%.0f')"
+kubectl -n p06-01-rw create secret generic receiver-credentials --from-literal=password="$NEW" --dry-run=client -o yaml | kubectl replace -f -
+wait_for 240 '[ "$(pqn "sum(prometheus_remote_storage_samples_failed_total)" "%.0f")" -gt 0 ]' && echo "sends started failing after $((SECONDS-T0)) s"
+sleep 60
+echo "samples failed: $(pqn 'sum(prometheus_remote_storage_samples_failed_total)' '%.0f'), retried: $(pqn 'sum(prometheus_remote_storage_samples_retried_total)' '%.0f')"
+echo "samples sent per second: $(pqn 'sum(rate(prometheus_remote_storage_samples_total[1m]))' '%.1f'), of which failed: $(pqn 'sum(rate(prometheus_remote_storage_samples_failed_total[1m]))' '%.1f')"
+echo "samples appended locally in the last minute: $(pqn 'rate(prometheus_tsdb_head_samples_appended_total[1m])' '%.1f') per second"
+kubectl logs -n p06-01-rw deploy/prometheus -c prometheus | grep 'non-recoverable error' | tail -1 | sed -E 's/^time=[^ ]+ //; s/url=[^ ]+ //'
+samples failed so far: 0, retried: 0
+secret/receiver-credentials replaced
+sends started failing after 65 s
+samples failed: 5430, retried: 0
+samples sent per second: 72.4, of which failed: 72.4
+samples appended locally in the last minute: 472.4 per second
+level=ERROR source=queue_manager.go:2042 msg="non-recoverable error" component=remote remote_name=standin failedSampleCount=841 failedHistogramCount=0 failedExemplarCount=0 err="server returned HTTP status 401 Unauthorized: \n"
+
+$ kubectl -n p06-01-rw create secret generic rw-credentials --from-literal=password="$NEW" --from-file=ca.crt=tls.crt --dry-run=client -o yaml | kubectl replace -f -
+wait_for 240 'a=$(pqn "sum(prometheus_remote_storage_samples_failed_total)" "%.0f"); sleep 20; b=$(pqn "sum(prometheus_remote_storage_samples_failed_total)" "%.0f"); [ "$a" = "$b" ]' && echo "the failed counter stopped rising, after the Secret reached the Pod"
+sleep 45
+echo "samples sent per second: $(pqn 'sum(rate(prometheus_remote_storage_samples_total[1m]))' '%.1f'), of which failed: $(pqn 'sum(rate(prometheus_remote_storage_samples_failed_total[1m]))' '%.1f')"
+secret/rw-credentials replaced
+the failed counter stopped rising, after the Secret reached the Pod
+samples sent per second: 72.4, of which failed: 0.0
+
+$ Q="count_over_time(up{job=\"catalog\"}[${WIN}s])"
+P=$(pq "$Q" "$END" | awk '{printf "%.0f", $1}')
+V=$(vq /api/v1/query "$Q" "$END" | jq -r '.data.result[0].value[1]')
+echo "up{job=\"catalog\"} samples over the last $WIN s: Prometheus holds $P, the receiver holds $V"
+echo "missing from the receiver: $((P - V)) samples, about $(( (P - V) * 15 )) s of data at a 15 s scrape interval"
+up{job="catalog"} samples over the last 245 s: Prometheus holds 16, the receiver holds 11
+missing from the receiver: 5 samples, about 75 s of data at a 15 s scrape interval
+
+## step 16i: what the whole thing weighs
+$ kubectl get --raw "/api/v1/nodes/$(kubectl get nodes -o name | head -1 | cut -d/ -f2)/proxy/stats/summary" | jq -r '.pods[] | select(.podRef.namespace=="p06-01-rw") | "\(.podRef.name | split("-")[0]) \((.memory.workingSetBytes / 1048576) | floor) MiB"' | sort
+kubectl get --raw "/api/v1/nodes/$(kubectl get nodes -o name | head -1 | cut -d/ -f2)/proxy/stats/summary" | jq -r '[.pods[] | select(.podRef.namespace=="p06-01-rw") | .memory.workingSetBytes] | add / 1048576 | floor | "the four Pods together: \(.) MiB"'
+docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(kubectl get nodes -o name | head -1 | cut -d/ -f2)
+cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this host"
+catalog 11 MiB
+client 0 MiB
+prometheus 57 MiB
+victoriametrics 68 MiB
+the four Pods together: 137 MiB
+node container: 763.7MiB / 15.61GiB memory, 8.94% cpu
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+
+## step 16j: tear down what the lab created
+$ kubectl delete ns p06-01-rw --wait=true --timeout=180s
+kubectl get ns p06-01-rw 2>&1 | tail -1
+namespace "p06-01-rw" deleted
+Error from server (NotFound): namespaces "p06-01-rw" not found
+
+## done
