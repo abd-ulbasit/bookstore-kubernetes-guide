@@ -54,3 +54,274 @@ $ kubectl delete namespace p10-04-expose --wait=true
 namespace "p10-04-expose" deleted
 $ kubectl get ns p10-04-expose
 Error from server (NotFound): namespaces "p10-04-expose" not found
+
+
+# Step 4a to 4l, recorded later by running examples/security-lab/labs/10-04-lb.sh
+# on a GitHub-hosted runner (Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure,
+# 4 vCPU, about 16 GiB of memory, Docker 29.4.2), through the generic job of
+# lab-on-runner.yml with no cluster made by the harness: "Runner recording",
+# run URL https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50838303184
+# (attempt 1). The script is the one on branch platform/ext-10-04-lb, run from
+# an uncommitted working tree on top of origin/main 9785fb08 (the harness
+# committed the lab inputs to a temporary branch, 08114fda3bc5, which it
+# deleted; git hash-object gives 08cff1ed5b43fe5a94adfedaf924820c51cf3066 for the script, because a
+# commit id would not survive the rebase onto main). It was run from the
+# repository root. It makes its own kind cluster, so the harness made none:
+# kind v0.33.0, a node image of Kubernetes v1.37.0 pinned by digest (one
+# control plane and one worker, containerd 2.3.4), kubectl v1.37.2,
+# cloud-provider-kind v0.12.0 (alpha upstream; the script checks its SHA-256
+# against the pin and the published file), Envoy v1.33.2 pulled by digest, curl
+# 8.18.0. The test client is the runner itself, on the kind Docker network. etcd
+# of the kind cluster runs with unsafe-no-fsync (the script's kind config sets
+# it, with a comment: lab clusters are disposable). A runner starts clean and
+# has no registry cache or mirror, so every image came from its registry;
+# digests are checked as usual. The first line of the harness header, "a kind
+# cluster of 0 nodes", only says the harness made none. The script exited 0 and
+# all 10 of its checks passed. Paths of the checkout and temporary directory are
+# written as <repo> and <tmp>; colour codes are removed and tabs become spaces,
+# as in the transcript above. Nothing else is edited.
+## step 4a: the tools, each at a pinned release; cloud-provider-kind is alpha
+cloud-provider-kind v0.12.0: sha256 5716aca8f01a8517... matches the pin and the published file
+$ kind version; kubectl version --client | head -1; cloud-provider-kind version
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+cloud-provider-kind 0.12.0
+
+$ cloud-provider-kind list-images
+docker.io/envoyproxy/envoy:v1.33.2
+
+$ docker image inspect --format '{{index .RepoDigests 0}}' docker.io/envoyproxy/envoy:v1.33.2
+envoyproxy/envoy@sha256:e2baf0b155d0f54881b54621fdd997e3ec81dc6454f299d4e590afe18256a176
+
+$ echo "uid $(id -u), in the docker group: $(id -Gn | tr ' ' '\n' | grep -cx docker)"
+uid 1001, in the docker group: 1
+
+$ curl --version | head -1
+curl 8.18.0 (x86_64-pc-linux-gnu) libcurl/8.18.0 OpenSSL/3.5.5 zlib/1.3.1 brotli/1.2.0 zstd/1.5.7 libidn2/2.3.8 libpsl/0.21.2 libssh2/1.11.1 nghttp2/1.68.0 librtmp/2.3 mit-krb5/1.22.1 OpenLDAP/2.6.13
+
+## step 4b: a kind cluster of its own: one control plane, one worker
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p10-04-lb" ...
+Set kubectl context to "kind-p10-04-lb"
+
+kubectl context: kind-p10-04-lb
+
+the cluster was ready after 50 seconds
+
+$ kubectl get nodes -o wide
+NAME                      STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                       KERNEL-VERSION             CONTAINER-RUNTIME
+p10-04-lb-control-plane   Ready    control-plane   26s   v1.37.0   172.18.0.3    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-1024-azure (amd64)   containerd://2.3.4
+p10-04-lb-worker          Ready    <none>          12s   v1.37.0   172.18.0.2    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-1024-azure (amd64)   containerd://2.3.4
+
+$ echo "kind network $subnet; control plane $cp_ip; worker $wk_ip; the host on that network $gw_ip"
+kind network 172.18.0.0/16; control plane 172.18.0.3; worker 172.18.0.2; the host on that network 172.18.0.1
+
+$ kubectl get nodes -o json | jq -r '.items[] | .metadata.name + " has the exclude label: " + ((.metadata.labels | has("node.kubernetes.io/exclude-from-external-load-balancers")) | tostring)'
+p10-04-lb-control-plane has the exclude label: true
+p10-04-lb-worker has the exclude label: false
+
+## step 4c: a Deployment and the chapter's storefront-lb Service, with no cloud controller
+$ kubectl apply -f app.yaml
+namespace/p10-04-lb-app created
+serviceaccount/storefront created
+deployment.apps/storefront created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-storefront-port created
+service/storefront-lb created
+
+$ kubectl -n p10-04-lb-app get pods -o wide
+NAME                          READY   STATUS    RESTARTS   AGE   IP           NODE               NOMINATED NODE   READINESS GATES
+storefront-5c4fdbbf6d-8q47s   1/1     Running   0          8s    10.244.1.2   p10-04-lb-worker   <none>           <none>
+
+$ kubectl -n p10-04-lb-app get svc storefront-lb -o wide
+NAME            TYPE           CLUSTER-IP    EXTERNAL-IP   PORT(S)   AGE   SELECTOR
+storefront-lb   LoadBalancer   10.96.5.161   <pending>     80/TCP    8s    app=storefront
+
+$ kubectl -n p10-04-lb-app get svc storefront-lb -o jsonpath='{.status}{"\n"}{.metadata.finalizers}{"\n"}'
+{"loadBalancer":{}}
+
+
+## step 4d: cloud-provider-kind starts, and the Service gets an address
+$ cloud-provider-kind --gateway-channel disabled --enable-default-ingress=false > cpk.log 2>&1 &
+
+$ grep 'Creating new cloud provider' cpk.log | sed -E 's/^[IWE][0-9]+ [0-9:.]+ +[0-9]+ //'
+controller.go:96] "Creating new cloud provider" cluster="p10-04-lb"
+
+$ kubectl -n p10-04-lb-app get svc storefront-lb -o wide
+NAME            TYPE           CLUSTER-IP    EXTERNAL-IP   PORT(S)   AGE   SELECTOR
+storefront-lb   LoadBalancer   10.96.5.161   172.18.0.4    80/TCP    10s   app=storefront
+
+$ kubectl -n p10-04-lb-app get svc storefront-lb -o jsonpath='{.status}{"\n"}{.metadata.finalizers}{"\n"}'
+{"loadBalancer":{"ingress":[{"ip":"172.18.0.4","ipMode":"Proxy","ports":[{"port":80,"protocol":"TCP"}]}]}}
+["service.kubernetes.io/load-balancer-cleanup"]
+
+$ kubectl -n p10-04-lb-app get events --field-selector involvedObject.name=storefront-lb -o custom-columns=REASON:.reason,MESSAGE:.message --no-headers
+EnsuringLoadBalancer   Ensuring load balancer
+EnsuredLoadBalancer    Ensured load balancer
+
+$ docker ps --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb --format '{{.Names}}  {{.Image}}  {{.Status}}'
+kindccm-dc70a5060d73  envoyproxy/envoy:v1.33.2  Up Less than a second
+
+$ docker inspect --format 'privileged={{.HostConfig.Privileged}} restart={{.HostConfig.RestartPolicy.Name}} address={{(index .NetworkSettings.Networks "kind").IPAddress}}' $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb)
+privileged=true restart=on-failure address=172.18.0.4
+
+check: the Service address is on the kind network: ok
+
+check: status.loadBalancer.ingress[0].ipMode is Proxy: ok
+
+check: the cleanup finalizer is on the Service: ok
+
+## step 4e: deliberate: the chapter's manifest on kind, which is refused twice
+$ kubectl -n p10-04-lb-app get svc storefront-lb -o jsonpath='ranges={.spec.loadBalancerSourceRanges} nodePort={.spec.ports[0].nodePort}{"\n"}'
+ranges=["10.0.0.0/16"] nodePort=
+
+$ curl -sS -m 5 -o /dev/null "http://$LB1/hostname"; echo "curl exit $?"
+curl: (56) Recv failure: Connection reset by peer
+curl exit 56
+
+check: a client outside the source range is refused: ok
+
+$ kubectl -n p10-04-lb-app patch svc storefront-lb --type merge -p "{\"spec\":{\"loadBalancerSourceRanges\":[\"$subnet\"]}}"
+service/storefront-lb patched
+
+$ curl -sS -m 5 -o /dev/null "http://$LB1/hostname"; echo "curl exit $?"
+curl: (56) Recv failure: Connection reset by peer
+curl exit 56
+
+$ curl -s -m 5 "http://$LB1:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+cluster_IPv4_80_TCP::worker:0::health_flags::healthy
+
+check: the chapter manifest has no node port to send to: ok
+
+## step 4f: a Service with node ports, externalTrafficPolicy Cluster, and the exclude label
+$ kubectl apply -f lb-demo.yaml
+service/lb-demo created
+
+$ kubectl -n p10-04-lb-app get svc lb-demo -o wide
+NAME      TYPE           CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE   SELECTOR
+lb-demo   LoadBalancer   10.96.101.177   172.18.0.5    80:32050/TCP   7s    app=storefront
+
+$ curl -sS -m 5 "http://$LB2/hostname"; echo
+storefront-5c4fdbbf6d-8q47s
+
+### the load balancer's own view of its backends, with the control plane still labelled
+$ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+cluster_IPv4_80_TCP::worker:32050::health_flags::healthy
+
+### the label removed, as the cloud-provider-kind README says
+$ kubectl label node "$CP" node.kubernetes.io/exclude-from-external-load-balancers-
+node/p10-04-lb-control-plane unlabeled
+
+$ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+cluster_IPv4_80_TCP::control-plane:32050::health_flags::healthy
+cluster_IPv4_80_TCP::worker:32050::health_flags::healthy
+
+$ curl -s -m 5 -X POST "http://$LB2:10000/reset_counters"; for i in $(seq 20); do curl -s -m 5 -o /dev/null "http://$LB2/hostname"; done
+OK
+
+$ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::cx_total::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+cluster_IPv4_80_TCP::control-plane:32050::cx_total::11
+cluster_IPv4_80_TCP::worker:32050::cx_total::9
+
+check: under Cluster both nodes are healthy and both receive connections: ok
+
+## step 4g: externalTrafficPolicy Local: the health-check node port decides who gets traffic
+$ kubectl -n p10-04-lb-app patch svc lb-demo --type merge -p '{"spec":{"externalTrafficPolicy":"Local"}}'
+service/lb-demo patched
+
+$ kubectl -n p10-04-lb-app get svc lb-demo -o jsonpath='externalTrafficPolicy={.spec.externalTrafficPolicy} healthCheckNodePort set={.spec.healthCheckNodePort}{"\n"}' | sed -E 's/set=[0-9]+/set=yes/'
+externalTrafficPolicy=Local healthCheckNodePort set=yes
+
+$ for n in "$cp_ip" "$wk_ip"; do printf '%s ' "$n"; curl -s -m 5 -o /dev/null -w 'HTTP %{http_code}\n' "http://$n:$HCP/healthz"; done | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+control-plane HTTP 503
+worker HTTP 200
+
+$ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+cluster_IPv4_80_TCP::control-plane:32050::health_flags::/failed_active_hc
+cluster_IPv4_80_TCP::worker:32050::health_flags::healthy
+
+$ curl -s -m 5 -X POST "http://$LB2:10000/reset_counters"; for i in $(seq 20); do curl -s -m 5 -o /dev/null "http://$LB2/hostname"; done
+OK
+
+$ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::cx_total::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+cluster_IPv4_80_TCP::control-plane:32050::cx_total::0
+cluster_IPv4_80_TCP::worker:32050::cx_total::20
+
+check: under Local the control plane fails its health check and the worker passes: ok
+
+### the Pod sees the load balancer, not the client
+$ curl -s -m 5 "http://$LB2/clientip" | cut -d: -f1 | sed "s/^$LB2\$/the load balancer address ($LB2)/;s/^$gw_ip\$/the client address ($gw_ip)/"
+the load balancer address (172.18.0.5)
+
+## step 4h: deliberate: no node healthy, and this load balancer fails closed
+$ kubectl -n p10-04-lb-app scale deployment storefront --replicas=0
+deployment.apps/storefront scaled
+
+$ curl -s -m 5 "http://$LB2:10000/clusters" | grep '::health_flags::' | sed "s/$cp_ip/control-plane/;s/$wk_ip/worker/"
+cluster_IPv4_80_TCP::control-plane:32050::health_flags::/failed_active_hc
+cluster_IPv4_80_TCP::worker:32050::health_flags::/failed_active_hc
+
+$ curl -sS -m 5 -o /dev/null "http://$LB2/hostname"; echo "curl exit $?"
+curl: (56) Recv failure: Connection reset by peer
+curl exit 56
+
+check: with no healthy node the request fails: ok
+
+$ kubectl -n p10-04-lb-app scale deployment storefront --replicas=1
+deployment.apps/storefront scaled
+
+$ curl -sS -m 5 "http://$LB2/hostname" | sed 's/-[a-z0-9]*-[a-z0-9]*$/-<hash>-<id>/'; echo
+storefront-<hash>-<id>
+
+## step 4i: loadBalancerClass: the controller leaves the Service alone
+$ kubectl apply -f lb-classed.yaml
+service/lb-classed created
+
+$ kubectl -n p10-04-lb-app get svc lb-classed
+NAME         TYPE           CLUSTER-IP     EXTERNAL-IP   PORT(S)        AGE
+lb-classed   LoadBalancer   10.96.40.180   <pending>     80:31161/TCP   15s
+
+$ kubectl -n p10-04-lb-app get svc lb-classed -o jsonpath='class={.spec.loadBalancerClass} finalizers={.metadata.finalizers}{"\n"}'
+class=example.com/internal-vip finalizers=
+
+$ echo "load balancer containers: $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb | wc -l)"
+load balancer containers: 2
+
+check: the classed Service has no address and no finalizer: ok
+
+## step 4j: the footprint
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps -q --filter label=io.x-k8s.kind.cluster=p10-04-lb) $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb)
+NAME                      MEM USAGE / LIMIT     CPU %
+p10-04-lb-worker          140.1MiB / 15.61GiB   0.77%
+p10-04-lb-control-plane   534.7MiB / 15.61GiB   6.93%
+kindccm-6ba1e6c43a74      14.05MiB / 15.61GiB   0.10%
+kindccm-dc70a5060d73      13.64MiB / 15.61GiB   0.09%
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=133
+full avg10=0.00 avg60=0.00 avg300=0.00 total=124
+
+## step 4k: delete the Services: the finalizer holds each until its load balancer is gone
+$ kubectl -n p10-04-lb-app delete svc storefront-lb lb-demo lb-classed --wait=true
+service "storefront-lb" deleted from p10-04-lb-app namespace
+service "lb-demo" deleted from p10-04-lb-app namespace
+service "lb-classed" deleted from p10-04-lb-app namespace
+
+$ echo "load balancer containers left: $(docker ps -aq --filter label=io.x-k8s.cloud-provider-kind.cluster=p10-04-lb | wc -l)"
+load balancer containers left: 0
+
+$ kubectl -n p10-04-lb-app get svc
+No resources found in p10-04-lb-app namespace.
+
+check: no load balancer container is left: ok
+
+## step 4l: tear down what the lab created
+$ kind delete cluster --name p10-04-lb
+Deleting cluster "p10-04-lb" ...
+Deleted nodes: ["p10-04-lb-worker" "p10-04-lb-control-plane"]
+
+$ kind get clusters | wc -l
+No kind clusters found.
+0
+
+## done: 0 check(s) failed
