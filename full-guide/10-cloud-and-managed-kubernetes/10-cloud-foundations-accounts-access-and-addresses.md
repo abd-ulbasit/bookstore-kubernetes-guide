@@ -6,10 +6,11 @@
 > chapter makes them on paper and shows what a cheap emulator can and cannot
 > check.
 
-**Estimated time:** ~60 min read · ~10 min hands-on (the script ran in 96
+**Estimated time:** ~60 min read · ~10 min hands-on (the script ran in 69
 seconds on a runner, plus the image pulls)
 **Tier:** A, with no cluster and no cloud account. The lab needs a local
-Docker engine and nothing else. Run it only on a machine you own.
+Docker engine, Python 3, curl, and network access to Docker Hub and GitHub. It
+needs no cloud account. Run it only on a machine you own.
 **Prerequisites:** [Part 10 ch.03][c10-03] (identity inside one account) ·
 [Part 10 ch.04][c10-04] (cluster networking) · [Part 10 ch.07][c10-07] (the
 SCP design and IAM evaluation order) · [Part 14 ch.17][c14-17] (the account
@@ -884,11 +885,11 @@ with an explicit deny in a resource control policy: <policy ARN>
    that denies an outside principal can look like a bucket policy fault, so
    check the bucket policy before you change the RCP.
 
-**The CloudTrail event.** The error event is in the data account, and
-`userIdentity.accountId` is the outside account. The record contents page
-says `recipientAccountId` can differ from `accountId` in cross-account
-calls, and that CloudTrail can send one event to each side of such a call
-([record contents][cloudtrail-record-contents]).
+**The CloudTrail event.** Look in the data account's trail first.
+Both accounts can receive an event for one cross-account call, tied together
+by `sharedEventID`, and `userIdentity.accountId` is the outside account. The
+record contents page says `recipientAccountId` can differ from `accountId` in
+cross-account calls ([record contents][cloudtrail-record-contents]).
 Object-level S3 calls appear only when the trail records them, so check the
 trail's settings before you search for the event.
 
@@ -1063,7 +1064,9 @@ in practice:
   fails with `InsufficientCidrBlocks`. The fix is a subnet CIDR reservation,
   which holds a range back from other use.
 - `WARM_PREFIX_TARGET` defaults to 1. It sets how many spare prefixes the
-  node keeps ready.
+  node keeps ready. `WARM_IP_TARGET` and `MINIMUM_IP_TARGET` override it when
+  set, and a `WARM_IP_TARGET` below 16 stops the CNI holding a whole spare
+  prefix ([prefix mode page][aws-prefix]). The lab models the default.
 - A node with prefixes runs up to 110 Pods by default. You can change that.
   With several instance types in one node group, the lowest value applies to
   all of them. The [increase IP addresses page][aws-increase] gives this
@@ -1120,10 +1123,12 @@ breaks.
 
 The default GKE Pod range, a /14, holds 1,024 nodes at a /24 each.
 
-Lesson: prefix delegation raises the Pods a node can run. It does not save
-addresses. A node with prefixes takes more addresses from the subnet than one
-with secondary IPs, in the lab's count above, because it holds whole /28
-blocks and keeps one spare. If you need more Pods per node,
+Lesson: prefix delegation raises the Pods a node can run. At the default warm
+target, in this model, it does not save addresses. A node with prefixes takes
+more addresses from the subnet than one with secondary IPs, in the lab's count
+above, because it holds whole /28 blocks and keeps one spare. Lowering
+`WARM_IP_TARGET` can trim that spare, at the cost of slower Pod starts when a
+new prefix is needed. If you need more Pods per node,
 plan the subnets for the larger count. Do not expect prefixes to make a small
 subnet last longer.
 
@@ -1158,6 +1163,15 @@ the nodes. On EKS you do this in four steps.
    per Availability Zone, AWS recommends `topology.kubernetes.io/zone` and
    naming each `ENIConfig` after its zone.
 
+With custom networking the primary ENI is not used for Pods, so the cap drops
+to (ENIs - 1) x (IPv4 addresses per ENI - 1) + 2. The best-practices page
+works this through on an m5.large and notes that prefix assignment is the
+suggested way to win the density back. On m5.xlarge, with 4 ENIs and 15
+addresses each, the cap falls from 4 x 14 + 2 = 58 to 3 x 14 + 2 = 44 (our
+arithmetic from that formula and the table above). A secondary CIDR as the
+fix for the "RUNS OUT" rows therefore costs Pods per node. See [the
+best-practices page][aws-custom], section "Calculate max Pods per node".
+
 Only new nodes switch over. Existing nodes keep their Pod addresses until you
 replace them. Read the
 [custom networking best practice][aws-custom] before you change a running
@@ -1176,9 +1190,16 @@ and what they cost, are in [Part 14 ch.08][c14-08].
 
 **EKS** has three endpoint modes. Public only is the default. Public and
 private is the second. Private only is the third, and in that mode all API
-traffic must come from the cluster's VPC or a connected network. Nodes need
-the private endpoint to register with the control plane. The
-[private clusters page][eks-private] sets out the three modes.
+traffic must come from the cluster's VPC or a connected network. The
+[cluster endpoint page][eks-endpoint] sets out the three modes and the
+private-only rule. Nodes need the private endpoint to register with the
+control plane, which the [private clusters page][eks-private] says.
+
+A cluster with no outbound internet access needs a private path for its
+credentials too. Pod Identity needs the `com.amazonaws.<region>.eks-auth`
+endpoint, and IRSA needs an STS endpoint, plus `oidc-eks` to set it up from
+inside the VPC. The chained `AssumeRole` call in this chapter is an STS call.
+The [private clusters page][eks-private] lists them.
 
 The EKS interface endpoint is a PrivateLink endpoint for the EKS API, the AWS
 service API that manages clusters. It is not a path to the Kubernetes API, and
@@ -1191,8 +1212,8 @@ both set.
 [private cluster concepts page][gke-private] calls it "the most secure option
 when using IP-based endpoints". The DNS-based endpoint is reachable from
 networks that can reach Google Cloud APIs. Clients with no public internet
-access can reach the control plane through Private Service Connect or Cloud
-NAT. Private nodes have internal IPs only, and the control plane talks to them
+access can reach the DNS-based endpoint through Private Service Connect or
+Cloud NAT. Private nodes have internal IPs only, and the control plane talks to them
 over internal IPs only.
 
 **AKS** private clusters use Azure Private Link. The API server gets an RFC
@@ -1200,8 +1221,11 @@ over internal IPs only.
 it. AKS creates a private DNS zone named `privatelink.<region>.azmk8s.io` in
 the node resource group, with an A record for the API server. That zone is
 linked only to the node VNet. A hub, or any other VNet that needs the name,
-needs one of two things: a link to the zone, or a conditional forwarder to
-168.63.129.16 or to an Azure DNS Private Resolver. Deleting the private
+has two ways to get it. Link the zone to that VNet. Or run the forwarder or an
+Azure DNS Private Resolver in a VNet that is linked to the zone, and point the
+other networks at it. The forwarder targets 168.63.129.16, which resolves a
+private zone only for a linked VNet, so an unlinked hub forwarding to it gets
+nothing back. Deleting the private
 endpoint breaks the cluster. The
 [private clusters page][aks-private] covers the rest.
 
@@ -1235,10 +1259,10 @@ what the path does not do, which is where most surprises come from.
 
 | Need | AWS | GCP | Azure | DNS each needs | What it does not do |
 |------|-----|-----|-------|----------------|---------------------|
-| Reach a provider API privately | Interface endpoint. For EKS, the EKS API endpoint. | Private Service Connect endpoint for the service | Private endpoint for the resource | AWS: enableDnsHostnames and enableDnsSupport on the VPC. Azure: a private DNS zone for the service, linked to the VNet. | An EKS interface endpoint is not the Kubernetes API. A PSC endpoint is regional unless global access is on. A service endpoint creates no private IP. |
-| Expose your own service to another network | VPC endpoint service (PrivateLink) | Private Service Connect service attachment | Private Link service | AWS and GCP: the sources used here do not give the DNS for each side. Azure: a private DNS zone for the consuming side, as for any private endpoint. | AWS: needs no internet gateway, NAT device, public IP, Direct Connect or VPN. Azure: needs no peering between the two networks. |
+| Reach a provider API privately | Interface endpoint. For EKS, the EKS API endpoint. | Private Service Connect endpoint for the service | Private endpoint for the resource | AWS: enableDnsHostnames and enableDnsSupport on the VPC. GCP: for a published service, the Service Directory DNS zone described in the next row. Azure: a private DNS zone for the service, linked to the VNet. | An EKS interface endpoint is not the Kubernetes API. A PSC endpoint is regional unless global access is on. A service endpoint creates no private IP. |
+| Expose your own service to another network | VPC endpoint service (PrivateLink) | Private Service Connect service attachment | Private Link service | AWS: one private DNS name per endpoint service, proved with a TXT record, and the consumer's interface endpoint creates a private hosted zone with a CNAME to the endpoint. GCP: when the producer's service has a DNS domain, entries are created automatically in a Service Directory DNS zone. With no domain, no DNS changes are made. Azure: a private DNS zone for the consuming side, as for any private endpoint. | AWS: needs no internet gateway, NAT device, public IP, Direct Connect or VPN. Azure: needs no peering between the two networks. |
 | Private cluster endpoint | Private-only or public-and-private endpoint | Internal endpoint only, or the DNS-based endpoint | Private cluster with a private endpoint in the first node pool's subnet | AWS: the VPC DNS settings above. GKE: the endpoint name, reachable where Google Cloud APIs are. AKS: `privatelink.<region>.azmk8s.io`, linked to the node VNet and to any other VNet that resolves it. | EKS private-only still needs nodes that reach the private endpoint. AKS keeps a public name unless you use `--disable-public-fqdn`. |
-| Hub and spoke: join several networks | Transit Gateway, one route table per attachment | Shared VPC for one organisation. Network Connectivity Center for a hub with any-to-any spokes. | Hub VNet with peered spokes, or Virtual WAN | AWS: each VPC needs static routes to the gateway. Azure: a link or forwarder for each private zone a spoke uses. GCP: not covered by the sources used here. | TGW does not isolate attachments by default. Shared VPC does not cross organisations. NCC does not exchange routes outside its import and export filters. Azure peering is non-transitive, so spoke-to-spoke traffic needs a UDR through a firewall or NVA, Virtual Network Manager connected groups, or Virtual WAN. |
+| Hub and spoke: join several networks | Transit Gateway; each attachment is associated with one route table, so isolate groups with separate route tables | Shared VPC for one organisation. Network Connectivity Center for a hub with any-to-any spokes. | Hub VNet with peered spokes, or Virtual WAN | AWS: each VPC needs static routes to the gateway. Azure: a link or forwarder for each private zone a spoke uses. GCP: no source for the DNS of Shared VPC or Network Connectivity Center was used here (see Cited, not run). | TGW does not isolate attachments by default. Shared VPC does not cross organisations. NCC does not exchange routes outside its import and export filters. Azure peering is non-transitive, so spoke-to-spoke traffic needs a UDR through a firewall or NVA, Virtual Network Manager connected groups, or Virtual WAN. |
 
 The rows need a few more facts, all from the cited pages.
 
@@ -1246,6 +1270,17 @@ The rows need a few more facts, all from the cited pages.
   available to other AWS customers, and the consumer needs no internet
   gateway, NAT device, public IP, Direct Connect connection or Site-to-Site
   VPN to reach it. The [PrivateLink page][aws-privatelink] says so.
+  For DNS, an endpoint service can have one private DNS name. The provider
+  proves it owns the domain with a TXT record. When a consumer creates an
+  interface endpoint, AWS creates a private hosted zone in the consumer's VPC
+  with a CNAME from that name to the endpoint. The [DNS names
+  page][aws-pl-dns] says so.
+- GCP Private Service Connect, DNS: the consumer needs the Service Directory
+  and Cloud DNS APIs enabled. When the published service has a DNS domain
+  (the page's example form is `REGION.p.DOMAIN`), a Service Directory DNS
+  zone is created and DNS entries for the endpoint are created automatically.
+  If the service has no domain, no DNS changes are made. The [PSC services
+  page][gcp-psc] says so.
 
 - Transit Gateway: each attachment is associated with exactly one route
   table. A transit gateway comes with a default route table that is both
@@ -1332,7 +1367,9 @@ Three things did not work the first time, and each one changed the lab.
   therefore not a test of the emulator. It is a client-side error.
 - The first recorded run exited 0, but its leak check found one thing: the
   fake e-mail address in a printed command. The script now builds the address
-  from a variable. The second run, the one quoted here, found none.
+  from a variable. The second run found none of them. The lab script was edited after
+  review (the step 11 text and the VPC rows of step 15), so the third run is
+  the one quoted here.
 - `describe-effective-policy` is not implemented in moto. It answers HTTP 500.
   The lab keeps that call on purpose, as step 7, so you can see what the
   emulator does not do.
@@ -1408,9 +1445,27 @@ Each `enable-policy-type` call prints the policy types it reports on the root.
 The second call therefore repeats the SCP line above its own RCP line.
 
 **Step 3: five OUs and five member accounts.** moto creates each account at
-once. Each address is built from a variable, `MAIL_DOMAIN`, so the script
-does not print a real address. The first run did print one, and the leak
-check flagged it. See the first-attempt notes in the lab header.
+once. The script first creates the OUs and, after the accounts exist, moves
+each account into its OU. The script runs those calls without printing them,
+so the transcript does not record them. They are these, with `$ROOT` the root
+ID:
+
+```text
+aws organizations create-organizational-unit --parent-id "$ROOT" --name Security
+aws organizations create-organizational-unit --parent-id "$ROOT" --name Infrastructure
+aws organizations create-organizational-unit --parent-id "$ROOT" --name Workloads
+aws organizations create-organizational-unit --parent-id "$OU_WORK" --name Prod
+aws organizations create-organizational-unit --parent-id "$OU_WORK" --name NonProd
+aws organizations move-account --account-id "$LOGS" --source-parent-id "$ROOT" --destination-parent-id "$OU_SEC"
+```
+
+The other four `move-account` calls follow the same form. Step 4 reads the
+result back.
+
+The account calls are printed. Each address is built from a variable,
+`MAIL_DOMAIN`, so the script does not print a real address. The first run
+did print one, and the leak check flagged it. See the first-attempt notes in
+the lab header.
 
 ```bash
 for name in log-archive shared-network prod-eks prod-data dev-eks; do
@@ -1483,7 +1538,9 @@ what each target carries. This is the SCP:
 
 It denies every action except the listed global services when the request is
 for a Region outside the two. `NotAction` is what keeps IAM, STS and the rest
-working from anywhere. This is the RCP, where `<ORGANIZATION-ID>` stands for
+working from anywhere. The exempt list is shortened for the lab. Start from
+AWS's published [region-deny example][scp-region], which lists many more global
+services. This is the RCP, where `<ORGANIZATION-ID>` stands for
 the identifier moto generated for the lab's organisation:
 
 ```json
@@ -2106,7 +2163,7 @@ on the result.
   no Pod went `Pending` and no `InsufficientCidrBlocks` error was produced. See
   [prefix mode on Linux][aws-prefix].
 - **ENIConfig custom networking with a secondary CIDR.** See [custom
-  networking][aws-custom].
+  networking][aws-custom], including its lower per-node Pod cap.
 - **Pod IP sizing on each provider.** Step 15 uses the pinned VPC CNI table,
   the GKE per-node table and the AKS overlay limits. See the [GKE flexible Pod
   CIDR page][gke-flex], the [GKE alias IP page][gke-alias-howto] and the [AKS
@@ -2119,12 +2176,15 @@ on the result.
 - **Subnet reservations.** The five reserved addresses per subnet come from
   the [subnet sizing page][aws-subnet]. The lab does not create a subnet.
 - **Private cluster endpoints and their DNS on EKS, GKE and AKS; PrivateLink,
-  Private Service Connect and Azure Private Link.** See [EKS private
+  Private Service Connect and Azure Private Link.** The EKS modes are on
+  [the cluster endpoint page][eks-endpoint], and the DNS of an endpoint
+  service is on [the PrivateLink DNS names page][aws-pl-dns]. See [EKS private
   clusters][eks-private], [GKE private clusters][gke-private], [AKS private
   clusters][aks-private], [Private Service Connect][gcp-psc] and [Azure private
   endpoints][azure-pe].
 - **Transit Gateway, GCP Shared VPC, Network Connectivity Center and Azure
-  hub-and-spoke.** See [Transit Gateway][aws-tgw], [Shared VPC][gcp-shared],
+  hub-and-spoke.** No source on the DNS that Shared VPC or Network
+  Connectivity Center needs was used, so the decision table says so. See [Transit Gateway][aws-tgw], [Shared VPC][gcp-shared],
   [Network Connectivity Center][gcp-ncc] and [hub-spoke][azure-hubspoke].
 
 For the identity side of the chain, see [Cloud identity][c10-03]. For the
@@ -2261,15 +2321,13 @@ Pods, which test question 4 works through.
 > principals ([SCP page][scp-docs]). Keep that path small, watched, and used
 > by few people. Do not put workloads in the management account.
 
-> **In production:** Test SCPs and RCPs on a test OU first. An SCP never
-> grants anything, but it can deny everything. Removing `FullAWSAccess`
-> without a replacement fails every action for the accounts it covers, and
-> disabling the SCP policy type detaches every SCP. Attach a new policy to a
-> test OU with a test account, run the calls your workloads make, and read the
-> denials before the policy reaches a production OU. AWS gives the same advice
-> for RCPs, and says to review CloudTrail for Access Denied errors as you move
-> a policy up ([RCP page][rcp]). Test an RCP against the resource calls too,
-> since it restricts access by principals from outside the organisation.
+> **In production:** Roll an RCP out the way you roll out an SCP, and see
+> [10.07 SCP design][scp-design] for that half. Two points are new here.
+> Disabling a policy type detaches every policy of that type, so do not
+> disable the SCP or RCP type on a live organisation to "reset" it. And test an
+> RCP against the resource calls, since it restricts access by principals from
+> outside the organisation. AWS says to review CloudTrail for Access Denied
+> errors as you move a policy up ([RCP page][rcp]).
 
 > **In production:** Keep one range table for the whole organisation. List
 > every VPC and VNet range, every Pod range and every cluster in one file that
@@ -2281,11 +2339,13 @@ Pods, which test question 4 works through.
 > the public endpoint. An EKS private-only endpoint accepts API traffic only
 > from the cluster's VPC or a connected network, and nodes need the private
 > endpoint to register. The EKS interface endpoint is for the EKS API, not the
-> Kubernetes API, so it does not replace the endpoint setting. A GKE private
-> cluster with the internal endpoint can be reached through Private Service
-> Connect or Cloud NAT. An AKS private cluster uses a private endpoint in the
+> Kubernetes API, so it does not replace the endpoint setting. A GKE
+> cluster's DNS-based endpoint can be reached from clients with no public
+> internet access through Private Service Connect or Cloud NAT. The internal IP
+> endpoint is reached from the VPC or a connected network. An AKS private cluster uses a private endpoint in the
 > node subnet and a private DNS zone. That zone is linked only to the nodes'
-> VNet, so a hub network needs its own link or a forwarder. Deleting the
+> VNet, so a hub network needs its own link, or a forwarder or Private
+> Resolver in a VNet that is linked to the zone. Deleting the
 > private endpoint breaks the cluster, so guard it the way you guard the
 > cluster.
 
@@ -2464,8 +2524,10 @@ cannot resolve the API server's name. Why, and what are the fixes?**
 
 AKS creates the private DNS zone in the node resource group and links it only
 to the VNet of the nodes. A hub or any other VNet that needs the name needs
-one of two things: a link to the zone, or a conditional forwarder to
-168.63.129.16 or to an Azure DNS Private Resolver. Deleting the private
+a way in: link the zone to the hub, or run the forwarder or Azure DNS Private
+Resolver in a VNet that is linked to the zone and point the other networks at
+it. A forwarder in an unlinked VNet gets nothing back, because 168.63.129.16
+resolves a private zone only for a linked VNet. Deleting the private
 endpoint breaks the cluster, so do not treat it as a fix.
 
 </details>
@@ -2484,6 +2546,7 @@ endpoint breaks the cluster, so do not treat it as a fix.
 - [Account Factory for Terraform][aft]
 - [Google Cloud resource hierarchy][gcp-hier]
 - [Azure management groups][azure-mg]
+- [EKS cluster endpoint access][eks-endpoint]
 - [EKS private clusters][eks-private]
 - [VPC subnet sizing][aws-subnet]
 - [Prefix delegation on Linux][aws-prefix]
@@ -2514,6 +2577,7 @@ endpoint breaks the cluster, so do not treat it as a fix.
 [aws-pod-role]: https://docs.aws.amazon.com/eks/latest/userguide/pod-id-role.html
 [aws-pod-target]: https://docs.aws.amazon.com/eks/latest/userguide/pod-id-assign-target-role.html
 [aws-prefix]: https://docs.aws.amazon.com/eks/latest/best-practices/prefix-mode-linux.html
+[aws-pl-dns]: https://docs.aws.amazon.com/vpc/latest/privatelink/manage-dns-names.html
 [aws-privatelink]: https://docs.aws.amazon.com/vpc/latest/privatelink/what-is-privatelink.html
 [aws-subnet]: https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html
 [aws-tgw]: https://docs.aws.amazon.com/vpc/latest/tgw/what-is-transit-gateway.html
@@ -2538,6 +2602,7 @@ endpoint breaks the cluster, so do not treat it as a fix.
 [cloudtrail-useridentity-element]: https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-user-identity.html
 [ct-structure]: https://docs.aws.amazon.com/prescriptive-guidance/latest/designing-control-tower-landing-zone/account-structure.html
 [diagram-b-07]: 07-iac-scanning-and-cloud-iam-guardrails.md#diagram-b-iam-evaluation-in-the-order-aws-checks
+[eks-endpoint]: https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html
 [eks-endpoints]: https://docs.aws.amazon.com/eks/latest/userguide/vpc-interface-endpoints.html
 [eks-private]: https://docs.aws.amazon.com/eks/latest/userguide/private-clusters.html
 [gcp-blueprint]: https://github.com/terraform-google-modules/terraform-example-foundation
@@ -2566,6 +2631,7 @@ endpoint breaks the cluster, so do not treat it as a fix.
 [moto-orgs]: https://docs.getmoto.org/en/latest/docs/services/organizations.html
 [rcp]: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_rcps.html
 [scp-design]: 07-iac-scanning-and-cloud-iam-guardrails.md#scp-design
+[scp-region]: https://github.com/aws-samples/service-control-policy-examples/blob/main/Region-controls/Deny-access-to-AWS-based-on-the-requested-AWS-region.json
 [scp-docs]: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html
 [shared-vpc]: https://docs.cloud.google.com/vpc/docs/shared-vpc
 [troubleshoot]: https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot_access-denied.html
