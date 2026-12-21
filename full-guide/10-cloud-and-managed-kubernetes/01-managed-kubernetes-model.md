@@ -244,7 +244,9 @@ flowchart TB
                          (you can't etcdctl it)      up, HA, cert-rotate it)
   control-plane upgrade  request it; provider does  YOU: kubeadm upgrade
                          apiserver->cm/sched->etcd   apply (Part 08 ch.01)
-  node pools/upgrades    yours (surge/rolling)      yours (drain/uncordon)
+  node pools/upgrades    yours (surge/rolling),     yours (drain/uncordon)
+                         except Auto Mode,
+                         Autopilot, Automatic**
   deprecated-API audit   YOURS (always)             YOURS (always)
   CNI / dataplane        provider default OR your   fully your choice
                          choice (ch.04)
@@ -264,6 +266,8 @@ flowchart TB
     provider won't allow, or fleet-of-clusters via Cluster API (ch.02).
   * provider "on-prem" editions (EKS Anywhere / GKE on-prem(Anthos) / AKS
     Arc/hybrid) blur this — out of scope here; the model still applies.
+  ** those three modes create, patch and replace the nodes for you; see
+     "Managed compute modes, decided" below.
 ```
 
 ## Hands-on with the Bookstore
@@ -492,9 +496,7 @@ The autoscalers are covered in [ch.06](06-node-autoscaling-cost-multicloud.md)
 and are not repeated here: Cluster Autoscaler, Karpenter, GKE node
 auto-provisioning and AKS node auto-provisioning. This section adds the node
 ownership and Pod admission side. EKS Auto Mode and the node provisioning in
-AKS Automatic are both Karpenter-based. GKE Autopilot is a mode of
-operation, and a Standard cluster can run chosen workloads in Autopilot mode
-through a compute class.
+AKS Automatic are both Karpenter-based.
 
 GKE operations for engineers who know EKS (<!-- link-later: 10.11 -->10.11)
 and AKS (<!-- link-later: 10.12 -->10.12) get chapters of their own later in
@@ -524,29 +526,61 @@ Sources for each table are in Further reading, under "Compute modes".
 
 **Amazon EKS**
 
-| Mode | Who patches nodes | DaemonSets | Privileged Pods | GPUs | Billing unit | Upgrade control | Way out |
-|---|---|---|---|---|---|---|---|
-| Managed node groups | AWS builds the patched AMI, you roll it | Yes | Your Pod Security level decides | Yes, in a GPU node group | EC2, EBS and cluster hours; no group fee | You start the update; PDBs respected | Migrate to Auto Mode |
-| Self-managed nodes | You | Yes | Your Pod Security level decides | Yes | EC2 prices | You, with the self-managed update steps | Not stated on the pages read |
-| Fargate | AWS patches Pods and may evict them | None; use a sidecar | Not supported | Not available | Per Pod vCPU and memory, per second | AWS; Pods can be deleted | Migrate to Auto Mode |
-| Auto Mode | AWS creates, patches and replaces nodes; 21-day maximum life | Yes | Not blocked by the mode; SELinux and read-only root still apply | Yes; drivers and plugins included | EC2 plus an Auto Mode charge | Auto Mode, within PDBs and NodePool budgets | Disabling is destructive |
-| Karpenter you install | You, through the AMI and NodePool | Yes; sizing counts them | Your Pod Security level decides | Yes; you deploy the device plugin | EC2 you own | NodePool disruption settings you set | Migrate to Auto Mode; AWS suggests running one of the two |
+Who owns the node, GPUs and billing:
+
+| Mode | Who patches nodes | GPUs | Billing unit |
+|---|---|---|---|
+| Managed node groups | AWS builds the patched AMI, you roll it | Yes, in a GPU node group | EC2, EBS and cluster hours; no group fee |
+| Self-managed nodes | You | Yes | EC2 prices |
+| Fargate | AWS patches Pods and may evict them | Not available | Per Pod vCPU and memory, per second |
+| Auto Mode | AWS creates, patches and replaces nodes; 21-day maximum life, which a PDB cannot extend | Yes; drivers and plugins included | EC2 plus an Auto Mode charge |
+| Karpenter you install | You, through the AMI and NodePool | Yes; you deploy the device plugin | EC2 you own |
+
+Pod rules, upgrades and the way out:
+
+| Mode | DaemonSets | Privileged Pods | Upgrade control | Way out |
+|---|---|---|---|---|
+| Managed node groups | Yes | Your Pod Security level decides | You start the update; PDBs respected | Migrate to Auto Mode |
+| Self-managed nodes | Yes | Your Pod Security level decides | You, with the self-managed update steps | Not stated on the pages read |
+| Fargate | None; use a sidecar | Not supported | AWS; Pods can be deleted | Migrate to Auto Mode |
+| Auto Mode | Yes | Not blocked by the mode; SELinux and read-only root still apply | Auto Mode; respects PDBs and NodePool budgets until the 21-day maximum node life, then disrupts the node regardless | Disabling is destructive |
+| Karpenter you install | Yes; sizing counts them | Your Pod Security level decides | NodePool disruption settings you set | Migrate to Auto Mode; AWS suggests running one of the two |
 
 **Google GKE**
 
-| Mode | Who patches nodes | DaemonSets | Privileged Pods | GPUs | Billing unit | Upgrade control | Way out |
-|---|---|---|---|---|---|---|---|
-| Standard | Shared, as in the matrix above | Yes | Allowed for Standard workloads | Yes; driver automatic from 1.32.2-gke.1297000 | Compute Engine instances and the cluster fee | Auto-upgrade on by default | A new Autopilot cluster, or a compute class for chosen workloads |
-| Standard with node pool auto-creation | GKE creates and manages the pools | Yes | Allowed for Standard workloads | Yes | Compute Engine instances and the cluster fee | Auto-upgrade on by default | Not stated on the pages read |
-| Autopilot | Google | Yes, non-privileged and within requests | Refused, unless the vendor has an allowlist, from 1.32.2-gke.1652000 | Yes, listed types; driver automatic | Pod resource requests; node-based for specific hardware | Release channel, default Regular | A new Standard cluster; no in-place conversion described |
+Who owns the node, GPUs and billing:
+
+| Mode | Who patches nodes | GPUs | Billing unit |
+|---|---|---|---|
+| Standard | Shared, as in the matrix above | Yes; driver automatic from 1.32.2-gke.1297000 | Compute Engine instances and the cluster fee |
+| Standard with node pool auto-creation | GKE creates and manages the pools | Yes | Compute Engine instances and the cluster fee |
+| Autopilot | Google | Yes, listed types; driver automatic | Pod resource requests; node-based for specific hardware |
+
+Pod rules, upgrades and the way out:
+
+| Mode | DaemonSets | Privileged Pods | Upgrade control | Way out |
+|---|---|---|---|---|
+| Standard | Yes | Allowed for Standard workloads | Auto-upgrade on by default | A new Autopilot cluster, or a compute class for chosen workloads |
+| Standard with node pool auto-creation | Yes | Allowed for Standard workloads | Auto-upgrade on by default | Not stated on the pages read |
+| Autopilot | Yes, non-privileged and within requests | Refused, unless a partner allowlist covers it, from 1.32.2-gke.1652000 | Release channel, default Regular | A new Standard cluster; no in-place conversion described |
 
 **Azure AKS**
 
-| Mode | Who patches nodes | DaemonSets | Privileged Pods | GPUs | Billing unit | Upgrade control | Way out |
-|---|---|---|---|---|---|---|---|
-| Node pools on VM Scale Sets (Standard) | You run the system pools; node image upgrades manual by default | Yes; no AKS limit found | Allowed by default; Pod Security default is Privileged | AKS-managed GPU pool, or your device plugin | VMs, plus the tier fee on a paid tier | You, with optional channels | To Automatic: preview, with a long requirements table |
-| Node auto-provisioning on Standard | NAP deploys and manages Karpenter; node image handling not read | Yes; no AKS limit found | Allowed by default, as on Standard | N-series NodePool; managed GPU in the AKSNodeClass | VMs | Node Kubernetes version follows the control plane | Back to Manual needs the autoprovisioned nodes removed first |
-| Automatic | AKS; NodeImage channel, cluster on the stable channel at N-1 | Yes, also on system nodes | Rejected by baseline Pod Security in Enforce, unless the namespace is excluded | Yes, as on Standard | VMs and the Standard tier; managed system pool VMs not billed to you | Maintenance window; deprecated API use stops an upgrade | To Standard: supported, with a self-managed system pool |
+Who owns the node, GPUs and billing:
+
+| Mode | Who patches nodes | GPUs | Billing unit |
+|---|---|---|---|
+| Node pools on VM Scale Sets (Standard) | You run the system pools; node image upgrades manual by default | AKS-managed GPU pool, or your device plugin | VMs, plus the tier fee on a paid tier |
+| Node auto-provisioning on Standard | NAP deploys and manages Karpenter; node image handling not read | N-series NodePool; managed GPU in the AKSNodeClass | VMs |
+| Automatic | AKS; NodeImage channel, cluster on the stable channel at N-1 | Yes, as on Standard | VMs and the Standard tier; managed system pool VMs not billed to you |
+
+Pod rules, upgrades and the way out:
+
+| Mode | DaemonSets | Privileged Pods | Upgrade control | Way out |
+|---|---|---|---|---|
+| Node pools on VM Scale Sets (Standard) | Yes; no AKS limit found | Allowed by default; Pod Security default is Privileged | You, with optional channels | To Automatic: preview, with a long requirements table |
+| Node auto-provisioning on Standard | Yes; no AKS limit found | Allowed by default, as on Standard | Node Kubernetes version follows the control plane | Back to Manual needs the autoprovisioned nodes removed first |
+| Automatic | Yes, also on system nodes | Rejected by baseline Pod Security in Enforce, unless the namespace is excluded | Maintenance window; deprecated API use stops an upgrade | To Standard: supported, with a self-managed system pool |
 
 Microsoft announced Automatic as generally available in September 2025.
 Standard to Automatic migration is in preview. The Automatic limits page says
@@ -577,7 +611,11 @@ run in any of these modes.
   covers the workload, and host paths are read-only and limited to
   `/var/log`. The partner page lists many security vendors, among them
   Sysdig, CrowdStrike Falcon and Wiz Runtime Sensor, and does not name Falco.
-  Ask Falco's vendor whether an allowlist exists before you plan on it.
+  Partners publish allowlists for their own workloads, and the page says a
+  partner workload that does not match an installed allowlist is rejected.
+  Check whether any partner allowlist, such as Sysdig's, matches the Falco
+  image and Pod spec you run. If none does, Autopilot rejects the privileged
+  DaemonSet.
 - **Automatic:** the DaemonSet runs on system and user nodes, but baseline
   Pod Security in Enforce rejects privileged containers and host paths unless
   the namespace is excluded. The `privileged` label on Falco's namespace
@@ -593,6 +631,20 @@ debugging on Auto Mode goes through Kubernetes: the NodeDiagnostic resource
 or a debug container. Auto Mode repairs nodes on its own, and repair deletes
 Pods with a minimal grace period and bypasses PodDisruptionBudgets, as
 [08.03](../08-day-2-operations/03-troubleshooting-playbook.md) describes.
+Node replacement overrides them as well, with a delay: a PDB cannot hold a
+node past 21 days, and the built-in NodePools expire nodes at 14 days.
+
+Automatic does more than Pod Security. In Enforce mode, Deployment Safeguards
+also deny containers without liveness and readiness probes, deny the `latest`
+image tag, and deny in-tree storage classes, so only CSI ones pass. They
+mutate Pods as well: containers with no CPU or memory set get 500m CPU and
+2048Mi memory, values below 100m or 100Mi are raised to those minimums, and
+anti-affinity and topology spread are added when a workload has neither. Every
+Bookstore Deployment meets these rules, not only the privileged DaemonSet.
+The policies run through Gatekeeper, which the page says fails
+open, so they are not a hard guarantee. This is a reading of
+<https://learn.microsoft.com/en-us/azure/aks/deployment-safeguards>, and it
+was not run.
 
 #### Choosing a mode, and leaving it
 
@@ -623,7 +675,7 @@ a recommendation from this guide.
   other. Check that before a mode change.
 - **How do you leave?** The line for each mode is below.
 
-Exit, one line per mode:
+Exit, for the four modes that take the nodes from you:
 
 - **EKS Auto Mode:** disabling is destructive. EKS terminates the instances
   Auto Mode runs and deletes the load balancers it runs, and it keeps the EBS
@@ -633,8 +685,9 @@ Exit, one line per mode:
   The documented move is a new cluster. The preflight check,
   `gcloud container clusters check-autopilot-compatibility`, reads an
   existing cluster before the move.
-- **AKS Automatic:** to Standard is supported. Add a self-managed system node
-  pool, then change the cluster to the base SKU.
+- **AKS Automatic:** with managed system node pools (the default on every
+  new Automatic cluster), to Standard is supported. Add a self-managed system
+  node pool, then change the cluster to the base SKU.
 - **Fargate:** to Auto Mode is a supported migration. A Fargate Pod has no
   node to leave.
 
@@ -877,7 +930,9 @@ Checklist:
    `/var/log`. Before either move, check the exception on Falco's namespace
    (the `privileged` label that
    [05.08](../05-security/08-audit-detection-and-incident-response.md)
-   records), and check whether Falco's vendor has an allowlist for Autopilot.
+   records), and check whether a partner allowlist, such as Sysdig's, matches
+   the Falco image and Pod spec you run. Falco is not on the partner list; if
+   no allowlist matches, Autopilot rejects the privileged DaemonSet.
    This is a reading of the providers' pages, not a run.
 
    </details>
