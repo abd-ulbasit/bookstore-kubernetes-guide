@@ -826,3 +826,20 @@ exceptions:
     upstream: https://github.com/moby/buildkit/blob/v0.35.2/docs/rootless.md
     chapter: 07-delivery/08-image-builds-and-registry-operations.md
     expires: 2027-06-30
+
+  - namespace: p07-09-builds
+    level: privileged
+    reason: >-
+      The 07.09 lab runs Jenkins agent Pods in this namespace, and each carries
+      a rootless BuildKit container. The upstream rootless example sets seccomp
+      and AppArmor to Unconfined; baseline forbids an Unconfined seccomp profile
+      and restricted requires RuntimeDefault, so only privileged admits the
+      agent. Audit and warn stay at baseline so the Pod's violation is printed.
+      Every other container of the agent keeps the guide's baseline, and a
+      ValidatingAdmissionPolicy in the lab refuses privileged containers,
+      host paths, host networking and added capabilities in this namespace, and
+      Unconfined seccomp on any container not named buildkit. The lab deletes
+      the namespace at the end.
+    upstream: https://github.com/moby/buildkit/blob/v0.35.2/examples/kubernetes/pod.rootless.yaml
+    chapter: 07-delivery/09-ci-engines-on-kubernetes-jenkins-and-gitlab-ci.md
+    expires: 2027-11-30

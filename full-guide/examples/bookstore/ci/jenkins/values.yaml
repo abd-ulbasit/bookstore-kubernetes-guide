@@ -1,0 +1,60 @@
+# Helm values for the jenkins/jenkins chart 5.15.20 (Jenkins LTS 2.580.3), 07.09.
+# The controller is configured as code: no step below needs the web UI. The
+# chart's own defaults already give the controller the guide's baseline (UID
+# 1000, read-only root filesystem, no capabilities, RuntimeDefault seccomp);
+# the lines here set what the chart leaves open: the image digest, a capped
+# heap, the plugin pins, and where agent Pods run.
+controller:
+  image:
+    # tag jdk25 of 2.580.3, pinned by digest
+    tag: "2.580.3-jdk25@sha256:4d85f6cf5a8939647921564952d12a5a761f32a3bc520c2f4e5c3cafa7ea660f"
+    pullPolicy: IfNotPresent
+  numExecutors: 0              # builds never run on the controller
+  testEnabled: false
+  javaOpts: "-Xms256m -Xmx768m"
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {memory: 1536Mi}
+  probes:
+    startupProbe:              # the chart allows 2 minutes; a controller with plugins needs more
+      failureThreshold: 60
+      periodSeconds: 10
+      timeoutSeconds: 5
+      httpGet:
+        path: /login
+        port: http
+  installPlugins:              # top-level plugins pinned; see the chapter on dependencies
+    - kubernetes:4568.v451eb_61b_83ea_
+    - workflow-aggregator:608.v67378e9d3db_1
+    - git:5.11.1
+    - configuration-as-code:2160.v83dd55ee0c65
+    - job-dsl:3759.v91c1108cc4dd
+  sidecars:
+    configAutoReload:          # reloads the JCasC ConfigMaps without a restart
+      image:
+        tag: "2.18.0@sha256:50fd64ea92f7b1091c221f5185db7566ef27e39e63277ff14cec5c1bed3b41c9"
+      resources:
+        requests: {cpu: 10m, memory: 64Mi}
+        limits: {memory: 128Mi}
+  JCasC:
+    defaultConfig: true
+    configScripts:
+      system: |
+        jenkins:
+          systemMessage: "07.09 lab: this controller is configured as code"
+      # the job comes from jobs.yaml (helm --set-file), the Jenkinsfile from a ConfigMap
+persistence:
+  size: 2Gi
+  volumes:
+    - name: jenkinsfile
+      configMap:
+        name: jenkinsfile
+  mounts:
+    - name: jenkinsfile
+      mountPath: /var/jenkins_jobs
+      readOnly: true
+agent:
+  namespace: p07-09-builds     # agent Pods are created here, not next to the controller
+  restrictedPssSecurityContext: true
+  image:
+    tag: "3398.v6017b_7079644-1-jdk25@sha256:347facce94e4964de97e31a73bdeb70357c9360ff535a21d93d1e206c8210fff"

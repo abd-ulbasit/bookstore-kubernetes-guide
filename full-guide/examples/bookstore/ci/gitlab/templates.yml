@@ -1,0 +1,9 @@
+# Shared pieces for the catalog pipeline (07.09), pulled in with `include:`.
+# A job whose name starts with a dot is a template: it never runs by itself.
+.go:
+  image: golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674
+  variables:
+    GOCACHE: /tmp/go-cache
+    GOMODCACHE: /tmp/go-mod
+    GOFLAGS: -buildvcs=false
+    CGO_ENABLED: "0"

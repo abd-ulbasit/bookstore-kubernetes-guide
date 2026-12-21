@@ -1,0 +1,181 @@
+// Declarative Jenkinsfile for the Bookstore catalog service (07.09). It runs
+// the build-test and image stages of 07.03's pipeline on a Jenkins whose
+// agents are Pods: vet and test, a rootless BuildKit build, a push to the
+// registry with a credential from a Kubernetes Secret, and the pushed digest
+// recorded as a build artifact. One agent Pod is created for the build and
+// deleted when it ends.
+//
+// The Pod is the agent. Every container carries the guide's baseline
+// (section 1 of the authoring spec) except `buildkit`, which needs seccomp and
+// AppArmor Unconfined and therefore a namespace at `privileged` (07.08 owns
+// the builder; the namespace registry entry is in 07.09's lab header).
+pipeline {
+  agent {
+    kubernetes {
+      defaultContainer 'jnlp'
+      yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  serviceAccountName: p07-09-agent
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: jnlp
+      image: jenkins/inbound-agent:3398.v6017b_7079644-1-jdk25@sha256:347facce94e4964de97e31a73bdeb70357c9360ff535a21d93d1e206c8210fff
+      env:
+        - name: HOME
+          value: /home/jenkins
+        - name: REG_USER
+          valueFrom:
+            secretKeyRef: {name: registry-push, key: username}
+        - name: REG_PASS
+          valueFrom:
+            secretKeyRef: {name: registry-push, key: password}
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {memory: 384Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: home, mountPath: /home/jenkins}
+    - name: go
+      image: golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674
+      command: ["sleep", "86400"]
+      env:
+        - {name: HOME, value: /tmp}
+        - {name: GOCACHE, value: /tmp/go-cache}
+        - {name: GOMODCACHE, value: /tmp/go-mod}
+        - {name: CGO_ENABLED, value: "0"}
+      resources:
+        requests: {cpu: 250m, memory: 512Mi}
+        limits: {memory: 1Gi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+    - name: buildkit
+      image: moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
+      command: ["sleep", "86400"]
+      env:
+        - {name: BUILDKITD_FLAGS, value: "--oci-worker-no-process-sandbox"}
+        - {name: DOCKER_CONFIG, value: /home/user/.docker}
+        - {name: XDG_RUNTIME_DIR, value: /run/user/1000}
+      resources:
+        requests: {cpu: 250m, memory: 512Mi}
+        limits: {memory: 1Gi}
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: true   # the image's newuidmap is setuid
+        capabilities:
+          drop: ["ALL"]
+          add: ["SETUID", "SETGID"]      # newuidmap needs both to write the ID maps
+        seccompProfile:
+          type: Unconfined
+        appArmorProfile:
+          type: Unconfined
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: run, mountPath: /run/user/1000}
+        - {name: rootlesskit-tmp, mountPath: /home/user/.local/tmp}
+        - {name: buildkit-state, mountPath: /home/user/.local/share/buildkit}
+        - {name: registry-auth, mountPath: /home/user/.docker, readOnly: true}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+    - {name: home, emptyDir: {}}
+    - {name: run, emptyDir: {}}
+    - {name: rootlesskit-tmp, emptyDir: {}}
+    - {name: buildkit-state, emptyDir: {}}
+    - name: registry-auth
+      secret:
+        secretName: registry-push
+        items:
+          - {key: config.json, path: config.json}
+'''
+    }
+  }
+  options {
+    timeout(time: 25, unit: 'MINUTES')
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '5'))
+  }
+  environment {
+    // A commit of the public repository, so the build is repeatable.
+    COMMIT = '9785fb085b529b7dd50eb13233d5c85a671b0d4b'
+    SRC = 'src/full-guide/examples/bookstore/app/catalog'
+    REG = 'registry.p07-09-registry.svc.cluster.local:5000'
+    IMAGE = 'bookstore/catalog'
+  }
+  stages {
+    stage('checkout') {
+      steps {
+        container('jnlp') {
+          sh '''
+            git init -q src
+            cd src
+            git remote add origin https://github.com/abd-ulbasit/bookstore-kubernetes-guide.git
+            git fetch -q --depth 1 origin "$COMMIT"
+            git checkout -q FETCH_HEAD
+            git log -1 --format='checked out %h'
+          '''
+        }
+      }
+    }
+    stage('test') {
+      steps {
+        container('go') {
+          dir(env.SRC) {
+            sh 'go vet ./... && go test -count=1 -cover ./...'
+          }
+        }
+      }
+    }
+    stage('build and push') {
+      steps {
+        container('buildkit') {
+          dir(env.SRC) {
+            sh '''
+              buildctl-daemonless.sh build \
+                --frontend dockerfile.v0 --local context=. --local dockerfile=. \
+                --output "type=image,name=$REG/$IMAGE:b$BUILD_NUMBER,push=true,registry.insecure=true" \
+                --metadata-file /tmp/meta.json
+              sed -n 's/.*"containerimage.digest": *"\\(sha256:[0-9a-f]*\\)".*/\\1/p' /tmp/meta.json > "$WORKSPACE/digest-from-build.txt"
+              echo "built: $(cat "$WORKSPACE/digest-from-build.txt")"
+            '''
+          }
+        }
+      }
+    }
+    stage('record the digest') {
+      steps {
+        container('jnlp') {
+          sh '''
+            curl -fsS -I -u "$REG_USER:$REG_PASS" \
+              -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
+              "http://$REG/v2/$IMAGE/manifests/b$BUILD_NUMBER" | tr -d '\\r' \
+              | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: //p' > digest.txt
+            echo "registry says: $(cat digest.txt)"
+            test -s digest.txt && [ "$(cat digest.txt)" = "$(cat digest-from-build.txt)" ]
+            echo "$REG/$IMAGE@$(cat digest.txt)" > image-ref.txt
+          '''
+          archiveArtifacts artifacts: 'digest.txt,image-ref.txt'
+        }
+      }
+    }
+  }
+}
