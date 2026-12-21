@@ -44,8 +44,10 @@
 # lives for one command at a time.
 #
 # fsync: unlike 11-08-quorum.sh, the members run WITHOUT --unsafe-no-fsync.
-# With that flag etcd skips the fsync, and the histogram this lab reads
-# (etcd_disk_wal_fsync_duration_seconds) would stay empty. The clusters are
+# With that flag etcd skips the per-write fdatasync, so the count of the
+# histogram this lab reads (etcd_disk_wal_fsync_duration_seconds) would stop
+# growing with writes (only the directory fsyncs at WAL creation and segment
+# cut would still be observed). The clusters are
 # still disposable and the data lives in a temporary directory.
 #
 # Needs a Linux host with GNU coreutils and a kernel that has the sch_netem
