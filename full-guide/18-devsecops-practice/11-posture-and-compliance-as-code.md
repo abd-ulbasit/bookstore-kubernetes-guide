@@ -3,10 +3,11 @@
 > A benchmark scan that fails a build, policy reports kept as evidence, and
 > a recurring bundle mapped to SOC 2 and SSDF. The lab gates a build on
 > kube-bench's exit code with dated accepted failures, reads five scanners
-> control by control, and signs a bundle that an auditor can verify by
-> digest.
+> control by control, signs a bundle that an auditor can verify by digest,
+> and tests a cardholder-data segmentation matrix for PCI DSS and HIPAA.
 
-**Estimated time:** ~35 min read · ~15 min hands-on (the lab ran 208 s)
+**Estimated time:** ~37 min read · ~20 min hands-on (the lab ran 208 s, the
+scoping lab 228 s)
 **Tier:** A, on a kind cluster that a GitHub Actions runner creates. Run
 the lab only against a cluster you own.
 
@@ -19,6 +20,8 @@ the lab only against a cluster you own.
 - [05.09](../05-security/09-running-security-on-a-platform-team.md): the
   control map.
 - [05.03](../05-security/03-supply-chain.md): the cosign and registry recipe.
+- [02.06](../02-networking/06-network-policies.md): NetworkPolicy on kind,
+  which the scoping matrix in Part 3a uses.
 
 **You'll know after this:**
 
@@ -31,8 +34,11 @@ the lab only against a cluster you own.
   what a matching checksum does not prove
 - add SOC 2 and SSDF columns to a control map, and name the row that has no
   evidence
+- write a scope label on a namespace, and a policy that refuses a Pod without
+  it
+- run a segmentation matrix, and say what it does and does not satisfy
 
-<!-- tags: security, compliance, devsecops, kube-bench, cis-benchmark, policy-reports, evidence, soc2, ssdf -->
+<!-- tags: security, compliance, devsecops, kube-bench, cis-benchmark, policy-reports, evidence, soc2, ssdf, pci-dss, hipaa, network-segmentation -->
 
 ## Why this exists
 
@@ -92,6 +98,7 @@ transcript, which the hands-on below quotes.
 | Evidence is edited after the fact | Checksums, a digest, a signature and an attestation (steps 41, 43) | [05.03](../05-security/03-supply-chain.md), signing |
 | Evidence is deleted too early or kept forever | A retain-until date and a sweep (step 40) | [14.05](../14-eks-in-production-a-to-z/05-logging-and-metrics-cost.md), [14.14](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md) |
 | The compliance tool is over-privileged | Ask the API server what its ServiceAccount may do (step 18) | [05.01](../05-security/01-authn-authz-rbac.md) |
+| A system outside the declared scope can reach the cardholder data | A scope label that a policy enforces, and a matrix of allowed and refused flows (steps 33b to 33h) | [02.06](../02-networking/06-network-policies.md), [05.07](../05-security/07-admission-control-and-policy-as-code.md) |
 | A green control is read as proof of a legal duty | Write the map's limits beside it | [05.09](../05-security/09-running-security-on-a-platform-team.md), the control map |
 
 Drift is the simplest case. kube-bench passes a node file on one run and fails
@@ -122,6 +129,11 @@ The compliance tool is also a privileged workload. The Trivy Operator's
 ServiceAccount can read secrets in every namespace, so its rights are part of
 your posture. Check them the way you check any other ServiceAccount, using
 `kubectl auth can-i` against the API server.
+
+A boundary can drift while every scan stays green. One debug policy that
+opens a namespace to all traffic is enough, and a benchmark does not read
+NetworkPolicy. Part 3a tests the boundary itself, with a matrix of flows that
+the design allows or refuses, and runs it again after the debug change.
 
 The last row has no lab step, because no scan can show it. A control that
 passes says that a check passed. It does not say that a legal duty is met.
@@ -183,8 +195,9 @@ This section runs a posture check on a kind cluster and wires it into a CI
 gate. The gate checks a node against a CIS Benchmark, fails on any new
 failing check, and fails again when an accepted failure's date has passed.
 Later parts read the same cluster with four other scanners, keep Kyverno's
-policy reports, and pack everything into a signed bundle. Each step quotes
-the transcript of one lab run.
+policy reports, and pack everything into a signed bundle. Part 3a adds the
+scoping steps 33a to 33j, which a second script runs. Each step quotes the
+transcript of one lab run.
 
 ### Lab header
 
@@ -206,7 +219,7 @@ the transcript of one lab run.
   `sha256sum`. It also needs Docker on the same host as the kind node,
   because it runs `docker exec` and `docker cp` against the node and starts
   Prowler with `--network host`. A macOS host, or Docker Desktop on any host,
-  is not supported. The fifteen minutes of hands-on time assume the runner.
+  is not supported. The twenty minutes of hands-on time assume the runner.
 - **A clean cluster.** The cluster must not already run Kyverno or the Trivy
   Operator, for example from
   [05.07](../05-security/07-admission-control-and-policy-as-code.md) or
@@ -218,20 +231,46 @@ the transcript of one lab run.
   run over an install you want to keep.
 - **Script and transcript.**
   [`labs/18-11.sh`](../examples/security-lab/labs/18-11.sh) runs every step
-  below, and
+  below except the scoping steps of Part 3a, and
   [`evidence/18-11.txt`](../examples/security-lab/evidence/18-11.txt) is its
   recorded output. The recording is run 5 of 5 of the lab workflow, and the
   script's own timer read 208 s at the end: [Actions run 48683175123][x2]. The
   script refuses to run unless the kubectl context starts with `kind-`.
-- **Cleanup.** The script creates four namespaces, all labelled `restricted`:
-  `p18-11-app`, `p18-11-kyverno`, `p18-11-trivy` and `p18-11-prowler`. It also
-  creates the Kyverno and Trivy Operator custom resource definitions and RBAC,
-  four ClusterPolicies, one ClusterRole and its binding, a registry container
-  named `p18-11-registry`, and files under `/opt/kb` on the kind node. It
-  deletes all of it and waits for the namespaces to go. The transcript ends
-  with 0 custom resource definitions, 0 namespaces and 0 containers left. The
-  script pulls each chart with `helm pull CHART --repo URL --version V`, so it
-  does not add anything to your Helm repository list.
+- **Scoping steps, a second script.**
+  [`labs/18-11-scope.sh`](../examples/security-lab/labs/18-11-scope.sh) runs
+  steps 33a to 33j, which Part 3a quotes. Its output is appended to the same
+  transcript, after the first recording's cleanup. The recording is [Actions
+  run 50852118847][scope-run], attempt 1, and the script's own timer read 228 s
+  at the end. It is a separate script because it needs neither the Trivy
+  Operator nor Prowler, and it downloads no binary. It installs only the
+  Kyverno chart, checked against its published digest as in step 27, and it
+  uses one BusyBox image pinned by digest. Run it with the same workflow:
+  `gh workflow run lab-on-runner.yml -f script=18-11-scope -f chapter=18-devsecops-practice/11-posture-and-compliance-as-code.md -f cluster=kind`.
+  It refuses a kubectl context that does not start with `kind-`, and a cluster
+  that already runs Kyverno, as the 18.11 script does. Both scripts use the
+  namespace `p18-11-kyverno`, so run them one after the other, not together.
+  The runner's cluster had etcd fsync on and no registry cache. At the end,
+  step 33j read 1.022 GiB of memory in the node container, a memory pressure
+  reading of 0.00, and 8 Pods in the lab namespaces, two of them Kyverno's.
+  The script defines the functions `probe` and `matrix` and the variables
+  `work` and `NODE`, which a block pasted on its own shell does not have.
+- **Cleanup.** The 18.11 script creates four namespaces, all labelled
+  `restricted`: `p18-11-app`, `p18-11-kyverno`, `p18-11-trivy` and
+  `p18-11-prowler`. It also creates the Kyverno and Trivy Operator custom
+  resource definitions and RBAC, four ClusterPolicies, one ClusterRole and its
+  binding, a registry container named `p18-11-registry`, and files under
+  `/opt/kb` on the kind node. It deletes all of it and waits for the
+  namespaces to go. The transcript ends with 0 custom resource definitions, 0
+  namespaces and 0 containers left. The scoping script creates four
+  namespaces, all `restricted`: `p18-11-kyverno` and the three scope
+  namespaces `p18-11-cde`, `p18-11-conn` and `p18-11-out`, which also carry
+  the scope label. It also creates Kyverno's custom resource definitions and
+  RBAC, one ClusterPolicy, and one label and one taint on the kind node. It
+  deletes each of them and waits, and its transcript ends with 0 custom
+  resource definitions, 0 `p18-11` namespaces, 0 node taints and 0 node labels
+  left. Each script pulls its charts with
+  `helm pull CHART --repo URL --version V`, so neither adds anything to your
+  Helm repository list.
 - **Lab variables.** The script sets the shell variables the blocks below
   use: `work` (a scratch directory made with `mktemp -d`), `ctx` (the kubectl
   context), `NODE` (the kind node's container), `KB_NODE_DIR` (`/opt/kb`),
@@ -2533,6 +2572,647 @@ taken and against which cluster state. Part 4 does that: it packs these
 reports into the evidence bundle. The lab files are under
 [examples/security-lab](../examples/security-lab/).
 
+### Part 3a: scoping a cardholder-data environment (PCI DSS and HIPAA)
+
+Parts 1 to 3 asked what a cluster is and what its workloads claim. This part
+asks a narrower question: which workloads fall under a payment standard, and
+does the cluster keep them apart? It is technical scoping. It does not make a
+cluster compliant, and it is not an assessment. The programme around it, who
+attests, what an assessor reads and the business associate agreements, is the
+organisation's own work. That is covered in [14.17][ch14-17] and
+[15.12][ch15-12], and this part does not repeat it.
+
+The vocabulary comes from the PCI Security Standards Council's scoping
+guidance ([PCI SSC scoping supplement][pci-scoping]). The cardholder data
+environment (CDE) is the "people, processes, and technologies that store,
+process, or transmit cardholder data or sensitive authentication data". The
+supplement calls a system with "connectivity or access to or from the CDE" a
+connected-to system, and a connected-to system is in scope although it sits
+outside the CDE. A system that segmentation keeps away from the CDE is out of
+scope. The supplement gives the intent of segmentation as "to prevent
+out-of-scope systems from being able to communicate with systems in the CDE
+or impact the security of the CDE". It was written for v3.2, and no newer
+edition was read for this part.
+
+The requirements the lab tests are in PCI DSS v4.0.1, which added and deleted
+no requirements from v4.0. The standard's PDF sits behind a click-through, so
+the wording below is the Council's own SAQ D v4.0 reprint ([SAQ D
+v4.0][saq-d]). The four numbers that matter here are:
+
+- 1.3.1: "Inbound traffic to the CDE is restricted as follows: To only traffic
+  that is necessary. All other traffic is specifically denied."
+- 1.3.2: "Outbound traffic from the CDE is restricted as follows: To only
+  traffic that is necessary. All other traffic is specifically denied."
+- 1.2.5: "All services, protocols and ports allowed are identified, approved,
+  and have a defined business need."
+- 12.5.2: "PCI DSS scope is documented and confirmed by the entity at least
+  once every 12 months and upon significant change to the in-scope
+  environment."
+
+The lab's scope steps are in their own script,
+[`labs/18-11-scope.sh`](../examples/security-lab/labs/18-11-scope.sh), which
+the transcript records as steps 33a to 33j. It installs Kyverno the same way
+Part 3 does, with the same chart and the same image digests. The script
+builds its Pods and Services and most of its NetworkPolicies from a few
+lines each, and a part that showed all of them would be mostly repetition.
+This part shows one of each kind in full, says how the others differ, and
+leaves the rest in the script. The lab's two debug policies are shown in full.
+
+#### Scope as labels, and a policy that holds them
+
+Scope starts as a fact about a namespace. The lab records it as one label,
+`scope.example/pci`, with one value per namespace: `cde`, `connected` or
+`out-of-scope`. A label is only a claim until something reads it. The lab
+creates three namespaces, all at the `restricted` level
+([05.02](../05-security/02-pod-security.md)), each with a ServiceAccount that
+mounts no token. This is the first of the three. The other two differ in the
+name and in the value of the scope label.
+
+```yaml
+# scope-ns.yaml, the cardholder-data namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p18-11-cde
+  labels:
+    scope.example/pci: cde
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.37
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.37
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: app
+  namespace: p18-11-cde
+automountServiceAccountToken: false
+```
+
+One command shows the label and the level on all three:
+
+```bash
+kubectl get ns p18-11-cde p18-11-conn p18-11-out -L scope.example/pci,pod-security.kubernetes.io/enforce
+```
+
+<!-- gate: output -->
+```text
+NAME          STATUS   AGE   PCI            ENFORCE
+p18-11-cde    Active   0s    cde            restricted
+p18-11-conn   Active   0s    connected      restricted
+p18-11-out    Active   0s    out-of-scope   restricted
+```
+
+The policy is a ClusterPolicy named `p18-11-scope-label`, in Enforce, with the
+`security.example/controls` annotation from Part 3. Its `match` selects Pods
+in any namespace that has the scope label at all. Its rule reads that
+namespace's label with an API call, because Kyverno's variables page does not
+document `request.namespaceObject`, and denies a Pod whose own label is
+missing or differs from that value.
+
+The policy's `spec` follows. It is a fragment, not a manifest to apply. The
+ClusterPolicy around it is in the script, under step 33d, and carries the
+annotations of Part 3: a title, a category, a severity,
+`pod-policies.kyverno.io/autogen-controllers: none` and
+`security.example/controls`, here `PCI-DSS-4.0:12.5.2 PCI-DSS-4.0:1.2.5
+HIPAA:164.312(a)(1)`.
+
+```yaml
+# scope-policy.yaml, the spec of the ClusterPolicy
+spec:
+  background: false
+  rules:
+    - name: pod-scope-matches-namespace
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+              namespaceSelector:
+                matchExpressions:
+                  - key: scope.example/pci
+                    operator: Exists
+      context:
+        - name: nsscope
+          apiCall:
+            urlPath: "/api/v1/namespaces/{{ request.namespace }}"
+            jmesPath: "metadata.labels.\"scope.example/pci\""
+      validate:
+        failureAction: Enforce
+        message: "this namespace is in scope as '{{ nsscope }}': the Pod must carry the label scope.example/pci with the same value"
+        deny:
+          conditions:
+            all:
+              - key: "{{ request.object.metadata.labels.\"scope.example/pci\" || 'missing' }}"
+                operator: NotEquals
+                value: "{{ nsscope }}"
+```
+
+Applying it prints Kyverno's deprecation warning for the ClusterPolicy kind.
+[05.07][ch05-07] covers the same migration, and the lab still uses
+ClusterPolicy, as Part 3 does.
+
+```bash
+kubectl apply -f scope-policy.yaml
+```
+
+<!-- gate: output -->
+```text
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io/p18-11-scope-label created
+```
+
+The workloads are four Pods named `vault`, `pay`, `gateway` and `shop`, each
+with a Service. Each carries the
+[security baseline](../01-core-workloads/01-pods.md#baseline), serves its own
+name on ports 8080 and 9090 with BusyBox `httpd`, and takes its scope label
+from its namespace. This is `pay`. The other three differ in the name, the
+namespace and the label value. `vault` is also in `p18-11-cde`. `gateway` is
+in `p18-11-conn` with the value `connected`, and `shop` is in `p18-11-out`
+with `out-of-scope`.
+
+```yaml
+# workloads.yaml, the pay Pod and its Service
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pay
+  namespace: p18-11-cde
+  labels:
+    app: pay
+    scope.example/pci: cde
+spec:
+  serviceAccountName: app
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5  # busybox:1.38.0
+      command: ["sh", "-c", "echo pay > /www/index.html; httpd -p 8080 -h /www; exec httpd -f -p 9090 -h /www"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { cpu: 10m, memory: 8Mi }
+        limits: { memory: 32Mi }
+      volumeMounts:
+        - name: www
+          mountPath: /www
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: www
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pay
+  namespace: p18-11-cde
+spec:
+  selector:
+    app: pay
+  ports:
+    - { name: web, port: 8080, targetPort: 8080 }
+    - { name: admin, port: 9090, targetPort: 9090 }
+```
+
+The lab first tries three Pods that should be refused. Each is this Pod under
+another name, with a different label: none in `cde`, the value `out-of-scope`
+in `cde`, and the `cde` value in `out-of-scope`. The first refusal, for a Pod
+with no label, is the one below. The second gave the same message. The third
+differs only in the Pod name, its namespace and the value it names.
+
+```bash
+kubectl apply -f refuse-nolabel.yaml
+```
+
+<!-- gate: output -->
+```text
+Error from server: error when creating "refuse-nolabel.yaml": admission webhook "validate.kyverno.svc-fail" denied the request: 
+
+resource Pod/p18-11-cde/nolabel was blocked due to the following policies 
+
+p18-11-scope-label:
+  pod-scope-matches-namespace: 'this namespace is in scope as ''cde'': the Pod must carry the label scope.example/pci with the same value'
+```
+
+After the three refusals, no Pod in the cluster carries the label:
+
+```bash
+kubectl get pods -A -l scope.example/pci
+```
+
+<!-- gate: output -->
+```text
+No resources found
+```
+
+The same label on the right namespace is admitted. The lab then applies
+`workloads.yaml`, and all four Pods and their Services are created:
+
+```bash
+kubectl get pods -A -l 'scope.example/pci' -L scope.example/pci --no-headers | awk '{print $1, $2, $3, $4, $NF}'
+```
+
+<!-- gate: output -->
+```text
+p18-11-cde pay 1/1 Running cde
+p18-11-cde vault 1/1 Running cde
+p18-11-conn gateway 1/1 Running connected
+p18-11-out shop 1/1 Running out-of-scope
+```
+
+One limit to know. The policy matches Pods only. Its annotation
+`pod-policies.kyverno.io/autogen-controllers: none` turns off Kyverno's
+automatic rules for Pod controllers. So a Deployment is not tested here. A
+Deployment's refusal would show on its ReplicaSet, when the ReplicaSet tries
+to create the Pods. The lab did not run that case.
+
+#### The matrix
+
+A label is not a boundary. The matrix is the test of the boundary: a list of
+flows that the design allows or refuses, each with the PCI DSS requirement it
+is evidence for. The file is `matrix.psv`. It holds one flow per line, with
+five bar-separated fields: source, destination, port, expected answer and
+requirement. The lab uses these eleven rows:
+
+```text
+shop|gateway|8080|ALLOW|-
+shop|pay|8080|DENY|1.3.1
+shop|vault|8080|DENY|1.3.1
+gateway|pay|8080|ALLOW|1.3.1
+gateway|pay|9090|DENY|1.3.1
+gateway|vault|8080|DENY|1.3.1
+pay|vault|8080|ALLOW|1.2.5
+pay|vault|9090|DENY|1.2.5
+pay|gateway|8080|DENY|1.3.2
+pay|shop|8080|DENY|1.3.2
+vault|pay|8080|DENY|1.3.2
+```
+
+Each row is one probe. The script's `probe` function runs `wget -T 3` in the
+source Pod with `kubectl exec`, against the destination's Service. The answer
+is ALLOW when the page comes back, and DENY when the connection times out,
+which is what a dropped packet looks like. A failed name lookup gives DNS-FAIL
+and anything else gives ERROR. Neither is an answer, so a probe that breaks
+counts as a mismatch and can never pass as a DENY. The `matrix` function
+prints one row per flow and returns a non-zero exit code when any row differs
+from its expected answer.
+
+On the flat cluster, before any policy existed, the matrix ran as step 33f.
+Eight of the eleven flows failed, and each one failed because a flow that
+should have been refused was open:
+
+```bash
+matrix matrix.psv
+```
+
+<!-- gate: output -->
+```text
+from     to       port  expected observed result PCI DSS 4.0
+shop     gateway  8080  ALLOW    ALLOW    ok     -
+shop     pay      8080  DENY     ALLOW    FAIL   1.3.1
+shop     vault    8080  DENY     ALLOW    FAIL   1.3.1
+gateway  pay      8080  ALLOW    ALLOW    ok     1.3.1
+gateway  pay      9090  DENY     ALLOW    FAIL   1.3.1
+gateway  vault    8080  DENY     ALLOW    FAIL   1.3.1
+pay      vault    8080  ALLOW    ALLOW    ok     1.2.5
+pay      vault    9090  DENY     ALLOW    FAIL   1.2.5
+pay      gateway  8080  DENY     ALLOW    FAIL   1.3.2
+pay      shop     8080  DENY     ALLOW    FAIL   1.3.2
+vault    pay      8080  DENY     ALLOW    FAIL   1.3.2
+matrix: 11 flows, 3 as expected, 8 not
+```
+
+The lab then adds a default-deny policy to each namespace, in both
+directions, and an allow-dns policy that lets egress reach the cluster DNS
+Pods in `kube-system`. Egress deny blocks DNS too. Without allow-dns, every
+probe would fail on the name lookup and report DNS-FAIL, which tells you
+nothing about the flow under test. This is the pair for the cardholder-data
+namespace. The other two namespaces get the same pair with their own name.
+
+```yaml
+# netpol.yaml, the baseline pair for p18-11-cde
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p18-11-cde
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: p18-11-cde
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+```
+
+On top of that, the lab adds six policies for its three allowed hops: shop to
+gateway, gateway to pay and pay to vault. A hop needs an egress policy on the
+source and an ingress policy on the destination. The one to read in full is
+the policy that lets the gateway reach the payment Pod. It admits Pods labelled
+`app: gateway` in the `p18-11-conn` namespace, and on port 8080 only. The
+matching egress policy, `gateway-to-pay`, is in the script.
+
+```yaml
+# netpol.yaml, the ingress half of gateway to pay
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pay-from-gateway
+  namespace: p18-11-cde
+spec:
+  podSelector:
+    matchLabels: { app: pay }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: p18-11-conn
+          podSelector:
+            matchLabels: { app: gateway }
+      ports:
+        - { port: 8080, protocol: TCP }
+```
+
+A single `from` entry that has both a `namespaceSelector` and a `podSelector`
+selects Pods with that label in the namespace with that name. Kubernetes reads
+the two selectors as one rule, not as two entries that each match more.
+
+With the policies in place, the matrix ran again as step 33g, after the
+lab's 20 second wait. All eleven flows matched:
+
+```bash
+kubectl apply -f netpol.yaml
+sleep 20
+matrix matrix.psv
+```
+
+<!-- gate: output -->
+```text
+from     to       port  expected observed result PCI DSS 4.0
+shop     gateway  8080  ALLOW    ALLOW    ok     -
+shop     pay      8080  DENY     DENY     ok     1.3.1
+shop     vault    8080  DENY     DENY     ok     1.3.1
+gateway  pay      8080  ALLOW    ALLOW    ok     1.3.1
+gateway  pay      9090  DENY     DENY     ok     1.3.1
+gateway  vault    8080  DENY     DENY     ok     1.3.1
+pay      vault    8080  ALLOW    ALLOW    ok     1.2.5
+pay      vault    9090  DENY     DENY     ok     1.2.5
+pay      gateway  8080  DENY     DENY     ok     1.3.2
+pay      shop     8080  DENY     DENY     ok     1.3.2
+vault    pay      8080  DENY     DENY     ok     1.3.2
+matrix: 11 flows, 11 as expected, 0 not
+```
+
+The matrix needs time after each change. The comments in
+[`labs/08-06.sh`](../examples/security-lab/labs/08-06.sh) record that on
+kindnet a new Pod's first seconds are not filtered, and
+[02.06][ch02-06] covers NetworkPolicy on kind. The lab sleeps 20 s after each
+change, and the matrix runs on Pods that are minutes old. The 20 s is the
+lab's allowance, not an upstream figure.
+
+A passing matrix is not the penetration test that PCI DSS asks for.
+Requirement 11.4.5 covers segmentation. If segmentation is used to isolate the
+CDE, penetration tests of the segmentation controls are performed at least
+once every 12 months and "after any changes to segmentation controls/methods".
+They are performed by a qualified internal resource or a qualified external
+third party, and the standard asks for organizational independence of the
+tester. Requirement 11.4.6 is the six-month form for service providers. The
+matrix is a repeatable check between those tests. It shows that a flow
+changed. It does not show that a tester cannot get past the boundary.
+
+#### Drift: one side, then both
+
+A boundary has two sides. For `shop` to reach `pay`, the egress of the
+out-of-scope namespace must allow the flow and the ingress of the CDE must
+allow it too. The lab tests that with two debug policies, each marked as
+insecure, and each opens one side. The ingress half first:
+
+```yaml
+# INSECURE ON PURPOSE: a debug change that allows all ingress to the cardholder-data
+# namespace. Lab cluster only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: debug-allow-ingress
+  namespace: p18-11-cde
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - {}
+```
+
+The egress half is the mirror image, in the out-of-scope namespace:
+
+```yaml
+# INSECURE ON PURPOSE: the second half of the debug change, all egress from the
+# out-of-scope namespace. Lab cluster only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: debug-allow-egress
+  namespace: p18-11-out
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - {}
+```
+
+With the ingress half alone, the matrix still passed. The out-of-scope side
+still denied the flow, and a flow needs both sides to allow it:
+
+```bash
+kubectl apply -f debug-ingress.yaml
+sleep 20
+matrix matrix.psv
+```
+
+<!-- gate: output -->
+```text
+matrix: 11 flows, 11 as expected, 0 not
+```
+
+With both halves, two rows failed. Both are flows from `shop`, the one
+out-of-scope Pod, into the cardholder side:
+
+```bash
+kubectl apply -f debug-egress.yaml
+sleep 20
+matrix matrix.psv
+```
+
+<!-- gate: output -->
+```text
+from     to       port  expected observed result PCI DSS 4.0
+shop     gateway  8080  ALLOW    ALLOW    ok     -
+shop     pay      8080  DENY     ALLOW    FAIL   1.3.1
+shop     vault    8080  DENY     ALLOW    FAIL   1.3.1
+gateway  pay      8080  ALLOW    ALLOW    ok     1.3.1
+gateway  pay      9090  DENY     DENY     ok     1.3.1
+gateway  vault    8080  DENY     DENY     ok     1.3.1
+pay      vault    8080  ALLOW    ALLOW    ok     1.2.5
+pay      vault    9090  DENY     DENY     ok     1.2.5
+pay      gateway  8080  DENY     DENY     ok     1.3.2
+pay      shop     8080  DENY     DENY     ok     1.3.2
+vault    pay      8080  DENY     DENY     ok     1.3.2
+matrix: 11 flows, 9 as expected, 2 not
+```
+
+After both debug policies were deleted, the matrix passed again:
+
+```bash
+kubectl delete -f debug-ingress.yaml -f debug-egress.yaml
+sleep 20
+matrix matrix.psv
+```
+
+<!-- gate: output -->
+```text
+matrix: 11 flows, 11 as expected, 0 not
+```
+
+The lesson is in the middle run. One open half still passes the matrix,
+because the flow also needs the other half. That is safe only until the other
+half is opened, and the matrix caught it when it was. It is worth running
+after every network change in CI, not only before an audit. Requirement 11.4.5
+asks for testing "after any changes to segmentation controls/methods", and a
+change that opens one side is exactly that change.
+
+#### Nodes for in-scope workloads
+
+Namespaces keep Pods apart by label, but the Pods still share the node's
+hardware. The lab adds a label and a `NoSchedule` taint to the one node, to
+keep other Pods off it. The script sets `NODE` to the node's name. It then
+creates two more Pods. `late-shop` is `shop` under another name. `late-pay` is
+`pay` under another name, with these two extra fields in its spec, the
+toleration that lets it onto the tainted node and the selector that sends it
+there:
+
+```yaml
+# late-pay.yaml, the lines added to the Pod spec. A fragment, not a manifest.
+  nodeSelector:
+    scope.example/pci: cde
+  tolerations:
+    - { key: scope.example/pci, operator: Equal, value: cde, effect: NoSchedule }
+```
+
+The two commands that mark the node:
+
+```bash
+kubectl label node "$NODE" scope.example/pci=cde
+kubectl taint node "$NODE" scope.example/pci=cde:NoSchedule
+```
+
+<!-- gate: output -->
+```text
+node/bookstore-control-plane labeled
+# ...
+node/bookstore-control-plane tainted
+```
+
+After `kubectl apply -f late-shop.yaml -f late-pay.yaml`, the out-of-scope
+Pod, which has no toleration, stays Pending. The event gives the reason:
+
+```bash
+kubectl get pod late-shop -n p18-11-out --no-headers | awk '{print $1, $2, $3}'
+kubectl get pod late-pay -n p18-11-cde --no-headers | awk '{print $1, $2, $3}'
+kubectl get events -n p18-11-out --field-selector reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+late-shop 0/1 Pending
+# ...
+late-pay 1/1 Running
+# ...
+0/1 nodes are available: 1 node(s) had untolerated taint(s). preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
+```
+
+Kubernetes is explicit that a taint does not move Pods that are already there:
+"No new Pods will be scheduled on the tainted node unless they have a matching
+toleration. Pods currently running on the node are not evicted" ([taints and
+tolerations][k8s-taint]). The toleration lets the in-scope Pod run there. It
+does not pull it there, which is why the lab also gives the in-scope Pod a
+`nodeSelector` for the label. Kubernetes says the taint, the label, the
+toleration and the selector together make a set of dedicated nodes. When the
+lab removed the taint, `late-shop` ran.
+
+One node cannot show separation. The check here is that the scheduler keeps a
+Pod off the node, which is a mechanism check. It says nothing about whether
+two Pods on the same node are isolated from each other. Pods on a shared node
+share a kernel, and [05.05][ch05-05] covers what that means.
+
+#### Audit logs and Secrets at rest
+
+These two requirements sit next to the lab. Neither was run in this section.
+Requirement 10.2.1 reads "Audit logs are enabled and active for all system
+components and cardholder data." Audit logs are covered in [05.08][ch05-08].
+Requirement 3.5.1 is about the primary account number (PAN) being unreadable
+wherever it is stored. It does not name Kubernetes Secrets. Encryption of
+Secrets in etcd, from [05.04][ch05-04], is something an assessor may read. It
+does not by itself satisfy 3.5.1.
+
+#### HIPAA technical safeguards, mapped
+
+The technical safeguards of the HIPAA Security Rule are at 45 CFR 164.312
+([eCFR][ecfr-312]). The table maps each paragraph to the place in this guide
+that covers it. "Required" and "Addressable" are the labels eCFR gives the
+implementation specifications, and the table keeps them.
+
+| 45 CFR 164.312 | eCFR label | Where this guide covers it |
+| --- | --- | --- |
+| (a)(1) access control | - | [05.01][ch05-01], and [02.06][ch02-06] for which workloads may reach which |
+| (a)(2)(i) unique user identification | Required | [05.01][ch05-01] |
+| (a)(2)(ii) emergency access procedure | Required | not covered |
+| (a)(2)(iv) encryption and decryption | Addressable | [05.04][ch05-04], for etcd encryption of Secrets only |
+| (b) audit controls | - | [05.08][ch05-08] |
+| (c)(1) integrity | - | Part 4 checksums and [05.03][ch05-03], for the bundle |
+| (d) person or entity authentication | - | [05.01][ch05-01] |
+| (e)(1) transmission security | - | [11.04][ch11-04]: mTLS between two workloads ran; STRICT is cited, not run |
+
+Two cautions. Rows (a)(1) and (a)(2)(iv) are mapped loosely. A NetworkPolicy
+limits which workloads may connect, not which users may sign in, and etcd
+encryption protects Secrets, not ePHI in an application's own storage. The
+checksums in Part 4 protect the bundle's own files, not a patient record. A
+business associate agreement and the Privacy and Breach rules are not
+technical, and this part does not cover them.
+
+A Security Rule proposed rule was published on 2025-01-06 ([Federal
+Register][nprm]). A Federal Register search on 2026-12-21 found no final rule
+for it. eCFR shows 164.312 last amended on 2016-12-30. So the text above is
+the text in force, and the proposed rule is not.
+
 ### Part 4: the evidence bundle
 
 The earlier parts of this chapter produced scan results, a control map and
@@ -3227,6 +3907,34 @@ needs and where it is cited.
   found on 2026-12-11. CISA's [attestation form][cisa-form] is based on SSDF
   1.1 and was revised 2024-05-14. A tool run here can supply evidence for an
   attestation. It cannot be one.
+- **PCI DSS assessment.** The assessment itself, the penetration test that
+  requirement 11.4.5 asks for, and the yearly scope confirmation in 12.5.2 are
+  the organisation's work, with its assessor. Requirement 11.4.6 is the
+  six-month form for service providers. None of these was run here. The
+  standard's own PDF sits behind a click-through, so the wording Part 3a
+  quotes comes from the Council's [SAQ D v4.0][saq-d] reprint.
+- **The Council's container guidance.** The Council announced an information
+  supplement, "Guidance for Containers and Container Orchestration Tools", on
+  2022-09-09, and says it does not supersede or replace any PCI requirement
+  ([announcement][pci-containers]). The PDF itself was not read, so no claim
+  in this chapter comes from it.
+- **HIPAA programme work.** Business associate agreements and the Security
+  Rule's [proposed rule][nprm] are programme and policy work. A Federal
+  Register search on 2026-12-21 found no final rule. HHS's regulatory agenda
+  page returned HTTP 403, so this chapter gives no date for one.
+- **FedRAMP, DISA STIGs and GovCloud, as reading.** The Kubernetes STIG V2R6
+  was released 2026-04-01, according to a DISA-derived [mirror][stig], with 92
+  rules, 18 of them High. The DISA site itself was not reached. AWS publishes
+  FIPS endpoints in GovCloud (US) regions that use AWS-LC, such as
+  `dynamodb-fips.us-gov-west-1.amazonaws.com` ([AWS FIPS][aws-fips]). FedRAMP
+  and its authorization boundary are named here as reading only. None of this
+  was run, and the FedRAMP FIPS page returned 404, so nothing here states a
+  FedRAMP requirement.
+- **What the scoping lab does not show.** It probes 11 Pod-to-Pod flows over
+  HTTP, on one node. It does not test layer 7 rules, a service mesh's own
+  policies, traffic from a node to a Pod, host networking, or separation
+  between nodes. The scope policy matches Pods only, so a Deployment's
+  refusal on its ReplicaSet was not run either.
 - **Keyless signing with a transparency log.** The lab signs with a key pair
   it generated and passes `--insecure-ignore-tlog` on verify. Keyless signing
   ties the signature to an identity that the build proves, not to a key file,
@@ -3236,8 +3944,8 @@ needs and where it is cited.
 
 The account baseline is in [14.17][ch14-17], which also says that a framework
 overlay, SOC 2's evidence collection included, is the organisation's own work.
-The 90-day runbook is in [15.12][ch15-12]. This chapter does not add an
-overlay.
+The 90-day runbook is in [15.12][ch15-12]. Part 3a covers technical scoping
+only, and the programme stays the organisation's.
 
 ## How it works under the hood
 
@@ -3370,6 +4078,14 @@ record exists to prevent.
 > which controls were automated, which were manual and which were skipped. Do
 > not write "SOC 2 compliant" or "CIS compliant" from scanner output.
 
+> **In production:** keep the segmentation matrix beside the network policies
+> in version control, and run it in CI after every change to them, with its
+> output kept in the evidence bundle. Remove a debug policy that opens a
+> namespace as soon as the debugging ends. The lab's matrix covers 11
+> Pod-to-Pod flows on one node, so list the flows your own design allows, and
+> the ones it must refuse, before you copy it. It is not the penetration test
+> that PCI DSS requirement 11.4.5 asks for.
+
 ## Quick Reference
 
 ### Gate commands
@@ -3464,12 +4180,43 @@ metadata:
     security.example/controls: "CIS-1.12:5.2.2 SOC2:CC6.1 SSDF:PW.9"
 ```
 
+### Scope and segmentation matrix
+
+The namespace label key is `scope.example/pci`. Its values are `cde`,
+`connected` and `out-of-scope`. A Pod must carry the same value as its
+namespace, and a Pod with no value is refused. The deny condition of the lab's
+policy, as a fragment:
+
+```yaml
+deny:
+  conditions:
+    all:
+      - key: "{{ request.object.metadata.labels.\"scope.example/pci\" || 'missing' }}"
+        operator: NotEquals
+        value: "{{ nsscope }}"
+```
+
+```bash
+kubectl get ns -L scope.example/pci
+```
+
+The matrix file has five bar-separated fields:
+`from|to|port|expected|requirement`. The expected answer is ALLOW or DENY. A
+DENY is a probe that times out after 3 s. The matrix exits non-zero when any
+row differs, and a probe that errors is a mismatch. A flow needs the source's
+egress and the destination's ingress to allow it, so a policy that opens one
+side changes nothing the matrix tests.
+
+The matrix is repeatable evidence between the penetration tests that
+requirement 11.4.5 asks for. It does not replace them.
 ### Checklist
 
 - [ ] Read the exit code and the report together. Zero alone is not a pass.
 - [ ] Every accepted failure has an owner, a reason and an expiry date.
 - [ ] Evidence is keyed by digest, and its checksums are checked.
 - [ ] Name the tool, the profile and the controls it ran, and nothing more.
+- [ ] A flow you did not test is a flow you cannot show is refused.
+- [ ] Re-run the matrix after every network change.
 
 ## Test your understanding
 
@@ -3538,6 +4285,33 @@ passed count, and read the skipped list before you trust the score.
 
 </details>
 
+**6. The matrix passes 11 of 11. Does that satisfy PCI DSS 11.4.5?**
+
+<details>
+<summary>Answer</summary>
+
+No. Requirement 11.4.5 asks for a penetration test of the segmentation
+controls, by a qualified tester with organizational independence, at least
+every 12 months and after any change. The matrix is the repeatable check
+between those tests. It shows that the 11 flows behave as the design says. It
+does not show that a determined tester cannot get past the boundary.
+
+</details>
+
+**7. A debug policy opens ingress to the CDE, and the matrix still passes.
+Why, and is it safe to leave in place?**
+
+<details>
+<summary>Answer</summary>
+
+It passes because the source side still denies egress. A flow needs both the
+source's egress and the destination's ingress to allow it, so one half on its
+own changes nothing the matrix tests. It is not safe to leave. The other half
+is one edit away, and with both halves the matrix shows 9 of 11. Remove the
+debug policies, and run the matrix again to show the boundary is back.
+
+</details>
+
 ## Further reading
 
 - kube-bench: [running kube-bench][kb-running] and the
@@ -3550,6 +4324,15 @@ passed count, and read the skipped list before you trust the score.
 - Prowler: the [Kubernetes provider guide][prowler-k8s].
 - [NIST SP 800-218][nist-218], the Secure Software Development Framework.
 - [AICPA 2017 Trust Services Criteria][aicpa].
+- PCI SSC: the [scoping and network segmentation guidance][pci-scoping]
+  (December 2016, written for v3.2) and the [v4.0.1 announcement][pci-v401].
+- [SAQ D v4.0][saq-d], the Council's reprint of the requirement text Part 3a
+  quotes.
+- [45 CFR 164.312 on eCFR][ecfr-312] and the [2025 Security Rule proposed
+  rule][nprm].
+- Kubernetes: [NetworkPolicy][k8s-netpol] and [taints and
+  tolerations][k8s-taint].
+- [AWS FIPS endpoints][aws-fips] and the [Kubernetes STIG mirror][stig].
 
 [open-scap]: https://www.open-scap.org/getting-started/
 [oscap-manual]: https://static.open-scap.org/openscap-1.3/oscap_user_manual.html
@@ -3576,9 +4359,26 @@ passed count, and read the skipped list before you trust the score.
 [ch05-06]: ../05-security/06-control-plane-and-node-hardening.md
 [ch14-17]: ../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md
 [ch15-12]: ../15-day-to-day-production-ops/12-capstone-first-90-days.md
+[pci-scoping]: https://listings.pcisecuritystandards.org/documents/Guidance-PCI-DSS-Scoping-and-Segmentation_v1.pdf
+[pci-v401]: https://blog.pcisecuritystandards.org/just-published-pci-dss-v4-0-1
+[saq-d]: https://listings.pcisecuritystandards.org/documents/PCI-DSS-v4-0-SAQ-D-Service-Provider.pdf
+[ecfr-312]: https://www.ecfr.gov/api/versioner/v1/full/2026-12-01/title-45.xml?part=164&section=164.312
+[nprm]: https://www.federalregister.gov/documents/2025/01/06/2024-30983/hipaa-security-rule-to-strengthen-the-cybersecurity-of-electronic-protected-health-information
+[k8s-netpol]: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+[k8s-taint]: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+[aws-fips]: https://aws.amazon.com/compliance/fips
+[stig]: https://cyber.trackr.live/stig/Kubernetes/2/6
+[ch02-06]: ../02-networking/06-network-policies.md
+[ch05-04]: ../05-security/04-secrets-and-cluster-hardening.md
+[ch05-05]: ../05-security/05-kernel-isolation.md
+[ch05-07]: ../05-security/07-admission-control-and-policy-as-code.md
+[ch05-08]: ../05-security/08-audit-detection-and-incident-response.md
+[ch05-01]: ../05-security/01-authn-authz-rbac.md
+[ch11-04]: ../11-advanced-production-patterns/04-service-mesh.md
+[pci-containers]: https://blog.pcisecuritystandards.org/new-information-supplement-guidance-for-containers-and-container-orchestration-tools
 
 [x1]: ../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md
-[x2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48672331897
+[x2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48683175123
 [x3]: https://github.com/aquasecurity/kube-bench/blob/main/docs/running.md
 [x4]: ../05-security/06-control-plane-and-node-hardening.md
 [x5]: https://www.cisecurity.org/benchmark/kubernetes
@@ -3588,3 +4388,4 @@ passed count, and read the skipped list before you trust the score.
 [x9]: https://www.whitehouse.gov/wp-content/uploads/2026/01/M-26-05-Adopting-a-Risk-based-Approach-to-Software-and-Hardware-Security.pdf
 [x10]: https://arpio.io/wp-content/uploads/2020/08/trust-services-criteria.pdf
 [x11]: https://nvlpubs.nist.gov/nistpubs/specialpublications/nist.sp.800-218.pdf
+[scope-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50852118847
