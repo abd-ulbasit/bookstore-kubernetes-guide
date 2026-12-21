@@ -92,6 +92,8 @@ def main(argv=None, s3=None):
     args = parser.parse_args(argv)
     if not args.prefix:
         parser.error("an empty prefix would sweep the whole bucket")
+    if args.older_than_days < 0:
+        parser.error("--older-than-days must be 0 or more")
     s3 = s3 or boto3.client("s3", config=RETRIES)
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=args.older_than_days)
     counts = sweep(s3, args.bucket, args.prefix, cutoff, args.delete, args.dry_run, args.page_size)

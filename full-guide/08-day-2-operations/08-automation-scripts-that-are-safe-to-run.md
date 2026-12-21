@@ -181,7 +181,7 @@ blocks against its transcript, so a block that does not match fails the build.
     which steps 15 and 16 show in full
 - **Where it ran.** A GitHub-hosted runner with Ubuntu 26.04.1 LTS, 4 vCPU,
   about 16 GiB of memory and Docker 29.4.2. The recorded run is
-  GitHub Actions run 50858581081, and its transcript header says
+  GitHub Actions run 50863688105, and its transcript header says
   "Runner recording, attempt 1". The recorded transcript is the runner's
   alone. The script pins shellcheck for four platforms, macOS included, and
   `PART=A` runs Part A with no cluster. It also ran to the end on an
@@ -215,11 +215,13 @@ blocks against its transcript, so a block that does not match fails the build.
   at step 15. Each check shown in the steps below has a silent guard: when it
   passes, it prints only what the step shows.
 - **What did not work the first time.** The list is at the end of Part B.
-- **Measured.** The node container's memory peaked at 624 MiB over 27 samples,
-  four seconds apart. The run took 163 seconds.
+- **Measured.** The node container's memory peaked at 610 MiB over 28 samples,
+  four seconds apart. The run took 170 seconds.
 - **Cleanup.** On exit the script removes its scratch directory. When it has
   a cluster, it also deletes the four `p08-08-*` namespaces, the ClusterRole
-  and ClusterRoleBinding it created, and the cleaner image.
+  and ClusterRoleBinding it created, and the cleaner image from the host Docker
+  engine. The copy that `kind load` put into the node's containerd stays until
+  you delete the cluster.
 - **Files.** The lab is `full-guide/examples/security-lab/labs/08-08.sh`, and
   its transcript is `full-guide/examples/security-lab/evidence/08-08.txt`. The
   scripts are in `full-guide/examples/ops-scripts/bash/`: `archive-poor.sh`,
@@ -248,7 +250,7 @@ It pins four platforms:
 
 The [v0.12.0 release page][l01]
 has the assets, and the
-[latest release API][l02]
+[v0.12.0 release API][l02]
 has the digests. The check and the version print are these two commands. The
 lab sets `SC_SHA` and `SC_FILE` before the first one runs.
 
@@ -280,6 +282,9 @@ is annotated, and stops unless `HEAD` is commit
 `eb7f42f8d608ac693d7a4b67474f6714ea68cfc5`, the commit the tag points to. The
 [v1.14.0 release page][l03]
 describes the release.
+
+Apple Git can print `refs/tags/v1.14.0 ... is not a commit!` while it clones
+the annotated tag. The commit check below is what decides.
 
 ```bash
 git -C bats-src rev-parse HEAD
@@ -1286,7 +1291,7 @@ The other six are these:
 | `test_a_refused_namespace_is_logged_and_the_next_one_still_runs` | A refused namespace is logged, and the run goes on |
 | `test_a_job_that_is_already_gone_or_was_replaced_is_not_an_error` | A Job that is gone, or replaced under the same name, is not an error |
 
-`test_s3_sweep.py` has seven tests. The next part, the sweep, explains the
+`test_s3_sweep.py` has eight tests. The next part, the sweep, explains the
 script they test.
 
 | Test | What it pins |
@@ -1297,6 +1302,7 @@ script they test.
 | `test_delete_removes_only_tagged_objects_under_the_prefix` | Only tagged objects under the prefix are deleted |
 | `test_marking_keeps_the_tags_an_object_already_has` | Marking keeps the tags the object already has |
 | `test_an_empty_prefix_is_refused` | An empty prefix is refused |
+| `test_a_negative_age_is_refused` | A negative age is refused |
 | `test_the_client_retries_slowdown_and_gets_the_answer` | The client retries SlowDown and returns the answer |
 
 A fake can show what our code does with an answer. It cannot show what the
@@ -1316,12 +1322,12 @@ python -m pytest -q -p no:cacheprovider "$OPS/python/tests"
 
 <!-- gate: output -->
 ```
-.......................                                                  [100%]
-23 passed in 1.63s
+........................                                                 [100%]
+24 passed in 3.12s
 ```
 
-All 23 tests pass: nine in `test_kube_ops.py`, seven in `test_clean_jobs.py`
-and seven in `test_s3_sweep.py`.
+All 24 tests pass: nine in `test_kube_ops.py`, seven in `test_clean_jobs.py`
+and eight in `test_s3_sweep.py`.
 
 #### Step 11 (deliberate): a planted bug
 
@@ -1347,10 +1353,10 @@ diff "$OPS/python/clean_jobs.py" bug-py/clean_jobs.py; python -m pytest -q -p no
 >     return job.metadata.creation_timestamp
 FAILED bug-py/tests/test_clean_jobs.py::test_only_old_completed_jobs_are_deleted_across_pages - AssertionError
 FAILED bug-py/tests/test_clean_jobs.py::test_an_active_job_is_never_deleted_however_old - AssertionError: asse
-2 failed, 21 passed in 1.76s
+2 failed, 22 passed in 0.95s
 ```
 
-Two tests fail, and 21 pass. The two failures are the ones about old completed
+Two tests fail, and 22 pass. The two failures are the ones about old completed
 Jobs across pages and about an active Job that is never deleted.
 
 #### Where the helpers live and how to reuse them
@@ -1495,6 +1501,8 @@ def main(argv=None, s3=None):
     args = parser.parse_args(argv)
     if not args.prefix:
         parser.error("an empty prefix would sweep the whole bucket")
+    if args.older_than_days < 0:
+        parser.error("--older-than-days must be 0 or more")
     s3 = s3 or boto3.client("s3", config=RETRIES)
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=args.older_than_days)
     counts = sweep(s3, args.bucket, args.prefix, cutoff, args.delete, args.dry_run, args.page_size)
@@ -1505,7 +1513,7 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-Four points in the script need a word.
+Five points in the script need a word.
 
 **Tags are written back whole.** S3's
 [PutObjectTagging][s3-put-tag] "sets the supplied tag-set" on the object. The
@@ -1514,14 +1522,23 @@ adds `sweep=candidate` and writes the full list back (`mark`, lines 49 to 53).
 A test, `test_marking_keeps_the_tags_an_object_already_has`, pins this. It
 puts a `team` tag on an object, runs the mark and checks that `team` survives.
 
+**The tag check and the delete are separate calls.** The sweep reads each
+object's tag while it lists, and `delete_objects` runs after the whole listing,
+by key, with no ETag or `LastModified` condition. An object overwritten in
+between is deleted. The window grows with the size of the bucket. The script
+does not close it. A conditional delete or a lifecycle rule is the tighter
+control.
+
 **An empty prefix is refused.** An empty prefix would match the whole bucket,
 so `main` stops with a parser error before it makes any call. The test
-`test_an_empty_prefix_is_refused` pins it.
+`test_an_empty_prefix_is_refused` pins it. A negative age is refused the same
+way, because `-7` for `7` would make every object under the prefix old; the
+test `test_a_negative_age_is_refused` pins that.
 
 **Delete errors are counted.** `delete_objects` answers with a list of
 per-key errors and does not raise for them. The script logs each one as an
 `error` line, adds the count to `failed`, and exits 1 when `failed` is not
-zero (line 98). The keys go in chunks of `batch`, 1000 by default.
+zero (line 100). The keys go in chunks of `batch`, 1000 by default.
 
 **A lifecycle rule is the simpler tool when age alone decides.** S3 lifecycle
 rules expire objects by age with no script to run. Use the sweep when a person
@@ -1532,9 +1549,11 @@ has to see the candidates before anything is deleted.
 Step 12 runs every mode of the sweep once against the same seeded bucket. The
 driver, `demo_s3.py`, is shown in full below. It creates a bucket called
 `lab-sweep` with six objects under `tmp/` and two under `keep/`. It then runs
-the sweep with `--older-than-days -1`, which puts the cutoff a day in the
-future, so every object counts as old. moto stamps each object with the
-current time, so this is the only way to make the seeded objects old. The
+the sweep with `--older-than-days 0`, which puts the cutoff at now, so every
+object counts as old. moto stamps each object with the time it was seeded, and
+the sweep takes its cutoff after the seeding, so a cutoff of now is enough. The
+script refuses a negative age, so a mistyped `-7` cannot sweep a whole
+prefix. The
 placeholder credentials on line 14 are accepted by moto. They never leave the
 process.
 
@@ -1589,8 +1608,8 @@ def throttle_first(s3, times):
 
 def main():
     bucket, tmp_prefix = "lab-sweep", "tmp/"
-    # A cutoff in the future makes every object "old": moto stamps objects with now.
-    old = ["--older-than-days", "-1"]
+    # A cutoff of now makes every object "old": moto stamps objects when they are seeded.
+    old = ["--older-than-days", "0"]
     with mock_aws():
         s3 = boto3.client("s3", config=s3_sweep.RETRIES, **SESSION)
         seed(s3, bucket)
@@ -1643,12 +1662,12 @@ writes the tag to the six objects under `tmp/`.
 <!-- gate: output -->
 ```text
 ## dry run of the tag step
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-01.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-02.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-03.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-04.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-05.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-01.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-02.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-03.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-04.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-05.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
 {"action": "summary", "delete": false, "done": 0, "dry_run": true, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=2 objects now: 8
 ```
@@ -1656,7 +1675,7 @@ exit=0 list calls=2 objects now: 8
 <!-- gate: output -->
 ```text
 ## tag step
-{"action": "tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": false, "done": 6, "dry_run": false, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=2 objects now: 8
@@ -1677,7 +1696,7 @@ itself.
 <!-- gate: output -->
 ```text
 ## dry run of the delete step
-{"action": "would-delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": true, "done": 0, "dry_run": true, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=1 objects now: 8
@@ -1686,15 +1705,15 @@ exit=0 list calls=1 objects now: 8
 <!-- gate: output -->
 ```text
 ## delete step
-{"action": "delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T18:05:43+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": true, "done": 6, "dry_run": false, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=1 objects now: 2
 ```
 
 The delete step removed the six tagged objects. The two under `keep/` are
-outside the `tmp/` prefix, so the sweep never lists them, although the future
-cutoff makes every object old.
+outside the `tmp/` prefix, so the sweep never lists them, although the cutoff
+of now makes every object old.
 
 <!-- gate: output -->
 ```text
@@ -2277,9 +2296,9 @@ The points to read in it:
   `Background` propagation policy and `dry_run=["All"]` are all in the
   `V1DeleteOptions`. A Job recreated under the same name since the list has a
   different UID, so the server answers 409 and the cleaner logs `changed`.
-  A wrong UID did answer 409 and delete nothing on a local cluster before the
-  recorded run, and a fake pins the branch in `test_clean_jobs.py`. The
-  recorded run does not repeat it. A 404 is logged as `gone`. Any other status
+  A fake pins the `changed` branch in `test_clean_jobs.py`. The recorded run
+  does not send a wrong UID to a real server, so the 409 is cited, not run (see
+  Cited, not run). A 404 is logged as `gone`. Any other status
   is raised.
 - **One JSON line per action, and a summary.** The summary counts each
   verdict.
@@ -2563,9 +2582,9 @@ kubectl create job dry-run-1 --from=cronjob/job-cleaner -n p08-08-ops && kubectl
 ```text
 job.batch/dry-run-1 created
 job.batch/dry-run-1 condition met
-{"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-1", "namespace": "p08-08-a"}
-{"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-2", "namespace": "p08-08-a"}
-{"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-3", "namespace": "p08-08-b"}
+{"action": "would-delete", "age_seconds": 81, "dry_run": true, "job": "old-1", "namespace": "p08-08-a"}
+{"action": "would-delete", "age_seconds": 81, "dry_run": true, "job": "old-2", "namespace": "p08-08-a"}
+{"action": "would-delete", "age_seconds": 81, "dry_run": true, "job": "old-3", "namespace": "p08-08-b"}
 {"action": "summary", "dry_run": true, "keep-label": 1, "namespaces": 2, "not-complete": 1, "too-young": 1, "would-delete": 3}
 ```
 
@@ -2845,8 +2864,8 @@ if __name__ == "__main__":
 #### Steps 27 to 30: apply, take, refuse, force
 
 Step 27 applies `log_level=info` twice. The second apply sends the same
-object, so the server stores nothing new, and the `resourceVersion` stays at
-1168. The one manager on the object is `ops-script`.
+object, so the server stores nothing new, and the `resourceVersion` does not
+change between the two applies. The one manager on the object is `ops-script`.
 
 ```bash
 python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info; python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info; kubectl get cm settings -n p08-08-a --show-managed-fields -o json | jq -c '.metadata.managedFields[] | {manager, operation}'
@@ -2855,8 +2874,8 @@ python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info; python
 <!-- gate: output -->
 
 ```text
-applied settings resourceVersion=1142 data={'log_level': 'info'}
-applied settings resourceVersion=1142 data={'log_level': 'info'}
+applied settings resourceVersion=1166 data={'log_level': 'info'}
+applied settings resourceVersion=1166 data={'log_level': 'info'}
 {"manager":"ops-script","operation":"Apply"}
 ```
 
@@ -2909,7 +2928,7 @@ python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info --force
 <!-- gate: output -->
 
 ```text
-applied settings resourceVersion=1146 data={'log_level': 'info'}
+applied settings resourceVersion=1170 data={'log_level': 'info'}
 {"manager":"ops-script","operation":"Apply"}
 ```
 
@@ -2933,14 +2952,14 @@ cat /proc/pressure/memory 2>/dev/null || true  # the host's memory pressure; Lin
 <!-- gate: output -->
 
 ```text
-node container now: 623MiB / 15.61GiB memory, 7.59% cpu
-node container peak: 624 MiB in 27 samples
-some avg10=0.00 avg60=0.00 avg300=0.00 total=822
-full avg10=0.00 avg60=0.00 avg300=0.00 total=193
+node container now: 602.4MiB / 15.61GiB memory, 5.89% cpu
+node container peak: 610 MiB in 28 samples
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1371
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1149
 ```
 
-The node container peaked at 624 MiB across 27 samples and was at 623 MiB at
-the end. The memory pressure averages are all 0.00. The whole run took 163
+The node container peaked at 610 MiB across 28 samples and was at 602 MiB at
+the end. The memory pressure averages are all 0.00. The whole run took 170
 seconds, and it finished with `failed checks: 0`. The cleaner Pod has a 96 MiB
 limit and the Jobs 32 MiB, so the cluster is the cost, not the Pods.
 
@@ -2975,7 +2994,7 @@ found items 1 to 5.
 
 ## Cited, not run
 
-These seven behaviours are not run in the lab. Each one is cited to its
+These nine behaviours are not run in the lab. Each one is cited to its
 upstream source, so the citation is the evidence here, not the lab's output.
 
 1. **Real 429 and Retry-After.** A live 429 from the API server, and the
@@ -3012,6 +3031,18 @@ upstream source, so the citation is the evidence here, not the lab's output.
    permissions and returns `DryRunOperation` on success. The script's
    `--dry-run` does not use it. See [DescribeVolumes][ec2-dv], DryRun
    parameter.
+
+8. **Stale-write 409 retry (`update_with_retry`) against a real server.** A
+   write that the API server rejects with 409 because the object changed since
+   it was read, and the helper reading again and retrying. Only a fake in the
+   tests produces the 409. See the Conflicts section of
+   [11.14][ref-07] and [api-concepts][api-concepts].
+
+9. **UID precondition mismatch answers 409 and deletes nothing.** A delete
+   whose `preconditions.uid` does not match the object on the server. The
+   `DeleteOptions` page says a 409 Conflict is returned when the precondition
+   cannot be met. The fake pins the cleaner's `changed` branch, not the
+   server's answer. See [DeleteOptions][l07].
 
 ## How it works under the hood
 
@@ -3480,7 +3511,7 @@ change.
 [s3-lifecycle]: https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html
 [netpol]: https://kubernetes.io/docs/concepts/services-networking/network-policies/
 [l01]: https://github.com/koalaman/shellcheck/releases/tag/v0.12.0
-[l02]: https://api.github.com/repos/koalaman/shellcheck/releases/latest
+[l02]: https://api.github.com/repos/koalaman/shellcheck/releases/tags/v0.12.0
 [l03]: https://github.com/bats-core/bats-core/releases/tag/v1.14.0
 [l04]: https://bats-core.readthedocs.io/en/stable/writing-tests.html
 [l05]: https://kubernetes.io/docs/concepts/architecture/garbage-collection/

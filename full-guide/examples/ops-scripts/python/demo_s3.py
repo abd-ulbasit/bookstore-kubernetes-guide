@@ -48,8 +48,8 @@ def throttle_first(s3, times):
 
 def main():
     bucket, tmp_prefix = "lab-sweep", "tmp/"
-    # A cutoff in the future makes every object "old": moto stamps objects with now.
-    old = ["--older-than-days", "-1"]
+    # A cutoff of now makes every object "old": moto stamps objects when they are seeded.
+    old = ["--older-than-days", "0"]
     with mock_aws():
         s3 = boto3.client("s3", config=s3_sweep.RETRIES, **SESSION)
         seed(s3, bucket)
