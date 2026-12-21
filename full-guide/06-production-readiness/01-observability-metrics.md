@@ -8,9 +8,9 @@
 > RED/USE/four-golden-signals: applied by scraping the Bookstore's existing
 > `/metrics` and alerting on catalog's error rate.
 
-**Estimated time:** ~30 min read · ~60 min hands-on
+**Estimated time:** ~30 min read · ~90 min hands-on
 **Prerequisites:** [Part 04 ch.01](../04-scheduling/01-scheduler-and-nodes.md): workloads are scheduled and running · [Part 05 ch.02](../05-security/02-pod-security.md): hardened and running, but is it *healthy*? · [Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md): probes vs metrics: liveness ≠ p95 latency
-**You'll know after this:** • distinguish metrics-server (resource metrics for HPA) from Prometheus (monitoring TSDB) · • read PromQL for RED, USE and the four golden signals · • deploy the Prometheus Operator and write ServiceMonitor + PrometheusRule resources · • interpret kube-state-metrics, node-exporter and application `/metrics` together · • alert on the Bookstore catalog's error rate via Alertmanager • lock `/metrics` to Prometheus and say what the endpoint reveals
+**You'll know after this:** • distinguish metrics-server (resource metrics for HPA) from Prometheus (monitoring TSDB) · • read PromQL for RED, USE and the four golden signals · • deploy the Prometheus Operator and write ServiceMonitor + PrometheusRule resources · • interpret kube-state-metrics, node-exporter and application `/metrics` together · • alert on the Bookstore catalog's error rate via Alertmanager • lock `/metrics` to Prometheus and say what the endpoint reveals • send Prometheus samples to a backend that wants a password, then measure and price what you send
 
 <!-- tags: observability, prometheus, slo, day-2 -->
 
@@ -80,6 +80,7 @@ Three metric *sources* you will always run, answering different questions:
 | node-exporter needs host networking and host paths, which the baseline forbids | node-exporter gets a namespace of its own, `node-exporter`, labelled `privileged` and registered as an exception, with host PID off. `monitoring` stays `restricted` (section 2) | [05.02](../05-security/02-pod-security.md) |
 | A Grafana admin password written into a values file or manifest | `grafana.admin.existingSecret`: the password lives in a Secret you create | [03.02](../03-config-and-storage/02-secrets.md) |
 | Personal data or secrets reaching the TSDB through labels | Labels stay bounded (`handler`, `code`); log redaction is in [06.02](02-logging.md) | [06.02](02-logging.md) |
+| A remote write password in a ConfigMap, or a rotated password that silently drops samples | The password is a mounted Secret read through `password_file`; an alert watches `samples_failed_total` (sections 7 and 11) | [03.02](../03-config-and-storage/02-secrets.md) |
 | metrics-server trusting a kubelet it cannot verify | Verification stays on; the insecure flag is never taught | [metrics-server FAQ](https://github.com/kubernetes-sigs/metrics-server/blob/master/FAQ.md) |
 
 ## Diagrams
@@ -150,7 +151,10 @@ Alertmanager + Grafana + node-exporter + kube-state-metrics) into its own
 `monitoring` namespace, with node-exporter alone in a namespace of its own,
 `node-exporter`; (3) point a **ServiceMonitor** at catalog's existing
 `/metrics`; (4) lock `/metrics` down to Prometheus; (5) query it with PromQL;
-(6) add a **PrometheusRule**.
+(6) add a **PrometheusRule**; (7) send the samples to a backend that needs a
+password, then measure and price what you send. Part 7 is a separate lab
+with a stand-in catalog in its own namespace, not the Bookstore. Its steps are
+16a to 16j of [the lab transcript][rw-evidence].
 
 ### 0. Prerequisites (self-bootstrapping, re-run after any kind recreate)
 
@@ -1009,6 +1013,590 @@ firing: this is what stops a momentary blip from paging anyone. The
 thresholds here are illustrative; [ch.05](05-reliability-and-disruptions.md)
 derives them from an actual SLO and error budget.
 
+### 7. Send the samples to a backend that wants a password
+
+This part is a separate lab, not the Bookstore, and it is marked script-only:
+the chapter shows commands and output, and the manifests are in the lab
+script, [labs/06-01-remote-write.sh][rw-script]. The steps are 16a to 16j of
+the lab transcript, [evidence/06-01.txt][rw-evidence]. Run it only against a
+kind cluster you can throw away. It refuses any other kubectl context and any
+remote Docker engine, and it needs kubectl, jq, openssl, awk and docker.
+
+- **Where it ran.** The recording is run 50843484719 of the lab workflow, on a
+  GitHub Actions runner with 4 vCPU and about 16 GiB of memory, not on the
+  lab host. The cluster was one kind node, Kubernetes v1.37.0, with kind
+  v0.33.0 and kubectl v1.37.2. The script exited 0.
+- **What runs.** Plain Prometheus v3.16.0, not the chapter's stack, so the lab
+  fits a small machine. It scrapes a stand-in catalog, a short Python program
+  that serves `/metrics` with 20 routes, 3 status codes and a histogram. A
+  curl client Pod is the fourth workload. Every image is pinned by digest in
+  the script.
+- **The receiver.** VictoriaMetrics v1.158.0, the version 13.09 pins. It
+  stands in for a managed endpoint: HTTPS with a self-signed certificate and
+  Basic auth. It is one process, not a managed service, so its limits and
+  status codes are its own. No request reached a cloud account.
+- **Namespace.** `p06-01-rw`, labelled `restricted` for enforce, warn and
+  audit, with a default-deny NetworkPolicy and explicit allows for DNS and
+  for each connection the lab needs. The four Pods used 137 MiB together, and
+  the node container used 763.7 MiB (step 16i).
+- **Lab-only settings.** The certificate is self-signed and lasts one day. The
+  passwords are random, made at run time and never printed. Do not reuse
+  either outside a lab.
+
+Step 16a creates the namespace, then the certificate and the Secrets. The
+password is generated at run time, and the lab prints only its length:
+
+```bash
+kubectl apply -f namespace.yaml -f netpol.yaml
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+  -subj "/CN=victoriametrics" -addext "subjectAltName=DNS:victoriametrics,DNS:victoriametrics.p06-01-rw.svc" \
+  -keyout tls.key -out tls.crt 2>/dev/null
+PW=$(openssl rand -hex 16)
+echo "password length: ${#PW} characters, generated at run time, not printed"
+```
+
+<!-- gate: output -->
+```
+namespace/p06-01-rw created
+networkpolicy.networking.k8s.io/default-deny created
+```
+
+<!-- gate: output -->
+```
+password length: 32 characters, generated at run time, not printed
+```
+
+Prometheus reads its password and the CA certificate from `rw-credentials`,
+and the receiver reads its password and certificate from
+`receiver-credentials` and `receiver-tls`:
+
+```bash
+kubectl -n p06-01-rw create secret tls receiver-tls --cert=tls.crt --key=tls.key
+kubectl -n p06-01-rw create secret generic receiver-credentials --from-literal=password="$PW"
+kubectl -n p06-01-rw create secret generic rw-credentials --from-literal=password="$PW" --from-file=ca.crt=tls.crt
+```
+
+<!-- gate: output -->
+```
+secret/receiver-tls created
+secret/receiver-credentials created
+secret/rw-credentials created
+```
+
+Step 16b starts the receiver with HTTPS and Basic auth. The password comes from
+a file, `file:///auth/password`, not from the flag's value. The flag help says
+the file is re-read at most every two seconds, and the old value is kept if a
+re-read fails. Section 11 depends on that:
+
+```bash
+kubectl exec -n p06-01-rw deploy/victoriametrics -- /victoria-metrics-prod -version
+kubectl get deploy victoriametrics -n p06-01-rw -o jsonpath='{range .spec.template.spec.containers[0].args[*]}{@}{"\n"}{end}'
+kubectl exec -n p06-01-rw deploy/victoriametrics -- /victoria-metrics-prod -help 2>&1 | grep -A2 -- '-httpAuth.password '
+```
+
+<!-- gate: output -->
+```
+victoria-metrics-20261204-140607-tags-v1.158.0-0-g6d5ff24883
+# ...
+-tls
+-tlsCertFile=/tls/tls.crt
+-tlsKeyFile=/tls/tls.key
+-httpAuth.username=lab
+-httpAuth.password=file:///auth/password
+  -httpAuth.password value
+        Password for HTTP server's Basic Auth. The authentication is disabled if -httpAuth.username is empty
+        Flag value can be read from the given file when using -httpAuth.password=file:///abs/path/to/file or -httpAuth.password=file://./relative/path/to/file.
+```
+
+The receiver refuses a query with no credentials or a wrong password. It
+answers `/health` with no credentials, and it refuses a write with none. The
+`vq` helper runs curl in the `client` Pod with the right password:
+
+```bash
+vq() { kubectl exec -n p06-01-rw client -- sh -c 'curl -sSG --cacert /creds/ca.crt -u "lab:$(cat /creds/password)" "https://victoriametrics:8428$0" --data-urlencode "query=$1" ${2:+--data-urlencode "time=$2"}' "$1" "$2" "$3"; }
+for t in "no credentials:" "wrong password:-u lab:wrong" "right password:-u lab:\$(cat /creds/password)"; do
+  label=${t%%:*}; opt=${t#*:}
+  code=$(kubectl exec -n p06-01-rw client -- sh -c "curl -s -o /dev/null -w '%{http_code}' --cacert /creds/ca.crt $opt https://victoriametrics:8428/api/v1/query?query=1")
+  echo "/api/v1/query, $label HTTP $code"
+done
+kubectl exec -n p06-01-rw client -- curl -s -o /dev/null -w '/health, no credentials: HTTP %{http_code}\n' --cacert /creds/ca.crt https://victoriametrics:8428/health
+kubectl exec -n p06-01-rw client -- curl -s -o /dev/null -w '/api/v1/write, no credentials: HTTP %{http_code}\n' --cacert /creds/ca.crt -X POST https://victoriametrics:8428/api/v1/write
+```
+
+<!-- gate: output -->
+```
+/api/v1/query, no credentials HTTP 401
+/api/v1/query, wrong password HTTP 401
+/api/v1/query, right password HTTP 200
+/health, no credentials: HTTP 200
+/api/v1/write, no credentials: HTTP 401
+```
+
+The positive control is the third line: the same request with the right
+password gets 200, so the two 401s mean something. Step 16c points Prometheus
+at the receiver. This is a fragment of `prometheus.yml`, so it has no `kind:`.
+`basic_auth.password_file` reads the password from a mounted file, and
+`tls_config.ca_file` pins the lab's certificate:
+
+```yaml
+remote_write:
+  - url: https://victoriametrics:8428/api/v1/write
+    name: standin
+    basic_auth:
+      username: lab
+      password_file: /creds/password
+    tls_config:
+      ca_file: /creds/ca.crt
+    queue_config:
+      capacity: 5000
+      max_samples_per_send: 1000
+      max_shards: 10
+      min_shards: 1
+      batch_send_deadline: 5s
+```
+
+The `queue_config` values are the lab's own. The capacity is 5 times
+`max_samples_per_send`, inside the 3 to 10 times range the tuning page
+advises. 13.09 section 8g sets other values and lists the defaults.
+
+The three Deployments run as UID 65534, with their
+ServiceAccount token unmounted and a read-only root filesystem. That is the
+baseline in [Pods](../01-core-workloads/01-pods.md#baseline). The last field
+is the start of each image's digest:
+
+```bash
+kubectl get deploy -n p06-01-rw -o json | jq -c '.items[] | .spec.template.spec | {sa: .serviceAccountName, automount: .automountServiceAccountToken, user: .securityContext.runAsUser, ro: .containers[0].securityContext.readOnlyRootFilesystem, image: (.containers[0].image | split("@")[1][:19])}'
+```
+
+<!-- gate: output -->
+```
+{"sa":"catalog","automount":false,"user":65534,"ro":true,"image":"sha256:fc403c2c50f4"}
+{"sa":"prometheus","automount":false,"user":65534,"ro":true,"image":"sha256:933205452322"}
+{"sa":"victoriametrics","automount":false,"user":65534,"ro":true,"image":"sha256:ba4d76cc1259"}
+```
+
+Step 16c then reads `up` back through the receiver. `pq` asks Prometheus
+and `pqn` formats the number. `wait_for SECONDS 'COMMAND'` is the script's
+polling helper: it runs the command every 3 seconds until it succeeds:
+
+```bash
+wait_for() { local limit=$1 t0=$SECONDS; until eval "$2" >/dev/null 2>&1; do [ $((SECONDS-t0)) -ge "$limit" ] && return 1; sleep 3; done; }
+pq() { kubectl exec -n p06-01-rw deploy/prometheus -c prometheus -- wget -qO- "http://localhost:9090/api/v1/query?query=$(jq -rn --arg q "$1" '$q|@uri')${2:+&time=$2}" | jq -r '.data.result[0].value[1] // "0"'; }
+pqn() { pq "$1" | awk -v f="${2:-%.1f}" '{printf f, $1}'; }
+wait_for 180 'vq /api/v1/query "up{job=\"catalog\"}" | jq -e ".data.result | length > 0"' && echo "the receiver answers an authenticated query for up{job=\"catalog\"}"
+vq /api/v1/query 'up{job="catalog"}' | jq -c '.data.result[] | {job: .metric.job, cluster: .metric.cluster, up: .value[1]}'
+```
+
+<!-- gate: output -->
+```
+the receiver answers an authenticated query for up{job="catalog"}
+{"job":"catalog","cluster":"p06-01-lab","up":"1"}
+```
+
+A managed endpoint takes the same shape, an HTTPS URL plus a credential, but
+the credential differs by vendor, and this lab tests none of them. The
+Prometheus remote write specification calls authentication a transport-layer
+concern and expects senders and receivers to support the usual choices, Basic
+auth among them ([spec][rw-spec]). Keep the password in a mounted Secret,
+never in the config. A password in the config would sit in a ConfigMap, and
+anyone with read access to it can open it. A mounted Secret updates after the
+Secret changes, and section 11 tests that.
+
+### 8. Measure what you send: series, samples per second, bytes, WAL
+
+Step 16d defines a shell function, `snap`, that reads each number from
+Prometheus's own metrics, then waits 100 seconds so the rates settle and
+calls it:
+
+```bash
+snap() {
+  printf 'series in the Prometheus head          %s\n' "$(pqn prometheus_tsdb_head_series '%.0f')"
+  printf 'series of the catalog job              %s\n' "$(pqn 'count({job="catalog"})' '%.0f')"
+  printf 'samples appended per second            %s\n' "$(pqn 'rate(prometheus_tsdb_head_samples_appended_total[1m])')"
+  printf 'samples sent per second (attempts)     %s\n' "$(pqn 'sum(rate(prometheus_remote_storage_samples_total[1m]))')"
+  printf 'samples failed per second              %s\n' "$(pqn 'sum(rate(prometheus_remote_storage_samples_failed_total[1m]))')"
+  printf 'bytes sent per second (compressed)     %s\n' "$(pqn 'sum(rate(prometheus_remote_storage_bytes_total[1m]))' '%.0f')"
+  printf 'bytes per sample sent                  %s\n' "$(pqn 'sum(rate(prometheus_remote_storage_bytes_total[1m]))/sum(rate(prometheus_remote_storage_samples_total[1m]))' '%.2f')"
+  printf 'requests per second                    %s\n' "$(pqn 'sum(rate(prometheus_remote_storage_sent_batch_duration_seconds_count[1m]))' '%.2f')"
+  printf 'average request duration, ms           %s\n' "$(pqn '1000*sum(rate(prometheus_remote_storage_sent_batch_duration_seconds_sum[1m]))/sum(rate(prometheus_remote_storage_sent_batch_duration_seconds_count[1m]))')"
+  printf 'shards in use (max 10)                 %s\n' "$(pqn 'sum(prometheus_remote_storage_shards)' '%.0f')"
+  printf 'seconds behind the WAL                 %s\n' "$(pqn 'max(prometheus_remote_storage_highest_timestamp_in_seconds)-max(prometheus_remote_storage_queue_highest_sent_timestamp_seconds)' '%.0f')"
+  printf 'WAL size on disk, bytes                %s\n' "$(pqn prometheus_tsdb_wal_storage_size_bytes '%.0f')"
+  printf 'WAL growth, bytes per second           %s\n' "$(pqn 'deriv(prometheus_tsdb_wal_storage_size_bytes[1m])' '%.0f')"
+  printf 'series in the receiver                 %s\n' "$(vq /api/v1/series/count | jq -r '.data[0]')"
+}
+sleep 100
+snap
+kubectl exec -n p06-01-rw deploy/prometheus -c prometheus -- du -sk /prometheus/wal
+```
+
+<!-- gate: output -->
+```
+series in the Prometheus head          1122
+series of the catalog job              305
+samples appended per second            74.8
+samples sent per second (attempts)     74.8
+samples failed per second              0.0
+bytes sent per second (compressed)     1424
+bytes per sample sent                  19.03
+requests per second                    0.16
+average request duration, ms           1.6
+shards in use (max 10)                 1
+seconds behind the WAL                 0
+WAL size on disk, bytes                67587
+WAL growth, bytes per second           367
+series in the receiver                 1087
+76  /prometheus/wal
+```
+
+The `du` line is in KiB, so 76 KiB on disk against the 67,587 bytes the gauge
+reports. The check divides the series count by the 15 second scrape interval:
+
+```bash
+awk -v s="$HEAD1" -v a="$APP1" -v sent="$SENT1" 'BEGIN {printf "%d series / 15 s scrape interval = %.1f samples per second expected; appended %.1f, sent %.1f\n", s, s/15, a, sent}'
+```
+
+<!-- gate: output -->
+```
+1122 series / 15 s scrape interval = 74.8 samples per second expected; appended 74.8, sent 74.8
+```
+
+`HEAD1`, `APP1` and `SENT1` hold the three numbers from the table.
+
+The request rate is low, 0.16 per second, about one request every 6 seconds.
+At 75 samples per second a batch of 1000 never fills, so each sample waits for
+the `batch_send_deadline` of 5 seconds, which is also the default
+([defaults][rw-cfg]). The receiver's series count comes from its
+`/api/v1/series/count` and runs a little under the head's in all three
+snapshots (1087 against 1122, 7119 against 7145, 7120 against 7146). The lab
+did not look into why.
+
+Across the three snapshots (steps 16d, 16e and 16g) the wire form was 15.00 to
+19.72 bytes per sample. The storage docs give 1 to 2 bytes per sample on disk
+in blocks, so the two numbers measure different things: one is a compressed
+request body with its labels, the other is the TSDB's block format
+([storage][rw-storage]). The tuning page says users report about 25% more
+memory with remote write, and that shard memory grows with `max_shards` times
+the sum of `capacity` and `max_samples_per_send`
+([tuning][rw-tuning]).
+
+Step 16e adds a `user_id` label with 100 values to the request counter, as a
+release would, then takes the same snapshot:
+
+```bash
+kubectl set env deploy/catalog -n p06-01-rw USERS=100
+```
+
+<!-- gate: output -->
+```
+series in the head             1122 ->   7145  x6.4
+samples appended per second    74.8 ->  472.3  x6.3
+bytes sent per second          1424 ->   7085  x5.0
+WAL growth, bytes per second     367 ->   2722  x7.4
+```
+
+Every number grows with the series count, and the WAL grows the most. At 2722
+bytes per second, two hours of WAL is about 19.6 MB (2722 x 7200 is
+19,598,400 bytes). That is arithmetic from one snapshot, not a measurement,
+and it is about 15% of one 128 MB WAL segment ([storage][rw-storage]).
+
+`samples_total` counts attempts, not successes. The v3.16.0 [queue
+manager][rw-qm] increments it once per batch before the outcome is known, so
+success is `samples_total` minus `samples_failed_total`. Section 11 shows it
+still rising while every send fails.
+
+Finding and containing such a label are in
+[06.08][c-0608-find] and [06.08][c-0608-contain].
+The queue defaults and the metric list are in [13.09 section 8g][c-1309-8g],
+and the 90 second outage is in [13.09 section 8h][c-1309-8h].
+
+### 9. Price the same numbers in four billing units
+
+Each vendor counts something different, so the same series can cost a
+different amount in each place.
+
+| Vendor | Billed unit | What the unit counts |
+|---|---|---|
+| AMP (Amazon Managed Service for Prometheus) | samples ingested per month | every sample, in volume tiers; the first 40 million are free |
+| GMP (Google Cloud Managed Service for Prometheus) | samples ingested per month | every sample, in volume tiers; no free allotment |
+| Grafana Cloud | active series, 95th percentile of the month | series with a data point in the last 20 minutes; billable series is the larger of active series and total DPM (data points per minute) divided by the 1 DPM included per series |
+| Datadog | custom metrics, hourly count averaged over the month | each distinct metric name with its tag values |
+
+A 15 second scrape is 4 data points per minute, so on Grafana Cloud each
+series counts as 4 billable series at that interval.
+
+Step 16f prices 100 replicas of the 305-series catalog job over a 30 day
+month, at a 15 second scrape. The function is the arithmetic, with the dated
+list prices inside it. Its arguments are the series per replica, the replica
+count, the scrape interval, a label and the bytes per sample. `PER1` and
+`BPS1_PER` are the catalog job's series count (305) and the bytes per sample
+(19.03), read from Prometheus before the release. `PER2` (6,245) and
+`BPS2_PER` (15.00) are the same two numbers after it:
+
+```bash
+price() {
+  awk -v s="$1" -v n="$2" -v i="$3" -v label="$4" -v bps="$5" 'function tier(x, lo, hi, p) { return (x > lo ? ((x > hi ? hi : x) - lo) * p : 0) }
+  BEGIN {
+    series = s * n; sps = series / i; m = sps * 2592000
+    amp = tier(m, 40e6, 2e9, 0.90/1e7) + tier(m, 2e9, 252e9, 0.35/1e7) + tier(m, 252e9, 1e15, 0.16/1e7)
+    gcp = tier(m, 0, 50e9, 0.06/1e6) + tier(m, 50e9, 250e9, 0.048/1e6) + tier(m, 250e9, 500e9, 0.036/1e6) + tier(m, 500e9, 1e15, 0.024/1e6)
+    dpm = series * (60 / i); bill = (dpm > series ? dpm : series)
+    graf = bill / 1000 * 6.50
+    dd = series / 100 * 5
+    printf "%s: %d series, %.0f samples/s, %.2f billion samples per 30 days\n", label, series, sps, m/1e9
+    printf "  %-40s $%9.0f\n", "Amazon Managed Prometheus, ingestion", amp
+    printf "  %-40s $%9.0f\n", "Google Cloud Managed Prometheus", gcp
+    printf "  %-40s $%9.0f\n", "Grafana Cloud Pro (" bill " billable series)", graf
+    printf "  %-40s $%9.0f\n", "Datadog custom metrics", dd
+    printf "  %-40s %10.0f GB\n", "sent over the network, compressed", m * bps / 1e9
+  }'
+}
+price "$PER1" 100 15 "before the release, 100 replicas, 15 s scrape" "$BPS1_PER"
+```
+
+Before the release the replicas hold 30,500 series:
+
+<!-- gate: output -->
+```
+before the release, 100 replicas, 15 s scrape: 30500 series, 2033 samples/s, 5.27 billion samples per 30 days
+  Amazon Managed Prometheus, ingestion     $      291
+  Google Cloud Managed Prometheus          $      316
+  Grafana Cloud Pro (122000 billable series) $      793
+  Datadog custom metrics                   $     1525
+  sent over the network, compressed               100 GB
+```
+
+The same call with `$PER2` and `$BPS2_PER` prices the 15 second case after
+the release. The replicas then hold 624,500 series, about 20 times as many:
+
+<!-- gate: output -->
+```
+after the release, 100 replicas, 15 s scrape: 624500 series, 41633 samples/s, 107.91 billion samples per 30 days
+  Amazon Managed Prometheus, ingestion     $     3883
+  Google Cloud Managed Prometheus          $     5780
+  Grafana Cloud Pro (2498000 billable series) $    16237
+  Datadog custom metrics                   $    31225
+  sent over the network, compressed              1619 GB
+```
+
+A third call prices a 60 second scrape before the release, with `$PER1`
+and `$BPS1_PER` again:
+
+<!-- gate: output -->
+```
+before the release, 100 replicas, 60 s scrape: 30500 series, 508 samples/s, 1.32 billion samples per 30 days
+  Amazon Managed Prometheus, ingestion     $      115
+  Google Cloud Managed Prometheus          $       79
+  Grafana Cloud Pro (30500 billable series) $      198
+  Datadog custom metrics                   $     1525
+  sent over the network, compressed                25 GB
+```
+
+A 60 second scrape lowers the sample-priced bills and Grafana's billable
+series. It leaves Datadog's bill alone. A label with many values is the larger
+lever.
+
+The arithmetic leaves out storage, queries, collectors and data transfer. The
+lab sends 1619 GB after the release, and no transfer is priced. It also leaves
+out Grafana's $19 monthly platform fee, which includes 10,000 series, and
+Datadog's included allotments. It assumes one series is one Datadog custom
+metric: no source read says how Datadog counts a series from an OpenMetrics
+check, so that line is an assumption. The AMP and GMP lines do include their
+volume tiers.
+
+These are list prices read on 2026-12-21: AMP (US East, N. Virginia) from the
+AWS price list file published 2026-10-14, GMP as listed with an effective date
+of 2023-08-08, and Grafana Cloud and Datadog from their pricing pages that
+day. Prices change, so treat these figures as the arithmetic of step 16f, not
+a quote. The sources are in Further reading.
+
+The scrape interval moves the sample-priced bills and Grafana's DPM term, but
+not Datadog's. A label with many values moves all four. For cost, see
+[06.06](06-capacity-and-cost.md). For node autoscaling and compute cost across
+clouds, see [10.06][c-1006]. For the label rule, see [06.08][c-0608].
+
+### 10. Send less: write_relabel_configs
+
+Step 16g adds a `write_relabel_configs` rule to the `remote_write` block. It
+drops every series with a non-empty `user_id`, and it is applied to samples
+before they are sent:
+
+```yaml
+    write_relabel_configs:
+      - source_labels: [user_id]
+        regex: .+
+        action: drop
+```
+
+The lab replaces the ConfigMap, waits for the new file to reach the Pod, and
+reloads Prometheus with SIGHUP:
+
+```bash
+kubectl -n p06-01-rw create configmap prometheus-config --from-file=prometheus.yml --dry-run=client -o yaml | kubectl replace -f -
+wait_for 240 'kubectl exec -n p06-01-rw deploy/prometheus -c prometheus -- grep -q user_id /etc/prometheus/prometheus.yml' && echo "the new file reached the Pod"
+kubectl exec -n p06-01-rw deploy/prometheus -c prometheus -- kill -HUP 1
+sleep 5
+echo "config reload succeeded: $(pqn prometheus_config_last_reload_successful '%.0f')"
+sleep 100
+snap
+```
+
+<!-- gate: output -->
+```
+the new file reached the Pod
+config reload succeeded: 1
+series in the Prometheus head          7146
+# ...
+samples appended per second            472.4
+samples sent per second (attempts)     72.4
+# ...
+WAL growth, bytes per second           2769
+series in the receiver                 7120
+```
+
+<!-- gate: output -->
+```
+appended 472.4 samples/s locally, sent 72.4 samples/s to the receiver
+```
+
+Local appends stay at 472.4 samples per second, and the sent rate falls to
+72.4. The WAL still grows at 2769 bytes per second, because the rule changes
+what is sent, not what is stored. The series already sent stay in the
+receiver, which still holds 7120. On Grafana Cloud a series stops counting
+when it has had no data point for 20 minutes, so a bill falls only after that
+window passes. Relabelling at scrape time is different: a
+`metric_relabel_configs` rule drops the series before storage, so the local
+copy goes too ([06.08][c-0608-contain]).
+Dropping at the application is cheaper still, because nothing is stored or
+sent.
+
+### 11. Deliberate: the receiver's password changes under you
+
+This failure is on purpose. Step 16h generates a second password, `NEW`,
+replaces the receiver's Secret with it, and leaves Prometheus with the old
+one. It records the counters first, then waits for the first failed send:
+
+```bash
+NEW=$(openssl rand -hex 16)
+T0=$SECONDS
+echo "samples failed so far: $(pqn 'sum(prometheus_remote_storage_samples_failed_total)' '%.0f'), retried: $(pqn 'sum(prometheus_remote_storage_samples_retried_total)' '%.0f')"
+kubectl -n p06-01-rw create secret generic receiver-credentials --from-literal=password="$NEW" --dry-run=client -o yaml | kubectl replace -f -
+wait_for 240 '[ "$(pqn "sum(prometheus_remote_storage_samples_failed_total)" "%.0f")" -gt 0 ]' && echo "sends started failing after $((SECONDS-T0)) s"
+sleep 60
+echo "samples failed: $(pqn 'sum(prometheus_remote_storage_samples_failed_total)' '%.0f'), retried: $(pqn 'sum(prometheus_remote_storage_samples_retried_total)' '%.0f')"
+echo "samples sent per second: $(pqn 'sum(rate(prometheus_remote_storage_samples_total[1m]))' '%.1f'), of which failed: $(pqn 'sum(rate(prometheus_remote_storage_samples_failed_total[1m]))' '%.1f')"
+echo "samples appended locally in the last minute: $(pqn 'rate(prometheus_tsdb_head_samples_appended_total[1m])' '%.1f') per second"
+kubectl logs -n p06-01-rw deploy/prometheus -c prometheus | grep 'non-recoverable error' | tail -1 | sed -E 's/^time=[^ ]+ //; s/url=[^ ]+ //'
+```
+
+<!-- gate: output -->
+```
+samples failed so far: 0, retried: 0
+secret/receiver-credentials replaced
+sends started failing after 65 s
+samples failed: 5430, retried: 0
+samples sent per second: 72.4, of which failed: 72.4
+samples appended locally in the last minute: 472.4 per second
+level=ERROR source=queue_manager.go:2042 msg="non-recoverable error" component=remote remote_name=standin failedSampleCount=841 failedHistogramCount=0 failedExemplarCount=0 err="server returned HTTP status 401 Unauthorized: \n"
+```
+
+Sends began to fail 65 s after the replace command started. A mounted Secret
+changes only after the kubelet passes the update on, which can take the
+kubelet sync period plus a cache delay
+([Secrets][k8s-secret]), so expect the time to vary. Prometheus kept
+appending locally at 472.4 samples per second throughout, and sent 72.4 per
+second, all of them failing.
+
+The failed samples were not retried: `retried: 0`. Spec 1.0 says a sender must
+not retry a 4xx other than a 429, which it may retry ([spec][rw-spec]).
+Prometheus v3.16.0 retries a 429 only with `retry_on_http_429`, and treats a
+5xx as recoverable. A 401 is a 4xx, so the WAL does not cover it. A 5xx is
+retried while the samples are still in the WAL, as
+[13.09 section 8h][c-1309-8h] shows for a 90 second outage.
+
+Alert on `samples_failed_total`, not on `samples_total`, which counts attempts
+(section 8). The mixin rules in [13.09 section 8g][c-1309-8g] show the
+failed-share alert.
+
+Step 16h then replaces the second Secret, `rw-credentials`, which Prometheus
+reads, with the new password. Run it in the directory that holds `tls.crt`.
+The failed counter stops rising once the file reaches the Pod:
+
+```bash
+kubectl -n p06-01-rw create secret generic rw-credentials --from-literal=password="$NEW" --from-file=ca.crt=tls.crt --dry-run=client -o yaml | kubectl replace -f -
+wait_for 240 'a=$(pqn "sum(prometheus_remote_storage_samples_failed_total)" "%.0f"); sleep 20; b=$(pqn "sum(prometheus_remote_storage_samples_failed_total)" "%.0f"); [ "$a" = "$b" ]' && echo "the failed counter stopped rising, after the Secret reached the Pod"
+sleep 45
+echo "samples sent per second: $(pqn 'sum(rate(prometheus_remote_storage_samples_total[1m]))' '%.1f'), of which failed: $(pqn 'sum(rate(prometheus_remote_storage_samples_failed_total[1m]))' '%.1f')"
+```
+
+<!-- gate: output -->
+```
+secret/rw-credentials replaced
+the failed counter stopped rising, after the Secret reached the Pod
+samples sent per second: 72.4, of which failed: 0.0
+```
+
+The data that failed in between is gone from the receiver. The lab counts the
+`up{job="catalog"}` samples in both places over the same 245 second window.
+Prometheus holds 16 and the receiver holds 11, so 5 samples never arrived,
+about 75 seconds at a 15 second scrape:
+
+<!-- gate: output -->
+```
+up{job="catalog"} samples over the last 245 s: Prometheus holds 16, the receiver holds 11
+missing from the receiver: 5 samples, about 75 s of data at a 15 s scrape interval
+```
+
+The four Pods used 137 MiB together, and the node container 763.7 MiB (step
+16i). Step 16j removes the namespace:
+
+<!-- gate: output -->
+```
+the four Pods together: 137 MiB
+node container: 763.7MiB / 15.61GiB memory, 8.94% cpu
+```
+
+```bash
+kubectl delete ns p06-01-rw --wait=true --timeout=180s
+```
+
+<!-- gate: output -->
+```
+namespace "p06-01-rw" deleted
+Error from server (NotFound): namespaces "p06-01-rw" not found
+```
+
+## Cited, not run
+
+The lab did not run these. Each claim here is cited and not shown.
+
+- **A managed endpoint of any vendor.** No account was used, so no request
+  reached Amazon Managed Service for Prometheus, Google Cloud Managed Service
+  for Prometheus, Grafana Cloud or Datadog. The pricing in section 9 is
+  list-price arithmetic, not a bill. The sources are the AWS
+  [price list file][p-amp-json], the Google [pricing page][p-gcp], the
+  Grafana [metrics invoice page][p-graf] and the Datadog
+  [list prices][p-dd] and [custom metrics page][p-ddcm].
+- **Each vendor's authentication.** SigV4 to AMP, Google's managed collection
+  (`PodMonitoring`) and the Datadog Agent or OpenMetrics path were not run.
+  How Datadog maps one Prometheus series to billed custom metrics is not
+  sourced, and section 9 labels it as an assumption. The only source used for
+  the authentication model is the [remote write specification][rw-spec],
+  which treats authentication as a transport-layer concern.
+- **A 5xx or 429 outage with retries.** The lab runs the 401 case only. The
+  5xx outage that the WAL covers is run in [13.09 section 8h][c-1309-8h]. The
+  429 path and `retry_on_http_429` are in the
+  [v3.16.0 configuration reference][rw-cfg] (the `queue_config` section).
+- **Remote write 2.0 and native histograms.** `protobuf_message` and AMP's
+  count of a populated native histogram bucket as 0.25 sample are documented
+  on the [AMP pricing page][p-amp] and in the same configuration reference.
+- **The full kube-prometheus-stack as the sender.** The lab uses plain
+  Prometheus so it fits a small machine. The stack's own install is in steps 1
+  to 16 of the transcript, and sections 1 to 6 of this chapter use it.
+- **The receiver's own rejection counter.** Step 16h reads Prometheus's side
+  only: `samples_failed_total`, `retried: 0` and the 401 log line. The
+  receiver's `/metrics` counter for rejected requests was not read.
+
 ## How it works under the hood
 
 - **Pull, not push.** Prometheus *scrapes*: it issues an HTTP `GET /metrics`
@@ -1031,6 +1619,12 @@ derives them from an actual SLO and error budget.
   old blocks are compacted and expire at the retention horizon (default 15d).
   Prometheus is **not** long-term storage; that is Thanos/Cortex/Mimir.
   Each unique label-set is its own series.
+- **Remote write reads the WAL.** Each remote write destination runs a queue
+  that reads from the write-ahead log and feeds one in-memory queue per shard.
+  When one shard's queue fills, reading the WAL stops for every shard. A send
+  that fails with a 5xx is retried while the samples are still in the WAL,
+  unless the endpoint stays down for more than two hours. After that the WAL is
+  compacted and unsent data is lost. A 4xx is not retried (section 11).
 - **PromQL evaluates over the series.** `rate()` needs a **counter** (the
   client library guarantees monotonicity; `rate` corrects for counter
   resets/restarts). A **histogram** is exposed as cumulative `_bucket{le=...}`
@@ -1049,7 +1643,8 @@ derives them from an actual SLO and error budget.
   URL, request UUID) multiplies series without limit and OOMs Prometheus.
   The Bookstore deliberately labels by **bounded** dimensions (`handler`,
   `code`): never the book ID or a raw path. High cardinality is the number
-  one way people take Prometheus down.
+  one way people take Prometheus down. Managed backends bill the same count:
+  [section 9](#9-price-the-same-numbers-in-four-billing-units).
 
 ## Production notes
 
@@ -1078,11 +1673,20 @@ derives them from an actual SLO and error budget.
 > portable; the install and long-term storage differ, and GKE managed
 > collection also needs its scrape config converted.
 
+> **In production:** choose a backend by the unit it bills, and price it before
+> the first deploy. Amazon and Google managed Prometheus bill samples, Grafana
+> Cloud bills active series on a 95th percentile, and Datadog bills custom
+> metrics. Work out series per replica, times replicas, at your scrape
+> interval, then price that in each unit.
+> [Section 9](#9-price-the-same-numbers-in-four-billing-units) does it for one
+> example.
+
 > **In production:** put **retention and long-term storage** in the design
 > from day one. Local Prometheus retention is days; for months/years and HA,
-> federate to Thanos/Cortex/Mimir (or the managed equivalents). Size
-> Prometheus by **active series** and watch `prometheus_tsdb_head_series`;
-> guard cardinality with `metric_relabel_configs` that drop dangerous labels.
+> send the samples to Thanos/Cortex/Mimir (or the managed equivalents) with
+> `remote_write`. Size Prometheus by **active series** and watch
+> `prometheus_tsdb_head_series`; guard cardinality with
+> `metric_relabel_configs` that drop dangerous labels.
 
 > **In production:** scrape kube-state-metrics and node-exporter, not just
 > apps. Most "why did the Pod restart / why was it evicted / is the node
@@ -1104,6 +1708,18 @@ sum(rate(http_requests_total{handler="books"}[5m]))                     # Rate
 sum(rate(http_requests_total{code=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))  # Errors
 histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) # Duration
 up{job="catalog"}                                                       # is it scraped?
+# Samples written to the local TSDB per second
+rate(prometheus_tsdb_head_samples_appended_total[1m])
+# Failed sends per second: the number to alert on
+sum(rate(prometheus_remote_storage_samples_failed_total[1m]))
+# Bytes per sample on the wire
+sum(rate(prometheus_remote_storage_bytes_total[1m]))/sum(rate(prometheus_remote_storage_samples_total[1m]))
+```
+
+The last send error, with the URL and timestamp removed:
+
+```sh
+kubectl logs -n p06-01-rw deploy/prometheus -c prometheus | grep 'non-recoverable error' | tail -1 | sed -E 's/^time=[^ ]+ //; s/url=[^ ]+ //'
 ```
 
 Minimal ServiceMonitor + alerting rule skeleton:
@@ -1141,6 +1757,10 @@ Checklist:
 - [ ] node-exporter alone is in the privileged `node-exporter` namespace, a
   registered exception; Grafana's login is a Secret
 - [ ] Retention/long-term storage and cardinality budget decided
+- [ ] Remote write credential is a mounted Secret, and an alert watches
+  `samples_failed_total`
+- [ ] Series per replica times replicas priced in the vendor's unit before the
+  first deploy
 
 ## Test your understanding
 
@@ -1218,6 +1838,37 @@ Checklist:
 
    </details>
 
+8. **The scrape interval goes from 15 s to 60 s. Which of the four bills
+   change, and which does not?**
+   <details><summary>Show answer</summary>
+
+   AMP and GMP both fall, because a 60 s scrape sends a quarter of the
+   samples. Grafana Cloud falls through its DPM term: step 16f's billable
+   series goes from 122,000 to 30,500. Datadog does not move, because it
+   counts distinct custom metrics, and the scrape interval does not change how
+   many there are. The lab's figures are AMP $291 to $115, GMP $316 to $79,
+   Grafana $793 to $198, and Datadog $1525 at both intervals. They are list
+   prices read on 2026-12-21, not a quote.
+
+   </details>
+
+9. **A dashboard plots `samples_total`, and the line looks steady and
+   healthy. Then the receiver rotates its password and Prometheus starts
+   getting 401s. What is wrong with the dashboard, and what should you alert
+   on?**
+   <details><summary>Show answer</summary>
+
+   The total counts send attempts. It keeps rising while every attempt fails
+   (step 16h: 72.4 sent per second, of which 72.4 failed). A steady line shows
+   only that Prometheus is still trying. Alert on `samples_failed_total`. A 401
+   is not retried, and the WAL does not cover it, so the failure shows up only
+   in the failed counter and in the gap in the receiver's data: 5 of 16
+   `up{job="catalog"}` samples never arrived. The password sits in a mounted
+   Secret, so a rotation reaches Prometheus only after the Secret is updated
+   there as well, and the kubelet then takes some time to pass it on.
+
+   </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.9, Observability** (metrics
@@ -1230,3 +1881,40 @@ Checklist:
   <https://prometheus.io/docs/introduction/overview/> and the Prometheus
   Operator design: <https://prometheus-operator.dev/docs/getting-started/introduction/>.
 - metrics-server's secure setup, <https://github.com/kubernetes-sigs/metrics-server/blob/master/FAQ.md>, and kubelet serving certificates, <https://kubernetes.io/docs/reference/command-line-tools-reference/kubelet/>.
+- Prometheus, [Remote write tuning][rw-tuning] (read 2026-12-21): queue
+  sizing, shards and memory.
+- Prometheus, [Remote write specification 1.0][rw-spec] (published April
+  2023): what a sender retries and what it must not.
+- VictoriaMetrics v1.158.0, [README][vm-readme] (released 2026-12-07; read
+  2026-12-21): the `-httpAuth` and `-tls` flags.
+- Pricing, read 2026-12-21: [AWS Prometheus pricing][p-amp] and the
+  [AMP price list file][p-amp-json] (published 2026-10-14).
+- Pricing: [Google Cloud Managed Service for Prometheus][p-gcp] (effective
+  2023-08-08, as listed; read 2026-12-21).
+- Pricing, read 2026-12-21: [Grafana Cloud pricing][p-graf-pricing] and its
+  [metrics invoice][p-graf].
+- Pricing, read 2026-12-21: [Datadog pricing][p-dd] and its
+  [custom metrics billing][p-ddcm].
+
+[rw-script]: ../examples/security-lab/labs/06-01-remote-write.sh
+[rw-evidence]: ../examples/security-lab/evidence/06-01.txt
+[rw-spec]: https://prometheus.io/docs/specs/prw/remote_write_spec/
+[rw-tuning]: https://prometheus.io/docs/practices/remote_write/
+[rw-cfg]: https://github.com/prometheus/prometheus/blob/v3.16.0/docs/configuration/configuration.md
+[rw-storage]: https://github.com/prometheus/prometheus/blob/v3.16.0/docs/storage.md
+[rw-qm]: https://github.com/prometheus/prometheus/blob/v3.16.0/storage/remote/queue_manager.go
+[k8s-secret]: https://kubernetes.io/docs/concepts/configuration/secret/
+[c-1309-8g]: ../13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md#8g-the-queue-settings-that-matter-and-what-to-alert-on
+[c-1309-8h]: ../13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md#8h-the-receiver-goes-away-for-90-seconds-and-the-wal-covers-it
+[p-amp]: https://aws.amazon.com/prometheus/pricing/
+[p-amp-json]: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonPrometheus/current/index.json
+[p-gcp]: https://cloud.google.com/stackdriver/pricing
+[p-graf]: https://grafana.com/docs/grafana-cloud/cost-management-and-billing/understand-your-invoice/metrics-invoice/
+[p-dd]: https://www.datadoghq.com/pricing/list/
+[p-ddcm]: https://docs.datadoghq.com/account_management/billing/custom_metrics/
+[vm-readme]: https://github.com/VictoriaMetrics/VictoriaMetrics/blob/v1.158.0/docs/victoriametrics/README.md
+[p-graf-pricing]: https://grafana.com/pricing/
+[c-0608]: 08-platform-alerting-and-prometheus-at-scale.md
+[c-0608-find]: 08-platform-alerting-and-prometheus-at-scale.md#finding-an-explosion
+[c-0608-contain]: 08-platform-alerting-and-prometheus-at-scale.md#containing-it-relabel-then-sample_limit
+[c-1006]: ../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md
