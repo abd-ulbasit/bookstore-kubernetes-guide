@@ -254,3 +254,27 @@ misconfigurations:
       - full-guide/11-advanced-production-patterns/15-platform-api-compositions-and-kro.md
     statement: "Each InferenceEndpoint expands to a Service, so the Crossplane ClusterRole of step 3 and the kro ClusterRole of step 11 list services with the other five kinds. KSV-0056 flags the write verbs. Neither role grants Secrets or a wildcard, and each names only the kinds the expansion creates. The Crossplane chart's own ClusterRole already grants every verb on Services (helm template of chart 2.5.0, chapter 11.15), so the lab's role adds no reach there. The finding is the expansion's own scope, accepted by design."
     expired_at: 2027-06-30
+  # The three builder Jobs of chapter 07.08, each in its registered namespace
+  # (p07-08-privileged for rootless BuildKit and buildah, p07-08-baseline for
+  # the Kaniko fork). Each finding is a field the builder needs, shown working
+  # and shown failing when restored in the chapter's step 8 and step 11.
+  - id: KSV-0001
+    paths:
+      - full-guide/07-delivery/08-image-builds-and-registry-operations.md
+    statement: "The rootless BuildKit and buildah Jobs set allowPrivilegeEscalation: true. The user namespace setup runs newuidmap, and the chapter's step 8 shows the BuildKit build failing with 'newuidmap: Could not set caps' when the field is false. The Pods run as UID 1000 with every capability dropped but SETUID and SETGID, in the registered namespace p07-08-privileged (chapter 07.08)."
+    expired_at: 2027-06-30
+  - id: KSV-0030
+    paths:
+      - full-guide/07-delivery/08-image-builds-and-registry-operations.md
+    statement: "The rootless BuildKit and buildah Jobs set seccompProfile Unconfined. BuildKit's rootless guide asks for it so that unshare and mount are allowed, and the chapter's step 8 shows the build failing with RuntimeDefault. Registered namespace p07-08-privileged (chapter 07.08)."
+    expired_at: 2027-06-30
+  - id: KSV-0012
+    paths:
+      - full-guide/07-delivery/08-image-builds-and-registry-operations.md
+    statement: "The Kaniko fork Job runs as root (runAsUser 0), because the chapter's step 11 shows the build failing at 'chown /kaniko/buildcontext: operation not permitted' as UID 65532. Registered namespace p07-08-baseline, which admits it with eight capabilities added (chapter 07.08)."
+    expired_at: 2027-06-30
+  - id: KSV-0014
+    paths:
+      - full-guide/07-delivery/08-image-builds-and-registry-operations.md
+    statement: "The Kaniko fork Job has a writable root filesystem, because Kaniko deletes the root filesystem between stages (DeleteFilesystem in pkg/util/fs_util.go at v1.25.25, cited in chapter 07.08). Registered namespace p07-08-baseline."
+    expired_at: 2027-06-30
