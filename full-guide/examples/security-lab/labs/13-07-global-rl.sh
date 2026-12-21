@@ -18,8 +18,10 @@
 # envoy-gateway-system, labelled restricted first, plus its CRDs and the Gateway
 # API v1.6.1 CRDs that the release bundles), and creates two namespaces labelled
 # restricted: p13-07-app (an echo server, a small Python client, a Gateway and a
-# route) and p13-07-redis (Redis). Every workload carries the section 1
-# baseline, with default-deny ingress NetworkPolicies and explicit allows. Redis
+# route) and p13-07-redis (Redis). The workloads in those two namespaces carry
+# the section 1 baseline, with default-deny ingress NetworkPolicies and explicit
+# allows; envoy-gateway-system, where Envoy Gateway runs the controller, the data
+# plane and the rate limit service, has no NetworkPolicy. Redis
 # keeps its counters in memory only (no save, no append file) and has no
 # password: the policy lets only the rate limit Pods reach it, and the chapter
 # says what production adds. It deletes all of it at the end. A kind node is a
@@ -194,6 +196,15 @@ kubectl -n envoy-gateway-system get cm envoy-gateway-config -o jsonpath='{.data.
 kubectl get crd backendtrafficpolicies.gateway.envoyproxy.io -o jsonpath='{.spec.versions[*].name}{"\n"}'
 CMD
 check 'the rate limit block is in the controller config' last_has 'type: Redis'
+# The rate limit service is made by the controller at start, because the rateLimit
+# block is set, and before any policy exists. Show that, and that this namespace has no NetworkPolicy.
+wait_until 240 kubectl -n envoy-gateway-system wait --for=condition=Available deploy/envoy-ratelimit --timeout=5s
+run <<'CMD'
+kubectl get backendtrafficpolicy -A
+kubectl -n envoy-gateway-system get deploy -l app.kubernetes.io/name=envoy-ratelimit
+kubectl -n envoy-gateway-system get networkpolicy
+CMD
+check 'the rate limit service exists before any policy does' bash -c "grep -q 'No resources found' '$work/last.txt' && grep -q '^envoy-ratelimit  *1/1' '$work/last.txt'"
 
 echo '## step 4: the app namespace: an echo server, a client, a Gateway with two data-plane replicas, one route'
 cat >code/srv.py <<'PY'
