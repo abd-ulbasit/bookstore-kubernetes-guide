@@ -1,0 +1,787 @@
+# Runner recording for 15-day-to-day-production-ops/07-rollback-playbook.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50845739150 (attempt 1)
+# Commit: f4cc93bbcaa5e627ca0ccfe58755b5d52e45fee9
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/15-07-migrations.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 5a: a namespace at restricted, Postgres 16, a 4 million row table
+$ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+docker stats --no-stream --format 'node container before the lab: {{.MemUsage}} memory' "$NODE"
+kubectl config current-context
+kubectl create namespace p15-07-db
+kubectl label namespace p15-07-db pod-security.kubernetes.io/enforce=restricted \
+  pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+kubectl get ns -L pod-security.kubernetes.io/enforce | grep 'NAME\|p15-07'
+node container before the lab: 517.3MiB / 15.61GiB memory
+kind-bookstore
+namespace/p15-07-db created
+namespace/p15-07-db labeled
+NAME                 STATUS   AGE   ENFORCE
+p15-07-db            Active   0s    restricted
+
+$ kubectl create secret generic pg-credentials -n p15-07-db \
+  --from-literal=owner="$OWNER_PW" --from-literal=app="$APP_PW"
+for sa in postgres db-client; do
+  printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: %s, namespace: p15-07-db}\nautomountServiceAccountToken: false\n' "$sa" | kubectl apply -f -
+done
+kubectl apply -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: p15-07-db}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-clients-to-postgres, namespace: p15-07-db}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: postgres}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/component: db-client}}}]
+      ports: [{port: 5432}]
+YAML
+secret/pg-credentials created
+serviceaccount/postgres created
+serviceaccount/db-client created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-clients-to-postgres created
+
+$ kubectl apply -f - <<YAML
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres, namespace: p15-07-db}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: postgres}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: postgres}}
+    spec:
+      serviceAccountName: postgres
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: $POSTGRES
+          args: ["-c", "log_lock_waits=on", "-c", "log_checkpoints=on"]
+          env:
+            - {name: POSTGRES_DB, value: shop}
+            - {name: PGDATA, value: /var/lib/postgresql/data}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: pg-credentials, key: owner}}
+          ports: [{containerPort: 5432, name: pg}]
+          readinessProbe:
+            exec: {command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "shop"]}
+            periodSeconds: 3
+            failureThreshold: 40
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: data
+          emptyDir: {sizeLimit: 3Gi}
+        - {name: run, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: p15-07-db}
+spec:
+  selector: {app.kubernetes.io/name: postgres}
+  ports: [{port: 5432, targetPort: pg}]
+YAML
+kubectl rollout status deployment/postgres -n p15-07-db --timeout=240s
+kubectl exec -n p15-07-db deploy/postgres -- id postgres
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -Atc "SELECT version(); SHOW lock_timeout; SHOW statement_timeout"
+deployment.apps/postgres created
+service/postgres created
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+uid=70(postgres) gid=70(postgres) groups=70(postgres),70(postgres)
+PostgreSQL 16.16 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+0
+0
+
+check ok: Postgres runs as uid 70 and is 16.16
+
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -q -v ON_ERROR_STOP=1 -v app_pw="$APP_PW" <<'SQL'
+CREATE TABLE orders (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  customer_id int  NOT NULL,
+  total_cents int  NOT NULL,
+  status      text NOT NULL,
+  created_at  timestamptz NOT NULL);
+INSERT INTO orders (customer_id, total_cents, status, created_at)
+SELECT (random() * 100000)::int, (random() * 10000)::int, 'shipped', now() - g * interval '1 second'
+FROM generate_series(1, 4000000) g;
+VACUUM ANALYZE orders;
+CREATE ROLE app LOGIN PASSWORD :'app_pw';
+GRANT SELECT, INSERT ON orders TO app;
+-- what each experiment records: the writer's own timestamps, from the row id i0
+-- taken just before the change to t1 just after it
+CREATE TABLE lab_results (step text, seconds numeric, writes bigint, longest_gap_ms numeric);
+CREATE FUNCTION writer_report(i0 bigint, t0 timestamptz, t1 timestamptz)
+RETURNS TABLE(seconds numeric, writes bigint, longest_gap_ms numeric) LANGUAGE sql STABLE AS $$
+  WITH r AS (
+    SELECT created_at, created_at - lag(created_at) OVER (ORDER BY id) AS gap
+    FROM orders WHERE id >= i0 AND created_at < t1 + interval '5 seconds')
+  SELECT round(extract(epoch FROM t1 - t0)::numeric, 2),
+         count(*) FILTER (WHERE created_at > t0 AND created_at <= t1),
+         round(max(extract(epoch FROM gap)) * 1000)::numeric
+  FROM r $$;
+SQL
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c \
+  "SELECT count(*) AS rows, pg_size_pretty(pg_table_size('orders')) AS table_size, pg_size_pretty(pg_indexes_size('orders')) AS indexes FROM orders"
+  rows   | table_size | indexes 
+---------+------------+---------
+ 4000000 | 230 MB     | 86 MB
+(1 row)
+
+
+check ok: the table holds 4 million rows and the app role exists
+
+## step 5b: a steady writer, and its rate with nothing running
+$ kubectl apply -f - <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: writer-sql, namespace: p15-07-db}
+data:
+  writer.sql: |
+    INSERT INTO orders (customer_id, total_cents, status, created_at)
+    VALUES ((random() * 100000)::int, (random() * 10000)::int, 'new', clock_timestamp());
+    \watch 0.05
+YAML
+kubectl apply -f - <<YAML
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: writer, namespace: p15-07-db}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: writer}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: writer, app.kubernetes.io/component: db-client}
+    spec:
+      serviceAccountName: db-client
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: $POSTGRES
+          command: ["psql", "-X", "-q", "-o", "/dev/null", "-f", "/sql/writer.sql"]
+          env:
+            - {name: PGHOST, value: postgres}
+            - {name: PGDATABASE, value: shop}
+            - {name: PGUSER, value: app}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: pg-credentials, key: app}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: sql, mountPath: /sql}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: sql
+          configMap: {name: writer-sql}
+        - {name: tmp, emptyDir: {}}
+YAML
+kubectl rollout status deployment/writer -n p15-07-db --timeout=120s
+configmap/writer-sql created
+deployment.apps/writer created
+Waiting for deployment "writer" rollout to finish: 0 of 1 updated replicas are available...
+deployment "writer" successfully rolled out
+
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+SELECT max(id) AS i0, clock_timestamp() AS t0 FROM orders \gset
+SELECT pg_sleep(10) \g /dev/null
+SELECT clock_timestamp() AS t1 \gset
+INSERT INTO lab_results SELECT '5b baseline', * FROM writer_report(:i0, :'t0', :'t1') RETURNING *;
+SQL
+    step     | seconds | writes | longest_gap_ms 
+-------------+---------+--------+----------------
+ 5b baseline |   10.00 |    200 |             50
+(1 row)
+
+INSERT 0 1
+
+check ok: the writer inserts at a steady rate (at least 100 rows in 10 seconds)
+
+## step 5c: a plain CREATE INDEX, and the writer waits for it
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X > "$work/plain.out" 2>&1 <<'SQL' &
+SELECT max(id) AS i0, clock_timestamp() AS t0 FROM orders \gset
+CREATE INDEX orders_customer_idx ON orders (customer_id);
+SELECT clock_timestamp() AS t1 \gset
+SELECT pg_sleep(2) \g /dev/null
+INSERT INTO lab_results SELECT '5c plain index', * FROM writer_report(:i0, :'t0', :'t1') RETURNING *;
+SQL
+for i in $(seq 1 100); do   # wait until the build holds its lock
+  [ "$(kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -Atc "SELECT count(*) FROM pg_locks WHERE relation = 'orders'::regclass AND mode = 'ShareLock'")" != 0 ] && break
+  sleep 0.2
+done
+sleep 0.5
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT l.mode, l.granted, a.usename, left(a.query, 44) AS query FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.backend_type = 'client backend' AND l.relation = 'orders'::regclass AND l.mode IN ('ShareLock', 'RowExclusiveLock') ORDER BY l.granted DESC"
+wait
+cat "$work/plain.out"
+kubectl logs -n p15-07-db deploy/postgres | grep -m1 'still waiting for RowExclusiveLock'
+       mode       | granted | usename  |                    query                     
+------------------+---------+----------+----------------------------------------------
+ ShareLock        | t       | postgres | CREATE INDEX orders_customer_idx ON orders (
+ RowExclusiveLock | f       | app      | INSERT INTO orders (customer_id, total_cents
+(2 rows)
+
+CREATE INDEX
+      step      | seconds | writes | longest_gap_ms 
+----------------+---------+--------+----------------
+ 5c plain index |    1.58 |      0 |           1581
+(1 row)
+
+INSERT 0 1
+2026-12-21 16:27:42.421 UTC [191] LOG:  process 191 still waiting for RowExclusiveLock on relation 16386 of database 16384 after 1000.053 ms at character 13
+
+check ok: the writer waited on the build (a RowExclusiveLock request was not granted, and the server logged it)
+check ok: writes during the plain build fell below a tenth of the baseline rate
+check ok: the writer stopped for more than a second
+
+## step 5d: the same index with CONCURRENTLY, and what it cannot do
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+DROP INDEX CONCURRENTLY orders_customer_idx;
+SELECT max(id) AS i0, clock_timestamp() AS t0 FROM orders \gset
+CREATE INDEX CONCURRENTLY orders_customer_idx ON orders (customer_id);
+SELECT clock_timestamp() AS t1 \gset
+SELECT pg_sleep(2) \g /dev/null
+INSERT INTO lab_results SELECT '5d concurrent index', * FROM writer_report(:i0, :'t0', :'t1') RETURNING *;
+SELECT indexrelid::regclass AS index, indisvalid FROM pg_index WHERE indrelid = 'orders'::regclass ORDER BY 1;
+SQL
+DROP INDEX
+CREATE INDEX
+        step         | seconds | writes | longest_gap_ms 
+---------------------+---------+--------+----------------
+ 5d concurrent index |    2.30 |     45 |            137
+(1 row)
+
+INSERT 0 1
+        index        | indisvalid 
+---------------------+------------
+ orders_pkey         | t
+ orders_customer_idx | t
+(2 rows)
+
+
+check ok: writes went on during the concurrent build, at over half the baseline rate
+check ok: the longest pause in writes stayed under a second
+check ok: the index is valid
+# deliberate: a migration tool that wraps every file in a transaction cannot run this
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+BEGIN;
+CREATE INDEX CONCURRENTLY orders_status_idx ON orders (status);
+ROLLBACK;
+SQL
+BEGIN
+ROLLBACK
+ERROR:  CREATE INDEX CONCURRENTLY cannot run inside a transaction block
+
+
+## step 5e: statement_timeout cancels a concurrent build and leaves an INVALID index
+# deliberate: half a second is too short for the build
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+SET statement_timeout = '500ms';
+CREATE INDEX CONCURRENTLY orders_created_idx ON orders (created_at);
+RESET statement_timeout;
+SELECT indexrelid::regclass AS index, indisvalid FROM pg_index WHERE indrelid = 'orders'::regclass ORDER BY 1;
+SQL
+SET
+ERROR:  canceling statement due to statement timeout
+RESET
+        index        | indisvalid 
+---------------------+------------
+ orders_pkey         | t
+ orders_customer_idx | t
+ orders_created_idx  | f
+(3 rows)
+
+
+check ok: the cancelled build left an invalid index
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+DROP INDEX CONCURRENTLY orders_created_idx;
+CREATE INDEX CONCURRENTLY orders_created_idx ON orders (created_at);
+SELECT indexrelid::regclass AS index, indisvalid FROM pg_index WHERE indrelid = 'orders'::regclass ORDER BY 1;
+SQL
+DROP INDEX
+CREATE INDEX
+        index        | indisvalid 
+---------------------+------------
+ orders_pkey         | t
+ orders_customer_idx | t
+ orders_created_idx  | t
+(3 rows)
+
+
+check ok: dropped and rebuilt: every index is valid
+
+## step 5f: an ALTER TABLE that queues behind a long query, with and without lock_timeout
+# a reader starts a long query; the ALTER TABLE has no lock_timeout
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+SELECT max(id) AS i0, clock_timestamp() AS t0 FROM orders \gset
+ALTER TABLE orders ADD COLUMN note text;
+SELECT clock_timestamp() AS t1 \gset
+SELECT pg_sleep(2) \g /dev/null
+INSERT INTO lab_results SELECT '5f no lock_timeout', * FROM writer_report(:i0, :'t0', :'t1') RETURNING *;
+SQL
+ALTER TABLE
+        step        | seconds | writes | longest_gap_ms 
+--------------------+---------+--------+----------------
+ 5f no lock_timeout |    7.91 |      1 |           7919
+(1 row)
+
+INSERT 0 1
+
+check ok: a metadata-only ALTER TABLE waited behind the reader and the writer waited behind it (a pause over 4 seconds)
+# deliberate: the same change with lock_timeout = 1s gives up while the reader is still running
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+SELECT max(id) AS i0, clock_timestamp() AS t0 FROM orders \gset
+SET lock_timeout = '1s';
+ALTER TABLE orders ADD COLUMN note2 text;
+RESET lock_timeout;
+SELECT clock_timestamp() AS t1 \gset
+SELECT pg_sleep(2) \g /dev/null
+INSERT INTO lab_results SELECT '5f lock_timeout 1s', * FROM writer_report(:i0, :'t0', :'t1') RETURNING *;
+SQL
+SET
+ERROR:  canceling statement due to lock timeout
+RESET
+        step        | seconds | writes | longest_gap_ms 
+--------------------+---------+--------+----------------
+ 5f lock_timeout 1s |    1.00 |      1 |           1024
+(1 row)
+
+INSERT 0 1
+
+check ok: with lock_timeout the writer paused for about a second, not the reader's eight
+# the reader has finished: the retry goes through, and the two scratch columns go
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+SET lock_timeout = '1s';
+ALTER TABLE orders ADD COLUMN note2 text;
+ALTER TABLE orders DROP COLUMN note, DROP COLUMN note2;
+SQL
+SET
+ALTER TABLE
+ALTER TABLE
+
+check ok: the retry succeeded and the scratch columns are gone
+
+## step 5g: a constant default is metadata, a volatile default rewrites the table
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+SELECT pg_relation_filenode('orders') AS f0 \gset
+SELECT max(id) AS i0, clock_timestamp() AS t0 FROM orders \gset
+ALTER TABLE orders ADD COLUMN channel text DEFAULT 'web';
+SELECT clock_timestamp() AS t1 \gset
+SELECT :f0 AS filenode_before, pg_relation_filenode('orders') AS filenode_after;
+SELECT pg_sleep(2) \g /dev/null
+INSERT INTO lab_results SELECT '5g constant default', * FROM writer_report(:i0, :'t0', :'t1') RETURNING *;
+SQL
+ALTER TABLE
+ filenode_before | filenode_after 
+-----------------+----------------
+           16386 |          16386
+(1 row)
+
+        step         | seconds | writes | longest_gap_ms 
+---------------------+---------+--------+----------------
+ 5g constant default |    0.00 |      0 |             50
+(1 row)
+
+INSERT 0 1
+
+check ok: the constant default kept the same file (no rewrite) and took under a second
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+SELECT pg_relation_filenode('orders') AS f0 \gset
+SELECT max(id) AS i0, clock_timestamp() AS t0 FROM orders \gset
+ALTER TABLE orders ADD COLUMN touched_at timestamptz DEFAULT clock_timestamp();
+SELECT clock_timestamp() AS t1 \gset
+SELECT :f0 AS filenode_before, pg_relation_filenode('orders') AS filenode_after;
+SELECT pg_sleep(2) \g /dev/null
+INSERT INTO lab_results SELECT '5g volatile default', * FROM writer_report(:i0, :'t0', :'t1') RETURNING *;
+ALTER TABLE orders DROP COLUMN touched_at;
+SQL
+ALTER TABLE
+ filenode_before | filenode_after 
+-----------------+----------------
+           16386 |          16411
+(1 row)
+
+        step         | seconds | writes | longest_gap_ms 
+---------------------+---------+--------+----------------
+ 5g volatile default |   11.67 |      3 |          11648
+(1 row)
+
+INSERT 0 1
+ALTER TABLE
+
+check ok: the volatile default stopped the writer for more than a second
+check ok: the volatile default took longer than the constant one
+
+## step 5h: expand, dual write, then a backfill in batches
+$ kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "ALTER TABLE orders ADD COLUMN total_eur_cents int"
+kubectl apply -f - <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: writer-sql, namespace: p15-07-db}
+data:
+  writer.sql: |
+    INSERT INTO orders (customer_id, total_cents, total_eur_cents, status, created_at)
+    SELECT (random() * 100000)::int, t, t * 92 / 100, 'new', clock_timestamp()
+    FROM (SELECT (random() * 10000)::int AS t) AS s;
+    \watch 0.05
+YAML
+kubectl rollout restart deployment/writer -n p15-07-db
+kubectl rollout status deployment/writer -n p15-07-db --timeout=120s
+ALTER TABLE
+configmap/writer-sql configured
+deployment.apps/writer restarted
+Waiting for deployment "writer" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "writer" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "writer" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "writer" rollout to finish: 0 of 1 updated replicas are available...
+deployment "writer" successfully rolled out
+
+$ kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT count(*) FILTER (WHERE total_eur_cents IS NULL) AS rows_to_backfill, count(*) FILTER (WHERE total_eur_cents IS NOT NULL) AS rows_written_by_new_code, max(id) FILTER (WHERE total_eur_cents IS NULL) AS last_old_row, pg_size_pretty(pg_table_size('orders')) AS table_size FROM orders"
+LW0=$(kubectl logs -n p15-07-db deploy/postgres | grep -c 'still waiting'); CP0=$(kubectl logs -n p15-07-db deploy/postgres | grep -c 'checkpoint starting')
+MAXID=$(kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -Atc "SELECT max(id) FROM orders WHERE total_eur_cents IS NULL")
+M=$(kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -Atc "SELECT max(id) || '|' || clock_timestamp() FROM orders")
+I0=${M%%|*}; T0=${M#*|}
+for lo in $(seq 0 500000 "$MAXID"); do
+  kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -Atc "UPDATE orders SET total_eur_cents = total_cents * 92 / 100 WHERE id > $lo AND id <= $lo + 500000 AND total_eur_cents IS NULL" | sed "s/^/batch from id $lo: /"
+done
+T1=$(kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -Atc "SELECT clock_timestamp()")
+sleep 2
+echo "lock waits logged during the backfill: $(( $(kubectl logs -n p15-07-db deploy/postgres | grep -c 'still waiting') - LW0 )); checkpoints started: $(( $(kubectl logs -n p15-07-db deploy/postgres | grep -c 'checkpoint starting') - CP0 ))"
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "INSERT INTO lab_results SELECT '5h backfill', * FROM writer_report($I0, '$T0', '$T1') RETURNING *"
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT count(*) FILTER (WHERE total_eur_cents IS NULL) AS rows_left_to_backfill, pg_size_pretty(pg_table_size('orders')) AS table_size, (SELECT n_dead_tup FROM pg_stat_user_tables WHERE relname = 'orders') AS dead_row_versions FROM orders"
+ rows_to_backfill | rows_written_by_new_code | last_old_row | table_size 
+------------------+--------------------------+--------------+------------
+          4000730 |                       14 |      4000730 | 323 MB
+(1 row)
+
+batch from id 0: UPDATE 500000
+batch from id 500000: UPDATE 500000
+batch from id 1000000: UPDATE 500000
+batch from id 1500000: UPDATE 500000
+batch from id 2000000: UPDATE 500000
+batch from id 2500000: UPDATE 500000
+batch from id 3000000: UPDATE 500000
+batch from id 3500000: UPDATE 500000
+batch from id 4000000: UPDATE 730
+lock waits logged during the backfill: 0; checkpoints started: 4
+    step     | seconds | writes | longest_gap_ms 
+-------------+---------+--------+----------------
+ 5h backfill |   48.06 |    950 |           1149
+(1 row)
+
+INSERT 0 1
+ rows_left_to_backfill | table_size | dead_row_versions 
+-----------------------+------------+-------------------
+                     0 | 615 MB     |           4000682
+(1 row)
+
+
+$ kubectl exec -n p15-07-db deploy/postgres -- df -h /dev/shm
+# without PARALLEL 0 the vacuum failed here: its workers' shared memory did not fit in /dev/shm
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "VACUUM (ANALYZE, PARALLEL 0) orders"
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT pg_size_pretty(pg_table_size('orders')) AS table_size, (SELECT n_dead_tup FROM pg_stat_user_tables WHERE relname = 'orders') AS dead_row_versions"
+Filesystem                Size      Used Available Use% Mounted on
+shm                      64.0M      1.0M     63.0M   2% /dev/shm
+VACUUM
+ table_size | dead_row_versions 
+------------+-------------------
+ 615 MB     |                 0
+(1 row)
+
+
+check ok: the vacuum cleared the dead row versions the backfill left
+check ok: no row is left without the new column
+check ok: the writer kept its rate through the backfill and no pause came near the eight seconds of a lock queue
+check ok: the backfill caused no lock wait of a second or more (the server logged none)
+
+## step 5i: NOT NULL, a plain SET NOT NULL against CHECK ... NOT VALID then VALIDATE
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+SELECT max(id) AS i0, clock_timestamp() AS t0 FROM orders \gset
+ALTER TABLE orders ALTER COLUMN channel SET NOT NULL;
+SELECT clock_timestamp() AS t1 \gset
+SELECT pg_sleep(2) \g /dev/null
+INSERT INTO lab_results SELECT '5i plain set not null', * FROM writer_report(:i0, :'t0', :'t1') RETURNING *;
+SQL
+ALTER TABLE
+         step          | seconds | writes | longest_gap_ms 
+-----------------------+---------+--------+----------------
+ 5i plain set not null |    0.39 |      0 |            395
+(1 row)
+
+INSERT 0 1
+
+$ kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
+\timing on
+SELECT max(id) AS i0, clock_timestamp() AS t0 FROM orders \gset
+ALTER TABLE orders ADD CONSTRAINT total_eur_not_null CHECK (total_eur_cents IS NOT NULL) NOT VALID;
+SELECT conname, convalidated FROM pg_constraint WHERE conrelid = 'orders'::regclass AND contype = 'c';
+ALTER TABLE orders VALIDATE CONSTRAINT total_eur_not_null;
+SELECT conname, convalidated FROM pg_constraint WHERE conrelid = 'orders'::regclass AND contype = 'c';
+ALTER TABLE orders ALTER COLUMN total_eur_cents SET NOT NULL;
+ALTER TABLE orders DROP CONSTRAINT total_eur_not_null;
+\timing off
+SELECT clock_timestamp() AS t1 \gset
+SELECT pg_sleep(2) \g /dev/null
+INSERT INTO lab_results SELECT '5i check route', * FROM writer_report(:i0, :'t0', :'t1') RETURNING *;
+SQL
+Timing is on.
+Time: 1.910 ms
+ALTER TABLE
+Time: 3.632 ms
+      conname       | convalidated 
+--------------------+--------------
+ total_eur_not_null | f
+(1 row)
+
+Time: 2.143 ms
+ALTER TABLE
+Time: 354.965 ms
+      conname       | convalidated 
+--------------------+--------------
+ total_eur_not_null | t
+(1 row)
+
+Time: 0.319 ms
+ALTER TABLE
+Time: 0.627 ms
+ALTER TABLE
+Time: 2.083 ms
+Timing is off.
+      step      | seconds | writes | longest_gap_ms 
+----------------+---------+--------+----------------
+ 5i check route |    0.36 |      7 |             50
+(1 row)
+
+INSERT 0 1
+
+check ok: the plain SET NOT NULL scanned the table with the writer locked out for over 150 ms
+check ok: the check route kept the writer going: no pause over half a second
+check ok: both columns are NOT NULL and no helper constraint is left
+
+## step 5j: migrations as a Job before the rollout, not an init container in every replica
+# deliberate: the app role has no DDL rights, so an init container that carries the app credentials cannot migrate
+$ kubectl exec -n p15-07-db deploy/postgres -- psql -U app -d shop -X -c "ALTER TABLE orders ADD COLUMN shipped_at timestamptz"
+ERROR:  must be owner of table orders
+command terminated with exit code 1
+
+check ok: the app role does not own the table
+$ kubectl apply -f - <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: migrations, namespace: p15-07-db}
+data:
+  bare.sh: |
+    psql -X -v ON_ERROR_STOP=1 -c "ALTER TABLE orders ADD COLUMN shipped_at timestamptz"
+  guarded.sh: |
+    psql -X -v ON_ERROR_STOP=1 <<'SQL'
+    SELECT pg_advisory_lock(15070);
+    CREATE TABLE IF NOT EXISTS schema_migrations (version text PRIMARY KEY);
+    SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '0008') AS todo \gset
+    \if :todo
+      ALTER TABLE orders ADD COLUMN packed_at timestamptz;
+      INSERT INTO schema_migrations VALUES ('0008');
+      \echo applied 0008
+    \else
+      \echo 0008 already applied, nothing to do
+    \endif
+    SQL
+YAML
+cat > "$work/job.yaml" <<YAML
+apiVersion: batch/v1
+kind: Job
+metadata: {name: migrate-guarded, namespace: p15-07-db}
+spec:
+  completionMode: Indexed
+  completions: 3          # three replicas, each of which would run an init container
+  parallelism: 3
+  backoffLimitPerIndex: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: migrate, app.kubernetes.io/component: db-client}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: db-client
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: $POSTGRES
+          command: ["sh", "/migrations/guarded.sh"]
+          env:
+            - {name: PGHOST, value: postgres}
+            - {name: PGDATABASE, value: shop}
+            - {name: PGUSER, value: postgres}
+            - {name: PGOPTIONS, value: "-c lock_timeout=3s -c statement_timeout=60s"}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: pg-credentials, key: owner}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: migrations, mountPath: /migrations}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: migrations
+          configMap: {name: migrations}
+        - {name: tmp, emptyDir: {}}
+YAML
+cat "$work/job.yaml"
+configmap/migrations created
+apiVersion: batch/v1
+kind: Job
+metadata: {name: migrate-guarded, namespace: p15-07-db}
+spec:
+  completionMode: Indexed
+  completions: 3          # three replicas, each of which would run an init container
+  parallelism: 3
+  backoffLimitPerIndex: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: migrate, app.kubernetes.io/component: db-client}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: db-client
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          command: ["sh", "/migrations/guarded.sh"]
+          env:
+            - {name: PGHOST, value: postgres}
+            - {name: PGDATABASE, value: shop}
+            - {name: PGUSER, value: postgres}
+            - {name: PGOPTIONS, value: "-c lock_timeout=3s -c statement_timeout=60s"}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: pg-credentials, key: owner}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: migrations, mountPath: /migrations}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: migrations
+          configMap: {name: migrations}
+        - {name: tmp, emptyDir: {}}
+
+# deliberate: the unguarded script, run by three Pods at once
+$ sed 's/migrate-guarded/migrate-bare/; s#/migrations/guarded.sh#/migrations/bare.sh#' "$work/job.yaml" | kubectl apply -f -
+kubectl wait -n p15-07-db --for=condition=Failed job/migrate-bare --timeout=150s
+kubectl get job migrate-bare -n p15-07-db -o jsonpath='succeeded={.status.succeeded} failed={.status.failed} completedIndexes={.status.completedIndexes} failedIndexes={.status.failedIndexes}{"\n"}'
+kubectl logs -n p15-07-db -l job-name=migrate-bare --tail=2 | sort | uniq -c
+job.batch/migrate-bare created
+job.batch/migrate-bare condition met
+succeeded=1 failed=2 completedIndexes=2 failedIndexes=0,1
+      1 ALTER TABLE
+      2 ERROR:  column "shipped_at" of relation "orders" already exists
+
+check ok: the unguarded run: one Pod migrated, two failed
+$ kubectl apply -f "$work/job.yaml"
+kubectl wait -n p15-07-db --for=condition=Complete job/migrate-guarded --timeout=150s
+kubectl get job migrate-guarded -n p15-07-db -o jsonpath='succeeded={.status.succeeded} failed={.status.failed} completedIndexes={.status.completedIndexes}{"\n"}'
+kubectl logs -n p15-07-db -l job-name=migrate-guarded --tail=2 | sort | uniq -c
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -c "SELECT version FROM schema_migrations"
+job.batch/migrate-guarded created
+job.batch/migrate-guarded condition met
+succeeded=3 failed= completedIndexes=0-2
+      2 0008 already applied, nothing to do
+      1 CREATE TABLE
+      1 INSERT 0 1
+      1 NOTICE:  relation "schema_migrations" already exists, skipping
+      1 applied 0008
+ version 
+---------
+ 0008
+(1 row)
+
+
+check ok: the guarded run: three Pods succeeded, one migration recorded
+check ok: the guarded column exists once
+
+## step 5k: the footprint
+$ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
+cat /proc/pressure/memory 2>/dev/null || true  # the host's memory pressure; Linux only
+node container: 778.9MiB / 15.61GiB memory, 23.01% cpu
+some avg10=0.00 avg60=0.00 avg300=0.00 total=217976
+full avg10=0.00 avg60=0.00 avg300=0.00 total=216638
+
+$ for d in postgres writer; do
+  kubectl exec -n p15-07-db deploy/$d -- sh -c 'cat /sys/fs/cgroup/memory.current; grep -E "^(anon|file|shmem) " /sys/fs/cgroup/memory.stat' |
+    awk -v n="$d" 'NR == 1 {printf "%s: %.0f MiB in the cgroup", n, $1 / 1048576} NR > 1 {printf ", %s %.0f MiB", $1, $2 / 1048576} END {print ""}'
+done
+kubectl exec -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X -Atc "SELECT 'database size: ' || pg_size_pretty(pg_database_size('shop'))"
+kubectl get pods -n p15-07-db -o jsonpath='{range .items[*]}{.spec.containers[0].image}{" uid="}{.spec.securityContext.runAsUser}{"\n"}{end}' | sort | uniq -c
+postgres: 1020 MiB in the cgroup, anon 6 MiB, file 987 MiB, shmem 141 MiB
+writer: 3 MiB in the cgroup, anon 1 MiB, file 0 MiB, shmem 0 MiB
+database size: 1021 MB
+      8 postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 uid=70
+
+check ok: every Pod runs the pinned image by digest
+
+## step 5l: tear down what the lab created
+$ kubectl delete namespace p15-07-db --wait=true
+kubectl get ns --no-headers | grep -c '^p15-07-' || true
+namespace "p15-07-db" deleted
+0
+
+## done: 29 checks passed, 0 failed
