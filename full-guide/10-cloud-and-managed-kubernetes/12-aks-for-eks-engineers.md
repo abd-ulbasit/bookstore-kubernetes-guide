@@ -83,7 +83,7 @@ dates.
 
 | Threat | Control this chapter teaches | Where it goes deeper |
 |---|---|---|
-| Kubenet retires on 2028-03-31 ([configure kubenet](https://learn.microsoft.com/en-us/azure/aks/configure-kubenet), 2026-07-31) | Move each cluster to Azure CNI Overlay before that date. Check the network plugin on every cluster now | [10.04](04-cloud-networking-and-load-balancing.md), and the IP plan in chapter 10.10 <!-- link-later: 10.10 --> |
+| Kubenet retires on 2028-03-31 ([configure kubenet](https://learn.microsoft.com/en-us/azure/aks/configure-kubenet), 2026-07-31) | Move each cluster to Azure CNI Overlay before that date. Check the network plugin on every cluster now | [10.04](04-cloud-networking-and-load-balancing.md), and the IP plan in chapter [10.10](10-cloud-foundations-accounts-access-and-addresses.md) |
 | Unaudited local admin credential ([local accounts](https://learn.microsoft.com/en-us/azure/aks/local-accounts), 2026-04-23) | Disable local accounts. The `--admin` path stays open even with Entra integration, so give admin access through an Entra admin group | [10.03](03-cloud-identity.md) |
 | Azure Kubernetes Service RBAC Writer can read Secrets ([manage Azure RBAC](https://learn.microsoft.com/en-us/azure/aks/manage-azure-rbac), 2026-08-18) | Grant Reader by default, with the Cluster User Role so the user can fetch a kubeconfig. Reader cannot see Secrets. Writer can read them and run Pods as any ServiceAccount in the namespace, so grant Writer only where it is needed | [05.01](../05-security/01-authn-authz-rbac.md) |
 | Public API server whose traffic goes through the outbound type ([egress outbound type](https://learn.microsoft.com/en-us/azure/aks/egress-outboundtype), 2026-10-08) | Use a private cluster, or API server VNet integration. In a non-private cluster AKS routes API server traffic through the outbound type | [10.04](04-cloud-networking-and-load-balancing.md) |
@@ -380,7 +380,7 @@ address in the range.
 The service CIDR has to be smaller than /12, and 10.96.0.0/16 is. The
 `dns_service_ip` argument must be set together with `service_cidr`.
 
-The IP plan script in chapter 10.10 <!-- link-later: 10.10 --> turns this
+The IP plan script in chapter [10.10](10-cloud-foundations-accounts-access-and-addresses.md) turns this
 arithmetic into a plan for a real set of ranges. The EKS side of the same
 arithmetic is in [10.04](04-cloud-networking-and-load-balancing.md).
 
