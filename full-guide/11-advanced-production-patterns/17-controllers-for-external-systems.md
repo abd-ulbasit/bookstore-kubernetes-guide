@@ -692,7 +692,8 @@ recording. Lines the script trimmed are marked `# ...`.
   two final images are built `FROM scratch` and run as 65532.
 - **Where it ran:** a GitHub-hosted runner, Ubuntu 26.04.1, 4 vCPU, about
   15 GiB of memory, Docker 29.4.2. The run is [the Actions run][run], attempt 1,
-  the third of three runs. The transcript header says "Runner recording".
+  the fourth run, after the Role change described below. The transcript header
+  says "Runner recording".
 - **How to run it:** from a clone of the repository, on a machine you own,
   with Docker, kubectl and curl installed, run
   `bash full-guide/examples/security-lab/labs/11-17.sh`. It never reaches a
@@ -732,8 +733,8 @@ recording. Lines the script trimmed are marked `# ...`.
   image store.
 - **Files:** `labs/11-17.sh`, `evidence/11-17.txt` and
   `examples/external-controller/`.
-- **Footprint:** the node container used 635.9 MiB of 15.33 GiB at the end of
-  the recording, and its peak was 635 MiB over 41 samples taken 5 seconds
+- **Footprint:** the node container used 636.4 MiB of 15.33 GiB at the end of
+  the recording, and its peak was 634 MiB over 37 samples taken 5 seconds
   apart. The pressure stall information for memory read 0.00 on every
   average. The two images are 44.7 MB and 8.99 MB. The job took about 7
   minutes. Step 18 shows the commands.
@@ -1627,10 +1628,10 @@ apilog 'POST|buckets/bkt-1' | head -12
 
 <!-- gate: output -->
 ```text
-16:35:35.621 method=POST path=/v1/buckets status=202 note="created op-1 bkt-1 key=\"<uid>-0\""
-16:35:38.635 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
-16:35:39.642 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
-16:35:40.643 method=GET path=/v1/buckets/bkt-1 status=200 note=""
+18:08:32.580 method=POST path=/v1/buckets status=202 note="created op-1 bkt-1 key=\"<uid>-0\""
+18:08:35.594 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
+18:08:36.600 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
+18:08:37.601 method=GET path=/v1/buckets/bkt-1 status=200 note=""
 ```
 
 The key in the POST is the controller's own. `apilog` replaces its UUID with
@@ -1767,7 +1768,7 @@ kubectl -n $CTL get pod -l app=bucket-controller -o custom-columns='POD:.metadat
 ```text
 crash hook: the create was accepted and the status is not written; exiting
 POD                                 RESTARTS
-bucket-controller-7db7ff669-c98s2   1
+bucket-controller-7db7ff669-dz85w   1
 ```
 
 ```bash
@@ -1791,10 +1792,10 @@ apilog 'created|matched' | tail -4
 
 <!-- gate: output -->
 ```text
-16:35:43.397 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
-16:35:43.398 method=POST path=/v1/buckets status=202 note="created op-2 bkt-3 key=\"\""
-16:35:44.581 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
-16:35:44.581 method=POST path=/v1/buckets status=202 note="created op-3 bkt-4 key=\"\""
+18:08:40.340 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
+18:08:40.341 method=POST path=/v1/buckets status=202 note="created op-2 bkt-3 key=\"\""
+18:08:41.524 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
+18:08:41.525 method=POST path=/v1/buckets status=202 note="created op-3 bkt-4 key=\"\""
 ```
 
 Two buckets now carry the same tag. The first controller looked up the tag,
@@ -1902,7 +1903,7 @@ kubectl -n $CTL get pod -l app=bucket-controller -o custom-columns='POD:.metadat
 ```text
 crash hook: the create was accepted and the status is not written; exiting
 POD                                  RESTARTS
-bucket-controller-79b548c9cd-x66s8   1
+bucket-controller-79b548c9cd-pqg57   1
 ```
 
 ```bash
@@ -1929,9 +1930,9 @@ apilog 'created|replay|matched' | tail -4
 
 <!-- gate: output -->
 ```text
-16:36:09.439 method=POST path=/v1/buckets status=202 note="created op-7 bkt-5 key=\"<uid>-0\""
+18:09:06.387 method=POST path=/v1/buckets status=202 note="created op-7 bkt-5 key=\"<uid>-0\""
 # ...
-16:36:10.629 method=POST path=/v1/buckets status=202 note="replay of key <uid>-0: op-7 bkt-5"
+18:09:07.575 method=POST path=/v1/buckets status=202 note="replay of key <uid>-0: op-7 bkt-5"
 ```
 
 The API did not make a second bucket. It returned the operation it already
@@ -2012,8 +2013,8 @@ admin GET /admin/stats
 
 <!-- gate: output -->
 ```text
-all 12 Ready after 29 seconds
-requests=147 creates=12 replays=0 deletes=0 401=0 429=64 500=6 503=0
+all 12 Ready after 16 seconds
+requests=115 creates=12 replays=0 deletes=0 401=0 429=51 500=4 503=0
 ```
 
 The `spread` helper finds the bucket or operation URL the API refused most,
@@ -2025,15 +2026,14 @@ spread
 
 <!-- gate: output -->
 ```text
-refused most: /v1/operations/op-15
-  16:36:45.702  +0.00s
-  16:36:46.015  +0.31s
-  16:36:46.651  +0.64s
-  16:36:47.670  +1.02s
-  16:36:50.178  +2.51s
+refused most: /v1/operations/op-14
+  18:09:32.457  +0.00s
+  18:09:32.832  +0.38s
+  18:09:33.532  +0.70s
+  18:09:35.120  +1.59s
 ```
 
-Each refusal of that URL came 0.31, 0.64, 1.02 and 2.51 seconds after the one
+Each refusal of that URL came 0.38, 0.70 and 1.59 seconds after the one
 before it. The gaps grow, which is what a per-item exponential backoff with
 jitter does. The numbers vary from run to run, and the recording is the source
 of these. The controller's events count what it saw:
@@ -2044,10 +2044,10 @@ kubectl -n $APPS get events -o custom-columns='REASON:.reason' --no-headers | so
 
 <!-- gate: output -->
 ```text
-     34 RateLimited
+     33 RateLimited
      15 Ready
      15 Created
-      6 CloudError
+      4 CloudError
       2 Deleted
 ```
 
@@ -2095,8 +2095,8 @@ admin GET /admin/stats
 
 <!-- gate: output -->
 ```text
-all 12 Ready after 13 seconds
-requests=939 creates=12 replays=0 deletes=0 401=0 429=888 500=6 503=0
+all 12 Ready after 14 seconds
+requests=1001 creates=12 replays=0 deletes=0 401=0 429=945 500=7 503=0
 ```
 
 ```bash
@@ -2105,13 +2105,13 @@ spread
 
 <!-- gate: output -->
 ```text
-refused most: /v1/operations/op-62
-  16:37:19.606  +0.00s
-  16:37:19.710  +0.10s
-  16:37:19.811  +0.10s
+refused most: /v1/operations/op-65
+  18:09:54.479  +0.00s
+  18:09:54.584  +0.11s
+  18:09:54.684  +0.10s
 # ...
-  16:37:20.215  +0.10s
-  16:37:20.316  +0.10s
+  18:09:55.087  +0.10s
+  18:09:55.188  +0.10s
 ```
 
 The same URL was refused again every 0.10 s. The loop asks again as soon as
@@ -2133,18 +2133,18 @@ deployment "bucket-controller" successfully rolled out
 
 | Run | Ready after | Requests | 429s | 500s |
 |---|---|---|---|---|
-| Backoff on | 29 s | 147 | 64 | 6 |
-| Backoff off (retry after 100 ms) | 13 s | 939 | 888 | 6 |
+| Backoff on | 16 s | 115 | 51 | 4 |
+| Backoff off (retry after 100 ms) | 14 s | 1001 | 945 | 7 |
 
-The rows are the recording shown here, which is the slowest of three runs on
-the runner. With the backoff on, the three runs were Ready after 16, 21 and 29
-seconds, with 115, 142 and 147 requests, 55 to 68 429s and 3 to 6 500s. With
-it off they took 13 to 14 seconds and 875 to 1077 requests. The comparison
-holds across all three: the backoff run is slower and sends between a sixth
-and a ninth of the requests.
+The rows are the recording shown here, the fourth run on the runner. With the
+backoff on, the four runs were Ready after 16, 16, 21 and 29 seconds, with 115,
+115, 142 and 147 requests, 51 to 68 429s and 3 to 6 500s. With it off they took
+13 to 14 seconds and 875 to 1077 requests. The comparison holds across all
+four: the backoff run is not faster and sends between a sixth and a ninth of
+the requests.
 
-Be clear about the trade. The run with the backoff finished later, 29 seconds
-against 13, and it sent about a sixth of the requests, 147 against 939. In
+Be clear about the trade. The run with the backoff finished no sooner, 16 seconds
+against 14, and it sent about an eighth of the requests, 115 against 1001. In
 this lab the faster run looks better because nothing else calls the API. A
 real account's rate limit is shared with every other client. The loop spends
 that shared limit on refusals, and the other clients pay for it.
@@ -2405,9 +2405,9 @@ evs books | grep -E 'TYPE|Deleted'
 <!-- gate: output -->
 ```
 0
-16:38:10.401 method=DELETE path=/v1/buckets/bkt-1 status=202 note="deleting bkt-1, op-111"
-16:38:11.402 method=DELETE path=/v1/buckets/bkt-1 status=202 note="deleting bkt-1, op-112"
-16:38:12.404 method=DELETE path=/v1/buckets/bkt-1 status=404 note="not found"
+18:10:44.446 method=DELETE path=/v1/buckets/bkt-1 status=202 note="deleting bkt-1, op-111"
+18:10:45.448 method=DELETE path=/v1/buckets/bkt-1 status=202 note="deleting bkt-1, op-112"
+18:10:46.450 method=DELETE path=/v1/buckets/bkt-1 status=404 note="not found"
 TYPE      REASON           MESSAGE
 Normal    Deleted          bucket bkt-1 is gone from the cloud
 ```
@@ -2550,7 +2550,7 @@ docker stats --no-stream --format 'node container: {{.MemUsage}} of memory, {{.C
 
 <!-- gate: output -->
 ```
-node container: 635.9MiB / 15.33GiB of memory, 6.54% CPU
+node container: 636.4MiB / 15.33GiB of memory, 9.99% CPU
 ```
 
 ```bash
@@ -2559,11 +2559,11 @@ if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "no /
 
 <!-- gate: output -->
 ```
-some avg10=0.00 avg60=0.00 avg300=0.00 total=11
-full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+some avg10=0.00 avg60=0.00 avg300=0.00 total=10
+full avg10=0.00 avg60=0.00 avg300=0.00 total=10
 ```
 
-The node container used 635.9 MiB of the 15.33 GiB that `docker stats`
+The node container used 636.4 MiB of the 15.33 GiB that `docker stats`
 reports, and `$node` is the node's container, `p11-17-ctl-control-plane`. The
 pressure stall information was read at the end of the run, and both lines show
 0.00 on every average, so the node was not stalling on memory then.
@@ -2577,7 +2577,7 @@ echo "peak node memory in $(wc -l < memlog | tr -d ' ') samples, 5 s apart: $(aw
 
 <!-- gate: output -->
 ```
-peak node memory in 41 samples, 5 s apart: 635 MiB
+peak node memory in 37 samples, 5 s apart: 634 MiB
 ```
 
 Clean up every CloudBucket in the namespace, then check that the cloud is
@@ -2601,7 +2601,7 @@ not removed by this step.
 
 Each of these changed the lab or its tests. The first was found while the
 tests were written, before any recording. The next three are the first two
-runs on the runner and a try on a Mac.
+runs on the runner and a try on a laptop. The last follows the third run.
 
 1. The first version of the test of a delete during the read lag looped until
    the lag ended, because the controller kept asking to delete a bucket it had
@@ -2622,6 +2622,11 @@ runs on the runner and a try on a Mac.
 4. A run on a laptop with a small shared Docker VM stopped at the script's own
    check ("the control panel did not answer through the port-forward"). The
    recorded runs are all on the runner.
+5. Run 3 ([50846935701][run3]) was clean, and the second review then found that
+   the Role granted `update` on `cloudbuckets` and `cloudbuckets/status`, which
+   the code never calls, because the finalizer and the status go through
+   `Patch`. The Role lost both `update` verbs, and run 4 shows the controller
+   still reaches Ready.
 
 ### Cited, not run
 
@@ -2963,10 +2968,10 @@ restarted controller got `matched 0` and created again, with no key:
 
 <!-- gate: output -->
 ```
-16:35:43.397 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
-16:35:43.398 method=POST path=/v1/buckets status=202 note="created op-2 bkt-3 key=\"\""
-16:35:44.581 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
-16:35:44.581 method=POST path=/v1/buckets status=202 note="created op-3 bkt-4 key=\"\""
+18:08:40.340 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
+18:08:40.341 method=POST path=/v1/buckets status=202 note="created op-2 bkt-3 key=\"\""
+18:08:41.524 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
+18:08:41.525 method=POST path=/v1/buckets status=202 note="created op-3 bkt-4 key=\"\""
 ```
 
 With the key (step 12), the second create names the same key, and the API
@@ -2974,9 +2979,9 @@ answers it as a replay of the first operation:
 
 <!-- gate: output -->
 ```
-16:36:09.439 method=POST path=/v1/buckets status=202 note="created op-7 bkt-5 key=\"<uid>-0\""
+18:09:06.387 method=POST path=/v1/buckets status=202 note="created op-7 bkt-5 key=\"<uid>-0\""
 # ...
-16:36:10.629 method=POST path=/v1/buckets status=202 note="replay of key <uid>-0: op-7 bkt-5"
+18:09:07.575 method=POST path=/v1/buckets status=202 note="replay of key <uid>-0: op-7 bkt-5"
 ```
 
 The key stops the duplicate. The lookup cannot, because it ran before the
@@ -3020,9 +3025,9 @@ step 9 the bucket's reads answered 404 twice, then 200:
 
 <!-- gate: output -->
 ```
-16:35:38.635 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
-16:35:39.642 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
-16:35:40.643 method=GET path=/v1/buckets/bkt-1 status=200 note=""
+18:08:35.594 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
+18:08:36.600 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
+18:08:37.601 method=GET path=/v1/buckets/bkt-1 status=200 note=""
 ```
 
 After a read has returned the bucket, a 404 is a delete, and
@@ -3032,31 +3037,31 @@ API's worst lag.
 
 </details>
 
-**4. The backoff run finished later than the naive loop. Why would you still
+**4. The backoff run finished no sooner than the naive loop. Why would you still
 choose it?**
 
 <details><summary>Show answer</summary>
 
 Step 13 ran twelve buckets against an API that allowed 4 requests a second.
-With the backoff on, all twelve were Ready after 29 seconds:
+With the backoff on, all twelve were Ready after 16 seconds:
 
 <!-- gate: output -->
 ```
-all 12 Ready after 29 seconds
-requests=147 creates=12 replays=0 deletes=0 401=0 429=64 500=6 503=0
+all 12 Ready after 16 seconds
+requests=115 creates=12 replays=0 deletes=0 401=0 429=51 500=4 503=0
 ```
 
 With the backoff off, a 429 was retried after 100 milliseconds. All twelve were
-Ready after 13 seconds, and the API saw 939 requests, 888 of them refused:
+Ready after 14 seconds, and the API saw 1001 requests, 945 of them refused:
 
 <!-- gate: output -->
 ```
-all 12 Ready after 13 seconds
-requests=939 creates=12 replays=0 deletes=0 401=0 429=888 500=6 503=0
+all 12 Ready after 14 seconds
+requests=1001 creates=12 replays=0 deletes=0 401=0 429=945 500=7 503=0
 ```
 
-In this recording, which is the slowest of three runs, the backoff run took 16
-seconds longer and sent 792 fewer requests. In the
+In this recording, the fourth run, the backoff run took 2
+seconds longer and sent 886 fewer requests. In the
 lab nothing else calls the API, so the fast run looks better. A real account's
 limit is shared with every other client, and a loop that spends it on refusals
 takes it from them.
@@ -3182,7 +3187,8 @@ by Orphan stays claimable by that name until someone removes it.
 [kb-v416]: https://github.com/kubernetes-sigs/kubebuilder/releases/tag/v4.16.0
 [kb-book]: https://book.kubebuilder.io/
 [envtest-index]: https://raw.githubusercontent.com/kubernetes-sigs/controller-tools/master/envtest-releases.yaml
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846935701
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50863958965
+[run3]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846935701
 [run1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50843606330
 [run2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50845456543
 [ack-del]: https://aws-controllers-k8s.github.io/community/docs/user-docs/deletion-policy/

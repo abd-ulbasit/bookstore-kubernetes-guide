@@ -1,7 +1,7 @@
 # Runner recording for 11-advanced-production-patterns/17-controllers-for-external-systems.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846935701 (attempt 1)
-# Commit: 638a975e7c1a42c248b50cd46efcfa88191dade2
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50863958965 (attempt 1)
+# Commit: 2de052c75dae47c9e16b39ca12dce2d7ead49fd8
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -222,10 +222,10 @@ Normal   Created   asked the cloud for a bucket: bkt-1, operation op-1
 Normal   Ready     bucket bkt-1 is available
 
 $ apilog 'POST|buckets/bkt-1' | head -12
-16:35:35.621 method=POST path=/v1/buckets status=202 note="created op-1 bkt-1 key=\"<uid>-0\""
-16:35:38.635 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
-16:35:39.642 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
-16:35:40.643 method=GET path=/v1/buckets/bkt-1 status=200 note=""
+18:08:32.580 method=POST path=/v1/buckets status=202 note="created op-1 bkt-1 key=\"<uid>-0\""
+18:08:35.594 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
+18:08:36.600 method=GET path=/v1/buckets/bkt-1 status=404 note="not found"
+18:08:37.601 method=GET path=/v1/buckets/bkt-1 status=200 note=""
 
 ## step 10: adopt a bucket that already exists, by its tag
 $ admin POST '/admin/stats/reset'
@@ -274,7 +274,7 @@ $ kubectl -n $CTL logs deploy/bucket-controller --previous | grep 'crash hook'
 kubectl -n $CTL get pod -l app=bucket-controller -o custom-columns='POD:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount'
 crash hook: the create was accepted and the status is not written; exiting
 POD                                 RESTARTS
-bucket-controller-7db7ff669-c98s2   1
+bucket-controller-7db7ff669-dz85w   1
 
 $ cbs dup
 admin GET /admin/buckets | grep 'name=dup'
@@ -284,10 +284,10 @@ bkt-3 name=dup retentionDays=30 tags=lab.bookstore.example/owner=p11-17-apps/dup
 bkt-4 name=dup retentionDays=30 tags=lab.bookstore.example/owner=p11-17-apps/dup
 
 $ apilog 'created|matched' | tail -4
-16:35:43.397 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
-16:35:43.398 method=POST path=/v1/buckets status=202 note="created op-2 bkt-3 key=\"\""
-16:35:44.581 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
-16:35:44.581 method=POST path=/v1/buckets status=202 note="created op-3 bkt-4 key=\"\""
+18:08:40.340 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
+18:08:40.341 method=POST path=/v1/buckets status=202 note="created op-2 bkt-3 key=\"\""
+18:08:41.524 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/dup\" matched 0"
+18:08:41.525 method=POST path=/v1/buckets status=202 note="created op-3 bkt-4 key=\"\""
 
 ## step 11, the cost: deleting the CloudBucket removes the bucket its status names, and the other one stays
 $ admin POST '/admin/faults?readLag=2s'
@@ -317,7 +317,7 @@ $ kubectl -n $CTL logs deploy/bucket-controller --previous | grep 'crash hook'
 kubectl -n $CTL get pod -l app=bucket-controller -o custom-columns='POD:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount'
 crash hook: the create was accepted and the status is not written; exiting
 POD                                  RESTARTS
-bucket-controller-79b548c9cd-x66s8   1
+bucket-controller-79b548c9cd-pqg57   1
 
 $ cbs once
 admin GET /admin/buckets | grep 'name=once'
@@ -328,10 +328,10 @@ bkt-5 name=once retentionDays=30 tags=lab.bookstore.example/owner=p11-17-apps/on
 requests=7 creates=1 replays=1 deletes=0 401=0 429=0 500=0 503=0
 
 $ apilog 'created|replay|matched' | tail -4
-16:36:09.439 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/once\" matched 0"
-16:36:09.439 method=POST path=/v1/buckets status=202 note="created op-7 bkt-5 key=\"<uid>-0\""
-16:36:10.629 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/once\" matched 0"
-16:36:10.629 method=POST path=/v1/buckets status=202 note="replay of key <uid>-0: op-7 bkt-5"
+18:09:06.386 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/once\" matched 0"
+18:09:06.387 method=POST path=/v1/buckets status=202 note="created op-7 bkt-5 key=\"<uid>-0\""
+18:09:07.575 method=GET path=/v1/buckets status=200 note="tag=\"lab.bookstore.example/owner=p11-17-apps/once\" matched 0"
+18:09:07.575 method=POST path=/v1/buckets status=202 note="replay of key <uid>-0: op-7 bkt-5"
 
 $ admin POST '/admin/faults?readLag=2s'
 await once 60
@@ -355,22 +355,21 @@ stats reset
 
 $ storm
 admin GET /admin/stats
-all 12 Ready after 29 seconds
-requests=147 creates=12 replays=0 deletes=0 401=0 429=64 500=6 503=0
+all 12 Ready after 16 seconds
+requests=115 creates=12 replays=0 deletes=0 401=0 429=51 500=4 503=0
 
 $ spread
-refused most: /v1/operations/op-15
-  16:36:45.702  +0.00s
-  16:36:46.015  +0.31s
-  16:36:46.651  +0.64s
-  16:36:47.670  +1.02s
-  16:36:50.178  +2.51s
+refused most: /v1/operations/op-14
+  18:09:32.457  +0.00s
+  18:09:32.832  +0.38s
+  18:09:33.532  +0.70s
+  18:09:35.120  +1.59s
 
 $ kubectl -n $APPS get events -o custom-columns='REASON:.reason' --no-headers | sort | uniq -c | sort -rn | head -5
-     34 RateLimited
+     33 RateLimited
      15 Ready
      15 Created
-      6 CloudError
+      4 CloudError
       2 Deleted
 
 $ admin POST '/admin/faults?ratePerSec=0&error500Pct=0'
@@ -388,19 +387,19 @@ stats reset
 
 $ storm
 admin GET /admin/stats
-all 12 Ready after 13 seconds
-requests=939 creates=12 replays=0 deletes=0 401=0 429=888 500=6 503=0
+all 12 Ready after 14 seconds
+requests=1001 creates=12 replays=0 deletes=0 401=0 429=945 500=7 503=0
 
 $ spread
-refused most: /v1/operations/op-62
-  16:37:19.606  +0.00s
-  16:37:19.710  +0.10s
-  16:37:19.811  +0.10s
-  16:37:19.912  +0.10s
-  16:37:20.013  +0.10s
-  16:37:20.114  +0.10s
-  16:37:20.215  +0.10s
-  16:37:20.316  +0.10s
+refused most: /v1/operations/op-65
+  18:09:54.479  +0.00s
+  18:09:54.584  +0.11s
+  18:09:54.684  +0.10s
+  18:09:54.785  +0.10s
+  18:09:54.886  +0.10s
+  18:09:54.986  +0.10s
+  18:09:55.087  +0.10s
+  18:09:55.188  +0.10s
 
 $ admin POST '/admin/faults?ratePerSec=0&error500Pct=0'
 unstorm
@@ -500,9 +499,9 @@ $ admin GET /admin/buckets | grep -c "^$BOOKS "
 apilog 'DELETE' | tail -3
 evs books | grep -E 'TYPE|Deleted'
 0
-16:38:10.401 method=DELETE path=/v1/buckets/bkt-1 status=202 note="deleting bkt-1, op-111"
-16:38:11.402 method=DELETE path=/v1/buckets/bkt-1 status=202 note="deleting bkt-1, op-112"
-16:38:12.404 method=DELETE path=/v1/buckets/bkt-1 status=404 note="not found"
+18:10:44.446 method=DELETE path=/v1/buckets/bkt-1 status=202 note="deleting bkt-1, op-111"
+18:10:45.448 method=DELETE path=/v1/buckets/bkt-1 status=202 note="deleting bkt-1, op-112"
+18:10:46.450 method=DELETE path=/v1/buckets/bkt-1 status=404 note="not found"
 TYPE      REASON           MESSAGE
 Normal    Deleted          bucket bkt-1 is gone from the cloud
 
@@ -555,14 +554,14 @@ the same bucket again: yes
 
 ## step 18: the footprint, and the clean up
 $ docker stats --no-stream --format 'node container: {{.MemUsage}} of memory, {{.CPUPerc}} CPU' $node
-node container: 635.9MiB / 15.33GiB of memory, 6.54% CPU
+node container: 636.4MiB / 15.33GiB of memory, 9.99% CPU
 
 $ if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "no /proc/pressure/memory on this host"; fi
-some avg10=0.00 avg60=0.00 avg300=0.00 total=11
-full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+some avg10=0.00 avg60=0.00 avg300=0.00 total=10
+full avg10=0.00 avg60=0.00 avg300=0.00 total=10
 
 $ echo "peak node memory in $(wc -l < memlog | tr -d ' ') samples, 5 s apart: $(awk '{v=$1; if (v ~ /GiB/) {sub(/GiB/,"",v); v*=1024} else sub(/MiB/,"",v); if (v+0>m) m=v+0} END{printf "%.0f MiB", m}' memlog)"
-peak node memory in 41 samples, 5 s apart: 635 MiB
+peak node memory in 37 samples, 5 s apart: 634 MiB
 
 $ kubectl -n $APPS delete cb --all --wait=true --timeout=180s | tail -1
 admin GET /admin/buckets | tail -1
