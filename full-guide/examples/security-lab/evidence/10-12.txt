@@ -1,0 +1,226 @@
+# Runner recording for 10-cloud-and-managed-kubernetes/12-aks-for-engineers-who-know-eks.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50839460325 (attempt 1)
+# Commit: c4b70b52595d288968e49b8a035c5cbb22602c23
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/10-12.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 0: install Terraform and Trivy at pinned releases, each checked against its published SHA-256
+verified tf.zip sha256 c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+verified trivy.tgz sha256 c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
+
+$ terraform version | head -1; trivy --version | head -1
+Terraform v1.17.3
+Version: 0.76.1
+
+## part 1: the root validates against the real azurerm provider schema
+## step 1: what the root holds
+$ (cd root && ls -1 *.tf tests/*.tftest.hcl && grep -E 'version|constraints' .terraform.lock.hcl)
+main.tf
+outputs.tf
+tests/aks.tftest.hcl
+variables.tf
+versions.tf
+workload.tf
+  version     = "5.16.0"
+  constraints = "5.16.0"
+
+## step 2: init from the lock file (readonly: a changed provider hash is refused), then fmt and validate
+$ (cd root && terraform init -backend=false -input=false -lockfile=readonly 2>&1 | tee "$work/init.log" | grep -E 'Installing|Installed|Terraform has been successfully')
+- Installing hashicorp/azurerm v5.16.0...
+- Installed hashicorp/azurerm v5.16.0 (signed by HashiCorp)
+Terraform has been successfully initialized!
+
+$ (cd root && terraform fmt -check -recursive; echo "fmt exit=$?"; terraform validate)
+fmt exit=0
+Success! The configuration is valid.
+
+
+check ok: terraform validate passes on the root
+
+## step 2b (deliberate): a lock file whose hashes do not match the provider is refused
+$ (cd badlock && terraform init -backend=false -input=false -lockfile=readonly 2>&1 | grep -E '^Error|checksums previously'; echo "init exit=${PIPESTATUS[0]}")
+Error: Failed to install provider
+Error while installing hashicorp/azurerm v5.16.0: the current package for
+checksums previously recorded in the dependency lock file; for more
+init exit=1
+
+check ok: init refuses a provider that does not match the lock file
+
+## part 2: terraform test against a mock azurerm provider
+## step 3: nine plans in memory; five must be refused by a validation block
+$ (cd root && terraform test 2>&1 | tee "$work/test.log")
+tests/aks.tftest.hcl... in progress
+  run "secure_defaults"... pass
+  run "nat_gateway_egress"... pass
+  run "node_auto_provisioning_on"... pass
+  run "refuse_legacy_node_image_channel"... pass
+  run "refuse_a_pod_range_too_small"... pass
+  run "refuse_a_node_subnet_too_small"... pass
+  run "refuse_a_public_api_server_with_no_allow_list"... pass
+  run "refuse_user_defined_routing_without_a_route_table"... pass
+  run "public_api_server_with_an_allow_list"... pass
+tests/aks.tftest.hcl... tearing down
+tests/aks.tftest.hcl... pass
+
+Success! 9 passed, 0 failed.
+
+check ok: terraform test: 9 passed, 0 failed
+
+## step 4: the secure assertions, read as a list
+$ (cd root && grep -E '^\s+error_message' tests/aks.tftest.hcl | sed 's/^ *error_message = //' | head -12)
+"local accounts must be disabled: the admin kubeconfig is a credential nobody audits"
+"Azure RBAC for Kubernetes authorisation must be on"
+"the OIDC issuer and Workload ID must both be on"
+"the network plugin must be Azure CNI in overlay mode, never kubenet"
+"the Cilium data plane must enforce network policy"
+"the API server must be private by default"
+"both upgrade channels must be set"
+"the system pool must carry the CriticalAddonsOnly taint"
+"the second pool must be a user pool"
+"node auto-provisioning must be off unless asked for"
+"the federated credential must trust exactly one ServiceAccount"
+"a /16 pod range holds 256 node blocks of /24"
+
+## part 3: the tests catch a regression, and a mock has limits
+## step 5 (deliberate): a copy where someone re-enabled local accounts and dropped the overlay
+$ diff -u root/main.tf planted/main.tf | grep -E '^[-+] '
+-  local_account_disabled            = true
++  local_account_disabled            = false
+-    network_plugin_mode = "overlay"
++    network_plugin_mode = null
+
+$ (cd planted && terraform test 2>&1 | tee "$work/planted.log" | grep -E '^  run |^Failure|^local accounts must|^the network plugin must|^tests/')
+tests/aks.tftest.hcl... in progress
+  run "secure_defaults"... fail
+local accounts must be disabled: the admin kubeconfig is a credential nobody
+the network plugin must be Azure CNI in overlay mode, never kubenet
+  run "nat_gateway_egress"... pass
+  run "node_auto_provisioning_on"... pass
+  run "refuse_legacy_node_image_channel"... pass
+  run "refuse_a_pod_range_too_small"... pass
+  run "refuse_a_node_subnet_too_small"... pass
+  run "refuse_a_public_api_server_with_no_allow_list"... pass
+  run "refuse_user_defined_routing_without_a_route_table"... pass
+  run "public_api_server_with_an_allow_list"... pass
+tests/aks.tftest.hcl... tearing down
+tests/aks.tftest.hcl... fail
+Failure! 8 passed, 1 failed.
+
+check ok: the planted regression fails terraform test
+
+check ok: the planted regression fails the overlay assertion too
+
+## step 6 (deliberate): the same tests without the mock_data for the client config
+$ (cd nomock && grep -c mock_data tests/aks.tftest.hcl; terraform test 2>&1 | tee "$work/nomock.log" | grep -E '^  run "secure_defaults"|^Error: expected' | head -3)
+0
+  run "secure_defaults"... fail
+Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be a valid UUID, got hooj35wp
+Error: expected "azure_active_directory_role_based_access_control.0.tenant_id" to be an empty string: got hooj35wp
+
+check ok: an unset mock value fails the provider's own UUID validation
+
+## part 4: the address arithmetic behind the overlay checks
+## step 7: how many nodes a pod CIDR holds when every node takes one /24
+$ (cd calc && echo '{ for p in [24, 22, 20, 18, 16, 14, 12, 11] : "/${p}" => pow(2, 24 - p) }' | terraform console)
+{
+  "/11" = 8192
+  "/12" = 4096
+  "/14" = 1024
+  "/16" = 256
+  "/18" = 64
+  "/20" = 16
+  "/22" = 4
+  "/24" = 1
+}
+
+## step 8: usable addresses in a node subnet (Azure reserves five), and the legacy node-subnet model
+$ (cd calc && echo '{ for p in [28, 27, 26, 24, 23, 22] : "/${p}" => pow(2, 32 - p) - 5 }' | terraform console)
+{
+  "/22" = 1019
+  "/23" = 507
+  "/24" = 251
+  "/26" = 59
+  "/27" = 27
+  "/28" = 11
+}
+
+$ (cd calc && echo 'floor((pow(2, 32 - 24) - 5) / (30 + 1))' | terraform console)
+8
+
+## step 8b: the DNS service address the root derives from the service CIDR
+$ (cd calc && echo 'cidrhost("10.96.0.0/16", 10)' | terraform console)
+"10.96.0.10"
+
+## part 5: Trivy on the root, on a deliberately weak copy, and the fixes
+## step 9: the root, every severity
+$ list_findings root
+AZU-0067 LOW Ensure AKS cluster has disk encryption set ID configured
+
+## step 10: the root, the gate the repository runs (HIGH and CRITICAL, exit 1 on a finding)
+$ trivy config --quiet --severity HIGH,CRITICAL --exit-code 1 --skip-dirs '**/.terraform' root | grep terraform; echo "exit=${PIPESTATUS[0]}"
+│ .       │ terraform │         0         │
+│ main.tf │ terraform │         0         │
+exit=0
+
+check ok: trivy reports nothing at HIGH or CRITICAL on the root
+
+## step 11 (deliberate): a weak copy with a public API server, no network policy and no Azure Monitor agent
+$ diff -u root/main.tf weak/main.tf | grep -E '^[-+] ' ; diff -u root/variables.tf weak/variables.tf | grep -E '^[-+] '
+-    network_policy      = "cilium"
+-  oms_agent {
+-    log_analytics_workspace_id      = azurerm_log_analytics_workspace.this.id
+-    msi_auth_for_monitoring_enabled = true
+-  }
+-  default     = true
++  default     = false
+
+## step 12: terraform validate cannot see a weak policy choice; Trivy and the tests can
+$ (cd weak && terraform validate)
+Success! The configuration is valid.
+
+
+$ list_findings weak
+AZU-0040 MEDIUM Ensure AKS logging to Azure Monitoring is Configured
+AZU-0041 CRITICAL Ensure AKS has an API Server Authorized IP Ranges enabled
+AZU-0043 HIGH Ensure AKS cluster has Network Policy configured
+AZU-0065 MEDIUM Ensure AKS cluster has private cluster enabled
+AZU-0067 LOW Ensure AKS cluster has disk encryption set ID configured
+
+$ (cd weak && terraform test 2>&1 | grep -E '^  run "secure_defaults"|^Error: Invalid value|^A public API server|^private_cluster|^Failure')
+  run "secure_defaults"... fail
+Error: Invalid value for variable
+A public API server needs api_authorized_ip_ranges; otherwise set
+private_cluster_enabled.
+Failure! 0 passed, 1 failed, 8 skipped.
+
+check ok: terraform validate accepts the weak copy
+
+check ok: trivy fails the weak copy at HIGH or CRITICAL
+
+check ok: terraform test fails the weak copy
+
+## step 13: footprint, measured
+$ (cd root && peak terraform test)
+peak resident set of the largest process: 189 MiB
+
+$ (cd root && peak trivy config --quiet --skip-dirs '**/.terraform' .)
+peak resident set of the largest process: 194 MiB
+
+$ du -sh "$TF_PLUGIN_CACHE_DIR" | cut -f1
+216M
+
+$ [ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this host"
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1
+
+elapsed: 26 seconds
+checks failed: 0
