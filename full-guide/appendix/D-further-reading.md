@@ -203,7 +203,7 @@ cost, SLOs and error budgets, platform alerting and Prometheus at scale.
 | [03: Tracing](../06-production-readiness/03-tracing.md) | R ch.9 (Observability) | official docs (OpenTelemetry) |
 | [04: Autoscaling](../06-production-readiness/04-autoscaling.md) | KP ch.29 (Elastic Scale) | R ch.13 (Autoscaling); official docs (HPA/KEDA) |
 | [05: Reliability and disruptions](../06-production-readiness/05-reliability-and-disruptions.md) | R ch.14 (Application Considerations) | KP ch.10 (Singleton Service); official docs (PDB) |
-| [06: Capacity and cost](../06-production-readiness/06-capacity-and-cost.md) | R ch.13 (Autoscaling) + R ch.12 (Multitenancy) | KP ch.2 (Predictable Demands); OpenCost docs |
+| [06: Capacity and cost](../06-production-readiness/06-capacity-and-cost.md) | R ch.13 (Autoscaling) + R ch.12 (Multitenancy) | KP ch.2 (Predictable Demands); OpenCost docs; Little 1961; Kingman 1961; Bristol and Zukerman on queues; Dean and Barroso, The Tail at Scale; gRPC and Envoy request hedging |
 | [07: SLOs and error budgets](../06-production-readiness/07-slos-and-error-budgets.md) | SRE Workbook, Implementing SLOs | SRE Workbook, Alerting on SLOs and Error Budget Policy; Sloth and OpenSLO docs |
 | [08: Platform alerting and Prometheus at scale](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md) | SRE Workbook ch.5 (Alerting on SLOs); official docs (Prometheus alerting rules) | kubernetes-mixin and etcd mixin docs; blackbox_exporter docs |
 
