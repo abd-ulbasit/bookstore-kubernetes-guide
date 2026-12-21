@@ -1,7 +1,7 @@
 # Runner recording for 10-cloud-and-managed-kubernetes/09-terraform-modules-and-node-images.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857443421 (attempt 1)
-# Commit: fb3cb96f3c3c9ba2a747b038e82162b225f3452d
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50893429356 (attempt 1)
+# Commit: 63be615eb157707d636df884237b32e5fb983753
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -57,10 +57,10 @@ modules/cluster/versions.tf
 $ terraform -chdir=modules/cluster init -no-color 2>&1 | grep -E 'Installed|Using|Terraform has been' | sed 's/^- //'
 tflint --chdir=modules/cluster --format compact; echo "tflint exit=$?"
 Installed hashicorp/tls v4.4.2 (signed by HashiCorp)
+Installed hashicorp/time v0.14.2 (signed by HashiCorp)
 Installed hashicorp/cloudinit v2.4.1 (signed by HashiCorp)
 Installed hashicorp/null v3.3.2 (signed by HashiCorp)
 Installed hashicorp/aws v5.100.0 (signed by HashiCorp)
-Installed hashicorp/time v0.14.2 (signed by HashiCorp)
 Terraform has been successfully initialized!
 tflint exit=0
 
@@ -101,8 +101,8 @@ check ok: the module tests pass on Terraform 1.17.3
 $ grep -n 'ref=' main.tf
 terraform init -no-color 2>&1 | grep -E 'Downloading git|Terraform has been'
 terraform test -no-color
-16:  source = "git::file:///tmp/tmp.tlPglp9cYT/repo//modules/cluster?ref=v1.0.0"
-Downloading git::file:///tmp/tmp.tlPglp9cYT/repo?ref=v1.0.0 for cluster...
+16:  source = "git::file:///tmp/tmp.0thuOIKZdZ/repo//modules/cluster?ref=v1.0.0"
+Downloading git::file:///tmp/tmp.0thuOIKZdZ/repo?ref=v1.0.0 for cluster...
 Terraform has been successfully initialized!
 tests/consumer.tftest.hcl... in progress
   run "reads_the_outputs_it_depends_on"... pass
@@ -127,8 +127,8 @@ check ok: the module's own tests catch the rename
 $ grep -n 'ref=' main.tf
 terraform init -upgrade -no-color 2>&1 | grep -E 'Downloading git|Terraform has been'
 terraform test -no-color 2>&1 | grep -E 'Error|Unsupported|does not have|fail|Failure' | sort | uniq -c
-16:  source = "git::file:///tmp/tmp.tlPglp9cYT/repo//modules/cluster?ref=v1.1.0"
-Downloading git::file:///tmp/tmp.tlPglp9cYT/repo?ref=v1.1.0 for cluster...
+16:  source = "git::file:///tmp/tmp.0thuOIKZdZ/repo//modules/cluster?ref=v1.1.0"
+Downloading git::file:///tmp/tmp.0thuOIKZdZ/repo?ref=v1.1.0 for cluster...
 Terraform has been successfully initialized!
       1   run "reads_the_outputs_it_depends_on"... fail
       1 Error: Unsupported attribute
@@ -171,7 +171,7 @@ aws_s3_bucket.artifacts: Creation complete after 0s [id=p10-09-artifacts]
 aws_s3_bucket_public_access_block.artifacts: Creation complete after 0s [id=p10-09-artifacts]
 aws_iam_role_policy.read: Creation complete after 0s [id=p10-09-artifact-reader:read-artifacts]
 aws_s3_bucket_policy.tls_only: Creation complete after 0s [id=p10-09-artifacts]
-aws_s3_bucket_versioning.artifacts: Creation complete after 2s [id=p10-09-artifacts]
+aws_s3_bucket_versioning.artifacts: Creation complete after 1s [id=p10-09-artifacts]
 Apply complete! Resources: 6 added, 0 changed, 0 destroyed.
 aws_iam_role.reader
 aws_iam_role_policy.read
@@ -179,7 +179,7 @@ aws_s3_bucket.artifacts
 aws_s3_bucket_policy.tls_only
 aws_s3_bucket_public_access_block.artifacts
 aws_s3_bucket_versioning.artifacts
-p10-09-moto 71.52MiB / 512MiB
+p10-09-moto 71.62MiB / 512MiB
 
 check ok: six resources applied to moto
 
@@ -281,12 +281,12 @@ check ok: cdk synth wrote a template with a bucket and a role
 ## step 17: Packer builds an image from an HCL template (a container image stands in for a machine image)
 $ packer validate node.pkr.hcl
 packer build node.pkr.hcl 2>&1 | grep -E 'Pulling Docker image|Provisioning with|Committing|Tagging image|Imported Docker image: p10|Builds finished' | cut -c1-150
-docker run --rm "p10-09/node-image:0.1.0" sh -c 'cloud-init --version; dpkg-query -W chrony cloud-init-base'
+docker run --rm --read-only --cap-drop ALL --user 65534:65534 "p10-09/node-image:0.1.0" sh -c 'cloud-init --version; dpkg-query -W chrony cloud-init-base'
 The configuration is valid.
 ==> node-image.docker.node: Pulling Docker image: ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
-==> node-image.docker.node: Provisioning with shell script: /tmp/packer-shell3601096559
+==> node-image.docker.node: Provisioning with shell script: /tmp/packer-shell286840885
 ==> node-image.docker.node: Committing the container
-==> node-image.docker.node (docker-tag): Tagging image: sha256:5bb27857f562286b05bdc7a61b10a528b9bacbd321efcc412902f6ec7b6fa178
+==> node-image.docker.node (docker-tag): Tagging image: sha256:f2827ac448d660b5a9ca74ac7551ae3812ac0e8ec92ac92fbadaed543f8f6574
 ==> Builds finished. The artifacts of successful builds are:
 --> node-image.docker.node: Imported Docker image: p10-09/node-image:0.1.0 with tags p10-09/node-image:0.1.0
 /usr/bin/cloud-init 26.2-0ubuntu1~26.04.3
@@ -300,11 +300,11 @@ $ ci < user-data.yaml
 ci < user-data-bad.yaml
 Valid schema /tmp/user-data
 exit=0
-Invalid user-data /tmp/user-data
 Error: Cloud config schema errors: write_files.0: Additional properties are not allowed ('permission' was unexpected)
 
 Error: Invalid schema: user-data
 
+Invalid user-data /tmp/user-data
 exit=1
 
 check ok: cloud-init schema refuses the typo
@@ -359,11 +359,11 @@ free -m 2>/dev/null | head -2
 cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
 du -sh "$work/cache-tf" "$work/cache-tofu" "$work/cdk/node_modules" | sed "s#$work/##"
 docker images p10-09/node-image --format 'node image {{.Tag}}: {{.Size}}'
-p10-09-node-control-plane 525.9MiB / 15.61GiB
-terraform -chdir=/tmp/tmp.tlPglp9cYT/repo/modules/cluster: peak resident set 357 MiB, exit 0
-tofu -chdir=/tmp/tmp.tlPglp9cYT/tofu-cluster: peak resident set 312 MiB, exit 0
+p10-09-node-control-plane 522.9MiB / 15.61GiB
+terraform -chdir=/tmp/tmp.0thuOIKZdZ/repo/modules/cluster: peak resident set 349 MiB, exit 0
+tofu -chdir=/tmp/tmp.0thuOIKZdZ/tofu-cluster: peak resident set 300 MiB, exit 0
                total        used        free      shared  buff/cache   available
-Mem:           15983        1963        5793          59        8630       14019
+Mem:           15983        2039        5716          59        8631       13943
 some avg10=0.00 avg60=0.00 avg300=0.00 total=10
 full avg10=0.00 avg60=0.00 avg300=0.00 total=10
 745M    cache-tf
@@ -372,5 +372,5 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=10
 node image 0.1.0: 371MB
 
 ## summary
-elapsed: 5 minutes
+elapsed: 4 minutes
 checks failed: 0
