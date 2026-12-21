@@ -186,9 +186,9 @@ Error from server (NotFound): namespaces "p03-05-stateful" not found
 # examples/security-lab/labs/03-05-valkey.sh from the repository root on a
 # GitHub-hosted runner (ubuntu-latest, 4 vCPU, about 16 GiB, Docker 29.4.2),
 # through lab-on-runner.yml. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50845587372
-# (attempt 1), commit 931d1999045ed5b264249395de99baa20dc8a6e4 (the temporary
-# lab branch the harness commits on top of main bd559863). A kind cluster of
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50910330942
+# (attempt 1), commit 44eada9e6db49984f6f642e7e7590f7953b7043f (the temporary
+# lab branch the harness commits on top of 60310817). A kind cluster of
 # one node from cluster-restricted-default.yaml: kind v0.33.0, Kubernetes
 # v1.37.0, kubectl v1.37.2, containerd 2.3.4. The runner leaves etcd fsync on
 # (the config has no unsafe-no-fsync patch) and has no registry cache or
@@ -234,38 +234,40 @@ Waiting for 2 pods to be ready...
 Waiting for 1 pods to be ready...
 partitioned roll out complete: 3 new pods have been updated...
 $ kubectl rollout status statefulset/sentinel --timeout=240s
+Waiting for 2 pods to be ready...
+Waiting for 1 pods to be ready...
 partitioned roll out complete: 3 new pods have been updated...
 
 $ kubectl get pods
 NAME         READY   STATUS    RESTARTS   AGE
-sentinel-0   1/1     Running   0          11s
-sentinel-1   1/1     Running   0          10s
-sentinel-2   1/1     Running   0          10s
-valkey-0     1/1     Running   0          11s
-valkey-1     1/1     Running   0          11s
-valkey-2     1/1     Running   0          11s
+sentinel-0   1/1     Running   0          9s
+sentinel-1   1/1     Running   0          9s
+sentinel-2   1/1     Running   0          9s
+valkey-0     1/1     Running   0          9s
+valkey-1     1/1     Running   0          9s
+valkey-2     1/1     Running   0          9s
 $ kubectl exec sentinel-0 -- valkey-cli -p 26379 SENTINEL GET-PRIMARY-ADDR-BY-NAME mymaster
 valkey-0.valkey.p03-05-valkey.svc.cluster.local
 6379
 $ kubectl exec valkey-0 -- valkey-cli INFO replication | grep -E '^(role|connected_slaves|slave[0-9])'
 role:master
 connected_slaves:2
-slave0:ip=valkey-1.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=1972,lag=1,type=replica
-slave1:ip=valkey-2.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=1972,lag=1,type=replica
+slave0:ip=valkey-1.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=1330,lag=0,type=replica
+slave1:ip=valkey-2.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=665,lag=0,type=replica
 $ kubectl exec sentinel-0 -- valkey-cli -p 26379 SENTINEL CKQUORUM mymaster
 OK 3 usable Sentinels. Quorum and failover authorization can be reached
 $ kubectl exec valkey-0 -- valkey-cli CONFIG GET min-replicas-to-write
 min-replicas-to-write
 0
 
-## step 10b: the writer keeps writing and its primary is killed
+## step 10b: the writer keeps writing and its primary is force-deleted (the kubelet sends SIGTERM)
 $ kubectl apply -f writer.yaml
 pod/writer-kill created
 
 $ echo "the primary is valkey-0"
 the primary is valkey-0
-$ date -u '+%H:%M:%S UTC, the kill'
-16:26:44 UTC, the kill
+$ date -u '+%H:%M:%S UTC, the forced delete'
+22:23:24 UTC, the forced delete
 $ kubectl cordon bookstore-control-plane
 node/bookstore-control-plane cordoned
 $ kubectl delete pod valkey-0 --force --grace-period=0
@@ -276,23 +278,23 @@ $ kubectl uncordon bookstore-control-plane
 node/bookstore-control-plane uncordoned
 
 $ kubectl logs writer-kill
-writer started 16:26:35 UTC
+writer started 22:23:15 UTC
 t=  0.0s acknowledged by valkey-0
-t= 10.1s first TimeoutError
-t= 10.1s first ConnectionError
-t= 13.4s first MasterNotFoundError
-t= 14.6s acknowledged by valkey-2
-acknowledged 3846, refused or failed 402
-    297 x ConnectionError
-    104 x MasterNotFoundError
+t=  9.7s first TimeoutError
+t=  9.7s first ConnectionError
+t= 13.2s first MasterNotFoundError
+t= 14.5s acknowledged by valkey-2
+acknowledged 3838, refused or failed 400
+    301 x ConnectionError
+     98 x MasterNotFoundError
       1 x TimeoutError
-longest wait between two acknowledgements: 5.0s, from t=9.6s
+longest wait between two acknowledgements: 5.1s, from t=9.2s
 acknowledged writes lost: 0
 
 $ kubectl logs sentinel-0 | grep -E '\+(sdown master|odown|switch-master)' | tail -n 3
-1:X 21 Dec 2026 16:26:48.722 # +sdown master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379
-1:X 21 Dec 2026 16:26:48.793 # +odown master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379 #quorum 2/2
-1:X 21 Dec 2026 16:26:50.948 # +switch-master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379 valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379
+1:X 21 Dec 2026 22:23:28.446 # +sdown master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379
+1:X 21 Dec 2026 22:23:28.546 # +odown master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379 #quorum 2/2
+1:X 21 Dec 2026 22:23:30.777 # +switch-master mymaster valkey-0.valkey.p03-05-valkey.svc.cluster.local 6379 valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379
 $ for p in valkey-0 valkey-1 valkey-2; do echo "$p: $(kubectl exec $p -- valkey-cli --raw ROLE | head -n 1)"; done
 valkey-0: slave
 valkey-1: slave
@@ -313,7 +315,7 @@ $ kubectl apply -f writer.yaml
 pod/writer-ask created
 
 $ kubectl logs writer-ask
-writer started 16:27:32 UTC
+writer started 22:24:11 UTC
 t=  0.0s acknowledged by valkey-2
 acknowledged 287, refused or failed 0
 longest wait between two acknowledgements: 0.0s, from t=0.0s
@@ -330,8 +332,8 @@ pod/valkey-2 unlabeled
 
 $ kubectl exec valkey-2 -- valkey-cli INFO replication | grep -E '^(connected_slaves|slave[0-9])'
 connected_slaves:2
-slave0:ip=valkey-1.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=207351,lag=1,type=replica
-slave1:ip=valkey-0.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=210624,lag=0,type=replica
+slave0:ip=valkey-1.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=208741,lag=0,type=replica
+slave1:ip=valkey-0.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=206501,lag=1,type=replica
 $ kubectl exec valkey-2 -- valkey-cli CLIENT KILL TYPE replica
 2
 $ kubectl exec valkey-2 -- valkey-cli CLIENT KILL TYPE pubsub
@@ -350,17 +352,19 @@ $ kubectl label pod valkey-2 mesh=true
 pod/valkey-2 labeled
 
 $ kubectl logs open
-writer started 16:27:44 UTC
+writer started 22:24:26 UTC
 t=  0.0s acknowledged by valkey-2
-t= 40.0s acknowledged by valkey-1
-acknowledged 4818, refused or failed 0
-longest wait between two acknowledgements: 0.0s, from t=12.4s
-acknowledged writes lost: 2683 (numbers 1171 to 3853)
+t= 40.0s first ConnectionError
+t= 40.1s acknowledged by valkey-1
+acknowledged 4811, refused or failed 1
+      1 x ConnectionError
+longest wait between two acknowledgements: 0.0s, from t=40.0s
+acknowledged writes lost: 2685 (numbers 1172 to 3856)
 
 $ kubectl logs sentinel-0 | grep -E '\+(sdown master|odown|switch-master)' | tail -n 3
-1:X 21 Dec 2026 16:28:01.165 # +sdown master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379
-1:X 21 Dec 2026 16:28:01.256 # +odown master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379 #quorum 2/2
-1:X 21 Dec 2026 16:28:03.392 # +switch-master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379 valkey-1.valkey.p03-05-valkey.svc.cluster.local 6379
+1:X 21 Dec 2026 22:24:42.926 # +sdown master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379
+1:X 21 Dec 2026 22:24:43.027 # +odown master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379 #quorum 2/2
+1:X 21 Dec 2026 22:24:45.198 # +switch-master mymaster valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379 valkey-1.valkey.p03-05-valkey.svc.cluster.local 6379
 $ for p in valkey-0 valkey-1 valkey-2; do echo "$p: $(kubectl exec $p -- valkey-cli --raw ROLE | head -n 1)"; done
 valkey-0: slave
 valkey-1: master
@@ -387,8 +391,8 @@ pod/valkey-1 unlabeled
 
 $ kubectl exec valkey-1 -- valkey-cli INFO replication | grep -E '^(connected_slaves|slave[0-9])'
 connected_slaves:2
-slave0:ip=valkey-0.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=302603,lag=1,type=replica
-slave1:ip=valkey-2.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=303995,lag=1,type=replica
+slave0:ip=valkey-0.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=301423,lag=1,type=replica
+slave1:ip=valkey-2.valkey.p03-05-valkey.svc.cluster.local,port=6379,state=online,offset=302335,lag=0,type=replica
 $ kubectl exec valkey-1 -- valkey-cli CLIENT KILL TYPE replica
 2
 $ kubectl exec valkey-1 -- valkey-cli CLIENT KILL TYPE pubsub
@@ -407,19 +411,21 @@ $ kubectl label pod valkey-1 mesh=true
 pod/valkey-1 labeled
 
 $ kubectl logs bounded
-writer started 16:28:45 UTC
+writer started 22:25:27 UTC
 t=  0.0s acknowledged by valkey-1
-t= 12.3s first ResponseError NOREPLICAS
-t= 42.3s acknowledged by valkey-2
-acknowledged 1927, refused or failed 2898
-   2898 x ResponseError NOREPLICAS
-longest wait between two acknowledgements: 30.0s, from t=12.3s
+t= 12.2s first ResponseError NOREPLICAS
+t= 40.1s first ConnectionError
+t= 40.1s acknowledged by valkey-2
+acknowledged 2130, refused or failed 2686
+      1 x ConnectionError
+   2685 x ResponseError NOREPLICAS
+longest wait between two acknowledgements: 27.9s, from t=12.2s
 acknowledged writes lost: 0
 
 $ kubectl logs sentinel-0 | grep -E '\+(sdown master|odown|switch-master)' | tail -n 3
-1:X 21 Dec 2026 16:29:02.409 # +sdown master mymaster valkey-1.valkey.p03-05-valkey.svc.cluster.local 6379
-1:X 21 Dec 2026 16:29:02.485 # +odown master mymaster valkey-1.valkey.p03-05-valkey.svc.cluster.local 6379 #quorum 3/2
-1:X 21 Dec 2026 16:29:02.946 # +switch-master mymaster valkey-1.valkey.p03-05-valkey.svc.cluster.local 6379 valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379
+1:X 21 Dec 2026 22:25:44.135 # +sdown master mymaster valkey-1.valkey.p03-05-valkey.svc.cluster.local 6379
+1:X 21 Dec 2026 22:25:44.219 # +odown master mymaster valkey-1.valkey.p03-05-valkey.svc.cluster.local 6379 #quorum 2/2
+1:X 21 Dec 2026 22:25:46.417 # +switch-master mymaster valkey-1.valkey.p03-05-valkey.svc.cluster.local 6379 valkey-2.valkey.p03-05-valkey.svc.cluster.local 6379
 $ for p in valkey-0 valkey-1 valkey-2; do echo "$p: $(kubectl exec $p -- valkey-cli --raw ROLE | head -n 1)"; done
 valkey-0: slave
 valkey-1: slave
@@ -432,7 +438,7 @@ pod/lag created
 $ echo "the primary is valkey-2; its replicas are valkey-0 and valkey-1"
 the primary is valkey-2; its replicas are valkey-0 and valkey-1
 $ date -u '+%H:%M:%S UTC, both replicas sleep for 8 seconds'
-16:29:51 UTC, both replicas sleep for 8 seconds
+22:26:33 UTC, both replicas sleep for 8 seconds
 $ kubectl exec valkey-0 -- valkey-cli DEBUG SLEEP 8 &
 $ kubectl exec valkey-1 -- valkey-cli DEBUG SLEEP 8 &
 $ wait
@@ -440,22 +446,22 @@ OK
 OK
 
 $ kubectl logs lag
-writer started 16:29:46 UTC
+writer started 22:26:28 UTC
 t=  0.0s acknowledged by valkey-2
-t=  8.1s first ResponseError NOREPLICAS
-acknowledged 1340, refused or failed 582
-    582 x ResponseError NOREPLICAS
-longest wait between two acknowledgements: 6.1s, from t=8.1s
+t=  7.9s first ResponseError NOREPLICAS
+acknowledged 1336, refused or failed 580
+    580 x ResponseError NOREPLICAS
+longest wait between two acknowledgements: 6.1s, from t=7.9s
 acknowledged writes lost: 0
 
 ## step 10g: footprint
 $ echo "the six Valkey and Sentinel Pods hold $(cat mem.txt) MiB (memory.current, summed)"
-the six Valkey and Sentinel Pods hold 31 MiB (memory.current, summed)
+the six Valkey and Sentinel Pods hold 32 MiB (memory.current, summed)
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.MemPerc}}' bookstore-control-plane | sed "s/^bookstore-//"
-control-plane 685.1MiB / 15.61GiB 4.29%
+control-plane 697.4MiB / 15.61GiB 4.36%
 $ docker exec bookstore-control-plane cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3
-full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1368
+full avg10=0.00 avg60=0.00 avg300=0.00 total=6
 
 ## step 10h: tear down what the lab created
 $ kubectl delete namespace p03-05-valkey --wait=true

@@ -298,7 +298,7 @@ kubectl exec sentinel-0 -- valkey-cli -p 26379 SENTINEL CKQUORUM mymaster
 kubectl exec valkey-0 -- valkey-cli CONFIG GET min-replicas-to-write
 CMD
 
-echo "## step 10b: the writer keeps writing and its primary is killed"
+echo "## step 10b: the writer keeps writing and its primary is force-deleted (the kubelet sends SIGTERM)"
 writer writer-kill 45 kill
 run <<'CMD'
 kubectl apply -f writer.yaml
@@ -308,7 +308,7 @@ sleep 8
 PRI=$(primary); export PRI
 run <<'CMD'
 echo "the primary is $PRI"
-date -u '+%H:%M:%S UTC, the kill'
+date -u '+%H:%M:%S UTC, the forced delete'
 kubectl cordon $NODE
 kubectl delete pod $PRI --force --grace-period=0
 CMD
