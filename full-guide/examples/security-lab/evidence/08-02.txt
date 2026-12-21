@@ -368,3 +368,252 @@ $ kubectl get crd,clusterrole,clusterrolebinding -o name | grep -i velero || ech
 no velero cluster objects left
 
 # lab 08-02 finished
+
+
+# Steps 9a to 9k, recorded later by running
+# examples/security-lab/labs/08-02-zones.sh on a GitHub-hosted runner (Actions
+# runner image, not the lab host), from the workflow lab-on-runner.yml (generic
+# job, script 08-02-zones). Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50848290342
+# (attempt 1, commit 91b801d427c01d25419f8bd7adfd8e461ced0816, the harness's
+# temporary lab-tmp commit on top of origin/main bd559863). It is the second
+# run of the script. The first run also exited 0. In it the rollout restart
+# ended with three Pods in one zone and one in the other, and the probe sent
+# requests only to the Service with PreferSameZone, whose client sits in the
+# surviving zone, so it could not show a failure. The script then gained the
+# second Service and the matchLabelKeys fix of step 9j; the other steps ran the
+# same way both times.
+# Unlike the steps above, these did not use the cluster above and did not use
+# Velero. The script built its own kind cluster, p08-02-zones (one control
+# plane and two workers, the workers labelled zone-a and zone-b by hand), in
+# its own kubeconfig, and deleted it in step 9k. The workflow's own header line
+# that counts nodes and names a Kubernetes version does not describe this
+# recording: the script ran with cluster=none.
+# etcd ran with unsafe-no-fsync (a kubeadm patch in the script's kind config;
+# lab clusters are disposable). The runner starts clean each time and has no
+# registry cache or mirror, so every image was pulled from its registry.
+# Versions: kind v0.33.0 and kubectl v1.37.2, each downloaded and checked
+# against the SHA-256 the project publishes; Kubernetes v1.37.0 (the node image
+# kindest/node pinned by digest); the server image is agnhost 2.68.0, pinned by
+# digest. Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16
+# GiB of memory, Docker 29.4.2. The lab namespace is p08-02-zones, labelled
+# restricted, and needs no entry in the exceptions registry. The script exited
+# 0. The recorded lines below are the runner's output, untouched. The Pod name
+# suffixes, the elapsed-time figures and the CPU figures of step 9d are the
+# environment's: the requests are derived from the runner's 4 vCPU.
+## step 9a: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published value
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published value
+
+$ kind version; kubectl version --client | head -1
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+
+## step 9b: a kind cluster of its own: one control plane, two workers labelled as two zones, etcd without fsync
+$ for try in 1 2 3; do
+  kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s >kind.log 2>&1 && break
+  echo "attempt $try failed: $(grep -m1 -E '^(ERROR|error)' kind.log | cut -c1-200)"
+  kind delete cluster --name p08-02-zones >/dev/null 2>&1
+done
+grep -E 'Creating cluster|Set kubectl context' kind.log
+Creating cluster "p08-02-zones" ...
+Set kubectl context to "kind-p08-02-zones"
+
+kubectl context: kind-p08-02-zones
+
+the cluster was ready after 55 seconds
+
+$ kubectl get nodes -L topology.kubernetes.io/zone
+kubectl version -o json | jq -r '.serverVersion.gitVersion'
+NAME                         STATUS   ROLES           AGE   VERSION   ZONE
+p08-02-zones-control-plane   Ready    control-plane   28s   v1.37.0   
+p08-02-zones-worker          Ready    <none>          14s   v1.37.0   zone-a
+p08-02-zones-worker2         Ready    <none>          14s   v1.37.0   zone-b
+v1.37.0
+
+## step 9c: the workload: four replicas, a hard spread over the zones, a budget, two Services
+$ echo "free CPU on p08-02-zones-worker: ${FREE1}m; each catalog Pod requests ${CPU}m, one sixth of it"
+free CPU on p08-02-zones-worker: 3900m; each catalog Pod requests 650m, one sixth of it
+
+$ kubectl apply -f ns.yaml -f catalog.yaml
+kubectl -n p08-02-zones get deploy catalog -o jsonpath='{.spec.template.spec.topologySpreadConstraints}{"\n"}'
+namespace/p08-02-zones created
+serviceaccount/catalog created
+service/catalog created
+service/catalog-all created
+poddisruptionbudget.policy/catalog created
+pod/client created
+deployment.apps/catalog created
+[{"labelSelector":{"matchLabels":{"app":"catalog"}},"maxSkew":1,"topologyKey":"topology.kubernetes.io/zone","whenUnsatisfiable":"DoNotSchedule"}]
+
+$ kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+kubectl -n p08-02-zones get pdb catalog -o custom-columns=NAME:.metadata.name,MAX-UNAVAILABLE:.spec.maxUnavailable,ALLOWED:.status.disruptionsAllowed,HEALTHY:.status.currentHealthy
+kubectl -n p08-02-zones get svc catalog -o jsonpath='trafficDistribution={.spec.trafficDistribution}{"\n"}'
+      2 worker Running
+      2 worker2 Running
+NAME      MAX-UNAVAILABLE   ALLOWED   HEALTHY
+catalog   1                 1         4
+trafficDistribution=PreferSameZone
+
+## step 9d: the capacity left, measured: what each zone asks for and what the other zone can take
+$ kubectl get nodes,pods -A -o json | jq -r '
+  def m: if endswith("m") then (rtrimstr("m")|tonumber) else (tonumber*1000) end;
+  [.items[] | select(.kind=="Pod" and .spec.nodeName != null)] as $pods
+  | .items[] | select(.kind=="Node" and (.metadata.labels | has("node-role.kubernetes.io/control-plane") | not))
+  | .metadata.name as $n
+  | ([$pods[] | select(.spec.nodeName==$n) | .spec.containers[] | (.resources.requests.cpu // "0") | m] | add) as $req
+  | (.status.allocatable.cpu | m) as $alloc
+  | "\(.metadata.labels["topology.kubernetes.io/zone"]) \($n | sub("^p08-02-zones-";"")) allocatable=\($alloc)m requested=\($req)m"'
+zone-a worker allocatable=4000m requested=1400m
+zone-b worker2 allocatable=4000m requested=1420m
+
+$ awk -v alloc="$ALLOC1" -v a="$REQ1" -v b="$REQ2" -v z=2 -v cpu="$CPU" 'BEGIN {
+  printf "zone-a asks for %dm and zone-b for %dm of %dm each (%.0f%% and %.0f%%)\n", a, b, alloc, 100*a/alloc, 100*b/alloc
+  printf "losing zone-a puts its 2 Pods (%dm) on zone-b: %dm of %dm, %.0f%%\n", 2*cpu, b+2*cpu, alloc, 100*(b+2*cpu)/alloc
+  printf "with %d zones, each zone may be filled to (%d-1)/%d = %.0f%% before a zone loss no longer fits\n", z, z, z, 100*(z-1)/z
+}'
+zone-a asks for 1400m and zone-b for 1420m of 4000m each (35% and 36%)
+losing zone-a puts its 2 Pods (1300m) on zone-b: 2720m of 4000m, 68%
+with 2 zones, each zone may be filled to (2-1)/2 = 50% before a zone loss no longer fits
+
+## step 9e: evacuate zone-a with the constraint as written: the drain does not finish (deliberate)
+$ kubectl cordon p08-02-zones-worker
+kubectl drain p08-02-zones-worker --ignore-daemonsets --delete-emptydir-data --timeout=45s 2>&1 | awk '!seen[$0]++'
+node/p08-02-zones-worker cordoned
+node/p08-02-zones-worker already cordoned
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-s2m5m, kube-system/kube-proxy-vffrz
+evicting pod p08-02-zones/catalog-867f8589b8-qmz98
+evicting pod p08-02-zones/catalog-867f8589b8-9bhf7
+error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/catalog-867f8589b8-qmz98 evicted
+There are pending pods in node "p08-02-zones-worker" when an error occurred: error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s
+pod/catalog-867f8589b8-9bhf7
+error: unable to drain node "p08-02-zones-worker" due to error: error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s, continuing command...
+There are pending nodes to be drained:
+ p08-02-zones-worker
+error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s
+
+$ kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+kubectl -n p08-02-zones get events --field-selector reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}' | sed 's/ preemption:.*//'
+kubectl -n p08-02-zones get pdb catalog -o custom-columns=NAME:.metadata.name,ALLOWED:.status.disruptionsAllowed,HEALTHY:.status.currentHealthy
+kubectl get node p08-02-zones-worker -o jsonpath='{range .spec.taints[*]}{.key}={.effect}{"\n"}{end}'
+      1  Pending
+      1 worker Running
+      2 worker2 Running
+0/3 nodes are available: 1 node(s) didn't match pod topology spread constraints, 1 node(s) had untolerated taint(s), 1 node(s) were unschedulable.
+NAME      ALLOWED   HEALTHY
+catalog   0         3
+node.kubernetes.io/unschedulable=NoSchedule
+
+## step 9f: the fix: nodeTaintsPolicy Honor, so a node the Pod cannot use stops counting as an empty zone
+$ kubectl uncordon p08-02-zones-worker
+kubectl -n p08-02-zones patch deployment catalog --type=json -p '[{"op":"add","path":"/spec/template/spec/topologySpreadConstraints/0/nodeTaintsPolicy","value":"Honor"}]'
+kubectl -n p08-02-zones rollout status deployment/catalog --timeout=240s | awk '!seen[$0]++'
+node/p08-02-zones-worker uncordoned
+deployment.apps/catalog patched
+Waiting for deployment "catalog" rollout to finish: 2 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 3 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "catalog" rollout to finish: 3 of 4 updated replicas are available...
+deployment "catalog" successfully rolled out
+
+$ kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+      2 worker Running
+      2 worker2 Running
+
+## step 9g: evacuate zone-a again, with a client in zone-b sending requests the whole time
+$ kubectl -n p08-02-zones exec client -- sh -c 'for i in $(seq 150); do for s in catalog catalog-all; do echo "$s $(curl -s -m 2 -o /dev/null -w "%{http_code}" http://$s/hostname)"; done; sleep 0.3; done' > probe.txt 2>&1 &
+sleep 3
+kubectl cordon p08-02-zones-worker
+kubectl drain p08-02-zones-worker --ignore-daemonsets --delete-emptydir-data --timeout=120s 2>&1 | awk '!seen[$0]++'
+node/p08-02-zones-worker cordoned
+node/p08-02-zones-worker already cordoned
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-s2m5m, kube-system/kube-proxy-vffrz
+evicting pod p08-02-zones/catalog-687f99cf6c-kkbsw
+evicting pod p08-02-zones/catalog-687f99cf6c-frxhj
+error when evicting pods/"catalog-687f99cf6c-frxhj" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/catalog-687f99cf6c-kkbsw evicted
+pod/catalog-687f99cf6c-frxhj evicted
+node/p08-02-zones-worker drained
+
+$ sort probe.txt | uniq -c
+kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+kubectl -n p08-02-zones get pdb catalog -o custom-columns=NAME:.metadata.name,ALLOWED:.status.disruptionsAllowed,HEALTHY:.status.currentHealthy
+kubectl -n p08-02-zones get endpointslice -l kubernetes.io/service-name=catalog -o json | jq -r '.items[] | select(.addressType=="IPv4") | .endpoints[] | "\(.nodeName|sub("^p08-02-zones-";"")) zone=\(.zone) hints=\(.hints // "none" | tojson)"' | sort
+    150 catalog 200
+    150 catalog-all 200
+      4 worker2 Running
+NAME      ALLOWED   HEALTHY
+catalog   1         4
+worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
+worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
+worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
+worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
+
+## step 9h: the surviving zone at its limit: scale to eight replicas (deliberate)
+$ kubectl -n p08-02-zones scale deployment/catalog --replicas=8
+deployment.apps/catalog scaled
+
+$ kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+kubectl -n p08-02-zones get events --field-selector reason=FailedScheduling --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].message}{"\n"}' | sed 's/ preemption:.*//'
+      3  Pending
+      5 worker2 Running
+0/3 nodes are available: 1 Insufficient cpu, 1 node(s) had untolerated taint(s), 1 node(s) were unschedulable.
+
+$ kubectl -n p08-02-zones scale deployment/catalog --replicas=4
+deployment.apps/catalog scaled
+
+## step 9i: bring zone-a back: nothing moves by itself
+$ kubectl uncordon p08-02-zones-worker
+node/p08-02-zones-worker uncordoned
+
+$ kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+      4 worker2 Running
+
+## step 9j: a rollout restart does not restore the spread, because the old Pods still count (deliberate); matchLabelKeys does
+$ kubectl -n p08-02-zones rollout restart deployment/catalog
+kubectl -n p08-02-zones rollout status deployment/catalog --timeout=240s | awk '!seen[$0]++'
+deployment.apps/catalog restarted
+Waiting for deployment "catalog" rollout to finish: 1 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 2 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 3 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "catalog" rollout to finish: 3 of 4 updated replicas are available...
+deployment "catalog" successfully rolled out
+
+$ kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+      3 worker Running
+      1 worker2 Running
+
+$ kubectl -n p08-02-zones patch deployment catalog --type=json -p '[{"op":"add","path":"/spec/template/spec/topologySpreadConstraints/0/matchLabelKeys","value":["pod-template-hash"]}]'
+kubectl -n p08-02-zones rollout status deployment/catalog --timeout=240s | awk '!seen[$0]++'
+deployment.apps/catalog patched
+Waiting for deployment "catalog" rollout to finish: 1 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 2 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 3 out of 4 new replicas have been updated...
+Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "catalog" rollout to finish: 3 of 4 updated replicas are available...
+deployment "catalog" successfully rolled out
+
+$ kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
+kubectl -n p08-02-zones get pdb catalog -o custom-columns=NAME:.metadata.name,ALLOWED:.status.disruptionsAllowed,HEALTHY:.status.currentHealthy
+      2 worker Running
+      2 worker2 Running
+NAME      ALLOWED   HEALTHY
+catalog   1         4
+
+## step 9k: the footprint, then the cluster is deleted
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p08-02-zones-control-plane p08-02-zones-worker p08-02-zones-worker2
+cat /proc/pressure/memory
+NAME                         MEM USAGE / LIMIT     CPU %
+p08-02-zones-control-plane   588.9MiB / 15.61GiB   7.26%
+p08-02-zones-worker          160.7MiB / 15.61GiB   1.62%
+p08-02-zones-worker2         180.4MiB / 15.61GiB   1.42%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1599
+full avg10=0.00 avg60=0.00 avg300=0.00 total=336
+
+$ kind delete cluster --name p08-02-zones
+Deleting cluster "p08-02-zones" ...
+Deleted nodes: ["p08-02-zones-worker2" "p08-02-zones-control-plane" "p08-02-zones-worker"]
+
+## done
