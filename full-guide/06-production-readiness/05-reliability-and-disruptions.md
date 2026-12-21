@@ -8,11 +8,12 @@
 > budgets**, applied by adding PDBs for storefront/catalog/orders and proving
 > a node drain respects them. Then measured through an ingress: failed
 > requests during a rolling update and a drain, endpoint propagation timing,
-> and which layer returns each 404, 502, 503 and 504.
+> and which layer returns each 404, 502, 503 and 504, and a budget sized by
+> quorum for a three-member etcd.
 
 **Estimated time:** ~15 min read · ~100 min hands-on
 **Prerequisites:** [Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md): anti-affinity / topology spread for HA · [Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md): readiness gating and graceful shutdown · [Part 06 ch.01](01-observability-metrics.md): SLI/SLO measurement is what disruption budgets protect · [Part 02 ch.04](../02-networking/04-ingress.md): ingress controllers · [Part 02 ch.05](../02-networking/05-gateway-api.md): Gateway API routes
-**You'll know after this:** • distinguish voluntary from involuntary disruptions and what PDBs actually cover · • write `policy/v1` PodDisruptionBudgets with the right minAvailable / maxUnavailable · • explain how the eviction API differs from deletion and how `unhealthyPodEvictionPolicy` works · • define SLIs, SLOs and error budgets and tie them to alerting · • prove a `kubectl drain` of a Bookstore node respects the catalog PDB · • measure a rolling update and a drain by failed requests through an ingress · • read 404, 502, 503 and 504 by the layer that answered, and read route conditions · • roll out a workload that needs an accelerator when there is no spare unit
+**You'll know after this:** • distinguish voluntary from involuntary disruptions and what PDBs actually cover · • write `policy/v1` PodDisruptionBudgets with the right minAvailable / maxUnavailable · • explain how the eviction API differs from deletion and how `unhealthyPodEvictionPolicy` works · • define SLIs, SLOs and error budgets and tie them to alerting · • prove a `kubectl drain` of a Bookstore node respects the catalog PDB · • measure a rolling update and a drain by failed requests through an ingress · • read 404, 502, 503 and 504 by the layer that answered, and read route conditions · • roll out a workload that needs an accelerator when there is no spare unit · • size a budget for a quorum system by quorum, not replica count, and say what it refuses
 
 <!-- tags: observability, slo, day-2, core-objects, ingress, rollout -->
 
@@ -91,6 +92,7 @@ threats this chapter owns. The rest link to the chapters that own them.
 | Someone lowers or deletes a budget to push a stuck drain through, unseen | Only named roles may change a PodDisruptionBudget. [Step 3](#3-notice-a-refused-patch) shows the workload's ServiceAccount cannot. Audit records a budget change when the audit policy covers it ([audit docs][audit]) | [05.01](../05-security/01-authn-authz-rbac.md), [05.08](../05-security/08-audit-detection-and-incident-response.md) |
 | A compromised Pod keeps running because its budget refuses the eviction | A direct delete is not budget-checked, by design ([disruptions][disruptions]). [Step 3](#3-notice-a-refused-patch) deletes a Pod with its budget at zero. Use a direct delete on purpose and record it | [05.08](../05-security/08-audit-detection-and-incident-response.md) |
 | One node failure removes every replica | Replicas and spread across nodes. A PDB cannot stop an involuntary loss | [04.02](../04-scheduling/02-affinity-taints-topology.md) |
+| A drain takes a quorum system below its majority | Size `maxUnavailable` as replicas minus quorum, and read `disruptionsAllowed` before the window ([step 12](#12-a-budget-sized-by-quorum-on-three-etcd-members)) | [01.05](../01-core-workloads/05-statefulsets.md) |
 
 The probes that decide when a Pod counts as Ready are owned by
 [01.02](../01-core-workloads/02-health-and-lifecycle.md). This chapter
@@ -145,7 +147,8 @@ direct delete goes through; (4) drain a node on a **multi-node** kind cluster
 (so a drain has somewhere to reschedule) and watch the budget pace it;
 (5) measure a rolling update and a drain by failed requests through an
 ingress, read 404, 502, 503 and 504, and roll out a scarce accelerator
-(steps 6 to 11).
+(steps 6 to 11); (6) size a budget by the quorum of an etcd set and see what
+it refuses (step 12).
 
 The output blocks of steps 0 to 5 come from one scripted run on a shared kind
 cluster of three nodes, a control-plane and two workers, whose node names
@@ -156,7 +159,7 @@ was
 it is elided with `# ...`, except in the drain output, where it is shown as it
 came. The front-tier Pods were stand-ins, described in step 2. Step 0 builds
 three workers, so a spread that gives one Pod per node on your cluster gave two
-and one on the lab's.
+and one on the lab's. Step 12 has a cluster of its own.
 
 The measured part, steps 6 to 11, comes from a second script,
 `examples/security-lab/labs/06-05-zero-downtime.sh`. Its recording is steps
@@ -175,6 +178,23 @@ Actions runner, not on the lab host, and the transcript header gives the run
 URL. It uses no cloud account. Its numbers are one recording, and the header
 also says the middle rows of section 7 moved between earlier runs. Run the
 script to get your own.
+
+Step 12 is recorded by a third script,
+`examples/security-lab/labs/06-05-quorum.sh`, in steps 5y to 5ag of the same
+transcript. The chapter's numbering goes on from 11 to 12, and the
+transcript's letters are named only in the text. From `full-guide/`, run
+`bash examples/security-lab/labs/06-05-quorum.sh`. It is tier A, with a kind
+cluster of its own, `p06-05-q`, one control plane and two workers. The script
+refuses to run if a cluster of that name exists, and it refuses a remote
+Docker engine. It needs Docker, `curl`, `jq` and `awk`, and it downloads kind
+and kubectl at pinned releases, each checked against a published SHA-256. Its
+three etcd members run the etcd 3.7.0 image, pinned by digest, and it uses no
+cloud account. The node containers used 588, 119 and 200 MiB (about 0.9 GiB
+together, measured) and the run took 3 minutes. The recording is a runner
+recording, not one from the lab host, and the transcript header gives the run
+URL. The header also names the worker that held two members,
+`p06-05-q-worker2`. The scheduler decides that, so run the script to see your
+own spread.
 
 ### 0. Prerequisites: a multi-node cluster (self-bootstrapping)
 
@@ -270,9 +290,9 @@ spec:
 > and could even wedge a drain, autoscaled/scale-to-zero consumers are the
 > documented exception. `unhealthyPodEvictionPolicy: AlwaysAllow` (stable since
 > 1.31) lets the
-> eviction API remove **not-Ready** Pods even at the budget floor, without
-> it, a budget at its limit *plus* a crashed Pod can **deadlock** a drain
-> forever (the broken Pod can't be evicted, so the node never drains).
+> eviction API remove **not-Ready** Pods even below the budget floor, without
+> it, a set already below its floor *plus* a crashed Pod can **deadlock** a
+> drain forever (the broken Pod can't be evicted, so the node never drains).
 
 ```sh
 kubectl apply -f examples/bookstore/raw-manifests/84-pdb.yaml
@@ -1367,6 +1387,333 @@ Sizing for scarcity, tied to these numbers:
 - `maxUnavailable: 0` needs a spare unit. Without one, the surge Pod of
   step 5u waits forever.
 
+### 12. A budget sized by quorum, on three etcd members
+
+A budget follows what the application needs to keep working. For etcd that
+is the quorum, `(n/2)+1` with integer division: three members tolerate the
+loss of 1, five tolerate 2 and seven tolerate 3. Four members tolerate 1,
+the same as three ([etcd FAQ][etcd-faq]). So `maxUnavailable` is the replicas
+minus the quorum: 1 for three members, 2 for five. Upstream offers
+`maxUnavailable: 1`, which follows a set as it scales, or `minAvailable` at
+the quorum size, which "allows more disruptions at once" ([PDB
+task][k8s-pdb-task]). A Deployment habit of `minAvailable: 1` is wrong for a
+quorum: with one of three members etcd cannot take writes, and that budget
+lets a drain leave it there. An etcd operator <!-- link-later: 11.18 --> keeps
+the number right when members are added or removed.
+
+The set is a three-member etcd 3.7.0 StatefulSet on the two workers of a kind
+cluster of its own. From `full-guide/`, the script
+`examples/security-lab/labs/06-05-quorum.sh` writes these files and runs the
+steps below. The namespace carries the `restricted` Pod Security labels
+([Part 05 ch.02](../05-security/02-pod-security.md)), and a default-deny
+ingress policy leaves one allow, from the members to each other:
+
+```yaml
+# ns.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p06-05-q
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+```
+
+```yaml
+# netpol.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: p06-05-q}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-members, namespace: p06-05-q}
+spec:
+  podSelector: {matchLabels: {app: etcd}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: etcd}}}]
+      ports: [{port: 2379}, {port: 2380}]
+```
+
+The StatefulSet carries the baseline of
+[Part 01 ch.01](../01-core-workloads/01-pods.md). Four settings are specific
+to a quorum system. `publishNotReadyAddresses` lets the members find each
+other before any of them is Ready. `podManagementPolicy: Parallel` starts all
+three together, because a member is not Ready until a quorum exists, and the
+default `OrderedReady` starts the next member only after the last is Ready
+([StatefulSet][k8s-statefulset]). The spread constraint is a preference
+(`ScheduleAnyway`), so the scheduler decides how many members share a node.
+And the data directory is a claim on the default StorageClass, which is
+node-local here and binds on first use, so each claim stays with the node its
+member first ran on ([PV node affinity][k8s-pv-affinity]).
+
+```yaml
+# etcd.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: etcd, namespace: p06-05-q}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata: {name: etcd, namespace: p06-05-q}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true   # members find each other before any is Ready
+  selector: {app: etcd}
+  ports: [{name: client, port: 2379}, {name: peer, port: 2380}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: etcd, namespace: p06-05-q}
+spec:
+  replicas: 3
+  serviceName: etcd
+  podManagementPolicy: Parallel    # a member is not Ready until a quorum exists
+  selector: {matchLabels: {app: etcd}}
+  template:
+    metadata: {labels: {app: etcd}}
+    spec:
+      serviceAccountName: etcd
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, nodeTaintsPolicy: Honor, labelSelector: {matchLabels: {app: etcd}}}
+      containers:
+        - name: etcd
+          image: registry.k8s.io/etcd@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5 # 3.7.0-0
+          command: [etcd]
+          args:
+            - --name=$(POD_NAME)
+            - --data-dir=/var/lib/etcd/data
+            - --listen-client-urls=http://0.0.0.0:2379
+            - --advertise-client-urls=http://$(POD_NAME).etcd.p06-05-q.svc.cluster.local:2379
+            - --listen-peer-urls=http://0.0.0.0:2380
+            - --initial-advertise-peer-urls=http://$(POD_NAME).etcd.p06-05-q.svc.cluster.local:2380
+            - --initial-cluster-token=p06-05-q
+            - --initial-cluster=etcd-0=http://etcd-0.etcd.p06-05-q.svc.cluster.local:2380,etcd-1=http://etcd-1.etcd.p06-05-q.svc.cluster.local:2380,etcd-2=http://etcd-2.etcd.p06-05-q.svc.cluster.local:2380
+            - --initial-cluster-state=new
+          env:
+            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: ETCDCTL_ENDPOINTS, value: "http://127.0.0.1:2379"}
+            - {name: ETCDCTL_COMMAND_TIMEOUT, value: 5s}
+          ports: [{name: client, containerPort: 2379}, {name: peer, containerPort: 2380}]
+          readinessProbe: {httpGet: {path: /health, port: 2379}, periodSeconds: 2, timeoutSeconds: 2, failureThreshold: 2}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /var/lib/etcd}, {name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
+```
+
+The budget, and what the API server computes from it:
+
+```bash
+cat pdb.yaml
+```
+<!-- gate: output -->
+```text
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: etcd, namespace: p06-05-q}
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: etcd}}
+```
+
+```bash
+kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
+```
+<!-- gate: output -->
+```text
+{"expectedPods":3,"currentHealthy":3,"desiredHealthy":2,"disruptionsAllowed":1}
+```
+
+Three healthy, two needed, one allowed. Step 5aa reads where the members
+landed:
+
+```bash
+kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
+```
+<!-- gate: output -->
+```text
+NAME     READY   PHASE     NODE
+etcd-0   True    Running   p06-05-q-worker
+etcd-1   True    Running   p06-05-q-worker2
+etcd-2   True    Running   p06-05-q-worker2
+```
+
+Here `p06-05-q-worker2` holds two members and `p06-05-q-worker` holds one.
+The scheduler decides that, and an earlier run had it the other way round, so
+run the script to see your own spread. An evicted member does not move. Its
+claim is bound to its node, so it stays Pending until that node takes it
+back, and that keeps one member down.
+
+The first drain takes the worker with one member, and the budget allows it:
+
+```bash
+kubectl drain p06-05-q-worker --pod-selector=app=etcd --delete-emptydir-data --timeout=60s
+```
+<!-- gate: output -->
+```text
+node/p06-05-q-worker cordoned
+evicting pod p06-05-q/etcd-0
+pod/etcd-0 evicted
+node/p06-05-q-worker drained
+```
+
+The status then reads `currentHealthy 2, desiredHealthy 2,
+disruptionsAllowed 0`, and a write still answers `OK`. The second drain is a
+deliberate action. `p06-05-q-worker2` holds two members, and one of the three
+is already down:
+
+```bash
+kubectl drain p06-05-q-worker2 --pod-selector=app=etcd --delete-emptydir-data --timeout=20s; echo "exit status: $?"
+```
+<!-- gate: output -->
+```text
+node/p06-05-q-worker2 cordoned
+evicting pod p06-05-q/etcd-2
+evicting pod p06-05-q/etcd-1
+error when evicting pods/"etcd-2" -n "p06-05-q" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+# ...
+error when evicting pods/"etcd-2" -n "p06-05-q": global timeout reached: 20s
+error when evicting pods/"etcd-1" -n "p06-05-q": global timeout reached: 20s
+exit status: 1
+```
+
+Each refusal is a 429 from the eviction API
+([API-initiated eviction][k8s-api-eviction]). `kubectl drain` retries every
+5 seconds, a default set in [its drain command][kubectl-drain-delay], until
+`--timeout` ends it. A timeout of 0 means infinite, so it would retry for ever
+([drain package][kubectl-drain-pkg]). The drains use `--pod-selector=app=etcd`,
+so only the members move and the DNS and storage Pods of the node stay where
+they are. A full drain is not run here. Losing a second member would leave
+one of three, below the quorum of two, so the budget refuses it. A refused
+drain leaves its node cordoned, which is why the script uncordons both
+workers before it goes on.
+
+Step 5ad copies a Deployment's budget on purpose. It is the same budget with
+`minAvailable: 1` in place of `maxUnavailable: 1`, and the default policy:
+
+```bash
+cat pdb-min1.yaml
+```
+<!-- gate: output -->
+```text
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: etcd, namespace: p06-05-q}
+spec:
+  minAvailable: 1
+  unhealthyPodEvictionPolicy: IfHealthyBudget
+  selector: {matchLabels: {app: etcd}}
+```
+
+The status reads `desiredHealthy 1, disruptionsAllowed 2`, so the same two
+drains evict two members. `etcd-1` stops being Ready once it is the last
+member, and the default policy refuses its eviction too:
+
+```bash
+kubectl -n p06-05-q get pods -l app=etcd --sort-by=.metadata.name -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,PHASE:.status.phase,NODE:.spec.nodeName'
+```
+<!-- gate: output -->
+```text
+NAME     READY    PHASE     NODE
+etcd-0   <none>   Pending   <none>
+etcd-1   False    Running   p06-05-q-worker2
+etcd-2   <none>   Pending   <none>
+```
+
+The status reads `currentHealthy 0`, and the write fails. Nothing here is a
+bug. The API server did what the numbers said, and the number was wrong.
+
+```bash
+kubectl -n p06-05-q exec etcd-1 -- etcdctl put orders/4 lost 2>&1 | grep -v '^{"level"'; echo "exit status: ${PIPESTATUS[0]}"
+```
+<!-- gate: output -->
+```text
+Error: context deadline exceeded
+command terminated with exit code 1
+exit status: 1
+```
+
+Step 5ae sets `AlwaysAllow` on that budget, and the same drain goes through:
+
+```bash
+kubectl -n p06-05-q patch pdb etcd --type merge -p '{"spec":{"unhealthyPodEvictionPolicy":"AlwaysAllow"}}'
+kubectl drain p06-05-q-worker2 --pod-selector=app=etcd --delete-emptydir-data --timeout=60s; echo "exit status: $?"
+```
+<!-- gate: output -->
+```text
+poddisruptionbudget.policy/etcd patched
+# ...
+node/p06-05-q-worker2 already cordoned
+evicting pod p06-05-q/etcd-1
+pod/etcd-1 evicted
+node/p06-05-q-worker2 drained
+exit status: 0
+```
+
+The default evicts a Running Pod that is not Ready only while
+`currentHealthy` is at least `desiredHealthy` ([upstream][k8s-pdb-unhealthy]).
+It refuses only when the set is below that floor, which is when a broken Pod
+blocks a drain. `AlwaysAllow` never frees a Ready member: step 5ac ran with
+it and still refused the second drain. The policy is stable since 1.31
+([step 1](#1-add-poddisruptionbudgets)).
+
+Recovery sets `maxUnavailable: 1` back and uncordons both workers. The claims
+are bound to their nodes, so the members return with their data. `orders/1`
+to `orders/3` read back. The write that failed, `orders/4`, never landed.
+
+Step 5af is the other half. `docker stop` is not an eviction, and no drain
+asked for it. The budget reads the loss afterwards, with
+`currentHealthy 2, disruptionsAllowed 0`, a write still answers `OK` because
+two of three members remain, and no eviction event exists:
+
+```bash
+docker stop p06-05-q-worker
+kubectl -n p06-05-q get pdb etcd -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
+kubectl -n p06-05-q get events --field-selector reason=Evicted
+```
+<!-- gate: output -->
+```text
+p06-05-q-worker
+# ...
+{"expectedPods":3,"currentHealthy":2,"desiredHealthy":2,"disruptionsAllowed":0}
+# ...
+No resources found in p06-05-q namespace.
+```
+
+Upstream says involuntary disruptions "cannot be prevented by PDBs; however
+they do count against the budget" ([disruptions][disruptions]). The budget
+protects a quorum from a drain, not from a node loss. Spread across nodes and
+a replica count that covers one loss do that
+([Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md)). Starting
+the node again with `docker start p06-05-q-worker` brought all three members
+back to Ready, and every write that had been acknowledged read back.
+
+Limits. The members use plain HTTP and no authentication, which is a lab
+setting. Readiness is `/health` on 2379, with no liveness probe on purpose.
+That is advice, not a measurement. Membership changes and backups belong to
+an operator (<!-- link-later: 11.18 -->) and to
+[19.06](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md).
+
 ### Cited, not run
 
 The lab did not run the items below. Each one names the source the chapter
@@ -1413,6 +1760,24 @@ relies on instead.
   499 or as a hang, was seen while debugging an earlier run. It is not in the
   committed transcript, so nothing here quotes it. See the
   [NetworkPolicy page][k8s-netpol].
+- **A five-member etcd set and percentage budgets.** Step 12 runs three
+  members and whole-number budgets only. The sizes and tolerances for five
+  members (quorum 3, tolerance 2) are arithmetic from the [etcd FAQ][etcd-faq].
+  Percentage budgets are described on the [PDB task][k8s-pdb-task] page.
+- **A StatefulSet rolling update against a budget.** Upstream says a workload's
+  rolling update is not limited by a PDB, and that the Pods it takes down
+  count against the budget ([disruptions][disruptions]). Step 12 did not run
+  one.
+- **The EvictionRequest API.** It is alpha from Kubernetes 1.38 behind the
+  EvictionRequestAPI feature gate, so it is not in the 1.37 cluster of this
+  lab ([feature gate page][k8s-evictionrequest]).
+- **A full node drain.** The drains of step 12 use `--pod-selector=app=etcd`
+  on purpose, so only the members move. A full drain would also move DNS,
+  storage and other Pods. See [safely drain a node][k8s-drain].
+- **etcd membership changes, learner promotion and backups.** Step 12 never
+  changes the membership. See
+  [19.06](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md)
+  and an etcd operator <!-- link-later: 11.18 -->.
 
 ## How it works under the hood
 
@@ -1434,14 +1799,15 @@ relies on instead.
   are computed against the workload's `.spec.replicas` and **rounded up** for
   `minAvailable` (conservative, it favours availability). The Bookstore uses
   `minAvailable` so the floor is explicit and obvious from the manifest.
-- **The unhealthy-Pod deadlock.** Default eviction policy
-  (`IfHealthyBudget`) only counts evicting a *Ready* Pod against the budget,
-  but also won't evict an *unready* Pod once the budget is exhausted, so a
-  crashing Pod on a node you must drain can never be evicted and the drain
-  **hangs indefinitely**. `unhealthyPodEvictionPolicy: AlwaysAllow` (GA
-  since 1.31) permits evicting not-Ready Pods regardless of the budget,
-  breaking the deadlock; it is the recommended setting for almost all PDBs
-  (and is on every Bookstore PDB).
+- **The unhealthy-Pod deadlock.** The default policy (`IfHealthyBudget`)
+  evicts a Running Pod that is not Ready only while `currentHealthy` is at
+  least `desiredHealthy`. Once the set is below that floor, a crashing Pod
+  on a node you must drain cannot be evicted, and the drain **hangs
+  indefinitely**. `unhealthyPodEvictionPolicy: AlwaysAllow` (GA since 1.31)
+  permits evicting not-Ready Pods regardless of the budget, breaking the
+  deadlock; it is the recommended setting for almost all PDBs (and is on
+  every Bookstore PDB). [Step 12][s12] shows it with an etcd that has lost
+  its quorum.
 - **PDBs don't reschedule; controllers do.** The PDB is purely an
   *admission gate on eviction*. Recreating the Pod is the Deployment/
   ReplicaSet's job; the scheduler places it
@@ -1475,7 +1841,9 @@ relies on instead.
 > **one-node** voluntary disruption is always allowed (so rolling node
 > upgrades never stall) but a mass eviction is refused. `minAvailable: replicas-1` (or a % that rounds to that) is a sane default for stateless
 > tiers; stateful/quorum systems need budgets tied to their quorum math
-> ([Part 01 ch.05](../01-core-workloads/05-statefulsets.md)).
+> ([Part 01 ch.05](../01-core-workloads/05-statefulsets.md));
+> [step 12](#12-a-budget-sized-by-quorum-on-three-etcd-members) runs it on
+> etcd.
 
 > **In production:** a PDB **without** enough replicas, spread, *and*
 > `unhealthyPodEvictionPolicy: AlwaysAllow` causes the very outage it was
@@ -1519,6 +1887,9 @@ kubectl get pod -n <NS> -o wide                      # watch reschedule across n
 kubectl get pod <P> -o jsonpath='{.status.conditions}'   # readiness gates included
 kubectl rollout restart deploy/<D> -n <NS>           # rolling restart, as in section 7
 kubectl drain <NODE> --ignore-daemonsets --delete-emptydir-data --timeout=150s   # an end to the retries
+kubectl drain <NODE> --pod-selector=app=<APP> --delete-emptydir-data --timeout=60s   # only one budget's Pods, and an end to the retries
+kubectl patch pdb <P> -n <NS> --type merge -p '{"spec":{"unhealthyPodEvictionPolicy":"AlwaysAllow"}}'
+kubectl get pdb <P> -n <NS> -o json | jq -c '.status | {expectedPods, currentHealthy, desiredHealthy, disruptionsAllowed}'
 kubectl get endpointslice -n <NS> -l kubernetes.io/service-name=<S> -o jsonpath='{range .items[0].endpoints[*]}{.targetRef.name} ready={.conditions.ready} serving={.conditions.serving} terminating={.conditions.terminating}{"\n"}{end}'
 kubectl patch node <N> --subresource=status --type=json -p '[{"op":"add","path":"/status/capacity/example.com~1gpu","value":"1"}]'   # a lab's fake accelerator
 kubectl -n <EDGE> logs deploy/traefik --since-time=<T> | jq -cR 'fromjson? | select(.DownstreamStatus != null) | {RequestHost, DownstreamStatus, OriginStatus, Router: (.RouterName // "none")}'
@@ -1542,6 +1913,8 @@ Checklist:
 - [ ] Every multi-replica workload has a PDB; selector matches its **real** pod labels
 - [ ] `minAvailable` allows a one-node drain but refuses a mass eviction
 - [ ] `unhealthyPodEvictionPolicy: AlwaysAllow` set (no drain deadlock)
+- [ ] A quorum system's `maxUnavailable` is replicas minus quorum, not one
+  less than the replicas
 - [ ] Replicas + spread/anti-affinity cover **involuntary** loss (Part 04 ch.02)
 - [ ] Graceful shutdown + readiness gating cover dropped connections (Part 01 ch.02)
 - [ ] No PDB on bare Pods / scale-to-zero workloads (drain trap)
@@ -1576,7 +1949,7 @@ Checklist:
 3. **`unhealthyPodEvictionPolicy: AlwaysAllow`: why is it almost always the right setting, and what's the failure mode of the default?**
    <details><summary>Show answer</summary>
 
-   The default (`IfHealthyBudget`) counts unhealthy Pods *against* the budget, if 2 of 3 catalog replicas are CrashLoopBackOff and `minAvailable: 2`, the PDB has 0 disruptions allowed (1 ready ≤ 2 floor), so even a `kubectl drain` to evict a broken Pod is refused. This is the "drain deadlock": broken Pods cannot be drained for replacement because they're broken. `AlwaysAllow` says "evict unhealthy Pods freely; only count healthy ones against the budget", which is the operationally correct policy in almost every case.
+   The default (`IfHealthyBudget`) refuses to evict an unready Pod while fewer than `minAvailable` are Ready, if 2 of 3 catalog replicas are CrashLoopBackOff and `minAvailable: 2`, the PDB has 0 disruptions allowed (1 ready ≤ 2 floor), so even a `kubectl drain` to evict a broken Pod is refused. This is the "drain deadlock": broken Pods cannot be drained for replacement because they're broken. `AlwaysAllow` says "evict unhealthy Pods freely; only count healthy ones against the budget", which is the operationally correct policy in almost every case.
 
    </details>
 
@@ -1615,6 +1988,20 @@ Checklist:
 
    </details>
 
+9. **A five-member etcd has `minAvailable: 1`. How many members may two parallel drains take, what does the cluster do then, and what should the budget be?**
+   <details><summary>Show answer</summary>
+
+   This is arithmetic from the etcd FAQ, not a run: five members have a
+   quorum of three and tolerate two losses. `minAvailable: 1` allows four
+   evictions, so two drains could take four members. After the third, two
+   members are left, below quorum, and the set stops accepting writes. Step
+   5ad shows the same stop for three members, with `context deadline
+   exceeded` on a write. The budget should be `maxUnavailable: 2` (or
+   `minAvailable: 3`), which is the replicas minus the quorum. A budget does
+   not stop a node from failing, so spread the members across nodes as well.
+
+   </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.14, Application
@@ -1639,6 +2026,12 @@ Checklist:
 - Traefik, the Kubernetes Gateway provider: [Gateway provider][traefik-gw]
 - Gateway API, the HTTPRoute spec: [HTTPRoute spec][gwapi-spec]
 - fortio, flags and output: [fortio README][fortio-readme]
+- etcd, the FAQ on member counts and quorum: [etcd FAQ][etcd-faq]
+- etcd, what a loss of the majority does to writes:
+  [etcd failures][etcd-failures]
+- Kubernetes, the unhealthy Pod eviction policy: [PDB task][k8s-pdb-unhealthy]
+- Kubernetes, the eviction API and its 429 answer:
+  [API-initiated eviction][k8s-api-eviction]
 
 [disruptions]: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
 [audit]: https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
@@ -1675,3 +2068,13 @@ Checklist:
 [fortio-src]: https://github.com/fortio/fortio/blob/v1.77.0/fhttp/http_client.go#L553-L566
 [fortio-readme]: https://github.com/fortio/fortio/blob/v1.77.0/README.md
 [c10-04]: ../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md
+[etcd-faq]: https://etcd.io/docs/v3.7/faq/
+[etcd-failures]: https://etcd.io/docs/v3.7/op-guide/failures/
+[k8s-pdb-unhealthy]: https://kubernetes.io/docs/tasks/run-application/configure-pdb/#unhealthy-pod-eviction-policy
+[k8s-api-eviction]: https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/
+[k8s-pv-affinity]: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#node-affinity
+[k8s-statefulset]: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+[k8s-evictionrequest]: https://github.com/kubernetes/website/blob/main/content/en/docs/reference/command-line-tools-reference/feature-gates/EvictionRequestAPI.md
+[kubectl-drain-delay]: https://github.com/kubernetes/kubectl/blob/v0.37.2/pkg/cmd/drain/drain.go#L155
+[kubectl-drain-pkg]: https://github.com/kubernetes/kubectl/blob/v0.37.2/pkg/drain/drain.go#L326-L328
+[s12]: #12-a-budget-sized-by-quorum-on-three-etcd-members
