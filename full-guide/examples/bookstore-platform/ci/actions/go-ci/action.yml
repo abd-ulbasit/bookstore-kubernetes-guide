@@ -1,0 +1,59 @@
+name: go-ci
+description: The steps the Bookstore Go services share. Set up Go from the module's go.mod, download modules, go vet, go test.
+
+# A composite action (15.02): one step in the caller's job that runs several
+# steps. Copy this directory to .github/actions/go-ci/ in a service repository
+# and call it after the checkout:
+#
+#   - uses: ./.github/actions/go-ci
+#     with:
+#       working-directory: app/catalog
+#
+# What it leaves out on purpose:
+#   - actions/checkout. A local action is read from the checked-out workspace,
+#     so the caller checks out first (with persist-credentials: false).
+#   - harden-runner. It must be the first step of the JOB, before anything
+#     else runs, so it stays in the caller.
+#   - secrets. A composite action cannot read the secrets context; a value it
+#     needs is passed in as an input by the caller.
+#   - golangci-lint, the Postgres contract test and everything from the scan
+#     stage on. They differ per service or need permissions this action must
+#     not ask for. It runs with whatever permissions the caller's job has.
+#
+# Inputs reach a shell only through env:, never as ${{ }} inside run:, so an
+# input cannot become part of the script (zizmor: template-injection).
+
+inputs:
+  working-directory:
+    description: The service directory, relative to the repository root. It holds go.mod and go.sum.
+    required: true
+  test-flags:
+    description: Flags for go test, separated by spaces.
+    required: false
+    default: '-short -race -count=1'
+  cache:
+    description: 'Use the Go module and build cache, keyed by go.sum. "true" or "false".'
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go from the module's go.mod
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: ${{ inputs.working-directory }}/go.mod
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: ${{ inputs.working-directory }}/go.sum
+    - name: go mod download, go vet, go test
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TEST_FLAGS: ${{ inputs.test-flags }}
+      run: |
+        set -euo pipefail
+        go mod download
+        go vet ./...
+        # The flags are meant to split into words.
+        # shellcheck disable=SC2086
+        go test $TEST_FLAGS ./...
