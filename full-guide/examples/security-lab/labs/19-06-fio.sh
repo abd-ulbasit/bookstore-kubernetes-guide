@@ -5,14 +5,14 @@
 # gives for wal_fsync_duration_seconds. Tier A (kind).
 #
 # Run it from the repository root. Its output is appended to the chapter's
-# transcript as steps 6b to 6g. It makes one one-node kind cluster of its own,
+# transcript as steps 6b to 6f. It makes one one-node kind cluster of its own,
 # p19-06-fio, and runs only against it: it refuses to start if that cluster
 # or the local image p19-06-fio:3.43-r0 exists. Its own KUBECONFIG file holds
 # only this cluster, and context_check confirms the context is
 # kind-p19-06-fio. Nothing reaches a cloud. Lab clusters are disposable, so
 # the kubeadm patch sets etcd's unsafe-no-fsync: never copy that flag to a
 # cluster you care about. The cluster keeps the PodSecurity admission config of
-# examples/security-lab/kind/cluster-restricted-default.yaml. Because the flag
+# examples/security-lab/kind/pod-security-admission.yaml. Because the flag
 # turns etcd's own fsync off, the lab measures the disk with fio and does not
 # read etcd's histogram (step 6c shows why).
 #
@@ -20,15 +20,18 @@
 # digest with a pinned fio package (6b); which filesystem holds the node's etcd
 # directory and the kubelet's emptyDir volumes, and what etcd's own fsync
 # histogram holds in this cluster (6c); the etcd test on the disk-backed
-# emptyDir, three runs (6d); the same test on a memory-backed emptyDir (6e); a
-# deliberate failure, the same test without fdatasync (6f); and the footprint
-# (6g). It records the disk of whatever machine runs it, so the numbers
-# differ between machines.
+# emptyDir, three runs (6d); the same test on a memory-backed emptyDir (6e); and
+# a deliberate failure, the same test without fdatasync (6f). It records the
+# disk of whatever machine runs it, so the numbers differ between machines.
+# Each fio run starts on an empty /data, and the script stops with an error if
+# a fio run exits non-zero (a full volume, for one): a run that ends early is
+# not a result.
 #
 # It creates: the kind cluster p19-06-fio, a namespace p19-06-fio labelled
 # restricted, a ServiceAccount, a default-deny NetworkPolicy, two Pods, the
 # local image p19-06-fio:3.43-r0 and temporary directories. It deletes all of
-# them on exit. Needs docker (a local engine), kind, kubectl and jq. The
+# them on exit, except the pulled alpine base image, which stays in the local
+# image cache. Needs docker (a local engine), kind, kubectl and jq. The
 # image is built from alpine, pinned by digest, with the fio package pinned by
 # version; apk checks the package signatures.
 set +e
@@ -73,7 +76,7 @@ fi
 work=$(mktemp -d) && cd "$work" || exit 1
 export KUBECONFIG=$work/kubeconfig
 cleanup() {
-  kind delete cluster --name "$CLUSTER" >/dev/null 2>&1
+  kind delete cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG" >/dev/null 2>&1
   docker rmi -f "$IMAGE" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -85,20 +88,27 @@ context_check() {
     *) echo "refusing to run: kubectl context '$ctx' is not the kind-$CLUSTER cluster" >&2; cleanup; exit 2 ;; esac
 }
 # fio_run POD NAME [none]: the etcd test in the Pod, with an fdatasync after
-# every write unless the third argument is "none". fio writes its report (the
-# text and the JSON, in one file) to the Pod's /tmp, and the function reads it
-# back into $work, where fio_json, summary and verdict read it.
+# every write unless the third argument is "none". The volume is emptied first,
+# so every run has the whole volume to itself (a 64Mi memory volume holds two
+# 22 MiB files, not three). fio writes its report (the text and the JSON, in one
+# file) to the Pod's /tmp, and the function reads it back into $work, where
+# fio_json, summary and verdict read it. It returns fio's exit status.
 fio_run() {
   local pod=$1 name=$2 sync=--fdatasync=1
   [ "${3:-}" = none ] && sync=
-  kubectl -n "$NS" exec "$pod" -- sh -c "rm -f /data/$name.*; fio --rw=write --ioengine=sync $sync --directory=/data --size=22m --bs=2300 --name=$name --output=/tmp/$name.out --output-format=normal,json >/dev/null 2>&1; cat /tmp/$name.out" >"$work/$pod-$name.out" 2>"$work/$pod-$name.err"
+  kubectl -n "$NS" exec "$pod" -- sh -c "rm -f /data/*; fio --rw=write --ioengine=sync $sync --directory=/data --size=22m --bs=2300 --name=$name --output=/tmp/$name.out --output-format=normal,json >/dev/null 2>/tmp/$name.err; rc=\$?; cat /tmp/$name.out; cat /tmp/$name.err >&2; exit \$rc" >"$work/$pod-$name.out" 2>"$work/$pod-$name.err"
 }
+# fio_must POD NAME [none]: fio_run, and stop the script (after the cleanup)
+# when fio failed.
+fio_must() { fio_run "$@" || fail "fio failed in $1 ($2): $(tail -n 3 "$work/$1-$2.err" | tr '\n' ' ')"; }
 fio_json() { sed -n '/^{/,/^}/p' "$1"; }
-# summary FILE: one line with the fdatasync percentiles, in microseconds.
+# summary FILE: one line with the fdatasync percentiles, in microseconds, or
+# "fio error N" when the job reports an error.
 summary() {
   local out
   out=$(fio_json "$1" | jq -r '.jobs[0] as $j
-    | if ($j.sync.lat_ns.percentile // null) == null then "no fdatasync samples; write IOPS \($j.write.iops | round)"
+    | if ($j.error // 0) != 0 then "fio error \($j.error)"
+      elif ($j.sync.lat_ns.percentile // null) == null then "no fdatasync samples; write IOPS \($j.write.iops | round)"
       else $j.sync.lat_ns.percentile as $p
         | "\($j.sync.total_ios) fdatasync calls, p50 \($p["50.000000"] / 1000 | ceil) us, p99 \($p["99.000000"] / 1000 | ceil) us, p99.9 \($p["99.900000"] / 1000 | ceil) us, max \($j.sync.lat_ns.max / 1000 | round) us" end' 2>/dev/null)
   echo "${out:-no fio report}"
@@ -249,8 +259,8 @@ kubectl -n "$NS" exec fio-disk -- grep ' /data ' /proc/self/mounts | awk '{print
 CMD
 echo '# In the Pod, three times (the report goes to /tmp and is read back; the excerpt is its sync lines):'
 echo '$ fio --rw=write --ioengine=sync --fdatasync=1 --directory=/data --size=22m --bs=2300 --name=run1'
-fio_run fio-disk run1; sed -n '/fsync\/fdatasync/,/99.99th/p' "$work/fio-disk-run1.out"; echo
-fio_run fio-disk run2; fio_run fio-disk run3
+fio_must fio-disk run1; sed -n '/fsync\/fdatasync/,/99.99th/p' "$work/fio-disk-run1.out"; echo
+fio_must fio-disk run2; fio_must fio-disk run3
 run <<'CMD'
 for n in run1 run2 run3; do printf '%s: ' "$n"; summary "$work/fio-disk-$n.out"; done
 CMD
@@ -268,7 +278,7 @@ CMD
 run <<'CMD'
 kubectl -n "$NS" exec fio-mem -- grep ' /data ' /proc/self/mounts | awk '{print $1, $2, $3}'
 CMD
-for n in run1 run2 run3; do fio_run fio-mem $n; done
+for n in run1 run2 run3; do fio_must fio-mem $n; done
 run <<'CMD'
 for n in run1 run2 run3; do printf '%s: ' "$n"; summary "$work/fio-mem-$n.out"; done
 CMD
@@ -283,14 +293,9 @@ echo
 echo '## step 6f: deliberate failure: the same test without fdatasync'
 echo '# Deliberate. Buffered writes with no sync: the test looks fast and says nothing about etcd.'
 echo '$ fio --rw=write --ioengine=sync --directory=/data --size=22m --bs=2300 --name=nosync'
-fio_run fio-disk nosync none
+fio_must fio-disk nosync none
 printf 'nosync: '; summary "$work/fio-disk-nosync.out"
 printf 'nosync: '; verdict "$work/fio-disk-nosync.out"
 echo
 
-echo '## step 6g: footprint'
-run <<'CMD'
-docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
-cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this host"
-CMD
 echo '## done'
