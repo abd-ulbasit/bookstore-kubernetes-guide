@@ -254,7 +254,7 @@ nodes:
               pathType: DirectoryOrCreate
 YAML
 made=1
-echo "\$ kind create cluster --config kind-$CC.yaml"
+echo "\$ kind create cluster --config kind-$CC.yaml --kubeconfig \"\$KUBECONFIG\""
 kind create cluster --config "kind-$CC.yaml" --kubeconfig "$KUBECONFIG" 2>&1 | grep -E 'Creating cluster|Set kubectl context'
 case "$(kubectl config current-context)" in kind-*) echo "kubectl context: $(kubectl config current-context)" ;; *) echo "refusing: the kubectl context is not a kind cluster" >&2; exit 2 ;; esac
 CP=$CC-control-plane
@@ -351,8 +351,10 @@ sleep 8
 kubectl get validatingadmissionpolicy p10-11-autopilot-approx -o jsonpath='type-check warnings: {.status.typeChecking.expressionWarnings}{"\n"}'
 CMD
 
-# One Deployment for the dry runs. Arguments: NAME POD-LEVEL-LINES SECURITYCONTEXT-LINES
-# CONTAINER-LINES VOLUME-LINES CAPABILITIES-TAIL (lines arrive indented).
+# One Deployment for the dry runs. Arguments: NAME POD-LEVEL-LINES CONTAINER-LINES
+# VOLUMEMOUNT-ITEMS VOLUME-ITEMS CAPABILITIES-TAIL (lines arrive indented).
+# The base always carries the /tmp emptyDir and its mount, so it is the full baseline;
+# the item arguments are appended to those two lists.
 ap_deploy() {
   cat <<YAML
 apiVersion: apps/v1
@@ -378,14 +380,16 @@ $2
             capabilities: {drop: ["ALL"]$6}
 $3
           resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
 $4
+      volumes:
+        - {name: tmp, emptyDir: {}}
 $5
 YAML
 }
-LOGVOL='      volumes:
-        - {name: logs, hostPath: {path: /var/log, type: Directory}}'
-ETCVOL='      volumes:
-        - {name: etc, hostPath: {path: /etc, type: Directory}}'
+LOGVOL='        - {name: logs, hostPath: {path: /var/log, type: Directory}}'
+ETCVOL='        - {name: etc, hostPath: {path: /etc, type: Directory}}'
 echo '## step 10a: a workload that holds the baseline passes the policy'
 run <<'CMD'
 ap_deploy ok '' '' '' '' '' | kubectl apply --dry-run=server -f - 2>&1 | cut -c1-230
@@ -408,22 +412,22 @@ CMD
 check "the policy refuses hostNetwork" grep -q 'host namespaces are not allowed' "$LAST"
 echo '## step 10e (deliberate): a hostPort'
 run <<'CMD'
-ap_deploy hostport '' '' '          ports: [{containerPort: 8080, hostPort: 8080}]' '' '' | kubectl apply --dry-run=server -f - 2>&1 | cut -c1-230
+ap_deploy hostport '' '          ports: [{containerPort: 8080, hostPort: 8080}]' '' '' '' | kubectl apply --dry-run=server -f - 2>&1 | cut -c1-230
 CMD
 check "the policy refuses a hostPort" grep -q 'hostPort is not allowed' "$LAST"
 echo '## step 10f (deliberate): a hostPath outside /var/log'
 run <<'CMD'
-ap_deploy hostetc '' '' '          volumeMounts: [{name: etc, mountPath: /host-etc, readOnly: true}]' "$ETCVOL" '' | kubectl apply --dry-run=server -f - 2>&1 | cut -c1-230
+ap_deploy hostetc '' '' '            - {name: etc, mountPath: /host-etc, readOnly: true}' "$ETCVOL" '' | kubectl apply --dry-run=server -f - 2>&1 | cut -c1-230
 CMD
 check "the policy refuses hostPath /etc" grep -q 'hostPath only under /var/log' "$LAST"
 echo '## step 10g: a read-only hostPath under /var/log passes the policy (PodSecurity only warns)'
 run <<'CMD'
-ap_deploy logro '' '' '          volumeMounts: [{name: logs, mountPath: /host-logs, readOnly: true}]' "$LOGVOL" '' | kubectl apply --dry-run=server -f - 2>&1 | cut -c1-230
+ap_deploy logro '' '' '            - {name: logs, mountPath: /host-logs, readOnly: true}' "$LOGVOL" '' | kubectl apply --dry-run=server -f - 2>&1 | cut -c1-230
 CMD
 check "a read-only /var/log mount is admitted" grep -q 'created (server dry run)' "$LAST"
 echo '## step 10h (deliberate): the same hostPath mounted writable'
 run <<'CMD'
-ap_deploy logrw '' '' '          volumeMounts: [{name: logs, mountPath: /host-logs}]' "$LOGVOL" '' | kubectl apply --dry-run=server -f - 2>&1 | cut -c1-230
+ap_deploy logrw '' '' '            - {name: logs, mountPath: /host-logs}' "$LOGVOL" '' | kubectl apply --dry-run=server -f - 2>&1 | cut -c1-230
 CMD
 check "a writable /var/log mount is refused" grep -q 'mounted read-only' "$LAST"
 echo '## step 10i (deliberate): the NET_ADMIN capability'
@@ -450,6 +454,10 @@ spec:
         capabilities: {drop: ["ALL"]}
         privileged: true
       resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - {name: tmp, emptyDir: {}}
 YAML
 run <<'CMD'
 kubectl apply --dry-run=server -f ap-pod.yaml 2>&1 | cut -c1-230
