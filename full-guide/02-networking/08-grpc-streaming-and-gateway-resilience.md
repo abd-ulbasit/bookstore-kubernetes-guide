@@ -5,7 +5,8 @@
 > chapter shows how each of those goes wrong at a gateway, and what limits it.
 
 **Estimated time:** one read, then the lab, which runs as a script. The
-script took about 14 minutes on the recording run.
+script took about 14 minutes on the recording run. The second script,
+steps 20a to 20h, took about 4.5 minutes.
 
 **Tier:** A, a kind cluster on one machine. Run the lab only against a
 cluster you own. It refuses to run against a kubectl context that does not
@@ -14,7 +15,8 @@ start with `kind-`. It needs a fresh kind cluster, not the one from
 deletes them at the end, and 02.05 leaves v1.7.0 standard CRDs that the
 lab's bundle will not replace. The script exits with status 2 if the cluster
 already has a Gateway API CRD, the `envoy-gateway-system` namespace or the
-`p02-08-app` namespace.
+`p02-08-app` namespace. The second script, in Part C, exits with status 2 on
+the same conditions and for its own namespace, `p02-08-retries`.
 
 **Prerequisites:**
 
@@ -43,6 +45,9 @@ already has a Gateway API CRD, the `envoy-gateway-system` namespace or the
 - tell a stream that was cut from one that ended, using the stream's own final
   event and not the HTTP status
 - count the attempts a retry policy adds, and cap them with a retry budget
+- see jitter spread a cohort of retries, and read it as the busiest 100 ms
+  window
+- pass a deadline down two hops and count the backend work it saves
 - name the install checks that keep the gateway from becoming an unpinned,
   privileged addition to the cluster
 
@@ -72,7 +77,8 @@ So a stream can be cut by a timer nobody remembers setting.
 The third is retries. A retry is a request the backend did not ask for. The
 SRE book gives the arithmetic: three layers that each retry three times (four
 attempts each) can make 64 attempts (4^3) on the database
-([Addressing cascading failures][sre]).
+([Addressing cascading failures][sre]). Steps 20c to 20f of the lab measure
+it.
 
 The lab runs Envoy Gateway v1.10.1. The release pairs with Envoy proxy
 distroless-v1.40.x, Gateway API v1.6.1 and Kubernetes v1.34 to v1.37, and it
@@ -134,6 +140,8 @@ running. The step numbers refer to the lab transcript.
 | Pinned load: one HTTP/2 connection sends every RPC to one Pod, and an uneven rollout leaves old connections where they were (steps 5, 8) | A GRPCRoute on the gateway balances each call. A server-side maximum connection age makes clients reconnect and balance again | [02.05](05-gateway-api.md) |
 | A stream that stopped early and is taken for a finished one: `done_event=False` on every stopped stream, with `http_end=cut (IncompleteRead)` for some and `http_end=clean` for the deliberate `bye` (steps 9, 13, 14) | Explicit route and idle timers, a bye event from the server before it stops, and a client check on the stream's own final event | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
 | Retry storm: three retries on 5xx turn 400 client requests into 1600 backend requests (step 16) | A retry budget at 20 percent of concurrent requests, which brings it to 488 (step 17) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
+| Retries at three layers multiply: 27 requests at the backend for one client request (step 20e) | Retry at one layer, and put a budget at each ([step 20f](#step-20f-a-retry-budget-at-every-layer)) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
+| A request outlives its caller: 10 calls left 30 tries and 150.0 s of backend work (step 20d) | Pass the remaining time on in a header, and stop when it is gone | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
 | A bad Pod serves a share of traffic: 168 of the 468 upstream requests went to it (step 18) | Passive health checking ejects a Pod after consecutive 5xx responses; the bad Pod then got 4 of 304 (step 19) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
 | Unbounded streams hold gateway resources (steps 9 to 11) | Set the route timeout on purpose, and set a stream idle timeout beside it | [02.05](05-gateway-api.md) |
 | Plaintext h2c between gateway and backend (cited, not run) | Declare the protocol with `appProtocol: kubernetes.io/h2c` only where the backend speaks cleartext HTTP/2, and encrypt the hop with BackendTLSPolicy. Not run in this chapter | [Service appProtocol][app-proto] |
@@ -293,6 +301,16 @@ phrases), and the numbers below are from the eleventh. Of the ten earlier
 runs, four were on the lab host and six on runners, and their transcripts are
 not committed.
 
+Steps 20a to 20h come from `labs/02-08-retries.sh`, a second script with its
+own namespace, `p02-08-retries`. They were recorded later, on a GitHub-hosted
+runner with 4 vCPU and 16 GiB of memory ([run 50839183924][lab-run-retries]).
+The kubectl, kind and Kubernetes versions are the ones listed above. etcd ran
+with the default fsync: the runner's kind configuration does not set
+`unsafe-no-fsync`. There was no registry cache. The recorded job took about 4.5
+minutes. The script ran three times, and the first run failed one check at
+step 20d. The cause is in
+[What did not work the first time](#what-did-not-work-the-first-time).
+
 The lab also measured the footprint of the whole run. Three numbers answer
 different questions, so read them separately:
 
@@ -305,6 +323,13 @@ different questions, so read them separately:
 The `docker stats` figure and the working sets are below the 1.6 GiB that was
 planned before the run. The cgroup peak is above it, because it counts page
 cache.
+
+The second script measured its own footprint in step 20g, with the same three
+numbers:
+
+- `docker stats` reports 1.15 GiB for the kind node container.
+- The working sets of the 20 containers add up to about 929 MiB.
+- The cgroup `memory.peak` is 2349 MiB. That figure includes page cache.
 
 ### Helpers the lab defines
 
@@ -1064,6 +1089,11 @@ failure below is now handled in the script:
   `IncompleteRead` of a chunked body inside `readline()`. The reader now reads
   byte by byte, and a cut chunked body shows as
   `http_end=cut (IncompleteRead)` (see Part B).
+- The first run of `02-08-retries.sh`, a different script, hung the backend for
+  3 s in step 20d, the same as the 3 s per-try timeout of `apid0`. The backend
+  answered about as often as each try timed out, so the outcomes raced, and the
+  run recorded `busy=30.0 s` for the case with no deadline passed on. The hang
+  is now 5 s.
 
 ### Part A: a gRPC client pinned to one Pod
 
@@ -2007,7 +2037,8 @@ service, so the retries made the outage heavier and did not make it shorter.
 Retries also stack. The SRE book's section on cascading failures works through
 the arithmetic for retries at several layers, where each layer multiplies the
 attempts of the layer above it. Three retrying layers, four attempts each,
-reach 4^3 = 64 attempts on the database.
+reach 4^3 = 64 attempts on the database. Step 20e measures it: 64.00 backend
+requests per client request.
 
 The Gateway API has a retry field on `HTTPRoute` too, described in
 [GEP-1731][gep-1731]. It was Experimental through v1.6.x and is in the
@@ -2255,6 +2286,322 @@ Retries hide failures from the client and add load to the backend. The counter
 at the backend is the only place that shows both, so check it before and after
 you change a retry or a health check, and check it under load, not with a
 single request.
+
+### Part C, second half: jitter, deadlines and amplification (steps 20a to 20h)
+
+The first half of Part C counted one layer of retries. This half is a second
+script, `labs/02-08-retries.sh`, run with `bash` on a fresh kind cluster of its
+own. It refuses the same clusters as the first script and exits with status 2
+on the same conditions. It uses the same Envoy Gateway, v1.10.1. Step 20a
+checks the install file against its pin and the digest GitHub publishes before
+anything is applied, as step 1 does.
+
+Step 20b builds the namespace `p02-08-retries`, which is restricted, and a load
+client `lg`. It also builds one backend, six second-hop servers (`api1`,
+`api3`, `api4`, `apib`, `apid0` and `apid1`) that differ only in their
+environment, one Gateway, five HTTPRoutes (`a1`, `g3`, `all3`, `all4` and
+`bud`) and four BackendTrafficPolicies. The backend counts the requests it
+receives and how long it worked. The three tables below show the routes and
+second hops, the second-hop environment and the policies. `$GW` is set as in
+step 4, and `lg` now has the commands `herd`, `load`, `deadline` and `stats`.
+
+```bash
+k get httproute -o custom-columns='ROUTE:.metadata.name,SECOND_HOP:.spec.rules[0].backendRefs[0].name'
+```
+
+<!-- gate: output -->
+```
+ROUTE   SECOND_HOP
+a1      api1
+all3    api3
+all4    api4
+bud     apib
+g3      api1
+```
+
+```bash
+k get deploy -o custom-columns='SERVER:.metadata.name,ATTEMPTS:.spec.template.spec.containers[0].env[?(@.name=="ATTEMPTS")].value,BUDGET:.spec.template.spec.containers[0].env[?(@.name=="BUDGET")].value,PROPAGATE:.spec.template.spec.containers[0].env[?(@.name=="PROPAGATE")].value'
+```
+
+<!-- gate: output -->
+```
+SERVER    ATTEMPTS   BUDGET   PROPAGATE
+api1      1          <none>   <none>
+api3      3          <none>   <none>
+api4      4          <none>   <none>
+apib      3          0.1      <none>
+apid0     3          <none>   0
+apid1     3          <none>   1
+backend   <none>     <none>   <none>
+lg        <none>     <none>   <none>
+```
+
+```bash
+k get backendtrafficpolicy -o custom-columns='POLICY:.metadata.name,ROUTE:.spec.targetRefs[0].name,RETRIES:.spec.retry.numRetries,BUDGET%:.spec.circuitBreaker.retryBudget.percent.numerator'
+```
+
+<!-- gate: output -->
+```
+POLICY   ROUTE   RETRIES   BUDGET%
+all3     all3    2         <none>
+all4     all4    3         <none>
+bud      bud     2         20
+g3       g3      2         <none>
+```
+
+#### Step 20c (deliberate): sixty clients retry in step, then with jitter
+
+The first attempt of each client is one burst by definition, so the lab counts
+retries only. Here sixty clients make five attempts each against a backend
+that fails every call. The backoff base is 1 s and the cap is 8 s. Full jitter
+means a wait drawn uniformly between 0 and min(cap, base x 2^n), where n is
+the retry number.
+
+```bash
+lg herd 60 5 1.0 8 nojitter
+```
+
+<!-- gate: output -->
+```
+60 clients, 5 attempts each, backoff base 1 s, cap 8 s, no jitter
+backend requests=300, of which retries=240; most retries in any 100 ms window=60, 100 ms buckets with retries=7
+busiest 100 ms buckets of retries (seconds after the first retry: retries): 0.0: 60, 6.1: 36, 14.1: 36, 2.1: 33, 2.0: 27, 6.0: 24
+```
+
+```bash
+lg herd 60 5 1.0 8 jitter
+```
+
+<!-- gate: output -->
+```
+60 clients, 5 attempts each, backoff base 1 s, cap 8 s, full jitter
+backend requests=300, of which retries=240; most retries in any 100 ms window=13, 100 ms buckets with retries=86
+busiest 100 ms buckets of retries (seconds after the first retry: retries): 0.0: 11, 0.3: 11, 0.9: 11, 0.1: 8, 0.8: 7, 1.0: 7
+```
+
+Without jitter the retries stay in step. The busiest 100 ms window holds 60
+retries. With full jitter the busiest window holds 13, and the retries reach
+86 of the 100 ms buckets instead of 7. The busiest window with jitter was 12
+to 16 across the three runs of the script.
+
+Envoy Gateway's own retry backoff is already fully jittered. Its default base
+interval is 25 ms, so the first retry waits between 0 and 24 ms
+([router filter][envoy-router]). Steps 16 and 17 used that backoff. This step
+did not read the delays Envoy computed, and it sets its backoff in the client,
+not in the proxy.
+
+The limit is that every client makes the same number of attempts here. Jitter
+spreads the attempts that happen, and it does not reduce how many there are.
+The AWS Architecture Blog reports that with 100 contending clients jitter cut
+the call count by more than half ([AWS Architecture Blog][aws-backoff]). This
+lab does not measure that. It measures the spike in the busiest window, not
+the call count.
+
+#### Step 20d (deliberate): a deadline through two hops
+
+gRPC does not set a deadline by default, so a call with none runs until it
+ends ([gRPC deadlines][grpc-deadlines]). In this step the client has a
+patience of 1 s, and it sends the time it has left in the `X-Deadline-Ms`
+header. Two second hops answer the same calls. `apid0` (`PROPAGATE` 0) ignores
+the header and tries three times, with 3 s per try. `apid1` (`PROPAGATE` 1)
+gives each try the time left less 100 ms, and it passes the rest on less 50 ms.
+The backend stops at that time and answers 504. The backend hangs for 5 s, so
+without a stop time it works the full 5 s on every try.
+
+The budget is arithmetic. The client's 1000 ms, less a 100 ms reserve, leaves
+about 900 ms for the first try. The trail below reports `allowed 899 ms`,
+which is 900 less the time already used. The backend gets about 849 ms of it,
+after the 50 ms that the second hop keeps back.
+
+```bash
+lg deadline apid0:8080 "/call?delay=5" 10 1.0
+```
+
+<!-- gate: output -->
+```
+calls=10 client deadline=1.0 s outcomes={'client timeout': 10} slowest=1.0 s
+```
+
+```bash
+sleep 16
+lg stats
+```
+
+<!-- gate: output -->
+```
+backend started=30 busy=150.0 s aborted=0
+```
+
+```bash
+lg deadline apid1:8080 "/call?delay=5" 1 1.0
+```
+
+<!-- gate: output -->
+```
+calls=1 client deadline=1.0 s outcomes={504: 1} slowest=0.9 s
+answer after 0.86 s: {"attempts": 2, "trail": ["attempt 1: allowed 899 ms, got 504 after 851 ms", "attempt 2 not made: no time left"]}
+```
+
+```bash
+lg deadline apid1:8080 "/call?delay=5" 10 1.0
+```
+
+<!-- gate: output -->
+```
+calls=10 client deadline=1.0 s outcomes={504: 10} slowest=0.9 s
+```
+
+```bash
+sleep 3
+lg stats
+```
+
+<!-- gate: output -->
+```
+backend started=10 busy=8.5 s aborted=10
+```
+
+Without the header, the client saw `client timeout` for all ten calls, at 1.0 s
+each. The backend still did the work: 30 tries of 5 s each, which is 150.0 s
+for ten calls that nobody waited for. With the header, the client got a 504 at
+0.9 s. The trail of one call shows that the first try was allowed 899 ms and
+got a 504 after 851 ms, and that the second try was not made because no time
+was left. The backend started 10 tries and worked for 8.5 s, which is ten times
+about 850 ms. It abandoned all ten.
+
+Three sources frame this. gRPC can pass a deadline on to outgoing calls on its
+own, and it does so by default in Java and Go. It sends the time left, not the
+clock time, so clock skew does not matter ([gRPC deadlines][grpc-deadlines]).
+This lab passes its own header instead. Envoy's route timeout includes all
+retries, so backoff counts against it ([router filter][envoy-router]). The SRE
+book says that after the deadline the client does not care what work the server
+does ([Addressing cascading failures][sre]).
+
+#### Step 20e (deliberate): retries at three layers
+
+Three layers that each make three attempts give 3 x 3 x 3 = 27 requests at the
+bottom for one client request. Four attempts at each of three layers give
+4 x 4 x 4 = 64, which is the SRE book's example
+([Addressing cascading failures][sre]). The AWS Builders' Library describes a
+five-deep stack with three retries at each layer, which raises the load on the
+database 243 times, 3^5 ([Builders' Library][aws-builders]). The lab does not
+run five layers. A retry count is one less than the attempts: `numRetries: 2`
+is three attempts.
+
+```bash
+for a in 3 4; do echo "$a attempts at each of 3 layers: $a x $a x $a = $((a*a*a)) requests at the bottom for one client request"; done
+```
+
+<!-- gate: output -->
+```
+3 attempts at each of 3 layers: 3 x 3 x 3 = 27 requests at the bottom for one client request
+4 attempts at each of 3 layers: 4 x 4 x 4 = 64 requests at the bottom for one client request
+```
+
+The lab sends 40 client requests, 20 at a time, to a backend that answers 503
+after 0.1 s. Each route adds layers. The table divides the backend's count by
+the client requests.
+
+| Route | Client attempts | Gateway numRetries | Second-hop attempts | Backend requests per client request |
+|---|---|---|---|---|
+| `/a1` | 1 | none | 1 | 1.00 |
+| `/a1` | 3 | none | 1 | 3.00 |
+| `/g3` | 1 | 2 | 1 | 3.00 |
+| `/g3` | 3 | 2 | 1 | 9.00 |
+| `/all3` | 3 | 2 | 3 | 27.00 |
+| `/all4` | 4 | 3 | 4 | 64.00 |
+
+The two-layer run, `/g3` with three client attempts, makes nine:
+
+```bash
+lg load $GW:80 "/g3?delay=0.1&status=503" 40 20 3 0
+```
+
+<!-- gate: output -->
+```
+client requests=40 concurrency=20 attempts per request<=3 client budget=none statuses={502: 40}
+backend requests=360 (9.00 per client request)
+```
+
+The three-layer run, `/all3`, makes 27:
+
+```bash
+lg load $GW:80 "/all3?delay=0.1&status=503" 40 20 3 0
+```
+
+<!-- gate: output -->
+```
+client requests=40 concurrency=20 attempts per request<=3 client budget=none statuses={502: 40}
+backend requests=1080 (27.00 per client request)
+```
+
+The four-attempt run, `/all4`, makes 64:
+
+```bash
+lg load $GW:80 "/all4?delay=0.1&status=503" 40 20 4 0
+```
+
+<!-- gate: output -->
+```
+client requests=40 concurrency=20 attempts per request<=4 client budget=none statuses={502: 40}
+backend requests=2560 (64.00 per client request)
+```
+
+Each layer multiplies the requests that reach the layer below it. The `/all3`
+route looks like this:
+
+```text
+client      3 attempts
+  |
+gateway     3 attempts (numRetries 2)
+  |
+api3        3 attempts (second hop)
+  |
+backend     counts every request it receives
+```
+
+The rule that follows is to retry at one layer, the one immediately above the
+failing one. The SRE book's section on overload gives that rule, and it calls
+several layers retrying a combinatorial explosion
+([Handling overload][sre-overload]).
+
+#### Step 20f: a retry budget at every layer
+
+A budget limits retries, not attempts. The gateway's budget, from step 17,
+counts concurrent retries as a share of the active requests, with a minimum of
+three, so it caps how many retries run at once
+([circuit breaker reference][cb-proto]). The client and the second hop in this
+step use a ratio of retries to requests of 0.1. That ratio is the lab's own
+code. The SRE book's per-client budget is also 10 percent
+([Handling overload][sre-overload]). gRPC's retry throttling uses a token
+count, and it is cited below and not run.
+
+```bash
+lg load $GW:80 "/all3?delay=0.1&status=503" 100 20 3 0
+```
+
+<!-- gate: output -->
+```
+client requests=100 concurrency=20 attempts per request<=3 client budget=none statuses={502: 100}
+backend requests=2700 (27.00 per client request)
+```
+
+```bash
+lg load $GW:80 "/bud?delay=0.1&status=503" 100 20 3 0.1
+```
+
+<!-- gate: output -->
+```
+client requests=100 concurrency=20 attempts per request<=3 client budget=0.1 statuses={502: 100}
+backend requests=150 (1.50 per client request)
+```
+
+Without budgets, 100 client requests make 2700 backend requests, which is
+27.00 each. With a budget at the client, at the second hop and at the gateway
+on the `bud` route, the same 100 requests make 150, which is 1.50 each. The
+ratio was about 1.5 in every run, between 1.47 and 1.55. Every client request
+still got a 502. The budget does not repair the failing backend. It lowers the
+load that the failure puts on the backend.
 
 ### Part D: migrating 02.04's Ingress, and what the lab used
 
@@ -2528,6 +2875,44 @@ here.
   `minDrainDuration` 10s. Step 14 set 20s and 5s, so the defaults were cited
   and not run. Source: [EnvoyProxy types][eg-envoyproxy].
 
+- **gRPC retry policy and throttling.** The service config holds
+  `maxAttempts`, `initialBackoff`, `maxBackoff`, `backoffMultiplier` and
+  `retryableStatusCodes`. Its throttling keeps a token count per server: a
+  failed RPC takes one token, a success adds `tokenRatio`, and retries pause
+  while the count is below half of `maxTokens`. The page says the backoff gets
+  plus or minus 20 percent of jitter. The lab did not run it: the client and
+  second-hop budgets in step 20f are the lab's own ratio code, and the gateway
+  budget counts concurrent retries. Source: [gRPC retry guide][grpc-retry].
+- **Automatic deadline propagation and `grpc-timeout`.** Some gRPC
+  implementations pass an incoming deadline on to outgoing calls. Go and Java
+  do it by default, and C++ must enable it. The remaining time goes on the wire
+  as the `grpc-timeout` header. Step 20d passed its deadline in its own
+  `X-Deadline-Ms` header and did not run gRPC's. Sources: [gRPC deadlines
+  guide][grpc-deadlines] and [the gRPC HTTP/2 protocol][grpc-http2].
+- **Equal and Decorrelated jitter, and the AWS SDK retry quota.** The AWS
+  Architecture Blog names Full, Equal and Decorrelated jitter. Step 20c ran full
+  jitter only. The AWS SDK limits retries locally with a token bucket, added in
+  2016. The lab ran neither. Sources: [AWS Architecture Blog][aws-backoff] and
+  [Builders' Library][aws-builders].
+- **Envoy's own computed backoff.** Envoy retries with a fully jittered
+  exponential backoff, a 25 ms base and a default cap of 10 times the base,
+  which is 250 ms. Step 20c did not read the delays from the proxy. Sources:
+  [router filter][envoy-router] and [the retry types in Envoy Gateway
+  v1.10.1][eg-retry-types].
+- **Envoy's per-try timeout and `x-envoy-upstream-rq-timeout-ms`.** The route
+  timeout includes all retries, and the header sets it per request. The lab set
+  no per-try timeout and did not send that header. Its deadline in step 20d is
+  its own header. Source: [router filter][envoy-router].
+- **The call-count reduction from jitter.** The AWS Architecture Blog reports
+  that with 100 contending clients jitter cut the call count by more than half.
+  The lab's clients make a fixed number of attempts, so step 20c measures the
+  spike in the busiest window and not the count. Source: [AWS Architecture
+  Blog][aws-backoff].
+- **Five layers of retries.** The AWS Builders' Library gives 3^5 = 243 times
+  the load for a five-deep stack with three retries at each layer. The lab
+  measured 27 and 64 with three layers. Source: [Builders'
+  Library][aws-builders].
+
 ## How it works under the hood
 
 ### The connection and the stream at each hop
@@ -2787,6 +3172,21 @@ Run `kubectl explain httproute.spec.rules.retry` to see the retry fields of
 the HTTPRoute. The lab's v1.6.1 experimental CRDs have them, and so do the
 v1.7.0 standard CRDs.
 
+### Count backend requests per client request across layers
+
+Divide the count at the backend by the client requests. The `lg load`
+arguments are the path, the client requests, the concurrency, the client
+attempts and the client budget:
+
+```bash
+lg load $GW:80 "/bud?delay=0.1&status=503" 100 20 3 0.1
+```
+
+The transcript's run prints `backend requests=150 (1.50 per client request)`.
+The layers multiply: 3 x 3 x 3 = 27 and 4 x 4 x 4 = 64 requests at the bottom
+for one client request. The caller sends the time it has left in
+`X-Deadline-Ms`, and each hop passes on less of it.
+
 ### Secure manifests
 
 These objects are gateway configuration, not Pods, so the Pod baseline from
@@ -2901,7 +3301,10 @@ spec:
       and a `streamIdleTimeout` beside it.
 - [ ] Heartbeats run under the smallest idle timer on the path.
 - [ ] Every event has an `id:`, the end marker is sent, and clients wait for it.
-- [ ] Retries apply to idempotent calls only, and at one layer only.
+- [ ] Retries apply to idempotent calls only, and at one layer only, with
+      jitter, inside a budget, and inside the caller's deadline (steps 20c to
+      20f).
+- [ ] A deadline is passed to the next hop, and a hop stops when it is gone.
 - [ ] A retry budget is set. Outlier detection ejects at most
       `maxEjectionPercent` of the pool: set it for your pool size and check it
       under load.
@@ -3010,6 +3413,26 @@ spec:
    the chapter does not say what the default would have done with one Pod of
    three.
 
+9. **Why 27 and not 9 (step 20e).** The `/g3` route, with three client
+   attempts and `numRetries: 2` at the gateway, gave 9 backend requests for
+   each client request. The `/all3` route gave 27. What was added, and what
+   would 64 need?
+
+   *Answer:* The `/all3` route adds a second hop that makes three attempts. It
+   is a third layer, so the count is 3 x 3 x 3 = 27. For 64 each of the three
+   layers needs four attempts, which is the `/all4` route: client 4, gateway
+   `numRetries: 3` and a second hop with 4. `numRetries` counts retries, so the
+   attempts are one more.
+
+10. **Why 150.0 s of backend work against 8.5 s, when the client saw a failure
+    both times (step 20d).** What did the header change?
+
+    *Answer:* Without the header, the second hop kept three tries going, and
+    the backend had no signal that the caller had left. With the header, the
+    second hop passed a stop time on, and the backend stopped at it. The 8.5 s
+    is ten tries of about 850 ms each. The client's timeout ended only its own
+    wait.
+
 ## Further reading
 
 - Betsy Beyer, Chris Jones, Jennifer Petoff and Niall Richard Murphy, eds.,
@@ -3019,6 +3442,13 @@ spec:
 - [Gateway API, GRPCRoute reference][grpcroute-ref]
 - [gRPC documentation][grpc-docs]
 - [HTML Living Standard, server-sent events][sse]
+- [Envoy router filter, retries and backoff][envoy-router]
+- [gRPC deadlines guide][grpc-deadlines]
+- [gRPC retry guide][grpc-retry]
+- Google SRE book, ["Handling Overload"][sre-overload]
+- AWS Builders' Library, [Timeouts, retries and backoff with
+  jitter][aws-builders]. The older aws.amazon.com address redirects to it.
+- AWS Architecture Blog, ["Exponential Backoff And Jitter"][aws-backoff]
 
 [k8s-grpc]: https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/
 [sre]: https://sre.google/sre-book/addressing-cascading-failures/
@@ -3067,3 +3497,12 @@ spec:
 [eg-release-api]: https://api.github.com/repos/envoyproxy/gateway/releases/tags/v1.10.1
 [pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
 [pypi-grpcio]: https://pypi.org/pypi/grpcio/1.86.0/json
+[envoy-router]: https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/router_filter
+[grpc-deadlines]: https://grpc.io/docs/guides/deadlines/
+[grpc-retry]: https://grpc.io/docs/guides/retry/
+[grpc-http2]: https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md
+[sre-overload]: https://sre.google/sre-book/handling-overload/
+[aws-builders]: https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
+[aws-backoff]: https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/
+[eg-retry-types]: https://github.com/envoyproxy/gateway/blob/v1.10.1/api/v1alpha1/retry_types.go
+[lab-run-retries]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50839183924
