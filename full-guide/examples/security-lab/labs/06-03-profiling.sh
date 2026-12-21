@@ -535,13 +535,15 @@ echo '## step 8e: read a stored profile back'
 run <<'CMD'
 curl -fsSL -o profilecli.tar.gz "https://github.com/grafana/pyroscope/releases/download/v2.5.1/profilecli_2.5.1_linux_amd64.tar.gz"
 curl -fsSL -o checksums.txt "https://github.com/grafana/pyroscope/releases/download/v2.5.1/checksums.txt"
-echo "7855959655601f0f564949252b1e249dce4a99c2864c613302be96f1b63e48a1  profilecli.tar.gz" | sha256sum -c -
-grep " profilecli_2.5.1_linux_amd64.tar.gz\$" checksums.txt | cut -d' ' -f1 | grep -qx 7855959655601f0f564949252b1e249dce4a99c2864c613302be96f1b63e48a1 && echo "the release's checksums.txt lists the same digest"
-tar -xzf profilecli.tar.gz profilecli
+echo "7855959655601f0f564949252b1e249dce4a99c2864c613302be96f1b63e48a1  profilecli.tar.gz" | sha256sum -c - &&
+grep " profilecli_2.5.1_linux_amd64.tar.gz\$" checksums.txt | cut -d' ' -f1 | grep -qx 7855959655601f0f564949252b1e249dce4a99c2864c613302be96f1b63e48a1 && echo "the release's checksums.txt lists the same digest" &&
+tar -xzf profilecli.tar.gz profilecli &&
 ./profilecli --version | head -1
 CMD
-# Silent gate: the run block prints the checks and goes on. The queries below
-# run only if the archive is the pinned one and checksums.txt lists the same hash.
+# The unpacking and the first run in the block above happen only if both checks
+# before them pass (the && chain). This silent gate stops the lab otherwise: the
+# queries below run only if the archive is the pinned one and checksums.txt
+# lists the same hash.
 { echo "$PROFILECLI_SHA  profilecli.tar.gz" | sha256sum -c - \
   && grep " profilecli_${PROFILECLI_VER}_linux_amd64.tar.gz\$" checksums.txt | cut -d' ' -f1 | grep -qx "$PROFILECLI_SHA"; } >/dev/null 2>&1 \
   || { rm -f profilecli profilecli.tar.gz; echo "profilecli does not match its pinned and published SHA-256; stopping" >&2; exit 1; }

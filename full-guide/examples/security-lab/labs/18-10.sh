@@ -137,20 +137,21 @@ CMD
 step 'download gitleaks and check it against the SHA-256 the release publishes'
 run <<CMD
 curl -sSfL -o "$GITLEAKS_FILE" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_V}/$GITLEAKS_FILE"
-echo "$GITLEAKS_SHA  $GITLEAKS_FILE" | sha256sum -c
-tar -xzf "$GITLEAKS_FILE" -C bin gitleaks
+echo "$GITLEAKS_SHA  $GITLEAKS_FILE" | sha256sum -c &&
+tar -xzf "$GITLEAKS_FILE" -C bin gitleaks &&
 gitleaks version
 CMD
-# The run block prints the check and goes on to unpack. This silent gate stops
-# the lab, and removes what was unpacked, if the archive is not the pinned one.
+# The unpacking and the first run in the block above happen only if the check
+# before them passes (the && chain). This silent gate stops the lab, and
+# removes the archive, if it is not the pinned one.
 echo "$GITLEAKS_SHA  $GITLEAKS_FILE" | sha256sum -c - >/dev/null 2>&1 \
   || { rm -f "$GITLEAKS_FILE" bin/gitleaks; echo "$GITLEAKS_FILE does not match its pinned SHA-256; stopping" >&2; exit 1; }
 
 step 'download actionlint and check it the same way'
 run <<CMD
 curl -sSfL -o "$ACTIONLINT_FILE" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_V}/$ACTIONLINT_FILE"
-echo "$ACTIONLINT_SHA  $ACTIONLINT_FILE" | sha256sum -c
-tar -xzf "$ACTIONLINT_FILE" -C bin actionlint
+echo "$ACTIONLINT_SHA  $ACTIONLINT_FILE" | sha256sum -c &&
+tar -xzf "$ACTIONLINT_FILE" -C bin actionlint &&
 actionlint -version | head -1
 CMD
 echo "$ACTIONLINT_SHA  $ACTIONLINT_FILE" | sha256sum -c - >/dev/null 2>&1 \
