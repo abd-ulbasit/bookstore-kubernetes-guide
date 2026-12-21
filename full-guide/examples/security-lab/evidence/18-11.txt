@@ -789,3 +789,350 @@ custom resource definitions left: 0
 p18-11 namespaces left: 0
 containers left: 0
 
+# Step 33a to 33j, recorded later by running
+# examples/security-lab/labs/18-11-scope.sh from the workflow lab-on-runner.yml.
+# It ran on a GitHub-hosted runner, not on the lab host, as a Runner recording.
+# Run URL: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50852118847 (attempt 1)
+# Commit: 3882d0eaab6b30de6db8030efce8e1c349d1af4f, the run's temporary lab
+# commit on top of origin/main bd559863 (the branch is deleted after the run).
+# Tier A: a kind cluster of 1 node, Kubernetes v1.37.0 (kind v0.33.0, node image
+# pinned by digest in examples/security-lab/kind), containerd 2.3.4, kubectl
+# v1.37.2, Helm v3.22.1. Kyverno chart 3.9.2 (v1.19.2), as in steps 27 to 29,
+# and busybox 1.38.0 pinned by digest. The script downloads no binary.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2.
+# etcd fsync: on. The runner's cluster comes from cluster-restricted-default.yaml,
+# which carries no unsafe-no-fsync patch. Registry cache: none. The runner pulled
+# every image from its registry. The script exited 0 after 228 s.
+# Paths are redacted and colour codes removed as in the first recording above.
+# An earlier recording of the same script (run 50850946807) differed only in
+# that it had no one-sided debug policy step; it is not kept.
+## step 33a: the cluster, and a network plugin that enforces NetworkPolicy
+$ kubectl version
+Client Version: v1.37.2
+Kustomize Version: v5.8.1
+Server Version: v1.37.0
+
+$ kubectl get nodes -o json | jq -r '.items[]|"\(.metadata.name) kubelet \(.status.nodeInfo.kubeletVersion), runtime \(.status.nodeInfo.containerRuntimeVersion)"'
+bookstore-control-plane kubelet v1.37.0, runtime containerd://2.3.4
+
+$ kubectl -n kube-system get daemonset -o name
+daemonset.apps/kindnet
+daemonset.apps/kube-proxy
+
+## step 33b: scope as labels, one value of scope.example/pci on each namespace
+$ kubectl apply -f scope-ns.yaml
+namespace/p18-11-cde created
+serviceaccount/app created
+namespace/p18-11-conn created
+serviceaccount/app created
+namespace/p18-11-out created
+serviceaccount/app created
+
+$ kubectl get ns p18-11-cde p18-11-conn p18-11-out -L scope.example/pci,pod-security.kubernetes.io/enforce
+NAME          STATUS   AGE   PCI            ENFORCE
+p18-11-cde    Active   0s    cde            restricted
+p18-11-conn   Active   0s    connected      restricted
+p18-11-out    Active   0s    out-of-scope   restricted
+
+## step 33c: Kyverno, as 18.11 installs it: chart checked against its published digest, images pinned by digest
+$ kubectl apply -f kyverno-ns.yaml
+namespace/p18-11-kyverno created
+
+$ chart_fetch https://kyverno.github.io/kyverno/ kyverno 3.9.2 f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e
+kyverno-3.9.2.tgz: OK
+kyverno-3.9.2.tgz: OK
+
+$ helm upgrade --install kyverno ./kyverno-3.9.2.tgz --namespace p18-11-kyverno -f kyverno-values.yaml --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION)'
+NAME: kyverno
+NAMESPACE: p18-11-kyverno
+STATUS: deployed
+REVISION: 1
+
+$ kubectl -n p18-11-kyverno get deploy
+NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
+kyverno-admission-controller   1/1     1            1           33s
+kyverno-reports-controller     1/1     1            1           33s
+
+## step 33d: a policy in Enforce: a Pod must carry the scope label of its namespace; three deliberate refusals
+$ kubectl apply -f scope-policy.yaml
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io/p18-11-scope-label created
+
+$ kubectl wait --for=condition=Ready clusterpolicy/p18-11-scope-label --timeout=120s
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io/p18-11-scope-label condition met
+
+$ kubectl get clusterpolicy p18-11-scope-label -o jsonpath='{.metadata.name}{" "}{.spec.rules[0].validate.failureAction}{"\n"}'
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+p18-11-scope-label Enforce
+
+# deliberate: no scope label in the cardholder-data namespace
+$ kubectl apply -f refuse-nolabel.yaml
+Error from server: error when creating "refuse-nolabel.yaml": admission webhook "validate.kyverno.svc-fail" denied the request: 
+
+resource Pod/p18-11-cde/nolabel was blocked due to the following policies 
+
+p18-11-scope-label:
+  pod-scope-matches-namespace: 'this namespace is in scope as ''cde'': the Pod must carry the label scope.example/pci with the same value'
+
+# deliberate: the label of another scope in the cardholder-data namespace
+$ kubectl apply -f refuse-wrong.yaml
+Error from server: error when creating "refuse-wrong.yaml": admission webhook "validate.kyverno.svc-fail" denied the request: 
+
+resource Pod/p18-11-cde/wrongvalue was blocked due to the following policies 
+
+p18-11-scope-label:
+  pod-scope-matches-namespace: 'this namespace is in scope as ''cde'': the Pod must carry the label scope.example/pci with the same value'
+
+# deliberate: the cardholder-data label in the out-of-scope namespace
+$ kubectl apply -f refuse-stray.yaml
+Error from server: error when creating "refuse-stray.yaml": admission webhook "validate.kyverno.svc-fail" denied the request: 
+
+resource Pod/p18-11-out/stray was blocked due to the following policies 
+
+p18-11-scope-label:
+  pod-scope-matches-namespace: 'this namespace is in scope as ''out-of-scope'': the Pod must carry the label scope.example/pci with the same value'
+
+$ kubectl get pods -A -l scope.example/pci
+No resources found
+
+## step 33e: four workloads that carry the label, admitted, each with a Service
+$ kubectl apply -f workloads.yaml
+pod/vault created
+pod/pay created
+pod/gateway created
+pod/shop created
+service/vault created
+service/pay created
+service/gateway created
+service/shop created
+
+$ kubectl wait --for=condition=Ready pod/vault pod/pay -n p18-11-cde --timeout=240s
+pod/vault condition met
+pod/pay condition met
+
+$ kubectl wait --for=condition=Ready pod/gateway -n p18-11-conn --timeout=240s
+pod/gateway condition met
+
+$ kubectl wait --for=condition=Ready pod/shop -n p18-11-out --timeout=240s
+pod/shop condition met
+
+$ kubectl get pods -A -l 'scope.example/pci' -L scope.example/pci --no-headers | awk '{print $1, $2, $3, $4, $NF}'
+p18-11-cde pay 1/1 Running cde
+p18-11-cde vault 1/1 Running cde
+p18-11-conn gateway 1/1 Running connected
+p18-11-out shop 1/1 Running out-of-scope
+
+## step 33f: deliberate, the matrix on a flat network: no NetworkPolicy yet, so every refused flow is open
+$ kubectl get networkpolicy -A
+No resources found
+
+$ matrix matrix.psv
+from     to       port  expected observed result PCI DSS 4.0
+shop     gateway  8080  ALLOW    ALLOW    ok     -
+shop     pay      8080  DENY     ALLOW    FAIL   1.3.1
+shop     vault    8080  DENY     ALLOW    FAIL   1.3.1
+gateway  pay      8080  ALLOW    ALLOW    ok     1.3.1
+gateway  pay      9090  DENY     ALLOW    FAIL   1.3.1
+gateway  vault    8080  DENY     ALLOW    FAIL   1.3.1
+pay      vault    8080  ALLOW    ALLOW    ok     1.2.5
+pay      vault    9090  DENY     ALLOW    FAIL   1.2.5
+pay      gateway  8080  DENY     ALLOW    FAIL   1.3.2
+pay      shop     8080  DENY     ALLOW    FAIL   1.3.2
+vault    pay      8080  DENY     ALLOW    FAIL   1.3.2
+matrix: 11 flows, 3 as expected, 8 not
+
+## step 33g: default-deny, DNS, and one allow for each flow the design needs; the matrix again
+$ kubectl apply -f netpol.yaml
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/vault-from-pay created
+networkpolicy.networking.k8s.io/pay-to-vault created
+networkpolicy.networking.k8s.io/pay-from-gateway created
+networkpolicy.networking.k8s.io/gateway-to-pay created
+networkpolicy.networking.k8s.io/gateway-from-shop created
+networkpolicy.networking.k8s.io/shop-to-gateway created
+
+$ kubectl get networkpolicy -A --no-headers | awk '{print $1, $2}'
+p18-11-cde allow-dns
+p18-11-cde default-deny
+p18-11-cde pay-from-gateway
+p18-11-cde pay-to-vault
+p18-11-cde vault-from-pay
+p18-11-conn allow-dns
+p18-11-conn default-deny
+p18-11-conn gateway-from-shop
+p18-11-conn gateway-to-pay
+p18-11-out allow-dns
+p18-11-out default-deny
+p18-11-out shop-to-gateway
+
+$ sleep 20
+
+$ matrix matrix.psv
+from     to       port  expected observed result PCI DSS 4.0
+shop     gateway  8080  ALLOW    ALLOW    ok     -
+shop     pay      8080  DENY     DENY     ok     1.3.1
+shop     vault    8080  DENY     DENY     ok     1.3.1
+gateway  pay      8080  ALLOW    ALLOW    ok     1.3.1
+gateway  pay      9090  DENY     DENY     ok     1.3.1
+gateway  vault    8080  DENY     DENY     ok     1.3.1
+pay      vault    8080  ALLOW    ALLOW    ok     1.2.5
+pay      vault    9090  DENY     DENY     ok     1.2.5
+pay      gateway  8080  DENY     DENY     ok     1.3.2
+pay      shop     8080  DENY     DENY     ok     1.3.2
+vault    pay      8080  DENY     DENY     ok     1.3.2
+matrix: 11 flows, 11 as expected, 0 not
+
+# elapsed: 89s
+
+## step 33h: deliberate, debug policies open the boundary: one side alone is not enough, both sides are, and the matrix notices
+# the ingress half alone: the out-of-scope namespace still refuses to send
+$ kubectl apply -f debug-ingress.yaml
+networkpolicy.networking.k8s.io/debug-allow-ingress created
+
+$ sleep 20
+
+$ matrix matrix.psv
+from     to       port  expected observed result PCI DSS 4.0
+shop     gateway  8080  ALLOW    ALLOW    ok     -
+shop     pay      8080  DENY     DENY     ok     1.3.1
+shop     vault    8080  DENY     DENY     ok     1.3.1
+gateway  pay      8080  ALLOW    ALLOW    ok     1.3.1
+gateway  pay      9090  DENY     DENY     ok     1.3.1
+gateway  vault    8080  DENY     DENY     ok     1.3.1
+pay      vault    8080  ALLOW    ALLOW    ok     1.2.5
+pay      vault    9090  DENY     DENY     ok     1.2.5
+pay      gateway  8080  DENY     DENY     ok     1.3.2
+pay      shop     8080  DENY     DENY     ok     1.3.2
+vault    pay      8080  DENY     DENY     ok     1.3.2
+matrix: 11 flows, 11 as expected, 0 not
+
+# both halves
+$ kubectl apply -f debug-egress.yaml
+networkpolicy.networking.k8s.io/debug-allow-egress created
+
+$ sleep 20
+
+$ matrix matrix.psv
+from     to       port  expected observed result PCI DSS 4.0
+shop     gateway  8080  ALLOW    ALLOW    ok     -
+shop     pay      8080  DENY     ALLOW    FAIL   1.3.1
+shop     vault    8080  DENY     ALLOW    FAIL   1.3.1
+gateway  pay      8080  ALLOW    ALLOW    ok     1.3.1
+gateway  pay      9090  DENY     DENY     ok     1.3.1
+gateway  vault    8080  DENY     DENY     ok     1.3.1
+pay      vault    8080  ALLOW    ALLOW    ok     1.2.5
+pay      vault    9090  DENY     DENY     ok     1.2.5
+pay      gateway  8080  DENY     DENY     ok     1.3.2
+pay      shop     8080  DENY     DENY     ok     1.3.2
+vault    pay      8080  DENY     DENY     ok     1.3.2
+matrix: 11 flows, 9 as expected, 2 not
+
+# the debug policies removed again
+$ kubectl delete -f debug-ingress.yaml -f debug-egress.yaml
+networkpolicy.networking.k8s.io "debug-allow-ingress" deleted from p18-11-cde namespace
+networkpolicy.networking.k8s.io "debug-allow-egress" deleted from p18-11-out namespace
+
+$ sleep 20
+
+$ matrix matrix.psv
+from     to       port  expected observed result PCI DSS 4.0
+shop     gateway  8080  ALLOW    ALLOW    ok     -
+shop     pay      8080  DENY     DENY     ok     1.3.1
+shop     vault    8080  DENY     DENY     ok     1.3.1
+gateway  pay      8080  ALLOW    ALLOW    ok     1.3.1
+gateway  pay      9090  DENY     DENY     ok     1.3.1
+gateway  vault    8080  DENY     DENY     ok     1.3.1
+pay      vault    8080  ALLOW    ALLOW    ok     1.2.5
+pay      vault    9090  DENY     DENY     ok     1.2.5
+pay      gateway  8080  DENY     DENY     ok     1.3.2
+pay      shop     8080  DENY     DENY     ok     1.3.2
+vault    pay      8080  DENY     DENY     ok     1.3.2
+matrix: 11 flows, 11 as expected, 0 not
+
+# elapsed: 220s
+
+## step 33i: a label and a taint on the node for in-scope workloads: the scheduler keeps other Pods off
+$ kubectl label node "$NODE" scope.example/pci=cde
+node/bookstore-control-plane labeled
+
+$ kubectl taint node "$NODE" scope.example/pci=cde:NoSchedule
+node/bookstore-control-plane tainted
+
+$ kubectl apply -f late-shop.yaml -f late-pay.yaml
+pod/late-shop created
+pod/late-pay created
+
+$ kubectl wait --for=condition=Ready pod/late-pay -n p18-11-cde --timeout=120s
+pod/late-pay condition met
+
+$ sleep 5
+
+$ kubectl get pod late-shop -n p18-11-out --no-headers | awk '{print $1, $2, $3}'
+late-shop 0/1 Pending
+
+$ kubectl get pod late-pay -n p18-11-cde --no-headers | awk '{print $1, $2, $3}'
+late-pay 1/1 Running
+
+$ kubectl get events -n p18-11-out --field-selector reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}'
+0/1 nodes are available: 1 node(s) had untolerated taint(s). preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
+
+$ kubectl get pods -A -l scope.example/pci --no-headers | wc -l
+6
+
+$ kubectl taint node "$NODE" scope.example/pci=cde:NoSchedule-
+node/bookstore-control-plane untainted
+
+$ kubectl wait --for=condition=Ready pod/late-shop -n p18-11-out --timeout=120s
+pod/late-shop condition met
+
+## step 33j: the footprint
+$ docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
+node container: 1.022GiB / 15.61GiB memory, 18.52% cpu
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
+
+$ echo "Pods in the lab namespaces: $(kubectl get pods -A --no-headers | grep -c '^p18-11-')"
+Pods in the lab namespaces: 8
+
+$ kubectl -n p18-11-kyverno get pods --no-headers | awk '{print $1, $3}'
+kyverno-admission-controller-5b5667c-t4wgx Running
+kyverno-reports-controller-fc699687b-wz5cn Running
+
+# elapsed: 228s
+
+## lab complete
+## cleanup: everything this run created
+$ kubectl delete clusterpolicy p18-11-scope-label --ignore-not-found --wait=false
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io "p18-11-scope-label" deleted
+
+$ for n in p18-11-cde p18-11-conn p18-11-out; do kubectl delete pod --all -n $n --ignore-not-found --wait=false; done
+pod "late-pay" deleted from p18-11-cde namespace
+pod "pay" deleted from p18-11-cde namespace
+pod "vault" deleted from p18-11-cde namespace
+pod "gateway" deleted from p18-11-conn namespace
+pod "late-shop" deleted from p18-11-out namespace
+pod "shop" deleted from p18-11-out namespace
+
+$ helm uninstall kyverno -n p18-11-kyverno --wait --timeout 3m
+These resources were kept due to the resource policy:
+[ConfigMap] kyverno
+
+release "kyverno" uninstalled
+
+## cleanup: what is left
+$ wait_gone
+custom resource definitions left: 0
+p18-11 namespaces left: 0
+node taint left: 0
+node label left: 0
+
