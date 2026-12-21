@@ -814,3 +814,271 @@ p11-08-etcd3
 0
 
 ## done
+
+# Steps 10a to 10h, recorded later by running examples/security-lab/labs/11-08-latency.sh
+# It ran on a GitHub-hosted runner (ubuntu-latest), not on the lab host. The
+# same script is what a reader runs on a Linux host with Docker and GNU
+# coreutils. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50843956325 (attempt 1)
+# Commit: the harness recorded 601da562ffbd (a temporary commit of the worktree
+# on top of origin/main bd559863; the script was not committed yet).
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. The footprint in step 10g is therefore the runner's.
+# Exit code 0.
+# Tier A, no Kubernetes cluster: the script made no kind cluster and ran no
+# kubectl, so no kind or Kubernetes version is recorded for it (the harness's
+# own header said "a kind cluster of 0 nodes", which meant only that it created
+# none, and it is not copied here). Three etcd containers, etcd 3.7.0
+# (registry.k8s.io/etcd:3.7.0-0, pinned by digest in the script), on a Docker
+# network of their own, and a helper image built from Alpine 3.23 (pinned by
+# digest) with the one package iproute2-tc 6.17.0-r0 (tc utility, iproute2-6.17.0).
+# etcd fsync: ON in this recording, unlike steps 7a to 9d. The members run
+# without --unsafe-no-fsync because with that flag etcd never calls fdatasync
+# and etcd_disk_wal_fsync_duration_seconds gets no observations. The data
+# directory was a temporary directory on the runner's disk.
+# Registry caches: a runner has none; it pulled the etcd and Alpine images by
+# digest and the apk package from Alpine's repository while the helper image was
+# built. The transcript does not record the versions of jq, openssl and python3.
+# tc netem worked on this kernel: the qdisc was accepted, and step 10b shows the
+# delay on the one member's endpoint health check.
+# Timestamps, qdisc seeds, member IDs and the choice of leader are from this run
+# only: the leader at the start is whichever member won the first election, and
+# so is the one after step 10f. Paths are written as <repo> and <tmp>, colour
+# codes are removed and tabs become spaces; nothing else is edited.
+# What did not work first: one earlier run of the script, with the same commands
+# up to step 10f, exited 0 and recorded the same behaviour. It was recorded again
+# because the baseline's peer round-trip values were still falling from the first
+# probe (the settle time was raised from 60 to 90 seconds), the step 10c raw
+# metric lines were added, and the round-trip lines were reduced to the largest
+# bucket (a median of two observations says little). This second run is the
+# recorded one.
+## step 10a: three etcd members with metrics, fsync on
+$ docker version --format 'Docker engine {{.Server.Version}}'
+uname -r
+docker pull --quiet "$IMG" | sed -E 's#@sha256:[0-9a-f]{12}[0-9a-f]*#@sha256:...#'
+docker run --rm --entrypoint /usr/local/bin/etcd "$IMG" --version | head -1
+Docker engine 29.4.2
+7.0.0-1024-azure
+registry.k8s.io/etcd:3.7.0-0@sha256:...
+etcd Version: 3.7.0
+
+$ for n in 1 2 3; do
+  mkdir -p "$work/data/p11-08-etcd$n"
+  docker run -d --name p11-08-etcd$n --network "$NET" $HARDEN \
+    -v "$work/pki:/pki:ro" -v "$work/data/p11-08-etcd$n:/data" "$IMG" \
+    /usr/local/bin/etcd --name p11-08-etcd$n --data-dir /data/etcd \
+    --listen-client-urls https://0.0.0.0:2379 --advertise-client-urls https://p11-08-etcd$n:2379 \
+    --listen-peer-urls https://0.0.0.0:2380 --initial-advertise-peer-urls https://p11-08-etcd$n:2380 \
+    --initial-cluster "$IC" --initial-cluster-state new --initial-cluster-token p11-08-latency \
+    --client-cert-auth --trusted-ca-file /pki/ca.crt --cert-file /pki/p11-08-etcd$n.crt --key-file /pki/p11-08-etcd$n.key \
+    --peer-client-cert-auth --peer-trusted-ca-file /pki/ca.crt --peer-cert-file /pki/p11-08-etcd$n.crt --peer-key-file /pki/p11-08-etcd$n.key \
+    --listen-metrics-urls http://127.0.0.1:2381 --metrics extensive >/dev/null
+done
+docker ps --filter name=p11-08-etcd --format 'table {{.Names}}\t{{.Status}}'
+NAMES          STATUS
+p11-08-etcd3   Up Less than a second
+p11-08-etcd2   Up Less than a second
+p11-08-etcd1   Up Less than a second
+
+$ etcdctl member list -w table
+roles
+echo "leader: $L, follower used for clients: $F, follower to slow down: $S"
+┌──────────────────┬─────────┬──────────────┬───────────────────────────┬───────────────────────────┬────────────┐
+│        ID        │ STATUS  │     NAME     │        PEER ADDRS         │       CLIENT ADDRS        │ IS LEARNER │
+├──────────────────┼─────────┼──────────────┼───────────────────────────┼───────────────────────────┼────────────┤
+│  8cfc3d295fc68b2 │ started │ p11-08-etcd2 │ https://p11-08-etcd2:2380 │ https://p11-08-etcd2:2379 │      false │
+│ 5780dfff9d3a868a │ started │ p11-08-etcd1 │ https://p11-08-etcd1:2380 │ https://p11-08-etcd1:2379 │      false │
+│ 8ee6db1216bd6021 │ started │ p11-08-etcd3 │ https://p11-08-etcd3:2380 │ https://p11-08-etcd3:2379 │      false │
+└──────────────────┴─────────┴──────────────┴───────────────────────────┴───────────────────────────┴────────────┘
+p11-08-etcd1 follower, term 2
+p11-08-etcd2 leader, term 2
+p11-08-etcd3 follower, term 2
+leader: p11-08-etcd2, follower used for clients: p11-08-etcd1, follower to slow down: p11-08-etcd3
+
+## step 10b: a helper with tc, and whether tc netem works on this kernel
+$ sed -E 's#@sha256:[0-9a-f]{12}[0-9a-f]*#@sha256:...#' "$work/Dockerfile"
+docker run --rm --entrypoint tc "$HELPER" -V
+# deliberate: without NET_ADMIN the helper is refused
+tc_plain $S qdisc add dev eth0 root netem delay 1ms
+FROM alpine@sha256:...
+RUN apk add --no-cache iproute2-tc=6.17.0-r0
+tc utility, iproute2-6.17.0
+RTNETLINK answers: Operation not permitted
+
+$ etcdctl endpoint health -w table
+tcm $S qdisc add dev eth0 root netem delay 100ms
+tcm $S -s qdisc show dev eth0
+etcdctl endpoint health -w table
+┌───────────────────────────┬────────┬─────────────┬───────┐
+│         ENDPOINT          │ HEALTH │    TOOK     │ ERROR │
+├───────────────────────────┼────────┼─────────────┼───────┤
+│ https://p11-08-etcd2:2379 │   true │  8.748171ms │       │
+│ https://p11-08-etcd3:2379 │   true │  9.002651ms │       │
+│ https://p11-08-etcd1:2379 │   true │ 11.002889ms │       │
+└───────────────────────────┴────────┴─────────────┴───────┘
+qdisc netem 8001: root refcnt 5 limit 1000 delay 100ms seed 5014861799217154281
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 193b 2p requeues 0
+┌───────────────────────────┬────────┬──────────────┬───────┐
+│         ENDPOINT          │ HEALTH │     TOOK     │ ERROR │
+├───────────────────────────┼────────┼──────────────┼───────┤
+│ https://p11-08-etcd2:2379 │   true │   6.998601ms │       │
+│ https://p11-08-etcd1:2379 │   true │   8.834706ms │       │
+│ https://p11-08-etcd3:2379 │   true │ 507.586206ms │       │
+└───────────────────────────┴────────┴──────────────┴───────┘
+
+$ tcm $S qdisc del dev eth0 root
+tcm $S qdisc show dev eth0
+qdisc noqueue 0: root refcnt 2 
+
+## step 10c: the baseline, 35 seconds of metrics
+$ metrics $F | grep -E '^(etcd_server_has_leader|etcd_server_leader_changes_seen_total|etcd_server_proposals_failed_total|etcd_server_proposals_committed_total) '
+metrics $F | grep -E '^etcd_network_peer_round_trip_time_seconds_(sum|count)'
+etcd_server_has_leader 1
+etcd_server_leader_changes_seen_total 1
+etcd_server_proposals_committed_total 15
+etcd_server_proposals_failed_total 0
+etcd_network_peer_round_trip_time_seconds_sum{To="8cfc3d295fc68b2"} 0.036124259000000006
+etcd_network_peer_round_trip_time_seconds_count{To="8cfc3d295fc68b2"} 8
+etcd_network_peer_round_trip_time_seconds_sum{To="8ee6db1216bd6021"} 0.036485948
+etcd_network_peer_round_trip_time_seconds_count{To="8ee6db1216bd6021"} 8
+
+$ puts 20 $F
+sleep 35
+20 writes accepted, 0 failed, through p11-08-etcd1
+
+$ sumry base0 base1
+p11-08-etcd1 (follower): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.12ms median<=1ms p99<=1ms
+  Put, server side n=+20 mean=0.9ms median<=5ms p99<=5ms
+  peer RTT to p11-08-etcd2  n=+2 largest<=6.4ms
+  peer RTT to p11-08-etcd3  n=+2 largest<=6.4ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd2 (leader): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.15ms median<=1ms p99<=1ms
+  peer RTT to p11-08-etcd1  n=+2 largest<=6.4ms
+  peer RTT to p11-08-etcd3  n=+2 largest<=6.4ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd3 (follower): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.10ms median<=1ms p99<=1ms
+  peer RTT to p11-08-etcd1  n=+2 largest<=6.4ms
+  peer RTT to p11-08-etcd2  n=+2 largest<=6.4ms
+  no sent failures, heartbeat failures or slow applies
+
+## step 10d: 150 ms on a follower's outgoing traffic
+$ tcm $S qdisc add dev eth0 root netem delay 150ms
+tcm $S qdisc show dev eth0
+qdisc netem 8002: root refcnt 5 limit 1000 delay 150ms seed 14915863439564295886
+
+$ puts 20 $F
+puts 10 $S
+sleep 35
+20 writes accepted, 0 failed, through p11-08-etcd1
+10 writes accepted, 0 failed, through p11-08-etcd3
+
+$ sumry fol0 fol1 $S
+p11-08-etcd1 (follower): leader changes seen 1 (+0), failed proposals +0, committed +30
+  wal fsync        n=+30 mean=0.15ms median<=1ms p99<=1ms
+  Put, server side n=+20 mean=0.9ms median<=5ms p99<=5ms
+  peer RTT to p11-08-etcd3  n=+2 largest<=409.6ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd2 (leader): leader changes seen 1 (+0), failed proposals +0, committed +30
+  wal fsync        n=+30 mean=0.19ms median<=1ms p99<=1ms
+  peer RTT to p11-08-etcd3  n=+2 largest<=409.6ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd3 (follower): leader changes seen 1 (+0), failed proposals +0, committed +30
+  wal fsync        n=+30 mean=0.16ms median<=1ms p99<=2ms
+  Put, server side n=+10 mean=151.0ms median<=250ms p99<=250ms
+  no sent failures, heartbeat failures or slow applies
+
+$ tcm $S qdisc del dev eth0 root
+tcm $S qdisc show dev eth0
+qdisc noqueue 0: root refcnt 2 
+
+## step 10e: 150 ms on the leader's outgoing traffic
+$ tcm $L qdisc add dev eth0 root netem delay 150ms
+tcm $L qdisc show dev eth0
+qdisc netem 8003: root refcnt 5 limit 1000 delay 150ms seed 8435519214097355521
+
+$ puts 20 $F
+sleep 35
+20 writes accepted, 0 failed, through p11-08-etcd1
+
+$ sumry led0 led1 $L
+p11-08-etcd1 (follower): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.17ms median<=1ms p99<=1ms
+  Put, server side n=+20 mean=301.0ms median<=500ms p99<=500ms
+  peer RTT to p11-08-etcd2  n=+4 largest<=409.6ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd2 (leader): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.15ms median<=1ms p99<=1ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd3 (follower): leader changes seen 1 (+0), failed proposals +0, committed +20
+  wal fsync        n=+20 mean=0.18ms median<=1ms p99<=1ms
+  peer RTT to p11-08-etcd2  n=+4 largest<=819.2ms
+  no sent failures, heartbeat failures or slow applies
+
+$ tcm $L qdisc del dev eth0 root
+tcm $L qdisc show dev eth0
+qdisc noqueue 0: root refcnt 2 
+
+## step 10f: 1500 ms on the leader, longer than the election timeout
+$ etcdctl member list -w table
+tcm $L qdisc add dev eth0 root netem delay 1500ms
+# deliberate: writes while the leader's messages are 1.5 s late may fail or time out
+puts 5 $F 3s
+sleep 10
+EP=https://$F:2379 roles
+tcm $L qdisc del dev eth0 root
+sleep 10
+┌──────────────────┬─────────┬──────────────┬───────────────────────────┬───────────────────────────┬────────────┐
+│        ID        │ STATUS  │     NAME     │        PEER ADDRS         │       CLIENT ADDRS        │ IS LEARNER │
+├──────────────────┼─────────┼──────────────┼───────────────────────────┼───────────────────────────┼────────────┤
+│  8cfc3d295fc68b2 │ started │ p11-08-etcd2 │ https://p11-08-etcd2:2380 │ https://p11-08-etcd2:2379 │      false │
+│ 5780dfff9d3a868a │ started │ p11-08-etcd1 │ https://p11-08-etcd1:2380 │ https://p11-08-etcd1:2379 │      false │
+│ 8ee6db1216bd6021 │ started │ p11-08-etcd3 │ https://p11-08-etcd3:2380 │ https://p11-08-etcd3:2379 │      false │
+└──────────────────┴─────────┴──────────────┴───────────────────────────┴───────────────────────────┴────────────┘
+4 writes accepted, 1 failed, through p11-08-etcd1
+p11-08-etcd1 follower, term 3
+
+$ sumry big0 big1 $L
+roles
+p11-08-etcd1 (follower): leader changes seen 2 (+1), failed proposals +1, committed +6
+  wal fsync        n=+7 mean=0.10ms median<=1ms p99<=1ms
+  Put, server side n=+6 mean=499.8ms median<=5ms p99<=5000ms
+  peer RTT to p11-08-etcd2  n=+2 largest<=1638.4ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd2 (follower): leader changes seen 2 (+1), failed proposals +0, committed +6
+  wal fsync        n=+7 mean=0.12ms median<=1ms p99<=1ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd3 (leader): leader changes seen 2 (+1), failed proposals +0, committed +6
+  wal fsync        n=+7 mean=0.17ms median<=1ms p99<=1ms
+  peer RTT to p11-08-etcd2  n=+2 largest<=1638.4ms
+  no sent failures, heartbeat failures or slow applies
+p11-08-etcd1 follower, term 3
+p11-08-etcd2 follower, term 3
+p11-08-etcd3 leader, term 3
+
+## step 10g: footprint
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter name=p11-08 -q)
+cat /proc/pressure/memory
+NAME           MEM USAGE / LIMIT   CPU %
+p11-08-etcd3   20.28MiB / 384MiB   0.68%
+p11-08-etcd2   20.49MiB / 384MiB   0.68%
+p11-08-etcd1   21.07MiB / 384MiB   0.77%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1
+
+## step 10h: clean up
+$ docker rm -f p11-08-etcd1 p11-08-etcd2 p11-08-etcd3
+docker network rm "$NET"
+docker rmi "$HELPER" | head -1
+docker ps -a --filter name=p11-08 --format '{{.Names}}' | grep -c . || true
+p11-08-etcd1
+p11-08-etcd2
+p11-08-etcd3
+p11-08-net
+Untagged: p11-08-nettools:local
+0
+
+## done
