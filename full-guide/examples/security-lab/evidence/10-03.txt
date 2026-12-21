@@ -65,3 +65,216 @@ serviceaccount/orders-sa
 0
 $ kubectl delete namespace p10-03-bookstore --wait=true
 namespace "p10-03-bookstore" deleted
+#
+# Step 2e to 2h, recorded later by running examples/security-lab/labs/10-03-ci-federation.sh
+# from the repository root on a GitHub-hosted runner (ubuntu-latest, 4 vCPU,
+# about 15 GiB of memory, Ubuntu 26.04.1 LTS, Docker 29.4.2), through the
+# generic job of lab-on-runner.yml. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50837726417 (attempt 1)
+# Commit: 49ae09d3a25997a10cbffcc1bb5eb455bf4952ad (the harness's temporary
+# lab-tmp commit: the repository HEAD plus the lab files, deleted after the run).
+# A kind cluster of one node built from examples/security-lab/kind/cluster-restricted-default.yaml:
+# kind v0.33.0, Kubernetes v1.37.0, containerd 2.3.4, kubectl v1.37.2, jq 1.8.1,
+# curl 8.18.0. etcd fsync is on (this cluster does not set unsafe-no-fsync, so the
+# footprint below includes real fsync). There is no registry cache or mirror: the
+# runner starts clean and pulls the busybox image from Docker Hub. The cluster
+# name is bookstore, not the reader's. The script exited 0.
+# Step 2e uses made-up payloads in the shape of GitHub's token (the example names and
+# IDs of GitHub's documentation) and evaluates the two conditions with bash and jq,
+# not with Google's or Microsoft's engine. No cloud account was involved.
+## step 2e: one trust condition, two ways to write it, four tokens (the first condition is the deliberate failure)
+$ jq --version
+jq-1.8.1
+$ curl --version | head -1
+curl 8.18.0 (x86_64-pc-linux-gnu) libcurl/8.18.0 OpenSSL/3.5.5 zlib/1.3.1 brotli/1.2.0 zstd/1.5.7 libidn2/2.3.8 libpsl/0.21.2 libssh2/1.11.1 nghttp2/1.68.0 librtmp/2.3 mit-krb5/1.22.1 OpenLDAP/2.6.13
+$ kubectl version --client
+Client Version: v1.37.2
+Kustomize Version: v5.8.1
+$ declare -f cond_name cond_ids | sed 's/ *$//'
+cond_name ()
+{
+    case "$(jq -r .sub "$1")" in
+        'repo:octo-org/octo-repo:'*)
+            echo allow
+        ;;
+        *)
+            echo deny
+        ;;
+    esac
+}
+cond_ids ()
+{
+    jq -r 'if .repository_id == "456789" and .repository_owner_id == "123456" and .ref == "refs/heads/main" then "allow" else "deny" end' "$1"
+}
+$ for f in legacy recycled feature immutable; do jq -r '[input_filename, .sub, .repository_id] | join("  ")' $f.json; done
+legacy.json  repo:octo-org/octo-repo:ref:refs/heads/main  456789
+recycled.json  repo:octo-org/octo-repo:ref:refs/heads/main  999001
+feature.json  repo:octo-org/octo-repo:ref:refs/heads/feature  456789
+immutable.json  repo:octo-org@123456/octo-repo@456789:ref:refs/heads/main  456789
+$ for f in legacy recycled feature immutable; do printf '%-10s name condition: %-5s id condition: %s\n' $f "$(cond_name $f.json)" "$(cond_ids $f.json)"; done
+legacy     name condition: allow id condition: allow
+recycled   name condition: allow id condition: deny
+feature    name condition: allow id condition: deny
+immutable  name condition: deny  id condition: allow
+
+## step 2f: the cluster side, a projected ServiceAccount token decoded the same way
+$ kubectl apply -f ns.yaml
+namespace/p10-03-federation created
+$ kubectl apply -f sa.yaml
+serviceaccount/token-probe-sa created
+$ kubectl apply -f probe.yaml
+networkpolicy.networking.k8s.io/default-deny created
+pod/token-probe created
+$ kubectl wait --for=condition=Ready pod/token-probe -n $NS --timeout=240s
+pod/token-probe condition met
+$ kubectl exec -n $NS token-probe -- cat /var/run/secrets/lab/token > token.jwt
+$ declare -f decode | sed 's/ *$//'
+decode ()
+{
+    jq -R 'split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson' "$1"
+}
+$ decode token.jwt | jq -S 'del(.jti)'
+{
+  "aud": [
+    "api://AzureADTokenExchange"
+  ],
+  "exp": 1797868636,
+  "iat": 1797868036,
+  "iss": "https://kubernetes.default.svc.cluster.local",
+  "kubernetes.io": {
+    "namespace": "p10-03-federation",
+    "node": {
+      "name": "bookstore-control-plane",
+      "uid": "f052044b-7087-46e5-9479-04db5a73d95c"
+    },
+    "pod": {
+      "name": "token-probe",
+      "uid": "3d3f60f8-a6d3-4b13-a738-d16e9228e0b9"
+    },
+    "serviceaccount": {
+      "name": "token-probe-sa",
+      "uid": "b1bca5a6-526e-4be0-8015-044863f41107"
+    }
+  },
+  "nbf": 1797868036,
+  "sub": "system:serviceaccount:p10-03-federation:token-probe-sa"
+}
+$ decode token.jwt | jq -S '{iss, aud, sub, lifetime_seconds: (.exp - .iat)}'
+{
+  "aud": [
+    "api://AzureADTokenExchange"
+  ],
+  "iss": "https://kubernetes.default.svc.cluster.local",
+  "lifetime_seconds": 600,
+  "sub": "system:serviceaccount:p10-03-federation:token-probe-sa"
+}
+
+## step 2f, continued: the same name after a delete and a create
+$ kubectl create token token-probe-sa -n $NS --audience api://AzureADTokenExchange > before.jwt
+$ kubectl delete serviceaccount token-probe-sa -n $NS
+serviceaccount "token-probe-sa" deleted from p10-03-federation namespace
+$ kubectl apply -f sa.yaml
+serviceaccount/token-probe-sa created
+$ kubectl create token token-probe-sa -n $NS --audience api://AzureADTokenExchange > after.jwt
+$ for f in before after; do decode $f.jwt | jq -c '{sub, serviceaccount_uid: .["kubernetes.io"].serviceaccount.uid}'; done
+{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"b1bca5a6-526e-4be0-8015-044863f41107"}
+{"sub":"system:serviceaccount:p10-03-federation:token-probe-sa","serviceaccount_uid":"6eb5ae0c-8291-4b7c-9056-208eb6fc9503"}
+
+## step 2g: the discovery documents a cloud reads to find the keys
+$ kubectl get --raw /.well-known/openid-configuration | jq -S '{issuer, id_token_signing_alg_values_supported, subject_types_supported, jwks_uri_present: has("jwks_uri")}'
+{
+  "id_token_signing_alg_values_supported": [
+    "RS256"
+  ],
+  "issuer": "https://kubernetes.default.svc.cluster.local",
+  "jwks_uri_present": true,
+  "subject_types_supported": [
+    "public"
+  ]
+}
+$ curl -sS --fail --max-time 30 https://token.actions.githubusercontent.com/.well-known/openid-configuration | jq -S '{issuer, id_token_signing_alg_values_supported, subject_types_supported, jwks_uri_present: has("jwks_uri"), claims_supported: (.claims_supported | length)}'
+{
+  "claims_supported": 36,
+  "id_token_signing_alg_values_supported": [
+    "RS256"
+  ],
+  "issuer": "https://token.actions.githubusercontent.com",
+  "jwks_uri_present": true,
+  "subject_types_supported": [
+    "public",
+    "pairwise"
+  ]
+}
+$ curl -sS --fail --max-time 30 https://token.actions.githubusercontent.com/.well-known/openid-configuration | jq -r '.claims_supported | join(" ")'
+sub aud exp iat iss jti nbf ref sha repository repository_id repository_owner repository_owner_id enterprise enterprise_id run_id run_number run_attempt actor actor_id workflow workflow_ref workflow_sha head_ref base_ref event_name ref_type ref_protected environment environment_node_id job_workflow_ref job_workflow_sha repository_visibility runner_environment issuer_scope check_run_id
+
+## step 2h: the footprint of this lab
+$ docker stats --no-stream --format 'node container: {{.Name}} {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
+node container: bookstore-control-plane 533.3MiB / 15.33GiB memory, 7.34% cpu
+$ cat /proc/pressure/memory 2>/dev/null || true
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+
+## done
+#
+# The sections below were not produced by the script above. They are the output
+# of the job of .github/workflows/lab-10-03-runner-side.yml, taken from that
+# workflow's log in another run, with the log's timestamp prefix removed:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50837259499
+# Commit: bd559863b35acbbb9ffced2e2e4e19d725b5607c
+# The job asks GitHub's OIDC provider for a token and prints the decoded
+# payload only, without its "jti" claim; the token itself is masked and is not
+# in the log. In step 3 the runner's log shows the Authorization header as
+# "Authorization: ***" where the script has "Authorization: Bearer $GH_TOKEN";
+# the line is kept as the log has it. No cloud was called.
+#
+## runner side, step 1: the claims of a token minted for the Azure audience
+$ claims 'api://AzureADTokenExchange' | jq -S 'del(.jti)'
+{
+  "actor": "abd-ulbasit",
+  "actor_id": "90849025",
+  "aud": "api://AzureADTokenExchange",
+  "base_ref": "",
+  "check_run_id": "156899765623",
+  "event_name": "workflow_dispatch",
+  "exp": 1797868128,
+  "head_ref": "",
+  "iat": 1797867828,
+  "iss": "https://token.actions.githubusercontent.com",
+  "job_workflow_ref": "abd-ulbasit/bookstore-kubernetes-guide/.github/workflows/lab-10-03-runner-side.yml@refs/heads/main",
+  "job_workflow_sha": "bd559863b35acbbb9ffced2e2e4e19d725b5607c",
+  "nbf": 1797867528,
+  "ref": "refs/heads/main",
+  "ref_protected": "true",
+  "ref_type": "branch",
+  "repository": "abd-ulbasit/bookstore-kubernetes-guide",
+  "repository_id": "1245381487",
+  "repository_owner": "abd-ulbasit",
+  "repository_owner_id": "90849025",
+  "repository_visibility": "public",
+  "run_attempt": "1",
+  "run_id": "50837259499",
+  "run_number": "2",
+  "runner_environment": "github-hosted",
+  "sha": "bd559863b35acbbb9ffced2e2e4e19d725b5607c",
+  "sub": "repo:abd-ulbasit/bookstore-kubernetes-guide:ref:refs/heads/main",
+  "workflow": "lab-10-03-runner-side",
+  "workflow_ref": "abd-ulbasit/bookstore-kubernetes-guide/.github/workflows/lab-10-03-runner-side.yml@refs/heads/main",
+  "workflow_sha": "bd559863b35acbbb9ffced2e2e4e19d725b5607c"
+}
+
+## runner side, step 2: the same request with no audience asked for
+$ claims '' | jq -S '{iss, aud, sub}'
+{
+  "aud": "https://github.com/abd-ulbasit",
+  "iss": "https://token.actions.githubusercontent.com",
+  "sub": "repo:abd-ulbasit/bookstore-kubernetes-guide:ref:refs/heads/main"
+}
+
+## runner side, step 3: the subject prefix GitHub reports for this repository
+$ curl -sS --max-time 30 -H "Authorization: ***" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GH_REPO/actions/oidc/customization/sub" | jq -S .
+{
+  "sub_claim_prefix": "repo:abd-ulbasit/bookstore-kubernetes-guide",
+  "use_default": true,
+  "use_immutable_subject": false
+}
