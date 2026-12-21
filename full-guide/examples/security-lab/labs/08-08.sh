@@ -12,7 +12,7 @@
 #
 # Part B runs only against a kind cluster you own: the kubectl context must start
 # with kind-. It builds the job cleaner image, loads it into the node, creates
-# five p08-08-* namespaces (all labelled restricted), a ServiceAccount, a
+# four p08-08-* namespaces (all labelled restricted), a ServiceAccount, a
 # ClusterRole that only lists namespaces, and one Role and RoleBinding per
 # labelled namespace. It then runs the cleaner as a CronJob's Job twice, first
 # as a dry run and then for real, checks the Role with kubectl auth can-i, shows
@@ -23,6 +23,9 @@
 #
 # The script builds one image with Docker and loads it into the node. A kind node
 # is a container on the machine that runs kind. Nothing here reaches a cloud.
+#
+# PART=A runs Part A alone and exits after step 12. It needs no docker, kubectl,
+# jq or kind, only git, curl, tar, xz and python3. The default runs both parts.
 set +e
 
 # Read a command from stdin, print it exactly as it runs, then run it.
@@ -37,10 +40,18 @@ fail() { echo "FAILED: $*"; exit 1; }
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 OPS="$REPO/full-guide/examples/ops-scripts"
 [ -f "$OPS/python/kube_ops.py" ] || { echo "not in the repository: $REPO" >&2; exit 2; }
-for t in kubectl jq docker git curl tar; do command -v "$t" >/dev/null 2>&1 || { echo "needs $t" >&2; exit 2; }; done
-docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
-case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
-case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
+PART=${PART:-all}
+case "$PART" in
+  A)   NEEDS="git curl tar xz python3" ;;
+  all) NEEDS="kubectl kind jq docker git curl tar xz python3" ;;
+  *)   echo "PART must be A or all, not '$PART'" >&2; exit 2 ;;
+esac
+for t in $NEEDS; do command -v "$t" >/dev/null 2>&1 || { echo "needs $t" >&2; exit 2; }; done
+if [ "$PART" = all ]; then
+  docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
+  case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
+  case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
+fi
 
 IMG=p08-08-job-cleaner:1
 BUSYBOX=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # 1.36
@@ -151,7 +162,7 @@ cp -R "$OPS/bash" bug-bash
 # shellcheck disable=SC2016  # the pattern is a literal, not an expansion
 sed -i.bak 's/^  act rm -- "\$file"$/  rm -- "$file"/' bug-bash/archive-old.sh && rm bug-bash/archive-old.sh.bak
 run <<'CMD'
-diff "$OPS/bash/archive-old.sh" bug-bash/archive-old.sh; bats bug-bash/test 2>&1 | grep -E '^(not ok|ok|#)' | head -9
+diff "$OPS/bash/archive-old.sh" bug-bash/archive-old.sh; bats bug-bash/test 2>&1 | grep -E '^(not ok|ok|#)' | head -11
 CMD
 
 echo '## part A, Python: the client patterns with the API faked at the client boundary'
@@ -173,13 +184,21 @@ run <<'CMD'
 cd "$OPS/python" && python demo_s3.py
 CMD
 
+if [ "$PART" = A ]; then
+  echo '## done (part A only)'
+  echo "failed checks: $FAILS"
+  [ -n "${LAB_SUMMARY:-}" ] && echo "08-08: $FAILS failed check(s)" >> "$LAB_SUMMARY"
+  [ "$FAILS" -eq 0 ]
+  exit $?
+fi
+
 # ---- Part B: a kind cluster ------------------------------------------------
 echo '## part B: the cleaner as a CronJob on a kind cluster you own'
 ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in kind-*) ;; *) echo "refusing to run: the kubectl context is '$ctx', not a kind cluster" >&2; exit 2 ;; esac
 export CLUSTER=${ctx#kind-}  # read by the commands the run helper evaluates
 have_cluster=1
-# Sample the node container's memory every few seconds, for the peak in step 30.
+# Sample the node container's memory every few seconds, for the peak in step 31.
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 export NODE
 ( while :; do docker stats --no-stream --format '{{.MemUsage}}' "$NODE" 2>/dev/null; sleep 4; done ) >"$work/samples.txt" 2>/dev/null &
@@ -270,6 +289,7 @@ docker image inspect "$IMG" >/dev/null 2>&1 || fail "the image did not build"
 run <<'CMD'
 kind load docker-image "$IMG" --name "$CLUSTER" 2>&1 | grep -c 'Image:'; docker image inspect "$IMG" --format 'user={{.Config.User}}'
 CMD
+docker exec "$NODE" crictl images 2>/dev/null | grep -q 'p08-08-job-cleaner' || fail "the image is not in the node: kind load did not load it"
 
 echo '## step 16: six finished or running Jobs, one in a namespace the cleaner must not touch'
 # One restricted Pod per Job. The fourth argument marks a Job to keep.
@@ -319,9 +339,13 @@ YAML
 run <<'CMD'
 kubectl apply -f jobs.yaml
 CMD
+run <<'CMD'
 for spec in old-1:p08-08-a old-2:p08-08-a keep-1:p08-08-a old-3:p08-08-b old-4:p08-08-other; do
-  kubectl wait --for=condition=complete "job/${spec%%:*}" -n "${spec##*:}" --timeout=180s >/dev/null 2>&1 || fail "Job $spec did not complete"
+  kubectl wait --for=condition=complete "job/${spec%%:*}" -n "${spec##*:}" --timeout=180s
 done
+CMD
+# The wait above stops nothing, so check that five Jobs succeeded.
+[ "$(kubectl get jobs -A -l ops.bookstore.example/keep -o jsonpath='{range .items[*]}{.status.succeeded}{end}')" = 11111 ] || fail "the five finished Jobs did not all complete"
 OLD_DONE=$(date +%s)
 run <<'CMD'
 kubectl get jobs -A -l ops.bookstore.example/keep --no-headers -o custom-columns=NAMESPACE:.metadata.namespace,JOB:.metadata.name,SUCCEEDED:.status.succeeded,ACTIVE:.status.active
@@ -434,11 +458,13 @@ run <<'CMD'
 kubectl apply -f cronjob.yaml && kubectl get cronjob job-cleaner -n p08-08-ops -o jsonpath='concurrencyPolicy={.spec.concurrencyPolicy} schedule={.spec.schedule} args={.spec.jobTemplate.spec.template.spec.containers[0].args}{"\n"}'
 CMD
 
-# The cleaner treats a Job as old after 60 seconds. Wait until the six created
-# in step 16 are older than that, then add one that is not.
+# The cleaner treats a Job as old after 60 seconds. Wait until the five that
+# finished in step 16 are older than that, then add one that is not.
+run <<'CMD'
 while [ $(( $(date +%s) - OLD_DONE )) -lt 75 ]; do sleep 3; done
-kubectl apply -f - >/dev/null 2>&1 <<<"$(job_yaml fresh-1 p08-08-a 'echo done')"
-kubectl wait --for=condition=complete job/fresh-1 -n p08-08-a --timeout=120s >/dev/null 2>&1 || fail "fresh-1 did not complete"
+job_yaml fresh-1 p08-08-a 'echo done' | kubectl apply -f - && kubectl wait --for=condition=complete job/fresh-1 -n p08-08-a --timeout=120s
+CMD
+kubectl wait --for=condition=complete job/fresh-1 -n p08-08-a --timeout=5s >/dev/null 2>&1 || fail "fresh-1 did not complete"
 
 echo '## step 21: the dry run, started by hand from the CronJob'
 run <<'CMD'
@@ -472,8 +498,10 @@ kubectl label ns p08-08-other ops.bookstore.example/job-cleaner- >/dev/null 2>&1
 expect 'the refused run failed its Job and old-4 survived' "kubectl get job refused-1 -n p08-08-ops -o jsonpath='{.status.conditions[?(@.type==\"Failed\")].status}' | grep -q True && kubectl get job old-4 -n p08-08-other"
 
 echo '## step 25 (deliberate): a dry run that deletes, because the server ignores the query parameter when a body is sent'
-for n in trap-1 trap-2; do kubectl apply -f - >/dev/null 2>&1 <<<"$(job_yaml $n p08-08-a 'echo done')"; done
-for n in trap-1 trap-2; do kubectl wait --for=condition=complete "job/$n" -n p08-08-a --timeout=120s >/dev/null 2>&1 || fail "$n did not complete"; done
+run <<'CMD'
+for n in trap-1 trap-2; do job_yaml $n p08-08-a 'echo done' | kubectl apply -f -; done; kubectl wait --for=condition=complete job/trap-1 job/trap-2 -n p08-08-a --timeout=120s
+CMD
+kubectl wait --for=condition=complete job/trap-1 job/trap-2 -n p08-08-a --timeout=5s >/dev/null 2>&1 || fail "trap-1 and trap-2 did not complete"
 run <<'CMD'
 python -c "
 from kubernetes import client, config
@@ -485,8 +513,10 @@ CMD
 expect 'the dry run in the body kept its Job, the one in the query did not' "[ \"\$(kubectl get jobs trap-1 trap-2 -n p08-08-a --ignore-not-found -o name)\" = job.batch/trap-2 ]"
 
 echo '## step 26 (deliberate): a delete through the API with no propagation policy orphans the Pods'
-kubectl apply -f - >/dev/null 2>&1 <<<"$(job_yaml orphan-demo p08-08-a 'echo done')"
-kubectl wait --for=condition=complete job/orphan-demo -n p08-08-a --timeout=120s >/dev/null 2>&1 || fail "orphan-demo did not complete"
+run <<'CMD'
+job_yaml orphan-demo p08-08-a 'echo done' | kubectl apply -f - && kubectl wait --for=condition=complete job/orphan-demo -n p08-08-a --timeout=120s
+CMD
+kubectl wait --for=condition=complete job/orphan-demo -n p08-08-a --timeout=5s >/dev/null 2>&1 || fail "orphan-demo did not complete"
 run <<'CMD'
 python -c "from kubernetes import client, config; config.load_kube_config(); client.BatchV1Api().delete_namespaced_job('orphan-demo', 'p08-08-a')" && sleep 5 && kubectl get job orphan-demo -n p08-08-a --ignore-not-found --no-headers | wc -l | tr -d ' ' && kubectl get pods -n p08-08-a -l job-name=orphan-demo --no-headers -o custom-columns=POD:.metadata.generateName,OWNER:.metadata.ownerReferences
 CMD

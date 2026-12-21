@@ -181,29 +181,42 @@ blocks against its transcript, so a block that does not match fails the build.
     which steps 15 and 16 show in full
 - **Where it ran.** A GitHub-hosted runner with Ubuntu 26.04.1 LTS, 4 vCPU,
   about 16 GiB of memory and Docker 29.4.2. The recorded run is
-  GitHub Actions run 50846843942, and its transcript header says
-  "Runner recording, attempt 1". The script pins shellcheck for four
-  platforms, macOS included, so Part A runs on a laptop with no cluster. The
-  recorded transcript is the runner's alone.
+  GitHub Actions run 50858581081, and its transcript header says
+  "Runner recording, attempt 1". The recorded transcript is the runner's
+  alone. The script pins shellcheck for four platforms, macOS included, and
+  `PART=A` runs Part A with no cluster. It also ran to the end on an
+  Apple-silicon Mac with Python 3.14 from Homebrew, but that run is not
+  recorded here. The Mac's own Python 3.9 could not install the pinned
+  packages, so Part A needs a recent Python.
 - **How to run.** From the root of the repository:
 
   ```bash
   bash full-guide/examples/security-lab/labs/08-08.sh
   ```
 
-  The script needs `docker`, `kubectl`, `git`, `curl`, `tar` and `jq`. It
+  The script needs `docker`, `kubectl`, `kind`, `git`, `curl`, `tar`, `xz`,
+  `python3` and `jq`, and it stops with a message when one is missing. It
   refuses a remote Docker engine, which is any `DOCKER_HOST` that is not a
   `unix://` socket or a Docker context that points at a remote engine. It also
-  refuses a `kubectl` context that is not a kind cluster.
+  refuses a `kubectl` context that is not a kind cluster, and it does so after
+  Part A has run. To run Part A alone, set `PART=A`:
+
+  ```bash
+  PART=A bash full-guide/examples/security-lab/labs/08-08.sh
+  ```
+
+  It then needs only `git`, `curl`, `tar`, `xz` and `python3`, checks neither
+  Docker nor `kubectl`, and ends with exit 0 after step 12.
 - **Checks that stop the script.** The shellcheck archive must match its
   published SHA-256. The bats checkout must be the pinned commit. `pip`
   installs only files that match their hashes (`--require-hashes`). The two
   images are named by digest, so an image with other contents does not pull.
-  Each check shown in the steps below has a silent guard: when it passes, it
-  prints only what the step shows.
+  `kind load` must leave the cleaner image in the node, or the script stops
+  at step 15. Each check shown in the steps below has a silent guard: when it
+  passes, it prints only what the step shows.
 - **What did not work the first time.** The list is at the end of Part B.
-- **Measured.** The node container's memory peaked at 626 MiB over 28 samples,
-  four seconds apart. The run took 174 seconds.
+- **Measured.** The node container's memory peaked at 624 MiB over 27 samples,
+  four seconds apart. The run took 163 seconds.
 - **Cleanup.** On exit the script removes its scratch directory. When it has
   a cluster, it also deletes the four `p08-08-*` namespaces, the ClusterRole
   and ClusterRoleBinding it created, and the cleaner image.
@@ -510,12 +523,24 @@ top, the `act` gate that every destructive step passes through, the scratch
 directory made with `mktemp -d` next to the archives, the traps, the write to
 a temporary name followed by `mv`, and the idempotence check.
 
+The idempotence check has a limit. The script skips an archive only when
+`cmp` says the archived content equals the file. When `DEST` already holds
+an archive of that name with different content, the script does not archive
+over it. It prints `conflict: NAME`, leaves the original in `SRC`, and exits
+1 after the summary line. Without that branch, the `mv` would replace the
+earlier archive, and the `rm` would then delete the only other copy of its
+content. A conflict is a case for you to resolve: rename one of the files
+and run again.
+
 ```bash
 #!/usr/bin/env bash
 # Archive *.log files older than DAYS from SRC into DEST as gzip files, then
 # remove each original. Safe to run twice: a file already archived with the same
 # content is only removed from SRC, and an archive is written under a temporary
-# name and renamed into place. --dry-run prints every step and changes nothing.
+# name and renamed into place. A file whose name is already archived with
+# different content is a conflict: it is left in SRC, the archive is not
+# touched, and the script exits 1 at the end. --dry-run prints every step and
+# changes nothing.
 #
 #   archive-old.sh [--dry-run] SRC DEST DAYS
 set -euo pipefail
@@ -536,6 +561,7 @@ act() {
 
 # The scratch directory sits next to the archives, so the final mv stays on one
 # filesystem and is atomic. The traps remove it on success, error and signal.
+# Bash runs a signal's trap when the command in progress finishes.
 work=
 cleanup() { [[ -z $work ]] || rm -rf -- "$work"; }
 trap cleanup EXIT
@@ -550,12 +576,18 @@ archive_one() { # FILE TARGET: gzip into the scratch directory, then rename into
 act mkdir -p -- "$dest"
 (( dry_run )) || work=$(mktemp -d -- "$dest/.work.XXXXXX")
 
-archived=0 removed=0
+archived=0 removed=0 conflicts=0
 while IFS= read -r -d '' file; do
   name=${file##*/}
   target=$dest/$name.gz
-  if [[ -f $target ]] && gzip -dc -- "$target" | cmp -s -- - "$file"; then
-    echo "already archived: $name"
+  if [[ -f $target ]]; then
+    if gzip -dc -- "$target" | cmp -s -- - "$file"; then
+      echo "already archived: $name"
+    else
+      echo "conflict: $name"
+      conflicts=$((conflicts + 1))
+      continue
+    fi
   else
     echo "archiving: $name"
     act archive_one "$file" "$target"
@@ -567,6 +599,10 @@ done < <(find "$src" -maxdepth 1 -type f -name '*.log' -mtime "+$days" -print0)
 
 kept=$(find "$src" -maxdepth 1 -type f -name '*.log' | wc -l)
 echo "archived=$archived removed=$removed kept=$kept dry_run=$dry_run"
+if (( conflicts )); then
+  echo "$conflicts file(s) share a name with an archive of different content; left in $src" >&2
+  exit 1
+fi
 ```
 
 The script leaves out `cd` altogether. It passes full paths, so there is no
@@ -699,6 +735,32 @@ age() {
   run "$SCRIPT" "$BATS_TEST_TMPDIR/missing" "$DEST" 2
   [ "$status" -eq 2 ]
 }
+
+@test "a file whose name is already archived with other content is kept, not archived over" {
+  mkdir -p "$DEST"
+  echo "an earlier file with this name" | gzip -c > "$DEST/old.log.gz"
+  run "$SCRIPT" "$SRC" "$DEST" 2
+  [ "$status" -eq 1 ]
+  contains "conflict: old.log"
+  [ -e "$SRC/old.log" ]
+  [ "$(gzip -dc "$DEST/old.log.gz")" = "an earlier file with this name" ]
+  [ ! -e "$SRC/old with space.log" ]
+}
+
+@test "a TERM during gzip exits 143 and leaves no scratch directory" {
+  mkdir "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nsleep 2\n' > "$BATS_TEST_TMPDIR/bin/gzip"
+  chmod +x "$BATS_TEST_TMPDIR/bin/gzip"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" "$SCRIPT" "$SRC" "$DEST" 2 >/dev/null 2>&1 3>&- &
+  pid=$!
+  sleep 1
+  kill -TERM "$pid"
+  status=0
+  wait "$pid" || status=$?
+  [ "$status" -eq 143 ]
+  [ -e "$SRC/old.log" ]
+  [ -z "$(find "$DEST" -name '.work.*')" ]
+}
 ```
 
 ```bash
@@ -708,16 +770,18 @@ bats "$OPS/bash/test"
 <!-- gate: output -->
 
 ```
-1..6
+1..8
 ok 1 old logs are archived and removed, new logs and other files stay
 ok 2 a second run changes nothing
 ok 3 a run that stopped after archiving finishes by removing the original
 ok 4 --dry-run prints each step and changes nothing
 ok 5 a failing gzip leaves no scratch directory and does not remove the original
 ok 6 bad arguments are refused with status 2
+ok 7 a file whose name is already archived with other content is kept, not archived over
+ok 8 a TERM during gzip exits 143 and leaves no scratch directory
 ```
 
-The six tests cover the behaviour the header promises:
+The eight tests cover the behaviour the header promises:
 
 1. Old logs are archived and removed, and new logs and other files stay.
 2. A second run changes nothing.
@@ -726,6 +790,14 @@ The six tests cover the behaviour the header promises:
 5. A failing `gzip` leaves no scratch directory and does not remove the
    original. A PATH shim stands in for `gzip` and makes it fail.
 6. Bad arguments are refused with status 2.
+7. A file whose name is already archived with other content is a conflict.
+   The script exits 1, the original stays in `SRC`, and the earlier archive
+   is read back unchanged.
+8. A `TERM` during `gzip` exits 143 and leaves no scratch directory. A shim
+   stands in for `gzip` and sleeps for two seconds, and the test sends `TERM`
+   after one. Bash runs a trap after the command in progress finishes, so the
+   exit happens when the shim returns. A terminal's Ctrl-C reaches `gzip` too,
+   because it goes to the whole foreground process group.
 
 The `contains` helper near the top of the file checks the output of a run. It
 uses `grep` on purpose. On bash 3.2, the shell macOS ships, a failing
@@ -739,13 +811,13 @@ line so the delete no longer goes through `act`, and runs the tests on the
 copy. The real script is not touched.
 
 ```bash
-diff "$OPS/bash/archive-old.sh" bug-bash/archive-old.sh; bats bug-bash/test 2>&1 | grep -E '^(not ok|ok|#)' | head -9
+diff "$OPS/bash/archive-old.sh" bug-bash/archive-old.sh; bats bug-bash/test 2>&1 | grep -E '^(not ok|ok|#)' | head -11
 ```
 
 <!-- gate: output -->
 
 ```
-51c51
+61c61
 <   act rm -- "$file"
 ---
 >   rm -- "$file"
@@ -758,12 +830,14 @@ not ok 4 --dry-run prints each step and changes nothing
 #   `contains "dry-run: rm -- $SRC/old.log"' failed
 ok 5 a failing gzip leaves no scratch directory and does not remove the original
 ok 6 bad arguments are refused with status 2
+ok 7 a file whose name is already archived with other content is kept, not archived over
+ok 8 a TERM during gzip exits 143 and leaves no scratch directory
 ```
 
 The bare `rm` ignores `--dry-run`, so it deletes the file even when the run
 was meant to change nothing. Test 4 catches it. The test looks for the
 `dry-run: rm` line in the output, and that line is no longer printed. The
-other five tests pass, so a test suite that only checks the real run would
+other seven tests pass, so a test suite that only checks the real run would
 not have seen the bug.
 
 ### Part A: Python and the Kubernetes API
@@ -960,9 +1034,10 @@ Fairness, stable since Kubernetes 1.29, can reject requests with 429
 ([flow control][ref-06]).
 The same request can succeed later, so the helper waits and tries again. If
 the response has a `Retry-After` header, the helper waits for that many
-seconds. If it does not, the helper doubles the wait from `base` up to `cap`.
-It multiplies each wait by a jitter factor, so that many clients do not retry
-in step. No wait is longer than `cap`, even when the header asks for more.
+seconds, with no jitter. If it does not, the helper doubles the wait from
+`base` up to `cap` and scales it by a jitter factor between 0.5 and 1, so that
+many clients do not retry in step. No wait is longer than `cap`, even when the
+header asks for more.
 
 Only the statuses in `retry_statuses` are retried, and by default that is 429
 alone. A 403 or a 404 is raised at once, because waiting does not change the
@@ -1242,7 +1317,7 @@ python -m pytest -q -p no:cacheprovider "$OPS/python/tests"
 <!-- gate: output -->
 ```
 .......................                                                  [100%]
-23 passed in 1.57s
+23 passed in 1.63s
 ```
 
 All 23 tests pass: nine in `test_kube_ops.py`, seven in `test_clean_jobs.py`
@@ -1272,7 +1347,7 @@ diff "$OPS/python/clean_jobs.py" bug-py/clean_jobs.py; python -m pytest -q -p no
 >     return job.metadata.creation_timestamp
 FAILED bug-py/tests/test_clean_jobs.py::test_only_old_completed_jobs_are_deleted_across_pages - AssertionError
 FAILED bug-py/tests/test_clean_jobs.py::test_an_active_job_is_never_deleted_however_old - AssertionError: asse
-2 failed, 21 passed in 3.54s
+2 failed, 21 passed in 1.76s
 ```
 
 Two tests fail, and 21 pass. The two failures are the ones about old completed
@@ -1289,9 +1364,6 @@ dependency. Three rules hold for every caller:
 - Inject `sleep` and `jitter` in tests, so waits are instant and exact.
 - `apply` never retries a 409. A field conflict needs a decision from the
   caller, and `FieldConflict` hands it over.
-
-A later machine-learning chapter reuses these patterns, pagination, server-side
-apply and retries on 409 and 429, against the same API.
 
 ### Part A: a cloud API, offline
 
@@ -1571,12 +1643,12 @@ writes the tag to the six objects under `tmp/`.
 <!-- gate: output -->
 ```text
 ## dry run of the tag step
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-01.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-02.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-03.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-04.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
-{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-05.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-01.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-02.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-03.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-04.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
+{"action": "would-tag", "bucket": "lab-sweep", "key": "tmp/report-05.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
 {"action": "summary", "delete": false, "done": 0, "dry_run": true, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=2 objects now: 8
 ```
@@ -1584,7 +1656,7 @@ exit=0 list calls=2 objects now: 8
 <!-- gate: output -->
 ```text
 ## tag step
-{"action": "tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "tag", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": false, "done": 6, "dry_run": false, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=2 objects now: 8
@@ -1605,7 +1677,7 @@ itself.
 <!-- gate: output -->
 ```text
 ## dry run of the delete step
-{"action": "would-delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "would-delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": true, "done": 0, "dry_run": true, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=1 objects now: 8
@@ -1614,14 +1686,15 @@ exit=0 list calls=1 objects now: 8
 <!-- gate: output -->
 ```text
 ## delete step
-{"action": "delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T16:32:52+00:00"}
+{"action": "delete", "bucket": "lab-sweep", "key": "tmp/report-00.csv", "last_modified": "2026-12-21T17:37:43+00:00"}
 ... 5 more action lines
 {"action": "summary", "delete": true, "done": 6, "dry_run": false, "failed": 0, "seen": 6, "skipped": 0}
 exit=0 list calls=1 objects now: 2
 ```
 
-The delete step removed the six tagged objects. The two under `keep/` were
-never old candidates, so they stay.
+The delete step removed the six tagged objects. The two under `keep/` are
+outside the `tmp/` prefix, so the sweep never lists them, although the future
+cutoff makes every object old.
 
 <!-- gate: output -->
 ```text
@@ -1862,6 +1935,12 @@ user=65532:65532
 The `1` is the count of `Image:` lines that `kind load` printed, one for the
 one image. The last line confirms the user the image runs as.
 
+The count alone stops nothing. If the load had failed, the cleaner's Pods
+would sit in `ErrImagePull` and step 21 would end in a 120 second timeout. So
+the lab also asks the node's container runtime for the image, with
+`docker exec NODE crictl images`, and stops here with a message when it is not
+there.
+
 Trivy 0.76.1, the scanner the guide uses, run as `trivy config` on
 `examples/ops-scripts`, reports one finding. That run is not in the lab
 transcript. The finding is DS-0026, LOW, for the missing `HEALTHCHECK`. The
@@ -1873,29 +1952,79 @@ Pushing and signing the image to a registry is covered in chapter
 
 #### Step 16: Jobs to clean and Jobs to keep
 
-The lab writes six Jobs from one template, `job_yaml` in
-`examples/security-lab/labs/08-08.sh`. Each Job carries the baseline from
-chapter [01.01](../01-core-workloads/01-pods.md), with a restricted Pod. Its
-image is `busybox` pinned by digest, with the tag 1.36 in a comment.
-`backoffLimit: 0` and `activeDeadlineSeconds: 900` bound each Job.
+The lab writes ten Jobs from one template, the shell function `job_yaml`.
+Step 16 creates six of them. The other four come later, each where it is
+needed. Each Job carries the baseline from chapter
+[01.01](../01-core-workloads/01-pods.md), with a restricted Pod. Its image is
+`busybox` pinned by digest, with the tag 1.36 in a comment. `backoffLimit: 0`
+and `activeDeadlineSeconds: 900` bound each Job.
 
-The six Jobs are:
+The function takes a name, a namespace, a command and, optionally, the value
+of the keep label. This is all of it, with the variable it reads. The lab
+keeps the same text in `examples/security-lab/labs/08-08.sh`.
 
-- `old-1` and `old-2` in `p08-08-a`. These are finished and will be cleaned.
-- `keep-1` in `p08-08-a`, with the label `ops.bookstore.example/keep: "true"`.
-  Finished, and kept.
-- `running-1` in `p08-08-a`. It sleeps for 600 seconds, so it is still running
-  when the cleaner looks.
-- `old-3` in `p08-08-b`. Finished, and cleaned.
-- `old-4` in `p08-08-other`. Finished, but in a namespace the cleaner must not
-  touch.
+```bash
+BUSYBOX=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # 1.36
+
+job_yaml() { # NAME NAMESPACE COMMAND [KEEP]
+  cat <<YAML
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: $1
+  namespace: $2
+  labels: {ops.bookstore.example/keep: "${4:-false}"}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: work
+          image: $BUSYBOX
+          command: ["sh", "-c", "$3"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+YAML
+}
+```
+
+Paste the function into your shell before the steps that call it. The ten
+Jobs differ only in the four arguments:
+
+| Job | Namespace | Command | Keep label | Created in | Why it exists |
+|---|---|---|---|---|---|
+| `old-1` | `p08-08-a` | `echo done` | `false` | step 16 | Finished, old, cleaned |
+| `old-2` | `p08-08-a` | `echo done` | `false` | step 16 | Finished, old, cleaned |
+| `keep-1` | `p08-08-a` | `echo done` | `true` | step 16 | Finished, old, kept by label |
+| `running-1` | `p08-08-a` | `sleep 600` | `false` | step 16 | Still active, kept |
+| `old-3` | `p08-08-b` | `echo done` | `false` | step 16 | Finished, old, cleaned |
+| `old-4` | `p08-08-other` | `echo done` | `false` | step 16 | Outside the cleaner's reach |
+| `fresh-1` | `p08-08-a` | `echo done` | `false` | step 20 | Finished, too young |
+| `trap-1` | `p08-08-a` | `echo done` | `false` | step 25 | Target of the dry run in the query |
+| `trap-2` | `p08-08-a` | `echo done` | `false` | step 25 | Target of the dry run in the body |
+| `orphan-demo` | `p08-08-a` | `echo done` | `false` | step 26 | Deleted with no propagation policy |
 
 No Job has a `ttlSecondsAfterFinished` on purpose. A TTL would delete the
 finished Jobs before the cleaner runs. Chapter
 [01.07](../01-core-workloads/07-jobs-and-cronjobs.md) covers TTLs.
 
-The manifest below is the Job the template writes for `old-1`. The other five
-differ only in name, namespace, command and the keep label.
+The manifest below is what `job_yaml old-1 p08-08-a 'echo done'` prints. The
+other nine differ only in the four arguments.
 
 ```yaml
 apiVersion: batch/v1
@@ -1931,7 +2060,18 @@ spec:
       volumes: [{name: tmp, emptyDir: {}}]
 ```
 
+Step 16 joins the first six, with a `---` line between them, into one file and
+applies it.
+
 ```bash
+{
+  job_yaml old-1 p08-08-a 'echo done'; echo ---
+  job_yaml old-2 p08-08-a 'echo done'; echo ---
+  job_yaml keep-1 p08-08-a 'echo done' true; echo ---
+  job_yaml running-1 p08-08-a 'sleep 600'; echo ---
+  job_yaml old-3 p08-08-b 'echo done'; echo ---
+  job_yaml old-4 p08-08-other 'echo done'
+} > jobs.yaml
 kubectl apply -f jobs.yaml
 ```
 
@@ -1943,6 +2083,28 @@ job.batch/keep-1 created
 job.batch/running-1 created
 job.batch/old-3 created
 job.batch/old-4 created
+```
+
+Wait for the five Jobs that should finish. `running-1` is not in the list,
+because it sleeps for 600 seconds. The lab stops if one of the five does not
+complete, and it notes the time they finished, because step 20 needs their
+age.
+
+```bash
+for spec in old-1:p08-08-a old-2:p08-08-a keep-1:p08-08-a old-3:p08-08-b old-4:p08-08-other; do
+  kubectl wait --for=condition=complete "job/${spec%%:*}" -n "${spec##*:}" --timeout=180s
+done
+OLD_DONE=$(date +%s)
+```
+
+<!-- gate: output -->
+
+```text
+job.batch/old-1 condition met
+job.batch/old-2 condition met
+job.batch/keep-1 condition met
+job.batch/old-3 condition met
+job.batch/old-4 condition met
 ```
 
 The next command lists the Jobs that carry the keep label. The selector names
@@ -2369,10 +2531,24 @@ create job --from=cronjob/job-cleaner`, which runs the same Pod template. The
 schedule firing on its own, and `Forbid` skipping a run, are listed under
 Cited, not run.
 
-The cleaner treats a Job as old after 60 seconds. Before step 21 the lab
-waits until the Jobs of step 16 are 75 seconds old, and then creates one more
-Job, `fresh-1`, from the same template. It is finished and not old, so the
+The cleaner treats a Job as old after 60 seconds. Before step 21 the five
+Jobs of step 16 that finished must be at least 75 seconds old, and then one
+more Job must be too young. The next command waits until `OLD_DONE`, the time
+noted in step 16, is 75 seconds back. It then creates `fresh-1` from the same
+template and waits for it to finish. `fresh-1` is finished and not old, so the
 runs below have a Job that is too young.
+
+```bash
+while [ $(( $(date +%s) - OLD_DONE )) -lt 75 ]; do sleep 3; done
+job_yaml fresh-1 p08-08-a 'echo done' | kubectl apply -f - && kubectl wait --for=condition=complete job/fresh-1 -n p08-08-a --timeout=120s
+```
+
+<!-- gate: output -->
+
+```text
+job.batch/fresh-1 created
+job.batch/fresh-1 condition met
+```
 
 #### Step 21: the dry run
 
@@ -2389,7 +2565,7 @@ job.batch/dry-run-1 created
 job.batch/dry-run-1 condition met
 {"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-1", "namespace": "p08-08-a"}
 {"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-2", "namespace": "p08-08-a"}
-{"action": "would-delete", "age_seconds": 81, "dry_run": true, "job": "old-3", "namespace": "p08-08-b"}
+{"action": "would-delete", "age_seconds": 82, "dry_run": true, "job": "old-3", "namespace": "p08-08-b"}
 {"action": "summary", "dry_run": true, "keep-label": 1, "namespaces": 2, "not-complete": 1, "too-young": 1, "would-delete": 3}
 ```
 
@@ -2441,8 +2617,8 @@ kubectl patch cronjob job-cleaner -n p08-08-ops --type=json -p '[{"op":"replace"
 cronjob.batch/job-cleaner patched
 job.batch/real-1 created
 job.batch/real-1 condition met
-{"action": "delete", "age_seconds": 87, "dry_run": false, "job": "old-1", "namespace": "p08-08-a"}
-{"action": "delete", "age_seconds": 87, "dry_run": false, "job": "old-2", "namespace": "p08-08-a"}
+{"action": "delete", "age_seconds": 86, "dry_run": false, "job": "old-1", "namespace": "p08-08-a"}
+{"action": "delete", "age_seconds": 86, "dry_run": false, "job": "old-2", "namespace": "p08-08-a"}
 {"action": "delete", "age_seconds": 86, "dry_run": false, "job": "old-3", "namespace": "p08-08-b"}
 {"action": "summary", "delete": 3, "dry_run": false, "keep-label": 1, "namespaces": 2, "not-complete": 1, "too-young": 1}
 ```
@@ -2514,9 +2690,23 @@ Three things held. The API server answered 403 for the list in
 
 #### Step 25 (deliberate): a dry run that deletes
 
-This step is deliberate. It shows the lab's one real finding. The lab
-creates two finished Jobs, `trap-1` and `trap-2`, from the Job template. It
-then sends two deletes from Python. The first passes the dry run as the
+This step is deliberate. It shows the lab's one real finding. First create two
+finished Jobs, `trap-1` and `trap-2`, from the Job template.
+
+```bash
+for n in trap-1 trap-2; do job_yaml $n p08-08-a 'echo done' | kubectl apply -f -; done; kubectl wait --for=condition=complete job/trap-1 job/trap-2 -n p08-08-a --timeout=120s
+```
+
+<!-- gate: output -->
+
+```text
+job.batch/trap-1 created
+job.batch/trap-2 created
+job.batch/trap-1 condition met
+job.batch/trap-2 condition met
+```
+
+Then send two deletes from Python. The first passes the dry run as the
 keyword `dry_run="All"` next to a body. The second puts `dry_run=["All"]`
 inside the body.
 
@@ -2556,8 +2746,22 @@ pins it. Step 21 is the same request done right.
 
 #### Step 26 (deliberate): Pods left behind
 
-This step is deliberate. It deletes a finished Job through the API with no
-propagation policy, and then looks at its Pod.
+This step is deliberate. It creates one more finished Job, `orphan-demo`,
+deletes it through the API with no propagation policy, and then looks at its
+Pod.
+
+```bash
+job_yaml orphan-demo p08-08-a 'echo done' | kubectl apply -f - && kubectl wait --for=condition=complete job/orphan-demo -n p08-08-a --timeout=120s
+```
+
+<!-- gate: output -->
+
+```text
+job.batch/orphan-demo created
+job.batch/orphan-demo condition met
+```
+
+Now delete it.
 
 ```bash
 python -c "from kubernetes import client, config; config.load_kube_config(); client.BatchV1Api().delete_namespaced_job('orphan-demo', 'p08-08-a')" && sleep 5 && kubectl get job orphan-demo -n p08-08-a --ignore-not-found --no-headers | wc -l | tr -d ' ' && kubectl get pods -n p08-08-a -l job-name=orphan-demo --no-headers -o custom-columns=POD:.metadata.generateName,OWNER:.metadata.ownerReferences
@@ -2651,8 +2855,8 @@ python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info; python
 <!-- gate: output -->
 
 ```text
-applied settings resourceVersion=1168 data={'log_level': 'info'}
-applied settings resourceVersion=1168 data={'log_level': 'info'}
+applied settings resourceVersion=1142 data={'log_level': 'info'}
+applied settings resourceVersion=1142 data={'log_level': 'info'}
 {"manager":"ops-script","operation":"Apply"}
 ```
 
@@ -2705,7 +2909,7 @@ python "$OPS/python/apply_configmap.py" p08-08-a settings log_level=info --force
 <!-- gate: output -->
 
 ```text
-applied settings resourceVersion=1172 data={'log_level': 'info'}
+applied settings resourceVersion=1146 data={'log_level': 'info'}
 {"manager":"ops-script","operation":"Apply"}
 ```
 
@@ -2729,21 +2933,21 @@ cat /proc/pressure/memory 2>/dev/null || true  # the host's memory pressure; Lin
 <!-- gate: output -->
 
 ```text
-node container now: 621.8MiB / 15.61GiB memory, 9.42% cpu
-node container peak: 626 MiB in 28 samples
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1304
-full avg10=0.00 avg60=0.00 avg300=0.00 total=666
+node container now: 623MiB / 15.61GiB memory, 7.59% cpu
+node container peak: 624 MiB in 27 samples
+some avg10=0.00 avg60=0.00 avg300=0.00 total=822
+full avg10=0.00 avg60=0.00 avg300=0.00 total=193
 ```
 
-The node container peaked at 626 MiB across 28 samples and was at 621.8 MiB at
-the end. The memory pressure averages are all 0.00. The whole run took 174
+The node container peaked at 624 MiB across 27 samples and was at 623 MiB at
+the end. The memory pressure averages are all 0.00. The whole run took 163
 seconds, and it finished with `failed checks: 0`. The cleaner Pod has a 96 MiB
 limit and the Jobs 32 MiB, so the cluster is the cost, not the Pods.
 
 ### What did not work the first time
 
-The recorded run is the first on a runner. A pass on a local cluster came
-before it, and it found items 1 to 5.
+A pass on a local cluster came before the first runner recording, and it
+found items 1 to 5.
 
 1. **The dry run deleted the Jobs.** The `?dryRun=All` query is ignored next
    to a body. Step 25 shows it, and the cleaner now sends the dry run in the
@@ -2760,7 +2964,13 @@ before it, and it found items 1 to 5.
    reason (step 12).
 6. **A Dockerfile `FROM ... # comment` line is a parse error.** The comment
    moved to its own line.
-7. **What worked at once on the runner:** the image build, `kind load`, and
+7. **A file could replace an earlier archive of the same name.** Reading the
+   check against a second file with the same name showed it. The check
+   skipped an archive only when `cmp` said the content was equal, and
+   otherwise the `mv` wrote over the old archive. The script
+   now reports `conflict: NAME`, keeps the original and exits 1, and test 7
+   pins it.
+8. **What worked at once on the runner:** the image build, `kind load`, and
    the NetworkPolicy allow to the API server's address.
 
 ## Cited, not run
@@ -3161,9 +3371,10 @@ express either rule, so the code is the only control on them.
 The limits that apply: the Role cannot delete Pods or read Secrets (the
 `can-i` answers show both `no`), and it cannot create or update Jobs. It
 exists only in namespaces that carry the label. The script filters by label,
-state and age, and runs a dry run before any real delete. Each action is
-logged, and the Background policy with a UID precondition keeps a delete
-from touching a different Job or leaving Pods behind. A reviewer should
+state and age. The first CronJob run is a dry run, by procedure, because
+the script runs whatever mode it is given. Each action is logged. The UID
+precondition keeps a delete from hitting a recreated Job, and Background
+propagation keeps the Pods from being orphaned. A reviewer should
 still check the Role against the code, because the Role is the only control
 the server enforces.
 
@@ -3276,4 +3487,4 @@ change.
 [l06]: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
 [l07]: https://kubernetes.io/docs/reference/kubernetes-api/common-definitions/delete-options/
 [botocore-client]: https://github.com/boto/botocore/blob/1.45.5/botocore/client.py#L1113-L1123
-[botocore-endpoint]: https://github.com/boto/botocore/blob/1.45.5/botocore/endpoint.py#L375
+[botocore-endpoint]: https://github.com/boto/botocore/blob/1.45.5/botocore/endpoint.py#L282-L375

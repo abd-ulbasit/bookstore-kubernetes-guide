@@ -81,3 +81,29 @@ age() {
   run "$SCRIPT" "$BATS_TEST_TMPDIR/missing" "$DEST" 2
   [ "$status" -eq 2 ]
 }
+
+@test "a file whose name is already archived with other content is kept, not archived over" {
+  mkdir -p "$DEST"
+  echo "an earlier file with this name" | gzip -c > "$DEST/old.log.gz"
+  run "$SCRIPT" "$SRC" "$DEST" 2
+  [ "$status" -eq 1 ]
+  contains "conflict: old.log"
+  [ -e "$SRC/old.log" ]
+  [ "$(gzip -dc "$DEST/old.log.gz")" = "an earlier file with this name" ]
+  [ ! -e "$SRC/old with space.log" ]
+}
+
+@test "a TERM during gzip exits 143 and leaves no scratch directory" {
+  mkdir "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nsleep 2\n' > "$BATS_TEST_TMPDIR/bin/gzip"
+  chmod +x "$BATS_TEST_TMPDIR/bin/gzip"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" "$SCRIPT" "$SRC" "$DEST" 2 >/dev/null 2>&1 3>&- &
+  pid=$!
+  sleep 1
+  kill -TERM "$pid"
+  status=0
+  wait "$pid" || status=$?
+  [ "$status" -eq 143 ]
+  [ -e "$SRC/old.log" ]
+  [ -z "$(find "$DEST" -name '.work.*')" ]
+}
