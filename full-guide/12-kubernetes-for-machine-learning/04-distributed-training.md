@@ -813,6 +813,11 @@ PyTorchJob runs on an installed operator, which the lab did not do. The
 PyTorchJob's run policy and elastic settings are read from the operator's
 CRD. `elasticPolicy` sits under `spec`, next to `runPolicy`, not inside it.
 
+What this shape does when a rank fails is not run here. Chapter
+[12.21](21-training-that-survives-failure.md) runs the failure drills: the
+restart budget, an eviction that does not spend it, and the TrainJob that
+replaces this API.
+
 ### 5. The same training as a `RayJob` (not run)
 
 [`recommender-rayjob.yaml`](../examples/bookstore/ml/train/recommender-rayjob.yaml)
@@ -953,6 +958,10 @@ For the recommender the run is seconds, so checkpointing is overkill. For a
   ([Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md)),
   *checkpointing is mandatory* (ch.03's last "in production" note): an
   un-checkpointed 6-hour training preempted at hour 5 is a pure-loss incident.
+
+Chapter [12.21](21-training-that-survives-failure.md) runs what this step only
+lists: checkpoints with `torch.distributed.checkpoint`, a SIGTERM flush, and
+`torchrun` elastic with a `RestartJob` rule on a JobSet.
 
 #### Outside weights and data (illustrative, not run)
 
@@ -1517,7 +1526,7 @@ Checklist:
 4. **You're training on spot instances. AWS reclaims worker 2 mid-training. What does PyTorchJob elastic mode do, and what's the data-side requirement?**
    <details><summary>Show answer</summary>
 
-   With `spec.elasticPolicy` and `torchrun --max-restarts=N`, the surviving workers detect worker 2's loss via the rendezvous (etcd or c10d store), rejoin with a new world_size, and resume from the last checkpoint. Data-side requirement: every worker must have read access to the latest checkpoint on durable shared storage (RWX PVC like EFS, or object store via cloud identity from [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)). If only worker 2 had the latest checkpoint, you lose progress since the last all-reduce barrier. The pattern is: write checkpoints every N steps, write them atomically, write them to shared storage, and design the rendezvous to tolerate replacement. Note that the rendezvous must also still admit the replacement Pod: the NetworkPolicy from step 3 has to cover it, which it does because it carries the same group label.
+   With `spec.elasticPolicy` and `torchrun --max-restarts=N`, the surviving workers detect worker 2's loss via the rendezvous (etcd or c10d store), rejoin with a new world_size, and resume from the last checkpoint. With `c10d`, the store lives in the agent at `--rdzv-endpoint`, so this holds for a lost worker and not for a lost master: in the [12.21](21-training-that-survives-failure.md) elastic drill, the survivor of a lost rank 0 failed with `RendezvousConnectionError` and the whole group restarted. A replacement that joins late needed extra settings there, which that chapter lists. Data-side requirement: every worker must have read access to the latest checkpoint on durable shared storage (RWX PVC like EFS, or object store via cloud identity from [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)). If only worker 2 had the latest checkpoint, you lose progress since the last all-reduce barrier. The pattern is: write checkpoints every N steps, write them atomically, write them to shared storage, and design the rendezvous to tolerate replacement. Note that the rendezvous must also still admit the replacement Pod: the NetworkPolicy from step 3 has to cover it, which it does because it carries the same group label.
 
    </details>
 
