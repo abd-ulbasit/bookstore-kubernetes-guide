@@ -278,3 +278,11 @@ misconfigurations:
       - full-guide/07-delivery/08-image-builds-and-registry-operations.md
     statement: "The Kaniko fork Job has a writable root filesystem, because Kaniko deletes the root filesystem between stages (DeleteFilesystem in pkg/util/fs_util.go at v1.25.25, cited in chapter 07.08). Registered namespace p07-08-baseline."
     expired_at: 2027-06-30
+  # The 11.18 operator creates the two Services of each EtcdCluster: the
+  # headless Service that gives each member a DNS name, and the client Service.
+  - id: KSV-0056
+    paths:
+      - full-guide/11-advanced-production-patterns/18-a-stateful-operator.md
+      - full-guide/examples/etcd-operator/deploy/operator.yaml
+    statement: "The operator's Role creates the two Services of an EtcdCluster, the headless Service that gives each member a DNS name and the etcd-client Service (chapter 11.18, step 7). KSV-0056 flags the write verb on services. The Role is namespaced to p11-18-etcd, grants no Secrets and no wildcards, and lists only the kinds the operator creates, which step 7 checks with kubectl auth can-i. The finding is the reconciler's own scope, accepted by design. The Kubernetes RBAC reference: https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    expired_at: 2027-06-30
