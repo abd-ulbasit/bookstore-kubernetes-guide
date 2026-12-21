@@ -592,3 +592,234 @@ $ cat /proc/pressure/memory
 some avg10=0.00 avg60=0.00 avg300=0.00 total=1333527687
 full avg10=0.00 avg60=0.00 avg300=0.00 total=906050907
 
+
+# Steps 20b to 20g and 25b, recorded later by running
+# examples/security-lab/labs/19-03-exhaustion.sh from the repository root.
+# It ran on a GitHub-hosted runner (ubuntu-latest: Ubuntu 26.04.1 LTS, kernel
+# 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2), not on the
+# lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50838725871 (attempt 1)
+# Commit: 7d4a18a78f29cb7cd4325235c746c5a555e4b9d3 (the temporary commit the
+# harness made from the worktree, which held the script as committed on
+# platform/ext-19-03-exhaustion).
+# The script made its own kind cluster, p19-03-exhaustion (one control plane
+# and one worker), from a node image pinned by digest: Kubernetes v1.37.0,
+# containerd 2.3.4. Tools: kind v0.33.0, kubectl v1.37.2, each checked against
+# its published SHA-256 (step 20b). Images: python 3.13.18 on alpine (musl) and
+# on Debian trixie slim (glibc), both pinned by digest.
+# etcd ran with unsafe-no-fsync (a disposable lab cluster). There was no
+# registry cache: a runner starts clean, so the images came from Docker Hub.
+# The worker's kubelet had a drop-in file with podPidsLimit: 64 from step 20d;
+# the control plane kept the default. The script exited 0 and deleted its
+# cluster. Paths are written as <repo> and <tmp>. Terminal colour codes are
+# removed, and tabs become spaces. Nothing else is edited.
+#
+## step 20b: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+## step 20c: a kind cluster of its own and a restricted namespace
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p19-03-exhaustion" ...
+Set kubectl context to "kind-p19-03-exhaustion"
+
+kubectl context: kind-p19-03-exhaustion
+
+the cluster was ready after 47 seconds
+
+$ kubectl get nodes -o custom-columns=NAME:.metadata.name,KUBELET:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion
+NAME                              KUBELET   RUNTIME
+p19-03-exhaustion-control-plane   v1.37.0   containerd://2.3.4
+p19-03-exhaustion-worker          v1.37.0   containerd://2.3.4
+
+$ kubectl apply -f ns.yaml
+namespace/p19-03-limits created
+serviceaccount/p19-03-app created
+networkpolicy.networking.k8s.io/default-deny created
+
+$ kubectl get ns $NS -o jsonpath='{.metadata.labels}{"\n"}'
+{"kubernetes.io/metadata.name":"p19-03-limits","pod-security.kubernetes.io/audit":"restricted","pod-security.kubernetes.io/audit-version":"latest","pod-security.kubernetes.io/enforce":"restricted","pod-security.kubernetes.io/enforce-version":"latest","pod-security.kubernetes.io/warn":"restricted","pod-security.kubernetes.io/warn-version":"latest"}
+
+## step 20d: the kubelet limits the processes of a Pod: unlimited by default, 64 here
+$ cfg -c '.kubeletconfig.podPidsLimit'
+-1
+
+$ docker exec $W sh -c "mkdir -p $DROPIN; printf ' --config-dir=$DROPIN' >> /etc/default/kubelet"
+
+$ printf 'apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\npodPidsLimit: 64\n' | docker exec -i $W sh -c "cat > $DROPIN/20-pids.conf"
+
+$ restart_kubelet
+kubelet restarted: configz answers and the node reported Ready again after about 15s
+
+$ cfg -c '.kubeletconfig.podPidsLimit'
+64
+
+## step 20e: a fork loop (deliberate): the Pod runs out of process IDs, and a shell in it cannot start a pipeline
+$ cat fork.py
+import os, time
+kids = []
+try:
+    while len(kids) < 1000:
+        pid = os.fork()
+        if pid == 0:
+            os.execv("/bin/sleep", ["sleep", "300"])
+        kids.append(pid)
+except OSError as e:
+    print(f"fork refused after {len(kids)} children: {e}", flush=True)
+time.sleep(3600)
+
+$ kubectl apply -f forker.yaml -f neighbour.yaml
+pod/forker created
+pod/neighbour created
+
+$ kubectl -n $NS logs forker
+fork refused after 62 children: [Errno 11] Resource temporarily unavailable
+
+$ kubectl -n $NS get pod forker -o jsonpath='{.status.phase} restarts={.status.containerStatuses[0].restartCount}{"\n"}'
+Running restarts=0
+
+$ pidsof forker
+pids.max: 64 
+pids.current: 64 
+pids.peak: 64 
+pids.events: max 1 
+
+$ kubectl -n $NS exec forker -- ps | wc -l
+65
+
+$ kubectl -n $NS exec forker -- sh -c 'ls | wc -l'; echo "exit status $?"
+sh: line 0: can't fork: Resource temporarily unavailable
+command terminated with exit code 2
+exit status 2
+
+$ pidsof forker | grep events
+pids.events: max 4 
+
+$ kubectl -n $NS exec neighbour -- sh -c 'ls | wc -l'; echo "exit status $?"
+19
+exit status 0
+
+$ pidsof neighbour | grep -E 'max |current'
+pids.current: 2 
+pids.events: max 0 
+
+Pod cgroups on each node, by pids.max (a count and a value):
+$ limits $CP
+      9 max
+
+$ limits $W
+      2 64
+      2 max
+
+## step 20f: a low nofile limit (deliberate): EMFILE from a glibc image and from a musl image
+$ cat nofile.py
+import errno, resource
+def limits():
+    return [l.strip() for l in open("/proc/self/limits") if l.startswith("Max open files")][0]
+print("inherited:", limits())
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (32, hard))
+print("after setrlimit:", limits())
+files = []
+try:
+    while True:
+        files.append(open("/dev/null"))
+except OSError as e:
+    print(f"opened {len(files)} files, then errno {e.errno} ({errno.errorcode[e.errno]}): {e.strerror}")
+
+$ kubectl apply -f nofile-glibc.yaml -f nofile-musl.yaml
+pod/nofile-glibc created
+pod/nofile-musl created
+
+$ kubectl -n $NS logs nofile-glibc
+inherited: Max open files            2147483584           2147483584           files
+after setrlimit: Max open files            32                   2147483584           files
+opened 29 files, then errno 24 (EMFILE): Too many open files
+
+$ kubectl -n $NS logs nofile-musl
+inherited: Max open files            2147483584           2147483584           files
+after setrlimit: Max open files            32                   2147483584           files
+opened 29 files, then errno 24 (EMFILE): No file descriptors available
+
+Where the limit a container starts with comes from, and the system-wide counters (not induced):
+$ docker exec $W systemctl show containerd -p LimitNOFILE -p LimitNOFILESoft
+LimitNOFILE=infinity
+LimitNOFILESoft=infinity
+
+$ docker exec $W sh -c 'grep "open files" /proc/$(pgrep -x containerd)/limits'
+Max open files            2147483584           2147483584           files     
+
+$ docker exec $W cat /proc/sys/fs/file-nr
+2889    0   9223372036854775807
+
+$ kubectl explain pod.spec.securityContext --recursive | grep -ic 'rlimit\|nofile\|ulimit'
+0
+
+## step 20g: a namespaced sysctl for one Pod: the unsafe one is refused (deliberate), the safe one narrows the ephemeral ports
+$ kubectl apply -f swappy.yaml
+Error from server (Forbidden): error when creating "swappy.yaml": pods "swappy" is forbidden: violates PodSecurity "restricted:latest": forbidden sysctls (vm.swappiness)
+
+$ grep -A1 sysctls ports.yaml
+    sysctls: [{name: net.ipv4.ip_local_port_range, value: "32768 32783"}]
+  containers:
+
+$ kubectl apply -f ports.yaml
+pod/ports created
+
+$ cat ports.py
+import socket, threading
+srv = socket.socket()
+srv.bind(("127.0.0.1", 9000))
+srv.listen(128)
+held = []
+threading.Thread(target=lambda: [held.append(srv.accept()) for _ in iter(int, 1)], daemon=True).start()
+print("ephemeral range:", open("/proc/sys/net/ipv4/ip_local_port_range").read().split())
+clients = []
+try:
+    while True:
+        clients.append(socket.create_connection(("127.0.0.1", 9000)))
+except OSError as e:
+    print(f"connected {len(clients)} times to one address, then errno {e.errno}: {e.strerror}")
+
+$ kubectl -n $NS logs ports
+ephemeral range: ['32768', '32783']
+connected 16 times to one address, then errno 99: Address not available
+
+$ kubectl -n $NS exec neighbour -- cat /proc/sys/net/ipv4/ip_local_port_range
+32768   60999
+
+$ docker exec $W cat /proc/sys/net/ipv4/ip_local_port_range
+32768   60999
+
+Conntrack is not induced: kind nodes share the host table. Its counters, read only:
+$ docker exec $W sh -c 'cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max'
+197
+262144
+
+## step 25b: the footprint of this lab, and the cleanup
+peak memory of the two node containers, sampled every few seconds: 683.6MiB
+
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $CP $W
+NAME                              MEM USAGE / LIMIT   CPU %
+p19-03-exhaustion-control-plane   527MiB / 15.61GiB   8.62%
+p19-03-exhaustion-worker          169MiB / 15.61GiB   2.13%
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=414
+full avg10=0.00 avg60=0.00 avg300=0.00 total=382
+
+$ kubectl delete ns $NS --wait=true
+namespace "p19-03-limits" deleted
+
+$ kind delete cluster --name $CLUSTER 2>&1 | head -1
+Deleting cluster "p19-03-exhaustion" ...
+
+$ kind get clusters 2>&1
+No kind clusters found.
+
