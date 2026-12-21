@@ -1,0 +1,120 @@
+# The CloudBucket controller. The lab creates the Secret cloud-token in
+# p11-17-ctl before applying this file. The controller watches p11-17-apps only,
+# so its rules are a Role, not a ClusterRole.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-17-ctl
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-17-apps
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bucket-controller
+  namespace: p11-17-ctl
+automountServiceAccountToken: true # a dedicated ServiceAccount that calls the API
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bucket-controller
+  namespace: p11-17-apps
+rules:
+  - apiGroups: ["lab.bookstore.example"]
+    resources: ["cloudbuckets"]
+    verbs: ["get", "list", "watch", "update", "patch"] # update and patch: the finalizer
+  - apiGroups: ["lab.bookstore.example"]
+    resources: ["cloudbuckets/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bucket-controller
+  namespace: p11-17-apps
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: bucket-controller}
+subjects:
+  - {kind: ServiceAccount, name: bucket-controller, namespace: p11-17-ctl}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: p11-17-ctl
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: p11-17-apps
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bucket-controller
+  namespace: p11-17-ctl
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: bucket-controller}
+  template:
+    metadata:
+      labels: {app: bucket-controller}
+    spec:
+      serviceAccountName: bucket-controller
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532 # the token Secret volume must be readable by the Pod's group
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: manager
+          image: bucket-controller:v1 # built by the lab; the guide's own image tag
+          imagePullPolicy: IfNotPresent
+          args:
+            - --watch-namespace=p11-17-apps
+            - --resync=10s
+          ports:
+            - {name: probes, containerPort: 8081}
+          livenessProbe:
+            httpGet: {path: /healthz, port: probes}
+          readinessProbe:
+            httpGet: {path: /readyz, port: probes}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: token, mountPath: /var/run/cloud, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: token
+          secret: {secretName: cloud-token}
+        - name: tmp
+          emptyDir: {}

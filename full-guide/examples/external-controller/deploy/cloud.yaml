@@ -1,0 +1,101 @@
+# The fake cloud API: a namespace of its own, one Pod, one Service. The lab
+# creates the Secret cloud-token in this namespace before applying the file.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-17-cloud
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fakecloud
+  namespace: p11-17-cloud
+automountServiceAccountToken: false # it never calls the Kubernetes API
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fakecloud
+  namespace: p11-17-cloud
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: fakecloud}
+  template:
+    metadata:
+      labels: {app: fakecloud}
+    spec:
+      serviceAccountName: fakecloud
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532 # the token Secret volume must be readable by the Pod's group
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: fakecloud
+          image: fakecloud:v1 # built by the lab; the guide's own image tag
+          imagePullPolicy: IfNotPresent
+          args: ["--op-delay=3s", "--read-lag=5s"]
+          ports:
+            - {name: api, containerPort: 8080}
+          readinessProbe:
+            tcpSocket: {port: api}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: token, mountPath: /var/run/cloud, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: token
+          secret: {secretName: cloud-token}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fakecloud
+  namespace: p11-17-cloud
+spec:
+  selector: {app: fakecloud}
+  ports:
+    - {name: api, port: 8080, targetPort: api}
+---
+# Nothing reaches the API except the controller's Pods, and only on 8080.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: p11-17-cloud
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-controller
+  namespace: p11-17-cloud
+spec:
+  podSelector:
+    matchLabels: {app: fakecloud}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: p11-17-ctl}
+          podSelector:
+            matchLabels: {app: bucket-controller}
+      ports:
+        - {port: 8080, protocol: TCP}
