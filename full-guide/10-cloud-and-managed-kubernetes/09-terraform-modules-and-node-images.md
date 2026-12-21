@@ -991,7 +991,7 @@ commit, so the padding never reaches the repository. The fix is to let
 
 Part 3 is emulation. Nothing in it calls AWS. A small configuration, in the
 `emulator/` directory of the example tree, is applied to moto, a fake AWS API
-that runs in one container on this machine. The configuration is not the
+that runs in one container on your own machine. The configuration is not the
 cluster module: it is the bucket and the role that Part 5 writes again in
 AWS CDK and Pulumi. A clean apply and destroy show that the configuration can
 create and remove its resources through an API that answers like S3 and IAM.
