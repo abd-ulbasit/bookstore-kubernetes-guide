@@ -80,7 +80,6 @@ BUSYBOX='docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc
 
 work=$(mktemp -d) && cd "$work" || exit 1
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
-CLUSTER_LABEL=io.x-k8s.kind.cluster
 export work
 
 # Pull a chart from its repository and check the packaged chart against the
@@ -159,17 +158,21 @@ nsof() {
 }
 
 # One flow: a Pod asks another Pod's Service for its page, with a 3 second
-# limit. ALLOW when the page comes back; DENY when the connection times out
-# (a dropped packet); DNS-FAIL or ERROR for anything else, which is not a
-# result the matrix can use.
+# limit. wget runs inside the Pod and its own exit status comes back on a last
+# line, rc=N, so a failure of kubectl exec itself has no rc line and can never
+# read as a result. ALLOW when wget exits 0; DENY when wget reports its own
+# "download timed out" (a dropped packet); DNS-FAIL or ERROR for anything else,
+# which is not a result the matrix can use.
 probe() {
-  local out rc
-  out=$(kubectl exec -n "$(nsof "$1")" "$1" -c app -- wget -q -T 3 -O - "http://$2.$(nsof "$2").svc.cluster.local:$3/" 2>&1 </dev/null)
-  rc=$?
-  if [ "$rc" = 0 ]; then echo "ALLOW ($out)"
-  elif echo "$out" | grep -q 'timed out'; then echo DENY
-  elif echo "$out" | grep -q 'bad address'; then echo DNS-FAIL
-  else echo "ERROR $(echo "$out" | head -1)"; fi
+  local out rc body
+  out=$(kubectl exec -n "$(nsof "$1")" "$1" -c app -- sh -c 'wget -q -T 3 -O - "$0" 2>&1; echo "rc=$?"' "http://$2.$(nsof "$2").svc.cluster.local:$3/" 2>&1 </dev/null)
+  rc=$(echo "$out" | sed -n 's/^rc=\([0-9][0-9]*\)$/\1/p' | tail -1)
+  body=$(echo "$out" | grep -v '^rc=[0-9]*$')
+  if [ -z "$rc" ]; then echo "ERROR no exit status from the Pod: $(echo "$out" | head -1)"
+  elif [ "$rc" = 0 ]; then echo "ALLOW ($body)"
+  elif echo "$body" | grep -q 'download timed out'; then echo DENY
+  elif echo "$body" | grep -q 'bad address'; then echo DNS-FAIL
+  else echo "ERROR $(echo "$body" | head -1)"; fi
 }
 
 # The matrix: every row is a flow the design allows or refuses, with the PCI DSS
@@ -671,7 +674,7 @@ CMD
 
 echo '## step 33j: the footprint'
 run <<'CMD'
-docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
+docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(docker ps -q --filter "name=^${NODE}$")
 cat /proc/pressure/memory
 echo "Pods in the lab namespaces: $(kubectl get pods -A --no-headers | grep -c '^p18-11-')"
 kubectl -n p18-11-kyverno get pods --no-headers | awk '{print $1, $3}'
