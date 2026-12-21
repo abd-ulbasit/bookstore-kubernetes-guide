@@ -291,16 +291,22 @@ The [resource hierarchy page][gcp-hier] says the attachment points for
 organisation policies "flow down the hierarchy." The [hierarchy evaluation
 page][gcp-eval] adds three rules that matter in practice:
 
-- A policy set on a resource is inherited by all its descendants by default.
+- A policy set on a resource is inherited by its descendants that have no
+  policy of their own for the constraint.
 - A resource with its own policy set supersedes the policy its parents set.
-  A folder rule is a default, not a fixed ceiling, and the list rule below
-  still applies.
-- Setting `inheritFromParent` to `false` stops the inheritance altogether.
+  A folder rule is a default, not a fixed ceiling.
+- Setting `inheritFromParent` to `true` on the child merges the parent's
+  policy into the child's. Without it, the child's policy replaces the
+  parent's.
 
-For list constraints the evaluation page says that "DENY values always take
-precedence." A deny set high in the tree therefore holds against an allow
-set lower down. Put a list restriction on the production folder, and read
-the result before you grant an exception lower down.
+For list constraints the evaluation page says that deny values "always take
+precedence during policy reconciliation", which is the merge. Merging happens
+only when the child policy sets `inheritFromParent: true`. Otherwise the
+child's policy replaces the parent's, and a child allow overrides a folder
+deny. Managed constraints are not merged at all. To make a folder deny stick,
+set the constraint at the organisation or the folder, and audit the child
+policies that omit `inheritFromParent`. Read the effective policy before you
+grant an exception lower down.
 
 The layout follows the AWS tree: production projects in a production
 folder, non-production projects in a non-production folder. Shared
@@ -488,10 +494,12 @@ The agent assumes the Pod Identity role first, then chains into the target
 role. The target role's trust decides whether the second hop succeeds.
 
 The lab builds both roles across two accounts and plays the chain, in
-[Part 2 of the hands-on lab][lab-part-2], steps 8 to 13. This section explains what each step relies on. The transcript
-masks the account IDs that moto generates and shows the cluster account as
-`PROD-EKS` and the data account as `PROD-DATA`. In the JSON below those names
-stand where the 12-digit IDs of your own accounts go.
+[Part 2 of the hands-on lab][lab-part-2], steps 8 to 13. This section
+explains what each step relies on.
+
+The transcript masks the account IDs that moto generates and shows the
+cluster account as `PROD-EKS` and the data account as `PROD-DATA`. In the JSON
+below those names stand where the 12-digit IDs of your own accounts go.
 
 #### The target role's trust
 
@@ -561,9 +569,10 @@ account.
 
 Steps 10 and 11 of the lab are labelled DELIBERATE. Step 10 sends the wrong
 namespace tag, `payments` where the trust pins `bookstore`. Step 11 skips the
-Pod Identity role and calls from an admin session, which fails the
-`aws:PrincipalARN` condition. In AWS the trust is the control that stops both
-calls. The lab runs them against moto, and moto accepts both. The [moto IAM
+Pod Identity role and calls from the cluster account's admin session with no
+tags. That fails the `aws:PrincipalARN` condition and the three tag
+conditions together. In AWS the trust is the control that stops both calls.
+The lab runs them against moto, and moto accepts both. The [moto IAM
 page][moto-iam] says authentication is opt-in and "very basic", and that by
 default moto "will never perform any authentication at all". The emulator
 shows the chain, not the refusal. Test the trust against a real account
@@ -1101,7 +1110,11 @@ breaks.
   because its cap is 58.
 - AWS, prefixes on m5.xlarge: each node takes 129 addresses. Three /20
   subnets hold 12,273 usable addresses in total (3 x 4,091). That runs out
-  at 95 nodes. One /15 would hold the 1000 nodes.
+  at 95 nodes. About 131,072 addresses would hold the 1000 nodes, which is
+  two /16 subnets. A subnet cannot be larger than /16, so no single /15
+  can be created. Each Availability Zone's subnet also runs out on its own:
+  a node's ENIs sit in the node's own subnet, so a full zone stops new
+  nodes there while the other zones still have room.
 - AWS, secondary IPs on m5.4xlarge: each node takes 114 addresses. The same
   three subnets run out at 107 nodes.
 
@@ -1117,6 +1130,19 @@ subnet last longer.
 Plan the Pod range from the peak node count and the Pod density you expect,
 not from today's node count.
 
+**Service and node ranges.** The lab sizes the Pod ranges, and the VPC
+subnets for the VPC CNI. It does not compute the Service range or the node
+subnet for any size, so these figures are cited and not run. On GKE, the
+default Services range is a /20, which is 4,096 addresses, and a Services
+range that you manage yourself can be as small as /28, which is 16. On AKS,
+the Service CIDR must be smaller than /12. With Azure CNI Overlay the nodes
+take addresses from the subnet, one for each node, and Azure reserves five
+addresses in every subnet, so a /24 node subnet holds 251 usable addresses
+([Azure Virtual Network FAQ][azure-vnet-faq]). Count your ClusterIP and
+LoadBalancer Services against the Service range, and your peak node count,
+with room for upgrade surge, against the node subnet. The sources are the
+[GKE alias IP page][gke-alias] and the [AKS overlay page][aks-overlay].
+
 ### Custom networking, cited
 
 Custom networking lets Pods take their addresses from a different range than
@@ -1127,8 +1153,10 @@ the nodes. On EKS you do this in four steps.
 2. Create the subnets in that CIDR, and an `ENIConfig` object for each one.
 3. Turn the feature on with `AWS_VPC_K8S_CNI_CUSTOM_NETWORK_CFG=true`.
 4. Set `ENI_CONFIG_LABEL_DEF`. It names the node label that selects which
-   `ENIConfig` a node uses. The default label is
-   `topology.kubernetes.io/zone`.
+   `ENIConfig` a node uses. The CNI default is `k8s.amazonaws.com/eniConfig`,
+   as the [VPC CNI README][aws-cni-readme] says. With one secondary subnet
+   per Availability Zone, AWS recommends `topology.kubernetes.io/zone` and
+   naming each `ENIConfig` after its zone.
 
 Only new nodes switch over. Existing nodes keep their Pod addresses until you
 replace them. Read the
@@ -1220,9 +1248,12 @@ The rows need a few more facts, all from the cited pages.
   VPN to reach it. The [PrivateLink page][aws-privatelink] says so.
 
 - Transit Gateway: each attachment is associated with exactly one route
-  table. All attached networks reach each other by default. Isolation
+  table. A transit gateway comes with a default route table that is both
+  the default association and the default propagation route table, so with
+  the defaults every attachment learns the routes of the others. Isolation
   needs custom route tables. The
-  [Transit Gateway page][aws-tgw] sets this out. For the EKS view, see
+  [Transit Gateway page][aws-tgw] and the [how transit gateways
+  work page][aws-tgw-works] set this out. For the EKS view, see
   [Part 14 ch.08][c14-08].
 - GCP Shared VPC: one host project holds the shared network, and each
   service project attaches to one host project. Host and service projects
@@ -1275,10 +1306,10 @@ from [labs/10-10.sh][lab-script]. The output this section quotes is in
   `sha256:ac9e777bb646806860458cb4f10d89301e3208f3c0e8d44dc20fc47af12d0835`.
   The IP plan uses Python's standard `ipaddress` module. Docker is 29.4.2.
   The host is Ubuntu 26.04.1.
-- **Where it ran.** A GitHub-hosted runner with 4 vCPU and 16 GiB of memory.
-  The run is [run 50841316520][lab-run], at commit
-  `51741c48f705aff93b4333e85017f7b6f030b225`.
-- **Size.** 16 steps in 96 seconds.
+- **Where it ran.** A GitHub-hosted runner with 4 vCPU and about 15 GiB of
+  memory. The run is [run 50851918577][lab-run], at commit
+  `a6d1a3f6583298aa4854ad33942ecf25fae007c6`.
+- **Size.** 16 steps in 69 seconds.
 
 A rerun on a loaded laptop stalled and was stopped. That run is not evidence,
 and the numbers in this section come only from the runner.
@@ -1684,7 +1715,11 @@ role page][aws-pod-role] and the [session tags page][aws-pod-abac] cover both.
 
 **Step 9: the chain.** The agent assumes the Pod Identity role with four of
 its session tags. Then it assumes the target role with the same tags. The
-script prints the tags first, so you can see exactly what it sends.
+script prints the tags first, so you can see exactly what it sends. The
+script starts from an `admin-eks` session in the cluster account. Its
+`assume` helper exports each new session's access key, secret key and token
+between the lines, which the block does not show. That is why the last line
+prints the target role, and why a pasted block prints something else.
 
 ```bash
 printf '%s\n' "${TAGS[@]}"
@@ -1732,6 +1767,12 @@ breaks it on purpose too.
 script sends `payments` where the trust policy pins `bookstore`. moto issues
 credentials anyway.
 
+The script first assumes `admin-eks` in the cluster account, then the Pod
+Identity role as the session `other-pod` with the wrong tags. The call below
+runs in that `other-pod` session. The script's `assume` helper exports the
+access key, secret key and session token between the lines, which the block
+does not show.
+
 ```bash
 aws sts assume-role --role-arn "$TARGET_ROLE" --role-session-name wrong-namespace --tags "${WRONG_TAGS[@]}" --query 'AssumedRoleUser.Arn' --output text
 echo "${WRONG_TAGS[1]}"
@@ -1755,9 +1796,10 @@ sts:AssumeRole action". The lab cannot show that message, because moto does
 not evaluate trust policies.
 
 **Step 11: DELIBERATE: skip the Pod Identity role.** The call goes straight
-from the data account's admin session to the target role, without the Pod
-Identity role in between. The trust policy names the Pod Identity role in
-`aws:PrincipalARN`, so the admin session does not match. moto accepts it.
+from the cluster account's admin session (`prod-eks`, session name
+`admin-eks`) to the target role, without the Pod Identity role in between. It
+also sends no session tags. The trust policy pins the Pod Identity role in
+`aws:PrincipalARN` and three tags in `aws:RequestTag/*`. moto accepts the call.
 
 ```bash
 aws sts assume-role --role-arn "$TARGET_ROLE" --role-session-name from-admin --query 'AssumedRoleUser.Arn' --output text
@@ -1768,14 +1810,18 @@ aws sts assume-role --role-arn "$TARGET_ROLE" --role-session-name from-admin --q
 arn:aws:sts::PROD-DATA:assumed-role/bookstore-data-reader/from-admin
 ```
 
-AWS would refuse this call for the same reason as step 10. The `ArnEquals`
-condition on `aws:PrincipalARN` fails, so the trust policy allows nothing.
-The lab's point is that the trust policy is what binds the role to the pod.
-The ServiceAccount annotation and the association alone do not.
+AWS would refuse this call. The caller is not the pinned Pod Identity role,
+so the `ArnEquals` condition on `aws:PrincipalARN` fails. The call also
+carries none of the pinned session tags, so the three `aws:RequestTag/*`
+conditions fail too. The step therefore shows moto ignoring the whole trust
+policy, not the `ArnEquals` condition alone. The point of the step is that the
+trust policy is what binds the role to the pod. The ServiceAccount annotation
+and the association alone do not.
 
 **Step 12: DELIBERATE: a chained call that asks for 12 hours.** The script asks
 for a 43200-second session and reads back the expiry. The `lifetime` helper in
-the script turns that expiry into the line below.
+the script turns that expiry into the line below. The call runs in a
+`catalog-pod` session of the Pod Identity role, assumed with the tags above.
 
 ```bash
 EXP=$(aws sts assume-role --role-arn "$TARGET_ROLE" --role-session-name long-hop --duration-seconds 43200 --tags "${TAGS[@]}" --query 'Credentials.Expiration' --output text)
@@ -1829,6 +1875,10 @@ shape, and it calls with a different value. The role's trust, saved as
 ```
 
 
+The call runs in a `catalog-pod` session of the Pod Identity role, assumed
+without tags, from an `admin-eks` session. The `assume` helper exports its
+credentials between the lines, as before.
+
 ```bash
 aws sts assume-role --role-arn "arn:aws:iam::$PROD_DATA:role/bookstore-data-reader-extid" --role-session-name wrong-extid --external-id not-the-pinned-value --query 'AssumedRoleUser.Arn' --output text
 ```
@@ -1856,6 +1906,10 @@ things.
   the agent caches the credentials for 59 minutes. Changing the association
   does not reset that cache, so the pod must be recreated, or it must wait.
   The [target role page][aws-pod-target] gives the figure.
+- **The first hop.** The Pod Identity role trusts only
+  `pods.eks.amazonaws.com`, so in AWS an admin session could not assume it.
+  moto allows it, so the chain played with the CLI is not a chain AWS would
+  accept from these callers.
 - **The message text.** The lab shows that moto issued credentials. It does
   not show AWS's exact denial text, and this section does not quote it.
 
@@ -1913,12 +1967,16 @@ large: 1000 nodes x 110 Pods per node = 110000 Pods
   GKE alias range                      per node  /24 = 256 | needs  256000 | /16 holds 256 nodes: RUNS OUT (one block of /14 would hold it)
   AKS CNI Overlay                      per node  /24 = 256 | needs  256000 | /16 holds 256 nodes: RUNS OUT (one block of /14 would hold it)
   VPC CNI, secondary IPs, m5.xlarge    cannot run: 110 Pods per node is over the 58 that m5.xlarge allows
-  VPC CNI, prefixes, m5.xlarge         per node        129 | needs  129000 | 3 x /20 holds 95 nodes: RUNS OUT (one block of /15 would hold it)
-  VPC CNI, secondary IPs, m5.4xlarge   per node        114 | needs  114000 | 3 x /20 holds 107 nodes: RUNS OUT (one block of /15 would hold it)
+  VPC CNI, prefixes, m5.xlarge         per node        129 | needs  129000 | 3 x /20 holds 95 nodes: RUNS OUT (131072 addresses in all: 2 subnets of /16 at most)
+  VPC CNI, secondary IPs, m5.4xlarge   per node        114 | needs  114000 | 3 x /20 holds 107 nodes: RUNS OUT (131072 addresses in all: 2 subnets of /16 at most)
 
 GKE default Pod range /14: 1024 nodes at /24 per node
 AKS: 5000 nodes need a Pod CIDR of /11
 ```
+
+In the VPC CNI rows, the text in brackets is a total. A VPC subnet cannot be
+larger than /16, so 131,072 addresses means two /16 subnets, not one /15. Each
+Availability Zone's subnet also runs out on its own.
 
 Read the four `match` lines first. They show that the script's formula agrees
 with the table at the pinned commit. Only then are the plans worth reading.
@@ -1929,8 +1987,11 @@ nodes. At 1000 nodes, every plan except the secondary-IP plan on m5.xlarge
 runs out of room, and that plan cannot run at all, because 110 Pods per node
 is more than the 58 that an m5.xlarge allows.
 
-Two caveats apply to the table.
+Three caveats apply to the table.
 
+- The GKE rows assume you set max Pods per node to 30 and 50 for the small
+  and medium sizes. At the default of 110, each node takes a /24 at every
+  size.
 - The per-node figure is the address block the node gets. It is not the Pod
   limit. A GKE Standard node gets a /24 by default, which is 256 addresses,
   but the default maximum is 110 Pods per node. The
@@ -1965,13 +2026,13 @@ if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "no /
 
 <!-- gate: output -->
 ```text
-moto memory: 24 samples, peak 185.7 MiB, last 185.7 MiB
+moto memory: 16 samples, peak 175.8 MiB, last 175.8 MiB
 ```
 
 <!-- gate: output -->
 ```text
 NAME          MEM USAGE / LIMIT   CPU %     PIDS
-p10-10-moto   185.2MiB / 512MiB   0.01%     1
+p10-10-moto   175.9MiB / 512MiB   0.01%     1
 ```
 
 <!-- gate: output -->
@@ -1982,22 +2043,23 @@ p10-10-moto   185.2MiB / 512MiB   0.01%     1
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1126
-full avg10=0.00 avg60=0.00 avg300=0.00 total=1121
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 ```
 
-The memory sampler took 24 samples, about one every 2 seconds. Its peak was
-185.7 MiB against a 512 MiB limit. The two images are 106,811,827 bytes and
+The memory sampler took 16 samples, about one every 4 seconds: a 2-second
+pause plus the time `docker stats` takes. Its peak was
+175.8 MiB against a 512 MiB limit. The two images are 106,811,827 bytes and
 147,345,992 bytes on disk. Both memory pressure figures are zero for the
 averages shown. Use these numbers to check the budget on your own runner.
-The peak is far under 1.8 GiB.
+The peak is well under the 512 MiB limit.
 
 The script then ends. Its last line says that the containers and the network
 are removed on exit, so nothing is left running after the lab.
 
 <!-- gate: output -->
 ```text
-## done after 96 seconds: the containers and the network are removed on exit
+## done after 69 seconds: the containers and the network are removed on exit
 ```
 
 ## Cited, not run
@@ -2049,6 +2111,11 @@ on the result.
   the GKE per-node table and the AKS overlay limits. See the [GKE flexible Pod
   CIDR page][gke-flex], the [GKE alias IP page][gke-alias-howto] and the [AKS
   CNI Overlay page][aks-overlay].
+- **Service ranges and node subnets.** Step 15 sizes the Pod ranges only.
+  The GKE Services range, the AKS Service CIDR and the node subnets are
+  cited, not computed. See the [GKE alias IP page][gke-alias], the [AKS CNI
+  Overlay page][aks-overlay] and the [Azure Virtual Network
+  FAQ][azure-vnet-faq].
 - **Subnet reservations.** The five reserved addresses per subnet come from
   the [subnet sizing page][aws-subnet]. The lab does not create a subnet.
 - **Private cluster endpoints and their DNS on EKS, GKE and AKS; PrivateLink,
@@ -2140,7 +2207,7 @@ denied, AWS names the policy type that refused it. Read that name before you
 change anything.
 
 The emulator is cheap to keep running. Step 16 measured it with the lab still
-up: a peak of 185.7 MiB against a 512 MiB limit, images of 106,811,827 and
+up: a peak of 175.8 MiB against a 512 MiB limit, images of 106,811,827 and
 147,345,992 bytes on disk, and memory pressure at 0.00 over 10, 60 and 300
 seconds. The output is in [Footprint and cleanup](#footprint-and-cleanup).
 
@@ -2421,19 +2488,24 @@ endpoint breaks the cluster, so do not treat it as a fix.
 - [VPC subnet sizing][aws-subnet]
 - [Prefix delegation on Linux][aws-prefix]
 - [VPC CNI maximum Pods table, pinned commit][aws-cni-table]
+- [VPC CNI README][aws-cni-readme]
+- [How transit gateways work][aws-tgw-works]
 - [GKE alias IP ranges][gke-alias]
 - [GKE flexible Pod CIDR][gke-flex]
 - [GKE private clusters][gke-private]
 - [AKS CNI Overlay][aks-overlay]
+- [Azure Virtual Network FAQ][azure-vnet-faq]
 - [AKS private clusters][aks-private]
 - [moto IAM][moto-iam]
 - [moto Organizations][moto-orgs]
 
 [aft]: https://docs.aws.amazon.com/controltower/latest/userguide/aft-getting-started.html
 [aks-overlay]: https://learn.microsoft.com/en-us/azure/aks/concepts-network-azure-cni-overlay
+[azure-vnet-faq]: https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-faq
 [aks-private]: https://learn.microsoft.com/en-us/azure/aks/private-clusters
 [aws-access-entries]: https://docs.aws.amazon.com/eks/latest/userguide/creating-access-entries.html
 [aws-chain]: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_terms-and-concepts.html
+[aws-cni-readme]: https://github.com/aws/amazon-vpc-cni-k8s/blob/master/README.md
 [aws-cni-table]: https://github.com/aws/amazon-vpc-cni-k8s/blob/83507011cff98fa6f24441343e3dc2632d9f87a4/misc/eni-max-pods.txt
 [aws-custom]: https://docs.aws.amazon.com/eks/latest/best-practices/custom-networking.html
 [aws-gp]: https://docs.aws.amazon.com/ec2/latest/instancetypes/gp.html
@@ -2445,6 +2517,7 @@ endpoint breaks the cluster, so do not treat it as a fix.
 [aws-privatelink]: https://docs.aws.amazon.com/vpc/latest/privatelink/what-is-privatelink.html
 [aws-subnet]: https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html
 [aws-tgw]: https://docs.aws.amazon.com/vpc/latest/tgw/what-is-transit-gateway.html
+[aws-tgw-works]: https://docs.aws.amazon.com/vpc/latest/tgw/how-transit-gateways-work.html
 [aws-xacct]: https://docs.aws.amazon.com/eks/latest/userguide/cross-account-access.html
 [azure-hubspoke]: https://learn.microsoft.com/en-us/azure/architecture/networking/architecture/hub-spoke
 [azure-impl]: https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/implementation-options
@@ -2487,7 +2560,7 @@ endpoint breaks the cluster, so do not treat it as a fix.
 [lab-part-2]: #part-2-the-pod-identity-chain-and-the-calls-aws-would-deny
 [target-trust]: #the-target-roles-trust
 [lab-evidence]: ../examples/security-lab/evidence/10-10.txt
-[lab-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50841316520
+[lab-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50851918577
 [lab-script]: ../examples/security-lab/labs/10-10.sh
 [moto-iam]: https://docs.getmoto.org/en/latest/docs/iam.html
 [moto-orgs]: https://docs.getmoto.org/en/latest/docs/services/organizations.html

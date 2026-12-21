@@ -1,11 +1,11 @@
-# Runner recording for 10-cloud-and-managed-kubernetes/10-cloud-foundations-under-the-cluster.md.
+# Runner recording for 10-cloud-and-managed-kubernetes/10-cloud-foundations-accounts-access-and-addresses.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50841316520 (attempt 1)
-# Commit: 51741c48f705aff93b4333e85017f7b6f030b225
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50851918577 (attempt 1)
+# Commit: a6d1a3f6583298aa4854ad33942ecf25fae007c6
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/10-10.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -123,7 +123,7 @@ arn:aws:sts::PROD-DATA:assumed-role/bookstore-data-reader/wrong-namespace
 $ echo "${WRONG_TAGS[1]}"
 Key=kubernetes-namespace,Value=payments
 
-## step 11: DELIBERATE: skip the Pod Identity role. The trust policy names it in aws:PrincipalARN; moto accepts the admin session
+## step 11: DELIBERATE: skip the Pod Identity role and send no tags. The trust policy pins both; moto accepts the cluster account admin session
 $ aws sts assume-role --role-arn "$TARGET_ROLE" --role-session-name from-admin --query 'AssumedRoleUser.Arn' --output text
 arn:aws:sts::PROD-DATA:assumed-role/bookstore-data-reader/from-admin
 
@@ -167,23 +167,23 @@ large: 1000 nodes x 110 Pods per node = 110000 Pods
   GKE alias range                      per node  /24 = 256 | needs  256000 | /16 holds 256 nodes: RUNS OUT (one block of /14 would hold it)
   AKS CNI Overlay                      per node  /24 = 256 | needs  256000 | /16 holds 256 nodes: RUNS OUT (one block of /14 would hold it)
   VPC CNI, secondary IPs, m5.xlarge    cannot run: 110 Pods per node is over the 58 that m5.xlarge allows
-  VPC CNI, prefixes, m5.xlarge         per node        129 | needs  129000 | 3 x /20 holds 95 nodes: RUNS OUT (one block of /15 would hold it)
-  VPC CNI, secondary IPs, m5.4xlarge   per node        114 | needs  114000 | 3 x /20 holds 107 nodes: RUNS OUT (one block of /15 would hold it)
+  VPC CNI, prefixes, m5.xlarge         per node        129 | needs  129000 | 3 x /20 holds 95 nodes: RUNS OUT (131072 addresses in all: 2 subnets of /16 at most)
+  VPC CNI, secondary IPs, m5.4xlarge   per node        114 | needs  114000 | 3 x /20 holds 107 nodes: RUNS OUT (131072 addresses in all: 2 subnets of /16 at most)
 
 GKE default Pod range /14: 1024 nodes at /24 per node
 AKS: 5000 nodes need a Pod CIDR of /11
 
 ## step 16: the footprint, with the lab still running
 $ python3 -I peak.py mem.log
-moto memory: 24 samples, peak 185.7 MiB, last 185.7 MiB
+moto memory: 16 samples, peak 175.8 MiB, last 175.8 MiB
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}\t{{.PIDs}}' "$MOTO_C"
 NAME          MEM USAGE / LIMIT   CPU %     PIDS
-p10-10-moto   185.2MiB / 512MiB   0.01%     1
+p10-10-moto   175.9MiB / 512MiB   0.01%     1
 $ docker image inspect --format '{{.Size}} bytes on disk' "$MOTO_IMG" "$AWSCLI"
 106811827 bytes on disk
 147345992 bytes on disk
 $ if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "no /proc/pressure/memory on this host"; fi
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1126
-full avg10=0.00 avg60=0.00 avg300=0.00 total=1121
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 
-## done after 96 seconds: the containers and the network are removed on exit
+## done after 69 seconds: the containers and the network are removed on exit
