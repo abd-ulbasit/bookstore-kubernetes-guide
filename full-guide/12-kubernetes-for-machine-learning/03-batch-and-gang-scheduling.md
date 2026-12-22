@@ -645,9 +645,18 @@ words what Kueue is doing with it.
 The lab runs on CPU only, on kind. Kueue and JobSet are the real controllers,
 installed from their pinned charts. The "training" is a shell loop that writes
 a step counter to a checkpoint volume. Nothing here trains a model, and no GPU
-is involved. To follow along, run the unit tests from `examples/ml-submit`,
-which need no cluster, and then the lab script on a kind cluster. The Quick
-Reference lists the commands.
+is involved. The commands after this point need queues like those of step 8d,
+which only the lab script creates, and the script removes them at the end. To
+follow along, run the unit tests from `examples/ml-submit`, which need no
+cluster, and then the lab script, which does both parts. The Quick Reference
+has the command. The script needs a `kind-` kubectl context, kubectl 1.37, Helm
+3.22, Docker, curl, jq and tar. It refuses a cluster that already has Kueue or
+JobSet CRDs, and it downloads uv 0.14.0 itself and checks its SHA-256 before
+using it. A recorded exception applies, as in 12.20: the ResourceFlavor, the
+LocalQueue `research` of each tenant, the two WorkloadPriorityClasses
+(`research-low` is 100 and `research-high` is 1000) and the tenant objects of
+step 8e stay in the script. The chapter shows the team-a ClusterQueue and
+describes the rest.
 
 Four decisions shape this section.
 
@@ -684,17 +693,17 @@ full transcript is in the
 <!-- gate: output -->
 ```
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
-bookstore-control-plane 947.8MiB / 15.61GiB
+bookstore-control-plane 950.5MiB / 15.61GiB
 # ...
 $ docker exec "$NODE" crictl stats -o json 2>/dev/null | jq -r '.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p12-03")) | "\(.attributes.labels["io.kubernetes.pod.namespace"]) \(.attributes.metadata.name) \(((.memory.workingSetBytes.value // "0") | tonumber) / 1048576 | floor) MiB"' | awk '{t += $3; if ($2 ~ /controller|manager/) print} END {print "working set of all p12-03 Pods, in total: " t " MiB"}'
-p12-03-jobset controller 21 MiB
+p12-03-jobset controller 22 MiB
 p12-03-kueue manager 55 MiB
-working set of all p12-03 Pods, in total: 76 MiB
+working set of all p12-03 Pods, in total: 77 MiB
 ```
 
-The node container used 947.8 MiB of the runner's 15.61 GiB, so the lab needs
-about 1 GiB free. The two controllers used 21 MiB and 55 MiB, and the working
-set of all p12-03 Pods came to 76 MiB.
+The node container used 950.5 MiB of the runner's 15.61 GiB, so the lab needs
+about 1 GiB free. The two controllers used 22 MiB and 55 MiB, and the working
+set of all p12-03 Pods came to 77 MiB.
 
 #### The package, and what its tests do and do not prove
 
@@ -715,6 +724,10 @@ The project is not built or installed as a package. `pyproject.toml` sets
 locked dependencies: the Kubernetes client 37.0.3 and PyYAML 6.0.5, and pytest
 and ruff from the dev group. No build backend is fetched, and `uv.lock` covers
 every wheel the commands load. The commands run as `python -m bksubmit`.
+Pinning packages by hash is 08.08's idea
+([Step 3: the Python packages, from hashes](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md#step-3-the-python-packages-from-hashes)),
+done here with uv's lock. The client is 37.0.3 because the 37.x releases are
+the client line that matches Kubernetes 1.37.
 
 Two pieces of code are worth reading. The first makes Kueue's dictionary lists
 look like the typed lists that `paginate` expects. `CustomObjectsApi` returns
@@ -749,13 +762,13 @@ and
 [where they live](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md#where-the-helpers-live-and-how-to-reuse-them)
 in 08.08.
 
-Step 8b ran the locked install, the linter and the tests before any cluster
-existed. Its transcript, with the prompts kept:
+Step 8b ran the locked install, the linter and the tests without touching the
+cluster. Its transcript, with the prompts kept:
 
 <!-- gate: output -->
 ```
 $ (cd "$PKG" && uv sync --locked --managed-python --python 3.12 2>&1 | grep -E '^(Installed|Audited)')
-Installed 33 packages in 31ms
+Installed 33 packages in 63ms
 $ (cd "$PKG" && uv run --frozen --no-sync python --version)
 Python 3.12.16
 $ (cd "$PKG" && uv run --frozen --no-sync python -c 'import kubernetes; print("kubernetes client", kubernetes.__version__)')
@@ -763,11 +776,11 @@ kubernetes client 37.0.3
 $ (cd "$PKG" && uv run --frozen --no-sync ruff check --no-cache)
 All checks passed!
 $ (cd "$PKG" && uv run --frozen --no-sync pytest -q -p no:cacheprovider 2>&1 | tail -n 1)
-78 passed in 0.12s
+85 passed in 0.14s
 ```
 
 The install was 33 packages, the interpreter was CPython 3.12.16 managed by
-uv, the Kubernetes client was 37.0.3, ruff found nothing, and all 78 tests
+uv, the Kubernetes client was 37.0.3, ruff found nothing, and all 85 tests
 passed.
 
 The same step also changed one hash on purpose. In a copy of `uv.lock`, one
@@ -794,13 +807,15 @@ says nothing about whether the locked versions are the ones you want. The
 primary uv docs do not state the hash check in words, so this claim rests on
 this run.
 
-The 78 tests use a fake `CustomObjectsApi` with the real method names. Most
+The 85 tests use a fake `CustomObjectsApi` with the real method names. Most
 run against recorded Workloads: a running job that borrows, a job waiting for
 quota, a gang over nominal plus borrowing, an evicted job, a finished job and a
 job waiting on an admission check. The cases marked `test_constructed_` edit a
 recorded object into a state the lab did not reach. They are an admitted job
-whose Pods are not ready, a deactivated Workload, each other pending reason and
-an unknown reason. A JobSet with no Workload yet is constructed too. The
+whose Pods are not ready, a deactivated Workload, each other pending reason, an
+unknown reason, and quota held for a reason other than a check. A queue with a
+GPU group of two flavors is constructed too, for both the quota check and the
+queue lines, and so is a JobSet with no Workload yet. The
 `evicting` state, where Kueue has set `Evicted` and the Pods are still stopping,
 has a recorded fixture, but the transcript never reaches it. The topology reason
 is tested from the reason alone.
@@ -837,12 +852,13 @@ spec:
             - {name: memory, nominalQuota: 1Gi, borrowingLimit: 512Mi}
 ```
 
-`cohortName` is the v1beta2 field that puts two queues in one cohort. One
-sentence of Kueue's concepts page still says `.spec.cohort`, so check the API
-type when in doubt. `borrowingLimit: 500m` caps how far team-a may borrow above
-its nominal CPU. Team-b sets no limit, so its limit is the cohort's total
-nominal quota. `withinClusterQueue: LowerPriority` lets a higher priority job
-preempt a lower one in the same queue. Step 8j uses it.
+`cohortName` is the v1beta2 field that puts two queues in one cohort. The
+prose of Kueue's concepts page still says `.spec.cohort` while its examples
+use `cohortName`, so check the API type when in doubt. `borrowingLimit: 500m`
+caps how far team-a may borrow above its nominal CPU. Team-b sets no limit, so
+it can borrow whatever the cohort has unused. `withinClusterQueue:
+LowerPriority` lets a higher priority job preempt a lower one in the same
+queue. Step 8j uses it.
 
 Each tenant namespace gets a ServiceAccount named `trainer` for the Pods, with
 no token mounted, and a `ckpt` claim for checkpoints. It also gets a
@@ -903,6 +919,15 @@ check's state. A researcher who could patch it could mark their own check as
 Ready. Step 8k sets that state by hand, as the platform side would. 12.16 Part 3
 builds an admission check that waits for capacity
 ([12.16, Part 3](16-sharing-a-gpu-fleet.md#part-3-an-admission-check-that-waits-for-capacity)).
+
+The `no` for Pods is not a fence by itself. Creating a JobSet still creates
+Pods, through the JobSet controller, so the `restricted` label on the
+namespace is what limits those Pods, not this Role. In the same way `submit`
+is a convenience and not a gate. A researcher can `kubectl apply` a bare JobSet
+with no queue label, and the lab's Kueue values (step 8c) leave out
+`manageJobsWithoutQueueName`, so that JobSet would run outside the queue. To
+make the queue mandatory, keep `manageJobsWithoutQueueName: true`, as steps 1
+to 4 do, and keep Pod Security at `restricted`.
 
 #### `submit`
 
@@ -992,8 +1017,8 @@ Apply can also create the object. With client 37.0.3, a create returns HTTP
 200 and 401 for custom-object patches. So the code reads the object back for
 its `resourceVersion`, as the excerpt above shows.
 
-`submit` refuses three things on purpose, before it sends anything. Step 8i
-shows each one.
+`submit` refuses two things on purpose, before it sends the JobSet, and the
+API server refuses a third. Step 8i shows each one.
 
 <!-- gate: output -->
 ```
@@ -1014,7 +1039,7 @@ message beside it:
 <!-- gate: output -->
 ```
 $ why xl
-jobset      xl (workload jobset-xl-5db54, queue research, priority research-low = 100)
+jobset      xl (workload jobset-xl-380ee, queue research, priority research-low = 100)
 state       PENDING: can never be admitted as written: the gang asks for more than the queue's nominal quota plus its borrowing limit
 asks        cpu 2, memory 512Mi
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
@@ -1047,12 +1072,16 @@ request, because that researcher may not list LocalQueues there, and the tool
 exits with status 1.
 
 `submit` refuses only what can never fit. Whether a gang fits now is Kueue's
-decision.
+decision. The check judges each resource against the flavors of the resource
+group that covers it, so a queue with CPU and memory in one group and
+`nvidia.com/gpu` in another is not refused for the wrong reason. That layout
+is covered by unit tests on a constructed queue only. The spec has `cpu` and
+`memory` and no GPU field, so no live step asked for a GPU.
 
 #### `why`
 
-`why` reads the Workload and nothing else. It checks the conditions in a fixed
-order, and the first match gives the verdict:
+The verdict of `why` comes from the Workload's conditions alone. It checks them
+in a fixed order, and the first match gives the verdict:
 
 1. `Finished` is true: finished.
 2. `spec.active` is false: deactivated.
@@ -1067,9 +1096,10 @@ reason. The third case is the short window after Kueue sets `Evicted` while
 the Pods are still stopping and quota is still held. No transcript step caught
 that window. It is tested from a recorded object only.
 
-`why` words each pending reason itself. The reasons come from Kueue 0.21.1's
+`why` words the ten reasons below itself. They come from Kueue 0.21.1's
 `workload_types.go`, and Kueue's own message is printed beside them on a
-`kueue says` line.
+`kueue says` line. Any other reason, and that file has several more, prints
+Kueue's reason and message unchanged.
 
 | Reason | `why` says | Next step |
 | --- | --- | --- |
@@ -1091,7 +1121,7 @@ First, a job that runs and borrows, from step 8g:
 <!-- gate: output -->
 ```
 $ why tune-1
-jobset      tune-1 (workload jobset-tune-1-069d1, queue research, priority research-low = 100)
+jobset      tune-1 (workload jobset-tune-1-35721, queue research, priority research-low = 100)
 state       RUNNING: admitted: it holds quota
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
             memory: 384Mi reserved of 1Gi nominal
@@ -1107,7 +1137,7 @@ Second, a job that waits for quota, from step 8h. The list at the end is
 <!-- gate: output -->
 ```
 $ why tune-3
-jobset      tune-3 (workload jobset-tune-3-e7d92, queue research, priority research-low = 100)
+jobset      tune-3 (workload jobset-tune-3-2d1f1, queue research, priority research-low = 100)
 state       PENDING: waiting for quota: the queue and its cohort have too little unused quota right now
 asks        cpu 500m, memory 128Mi
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
@@ -1131,7 +1161,7 @@ from its checkpoint:
 <!-- gate: output -->
 ```
 $ why "$VICTIM"
-jobset      tune-2 (workload jobset-tune-2-bc47d, queue research, priority research-low = 100)
+jobset      tune-2 (workload jobset-tune-2-fcc15, queue research, priority research-low = 100)
 state       EVICTED: preempted by hi-1 (priority 1000): prioritization in the ClusterQueue (InClusterQueue)
 now         back in the queue, waiting for quota: the queue and its cohort have too little unused quota right now
 asks        cpu 1, memory 256Mi
@@ -1145,15 +1175,15 @@ next        wait for a running job of this queue or cohort to finish, or ask for
 <!-- gate: output -->
 ```
 $ why "$VICTIM"
-jobset      tune-2 (workload jobset-tune-2-bc47d, queue research, priority research-low = 100)
+jobset      tune-2 (workload jobset-tune-2-fcc15, queue research, priority research-low = 100)
 state       RUNNING: admitted: it holds quota
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
             memory: 384Mi reserved of 1Gi nominal
             2 admitted, 0 pending in p12-03-team-a-cq
 next        nothing to do
 $ kubectl -n "$TA" logs -l "jobset.sigs.k8s.io/jobset-name=$VICTIM" --max-log-requests 8 | grep resumed | sort | head -n 2
-rank 0 of 4 resumed from step 15
-rank 1 of 4 resumed from step 15
+rank 0 of 4 resumed from step 17
+rank 1 of 4 resumed from step 16
 ```
 
 [12.16](16-sharing-a-gpu-fleet.md#what-a-team-sees-when-its-job-is-preempted)
@@ -1170,7 +1200,7 @@ sets the check's state by hand, and then the job runs:
 <!-- gate: output -->
 ```
 $ why sweep-1
-jobset      sweep-1 (workload jobset-sweep-1-52984, queue research, priority research-low = 100)
+jobset      sweep-1 (workload jobset-sweep-1-4de51, queue research, priority research-low = 100)
 state       WAITING: quota is reserved, but admission check(s) p12-03-manual-check have not passed
 queue       cpu: 500m reserved of 1 nominal
             memory: 128Mi reserved of 1Gi nominal
@@ -1182,7 +1212,7 @@ next        an admission check is outside your job: ask who runs the check contr
 <!-- gate: output -->
 ```
 $ why sweep-1
-jobset      sweep-1 (workload jobset-sweep-1-52984, queue research, priority research-low = 100)
+jobset      sweep-1 (workload jobset-sweep-1-4de51, queue research, priority research-low = 100)
 state       RUNNING: admitted: it holds quota
 queue       cpu: 500m reserved of 1 nominal
             memory: 128Mi reserved of 1Gi nominal
@@ -1232,6 +1262,10 @@ checks failed: 0
   `Suspended`, `WaitingForPreemptedWorkloads`, `WaitingForPodsReady` and
   `PendingEvaluation` come from the same file (lines 1040 to 1100). Constructed
   unit tests cover them. No step reached them.
+- **A queue with more than one resource group.** The usual layout puts CPU
+  and memory in one group and GPUs in another. The quota check and the queue
+  lines of `why` handle it, and constructed unit tests cover it. The lab's
+  queues have one group with one flavor, and the spec has no GPU field.
 - **The transient `evicting` state.** `Evicted` true while quota is still held
   is in a recorded fixture and a unit test, not in the runner transcript.
 - **Queue position.** The visibility API is cited from
@@ -1398,7 +1432,11 @@ spell Kueue's as `workloads.kueue.x-k8s.io`.
 > **In production:** give each tenant its own `LocalQueue`, and grant the
 > researcher a `ClusterRole` by `resourceNames` for that tenant's ClusterQueue
 > only. Never grant `workloads/status`: an admission check controller writes
-> there, and a researcher who can write it can clear their own check. Lock the
+> there, and a researcher who can write it can clear their own check. The
+> researcher's Role still lets them create JobSets, and so Pods, so the
+> `restricted` label on the namespace is what bounds those Pods. `submit` is a
+> convenience, not a gate: keep `manageJobsWithoutQueueName: true` so a JobSet
+> applied without the queue label stays suspended. Lock the
 > submit tool's dependencies with hashes, and run `uv sync --locked` in CI so a
 > changed lock fails the build. A Workload's conditions are Kueue's API, so pin
 > the Kueue version the tool's reason table was written for, here 0.21.1.
@@ -1437,7 +1475,13 @@ kubectl get workloads.kueue.x-k8s.io -n bookstore-ml -o yaml \
   | grep -A3 'conditions:'                               # why pending
 kubectl create -n bookstore-ml quota gpu-quota --hard=requests.nvidia.com/gpu=4
 
-# Submit and why (examples/ml-submit; uv 0.14.0; run from that directory)
+# The lab: Part A runs the unit tests, Part B runs both commands on kind. It
+# needs a kind- kubectl context with no Kueue or JobSet CRDs, and it removes
+# everything it creates. It downloads its own pinned uv.
+bash full-guide/examples/security-lab/labs/12-03-submit.sh
+
+# Submit and why (examples/ml-submit; uv 0.14.0; run from that directory).
+# These need queues like those of step 8d, which the lab creates and removes.
 uv sync --locked --managed-python --python 3.12
 PYTHONPATH=src:../ops-scripts/python uv run --frozen --no-sync python -m bksubmit -n TEAM-NS submit JOB.yaml --dry-run
 PYTHONPATH=src:../ops-scripts/python uv run --frozen --no-sync python -m bksubmit -n TEAM-NS why [JOBSET]

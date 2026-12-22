@@ -16,8 +16,8 @@
 # The lab removes everything it created (the Helm releases, the namespaces, the cluster-scoped
 # queue objects, the roles and the CRDs) and the work directory. Run it from any directory; it
 # finds the repository from its own path. Needs kubectl 1.37 and helm 3.22 on the PATH, curl, jq,
-# tar and docker. About 12 minutes on a 4 vCPU runner. The harness runs it with cluster=kind (one
-# node, etcd with fsync off, which is only fit for a cluster you will delete).
+# tar and docker. About 4 minutes on a 4 vCPU runner. The harness runs it with cluster=kind (one
+# node, etcd with fsync on, from cluster-restricted-default.yaml).
 set +e
 
 # Read commands from stdin, one per line: print each as "$ command" and run it, with its output below
@@ -61,6 +61,8 @@ cleanup() {
     helm uninstall kueue -n "$KQNS" >/dev/null 2>&1; helm uninstall jobset -n "$JSNS" >/dev/null 2>&1
     kubectl delete namespace "$TA" "$TB" "$KQNS" "$JSNS" --wait=false >/dev/null 2>&1
     kubectl delete clusterrole,clusterrolebinding -l app.kubernetes.io/part-of=p12-03 >/dev/null 2>&1
+    for c in $(kubectl get crd -o name 2>/dev/null | grep -E 'kueue\.x-k8s\.io|jobset\.x-k8s\.io'); do
+      kubectl delete "$c" --wait=false >/dev/null 2>&1; done
   fi
   cd / && rm -rf "$work"
 }

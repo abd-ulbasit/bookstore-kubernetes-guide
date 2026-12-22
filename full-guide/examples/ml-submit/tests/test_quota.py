@@ -44,3 +44,44 @@ def test_a_resource_the_queue_does_not_cover_is_a_problem():
 def test_a_queue_with_no_groups_is_refused():
     ok, lines = quota.check(total(1), {"spec": {}})
     assert not ok and "no resource groups" in lines[0]
+
+
+def two_groups(gpu_nominal="8", gpu_borrow=None):
+    """cpu and memory in one group, GPUs in another with two flavors: the usual layout."""
+    gpu = {"name": "nvidia.com/gpu", "nominalQuota": gpu_nominal}
+    if gpu_borrow is not None:
+        gpu["borrowingLimit"] = gpu_borrow
+    cq = cluster_queue()
+    cq["spec"]["resourceGroups"] = [
+        {"coveredResources": ["cpu", "memory"], "flavors": [{"name": "cpu-f", "resources": [
+            {"name": "cpu", "nominalQuota": "4"}, {"name": "memory", "nominalQuota": "8Gi"}]}]},
+        {"coveredResources": ["nvidia.com/gpu"], "flavors": [
+            {"name": "t4", "resources": [{**gpu, "nominalQuota": "2"}]},
+            {"name": "a100", "resources": [gpu]}]},
+    ]
+    return cq
+
+
+def test_each_resource_is_judged_against_the_flavors_of_its_own_group():
+    want = {**total(2, 4 * 2**30), "nvidia.com/gpu": Decimal(2)}
+    ok, lines = quota.check(want, two_groups())
+    assert ok and lines == ["fits flavors cpu-f, t4"]
+
+
+def test_a_gpu_ask_that_only_a_later_flavor_of_its_group_can_hold_still_fits():
+    want = {**total(1), "nvidia.com/gpu": Decimal(6)}
+    ok, lines = quota.check(want, two_groups(gpu_borrow="1"))
+    assert ok and lines == ["fits flavors cpu-f, a100"]
+
+
+def test_a_gpu_ask_above_every_flavor_of_its_group_is_refused_and_names_each_flavor():
+    want = {**total(1), "nvidia.com/gpu": Decimal(9)}
+    ok, lines = quota.check(want, two_groups(gpu_borrow="0"))
+    assert not ok
+    assert len(lines) == 2 and lines[0].startswith("flavor t4: nvidia.com/gpu: asks 9")
+    assert lines[1].startswith("flavor a100: nvidia.com/gpu: asks 9")
+
+
+def test_a_cpu_ask_is_not_refused_for_a_gpu_flavor_that_does_not_list_cpu():
+    ok, lines = quota.check(total(1), two_groups())
+    assert ok and lines == ["fits flavor cpu-f"]
