@@ -427,3 +427,92 @@ tests:
         exp_samples:
           - labels: 'job:train_mfu:ratio{job="train"}'
             value: 0.7088258531868132
+  - name: a rank that computes normally and loads slowly fires TrainInputStraggler for that rank, and TrainCommunicationBound as well
+    interval: 5s
+    input_series:
+      - series: 'train_steps_total{job="train",rank="0"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="data"}'
+        values: '0+0.5x12 6.166+0.166x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="compute"}'
+        values: '0+2.5x12 30.83+0.83x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="communicate"}'
+        values: '0+2x12 27.98+3.98x86'
+      - series: 'train_steps_total{job="train",rank="1"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="data"}'
+        values: '0+0.5x12 9.32+3.32x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="compute"}'
+        values: '0+2.5x12 30.83+0.83x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="communicate"}'
+        values: '0+2x12 24.85+0.85x86'
+      - series: 'train_steps_total{job="train",rank="2"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="data"}'
+        values: '0+0.5x12 6.166+0.166x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="compute"}'
+        values: '0+2.5x12 30.83+0.83x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="communicate"}'
+        values: '0+2x12 27.98+3.98x86'
+    alert_rule_test:
+      - eval_time: 70s
+        alertname: TrainInputStraggler
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TrainInputStraggler
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: train
+              rank: 1
+            exp_annotations:
+              summary: Rank 1 spends 0.20 s per step in the data phase, far more than the median rank.
+      - eval_time: 2m
+        alertname: TrainStraggler
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TrainInputBound
+        exp_alerts: []
+      # The other ranks wait in the all-reduce and compute alike, so this alert fires too.
+      # TrainInputStraggler names the cause.
+      - eval_time: 2m
+        alertname: TrainCommunicationBound
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: train
+            exp_annotations:
+              summary: Ranks of train spend most of each step in the all-reduce, and all compute alike.
+  - name: a job whose ranks have all stopped reporting fires TrainJobGone, and neither TrainRankMissing nor TrainNoProgress
+    interval: 5s
+    input_series:
+      - series: 'train_steps_total{job="train",rank="0"}'
+        values: '0+50x12 stale'
+      - series: 'train_steps_total{job="train",rank="1"}'
+        values: '0+50x12 stale'
+      - series: 'train_steps_total{job="train",rank="2"}'
+        values: '0+50x12 stale'
+      - series: 'train_world_size{job="train",rank="0"}'
+        values: '3x12 stale'
+      - series: 'train_world_size{job="train",rank="1"}'
+        values: '3x12 stale'
+      - series: 'train_world_size{job="train",rank="2"}'
+        values: '3x12 stale'
+    alert_rule_test:
+      - eval_time: 70s
+        alertname: TrainJobGone
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TrainJobGone
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: train
+            exp_annotations:
+              summary: No rank of train reports; it was started with 3 ranks.
+      - eval_time: 2m
+        alertname: TrainRankMissing
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TrainNoProgress
+        exp_alerts: []

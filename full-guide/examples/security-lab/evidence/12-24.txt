@@ -1,7 +1,7 @@
 # Runner recording for 12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51084937319 (attempt 1)
-# Commit: 383616c6a7941acddff35cd19b0406e0090abe26
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51097409192 (attempt 1)
+# Commit: f67ace0f0f668604b47356c4af5f1bdee07f954a
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -23,12 +23,12 @@ Client Version: v1.37.2
 promtool, version 3.16.0
 
 ## part A: the alert rules, proven without a GPU or a cluster
-## step 2: promtool checks the rules, then runs the unit tests (a straggler, the network, the input, a hang, a missing rank, a stale checkpoint, goodput, MFU, an idle GPU)
+## step 2: promtool checks the rules, then runs the unit tests (a straggler, the network, the input, a hang, a missing rank, a stale checkpoint, goodput, MFU, a slow loader on one rank, a job that is gone, an idle GPU)
 $ promtool check rules training-alerts.rules.yml gpu-efficiency.rules.yml
 promtool test rules training-alerts.test.yaml gpu-efficiency.test.yaml
 grep -c '^  - name:' training-alerts.test.yaml gpu-efficiency.test.yaml
 Checking training-alerts.rules.yml
-  SUCCESS: 13 rules found
+  SUCCESS: 16 rules found
 
 Checking gpu-efficiency.rules.yml
   SUCCESS: 1 rules found
@@ -39,7 +39,7 @@ Processing test file: training-alerts.test.yaml
 Processing test file: gpu-efficiency.test.yaml
   SUCCESS
 
-training-alerts.test.yaml:8
+training-alerts.test.yaml:10
 gpu-efficiency.test.yaml:1
 
 check: the unit tests pass: ok
@@ -64,12 +64,12 @@ exit=1
 ## part B: a cluster of its own
 ## step 4: kind create, one node, Pod Security restricted by default, etcd with fsync off (lab only)
 kubectl context: kind-p12-24-obs
-the cluster was ready after 44 seconds
+the cluster was ready after 43 seconds
 
 $ kubectl get nodes
 docker exec "$NODE" sh -c 'command -v tc; tc -V'
 NAME                       STATUS   ROLES           AGE   VERSION
-p12-24-obs-control-plane   Ready    control-plane   22s   v1.37.0
+p12-24-obs-control-plane   Ready    control-plane   21s   v1.37.0
 /usr/sbin/tc
 tc utility, iproute2-6.15.0, libbpf 1.5.0
 
@@ -78,6 +78,8 @@ $ kubectl apply -f netpol.yaml | sed 's/ created//'
 kubectl get ns "$NS" "$OBS" -L pod-security.kubernetes.io/enforce
 networkpolicy.networking.k8s.io/default-deny
 networkpolicy.networking.k8s.io/allow-training-group
+serviceaccount/train
+networkpolicy.networking.k8s.io/outsider-egress
 service/train
 persistentvolumeclaim/p12-24-ckpt
 networkpolicy.networking.k8s.io/default-deny
@@ -92,10 +94,10 @@ $ docker build --progress=plain -t "$IMG" img 2>&1 | grep -E 'torch 2\.|ERROR' |
 docker image inspect "$IMG" --format '{{.Size}} bytes'
 kind load docker-image "$IMG" --name "$CLUSTER" >/dev/null 2>&1; echo "kind load exit=$?"
 torch 2.15.0+cpu numpy 2.5.5 gloo True
-323394733 bytes
+323392998 bytes
 kind load exit=0
 
-the image was built and loaded in 70 seconds
+the image was built and loaded in 65 seconds
 
 ## step 7: Prometheus (no operator), kube-state-metrics and the stub DCGM exporter of 12.12, unchanged, in p12-24-obs
 $ kubectl -n "$OBS" create configmap prometheus-config --from-file=prometheus.yml
@@ -136,35 +138,35 @@ promtool check metrics < scrape.txt 2>&1; echo "promtool check metrics: exit=$?"
 pq 'count(up{job="train"} == 1)' '"ranks scraped: " + .data.result[0].value[1]'
 curl -sS http://127.0.0.1:19091/api/v1/rules | jq -r '.data.groups[] | "rule group \(.name): \(.rules | length) rules"'
 27
-train_step_seconds_bucket{rank="1",le="0.1"} 81
-train_step_seconds_bucket{rank="1",le="0.15"} 1144
-train_step_seconds_bucket{rank="1",le="+Inf"} 1151
-train_step_seconds_count{rank="1"} 1151
-train_steps_total{rank="1"} 1151
-train_samples_total{rank="1"} 589312
-train_phase_seconds_total{rank="1",phase="data"} 5.523402
-train_phase_seconds_total{rank="1",phase="compute"} 92.745724
-train_phase_seconds_total{rank="1",phase="communicate"} 24.879536
+train_step_seconds_bucket{rank="1",le="0.1"} 537
+train_step_seconds_bucket{rank="1",le="0.15"} 1195
+train_step_seconds_bucket{rank="1",le="+Inf"} 1196
+train_step_seconds_count{rank="1"} 1196
+train_steps_total{rank="1"} 1196
+train_samples_total{rank="1"} 612352
+train_phase_seconds_total{rank="1",phase="data"} 5.480792
+train_phase_seconds_total{rank="1",phase="compute"} 92.673719
+train_phase_seconds_total{rank="1",phase="communicate"} 23.238985
 train_world_size{rank="1"} 3
 train_checkpoint_interval_seconds{rank="1"} 20.0
 promtool check metrics: exit=0
 ranks scraped: 3
 rule group gpu-efficiency: 1 rules
-rule group train-alerts: 8 rules
-rule group train-signals: 5 rules
+rule group train-alerts: 10 rules
+rule group train-signals: 6 rules
 
 $ kubectl -n "$NS" get pods -o wide | awk '{print $1, $2, $3, $5}' | column -t
 pq 'up{job="train"}' '.data.result | sort_by(.metric.pod)[] | "up{pod=\(.metric.pod), instance=\(.metric.instance)} \(.value[1])"' | sed -E 's/instance=[0-9.]+:/instance=<pod ip>:/'
 kubectl -n "$NS" logs rank-0 | head -n 2
 NAME    READY  STATUS   AGE
-rank-0  1/1    Running  2m17s
-rank-1  1/1    Running  2m17s
-rank-2  1/1    Running  2m17s
+rank-0  1/1    Running  2m15s
+rank-1  1/1    Running  2m15s
+rank-2  1/1    Running  2m15s
 up{pod=rank-0, instance=<pod ip>:9100} 1
 up{pod=rank-1, instance=<pod ip>:9100} 1
 up{pod=rank-2, instance=<pod ip>:9100} 1
-t=1797950540.624 rank=0 start world=3 params=2099712 peak_gflops=113.2
-t=1797950546.117 rank=0 step=50 loss=1.0194 step_s=0.102
+t=1797953820.552 rank=0 start world=3 params=2099712 peak_gflops=121.8
+t=1797953825.641 rank=0 step=50 loss=1.0194 step_s=0.098
 
 $ echo "steps per second:"; byrank 'sum by (rank) (rate(train_steps_total[30s]))'
 echo "median step time, seconds:"; pq 'histogram_quantile(0.5, sum by (le) (rate(train_step_seconds_bucket[30s])))' '.data.result[0].value[1] | tonumber * 1000 | round / 1000'
@@ -174,33 +176,43 @@ echo "training goodput (against the healthy step time) and the stand-in MFU:"; p
 echo "age of the newest checkpoint, seconds:"; pq 'time() - max(train_checkpoint_last_success_timestamp_seconds)' '.data.result[0].value[1] | tonumber | round'
 echo "alerts firing: $(firing)"
 steps per second:
-rank 0: 9.24
-rank 1: 9.2
-rank 2: 9.28
+rank 0: 9.64
+rank 1: 9.68
+rank 2: 9.64
 median step time, seconds:
-0.124
+0.114
 share of the step in each phase:
-rank 0 data: 0.047
-rank 0 compute: 0.768
-rank 0 communicate: 0.185
+rank 0 data: 0.045
+rank 0 compute: 0.771
+rank 0 communicate: 0.183
 rank 1 data: 0.045
-rank 1 compute: 0.74
-rank 1 communicate: 0.215
-rank 2 data: 0.047
-rank 2 compute: 0.76
-rank 2 communicate: 0.193
+rank 1 compute: 0.768
+rank 1 communicate: 0.187
+rank 2 data: 0.044
+rank 2 compute: 0.738
+rank 2 communicate: 0.218
 compute seconds per step:
-rank 0: 0.083
-rank 1: 0.08
-rank 2: 0.082
+rank 0: 0.079
+rank 1: 0.079
+rank 2: 0.076
 training goodput (against the healthy step time) and the stand-in MFU:
-0.973
-0.53
+0.98
+0.521
 age of the newest checkpoint, seconds:
-3
+21
 alerts firing: none
 
 check: the three ranks are scraped: ok
+## step 8, continued (deliberate): a Pod outside the training group tries a rank's metrics port
+$ kubectl apply -f outsider.yaml | sed 's/ created//'
+pod/outsider
+
+$ kubectl -n "$NS" logs outsider
+API server: connected
+rank-0 metrics port: TimeoutError
+
+check: a Pod outside the training group cannot open a rank's metrics port: ok
+check: the same Pod does reach the API server, so its own network works: ok
 ## step 9: two Pods ask for a GPU (the node advertises two it does not have); the stub says one of them is idle from now on
 $ kubectl -n "$NS" get pods -l app=gpu-holder -o custom-columns=NAME:.metadata.name,GPU:.spec.containers[0].resources.limits.nvidia\\.com/gpu
 pq 'kube_pod_container_resource_requests{resource="nvidia_com_gpu"}' '.data.result[] | "\(.metric.namespace)/\(.metric.pod) requests \(.value[1]) \(.metric.resource)"' | sort
@@ -210,7 +222,7 @@ idle-notebook   1
 p12-24-train/gpu-busy requests 1 nvidia_com_gpu
 p12-24-train/idle-notebook requests 1 nvidia_com_gpu
 
-the kubelet refreshes the stub's mounted ConfigMap within about a minute and the rule averages two minutes, so the alert is read in step 13
+the kubelet refreshes the stub's mounted ConfigMap within about a minute and the rule averages two minutes, so the alert is read in step 13; a background poller times it from the edit
 
 ## step 10: a slow node: rank 1 loses three quarters of its CPU, in place (no restart); the others wait for it
 $ kubectl -n "$NS" patch pod rank-1 --subresource resize --patch '{"spec":{"containers":[{"name":"trainer","resources":{"requests":{"cpu":"125m"},"limits":{"cpu":"250m"}}}]}}' | sed 's/ patched//'
@@ -218,33 +230,33 @@ kubectl -n "$NS" get pod rank-1 -o jsonpath='cpu limit {.spec.containers[0].reso
 pod/rank-1
 cpu limit 250m, restarts 0
 
-TrainStraggler fired 49 s after the fault
+TrainStraggler fired 50 s after the fault
 $ echo "compute seconds per step:"; byrank 'job_rank:train_compute_seconds_per_step:ratio'
 echo "share of the step in each phase:"; byrank 'job_rank_phase:train_phase_share:ratio'
 echo "steps per second:"; byrank 'sum by (rank) (rate(train_steps_total[30s]))'
 echo "training goodput, MFU:"; pq 'job:train_goodput:ratio' '.data.result[0].value[1] | tonumber * 1000 | round / 1000'; pq 'job:train_mfu:ratio' '.data.result[0].value[1] | tonumber * 1000 | round / 1000'
 echo "alerts firing: $(firing)"
 compute seconds per step:
-rank 0: 0.064
-rank 1: 0.254
-rank 2: 0.064
+rank 0: 0.06
+rank 1: 0.226
+rank 2: 0.061
 share of the step in each phase:
-rank 0 data: 0.016
-rank 0 compute: 0.216
+rank 0 data: 0.014
+rank 0 compute: 0.218
 rank 0 communicate: 0.768
-rank 1 data: 0.04
-rank 1 compute: 0.855
-rank 1 communicate: 0.105
-rank 2 data: 0.017
-rank 2 compute: 0.215
-rank 2 communicate: 0.768
+rank 1 data: 0.052
+rank 1 compute: 0.817
+rank 1 communicate: 0.131
+rank 2 data: 0.015
+rank 2 compute: 0.22
+rank 2 communicate: 0.766
 steps per second:
-rank 0: 3.4
-rank 1: 3.4
-rank 2: 3.36
+rank 0: 3.6
+rank 1: 3.6
+rank 2: 3.64
 training goodput, MFU:
-0.357
-0.193
+0.367
+0.194
 alerts firing: TrainGoodputLow, TrainStraggler(rank 1)
 
 check: TrainStraggler names rank 1 only: ok
@@ -255,33 +267,33 @@ $ echo "rank 2's eth0 peers with index $(kubectl -n "$NS" exec rank-2 -- cat /sy
 docker exec "$NODE" tc qdisc add dev "$V" root netem delay 25ms
 docker exec "$NODE" tc qdisc show dev "$V"
 kubectl -n "$NS" get pod rank-2 -o jsonpath='capabilities added: {.spec.containers[0].securityContext.capabilities.add}{"\n"}'
-rank 2's eth0 peers with index 12; on the node that is veth1b4a8c0d
-qdisc netem 8001: root refcnt 5 limit 1000 delay 25ms seed 16033812283020814720
+rank 2's eth0 peers with index 12; on the node that is vethcb95d212
+qdisc netem 8001: root refcnt 5 limit 1000 delay 25ms seed 589124197309186473
 capabilities added: 
 
-TrainCommunicationBound fired 55 s after the fault
+TrainCommunicationBound fired 51 s after the fault
 $ echo "compute seconds per step:"; byrank 'job_rank:train_compute_seconds_per_step:ratio'
 echo "share of the step in each phase:"; byrank 'job_rank_phase:train_phase_share:ratio'
 echo "steps per second:"; byrank 'sum by (rank) (rate(train_steps_total[30s]))'
 echo "alerts firing: $(firing)"
 compute seconds per step:
-rank 0: 0.073
-rank 1: 0.074
-rank 2: 0.073
+rank 0: 0.067
+rank 1: 0.066
+rank 2: 0.068
 share of the step in each phase:
 rank 0 data: 0.015
-rank 0 compute: 0.279
-rank 0 communicate: 0.706
-rank 1 data: 0.017
-rank 1 compute: 0.283
-rank 1 communicate: 0.7
+rank 0 compute: 0.267
+rank 0 communicate: 0.718
+rank 1 data: 0.015
+rank 1 compute: 0.263
+rank 1 communicate: 0.722
 rank 2 data: 0.02
-rank 2 compute: 0.277
-rank 2 communicate: 0.703
+rank 2 compute: 0.269
+rank 2 communicate: 0.711
 steps per second:
-rank 0: 3.84
-rank 1: 3.8
-rank 2: 3.8
+rank 0: 3.96
+rank 1: 4
+rank 2: 3.96
 alerts firing: TrainCommunicationBound, TrainGoodputLow
 
 check: TrainStraggler stays quiet while the network is slow: ok
@@ -291,27 +303,28 @@ the delay is removed; alerts firing: none
 $ kubectl -n "$NS" exec rank-0 -- sh -c 'echo "{\"data_delay_s\": 0.2}" > /ckpt/control.json; cat /ckpt/control.json'
 {"data_delay_s": 0.2}
 
-TrainInputBound fired 54 s after the fault
+TrainInputBound fired 55 s after the fault
 $ echo "share of the step in each phase:"; byrank 'job_rank_phase:train_phase_share:ratio{phase="data"}'
 echo "compute seconds per step:"; byrank 'job_rank:train_compute_seconds_per_step:ratio'
 echo "stand-in MFU:"; pq 'job:train_mfu:ratio' '.data.result[0].value[1] | tonumber * 1000 | round / 1000'
 echo "alerts firing: $(firing)"
 share of the step in each phase:
-rank 0 data: 0.669
-rank 1 data: 0.666
-rank 2 data: 0.665
+rank 0 data: 0.685
+rank 1 data: 0.681
+rank 2 data: 0.681
 compute seconds per step:
-rank 0: 0.082
-rank 1: 0.082
-rank 2: 0.08
+rank 0: 0.079
+rank 1: 0.075
+rank 2: 0.074
 stand-in MFU:
-0.185
+0.178
 alerts firing: GPUAllocatedIdle, TrainGoodputLow, TrainInputBound
 
 the delay is removed; alerts firing: GPUAllocatedIdle
 
 ## step 13: the allocated-but-idle GPU: the stub reports 1 percent on the GPU of idle-notebook, 92 percent on the other
-GPUAllocatedIdle fired 284 s after the fault
+step 13 starts 277 s after the edit of the stub's ConfigMap
+GPUAllocatedIdle fired 248 s after the ConfigMap edit
 $ pq 'DCGM_FI_DEV_GPU_UTIL_RATIO' '.data.result | sort_by(.metric.gpu)[] | "gpu \(.metric.gpu) held by \(.metric.namespace)/\(.metric.pod): \(.value[1])"'
 pq 'ALERTS{alertname="GPUAllocatedIdle"}' '.data.result[] | "\(.metric.alertname) \(.metric.alertstate) gpu=\(.metric.gpu) pod=\(.metric.namespace)/\(.metric.pod)"'
 gpu 0 held by p12-24-train/gpu-busy: 0.92
@@ -322,38 +335,39 @@ check: GPUAllocatedIdle fires for idle-notebook only: ok
 the reclaim action, by hand: delete the Pod that holds the idle GPU (a culler or a quota would do this); the stub still reports the GPU idle, but no Pod asks for it now
 $ echo "GPUAllocatedIdle cleared $((SECONDS-T1)) s after the Pod was deleted; alerts firing: $(firing)"
 pq 'DCGM_FI_DEV_GPU_UTIL_RATIO{gpu="1"}' '.data.result[] | "gpu \(.metric.gpu) still reports \(.value[1]), held by \(.metric.pod)"'
-GPUAllocatedIdle cleared 6 s after the Pod was deleted; alerts firing: none
+GPUAllocatedIdle cleared 13 s after the Pod was deleted; alerts firing: none
 gpu 1 still reports 0.01, held by idle-notebook
 
 ## step 14: the footprint, with every pod running (before the hang)
 $ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' "$NODE"
-cat /proc/pressure/memory
+cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure on this host (Linux only)"
 docker exec "$NODE" sh -c 'cat /sys/fs/cgroup/memory.peak' | awk '{printf "the node container peak: %.0f MiB\n", $1/1048576}'
 docker exec "$NODE" awk '$1 == "anon" || $1 == "file" || $1 == "kernel" {printf "the node container now: %s %.0f MiB\n", $1, $2/1048576}' /sys/fs/cgroup/memory.stat
 docker exec "$NODE" crictl stats -o json | jq -r '[.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p12-24-")) | {n: (.attributes.labels["io.kubernetes.pod.name"] | sub("-[0-9a-f]{9,10}-[a-z0-9]{5}$"; "") | sub("-[a-z0-9]{5}$"; "")), m: (.memory.workingSetBytes.value | tonumber)}] | (sort_by(.n)[] | "\(.n): \(.m / 1048576 | round) MiB working set"), "the lab pods together: \(map(.m) | add / 1048576 | round) MiB"'
-p12-24-obs-control-plane: 1.695GiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1805
+p12-24-obs-control-plane: 1.682GiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=14
 full avg10=0.00 avg60=0.00 avg300=0.00 total=11
-the node container peak: 4186 MiB
-the node container now: anon 1540 MiB
-the node container now: file 2421 MiB
+the node container peak: 4180 MiB
+the node container now: anon 1530 MiB
+the node container now: file 2422 MiB
 the node container now: kernel 179 MiB
 dcgm-exporter-stub: 13 MiB working set
 gpu-busy: 4 MiB working set
-kube-state-metrics: 11 MiB working set
-prometheus-server: 41 MiB working set
-rank-0: 301 MiB working set
-rank-1: 305 MiB working set
-rank-2: 314 MiB working set
-the lab pods together: 990 MiB
+kube-state-metrics: 12 MiB working set
+prometheus-server: 40 MiB working set
+rank-0: 304 MiB working set
+rank-1: 307 MiB working set
+rank-2: 305 MiB working set
+the lab pods together: 985 MiB
 
 ## step 15: a hang: SIGSTOP on rank 1; the step counter stops on every rank, the alerts fire, and the gloo timeout ends the job
 $ kubectl -n "$NS" exec rank-1 -- sh -c 'kill -STOP $(cat /tmp/worker.pid); grep State /proc/$(cat /tmp/worker.pid)/status'
 State:  T (stopped)
 
-TrainNoProgress fired 63 s after the fault
-TrainRankScrapeFailing fired 63 s after the fault
-TrainCheckpointStale fired 77 s after the fault
+each alert is timed by its own poller, started at the stop:
+TrainNoProgress fired 61 s after the stop
+TrainRankScrapeFailing fired 44 s after the stop
+TrainCheckpointStale fired 91 s after the stop
 $ echo "steps per second:"; byrank 'sum by (rank) (rate(train_steps_total[30s]))'
 echo "training goodput:"; pq 'job:train_goodput:ratio' '.data.result[0].value[1] | tonumber * 1000 | round / 1000'
 echo "age of the newest checkpoint, seconds:"; pq 'time() - max(train_checkpoint_last_success_timestamp_seconds)' '.data.result[0].value[1] | tonumber | round'
@@ -364,10 +378,10 @@ rank 2: 0
 training goodput:
 0
 age of the newest checkpoint, seconds:
-92
+94
 alerts firing: TrainCheckpointStale, TrainGoodputLow, TrainNoProgress, TrainRankMissing, TrainRankScrapeFailing
 
-the stop was 77 s ago; the gloo timeout is 150 s, so the other ranks give up soon
+the stop was 92 s ago; the gloo timeout is 150 s, so the other ranks give up soon
 $ kubectl -n "$NS" get pods -l app=train -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,EXIT:.status.containerStatuses[0].state.terminated.exitCode
 kubectl -n "$NS" logs rank-0 | tail -n 1 | sed -E 's/^t=[0-9.]+ //; s#\[[^]]*/gloo/#[gloo/#'
 kubectl -n "$NS" logs rank-2 | tail -n 1 | sed -E 's/^t=[0-9.]+ //; s#\[[^]]*/gloo/#[gloo/#'
@@ -375,12 +389,14 @@ NAME     PHASE     EXIT
 rank-0   Failed    1
 rank-1   Running   <none>
 rank-2   Failed    1
-rank=0 collective failed at step=2620: [gloo/transport/tcp/unbound_buffer.cc:78] Timed out waiting 150000ms for recv operation to complete
-rank=2 collective failed at step=2620: [gloo/transport/tcp/unbound_buffer.cc:129] Timed out waiting 150000ms for send operation to complete
+rank=0 collective failed at step=2846: [gloo/transport/tcp/unbound_buffer.cc:78] Timed out waiting 150000ms for recv operation to complete
+rank=2 collective failed at step=2846: [gloo/transport/tcp/unbound_buffer.cc:129] Timed out waiting 150000ms for send operation to complete
 
+TrainJobGone fired 195 s after the stop
 $ echo "alerts firing: $(firing)"
-alerts firing: TrainRankScrapeFailing
+alerts firing: TrainJobGone, TrainRankScrapeFailing
 
+check: TrainJobGone fires once no rank reports, though TrainRankMissing and TrainNoProgress cannot: ok
 check: the gloo timeout ended the job on the ranks that were not stopped: ok
 failed checks: 0
 ## done

@@ -3,8 +3,10 @@
 CPU stand-in: nothing here measures a GPU, NCCL or real storage. Run it under any launcher that sets
 RANK, WORLD_SIZE, MASTER_ADDR and MASTER_PORT. Every step is timed in three phases: `data` (making
 the batch), `compute` (forward, backward and the optimiser) and `communicate` (the gradient
-all-reduce). A thread serves them in the Prometheus text format on --port. A rank that is stopped
-(SIGSTOP) stops its metrics thread too, so a scrape of it fails: that is how a hang looks from outside.
+all-reduce). A thread serves them in the Prometheus text format on --port. A rank stopped with
+SIGSTOP stops its metrics thread too, so its scrape fails; that is the harsh case, where the whole
+process freezes. In a hang inside a collective or on a stalled loader the process and its metrics
+thread stay alive: the scrape succeeds and every rank's counters stay flat.
 Rank 0 writes a checkpoint to --ckpt-dir every --ckpt-interval-s seconds. The file --control, if it
 exists, is read as JSON on every step: {"data_delay_s": 0.3} makes every rank's data phase that slow,
 which stands in for a starved input pipeline.
