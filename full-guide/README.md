@@ -580,6 +580,7 @@ Markdown source is authoritative.
 - [D: Further reading](appendix/D-further-reading.md)
 - [E: Learning paths](appendix/E-learning-paths.md)
 - [F - Concept map, tag index, and reading paths](appendix/F-concept-map.md)
+- [G: The mastery path](appendix/G-mastery-path.md)
 
 ### Parts 16 and 17: outlines
 
@@ -675,5 +676,8 @@ what it only cites:
 Read the parts in order: each builds on the last, and the Bookstore manifests
 are cumulative. If you only have a week, or you have a role in mind,
 [appendix E](appendix/E-learning-paths.md) gives ordered fast-track and
-platform paths. Keep [appendix A](appendix/A-kubectl-cheatsheet.md) and
+platform paths. For the long, ordered route through every chapter, with
+checkpoints, hours and a troubleshooting gauntlet to practise on, read
+[appendix G](appendix/G-mastery-path.md). Keep
+[appendix A](appendix/A-kubectl-cheatsheet.md) and
 [appendix B](appendix/B-glossary.md) open as you work.

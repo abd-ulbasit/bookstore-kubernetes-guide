@@ -40,7 +40,7 @@ failing the job are Parts 16 and 17, listed in
 [`.github/security-gates-report-only.txt`](.github/security-gates-report-only.txt).
 [`.github/security-gates-enforced.txt`](.github/security-gates-enforced.txt)
 names what the gates must have read, so a Part cannot drop out unnoticed. The
-appendix (A to F) is rewritten too. It holds no manifest for the manifest
+appendix (A to G) follows the same rules. It holds no manifest for the manifest
 gates to judge, so it is not on that list, and the lab-evidence gate still
 checks its lab records.
 
@@ -81,7 +81,7 @@ both just work. Config: [`.devcontainer/`](.devcontainer/).
 | `full-guide/00-foundations/` … `15-day-to-day-production-ops/` | The chapters themselves (167 of them). Each one has a per-chapter learning-metadata block, a self-assessment section with collapsible answers, and runnable hands-on steps that touch the example trees below. |
 | `full-guide/18-devsecops-practice/` | Part 18: twelve chapters on the practice around the controls (threat modelling, vulnerability ranking, pipeline and application attacks, runners, secrets, posture, detection). Labs run on kind and GitHub Actions runners |
 | `full-guide/19-running-kubernetes-yourself/` | Part 19: running Kubernetes yourself (the kubelet, cgroups, containerd, etcd and kubeadm, worked on a kind node). All eight chapters are written. Read it after Part 08 |
-| `full-guide/appendix/` | A–F: glossary, cheat sheets, reading paths, **concept map + tag index** |
+| `full-guide/appendix/` | A to G: glossary, cheat sheets, reading paths, **concept map + tag index**, and the **mastery path** with its troubleshooting gauntlet |
 | `full-guide/16-gke-in-production-a-to-z/`, `full-guide/17-ml-platform-on-gke/` | Outlines for the GKE Parts, with no chapters yet. Their labs wait |
 | `full-guide/examples/security-lab/` | The lab scripts and the captured transcripts (`evidence/`) that the chapters quote and CI checks |
 | `full-guide/examples/bookstore/` | Canonical example tree: runs on **kind** locally, no cloud needed (Parts 02–08) |
