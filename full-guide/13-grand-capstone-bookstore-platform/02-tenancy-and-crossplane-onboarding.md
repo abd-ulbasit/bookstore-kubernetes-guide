@@ -226,8 +226,8 @@ ApplicationSet in 13.03 fans the Composition out to all three).
 Install Kueue before section 2. The Composition stamps a Kueue `LocalQueue`
 for each tenant, and that CRD comes from Kueue. Without it the tenant's
 `LocalQueue` cannot be created, and the claim never becomes Ready. Use the
-version that [Part 12 ch.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md)
-pins. Label the namespace `restricted` before the install, as that chapter
+version that steps 1 to 4 of [Part 12 ch.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md)
+pin. Label the namespace `restricted` before the install, as that chapter
 does, because `--create-namespace` cannot set labels and would leave it to the
 cluster's default:
 

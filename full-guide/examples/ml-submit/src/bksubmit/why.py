@@ -38,7 +38,7 @@ PENDING = {
         "nothing to do; the victims are stopping"),
     "TopologyPlacementFailed": (
         "the gang's topology request cannot be placed on the cluster as it is now",
-        "relax the topology level, or wait for nodes to free up (12.24, topology-aware placement)"),
+        "relax the topology level, or wait for nodes to free up (12.25, topology-aware placement)"),
     "WaitingForPodsReady": (
         "waiting for an earlier job's Pods to become ready (the queue admits one gang at a time)",
         "nothing to do; it starts when the earlier job is ready or times out"),
@@ -63,24 +63,27 @@ def _true(conds, kind):
 
 
 def queue_lines(cq):
-    """One line per resource of the first flavor: use, nominal, borrowing."""
+    """One line per resource of every flavor of every group: use, nominal, borrowing."""
     if not cq:
         return []
     lines = []
     reserved = (cq.get("status") or {}).get("flavorsReservation", [])
     status = {(f["name"], r["name"]): r for f in reserved for r in f.get("resources", [])}
-    for flavor, res in quota.limits(cq).items():
-        for name, (nominal, borrow_limit) in res.items():
-            used = status.get((flavor, name), {})
-            total, borrowed = used.get("total", "0"), used.get("borrowed", "0")
-            text = (f"{name}: {quota.fmt(name, parse_quantity(total))} reserved of "
-                    f"{quota.fmt(name, nominal)} nominal")
-            if parse_quantity(borrowed) > 0:
-                cap = quota.fmt(name, borrow_limit) if borrow_limit is not None else "none"
-                text += (f", {quota.fmt(name, parse_quantity(borrowed))} borrowed from the "
-                         f"cohort (limit {cap})")
-            lines.append(text)
-        break
+    groups = quota.limits(cq)
+    several = sum(len(flavors) for flavors in groups) > 1
+    for flavors in groups:
+        for flavor, res in flavors.items():
+            for name, (nominal, borrow_limit) in res.items():
+                used = status.get((flavor, name), {})
+                total, borrowed = used.get("total", "0"), used.get("borrowed", "0")
+                label = f"{name} ({flavor})" if several else name
+                text = (f"{label}: {quota.fmt(name, parse_quantity(total))} reserved of "
+                        f"{quota.fmt(name, nominal)} nominal")
+                if parse_quantity(borrowed) > 0:
+                    cap = quota.fmt(name, borrow_limit) if borrow_limit is not None else "none"
+                    text += (f", {quota.fmt(name, parse_quantity(borrowed))} borrowed from the "
+                             f"cohort (limit {cap})")
+                lines.append(text)
     st = cq.get("status") or {}
     lines.append(f"{st.get('admittedWorkloads', 0)} admitted, "
                  f"{st.get('pendingWorkloads', 0)} pending in {cq['metadata']['name']}")
@@ -148,8 +151,16 @@ def explain(wl, cq=None, lq=None, jobset=None, known=None):
         for a in waiting:
             details.append(("check", f"{a['name']}: {a['state']}"
                             + (f" ({a['message']})" if a.get("message") else "")))
+        reason = c.get("Admitted", {}).get("reason", "UnsatisfiedAdmissionChecks")
+        if reason != "UnsatisfiedAdmissionChecks":
+            # Quota is held but something else blocks admission, for example
+            # PendingDelayedTopologyRequests: say Kueue's reason, not a check's name.
+            if c.get("Admitted", {}).get("message"):
+                details.append(("kueue says", c["Admitted"]["message"]))
+            return Verdict("waiting", reason, f"quota is reserved, but not admitted yet ({reason})",
+                           details, "read the message")
         names = ", ".join(a["name"] for a in waiting) or "unknown"
-        return Verdict("waiting", c.get("Admitted", {}).get("reason", "UnsatisfiedAdmissionChecks"),
+        return Verdict("waiting", reason,
                        f"quota is reserved, but admission check(s) {names} have not passed",
                        details, "an admission check is outside your job: ask who runs "
                        f"the check controller ({names})")

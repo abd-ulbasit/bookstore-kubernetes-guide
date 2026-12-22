@@ -17,8 +17,9 @@
 #   4. `pytest`: the unit tests, which run against recorded API objects and
 #      a fake client, so a pull request from a fork can run them.
 #
-# 08.08's kube_ops.py is imported from OPS_DIR (examples/ops-scripts/python
-# in the guide), so a change to it re-runs these tests.
+# 08.08's kube_ops.py is imported through the pythonpath entry
+# ../ops-scripts/python in pyproject.toml, so copy that directory beside the
+# package. A change to kube_ops.py re-runs these tests.
 ################################################################################
 name: submit
 

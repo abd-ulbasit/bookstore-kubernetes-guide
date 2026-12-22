@@ -75,6 +75,32 @@ def test_a_job_waiting_on_an_admission_check_names_the_check_and_its_state():
     assert ("check", "p12-03-manual-check: Pending") in v.details
 
 
+def test_constructed_quota_held_for_another_reason_does_not_blame_a_check():
+    r = recorded("waiting-admission-check")
+    wl = set_condition(r["workload"], "Admitted", "False", "PendingDelayedTopologyRequests",
+                       "topology still to be assigned")
+    v = why.explain(wl, cq=r["cq"])
+    assert v.state == "waiting" and v.reason == "PendingDelayedTopologyRequests"
+    assert "check(s)" not in v.headline and "check controller" not in v.advice
+    assert ("kueue says", "topology still to be assigned") in v.details
+
+
+def test_the_topology_advice_points_at_the_topology_chapter():
+    assert "12.25" in why.PENDING["TopologyPlacementFailed"][1]
+
+
+def test_constructed_a_queue_with_a_cpu_group_and_a_gpu_group_lists_every_flavor():
+    r = recorded("running-borrowing")
+    cq = copy.deepcopy(r["cq"])
+    cq["spec"]["resourceGroups"].append({"coveredResources": ["nvidia.com/gpu"], "flavors": [
+        {"name": "a100", "resources": [{"name": "nvidia.com/gpu", "nominalQuota": "8"}]},
+        {"name": "t4", "resources": [{"name": "nvidia.com/gpu", "nominalQuota": "4"}]}]})
+    text = "\n".join(why.queue_lines(cq))
+    assert "nvidia.com/gpu (a100): 0 reserved of 8 nominal" in text
+    assert "nvidia.com/gpu (t4): 0 reserved of 4 nominal" in text
+    assert "cpu (" in text and "memory (" in text
+
+
 def test_constructed_admitted_but_pods_not_ready_says_so():
     r = recorded("running-borrowing")
     wl = set_condition(r["workload"], "PodsReady", "False", "WaitForStart")

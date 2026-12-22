@@ -237,10 +237,11 @@ $ kubectl get clusterrole -o name | grep -c -E 'kueue|jobset'
 # Steps 8a to 8m, recorded later by running examples/security-lab/labs/12-03-submit.sh
 # on a GitHub-hosted runner (4 vCPU, about 16 GiB, Ubuntu 26.04.1 LTS, Docker 29.4.2),
 # through the generic job of the workflow lab-on-runner.yml, with the cluster kind. Run:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51073363312
-# (attempt 1). Commit 00e81d8294617441bf782015850185167d8de51b, a temporary lab branch on top of
-# origin/main at 05ed7e4f, deleted after the run. The step numbers continue the Kueue lab's, which
-# ended at step 8. The script exited 0 and every check it prints said ok.
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51080493578
+# (attempt 1). Commit e9b232dcb185fe9ef80c7529014f881e4eed48ab, a temporary lab branch that holds
+# the lab inputs of the commit after 05c15a19 on platform/ext-12-03-submit, deleted after the run.
+# The step numbers continue the Kueue lab's, which ended at step 8. The script exited 0 and every
+# check it prints said ok.
 # The cluster: kind v0.33.0, one control-plane node, kindest/node v1.37.0 pinned by digest,
 # Kubernetes v1.37.0 server, kubectl v1.37.2, Helm v3.22.1, from cluster-restricted-default.yaml
 # (Pod Security restricted for enforce, audit and warn). etcd ran with fsync on: that config has no
@@ -274,7 +275,7 @@ bookstore-control-plane   v1.37.0
 ## part A: the unit tests, no cluster
 ## step 8b: the locked packages, the linter and the tests (uv installs only files whose hash is in uv.lock)
 $ (cd "$PKG" && uv sync --locked --managed-python --python 3.12 2>&1 | grep -E '^(Installed|Audited)')
-Installed 33 packages in 31ms
+Installed 33 packages in 63ms
 $ (cd "$PKG" && uv run --frozen --no-sync python --version)
 Python 3.12.16
 $ (cd "$PKG" && uv run --frozen --no-sync python -c 'import kubernetes; print("kubernetes client", kubernetes.__version__)')
@@ -282,7 +283,7 @@ kubernetes client 37.0.3
 $ (cd "$PKG" && uv run --frozen --no-sync ruff check --no-cache)
 All checks passed!
 $ (cd "$PKG" && uv run --frozen --no-sync pytest -q -p no:cacheprovider 2>&1 | tail -n 1)
-78 passed in 0.12s
+85 passed in 0.14s
 
 --- (deliberate) one wheel hash in a copy of uv.lock is changed to zeros: uv refuses the file and installs nothing from it
 $ (cd tamper && UV_CACHE_DIR="$work/tamper-cache" UV_PROJECT_ENVIRONMENT="$work/tamper-venv" uv sync --locked --python 3.12 2>&1 | grep -E 'Failed to download|Hash mismatch|sha256:')
@@ -306,16 +307,16 @@ NAMESPACE: p12-03-kueue
 STATUS: deployed
 $ kubectl get pods -n "$JSNS" -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image
 NAME                                 READY   IMAGE
-jobset-controller-6fc6474c59-j57px   true    registry.k8s.io/jobset/jobset:v0.13.1@sha256:f4cb85f3261bb141b94535e42a070f370459c6cd8ec07924705708bf7ca552aa
+jobset-controller-6fc6474c59-tbvft   true    registry.k8s.io/jobset/jobset:v0.13.1@sha256:f4cb85f3261bb141b94535e42a070f370459c6cd8ec07924705708bf7ca552aa
 $ kubectl get pods -n "$KQNS" -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image
 NAME                                        READY   IMAGE
-kueue-controller-manager-7c55df69b7-5dpsw   true    registry.k8s.io/kueue/kueue:v0.21.1@sha256:2e8b74146b0fc77b12135413f6e7f081cf525c02cf72966bdb74d8b712cb21cb
+kueue-controller-manager-7c55df69b7-7q75j   true    registry.k8s.io/kueue/kueue:v0.21.1@sha256:2e8b74146b0fc77b12135413f6e7f081cf525c02cf72966bdb74d8b712cb21cb
 $ kubectl get ns "$JSNS" "$KQNS" "$TA" "$TB" -L pod-security.kubernetes.io/enforce
 NAME            STATUS   AGE   ENFORCE
-p12-03-jobset   Active   32s   restricted
-p12-03-kueue    Active   32s   restricted
-p12-03-team-a   Active   32s   restricted
-p12-03-team-b   Active   32s   restricted
+p12-03-jobset   Active   33s   restricted
+p12-03-kueue    Active   33s   restricted
+p12-03-team-a   Active   33s   restricted
+p12-03-team-b   Active   33s   restricted
 
 ## step 8d: the platform side: a cohort of two ClusterQueues, a LocalQueue per tenant, two priority classes
 $ cat queues.yaml
@@ -556,14 +557,14 @@ check: tune-1 is admitted: ok
 check: tune-2 is admitted: ok
 ## step 8g: why, for a job that is running, and for one that is borrowing
 $ why tune-1
-jobset      tune-1 (workload jobset-tune-1-069d1, queue research, priority research-low = 100)
+jobset      tune-1 (workload jobset-tune-1-35721, queue research, priority research-low = 100)
 state       RUNNING: admitted: it holds quota
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
             memory: 384Mi reserved of 1Gi nominal
             2 admitted, 0 pending in p12-03-team-a-cq
 next        nothing to do
 $ why tune-2
-jobset      tune-2 (workload jobset-tune-2-bc47d, queue research, priority research-low = 100)
+jobset      tune-2 (workload jobset-tune-2-fcc15, queue research, priority research-low = 100)
 state       RUNNING: admitted: it holds quota
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
             memory: 384Mi reserved of 1Gi nominal
@@ -579,7 +580,7 @@ checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/tune-3
 next: why tune-3
 
 $ why tune-3
-jobset      tune-3 (workload jobset-tune-3-e7d92, queue research, priority research-low = 100)
+jobset      tune-3 (workload jobset-tune-3-2d1f1, queue research, priority research-low = 100)
 state       PENDING: waiting for quota: the queue and its cohort have too little unused quota right now
 asks        cpu 500m, memory 128Mi
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
@@ -612,7 +613,7 @@ checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/xl
 next: why xl
 
 $ why xl
-jobset      xl (workload jobset-xl-5db54, queue research, priority research-low = 100)
+jobset      xl (workload jobset-xl-380ee, queue research, priority research-low = 100)
 state       PENDING: can never be admitted as written: the gang asks for more than the queue's nominal quota plus its borrowing limit
 asks        cpu 2, memory 512Mi
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
@@ -646,7 +647,7 @@ next: why hi-1
 
 check: a lower priority job was evicted: ok
 $ why "$VICTIM"
-jobset      tune-2 (workload jobset-tune-2-bc47d, queue research, priority research-low = 100)
+jobset      tune-2 (workload jobset-tune-2-fcc15, queue research, priority research-low = 100)
 state       EVICTED: preempted by hi-1 (priority 1000): prioritization in the ClusterQueue (InClusterQueue)
 now         back in the queue, waiting for quota: the queue and its cohort have too little unused quota right now
 asks        cpu 1, memory 256Mi
@@ -663,15 +664,15 @@ tune-2                      evicted     WaitingForQuota
 3 workloads, read in 1 list call(s) of at most 100
 
 $ why "$VICTIM"
-jobset      tune-2 (workload jobset-tune-2-bc47d, queue research, priority research-low = 100)
+jobset      tune-2 (workload jobset-tune-2-fcc15, queue research, priority research-low = 100)
 state       RUNNING: admitted: it holds quota
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
             memory: 384Mi reserved of 1Gi nominal
             2 admitted, 0 pending in p12-03-team-a-cq
 next        nothing to do
 $ kubectl -n "$TA" logs -l "jobset.sigs.k8s.io/jobset-name=$VICTIM" --max-log-requests 8 | grep resumed | sort | head -n 2
-rank 0 of 4 resumed from step 15
-rank 1 of 4 resumed from step 15
+rank 0 of 4 resumed from step 17
+rank 1 of 4 resumed from step 16
 
 check: the victim was admitted again and resumed from its checkpoint: ok
 ## step 8k: a workload that waits on an admission check (the lab sets the check's state, standing in for the controller that would)
@@ -692,7 +693,7 @@ checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/sweep-1
 next: why sweep-1
 
 $ why sweep-1
-jobset      sweep-1 (workload jobset-sweep-1-52984, queue research, priority research-low = 100)
+jobset      sweep-1 (workload jobset-sweep-1-4de51, queue research, priority research-low = 100)
 state       WAITING: quota is reserved, but admission check(s) p12-03-manual-check have not passed
 queue       cpu: 500m reserved of 1 nominal
             memory: 128Mi reserved of 1Gi nominal
@@ -702,10 +703,10 @@ next        an admission check is outside your job: ask who runs the check contr
 
 check: sweep-1 waits on the check: ok
 $ kubectl -n "$TB" patch "$W" --subresource=status --type=merge -p "{\"status\":{\"admissionChecks\":[{\"name\":\"p12-03-manual-check\",\"state\":\"Ready\",\"message\":\"released by the lab\",\"lastTransitionTime\":\"$(now)\"}]}}"
-workload.kueue.x-k8s.io/jobset-sweep-1-52984 patched
+workload.kueue.x-k8s.io/jobset-sweep-1-4de51 patched
 
 $ why sweep-1
-jobset      sweep-1 (workload jobset-sweep-1-52984, queue research, priority research-low = 100)
+jobset      sweep-1 (workload jobset-sweep-1-4de51, queue research, priority research-low = 100)
 state       RUNNING: admitted: it holds quota
 queue       cpu: 500m reserved of 1 nominal
             memory: 128Mi reserved of 1Gi nominal
@@ -715,14 +716,14 @@ next        nothing to do
 check: sweep-1 is admitted once the check is Ready: ok
 ## step 8l: the footprint with both controllers and the jobs running
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
-bookstore-control-plane 947.8MiB / 15.61GiB
+bookstore-control-plane 950.5MiB / 15.61GiB
 $ cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
-some avg10=0.00 avg60=0.00 avg300=0.00 total=763
-full avg10=0.00 avg60=0.00 avg300=0.00 total=46
+some avg10=0.00 avg60=0.00 avg300=0.00 total=6
+full avg10=0.00 avg60=0.00 avg300=0.00 total=6
 $ docker exec "$NODE" crictl stats -o json 2>/dev/null | jq -r '.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p12-03")) | "\(.attributes.labels["io.kubernetes.pod.namespace"]) \(.attributes.metadata.name) \(((.memory.workingSetBytes.value // "0") | tonumber) / 1048576 | floor) MiB"' | awk '{t += $3; if ($2 ~ /controller|manager/) print} END {print "working set of all p12-03 Pods, in total: " t " MiB"}'
-p12-03-jobset controller 21 MiB
+p12-03-jobset controller 22 MiB
 p12-03-kueue manager 55 MiB
-working set of all p12-03 Pods, in total: 76 MiB
+working set of all p12-03 Pods, in total: 77 MiB
 
 ## step 8m: remove everything, CRDs included
 $ kubectl delete jobset --all -A --wait=true --timeout=180s
