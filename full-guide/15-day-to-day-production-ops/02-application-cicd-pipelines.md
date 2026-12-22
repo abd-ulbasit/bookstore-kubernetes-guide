@@ -15,7 +15,7 @@
 > multi-environment, multi-team CI safe at the platform level.
 
 **Estimated time:** ~45 min read · ~90 min hands-on (the lab job ran about
-2.5 minutes)
+2 minutes)
 **Prerequisites:** [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md):
 generic CI you'll now deepen for multi-service ECR · [Part 15
 ch.01](./01-pr-to-production-lifecycle.md): loop stages that frame the
@@ -28,8 +28,8 @@ sections 4 to 6 of this chapter; sections 0 to 3 were not recorded. The script
 is [`labs/15-02-actions.sh`](../examples/security-lab/labs/15-02-actions.sh)
 and the recording is
 [`evidence/15-02.txt`](../examples/security-lab/evidence/15-02.txt). It ran on
-a GitHub Actions runner (4 vCPU) in about 2.5 minutes: [run
-51010749029](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51010749029).
+a GitHub Actions runner (4 vCPU) in about 2 minutes: [run
+51017250661](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51017250661).
 "Lab step N" in this chapter means step N of the script, not a
 section of the chapter. The tools are act 0.2.99 in host mode (`-P
 ubuntu-latest=-self-hosted`, so no container), zizmor 1.31.1 and git-cliff
@@ -45,13 +45,13 @@ temporary directory, which it removes at the end. That includes Go's own
 caches: the script sets `GOPATH`, `GOCACHE` and `GOMODCACHE` there, because
 `XDG_CACHE_HOME` does not move them. On macOS Go keeps its build cache in
 `~/Library/Caches/go-build`, and the module cache is `~/go/pkg/mod` on every
-system. The footprint, from lab step 8: 61 MB of tools, 285 MB in act's
+system. The footprint, from lab step 8: 61 MB of tools, 286 MB in act's
 cache directory (the Go toolchain `actions/setup-go` downloads, and its
 clone of that action), 251 MB of downloaded Go modules, 478 MB of Go build
 cache and 26 MB for the rest of the work directory, 1.1 GB in all (GNU `du`
 on Linux counts each directory once, so the last figure leaves out the other
 four; macOS `du` prints the full 1.1 GB on the last line). At the end of the
-run 1.4 GiB of the runner's 15.6 GiB was in use, and the pressure stall
+run 1.4 GiB of the runner's 15.3 GiB was in use, and the pressure stall
 totals since boot were 3 and 3 microseconds, so memory did not stall. Peak
 use was not sampled.
 
@@ -705,14 +705,14 @@ grep -E '^\[ci/go\] +(⭐|✅|❌|🏁)|^\[ci/go\] +\| (ok|FAIL|--- FAIL)' "$wor
 ```
 act exit code: 0
 [ci/go] ⭐ Run Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [14.957841ms]
+[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [3.951438ms]
 [ci/go] ⭐ Run Main The steps every Go service shares, as one step
 [ci/go] ⭐ Run Main Set up Go from the module's go.mod
-[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [7.631635091s]
+[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [5.461699323s]
 [ci/go] ⭐ Run Main go mod download, go vet, go test
-[ci/go]   | ok      github.com/bookstore-platform/catalog   1.088s
-[ci/go]   ✅  Success - Main go mod download, go vet, go test [1m9.573454251s]
-[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m37.207400564s]
+[ci/go]   | ok      github.com/bookstore-platform/catalog   1.056s
+[ci/go]   ✅  Success - Main go mod download, go vet, go test [45.791495088s]
+[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m2.55486482s]
 [ci/go] 🏁  Job succeeded
 ```
 
@@ -974,12 +974,12 @@ echo "next version it proposes: $(git-cliff --config full-guide/examples/booksto
 
 <!-- gate: output -->
 ```
-commits since v1.0.0: 1064
+commits since v1.0.0: 1164
 lines in the notes it writes: 16
 next version it proposes: v1.0.1
 ```
 
-At the recording, 1064 commits sat between v1.0.0 and HEAD. Only 16 of them
+At the recording, 1164 commits sat between v1.0.0 and HEAD. Only 16 of them
 became lines in the notes, and the next version it proposed was v1.0.1. A
 changelog tool needs the convention before it can say anything useful. This
 config keeps conventional commits only, so the notes are short and true

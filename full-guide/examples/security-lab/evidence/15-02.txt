@@ -1,11 +1,11 @@
 # Runner recording for 15-day-to-day-production-ops/02-application-cicd-pipelines.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51010749029 (attempt 1)
-# Commit: 1ce9246c0b3013a0dbd5301fdc86f152f16379b5
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51017250661 (attempt 1)
+# Commit: cebba1092b36a627c34e72500a93339c5906acd1
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/15-02-actions.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -115,14 +115,14 @@ $ XDG_CACHE_HOME="$work/act-go" act push -W .github/workflows/ci.yml -P ubuntu-l
 grep -E '^\[ci/go\] +(⭐|✅|❌|🏁)|^\[ci/go\] +\| (ok|FAIL|--- FAIL)' "$work/act-go.log" | grep -v -E 'Post |Set up job|Complete job'
 act exit code: 0
 [ci/go] ⭐ Run Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [14.957841ms]
+[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [3.951438ms]
 [ci/go] ⭐ Run Main The steps every Go service shares, as one step
 [ci/go] ⭐ Run Main Set up Go from the module's go.mod
-[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [7.631635091s]
+[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [5.461699323s]
 [ci/go] ⭐ Run Main go mod download, go vet, go test
-[ci/go]   | ok      github.com/bookstore-platform/catalog   1.088s
-[ci/go]   ✅  Success - Main go mod download, go vet, go test [1m9.573454251s]
-[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m37.207400564s]
+[ci/go]   | ok      github.com/bookstore-platform/catalog   1.056s
+[ci/go]   ✅  Success - Main go mod download, go vet, go test [45.791495088s]
+[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m2.55486482s]
 [ci/go] 🏁  Job succeeded
 
 CHECK ok: act ran the composite action and the job succeeded
@@ -173,7 +173,7 @@ CHECK ok: the guide repository has the v1.0.0 tag the next block counts from
 $ echo "commits since v1.0.0: $(git rev-list --count v1.0.0..HEAD)"
 echo "lines in the notes it writes: $(git-cliff --config full-guide/examples/bookstore-platform/ci/cliff.toml --unreleased --tag v1.0.1 2>/dev/null | grep -c '^- ')"
 echo "next version it proposes: $(git-cliff --config full-guide/examples/bookstore-platform/ci/cliff.toml --bumped-version 2>/dev/null)"
-commits since v1.0.0: 1064
+commits since v1.0.0: 1164
 lines in the notes it writes: 16
 next version it proposes: v1.0.1
 
@@ -228,10 +228,10 @@ CHECK ok: no tag was created in the guide repository (v0.2.0 is absent there)
 ## step 8: the footprint
 $ du -sh "$work/bin" "$work/act-go" "$work/gopath" "$work/gocache" "$work" 2>/dev/null | sed "s#$work#WORK#"
 command -v go >/dev/null 2>&1 && go env GOPATH GOCACHE GOMODCACHE | sed "s#$work#WORK#"
-[ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this machine"
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory here"
 free -m 2>/dev/null | sed -n 1,2p
 61M WORK/bin
-285M    WORK/act-go
+286M    WORK/act-go
 251M    WORK/gopath
 478M    WORK/gocache
 26M WORK
@@ -241,7 +241,7 @@ WORK/gopath/pkg/mod
 some avg10=0.00 avg60=0.00 avg300=0.00 total=3
 full avg10=0.00 avg60=0.00 avg300=0.00 total=3
                total        used        free      shared  buff/cache   available
-Mem:           15983        1436       11476          49        3463       14546
+Mem:           15700        1441       11197          47        3444       14259
 
 no cluster and no container were created, so there is no docker stats to take
 ## done: 0 check(s) failed
