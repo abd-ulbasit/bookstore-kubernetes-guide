@@ -80,7 +80,7 @@ reads that belongs to the API server is in
 says nothing of it. This chapter owns two things: checking claims against a
 recorded history, and fencing. The same failures return in controllers for
 external systems ([11.17](17-controllers-for-external-systems.md)) and in a stateful operator
-(11.18 <!-- link-later: 11.18 -->), which build on this chapter.
+([11.18](18-a-stateful-operator.md)), which build on this chapter.
 
 ## Mental model
 
