@@ -1,11 +1,19 @@
 name: security-scan
 
-# Runs every security scanner against the repo + uploads SARIF results to
-# the GitHub Security tab so findings surface as Code Scanning alerts.
-# Also writes a human-readable Markdown summary to the workflow run.
+# Runs the security scanners against the repo, uploads SARIF to the GitHub
+# Security tab and writes a Markdown summary to the workflow run.
 #
-# Triggers: every push to main, every PR touching scannable files, and
-# weekly on Mondays at 06:00 UTC (catches new CVEs against pinned tools).
+# What the Trivy jobs report (SECURITY-SCAN.md section 1 says why):
+#   * Security tab: CRITICAL and HIGH only. The filesystem scan leaves out the
+#     findings that .trivyignore.yaml accepts. The image scans also leave out
+#     vulnerabilities with no fixed version.
+#   * Run artifacts (trivy-full-*): every severity, unfixed included, no
+#     ignore file, as JSON, kept 30 days, with counts in the job summary.
+# This decides what is shown. It changes no gate.
+#
+# Triggers: pushes to main and pull requests that touch the examples, the
+# registry or this workflow, and weekly on Mondays at 06:00 UTC (catches new
+# CVEs against pinned tools).
 #
 # "Pinned" means pinned: every action is referenced by full commit SHA (the
 # trailing comment names the release), and every scanner by exact version:
@@ -26,10 +34,15 @@ on:
     branches: [main]
     paths:
       - 'full-guide/examples/**'
+      - '.trivyignore.yaml'
+      - '.github/scripts/trivy-counts.py'
       - '.github/workflows/security-scan.yml'
   pull_request:
     paths:
       - 'full-guide/examples/**'
+      - '.trivyignore.yaml'
+      - '.github/scripts/trivy-counts.py'
+      - '.github/workflows/security-scan.yml'
 
 permissions:
   contents: read   # write scopes are granted per job, below
@@ -51,6 +64,20 @@ jobs:
       contents: read
       security-events: write   # required to upload SARIF
       actions: read            # upload-sarif reads the run's metadata
+    env:
+      # Skipped by both filesystem passes. The .terraform/ provider blobs
+      # would dominate the report; they are gitignored anyway. The pipeline
+      # fixture is broken on purpose (07.03): a vulnerable dependency, a
+      # privileged Pod, fake tokens. bookstore-pipeline-check.yml proves the
+      # scanners still catch it. The gates' control fixtures
+      # (.github/scripts/gates/fixtures) are Deployments that break every core
+      # check on purpose. Skipping them does not blind the gate:
+      # static_gate.py scans them before it trusts any other result and exits
+      # 2 unless Trivy flags each one, and security-gates.yml runs that on
+      # every pull request. Listed here, they showed up as new HIGH alerts
+      # (KSV-0014, KSV-0118) and failed the PR's Trivy check. The capstone's
+      # vulnerable overlay is broken on purpose as well (05.10).
+      SKIP_DIRS: 'node_modules,.terraform,site,full-guide/examples/bookstore/ci/fixtures,.github/scripts/gates/fixtures,full-guide/examples/bookstore/security-lab/vulnerable'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,26 +100,20 @@ jobs:
           format: 'sarif'
           output: 'trivy-vuln.sarif'
           severity: 'CRITICAL,HIGH'
-          # Don't fail the build on findings — surface them; severity
+          # trivy-action drops `severity` when it writes SARIF unless this is
+          # exactly 'true'; without it every LOW and MEDIUM lands in the tab.
+          limit-severities-for-sarif: 'true'
+          # The accepted findings (the registry). Trivy does not load the file
+          # unasked. An entry closes its alert only if a `paths` glob matches
+          # the file Trivy reports: unlike the gates, Trivy does not treat a
+          # directory name as covering the files below it. gates-registry
+          # (security-gates.yml) fails an unsound, expired or unused entry.
+          trivyignores: '.trivyignore.yaml'
+          # Don't fail the build on findings; surface them. Severity
           # judgement happens in review.
           exit-code: '0'
           scanners: 'vuln,secret,misconfig'
-          # The .terraform/ provider blobs would dominate the report; they
-          # are gitignored anyway, so skip explicitly here too. The pipeline
-          # fixture is broken on purpose (07.03): a vulnerable dependency, a
-          # privileged Pod, fake tokens. bookstore-pipeline-check.yml proves
-          # the scanners still catch it, so the Security tab need not list it.
-          # The gates' own control fixtures (.github/scripts/gates/fixtures)
-          # are skipped for the same reason: they are Deployments that break
-          # every core check on purpose. Skipping them does not blind the
-          # gate. static_gate.py scans them before it trusts any other result
-          # and exits 2 unless Trivy flags each one, and security-gates.yml
-          # runs that on every pull request. Listed here, they showed up as
-          # new HIGH alerts (KSV-0014, KSV-0118) and failed the PR's Trivy
-          # check for findings that are the whole point of the files.
-          # The capstone's vulnerable overlay is broken on purpose as well
-          # (05.10).
-          skip-dirs: 'node_modules,.terraform,site,full-guide/examples/bookstore/ci/fixtures,.github/scripts/gates/fixtures,full-guide/examples/bookstore/security-lab/vulnerable'
+          skip-dirs: ${{ env.SKIP_DIRS }}
 
       - name: Upload Trivy SARIF to GitHub Security
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
@@ -100,6 +121,26 @@ jobs:
         with:
           sarif_file: 'trivy-vuln.sarif'
           category: trivy
+
+      # The complete result, with the Trivy and the database that the step
+      # above installed and downloaded. /dev/null is an empty ignore file.
+      - name: Complete result (all severities, nothing ignored)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          trivy fs --cache-dir "${GITHUB_WORKSPACE}/.cache/trivy" \
+            --skip-db-update --skip-check-update --ignorefile /dev/null \
+            --scanners vuln,secret,misconfig --skip-dirs "${SKIP_DIRS}" \
+            --format json --output "${RUNNER_TEMP}/trivy-full.json" .
+          python3 .github/scripts/trivy-counts.py filesystem \
+            "${RUNNER_TEMP}/trivy-full.json" >> "${GITHUB_STEP_SUMMARY}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: trivy-full-filesystem
+          path: ${{ runner.temp }}/trivy-full.json
+          retention-days: 30
+          if-no-files-found: error
 
   # ---- Built images: what actually ships ----
   #
@@ -109,8 +150,10 @@ jobs:
   # full-guide/examples is therefore BUILT here (locally on the runner, never
   # pushed), scanned with `trivy image`, and given a CycloneDX SBOM.
   #
-  # Report-only, like the fs scan: findings go to the Security tab and the
-  # SBOMs are run artifacts. A Dockerfile that no longer builds fails the
+  # Report-only, like the fs scan. The Security tab gets the CRITICAL and HIGH
+  # findings that have a fixed version, because a rebuild is what a reader or
+  # maintainer can do about an image. The complete result and the SBOMs are
+  # run artifacts. A Dockerfile that no longer builds fails the
   # job, which is a real defect worth surfacing. Discovery is the same
   # pattern as the Go modules below, so a new Dockerfile is covered when it
   # lands.
@@ -156,6 +199,7 @@ jobs:
           DIR: ${{ matrix.dir }}
         run: echo "name=$(printf '%s' "${DIR#full-guide/examples/}" | tr '/' '-')" >> "$GITHUB_OUTPUT"
       - name: Build (local only, never pushed)
+        id: build
         env:
           DIR: ${{ matrix.dir }}
           NAME: ${{ steps.name.outputs.name }}
@@ -169,6 +213,12 @@ jobs:
           format: 'sarif'
           output: 'image.sarif'
           severity: 'CRITICAL,HIGH'
+          limit-severities-for-sarif: 'true'
+          # No fixed version means no rebuild helps. Those stay in the
+          # complete result below. The registry is not passed here: its paths
+          # name repository files, and gates-registry checks each entry
+          # against the filesystem scan only.
+          ignore-unfixed: 'true'
           exit-code: '0'
       - name: SBOM (CycloneDX)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -184,6 +234,25 @@ jobs:
         with:
           sarif_file: 'image.sarif'
           category: image-${{ steps.name.outputs.name }}
+      - name: Complete result (all severities, unfixed included)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          NAME: ${{ steps.name.outputs.name }}
+        run: |
+          set -euo pipefail
+          trivy image --cache-dir "${GITHUB_WORKSPACE}/.cache/trivy" \
+            --skip-db-update --ignorefile /dev/null \
+            --format json --output "${RUNNER_TEMP}/trivy-full.json" \
+            "scan/${NAME}:ci"
+          python3 .github/scripts/trivy-counts.py "image ${NAME}" \
+            "${RUNNER_TEMP}/trivy-full.json" >> "${GITHUB_STEP_SUMMARY}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          name: trivy-full-image-${{ steps.name.outputs.name }}
+          path: ${{ runner.temp }}/trivy-full.json
+          retention-days: 30
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-${{ steps.name.outputs.name }}
@@ -375,11 +444,13 @@ jobs:
             echo
             printf '%s' "${MODULES:-[]}" | jq -r '.[] | "- `\(.)`"'
             echo
-            echo "Findings land in the [Security tab]"
-            echo "(https://github.com/${GITHUB_REPOSITORY}/security/code-scanning),"
-            echo "which is the live source of truth. \`SECURITY-SCAN.md\` is the"
-            echo "hand-written triage of which findings are accepted and why —"
-            echo "it is not auto-generated, and does not carry live counts."
+            echo "The [Security tab]"
+            echo "(https://github.com/${GITHUB_REPOSITORY}/security/code-scanning)"
+            echo "shows the CRITICAL and HIGH Trivy findings that the registry does"
+            echo "not accept, and for images only those with a fixed version. The"
+            echo "complete results are this run's \`trivy-full-*\` artifacts."
+            echo "\`SECURITY-SCAN.md\` is the hand-written triage of what is"
+            echo "accepted and why; it does not carry live counts."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Rolling failure issue. This workflow already ran weekly, but a weekly job
