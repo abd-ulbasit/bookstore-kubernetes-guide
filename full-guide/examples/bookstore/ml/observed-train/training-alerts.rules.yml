@@ -34,6 +34,11 @@ groups:
         expr: |
           sum by (job, rank) (rate(train_phase_seconds_total{phase="compute"}[30s]))
             / sum by (job, rank) (rate(train_steps_total[30s]))
+      # Mean seconds of data phase per step, per rank: the compute rule's twin for the loader.
+      - record: job_rank:train_data_seconds_per_step:ratio
+        expr: |
+          sum by (job, rank) (rate(train_phase_seconds_total{phase="data"}[30s]))
+            / sum by (job, rank) (rate(train_steps_total[30s]))
       - record: job:train_goodput:ratio
         expr: max by (job) (rate(train_steps_total[30s])) * max by (job) (train_reference_step_seconds)
       - record: job:train_mfu:ratio
@@ -53,7 +58,8 @@ groups:
         annotations:
           summary: "{{ $labels.pod }} of {{ $labels.job }} does not answer its scrape."
       - alert: TrainRankMissing
-        # The series is absent: fewer ranks report than the job was started with.
+        # Some ranks report and some do not: fewer than the job was started with. With no
+        # rank reporting the count has no series and this stays quiet; TrainJobGone covers that.
         expr: count by (job) (train_steps_total) < max by (job) (max_over_time(train_world_size[10m]))
         for: 30s
         labels:
@@ -86,6 +92,22 @@ groups:
           severity: warning
         annotations:
           summary: Ranks of {{ $labels.job }} spend most of each step in the all-reduce, and all compute alike.
+      - alert: TrainInputStraggler
+        # One rank's data phase takes far longer per step than the median rank's, and long in
+        # absolute terms (50 ms is a lab value). A slow local disk or mount on one node looks like
+        # this: compute is normal and the other ranks wait in the all-reduce, so
+        # TrainStraggler and TrainInputBound stay quiet and TrainCommunicationBound can fire.
+        expr: |
+          job_rank:train_data_seconds_per_step:ratio > 0.05
+          and
+          (job_rank:train_data_seconds_per_step:ratio
+             / on (job) group_left
+           quantile by (job) (0.5, job_rank:train_data_seconds_per_step:ratio) > 3)
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: Rank {{ $labels.rank }} spends {{ printf "%.2f" $value }} s per step in the data phase, far more than the median rank.
       - alert: TrainInputBound
         # The data phase is the larger part of the step: the loader starves the GPU.
         expr: quantile by (job) (0.5, job_rank_phase:train_phase_share:ratio{phase="data"}) > 0.4
@@ -102,6 +124,17 @@ groups:
           severity: critical
         annotations:
           summary: No rank of {{ $labels.job }} has finished a step for 30 s.
+      - alert: TrainJobGone
+        # No rank reports at all, though the job was started with some in the last 10 minutes: the
+        # Pods were deleted or all died. TrainRankMissing and TrainNoProgress read series that no
+        # longer exist, so only this one fires. A job that finishes normally trips it too; route it
+        # with the job's completion in mind.
+        expr: max by (job) (max_over_time(train_world_size[10m])) unless count by (job) (train_steps_total)
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: No rank of {{ $labels.job }} reports; it was started with {{ $value }} ranks.
       - alert: TrainCheckpointStale
         # The age of the newest checkpoint against three times the interval the job was given.
         expr: |

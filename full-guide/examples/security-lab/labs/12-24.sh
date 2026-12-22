@@ -13,8 +13,11 @@
 # node container, so no Pod gets NET_ADMIN), a starved input loader, an allocated-but-idle GPU
 # (the stub's utilisation joined to kube-state-metrics' GPU requests, then the Pod deleted), and a
 # hang (SIGSTOP on one rank, then the gloo timeout). The memory footprint is read in step 14, with
-# every Pod running, before the hang. The two deliberate failures are step 3 (a wrong unit test)
-# and the hang of step 15, which the script causes on purpose.
+# every Pod running, before the hang. The deliberate failures are step 3 (a wrong unit test), the
+# denied request of step 8 (a Pod outside the training group reads a rank's metrics port) and the
+# hang of step 15, which the script causes on purpose. The alerts of steps 9 and 15 are timed by
+# background pollers that start at the fault, so a latency is the time from the fault to the first
+# poll that saw the alert fire, to within about 2 seconds.
 #
 # The cluster. etcd runs with unsafe-no-fsync: the lab cluster is disposable and the disk may be
 # slow. Never set it on a cluster whose data you need. The script refuses to run if a kind
@@ -24,9 +27,12 @@
 # restricted with no exception, each under a default-deny NetworkPolicy. A kind node is a
 # container on the machine that runs kind, and the lab builds one image with Docker and loads it
 # into the node; step 11 runs `tc` inside that container with docker exec. Nothing reaches a cloud.
+# Run it only against a machine you own. Step 11 needs the sch_netem kernel module in the kernel
+# of the Docker host (a Docker Desktop or other VM kernel may lack it), and step 14 reads
+# /proc/pressure, which exists on Linux only.
 #
 # Tools. kind, kubectl and promtool are downloaded at a pinned release and checked against a
-# SHA-256 before use. Run it with the harness as cluster=none. About 25 minutes on a 4 vCPU
+# SHA-256 before use. Run it with the harness as cluster=none. About 13 minutes on a 4 vCPU
 # runner (the torch image build is the longest wait); a laptop with a loaded Docker VM needs longer.
 set +e
 
@@ -64,6 +70,7 @@ export PATH="$work/bin:$PATH"
 CREATED= PF=
 cleanup() {
   [ -n "$PF" ] && kill "$PF" >/dev/null 2>&1
+  [ -n "$WATCHERS" ] && kill $WATCHERS >/dev/null 2>&1
   [ -n "$CREATED" ] && kind delete cluster --name "$CLUSTER" >/dev/null 2>&1
   docker image rm "$IMG" >/dev/null 2>&1
   cd / && rm -rf "$work"
@@ -111,6 +118,14 @@ logged() { kubectl -n $NS logs "$1" | grep -q "$2"; }
 firing() { pq 'ALERTS{alertstate="firing"}' '[.data.result[] | .metric.alertname + (if .metric.rank then "(rank " + .metric.rank + ")" else "" end)] | unique | if length == 0 then "none" else join(", ") end'; }
 # until_fires NAME SECONDS: wait for the alert and say how long it took, counted from FAULT_T (set when the fault went in).
 until_fires() { local t0=${FAULT_T:-$SECONDS}; if wait_until "$2" alert_firing "$1"; then echo "$1 fired $((SECONDS-t0)) s after the fault"; else echo "$1 did NOT fire within $2 s of the fault"; fi; }
+# watch_alert NAME SECONDS T0 FROM OUT: in the background, poll for the alert from now on and write how long it took
+# to first be seen firing, counted from T0, to OUT. Polling starts at the fault, so each alert gets its own time.
+WATCHERS=
+watch_alert() { local n=$1 limit=$2 t0=$3 from=$4 out=$5; rm -f "$out"
+  ( if wait_until "$limit" alert_firing "$n"; then echo "$n fired $((SECONDS-t0)) s after $from" > "$out.tmp"; else echo "$n did NOT fire within $limit s of $from" > "$out.tmp"; fi; mv "$out.tmp" "$out" ) &
+  WATCHERS="$WATCHERS $!"; }
+watch_done() { local f; for f in "$@"; do [ -s "$f" ] || return 1; done; }
+outsider_done() { case "$(kubectl -n $NS get pod outsider -o jsonpath='{.status.phase}' 2>/dev/null)" in Succeeded|Failed) return 0 ;; *) return 1 ;; esac; }
 ns_yaml() { cat <<YAML
 apiVersion: v1
 kind: Namespace
@@ -138,6 +153,7 @@ spec:
   hostname: rank-$1
   subdomain: train
   restartPolicy: Never
+  serviceAccountName: train
   automountServiceAccountToken: false
   terminationGracePeriodSeconds: 5
   securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
@@ -170,6 +186,7 @@ kind: Pod
 metadata: {name: $1, namespace: $NS, labels: {app: gpu-holder}}
 spec:
   restartPolicy: Never
+  serviceAccountName: train
   automountServiceAccountToken: false
   terminationGracePeriodSeconds: 1
   securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
@@ -179,6 +196,40 @@ spec:
       command: ["python", "-B", "-c", "import time; time.sleep(100000)"]
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
       resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi, nvidia.com/gpu: 1}}
+---
+YAML
+}
+# The Pod of step 8's denied request: in the training namespace, outside the training group, with an egress allow of its own
+# (the ranks' Service name, DNS, the API server) so that only the ranks' ingress policy can stop it.
+outsider_pod() { cat <<YAML
+apiVersion: v1
+kind: Pod
+metadata: {name: outsider, namespace: $NS, labels: {app: outsider}}
+spec:
+  restartPolicy: Never
+  serviceAccountName: train
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 1
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: $PYBASE
+      command: ["python", "-B", "-c"]
+      args:
+        - |
+          import os, socket
+          def probe(label, host, port):
+              s = socket.socket(); s.settimeout(5)
+              try:
+                  s.connect((host, port)); print(label + ": connected")
+              except Exception as e:
+                  print(label + ": " + type(e).__name__)
+              finally:
+                  s.close()
+          probe("API server", os.environ["KUBERNETES_SERVICE_HOST"], int(os.environ["KUBERNETES_SERVICE_PORT"]))
+          probe("rank-0 metrics port", "rank-0.train.$NS.svc.cluster.local", 9100)
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
 ---
 YAML
 }
@@ -200,7 +251,7 @@ CMD
 
 echo '## part A: the alert rules, proven without a GPU or a cluster'
 cp "$OT"/*.yml "$OT"/*.yaml .
-echo '## step 2: promtool checks the rules, then runs the unit tests (a straggler, the network, the input, a hang, a missing rank, a stale checkpoint, goodput, MFU, an idle GPU)'
+echo '## step 2: promtool checks the rules, then runs the unit tests (a straggler, the network, the input, a hang, a missing rank, a stale checkpoint, goodput, MFU, a slow loader on one rank, a job that is gone, an idle GPU)'
 run <<'CMD'
 promtool check rules training-alerts.rules.yml gpu-efficiency.rules.yml
 promtool test rules training-alerts.test.yaml gpu-efficiency.test.yaml
@@ -280,6 +331,25 @@ spec:
       ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
 ---
 apiVersion: v1
+kind: ServiceAccount
+metadata: {name: train, namespace: $NS}
+automountServiceAccountToken: false   # the ranks and the GPU Pods call no API; nothing uses the namespace's default account
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: outsider-egress, namespace: $NS}
+spec:
+  podSelector: {matchLabels: {app: outsider}}
+  policyTypes: [Egress]
+  egress:
+    - to: [$DNS]
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to: [{podSelector: {matchLabels: {app: train}}}]
+      ports: [{protocol: TCP, port: 9100}]
+    - to: [{ipBlock: {cidr: $API_IP/32}}]
+      ports: [{protocol: TCP, port: 6443}]
+---
+apiVersion: v1
 kind: Service
 metadata: {name: train, namespace: $NS}
 spec: {clusterIP: None, selector: {app: train}, ports: [{name: metrics, port: 9100}]}
@@ -300,8 +370,8 @@ metadata: {name: prometheus, namespace: $OBS}
 spec:
   podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}
   policyTypes: [Ingress, Egress]
-  ingress:
-    - {}
+  # No ingress rule: nothing in the cluster may open a connection to Prometheus. The lab reaches it with
+  # kubectl port-forward, which runs inside the Pod's own network namespace and is not subject to the policy.
   egress:
     - to: [$DNS]
       ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
@@ -494,18 +564,32 @@ echo "alerts firing: $(firing)"
 CMD
 check "the three ranks are scraped" three_scraped
 
+echo '## step 8, continued (deliberate): a Pod outside the training group tries a rank'"'"'s metrics port'
+outsider_pod > outsider.yaml
+run <<'CMD'
+kubectl apply -f outsider.yaml | sed 's/ created//'
+CMD
+wait_until 180 outsider_done
+run <<'CMD'
+kubectl -n "$NS" logs outsider
+CMD
+check "a Pod outside the training group cannot open a rank's metrics port" logged outsider "rank-0 metrics port: TimeoutError"
+check "the same Pod does reach the API server, so its own network works" logged outsider "API server: connected"
+kubectl -n $NS delete pod outsider --wait=false >/dev/null 2>&1
+
 echo '## step 9: two Pods ask for a GPU (the node advertises two it does not have); the stub says one of them is idle from now on'
 { gpu_pod gpu-busy; gpu_pod idle-notebook; } > gpupods.yaml
 kubectl apply -f gpupods.yaml >/dev/null
 kubectl -n $NS wait --for=condition=Ready pod/gpu-busy pod/idle-notebook --timeout=120s >/dev/null 2>&1
 wait_until 90 gpu_requests_seen
 IDLE_T=$SECONDS
+watch_alert GPUAllocatedIdle 480 $IDLE_T "the ConfigMap edit" idle-fired.txt
 kubectl -n $OBS get configmap dcgm-exporter-stub -o json | python3 -I -c 'import json,re,sys; d=json.load(sys.stdin); d["data"]["metrics.txt"]=re.sub(r"(DCGM_FI_DEV_GPU_UTIL_RATIO\{gpu=\"1\"[^\n]*\}) 0\.35", r"\1 0.01", d["data"]["metrics.txt"]); json.dump(d, sys.stdout)' | kubectl replace -f - >/dev/null
 run <<'CMD'
 kubectl -n "$NS" get pods -l app=gpu-holder -o custom-columns=NAME:.metadata.name,GPU:.spec.containers[0].resources.limits.nvidia\\.com/gpu
 pq 'kube_pod_container_resource_requests{resource="nvidia_com_gpu"}' '.data.result[] | "\(.metric.namespace)/\(.metric.pod) requests \(.value[1]) \(.metric.resource)"' | sort
 CMD
-echo "the kubelet refreshes the stub's mounted ConfigMap within about a minute and the rule averages two minutes, so the alert is read in step 13"; echo
+echo "the kubelet refreshes the stub's mounted ConfigMap within about a minute and the rule averages two minutes, so the alert is read in step 13; a background poller times it from the edit"; echo
 
 echo '## step 10: a slow node: rank 1 loses three quarters of its CPU, in place (no restart); the others wait for it'
 FAULT_T=$SECONDS
@@ -568,7 +652,9 @@ wait_until 240 all_clear TrainInputBound TrainGoodputLow
 echo "the delay is removed; alerts firing: $(firing)"; echo
 
 echo '## step 13: the allocated-but-idle GPU: the stub reports 1 percent on the GPU of idle-notebook, 92 percent on the other'
-FAULT_T=$IDLE_T until_fires GPUAllocatedIdle 300
+echo "step 13 starts $((SECONDS-IDLE_T)) s after the edit of the stub's ConfigMap"
+wait_until 480 watch_done idle-fired.txt
+cat idle-fired.txt
 run <<'CMD'
 pq 'DCGM_FI_DEV_GPU_UTIL_RATIO' '.data.result | sort_by(.metric.gpu)[] | "gpu \(.metric.gpu) held by \(.metric.namespace)/\(.metric.pod): \(.value[1])"'
 pq 'ALERTS{alertname="GPUAllocatedIdle"}' '.data.result[] | "\(.metric.alertname) \(.metric.alertstate) gpu=\(.metric.gpu) pod=\(.metric.namespace)/\(.metric.pod)"'
@@ -585,7 +671,7 @@ CMD
 echo '## step 14: the footprint, with every pod running (before the hang)'
 run <<'CMD'
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' "$NODE"
-cat /proc/pressure/memory
+cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure on this host (Linux only)"
 docker exec "$NODE" sh -c 'cat /sys/fs/cgroup/memory.peak' | awk '{printf "the node container peak: %.0f MiB\n", $1/1048576}'
 docker exec "$NODE" awk '$1 == "anon" || $1 == "file" || $1 == "kernel" {printf "the node container now: %s %.0f MiB\n", $1, $2/1048576}' /sys/fs/cgroup/memory.stat
 docker exec "$NODE" crictl stats -o json | jq -r '[.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p12-24-")) | {n: (.attributes.labels["io.kubernetes.pod.name"] | sub("-[0-9a-f]{9,10}-[a-z0-9]{5}$"; "") | sub("-[a-z0-9]{5}$"; "")), m: (.memory.workingSetBytes.value | tonumber)}] | (sort_by(.n)[] | "\(.n): \(.m / 1048576 | round) MiB working set"), "the lab pods together: \(map(.m) | add / 1048576 | round) MiB"'
@@ -595,9 +681,10 @@ FAULT_T=$SECONDS
 run <<'CMD'
 kubectl -n "$NS" exec rank-1 -- sh -c 'kill -STOP $(cat /tmp/worker.pid); grep State /proc/$(cat /tmp/worker.pid)/status'
 CMD
-until_fires TrainNoProgress 240
-until_fires TrainRankScrapeFailing 60
-until_fires TrainCheckpointStale 120
+for a in TrainNoProgress TrainRankScrapeFailing TrainCheckpointStale TrainJobGone; do watch_alert $a 400 $FAULT_T "the stop" "fired-$a.txt"; done
+wait_until 240 watch_done fired-TrainNoProgress.txt fired-TrainRankScrapeFailing.txt fired-TrainCheckpointStale.txt
+echo "each alert is timed by its own poller, started at the stop:"
+cat fired-TrainNoProgress.txt fired-TrainRankScrapeFailing.txt fired-TrainCheckpointStale.txt
 run <<'CMD'
 echo "steps per second:"; byrank 'sum by (rank) (rate(train_steps_total[30s]))'
 echo "training goodput:"; pq 'job:train_goodput:ratio' '.data.result[0].value[1] | tonumber * 1000 | round / 1000'
@@ -611,10 +698,12 @@ kubectl -n "$NS" get pods -l app=train -o custom-columns=NAME:.metadata.name,PHA
 kubectl -n "$NS" logs rank-0 | tail -n 1 | sed -E 's/^t=[0-9.]+ //; s#\[[^]]*/gloo/#[gloo/#'
 kubectl -n "$NS" logs rank-2 | tail -n 1 | sed -E 's/^t=[0-9.]+ //; s#\[[^]]*/gloo/#[gloo/#'
 CMD
-sleep 40
+wait_until 240 watch_done fired-TrainJobGone.txt
+cat fired-TrainJobGone.txt
 run <<'CMD'
 echo "alerts firing: $(firing)"
 CMD
+check "TrainJobGone fires once no rank reports, though TrainRankMissing and TrainNoProgress cannot" alert_firing TrainJobGone
 check "the gloo timeout ended the job on the ranks that were not stopped" logged rank-0 "Timed out waiting"
 
 echo "failed checks: $FAILS"
