@@ -59,6 +59,9 @@ esac
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
+# Pin the checked context: every kubectl below, and the EXIT trap, goes to this
+# cluster even if the kubeconfig's current context changes during the run.
+kubectl() { command kubectl --context "$ctx" "$@"; }
 for t in jq openssl awk; do command -v "$t" >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
 work=$(mktemp -d)
 cleanup() { "$K" delete ns "$NS" --wait=false >/dev/null 2>&1; rm -rf "$work"; }
