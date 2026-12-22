@@ -1,7 +1,7 @@
 # Runner recording for 07-delivery/09-ci-engines-jenkins-and-gitlab.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50908147940 (attempt 1)
-# Commit: 6337971a2ac1e5b9b0fe8f249d7c6938f4a25143
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51008737936 (attempt 1)
+# Commit: dffbd28f5cd7586ed95099c3a3c24913c874fc41
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -17,7 +17,7 @@
 ## step 1: the cluster, and a host that lets a rootless builder create a user namespace
 $ kubectl get nodes
 NAME                      STATUS   ROLES           AGE   VERSION
-bookstore-control-plane   Ready    control-plane   36s   v1.37.0
+bookstore-control-plane   Ready    control-plane   39s   v1.37.0
 
 $ kubectl version -o json | jq -r '"server " + .serverVersion.gitVersion'
 server v1.37.0
@@ -81,8 +81,8 @@ pod/probe-noesc created
 
 $ kubectl -n p07-09-builds get pods -l app=builder-probe
 NAME          READY   STATUS      RESTARTS   AGE
-probe-esc     0/1     Completed   0          10s
-probe-noesc   0/1     Error       0          9s
+probe-esc     0/1     Completed   0          7s
+probe-noesc   0/1     Error       0          7s
 
 $ echo "--- probe-esc (allowPrivilegeEscalation true)"; kubectl -n p07-09-builds logs probe-esc | head -5
 --- probe-esc (allowPrivilegeEscalation true)
@@ -107,14 +107,14 @@ NAMESPACE: p07-09-jenkins
 STATUS: deployed
 REVISION: 1
 
-helm returned 36 seconds after the install started
+helm returned 47 seconds after the install started
 
 $ kubectl -n p07-09-jenkins get pods,pvc
 NAME              READY   STATUS    RESTARTS   AGE
-pod/j-jenkins-0   2/2     Running   0          40s
+pod/j-jenkins-0   2/2     Running   0          49s
 
 NAME                              STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
-persistentvolumeclaim/j-jenkins   Bound    pvc-03d85fe8-4fd5-4f2b-bedb-9ea4e0abd60b   2Gi        RWO            standard       <unset>                 40s
+persistentvolumeclaim/j-jenkins   Bound    pvc-9dd5a80b-871a-4919-b91e-68fba6076813   2Gi        RWO            standard       <unset>                 49s
 
 $ kubectl -n p07-09-jenkins get pod j-jenkins-0 -o json | jq -r '.spec.containers[] | "\(.name): image \(.image | split("@")[1][0:19])... readOnlyRootFilesystem=\(.securityContext.readOnlyRootFilesystem) allowPrivilegeEscalation=\(.securityContext.allowPrivilegeEscalation) seccomp=\(.securityContext.seccompProfile.type) drop=\(.securityContext.capabilities.drop // [] | join(","))"'
 jenkins: image sha256:4d85f6cf5a89... readOnlyRootFilesystem=true allowPrivilegeEscalation=false seccomp=RuntimeDefault drop=ALL
@@ -180,23 +180,23 @@ from p07-09-jenkins (deliberate, no allow rule): HTTP 000
 ## step 9: a build: an agent Pod appears, runs four stages and is removed
 trigger: HTTP 201
 
-t=5s agent Pods in p07-09-builds: catalog-ci-1-1szdp-kbtk7-klg3x Pending
-t=13s agent Pods in p07-09-builds: catalog-ci-1-1szdp-kbtk7-klg3x Running
-build 1 finished: SUCCESS after 77 seconds
-memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp 96 MiB, go 502 MiB, buildkit 775 MiB
-the kind node container (docker stats working set), highest sample while the agent Pod ran: 2208 MiB
+t=4s agent Pods in p07-09-builds: catalog-ci-1-vwd9w-89tkt-x7bs8 Pending
+t=13s agent Pods in p07-09-builds: catalog-ci-1-vwd9w-89tkt-x7bs8 Running
+build 1 finished: SUCCESS after 90 seconds
+memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp 78 MiB, go 458 MiB, buildkit 759 MiB
+the kind node container (docker stats working set), highest sample while the agent Pod ran: 2168 MiB
 
 $ grep -E 'checked out|^\[Pipeline\] \{ \(|ok[[:space:]]+github|coverage:|built: sha256|registry says|Finished:' console.txt | cut -c1-150
 [Pipeline] { (checkout)
 + git log -1 --format=checked out %h
 checked out 9785fb0
 [Pipeline] { (test)
-ok      github.com/bookstore/catalog    0.004s  coverage: 6.2% of statements
+ok      github.com/bookstore/catalog    0.005s  coverage: 6.2% of statements
 [Pipeline] { (build and push)
-+ echo 'built: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f'
-built: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
++ echo 'built: sha256:561f6322c377a2abca98e06d088e97341a8ca346823ef9f3f716acba548ee099'
+built: sha256:561f6322c377a2abca98e06d088e97341a8ca346823ef9f3f716acba548ee099
 [Pipeline] { (record the digest)
-registry says: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
+registry says: sha256:561f6322c377a2abca98e06d088e97341a8ca346823ef9f3f716acba548ee099
 Finished: SUCCESS
 
 check: the pipeline succeeded: ok
@@ -206,10 +206,10 @@ No resources found in p07-09-builds namespace.
 
 ## step 10: the digest: the build's artifact, and the registry read independently
 $ echo "artifact digest.txt: $(cat digest-artifact.txt)"
-artifact digest.txt: sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
+artifact digest.txt: sha256:561f6322c377a2abca98e06d088e97341a8ca346823ef9f3f716acba548ee099
 
 $ echo "registry manifest:   $(cat digest-registry.txt)"
-registry manifest:   sha256:d033f92fb2eaee7ff4d0149c1061c64588ee07af9088cd2fd6288baa2c2ddc1f
+registry manifest:   sha256:561f6322c377a2abca98e06d088e97341a8ca346823ef9f3f716acba548ee099
 
 $ curl -s -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/_catalog
 {"repositories":["bookstore/catalog"]}
@@ -219,29 +219,227 @@ $ curl -s -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/bookstore
 
 check: the artifact and the registry agree on one digest: ok
 
-## step 11: deliberate: the controller's identity creates a privileged Pod in the agent namespace, before and after a policy
+## step 11: deliberate: privileged Pods in the agent namespace before and after an admission policy, the probes, and a second build under it
 # before the policy: the privileged namespace admits a privileged hostPath Pod from the controller's ServiceAccount
 $ kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f evil.yaml
 Warning: would violate PodSecurity "baseline:latest": host namespaces (hostNetwork=true), hostPath volumes (volume "host"), privileged (container "c" must not set securityContext.privileged=true)
 pod/evil created (server dry run)
 
+# also before it: a Pod that breaks a rule, a namespace with no level and one that is already privileged
+$ kubectl apply -f legacy.yaml 2>&1 | grep -v '^Warning'
+pod/legacy created
+
+$ ns_json p07-09-other "" | kubectl create -f -
+namespace/p07-09-other created
+
+$ ns_json p07-09-old privileged | kubectl create -f -
+namespace/p07-09-old created
+
+# the policy's builder digest must be the one BUILDKIT pins; if not, nothing is applied
+the builder digest in vap.yaml equals the one in BUILDKIT
+
 $ kubectl apply -f vap.yaml
 validatingadmissionpolicy.admissionregistration.k8s.io/p07-09-agent-pods created
 validatingadmissionpolicybinding.admissionregistration.k8s.io/p07-09-agent-pods created
+validatingadmissionpolicy.admissionregistration.k8s.io/p07-09-privileged-namespaces created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/p07-09-privileged-namespaces created
+
+# the cluster's copy of the builder digest the policy compares
+$ kubectl get validatingadmissionpolicy p07-09-agent-pods -o jsonpath='{.spec.variables[0].expression}{"\n"}'
+'@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585'
 
 # after the policy: refused for the same identity, and the builder's own shape still passes
 $ kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f evil.yaml 2>&1 | cut -c1-400
 Warning: would violate PodSecurity "baseline:latest": host namespaces (hostNetwork=true), hostPath volumes (volume "host"), privileged (container "c" must not set securityContext.privileged=true)
-The pods "evil" is invalid: : ValidatingAdmissionPolicy 'p07-09-agent-pods' with binding 'p07-09-agent-pods' denied request: agent Pods may not use the host network
+Error from server (Forbidden): error when creating "evil.yaml": pods "evil" is forbidden: ValidatingAdmissionPolicy 'p07-09-agent-pods' with binding 'p07-09-agent-pods' denied request: agent Pods may not use the host network
 
 $ kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f probe-esc.yaml 2>&1 | grep -v '^Warning'
 pod/probe-esc created (server dry run)
 
 check: the policy refuses the privileged hostPath Pod: ok
 
+# two real Pods that meet every rule, created by the controller's identity, so the ephemeral and update probes have a target
+$ kubectl create --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f target.json
+pod/target created
+
+$ kubectl create --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f target2.json
+pod/target2 created
+
+$ kubectl -n p07-09-builds wait --for=condition=Ready pod/target pod/target2 --timeout=150s
+pod/target condition met
+pod/target2 condition met
+
+# the probes: name, expected, observed. Server dry runs as the controller's identity (patches and labels as the cluster admin: the policy does not look at who asks).
+# A denial must carry the message of the rule it tests, or the probe counts as a miss.
+name                            expected  observed
+# the shapes the policy must admit
+plain-restricted                admitted  admitted
+builder-probe-esc               admitted  admitted
+builder-noesc                   admitted  admitted
+agent-pod-of-build-1            admitted  admitted
+seccomp-on-container-only       admitted  admitted
+nonroot-on-container-only       admitted  admitted
+seccomp-localhost               admitted  admitted
+apparmor-localhost-pod          admitted  admitted
+apparmor-localhost-container    admitted  admitted
+apparmor-annotation-runtime     admitted  admitted
+apparmor-annotation-localhost   admitted  admitted
+selinux-container-t             admitted  admitted
+safe-sysctl                     admitted  admitted
+ports-probes-hooks-no-host      admitted  admitted
+init-sidecar-always             admitted  admitted
+builder-duplicate-caps          admitted  admitted
+builder-mirrored-host           admitted  admitted
+ephemeral-restricted            admitted  admitted
+ephemeral-inherits-pod          admitted  admitted
+ephemeral-container-only        admitted  admitted
+update-label-on-running-pod     admitted  admitted
+ns-create-unlabelled            admitted  admitted
+ns-relabel-builds               admitted  admitted
+ns-update-old-privileged        admitted  admitted
+# the lab's own evil Pod, and the old name-based exceptions
+evil-from-the-lab               denied    denied: agent Pods may not use the host network
+impostor-name-seccomp           denied    denied: seccomp must be RuntimeDefault or Localhost, the pinned builder 
+impostor-name-apparmor          denied    denied: AppArmor may not be Unconfined, the pinned builder excepted
+impostor-name-caps              denied    denied: no capability may be added, the pinned builder excepted
+impostor-name-escalation        denied    denied: allowPrivilegeEscalation must be false, the pinned builder excep
+impostor-full-builder-shape     denied    denied: seccomp must be RuntimeDefault or Localhost, the pinned builder 
+impostor-other-digest           denied    denied: seccomp must be RuntimeDefault or Localhost, the pinned builder 
+impostor-tag-without-digest     denied    denied: seccomp must be RuntimeDefault or Localhost, the pinned builder 
+pinned-image-other-name         denied    denied: seccomp must be RuntimeDefault or Localhost, the pinned builder 
+pinned-other-name-caps          denied    denied: no capability may be added, the pinned builder excepted
+pinned-image-in-init            denied    denied: seccomp must be RuntimeDefault or Localhost, the pinned builder 
+pinned-in-init-caps             denied    denied: no capability may be added, the pinned builder excepted
+# Pod-level fields
+podlevel-seccomp-unconfined     denied    denied: the Pod-level seccomp profile may not be Unconfined
+podlevel-seccomp-unconf-bldr    denied    denied: the Pod-level seccomp profile may not be Unconfined
+podlevel-apparmor-unconfined    denied    denied: the Pod-level AppArmor profile may not be Unconfined
+hostnetwork                     denied    denied: agent Pods may not use the host network
+hostpid                         denied    denied: agent Pods may not use the host PID namespace
+hostipc                         denied    denied: agent Pods may not use the host IPC namespace
+hostpath-volume                 denied    denied: agent Pods may not mount host paths
+unsafe-sysctl                   denied    denied: agent Pods may set only the safe sysctls
+selinux-custom-type             denied    denied: SELinux: only the standard container types, and no user or role
+selinux-pod-user                denied    denied: SELinux: only the standard container types, and no user or role
+selinux-container-type          denied    denied: SELinux: only the standard container types, and no user or role
+selinux-container-role          denied    denied: SELinux: only the standard container types, and no user or role
+selinux-init-type               denied    denied: SELinux: only the standard container types, and no user or role
+podlevel-runasuser-0            denied    denied: no container may run as user 0
+podlevel-no-runasnonroot        denied    denied: every container needs runAsNonRoot true, its own or the Pod's
+apparmor-annotation-uncnfd      denied    denied: an AppArmor annotation may name only runtime/default or localhos
+# container-level fields
+hostport                        denied    denied: agent containers may not use host ports
+hostport-init                   denied    denied: agent containers may not use host ports
+apparmor-field-unconfined       denied    denied: AppArmor may not be Unconfined, the pinned builder excepted
+procmount-unmasked              denied    denied: agent containers may not unmask /proc
+plain-privileged                denied    denied: agent containers may not be privileged
+plain-add-sys-admin             denied    denied: no capability may be added, the pinned builder excepted
+plain-add-net-bind-service      denied    denied: no capability may be added, the pinned builder excepted
+plain-escalation-true           denied    denied: allowPrivilegeEscalation must be false, the pinned builder excep
+plain-escalation-unset          denied    denied: allowPrivilegeEscalation must be false, the pinned builder excep
+plain-not-dropping-all          denied    denied: agent containers must drop ALL capabilities
+plain-runasuser-0               denied    denied: no container may run as user 0
+plain-runasnonroot-false        denied    denied: every container needs runAsNonRoot true, its own or the Pod's
+plain-seccomp-unset             denied    denied: seccomp must be RuntimeDefault or Localhost, the pinned builder 
+windows-hostprocess             denied    denied: agent containers may not be HostProcess containers
+hostprocess-container-only      denied    denied: agent containers may not be HostProcess containers
+hostprocess-pod-only            denied    denied: agent containers may not be HostProcess containers
+liveness-probe-host             denied    denied: agent containers may not set a host in a probe or a lifecycle ho
+startup-probe-host              denied    denied: agent containers may not set a host in a probe or a lifecycle ho
+prestop-hook-host               denied    denied: agent containers may not set a host in a probe or a lifecycle ho
+poststart-hook-tcp-host         denied    denied: agent containers may not set a host in a probe or a lifecycle ho
+init-sidecar-readiness-host     denied    denied: agent containers may not set a host in a probe or a lifecycle ho
+# the builder may do less than its name suggests
+builder-add-chown               denied    denied: the pinned builder may add only SETUID and SETGID
+builder-add-sys-admin           denied    denied: the pinned builder may add only SETUID and SETGID
+builder-privileged              denied    denied: agent containers may not be privileged
+builder-runasuser-0             denied    denied: no container may run as user 0
+builder-no-runasnonroot         denied    denied: every container needs runAsNonRoot true, its own or the Pod's
+builder-not-dropping-all        denied    denied: agent containers must drop ALL capabilities
+builder-hostpid                 denied    denied: agent Pods may not use the host PID namespace
+builder-plus-plain-sidecar      denied    denied: seccomp must be RuntimeDefault or Localhost, the pinned builder 
+# init containers and ephemeral containers (patched as the cluster admin: the policy does not look at who asks)
+init-privileged                 denied    denied: agent containers may not be privileged
+ephemeral-privileged            denied    denied: agent containers may not be privileged
+ephemeral-named-buildkit        denied    denied: seccomp must be RuntimeDefault or Localhost, the pinned builder 
+ephemeral-buildkit-caps         denied    denied: no capability may be added, the pinned builder excepted
+ephemeral-no-security           denied    denied: agent containers must drop ALL capabilities
+ephemeral-seccomp-unconf        denied    denied: seccomp must be RuntimeDefault or Localhost, the pinned builder 
+ephemeral-apparmor-unconf       denied    denied: AppArmor may not be Unconfined, the pinned builder excepted
+ephemeral-runasuser-0           denied    denied: no container may run as user 0
+ephemeral-nonroot-false         denied    denied: every container needs runAsNonRoot true, its own or the Pod's
+ephemeral-selinux-type          denied    denied: SELinux: only the standard container types, and no user or role
+ephemeral-add-sys-ptrace        denied    denied: no capability may be added, the pinned builder excepted
+ephemeral-no-seccomp-c          denied    denied: seccomp must be RuntimeDefault or Localhost, the pinned builder 
+ephemeral-no-nonroot-c          denied    denied: every container needs runAsNonRoot true, its own or the Pod's
+# a Pod that predates the policy
+update-label-on-old-violator    denied    denied: agent Pods may not use the host PID namespace
+delete-of-old-violator          admitted  admitted
+# the namespaces policy
+ns-create-privileged            denied    denied: only p07-09-builds may be labelled enforce=privileged
+ns-label-other-privileged       denied    denied: only p07-09-builds may be labelled enforce=privileged
+# what the policy does not look at: the pinned image with any command, a node name, a priority class, group 0, any token audience
+limit-builder-command           admitted  admitted
+limit-nodename                  admitted  admitted
+limit-priority-class            admitted  admitted
+limit-group-0                   admitted  admitted
+limit-projected-token           admitted  admitted
+
+check: the ephemeral container probes left no ephemeral container on the Pods: ok
+
+# the namespace name label cannot be forged: relabelling another namespace with the builds name changes nothing
+$ kubectl label ns p07-09-other kubernetes.io/metadata.name=p07-09-builds --overwrite
+namespace/p07-09-other labeled
+
+$ kubectl get ns p07-09-other -o jsonpath='{.metadata.labels.kubernetes\.io/metadata\.name}{"\n"}'
+p07-09-other
+
+check: the namespace name label is still the namespace's own: ok
+
+probes: 103; matched, message included: 103
+check: every probe matched its expectation (misses: none): ok
+
+# the probe Pods are removed, then a second build: its agent Pod is created with the policy in force
+$ kubectl -n p07-09-builds delete pod legacy target target2 --now --wait=true
+pod "legacy" deleted from p07-09-builds namespace
+pod "target" deleted from p07-09-builds namespace
+pod "target2" deleted from p07-09-builds namespace
+
+trigger: HTTP 201
+
+t=0s agent Pods in p07-09-builds: catalog-ci-2-77dtp-rrp6s-765dw Running
+build 2 finished: SUCCESS after 72 seconds
+
+$ grep -E 'checked out|ok[[:space:]]+github|built: sha256|registry says|Finished:' console2.txt | cut -c1-150
++ git log -1 --format=checked out %h
+checked out 9785fb0
+ok      github.com/bookstore/catalog    0.005s  coverage: 6.2% of statements
++ echo 'built: sha256:9b90d6efd224aa0587a2fcd56f619f6f093cb7fde593bd56265c5ecf5e96ccee'
+built: sha256:9b90d6efd224aa0587a2fcd56f619f6f093cb7fde593bd56265c5ecf5e96ccee
+registry says: sha256:9b90d6efd224aa0587a2fcd56f619f6f093cb7fde593bd56265c5ecf5e96ccee
+Finished: SUCCESS
+
+# the agent Pod of build 2, as the API server stored it: the fields the policy reads
+$ jq -r 'def v(x; d): x | if . == null then d else . end; "Pod: hostNetwork=\(v(.spec.hostNetwork; false)) hostPID=\(v(.spec.hostPID; false)) hostIPC=\(v(.spec.hostIPC; false)) seccomp=\(v(.spec.securityContext.seccompProfile.type; "unset")) runAsNonRoot=\(v(.spec.securityContext.runAsNonRoot; "unset")) hostPath volumes=\([.spec.volumes[]? | select(.hostPath)] | length)", (.spec.containers[] | "\(.name): image=\(.image | split("@")[1][0:19])... seccomp=\(v(.securityContext.seccompProfile.type; "Pod")) apparmor=\(v(.securityContext.appArmorProfile.type; "none")) escalation=\(v(.securityContext.allowPrivilegeEscalation; "unset")) runAsNonRoot=\(v(.securityContext.runAsNonRoot; "Pod")) drop=\(v(.securityContext.capabilities.drop; []) | join(",")) add=\(v(.securityContext.capabilities.add; []) | join(",") | if . == "" then "none" else . end)")' agent-2.json
+Pod: hostNetwork=false hostPID=false hostIPC=false seccomp=RuntimeDefault runAsNonRoot=true hostPath volumes=0
+jnlp: image=sha256:347facce94e4... seccomp=RuntimeDefault apparmor=none escalation=false runAsNonRoot=true drop=ALL add=none
+go: image=sha256:e48d0fb2a2d1... seccomp=RuntimeDefault apparmor=none escalation=false runAsNonRoot=true drop=ALL add=none
+buildkit: image=sha256:0d706fe3ed56... seccomp=Unconfined apparmor=Unconfined escalation=true runAsNonRoot=true drop=ALL add=SETUID,SETGID
+
+agent Pod of build 2 created: 2026-12-22T08:33:09Z; policy binding created: 2026-12-22T08:32:45Z
+check: build 2 succeeded: ok
+
+check: the agent Pod of build 2 was created after the policy: ok
+
+$ kubectl -n p07-09-builds get pods
+No resources found in p07-09-builds namespace.
+
+$ curl -s -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/bookstore/catalog/tags/list
+{"name":"bookstore/catalog","tags":["b1","b2"]}
+
 ## step 12: operations: back up the controller's home volume, and what the backup holds
 $ ls -l jenkins-home.tgz | awk '{print "backup bytes: " $5}'
-backup bytes: 27293
+backup bytes: 47861
 
 $ tar -tzf jenkins-home.tgz | grep -E '^(config.xml|jobs/catalog-ci/(config.xml|builds/1/build.xml)|secrets/(master.key|hudson.util.Secret))$'
 config.xml
@@ -261,8 +459,8 @@ $ gitlab-ci-local --version
 4.79.1
 
 $ (cd pipeline && gitlab-ci-local --list 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g')
-parsing and downloads finished in 44 ms.
-json schema validated in 173 ms
+parsing and downloads finished in 58 ms.
+json schema validated in 203 ms
 name             description  stage   when        allow_failure  environment  needs
 dockerfile-lint               verify  on_success  false                       []
 secrets                       verify  on_success  false                       []
@@ -273,32 +471,32 @@ smoke                         build   on_success  false                       [b
 deploy-staging                deploy  manual      true           staging      [smoke]
 
 ## step 15: the whole pipeline, jobs in Docker containers, two at a time
-gitlab-ci-local exit code 0 after 87 seconds
+gitlab-ci-local exit code 0 after 93 seconds
 
 $ grep -E 'starting|finished|PASS|FAIL|coverage:|catalog: OK|no leaks' gcl-run.txt | cut -c1-160 | head -40
-parsing and downloads finished in 46 ms.
-secrets         starting ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f (verify)
+parsing and downloads finished in 51 ms.
 dockerfile-lint starting ghcr.io/hadolint/hadolint@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 (verify)
-secrets         > 10:07PM INF no leaks found
-dockerfile-lint finished in 6.17 s
-secrets         finished in 6.24 s
+secrets         starting ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f (verify)
+secrets         > 8:35AM INF no leaks found
+dockerfile-lint finished in 5.95 s
+secrets         finished in 5.95 s
 vet             starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (verify)
-vet             finished in 26 s
+vet             finished in 30 s
 unit            starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (test)
-unit            > ok    github.com/bookstore/catalog    0.016s  coverage: 6.2% of statements
-unit            finished in 23 s
+unit            > ok    github.com/bookstore/catalog    0.013s  coverage: 6.2% of statements
+unit            finished in 26 s
 build           starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (build)
-build           finished in 20 s
+build           finished in 23 s
 smoke           starting alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 (build)
 smoke           > dist/catalog: OK
-smoke           finished in 5.06 s
+smoke           finished in 4.42 s
  PASS  dockerfile-lint
  PASS  secrets        
  PASS  vet            
  PASS  unit            6.2% coverage
  PASS  build          
  PASS  smoke          
-pipeline finished in 1.44 min
+pipeline finished in 1.56 min
 
 check: gitlab-ci-local exited 0 and every job finished: ok
 
@@ -313,32 +511,32 @@ coverage.txt
 
 $ (cd pipeline && gitlab-ci-local --variable CI_DEFAULT_BRANCH=main deploy-staging 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -E 'would roll|PASS|FAIL')
 deploy-staging $ echo "would roll $CI_COMMIT_SHORT_SHA out to $CI_ENVIRONMENT_NAME"
-deploy-staging > would roll 4ac75bb2 out to staging
+deploy-staging > would roll 622eac99 out to staging
  PASS  deploy-staging
 
 ## step 17: deliberate: a multi-project trigger is something gitlab-ci-local cannot run
 $ (cd pipeline && gitlab-ci-local --file downstream.yml --list 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g')
  WARN  The job: `downstream` will be no-op. Multi-project pipeline is not supported by gitlab-ci-local
-parsing and downloads finished in 29 ms.
-json schema validated in 170 ms
+parsing and downloads finished in 32 ms.
+json schema validated in 199 ms
 name        description  stage   when        allow_failure  environment  needs
 downstream               deploy  on_success  false                     
 
 ## step 18: the footprint: node memory, the memory the Pods held at their peak, the controller's own cgroup
 $ docker stats --no-stream --format 'node container: {{.MemUsage}} ({{.MemPerc}} of the machine)' bookstore-control-plane
-node container: 1.4GiB / 15.61GiB (8.97% of the machine)
+node container: 1.42GiB / 15.61GiB (9.10% of the machine)
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=49774
-full avg10=0.00 avg60=0.00 avg300=0.00 total=43923
+some avg10=0.00 avg60=0.00 avg300=0.00 total=116381
+full avg10=0.00 avg60=0.00 avg300=0.00 total=102946
 
 cgroup of all Pods on the node: /sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice
-Pods peak (memory.peak, which counts page cache): 3006 MiB
-Pods now (memory.current): 1630 MiB
-controller container, anonymous memory now: 557 MiB
-controller container, memory.current now:   849 MiB
-controller container, memory.peak:          861 MiB
-total script time so far: 287 seconds
+Pods peak (memory.peak, which counts page cache): 3067 MiB
+Pods now (memory.current): 1670 MiB
+controller container, anonymous memory now: 575 MiB
+controller container, memory.current now:   867 MiB
+controller container, memory.peak:          873 MiB
+total script time so far: 433 seconds
 
 ## step 19: cleanup
 checks failed: 0
