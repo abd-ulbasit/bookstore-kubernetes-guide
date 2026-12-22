@@ -258,7 +258,8 @@ the Pod Security level each Job runs at. Strimzi's own build Pod is a different
 workload. Strimzi 0.40.0, the version pinned here, still builds with Kaniko. A
 newer release exists: on 2026-12-12 the latest stable release on Strimzi's [releases
 page][strimzi-releases] was 1.3.1, published 2026-11-04. The chapter was not
-rerun on it, so the pin stays. Strimzi has moved the Connect build to Buildah
+rerun on it, so the pin stays. On Kubernetes 1.37 this release does not
+start; see [13.06](06-payments-and-event-sourcing.md) steps 8c and 8d. Strimzi has moved the Connect build to Buildah
 (beta and on by default in 1.0.0, GA in 1.3.0, per its changelog). Its
 proposal 114, in [strimzi/proposals](https://github.com/strimzi/proposals),
 says the Buildah build can run rootless but needs capabilities that
