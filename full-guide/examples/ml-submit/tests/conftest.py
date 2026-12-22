@@ -29,13 +29,16 @@ def doc(**over):
     return base
 
 
-def cluster_queue(nominal="1", borrowing="500m"):
+def cluster_queue(nominal="1", borrowing="500m", cohort="pool"):
     res = {"name": "cpu", "nominalQuota": nominal}
     if borrowing is not None:
         res["borrowingLimit"] = borrowing
     mem = {"name": "memory", "nominalQuota": "1Gi"}
-    return {"metadata": {"name": "team-cq"}, "spec": {"resourceGroups": [{
-        "coveredResources": ["cpu", "memory"], "flavors": [{"name": "f", "resources": [res, mem]}]}]}}
+    spec = {"resourceGroups": [{
+        "coveredResources": ["cpu", "memory"], "flavors": [{"name": "f", "resources": [res, mem]}]}]}
+    if cohort:
+        spec["cohortName"] = cohort
+    return {"metadata": {"name": "team-cq"}, "spec": spec}
 
 
 class FakeCO:

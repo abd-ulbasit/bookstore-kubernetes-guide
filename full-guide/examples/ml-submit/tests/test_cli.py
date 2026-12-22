@@ -1,6 +1,9 @@
 import io
 import json
 
+import pytest
+from kubernetes.client.exceptions import ApiException
+
 from bksubmit import cli
 from bksubmit.kueue import Kueue, listed
 from conftest import FakeCO, api_error, doc, recorded
@@ -94,12 +97,35 @@ def test_a_429_is_waited_out_and_the_apply_goes_through():
     assert code == 0 and len(co.patches) == 1
 
 
+def _clusterqueue_answers(co, status):
+    """Make the fake's ClusterQueue GET fail as the API server would, other reads unchanged."""
+    real = co.get_cluster_custom_object
+
+    def get(g, v, plural, name, **kw):
+        if plural == "clusterqueues":
+            raise api_error(status, body='{"message": "clusterqueues.kueue.x-k8s.io is forbidden"}')
+        return real(g, v, plural, name, **kw)
+    co.get_cluster_custom_object = get
+    return co
+
+
 def test_a_forbidden_cluster_queue_skips_the_quota_check_and_says_so():
-    co = FakeCO()
-    co.get_cluster_custom_object = lambda g, v, plural, name, **kw: (
-        None if plural == "clusterqueues" else {"metadata": {"name": name}, "value": 100})
+    co = _clusterqueue_answers(FakeCO(), 403)
     code, text = run_submit(co, doc())
-    assert code == 0 and "quota check skipped" in text
+    assert code == 0 and "quota check skipped: this identity cannot read the ClusterQueue team-cq" in text
+    assert len(co.patches) == 1
+
+
+def test_a_missing_cluster_queue_skips_the_quota_check_with_its_own_wording():
+    co = _clusterqueue_answers(FakeCO(), 404)
+    code, text = run_submit(co, doc())
+    assert code == 0 and "which does not exist" in text and "cannot read" not in text
+
+
+def test_a_cluster_queue_that_fails_with_a_500_is_not_hidden():
+    co = _clusterqueue_answers(FakeCO(), 500)
+    with pytest.raises(ApiException):
+        run_submit(co, doc())
 
 
 def test_the_list_follows_continue_tokens_through_an_empty_page():
@@ -145,3 +171,14 @@ def test_why_for_a_jobset_that_does_not_exist_says_so_and_exits_2():
     out = io.StringIO()
     assert cli.run_why(Kueue(FakeCO(), **sleep_free()), "team", "ghost", out) == 2
     assert "no JobSet ghost in team" in out.getvalue()
+
+
+def test_why_without_get_on_the_cluster_queue_still_answers_and_omits_the_queue_lines():
+    r = recorded("pending-waiting-for-quota")
+    queue = r["workload"]["spec"]["queueName"]
+    co = _clusterqueue_answers(FakeCO(queues=(queue,), jobsets=[r["jobset"]],
+                                      workloads=r["workloads"]), 403)
+    out = io.StringIO()
+    assert cli.run_why(Kueue(co, **sleep_free()), "team", r["jobset"]["metadata"]["name"], out) == 0
+    text = out.getvalue()
+    assert "state       PENDING" in text and "\nqueue " not in text and "admitted," not in text
