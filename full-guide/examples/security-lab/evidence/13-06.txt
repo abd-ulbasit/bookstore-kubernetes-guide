@@ -273,7 +273,8 @@ namespace "p13-finish-pay" deleted
 # Step 8a to 8l, recorded later by running examples/security-lab/labs/13-06-kafka.sh
 # on a GitHub-hosted runner, not on the lab host. Run URL:
 # https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51050679934 (attempt 1)
-# Commit: 56a56a74 (the harness's temporary commit holds the script on top of it).
+# Commit: 818430b0562b285d9ea970b6e34bc5c46d056cb0 (the harness's temporary commit,
+# deleted after the run; it holds the script of this branch on top of the base).
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
