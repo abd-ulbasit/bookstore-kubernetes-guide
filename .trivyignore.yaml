@@ -286,3 +286,46 @@ misconfigurations:
       - full-guide/examples/etcd-operator/deploy/operator.yaml
     statement: "The operator's Role creates the two Services of an EtcdCluster, the headless Service that gives each member a DNS name and the etcd-client Service (chapter 11.18, step 7). KSV-0056 flags the write verb on services. The Role is namespaced to p11-18-etcd, grants no Secrets and no wildcards, and lists only the kinds the operator creates, which step 7 checks with kubectl auth can-i. The finding is the reconciler's own scope, accepted by design. The Kubernetes RBAC reference: https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
     expired_at: 2027-06-30
+  # Terraform. Trivy raises the AWS findings inside the terraform-aws-modules
+  # source it downloads, so the paths name the module files. Chapter blocks
+  # are not Terraform trees: only `trivy fs` sees these.
+  - id: AWS-0040
+    paths:
+      - "**/terraform-aws-modules/eks/aws/main.tf"
+    statement: "DEV keeps a public EKS API endpoint so that an operator can run kubectl and terraform without a VPN or bastion. The single-region and multi-region trees have no default range: the caller gives one, and 0.0.0.0/0 and ::/0 are refused unless allow_public_endpoint_from_any_address is set. The authoring module is private by default, and only its complete example opts in, with a documentation range. Production turns the public endpoint off (chapter 14.07 and the tree's README)."
+    expired_at: 2027-06-30
+  - id: AWS-0041
+    paths:
+      - "**/terraform-aws-modules/eks/aws/main.tf"
+    statement: "Trivy 0.76.1 flags any public address range, including a single /32, and with no tfvars file it reads the empty default as 0.0.0.0/0. The plan cannot pass with an empty list or with 0.0.0.0/0: the variables' validation blocks refuse both (terraform/variables.tf and multi-region/variables.tf), and the authoring module refuses 0.0.0.0/0. The finding goes only when the public endpoint is off."
+    expired_at: 2027-06-30
+  - id: AWS-0104
+    paths:
+      - "**/terraform-aws-modules/eks/aws/node_groups.tf"
+    statement: "The EKS module's recommended node security group rule allows all egress. Nodes pull images from registries outside AWS and call AWS APIs through NAT in these trees. Narrowing it needs VPC endpoints and a mirror for every registry, which is the design chapter 14.08 discusses and the trees do not build."
+    expired_at: 2027-06-30
+  - id: AWS-0178
+    paths:
+      - "**/terraform-aws-modules/vpc/aws/main.tf"
+    statement: "Flow logs are off for DEV because CloudWatch charges per gigabyte ingested. The single-region and multi-region trees turn them on when the Environment tag is prod or production, and enable_vpc_flow_logs overrides that. Trivy reads the DEV default. The authoring module of chapter 10.09 has no flow log input, so a production caller of it must add one."
+    expired_at: 2027-06-30
+  - id: AWS-0342
+    paths:
+      - "**/modules/karpenter/main.tf"
+    statement: "Karpenter must pass the node role to EC2 when it launches a node. In terraform-aws-modules/eks 20.37.2 (modules/karpenter/policy.tf) the iam:PassRole statement names that one role and requires iam:PassedToService to be EC2."
+    expired_at: 2027-06-30
+  - id: AWS-0089
+    paths:
+      - full-guide/examples/bookstore-platform/terraform/module-authoring/emulator/main.tf
+    statement: "The bucket exists only inside a moto container on localhost that stands in for AWS (chapter 10.09, part 3). It holds no data and no request to it is a request anyone must audit."
+    expired_at: 2027-06-30
+  - id: GCP-0059
+    paths:
+      - full-guide/examples/gke/terraform/main.tf
+    statement: "The GKE lab root gives nodes public addresses unless private_nodes is true, because Cloud NAT bills per node and per GiB (variables.tf). Authorized networks limit who reaches the control plane. Chapter 10.11 steps 6 and 7 show this finding and clear it with private_nodes = true."
+    expired_at: 2027-06-30
+  - id: AZU-0067
+    paths:
+      - full-guide/examples/aks/terraform/main.tf
+    statement: "The AKS root creates no disk encryption set, so node disks use Azure's platform-managed keys and not a customer-managed key, which needs a Key Vault and a disk encryption set the lab does not build. Chapter 10.12 states the gap."
+    expired_at: 2027-06-30
