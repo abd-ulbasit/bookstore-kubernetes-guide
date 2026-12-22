@@ -16,7 +16,8 @@
 #   ServiceAccount "app", the default-deny NetworkPolicy with the DNS and
 #   same-namespace allows). g-s36-managed is made by Terraform in prep, with the
 #   three Pod Security labels at restricted, the enforce version pinned to
-#   latest and the two harness labels; it runs no Pod, so it has no ServiceAccount and no NetworkPolicy.
+#   latest and the two harness labels; it runs no Pod, so it has no
+#   ServiceAccount and no NetworkPolicy.
 #   Scenario 33 installs the Helm release ci-app (a chart this file writes under
 #   the state directory: one Deployment of two pause containers) in g-s33.
 #   Scenario 34 applies the Deployment ci-runner (one pause container) in g-s34.

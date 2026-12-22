@@ -256,9 +256,13 @@ each chapter says what it only cites. Take them if your platform runs GPUs.
 Read them in this order, after 12.20: 12.22 uses the all-reduce gate of 12.20,
 12.24 uses the goodput of 12.21 and the MFU of 12.22, and 12.25 uses the
 checkpoint sizes of 12.21 and the parallelism strategies of 12.22. Their labs
-use no GPU either, and each chapter says what it only cites. 12.23 also lists
-[02.06](../02-networking/06-network-policies.md), which this track assumes you
-have read in Part 02.
+use no GPU either, and each chapter says what it only cites. 12.21 also lists
+[01.07](../01-core-workloads/07-jobs-and-cronjobs.md) for podFailurePolicy,
+which is the Jobs detail this track otherwise skips, so read that section
+first. 12.23 also lists
+[02.06](../02-networking/06-network-policies.md), and 12.21 and 12.25 list
+[03.04](../03-config-and-storage/04-persistent-storage.md). This track
+assumes you have read those in Parts 02 and 03.
 
 ---
 

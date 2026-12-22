@@ -547,7 +547,7 @@ serving, then the training block at the end.
   and idle GPUs][c12.24]. It needs 12.21 and 12.22. Scenarios 39 and 40 draw
   on it.
 - [12.25 Placing and feeding large training jobs: topology-aware gangs and
-  data][c12.25]. It needs 12.16, 12.21 and 12.24.
+  data][c12.25]. It needs 12.16, 12.21 and 12.22.
 
 **Checkpoint.**
 
@@ -3866,8 +3866,10 @@ version, and `check` refuses it.
 an apply, and a plan that exits 0, but there the code changed first.
 [10.02][c10.02] gives the exit codes for a scheduled drift check: 0 none, 2
 drift, 1 error. [14.07][c14.07] weighs roll forward against revert, but its
-example is illustrative and was not run. The guide does not show a live hand
-edit being reverted on kind. That step is this answer's addition.
+example is illustrative and was not run. [05.02][c05.02], steps 12f and 12g,
+teaches the enforce-version label and why a pinned version changes what
+restricted means. The guide does not show a live hand edit being reverted on
+kind. That step is this answer's addition.
 
 **What check tests.** The plan exits 0, the live label equals the code, and
 both say `latest`.
