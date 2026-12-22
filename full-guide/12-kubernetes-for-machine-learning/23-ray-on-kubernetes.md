@@ -197,7 +197,7 @@ that is cited ([release notes][kuberay]).
 Ray is not the only way to run a distributed job. A plain Job or a JobSet
 ([12.03][c03], [12.04][c04]) fits a fixed set of Pods that need no Ray
 library. A `TrainJob` is the Kubernetes-native route for training, and
-chapter 12.21 <!-- link-later: 12.21 --> compares it with Ray Train. The
+chapter [12.21](21-training-that-survives-failure.md) compares it with Ray Train. The
 difference is who restarts what: Ray Train restarts a worker group inside one
 Ray cluster (step 9), while a JobSet restarts Jobs.
 
@@ -416,7 +416,7 @@ RayCluster and the submitter Job of a suspended RayJob, and a RayJob that is
 unsuspended starts as a new one ([source][kr-rayjob-ctl]), so a preempted
 RayJob keeps nothing that lived in its Pods. A job that must not lose its
 progress writes checkpoints to storage that survives the node, which chapter
-12.21 <!-- link-later: 12.21 --> covers. Step 8 shows the Workload, the event
+[12.21](21-training-that-survives-failure.md) covers. Step 8 shows the Workload, the event
 and the RayJob.
 
 ## Placement groups and gang admission
@@ -1808,7 +1808,7 @@ a new cluster when it is unsuspended ([source][kr-rayjob-ctl]), so state that
 lived in the Pods is gone. A job that must not lose its progress needs
 checkpoints on storage that survives the node, which step 9's single
 ReadWriteOnce volume is not: step 9 shows only the resume mechanism. Chapter
-12.21 <!-- link-later: 12.21 --> covers it.
+[12.21](21-training-that-survives-failure.md) covers it.
 
 ### 9. Ray Train on two CPU workers, and a worker killed
 
@@ -2090,8 +2090,8 @@ every Ray Pod has to run on the node that holds it, and the footprint shows
 one worker node at 3.6 GiB. That is enough to prove that a restarted worker
 group resumes from its checkpoint. It proves nothing about the loss of a
 node, and nothing about shared-storage speed. Use shared storage before you
-call a Ray Train run safe from node loss. Chapter 12.21
-<!-- link-later: 12.21 --> sets a TrainJob beside this one. The difference is
+call a Ray Train run safe from node loss. Chapter [12.21](21-training-that-survives-failure.md)
+sets a TrainJob beside this one. The difference is
 who restarts what: here Ray Train restarts a worker group inside one Ray
 cluster, and a JobSet restarts Jobs.
 
