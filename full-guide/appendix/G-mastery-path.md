@@ -18,12 +18,13 @@ chapters with a different selection. Keep [Appendix
 A](A-kubectl-cheatsheet.md), the kubectl cheatsheet, open from S0 on.
 
 A stage lists its chapters in reading order, each with a line on why it sits
-there. A **checkpoint** is a short list of things you can show working on your
-own cluster, each with the command whose output shows it. It is not a grade.
-**Drills** are tasks with a time box and a pass condition that a command
-checks. S0, S1 and S3 have chapter drills, which you build from the chapter.
-From S2 on, the drills are gauntlet scenarios, and you know the scenario
-number before you start. Time boxes pace you. They are not a score.
+there. S10 groups its chapters and gives one line per group. A **checkpoint**
+is a short list of things you can show working on your own cluster, each with
+the command whose output shows it. It is not a grade. **Drills** are tasks
+with a time box and a pass condition that a command checks. S0, S1 and S3 have
+chapter drills, which you build from the chapter. The other stages use
+gauntlet scenarios, and you know the scenario number before you start. Time
+boxes pace you. They are not a score.
 
 When a chapter names a prerequisite from a later stage, read that section then
 and come back. This is the only forward-reference rule. The known cases, from
@@ -81,14 +82,18 @@ Build the cluster every later chapter assumes.
   the VM. A file mounted from anywhere else can show up empty, with no error.
   Keep any file that a lab mounts under your home directory.
 - Architecture. Apple silicon and other arm64 hosts run arm64 nodes. Scenario
-  6 depends on this, and its fix works on both architectures.
+  6 puts an image for the other CPU architecture on a node, so it needs an
+  engine whose node cannot run that architecture. If your engine can run it
+  through qemu or Rosetta, `inject 6` stops with "scenario 6 is unavailable
+  here". Skip that scenario.
 - Cloud. No cloud account is needed for S0 to S9.
 
 **Checkpoint.**
 
-- Create the guide's cluster with `kind create cluster` and the restricted
-  default. Show `kubectl get nodes` with every node Ready, and `kubectl
-  version` within one minor version of the server (00.07).
+- Create the guide's cluster with `kind create cluster --name bookstore
+  --config examples/security-lab/kind/cluster-restricted-default.yaml`, run
+  from `full-guide/`. Show `kubectl get nodes` with every node Ready, and
+  `kubectl version` within one minor version of the server (00.07).
 - Show a privileged Pod refused with `violates PodSecurity
   "restricted:latest"` (00.07, step 4).
 
@@ -271,7 +276,7 @@ when `check N` prints `scenario N: fixed`.
   over.
 - Scenario 9, 25 minutes (core pack): A small HTTP service is slow under load.
 - Scenario 10, 15 minutes (core pack): A Pod ended Failed: which death was
-  it?.
+  it?
 
 ### S5 The control plane, broken on purpose
 
@@ -399,8 +404,8 @@ delivery, and move them across clusters in waves.
   loop.
 - [07.04 GitOps with Argo CD][c07.04]. The GitOps engine that the sync faults
   and the fleet waves build on.
-- [07.05 Progressive delivery][c07.05]. Weighted traffic, and the 502s during
-  a rollout.
+- [07.05 Progressive delivery][c07.05]. Weighted traffic and metric-gated
+  rollouts.
 - [07.06 Flux in practice][c07.06]. Flux, the second GitOps engine.
 - [11.06 Multi-cluster and fleet][c11.06]. The fleet side of S7: several
   clusters run as one estate, with ClusterMesh.
@@ -498,7 +503,8 @@ serving, then the training block at the end.
   all-reduce][c12.12]. Node health on a GPU fleet: Xid conditions, cordon and
   drain, multi-NIC all-reduce.
 - [12.06 Model serving and inference][c12.06]. Model serving with KServe and
-  the inference gateway.
+  the inference gateway, which routes a LoRA request to the replica that
+  holds the adapter.
 - [12.07 ML pipelines and workflows][c12.07]. Eval records the model SHA-256
   that serving checks.
 - [12.09 Securing LLM serving and the model supply chain][c12.09]. Placed
@@ -511,9 +517,9 @@ serving, then the training block at the end.
   the knee and load tests.
 - [12.14 Autoscaling and cold start for inference][c12.14]. Scale on queue
   depth and read the HPA condition.
-- [12.15 Inference routing under load and multi-host serving][c12.15]. Routes
-  a LoRA request to the replica that holds the adapter, and serves across
-  several hosts.
+- [12.15 Inference routing under load and multi-host serving][c12.15].
+  Inference routing under load: the prefix scorer and per-replica
+  prefix-cache counters, and serving one model across several hosts.
 - [12.17 Serving a model on several GPUs: memory, parallelism and OOM
   triage][c12.17]. GPU memory per replica, the tensor-parallel rule and three
   OOM failures.
@@ -719,8 +725,10 @@ the stages above. The chapters are in reading order, and "A to B" means every
 chapter from A to B in the guide, read one after the other. Each route has a
 design review in the design reviews part of this appendix. Hours use the same
 formula as the main route. A chapter's Prerequisites block can list a chapter
-that a route does not take. When it matters, read that chapter or section when
-the block asks, as with a forward reference.
+that a route does not take. Each route below ends with the chapters that its
+chapters' Prerequisites blocks name and the route omits. When a chapter asks
+for one, read that chapter, or the section the block names, as with a forward
+reference. The hours below do not include them.
 
 ### Kubernetes DevOps
 
@@ -740,6 +748,10 @@ Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to
 08.01 to 08.08, 07.01 to 07.06, 11.06, 07.07 to 07.09, 04.04, 19.08, 11.12,
 10.02, 10.07, 10.09, 15.01 to 15.12.
 
+Prerequisites the route omits: 05.04, 05.08, 05.09, 10.01, 10.03, 10.08, 11.04,
+11.05, 11.10, 11.14, 13.02, 13.12, 14.01, 14.05, 14.06, 14.07, 14.10, 14.12,
+14.13, 14.14, 14.17, 19.04, 19.06, 19.07.
+
 81 chapters, 148,622 lines, 72 labs, about 496.6 hours. Design review: a
 delivery platform for many teams.
 
@@ -756,6 +768,9 @@ section when 10.08 asks.
 Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to
 04.03, 05.01 to 05.03, 05.07, 06.01 to 06.07, 11.07, 06.08, 13.09, 03.06,
 08.01 to 08.08, 10.01 to 10.12, 14.01 to 14.17.
+
+Prerequisites the route omits: 02.07, 05.09, 07.03, 07.04, 07.05, 11.04,
+11.10, 11.14, 13.01, 13.02, 13.03, 13.11, 13.12, 15.10, 19.06.
 
 82 chapters, 131,439 lines, 63 labs, about 438.5 hours. Design review: a
 multi-account EKS or GKE estate: cluster provisioning, identity and
@@ -778,6 +793,10 @@ lab on main.
 Chapters: 00.07, 00.01 to 00.06, 00.08 to 01.08, 02.06, 05.02, 11.08, 19.05,
 19.06, 11.03, 11.09, 19.07, 06.05, 11.07, 08.05, 11.01, 11.02, 11.13, 11.14,
 11.16 to 11.18, 11.10, 11.15, 13.03, 13.06.
+
+Prerequisites the route omits: 02.01, 02.02, 02.04, 02.05, 03.05, 04.02,
+05.01, 05.03, 05.04, 05.07, 06.01, 07.03, 08.01, 08.02, 08.03, 09.01, 11.05,
+11.06, 12.16, 13.02.
 
 38 chapters, 67,200 lines, 37 labs, about 229.0 hours. Design review: a
 replicated service's failure behaviour under partitions and pauses.
@@ -874,9 +893,10 @@ CPU backend, so there is no NCCL.
 
 - A Docker engine on the machine that runs kind. Chapter [00.07][c00.07] sets
   up the engine and the cluster tools.
-- Host tools: `docker`, `curl`, `tar`, `awk`, `sed`, `grep`, `python3` and
-  `openssl`, plus `jq` for the core, gpu and training packs. Setup stops at
-  the first missing tool, before it builds anything.
+- Host tools: `docker`, `curl`, `tar`, `awk`, `sed`, `grep`, `python3`,
+  `openssl` and `sha256sum` or `shasum`, plus `jq` for the core, gpu and
+  training packs. Setup stops at the first missing tool, before it builds
+  anything.
 - Internet access. Setup downloads kind v0.33.0, kubectl v1.37.2 and helm
   v3.22.2, and checks each file against the SHA-256 value its project
   publishes before it uses the file. Each pack also pulls its own charts and
@@ -885,6 +905,18 @@ CPU backend, so there is no NCCL.
   of [08.07][c08.07]. The training pack installs JobSet 0.13.1 and Prometheus
   v3.16.0 by digest and builds a torch CPU trainer image from the recipe of
   [12.21][c12.21], about 308 MiB.
+- The other packs pull pinned versions too. The core pack pulls the
+  metrics-server chart 3.14.0 for scenario 20, and checks it against the
+  digest that the chart repository publishes. The gpu pack pulls the Kueue
+  chart 0.17.0, the JobSet chart 0.11.1 and the DRA example driver chart
+  0.5.0. For scenarios 30 and 31 it also pulls Gateway API v1.7.0, the
+  inference extension v1.6.2, Istio 1.32.1, and the llm-d router gateway chart
+  v1.1.0 with endpoint picker v1.1.0, each checked against a published digest
+  or SHA-256. The delivery pack downloads Terraform 1.14.8 into the `bin`
+  directory of the state directory, and the Terraform kubernetes provider
+  3.6.0, each checked against a SHA-256. That is why the `PATH` line that
+  setup prints matters for scenario 36. It also installs Argo CD 3.5.6 from
+  chart 10.11.6 and cert-manager v1.21.3.
 
 ### The harness
 
@@ -910,7 +942,8 @@ commands:
   the next `inject`.
 - `blind` injects a random prepared scenario and prints only its symptom and
   time box, not its number. Run `check` with no number to test it. `check`
-  with a number is refused while a blind scenario is injected.
+  with a number is refused while a blind scenario is injected. In a blind
+  round, `check` prints only the verdict, not the condition lines.
 - `teardown` deletes the cluster and everything the harness made, including
   its state directory. Run it before you set up a different pack.
 - `help` prints the list of commands. It prints no fault and no fix.
@@ -1024,9 +1057,9 @@ appendix, in one collapsed block per scenario.
 
 ### Scenario 1: The API server does not answer
 
-Pack: core   Time box: 15 minutes   Fair after: S5
+Pack: core | Time box: 15 minutes | Fair after: S5
 
-`kubectl` stops answering. The API server on the control-plane node is down.
+`kubectl` stops answering.
 
 <!-- gate: output -->
 ```text
@@ -1043,7 +1076,7 @@ Run `bash g-gauntlet.sh check 1` when you think it is fixed.
 
 ### Scenario 2: New Pods stay Pending with no events
 
-Pack: core   Time box: 10 minutes   Fair after: S5
+Pack: core | Time box: 10 minutes | Fair after: S5
 
 A new Pod stays Pending and never gets a node.
 
@@ -1065,7 +1098,7 @@ Run `bash g-gauntlet.sh check 2` when you think it is fixed.
 
 ### Scenario 3: Writes are refused while reads work
 
-Pack: core   Time box: 20 minutes   Fair after: S5
+Pack: core | Time box: 20 minutes | Fair after: S5
 
 Writes to the cluster fail with a database error. Reads still work.
 
@@ -1088,7 +1121,7 @@ Run `bash g-gauntlet.sh check 3` when you think it is fixed.
 
 ### Scenario 4: A node stops reporting
 
-Pack: core   Time box: 15 minutes   Fair after: S4
+Pack: core | Time box: 15 minutes | Fair after: S4
 
 The worker node has stopped reporting and shows NotReady.
 
@@ -1112,7 +1145,7 @@ Run `bash g-gauntlet.sh check 4` when you think it is fixed.
 
 ### Scenario 5: A new Pod on the worker never starts
 
-Pack: core   Time box: 15 minutes   Fair after: S4
+Pack: core | Time box: 15 minutes | Fair after: S4
 
 A new Pod on the worker stays in ContainerCreating. The node is Ready.
 
@@ -1140,7 +1173,7 @@ Run `bash g-gauntlet.sh check 5` when you think it is fixed.
 
 ### Scenario 6: A Pod that crash-loops right after it starts
 
-Pack: core   Time box: 15 minutes   Fair after: S4
+Pack: core | Time box: 15 minutes | Fair after: S4
 
 A Pod keeps failing and restarting.
 
@@ -1169,7 +1202,7 @@ Run `bash g-gauntlet.sh check 6` when you think it is fixed.
 
 ### Scenario 7: A teammate's kubeconfig is refused
 
-Pack: core   Time box: 20 minutes   Fair after: S5
+Pack: core | Time box: 20 minutes | Fair after: S5
 
 A teammate's kubeconfig no longer works. The admin kubeconfig still does.
 
@@ -1187,7 +1220,7 @@ Run `bash g-gauntlet.sh check 7` when you think it is fixed.
 
 ### Scenario 8: Pods evicted from the worker, over and over
 
-Pack: core   Time box: 25 minutes   Fair after: S4
+Pack: core | Time box: 25 minutes | Fair after: S4
 
 Pods of the scratch-writer Deployment keep ending Failed, and the worker node
 reports a condition.
@@ -1215,7 +1248,7 @@ Run `bash g-gauntlet.sh check 8` when you think it is fixed.
 
 ### Scenario 9: A small HTTP service is slow under load
 
-Pack: core   Time box: 25 minutes   Fair after: S4
+Pack: core | Time box: 25 minutes | Fair after: S4
 
 A small HTTP service is slow under load.
 
@@ -1234,7 +1267,7 @@ Run `bash g-gauntlet.sh check 9` when you think it is fixed.
 
 ### Scenario 10: A Pod ended Failed: which death was it?
 
-Pack: core   Time box: 15 minutes   Fair after: S4
+Pack: core | Time box: 15 minutes | Fair after: S4
 
 A Pod in g-s10 has ended Failed. Two variants show two different deaths.
 
@@ -1262,7 +1295,7 @@ Run `bash g-gauntlet.sh check 10` when you think it is fixed.
 
 ### Scenario 11: In-cluster name lookups fail and CoreDNS keeps restarting
 
-Pack: core   Time box: 20 minutes   Fair after: S2
+Pack: core | Time box: 20 minutes | Fair after: S2
 
 Every in-cluster name lookup fails.
 
@@ -1284,7 +1317,7 @@ Run `bash g-gauntlet.sh check 11` when you think it is fixed.
 
 ### Scenario 12: An app's lookup of an external name makes several queries
 
-Pack: core   Time box: 15 minutes   Fair after: S2
+Pack: core | Time box: 15 minutes | Fair after: S2
 
 An app that calls an external host name makes several DNS queries for each
 lookup.
@@ -1312,7 +1345,7 @@ Run `bash g-gauntlet.sh check 12` when you think it is fixed.
 
 ### Scenario 13: Requests to a Service fail while its Pods look healthy
 
-Pack: core   Time box: 10 minutes   Fair after: S2
+Pack: core | Time box: 10 minutes | Fair after: S2
 
 A probe Pod's request to the Service fails, while the Pods look healthy.
 
@@ -1336,7 +1369,7 @@ Run `bash g-gauntlet.sh check 13` when you think it is fixed.
 
 ### Scenario 14: A new Deployment whose Pods never become Ready
 
-Pack: core   Time box: 10 minutes   Fair after: S6
+Pack: core | Time box: 10 minutes | Fair after: S6
 
 Pods stay at 0/1 READY, and the Service has nothing to send traffic to.
 
@@ -1372,7 +1405,7 @@ Run `bash g-gauntlet.sh check 14` when you think it is fixed.
 
 ### Scenario 15: Name lookups time out in one namespace
 
-Pack: core   Time box: 15 minutes   Fair after: S2
+Pack: core | Time box: 15 minutes | Fair after: S2
 
 From the client Pod, name lookups time out, while the web Pods are Ready.
 
@@ -1403,10 +1436,9 @@ Run `bash g-gauntlet.sh check 15` when you think it is fixed.
 
 ### Scenario 16: A claim and its Pod stay Pending
 
-Pack: core   Time box: 15 minutes   Fair after: S6
+Pack: core | Time box: 15 minutes | Fair after: S6
 
-A Pod in `g-s16` is stuck Pending, and the claim it mounts is Pending too. The
-claim's events say the StorageClass `fast-ssd` does not exist.
+A Pod in `g-s16` is stuck Pending, and the claim it mounts is Pending too.
 
 <!-- gate: output -->
 ```text
@@ -1423,11 +1455,9 @@ Run `bash g-gauntlet.sh check 16` when you think it is fixed.
 
 ### Scenario 17: A namespace delete never finishes
 
-Pack: core   Time box: 15 minutes   Fair after: S6
+Pack: core | Time box: 15 minutes | Fair after: S6
 
-A namespace, `g-s17-victim`, stays Terminating after a delete. Its status
-names a discovery failure for `ghost.example.com/v1alpha1`, and one APIService
-is not available.
+A namespace, `g-s17-victim`, stays Terminating after a delete.
 
 <!-- gate: output -->
 ```text
@@ -1445,7 +1475,7 @@ Run `bash g-gauntlet.sh check 17` when you think it is fixed.
 
 ### Scenario 18: A second namespace delete never finishes
 
-Pack: core   Time box: 15 minutes   Fair after: S6
+Pack: core | Time box: 15 minutes | Fair after: S6
 
 The namespace `g-s18` stays Terminating after its delete. Its conditions name
 content and finalizers that remain, and the object that holds them already has
@@ -1465,7 +1495,7 @@ Run `bash g-gauntlet.sh check 18` when you think it is fixed.
 
 ### Scenario 19: Every new Pod in a namespace is refused
 
-Pack: core   Time box: 15 minutes   Fair after: S8
+Pack: core | Time box: 15 minutes | Fair after: S8
 
 No Pod can be created in `g-s19`. The Deployment `web` has no Pods, and its
 ReplicaSet reports that a webhook call failed.
@@ -1486,7 +1516,7 @@ Run `bash g-gauntlet.sh check 19` when you think it is fixed.
 
 ### Scenario 20: An autoscaler that does not scale
 
-Pack: core   Time box: 30 minutes   Fair after: S6
+Pack: core | Time box: 30 minutes | Fair after: S6
 
 The HPA `web` in `g-s20` does not scale. Its CPU target reads `<unknown>`, and
 `kubectl top nodes` says the Metrics API is not available.
@@ -1507,10 +1537,10 @@ Run `bash g-gauntlet.sh check 20` when you think it is fixed.
 
 ### Scenario 21: A scrape target that goes down after a release
 
-Pack: core   Time box: 25 minutes   Fair after: S6
+Pack: core | Time box: 25 minutes | Fair after: S6
 
 The app's target in the Prometheus of `g-s21` is down, and the app's series
-have stopped. The target reports a sample limit error.
+have stopped.
 
 <!-- gate: output -->
 ```text
@@ -1525,7 +1555,7 @@ Run `bash g-gauntlet.sh check 21` when you think it is fixed.
 
 ### Scenario 22: A node drain that never finishes
 
-Pack: core   Time box: 15 minutes   Fair after: S6
+Pack: core | Time box: 15 minutes | Fair after: S6
 
 A drain of a worker for maintenance does not finish. It keeps failing to evict
 the Pods of `web`, and the worker is left cordoned.
@@ -1544,7 +1574,7 @@ Run `bash g-gauntlet.sh check 22` when you think it is fixed.
 
 ### Scenario 23: Errors during a rolling restart
 
-Pack: core   Time box: 30 minutes   Fair after: S6
+Pack: core | Time box: 30 minutes | Fair after: S6
 
 During a deploy of `web` in `g-s23`, a fraction of a percent of the requests
 through the ingress fail. Most requests still succeed.
@@ -1566,7 +1596,7 @@ Run `bash g-gauntlet.sh check 23` when you think it is fixed.
 
 ### Scenario 24: Uneven load across gRPC backends
 
-Pack: core   Time box: 25 minutes   Fair after: S9
+Pack: core | Time box: 25 minutes | Fair after: S9
 
 A client holds one gRPC channel to the `grpc` Service and makes 300 calls. The
 per-Pod count names a single Pod, and the other two replicas get nothing.
@@ -1586,7 +1616,7 @@ Run `bash g-gauntlet.sh check 24` when you think it is fixed.
 
 ### Scenario 25: A queued JobSet creates no Pods
 
-Pack: gpu   Time box: 15 minutes   Fair after: S9
+Pack: gpu | Time box: 15 minutes | Fair after: S9
 
 A training JobSet in the queue for g-s25 never starts, although the nodes have
 room for it. It has no Pods, and its Kueue Workload shows no reservation.
@@ -1610,7 +1640,7 @@ Run `bash g-gauntlet.sh check 25` when you think it is fixed.
 
 ### Scenario 26: A Pod waiting on a device claim
 
-Pack: gpu   Time box: 20 minutes   Fair after: S9
+Pack: gpu | Time box: 20 minutes | Fair after: S9
 
 A Pod in g-s26 stays Pending. The scheduler's event says that a claim could
 not be allocated, but it does not say why, and the claim the Pod uses is still
@@ -1636,7 +1666,7 @@ Run `bash g-gauntlet.sh check 26` when you think it is fixed.
 
 ### Scenario 27: A GPU Pod ends Failed on the GPU node
 
-Pack: gpu   Time box: 20 minutes   Fair after: S9
+Pack: gpu | Time box: 20 minutes | Fair after: S9
 
 A GPU Pod pinned to the worker in g-s27 ends Failed with an admission error.
 The node still shows four GPUs as capacity, but none as allocatable.
@@ -1660,7 +1690,7 @@ Run `bash g-gauntlet.sh check 27` when you think it is fixed.
 
 ### Scenario 28: GPU trainer Pods stay Pending
 
-Pack: gpu   Time box: 25 minutes   Fair after: S9
+Pack: gpu | Time box: 25 minutes | Fair after: S9
 
 The GPU trainer Pods in g-s28 are Pending. The scheduler says that the GPU
 worker is tainted and unschedulable, and the node reads Ready, so a quick look
@@ -1687,7 +1717,7 @@ Run `bash g-gauntlet.sh check 28` when you think it is fixed.
 
 ### Scenario 29: Inference requests slow down under steady load
 
-Pack: gpu   Time box: 25 minutes   Fair after: S9
+Pack: gpu | Time box: 25 minutes | Fair after: S9
 
 Under a steady load of four users, the inference service in g-s29 is much
 slower than it was at set-up. The engine has requests waiting, but its KV
@@ -1716,7 +1746,7 @@ Run `bash g-gauntlet.sh check 29` when you think it is fixed.
 
 ### Scenario 30: Repeated prompts stop hitting the cache
 
-Pack: gpu   Time box: 30 minutes   Fair after: S9
+Pack: gpu | Time box: 30 minutes | Fair after: S9
 
 Repeated system prompts no longer hit the prefix cache. Across the three
 simulator replicas in g-s30-pool, the hit ratio is 44 percent, and the check
@@ -1736,7 +1766,7 @@ Run `bash g-gauntlet.sh check 30` when you think it is fixed.
 
 ### Scenario 31: Requests through the inference gateway return 500
 
-Pack: gpu   Time box: 25 minutes   Fair after: S9
+Pack: gpu | Time box: 25 minutes | Fair after: S9
 
 Every request through the inference gateway returns 500 within milliseconds.
 The model server Pods in g-s30-pool are Running and Ready. This scenario uses
@@ -1760,7 +1790,7 @@ Run `bash g-gauntlet.sh check 31` when you think it is fixed.
 
 ### Scenario 32: WAL archiving fails
 
-Pack: data   Time box: 30 minutes   Fair after: S6
+Pack: data | Time box: 30 minutes | Fair after: S6
 
 WAL archiving has stopped. The Cluster `db` in `g-s32` archives no WAL, and
 its archiver keeps failing.
@@ -1780,7 +1810,7 @@ Run `bash g-gauntlet.sh check 32` when you think it is fixed.
 
 ### Scenario 33: A Helm release stuck after an upgrade
 
-Pack: delivery   Time box: 15 minutes   Fair after: S7
+Pack: delivery | Time box: 15 minutes | Fair after: S7
 
 The release `ci-app` in `g-s33` has new Pods that never become ready, and its
 newest revision is `failed`.
@@ -1805,7 +1835,7 @@ Run `bash g-gauntlet.sh check 33` when you think it is fixed.
 
 ### Scenario 34: A CI runner Pod that does not start
 
-Pack: delivery   Time box: 10 minutes   Fair after: S6
+Pack: delivery | Time box: 10 minutes | Fair after: S6
 
 A CI runner does not start after a change. The rollout of `ci-runner` in
 `g-s34` has stalled with one Pod in ErrImagePull.
@@ -1846,7 +1876,7 @@ Run `bash g-gauntlet.sh check 34` when you think it is fixed.
 
 ### Scenario 35: A Deployment that ignores its overlay's replica count
 
-Pack: delivery   Time box: 15 minutes   Fair after: S7
+Pack: delivery | Time box: 15 minutes | Fair after: S7
 
 After `kubectl apply -k` on the overlay, the Deployment in `g-s35` still runs
 one replica. The overlay asks for three.
@@ -1868,7 +1898,7 @@ Run `bash g-gauntlet.sh check 35` when you think it is fixed.
 
 ### Scenario 36: A Terraform plan that reports a change nobody wrote
 
-Pack: delivery   Time box: 20 minutes   Fair after: S10
+Pack: delivery | Time box: 20 minutes | Fair after: S10
 
 A scheduled Terraform plan exits 2 and shows a label change that nobody wrote
 in the code.
@@ -1916,41 +1946,29 @@ Run `bash g-gauntlet.sh check 36` when you think it is fixed.
 
 ### Scenario 37: An Argo CD Application that does not sync
 
-Pack: delivery   Time box: 20 minutes   Fair after: S7
+Pack: delivery | Time box: 20 minutes | Fair after: S7
 
 Nothing deploys. The Application `g-s37-web` in `g-s37-argocd` does not sync,
 and its sync status reads Unknown.
 
 <!-- gate: output -->
 ```text
-g-gauntlet: injecting scenario 37
 Nothing new deploys: the Application g-s37-web in g-s37-argocd does not sync.
 $ kubectl -n g-s37-argocd get application g-s37-web
 NAME        SYNC STATUS   HEALTH STATUS
 g-s37-web   Unknown       Unknown
 ```
 
-
-Its condition names the problem:
-
-<!-- gate: output -->
-```text
-$ kubectl -n g-s37-argocd get application g-s37-web -o jsonpath='{.status.conditions}{"\n"}'
-[{"lastTransitionTime":"2026-12-22T04:45:08Z","message":"application destination server 'https://kubernetes.default.svc' and namespace 'kube-system' do not match any of the allowed destinations in project 'g-s37'","type":"InvalidSpecError"}]
-```
-
-
 Run `bash g-gauntlet.sh check 37` when you think it is fixed.
 
 ### Scenario 38: A cert-manager Certificate that never becomes Ready
 
-Pack: delivery   Time box: 15 minutes   Fair after: S10
+Pack: delivery | Time box: 15 minutes | Fair after: S10
 
 A Certificate in `g-s38` stays not Ready, and no Secret appears for it.
 
 <!-- gate: output -->
 ```text
-g-gauntlet: injecting scenario 38
 A Certificate in the namespace g-s38 never becomes Ready.
 $ kubectl get certificate -n g-s38
 NAME        READY   SECRET      AGE
@@ -1966,20 +1984,11 @@ g-s38-tls-1   True                False   g-s38-ca-typo   system:serviceaccount:
 ```
 
 
-The CertificateRequest says why:
-
-<!-- gate: output -->
-```text
-$ kubectl get certificaterequest -n g-s38 -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].message}{"\n"}{end}'
-Referenced "ClusterIssuer" not found: clusterissuer.cert-manager.io "g-s38-ca-typo" not found
-```
-
-
 Run `bash g-gauntlet.sh check 38` when you think it is fixed.
 
 ### Scenario 39: A training job stops advancing (CPU stand-in)
 
-Pack: training   Time box: 25 minutes   Fair after: S9
+Pack: training | Time box: 25 minutes | Fair after: S9
 
 A training run has not moved for a while, and its Pods all look healthy.
 
@@ -1994,9 +2003,11 @@ NAME                       READY   STATUS    RESTARTS   AGE
 pod/train-rank-0-0-fcclh   1/1     Running   0          79s
 pod/train-rank-1-0-thgmz   1/1     Running   0          79s
 # ...
+$ kubectl logs -n g-s39 -l jobset.sigs.k8s.io/jobset-name=train --tail=1 --prefix
 [pod/train-rank-0-0-fcclh/trainer] t=1797964933.340 rank=0 step=250 loss=1.0082 step_s=0.046
 [pod/train-rank-1-0-thgmz/trainer] t=1797964933.340 rank=1 step=250 loss=1.0056 step_s=0.046
 # ...
+$ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- http://127.0.0.1:9090/api/v1/alerts | jq -r '.data.alerts[] | select(.state == "firing") | .labels.alertname + " " + (.labels.pod // "")'
 TrainRankScrapeFailing train-rank-1-0
 TrainRankMissing 
 TrainNoProgress 
@@ -2007,7 +2018,7 @@ Run `bash g-gauntlet.sh check 39` when you think it is fixed.
 
 ### Scenario 40: A training job gets slower (CPU stand-in)
 
-Pack: training   Time box: 20 minutes   Fair after: S9
+Pack: training | Time box: 20 minutes | Fair after: S9
 
 Steps are slower than they were at the start. No Pod has restarted.
 
@@ -2019,9 +2030,9 @@ NAME     READY   STATUS    RESTARTS   AGE
 rank-0   1/1     Running   0          106s
 rank-1   1/1     Running   0          106s
 rank-2   1/1     Running   0          106s
-# ...
+$ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- 'http://127.0.0.1:9090/api/v1/alerts' | jq -r '.data.alerts[] | select(.state == "firing") | .labels.alertname'
 TrainStraggler
-# ...
+$ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- --post-data 'query=sum by (rank) (rate(train_steps_total[30s]))' http://127.0.0.1:9090/api/v1/query | jq -r '.data.result | sort_by(.metric.rank)[] | "rank " + .metric.rank + ": " + (.value[1] | tonumber * 100 | round / 100 | tostring) + " steps per second"'
 rank 0: 4.8 steps per second
 rank 1: 4.76 steps per second
 rank 2: 4.8 steps per second
@@ -2129,9 +2140,10 @@ the default for Pods that named none. On 19 July an engineer created a new
 Cortex cluster for a large customer with a config that left out the new
 priorities, so its Ingesters ran at medium and preempted a production
 Ingester. Production Ingesters had no priority set, and each replacement that
-the ReplicaSet created preempted another, until too many left the hash ring
-for Cortex to keep write replication. The post gives 26 minutes in its impact
-section and about 30 in its introduction.
+the ReplicaSet created preempted another, until every production Ingester had
+been preempted. Cortex could then no longer replicate writes, and they failed.
+The post gives 26 minutes in its impact section and about 30 in its
+introduction.
 
 - Source: [Grafana Labs post-mortem][src-05]
 - Chapters: [04.03 Priority and preemption][c04.03],
@@ -2206,14 +2218,15 @@ GKE had not released a patched Ubuntu image.
 
 ### 9. NRE Labs, 4 December 2018: a liveness probe restarts etcd
 
-NRE Labs was a tech-preview learning platform running on another project's
-single-master Kubernetes cluster. The post is a community write-up, not a
-company's. A liveness probe on the static etcd Pod, which kubeadm created,
-failed. The kubelet restarted etcd about every two minutes, kubectl could not
-reach the API server, and lesson activity kept dropping. The author could not
-reproduce the probe failure and did not find its underlying reason. Rebuilding
-the cluster did not resolve the problem, and the fix removed the liveness probe
-section from the etcd manifest.
+NRE Labs was a tech-preview learning platform with no SLA, powered by the
+Antidote project and run on a single-master kubeadm cluster that Antidote
+builds. The post is a community write-up, not a company's. A liveness probe on
+the static etcd Pod, which kubeadm created, failed. The kubelet restarted etcd
+about every two minutes, kubectl could not reach the API server, and lesson
+activity kept dropping. The author could not reproduce the probe failure and
+did not find its underlying reason. Rebuilding the cluster did not resolve the
+problem, and the fix removed the liveness probe section from the etcd
+manifest.
 
 - Source: [NRE Labs post-mortem][src-09]
 - Chapters: [19.05 Control-plane failure drills][c19.05],
@@ -2350,10 +2363,10 @@ SLOs and error budgets][c06.07].
 
 ### Prompt 2: Operating and upgrading a fleet of clusters
 
-A platform team runs 40 clusters in three regions for product teams. Twelve
-clusters are on the previous minor version of Kubernetes. The team must move
-all 40 to the next minor version within one quarter, and no product team may
-have a planned outage.
+A platform team runs 40 clusters in three regions for product teams. All 40
+are on the same minor version of Kubernetes. The team must move all 40 to the
+next minor version within one quarter, and no product team may have a planned
+outage.
 
 Numbers you start from:
 
@@ -2669,15 +2682,16 @@ Priority and preemption][c04.03].
 
 ### Prompt 8: A checkpoint service with a degraded mode
 
-A checkpoint service stores the checkpoints written by the training platform
-in prompt 7. When GPU capacity runs out, jobs wait in the queue and write no
-new checkpoints. Running jobs must still be able to write theirs. When the
-fast storage tier fills, the service needs a degraded mode that keeps running.
+A checkpoint service stores the checkpoints of a company-wide estate of
+several training platforms, of which the one in prompt 7 is one. When GPU
+capacity runs out, jobs wait in the queue and write no new checkpoints.
+Running jobs must still be able to write theirs. When the fast storage tier
+fills, the service needs a degraded mode that keeps running.
 
 Numbers you start from:
 
-- At peak, 120 jobs are running. Each writes an 80 GB checkpoint every 30
-  minutes.
+- At peak, 120 jobs are running across all the platforms. Each writes an
+  80 GB checkpoint every 30 minutes.
 - The fast tier holds 200 TB.
 - The service keeps the last three checkpoints of each job.
 - The degraded mode should start when the fast tier reaches 80 percent of its
@@ -2781,8 +2795,8 @@ and controller testing are clear before you see them in Rust.
 
 ## Answers to the scenarios
 
-Open an answer only after you have tried the scenario. Each one gives the
-fault, how to find it, the fix, the chapter and section that teach it, and
+Open an answer only after you have tried the scenario. Each one says what was
+wrong, how to find it, the fix, the chapter and section that teach it, and
 what `check` tests. Where an answer adds a step that no chapter states, it
 says what the step adds and why.
 
@@ -2903,9 +2917,10 @@ is loaded.
 
 <details markdown="1">
 <summary>Scenario 6</summary>
-**What was wrong.** The Pod pins the linux/arm64 digest of busybox on an amd64
-node. A pull by digest makes no platform check, so the image pulls, and the
-kernel refuses to run the binary.
+**What was wrong.** The Pod pins the digest of busybox for the architecture
+that the node does not run: linux/arm64 on the recorded amd64 runner, and
+linux/amd64 on an arm64 host. A pull by digest makes no platform check, so the
+image pulls, and the kernel refuses to run the binary.
 
 **How to find it.** The Events show Pulled, Created, Started, then BackOff.
 `kubectl logs` prints `exec /bin/sleep: exec format error`. Compare the node's
@@ -2993,8 +3008,9 @@ container for the rest of each 100 ms period.
 
 **How to find it.** Read `cpu.stat` in the container's cgroup directory.
 `nr_throttled` against `nr_periods` shows the share of periods that were
-throttled. A third or more is a strong sign. Compare the median with a run
-that has no CPU limit.
+throttled. Above 25 percent of periods is the level that the chapter's
+`CPUThrottlingHigh` rule uses, and the check passes below 10 percent. Compare
+the median with a run that has no CPU limit.
 
 **The fix.** Size the limit to the burst. A 40 ms burst in each 100 ms period
 needs about 400m. Or remove the CPU limit and keep an honest request. Edit the
@@ -3174,16 +3190,16 @@ to the web Pods, and this scenario does not ask you to open it.
 
 <details markdown="1">
 <summary>Scenario 16</summary>
-**Fault.** The claim names the StorageClass `fast-ssd`, and the cluster has
-only `standard`. Nothing can provision the volume, so the claim and the Pod
-that mounts it stay Pending.
+**What was wrong.** The claim names the StorageClass `fast-ssd`, and the
+cluster has only `standard`. Nothing can provision the volume, so the claim
+and the Pod that mounts it stay Pending.
 
-**Find it.** `kubectl get pvc data -n g-s16` shows `fast-ssd` in the
+**How to find it.** `kubectl get pvc data -n g-s16` shows `fast-ssd` in the
 STORAGECLASS column. `kubectl describe pvc data -n g-s16` shows the event
 `ProvisioningFailed` with `storageclass.storage.k8s.io "fast-ssd" not found`.
 `kubectl get storageclass` lists the classes that exist.
 
-**Fix.** A claim's `storageClassName` cannot be changed, so you have two
+**The fix.** A claim's `storageClassName` cannot be changed, so you have two
 choices. Create a class named `fast-ssd`, or delete the Pod and the claim and
 recreate both with `standard`. The recording creates `fast-ssd` as a copy of
 `standard`: provisioner `rancher.io/local-path`, `WaitForFirstConsumer`,
@@ -3201,22 +3217,22 @@ says binding needs a matching `storageClassName`. This is partly taught: no
 chapter says the field cannot be changed, and the recreate path is not in the
 chapter. The answer adds both.
 
-**Check.** The claim must be Bound and the Pod must be Ready. Either fix
-passes.
+**What check tests.** The claim must be Bound and the Pod must be Ready.
+Either fix passes.
 
 </details>
 
 <details markdown="1">
 <summary>Scenario 17</summary>
-**Fault.** An APIService registers `v1alpha1.ghost.example.com`, and the
-Service behind it does not exist. Discovery for that group fails, and the
+**What was wrong.** An APIService registers `v1alpha1.ghost.example.com`, and
+the Service behind it does not exist. Discovery for that group fails, and the
 namespace controller will not finish until discovery succeeds.
 
-**Find it.** The namespace conditions show
+**How to find it.** The namespace conditions show
 `NamespaceDeletionDiscoveryFailure`. `kubectl get apiservice` shows the entry
 as `False`, and the Available condition gives the reason, `ServiceNotFound`.
 
-**Fix.** Fix the registration, not the namespace: `kubectl delete apiservice
+**The fix.** Fix the registration, not the namespace: `kubectl delete apiservice
 v1alpha1.ghost.example.com`, or repair its Service if the group should be
 served. Do not use the namespace finalize subresource. The namespace goes as
 soon as discovery works.
@@ -3226,23 +3242,23 @@ CRDs][c08.05-12-an-unavailable-apis],
 section 12. It reads the condition with `jq` and gives the same delete
 command. Fully taught.
 
-**Check.** The namespace is gone, and the APIService is NotFound.
+**What check tests.** The namespace is gone, and the APIService is NotFound.
 
 </details>
 
 <details markdown="1">
 <summary>Scenario 18</summary>
-**Fault.** A Widget carries the finalizer `gauntlet.example/cleanup`. No
-controller for `gauntlet.example` runs, so nothing removes the finalizer, and
-the namespace waits for the Widget.
+**What was wrong.** A Widget carries the finalizer `gauntlet.example/cleanup`.
+No controller for `gauntlet.example` runs, so nothing removes the finalizer,
+and the namespace waits for the Widget.
 
-**Find it.** Look for what remains: a loop over the namespaced kinds (`kubectl
-api-resources --verbs=list --namespaced`) finds the Widget `w1`. `kubectl get
-crd` shows the group. `kubectl get deploy,statefulset,daemonset -A` finds no
-controller for the group. The Widget's `deletionTimestamp` and `finalizers`
-show the key.
+**How to find it.** Look for what remains: a loop over the namespaced kinds
+(`kubectl api-resources --verbs=list --namespaced`) finds the Widget `w1`.
+`kubectl get crd` shows the group. `kubectl get deploy,statefulset,daemonset
+-A` finds no controller for the group. The Widget's `deletionTimestamp` and
+`finalizers` show the key.
 
-**Fix.** When no controller runs and the object's cleanup no longer matters,
+**The fix.** When no controller runs and the object's cleanup no longer matters,
 clear the finalizer on that one object: `kubectl patch widget w1 -n g-s18
 --type=merge -p '{"metadata":{"finalizers":null}}'`. Do not use the namespace
 finalize shortcut: it leaves the Widget in storage.
@@ -3256,22 +3272,23 @@ step 4, shows a custom resource that stays Terminating while its controller is
 scaled to zero. The answer adds the custom resource case: confirm that no
 controller runs, then clear the key on that one object.
 
-**Check.** The namespace is gone, and no Widget is left in any namespace.
+**What check tests.** The namespace is gone, and no Widget is left in any
+namespace.
 
 </details>
 
 <details markdown="1">
 <summary>Scenario 19</summary>
-**Fault.** A ValidatingWebhookConfiguration with `failurePolicy: Fail` covers
-Pod creation in `g-s19`, and the Service it calls has no backend. Every Pod
-create is refused, so the ReplicaSet cannot make its Pods.
+**What was wrong.** A ValidatingWebhookConfiguration with `failurePolicy:
+Fail` covers Pod creation in `g-s19`, and the Service it calls has no backend.
+Every Pod create is refused, so the ReplicaSet cannot make its Pods.
 
-**Find it.** The ReplicaSet's FailedCreate event names the webhook
+**How to find it.** The ReplicaSet's FailedCreate event names the webhook
 `vpod.gauntlet.example`. `kubectl get validatingwebhookconfiguration
 g-s19-webhook -o jsonpath=...` shows `Fail`, and `kubectl get
 service,endpoints -n g-s19` shows no Service behind the call.
 
-**Fix.** Set the failure policy to `Ignore`: `kubectl patch
+**The fix.** Set the failure policy to `Ignore`: `kubectl patch
 validatingwebhookconfiguration g-s19-webhook --type=json -p
 '[{"op":"replace","path":"/webhooks/0/failurePolicy","value":"Ignore"}]'`. The
 recording stops there, because it has no backend to bring back. With a real
@@ -3284,31 +3301,31 @@ restoring the reviewed file. [05.07 Admission control and policy as
 code][c05.07-when-the-engine-is-dow]
 gives `Ignore` as the least disruptive step. Fully taught.
 
-**Check.** A probe Pod can be created in `g-s19`, and the webhook
+**What check tests.** A probe Pod can be created in `g-s19`, and the webhook
 configuration no longer has `Fail`.
 
 </details>
 
 <details markdown="1">
 <summary>Scenario 20</summary>
-**Fault.** metrics-server runs with its defaults, so it verifies each
+**What was wrong.** metrics-server runs with its defaults, so it verifies each
 kubelet's serving certificate. On kind, those certificates carry no IP
 addresses, so verification fails. The resource metrics API then has no
 backend, and the HPA has no CPU numbers.
 
-**Find it.** `kubectl describe hpa web -n g-s20` shows `ScalingActive` False
-with `FailedGetResourceMetric`. `kubectl get apiservice
+**How to find it.** `kubectl describe hpa web -n g-s20` shows `ScalingActive`
+False with `FailedGetResourceMetric`. `kubectl get apiservice
 v1beta1.metrics.k8s.io` shows `False (MissingEndpoints)`. The metrics-server
 log (`kubectl -n g-s20-metrics logs deploy/metrics-server`) says the
 certificate has no IP SANs. Then read the kubelet-serving certificate signing
 requests (CSRs).
 
-**Fix.** Do not add `--kubelet-insecure-tls`. On each node, keep a copy of the
-kubelet config and add `serverTLSBootstrap: true`, then restart the kubelet.
-Inspect each kubelet-serving CSR first: the requestor must be the node it
-names, and the names inside must be that node's own. Then approve them with
-`kubectl certificate approve`, and wait for the metrics-server rollout. The
-recording makes the node change with `docker exec` into each kind node.
+**The fix.** Do not add `--kubelet-insecure-tls`. On each node, keep a copy of
+the kubelet config and add `serverTLSBootstrap: true`, then restart the
+kubelet. Inspect each kubelet-serving CSR first: the requestor must be the
+node it names, and the names inside must be that node's own. Then approve them
+with `kubectl certificate approve`, and wait for the metrics-server rollout.
+The recording makes the node change with `docker exec` into each kind node.
 
 **Taught in.** Partly. [06.04
 Autoscaling][c06.04-0-prerequisites-self-b],
@@ -3321,28 +3338,28 @@ follow. [06.01 Observability:
 metrics][c06.01-1-metrics-server-the-r],
 section 1, shows the same APIService state.
 
-**Check.** The APIService is True, `kubectl top nodes` prints rows, the HPA
-reports `ScalingActive` True, and the metrics-server arguments contain no
-`insecure` flag. The fix must not turn verification off.
+**What check tests.** The APIService is True, `kubectl top nodes` prints rows,
+the HPA reports `ScalingActive` True, and the metrics-server arguments contain
+no `insecure` flag. The fix must not turn verification off.
 
 </details>
 
 <details markdown="1">
 <summary>Scenario 21</summary>
-**Fault.** A release added a label with unbounded values, `user_id`. One
-scrape now returns about 4,000 samples against `sample_limit: 500`, so
+**What was wrong.** A release added a label with unbounded values, `user_id`.
+One scrape now returns about 4,000 samples against `sample_limit: 500`, so
 Prometheus fails the whole scrape and keeps no samples from it.
 
-**Find it.** The targets API shows `lastError=sample limit exceeded` for the
-job. `scrape_samples_scraped` for the job is about 4,003. The Prometheus
-ConfigMap holds `sample_limit: 500`. `kubectl set env deploy/catalog --list`
-shows `USERS=500`, the change in the release.
+**How to find it.** The targets API shows `lastError=sample limit exceeded`
+for the job. `scrape_samples_scraped` for the job is about 4,003. The
+Prometheus ConfigMap holds `sample_limit: 500`. `kubectl set env
+deploy/catalog --list` shows `USERS=500`, the change in the release.
 
-**Fix.** Roll the release back: `kubectl set env deploy/catalog USERS-`, then
-wait for the rollout. Keep `sample_limit` in place. While the app is being
-fixed, the chapter also offers a `metric_relabel_configs` rule that drops the
-samples with the label, followed by a Prometheus restart. The recording does
-not run that route.
+**The fix.** Roll the release back: `kubectl set env deploy/catalog USERS-`,
+then wait for the rollout. Keep `sample_limit` in place. While the app is
+being fixed, the chapter also offers a `metric_relabel_configs` rule that
+drops the samples with the label, followed by a Prometheus restart. The
+recording does not run that route.
 
 **Taught in.** [06.08 Platform alerting and Prometheus at
 scale][c06.08-step-11-sample-limit-a],
@@ -3351,24 +3368,24 @@ step 11, with its substep 11c (roll the release back). The drop rule is in
 10][c06.08-step-10-a-relabel-drop].
 Fully taught.
 
-**Check.** `up` for the job is 1, the samples after relabelling are at most
-500, and the target has no last error. `scrape_samples_scraped` is not used,
-because it counts before relabelling.
+**What check tests.** `up` for the job is 1, the samples after relabelling are
+at most 500, and the target has no last error. `scrape_samples_scraped` is not
+used, because it counts before relabelling.
 
 </details>
 
 <details markdown="1">
 <summary>Scenario 22</summary>
-**Fault.** The PodDisruptionBudget sets `minAvailable` to 3, the replica count
-of `web`. No voluntary eviction is allowed, so a drain of the one worker never
-finishes.
+**What was wrong.** The PodDisruptionBudget sets `minAvailable` to 3, the
+replica count of `web`. No voluntary eviction is allowed, so a drain of the
+one worker never finishes.
 
-**Find it.** The drain prints eviction errors and ends at its timeout.
+**How to find it.** The drain prints eviction errors and ends at its timeout.
 `kubectl get pdb web -n g-s22` shows ALLOWED DISRUPTIONS 0, and `kubectl get
 nodes` shows the worker as `SchedulingDisabled`.
 
-**Fix.** Lower the floor to what one node can lose: `kubectl patch pdb web -n
-g-s22 --type merge -p '{"spec":{"minAvailable":2}}'`. Then run `kubectl
+**The fix.** Lower the floor to what one node can lose: `kubectl patch pdb web
+-n g-s22 --type merge -p '{"spec":{"minAvailable":2}}'`. Then run `kubectl
 uncordon` on the worker if it is still cordoned. Do not use
 `--disable-eviction`, which skips the budget.
 
@@ -3380,23 +3397,24 @@ maintenance, failure and
 replacement][c19.04-when-a-drain-will-not]
 covers drains that will not finish. Fully taught.
 
-**Check.** The budget allows a disruption, and the worker is schedulable. Run
-`check` before you drain again. On this one-worker cluster a drain after the
-fix evicts a Pod that cannot reschedule, and the budget falls back to 0.
+**What check tests.** The budget allows a disruption, and the worker is
+schedulable. Run `check` before you drain again. On this one-worker cluster a
+drain after the fix evicts a Pod that cannot reschedule, and the budget falls
+back to 0.
 
 </details>
 
 <details markdown="1">
 <summary>Scenario 23</summary>
-**Fault.** The Deployment has no readiness probe, no `preStop` hook and a 2
-second termination grace period. New Pods get traffic before they listen, and
-old Pods stop before the proxy has dropped them.
+**What was wrong.** The Deployment has no readiness probe, no `preStop` hook
+and a 2 second termination grace period. New Pods get traffic before they
+listen, and old Pods stop before the proxy has dropped them.
 
-**Find it.** Run one restart under load through the ingress, and read the
+**How to find it.** Run one restart under load through the ingress, and read the
 status codes that the load Pod logs. Then read the Deployment's
 `readinessProbe`, `lifecycle` and `terminationGracePeriodSeconds`.
 
-**Fix.** Add a readiness probe, raise `terminationGracePeriodSeconds` to 30,
+**The fix.** Add a readiness probe, raise `terminationGracePeriodSeconds` to 30,
 add a `preStop` sleep of 5 seconds, and set `maxUnavailable` to 0. Raise the
 grace period first, because the API server refuses a sleep that is not shorter
 than the grace period. The recording makes the change in one patch after it
@@ -3409,25 +3427,25 @@ times endpoint propagation. [01.02 Health and
 lifecycle][c01.02-lifecycle-hooks]
 covers the `preStop` hook.
 
-**Check.** The gating part is structural: a readiness probe, a `preStop`
-sleep, a grace period longer than the sleep, and a rollout with every Pod
-Ready. The traffic count is printed, not gating, because it is noisy on a
-small runner.
+**What check tests.** The gating part is structural: a readiness probe, a
+`preStop` sleep, a grace period longer than the sleep, and a rollout with
+every Pod Ready. The traffic count is printed, not gating, because it is noisy
+on a small runner.
 
 </details>
 
 <details markdown="1">
 <summary>Scenario 24</summary>
-**Fault.** gRPC runs every call on one HTTP/2 connection. kube-proxy balances
-per connection, not per call, and the server never ends its connections. Every
-call lands on the Pod that the connection first reached.
+**What was wrong.** gRPC runs every call on one HTTP/2 connection. kube-proxy
+balances per connection, not per call, and the server never ends its
+connections. Every call lands on the Pod that the connection first reached.
 
-**Find it.** The client's per-Pod tally names one Pod. `kubectl get pods -n
-g-s24 -l app=grpc` shows three Running, Ready replicas, so the problem is not
-missing Pods. `kubectl get deploy grpc -n g-s24 -o jsonpath=...` shows that
-`MAX_AGE_MS` is not set.
+**How to find it.** The client's per-Pod tally names one Pod. `kubectl get
+pods -n g-s24 -l app=grpc` shows three Running, Ready replicas, so the problem
+is not missing Pods. `kubectl get deploy grpc -n g-s24 -o jsonpath=...` shows
+that `MAX_AGE_MS` is not set.
 
-**Fix.** Make the server end its connections, so that new ones reach other
+**The fix.** Make the server end its connections, so that new ones reach other
 Pods: `kubectl set env deploy/grpc -n g-s24 MAX_AGE_MS=5000`, then wait for
 the rollout. The other two fixes in 02.08 need more work: a headless Service
 with `round_robin` in the client (step 6), or a GRPCRoute on a gateway (step
@@ -3439,14 +3457,14 @@ Step 5 shows the failure, and [step
 8][c02.08-step-8-maxconnectionag]
 sets `MAX_AGE_MS`. Fully taught.
 
-**Check.** Over 40 seconds, calls on one channel reach at least two Pods in
-5-second windows.
+**What check tests.** Over 40 seconds, calls on one channel reach at least two
+Pods in 5-second windows.
 
 </details>
 
 <details markdown="1">
 <summary>Scenario 25</summary>
-**Fault.** The ClusterQueue's cpu `nominalQuota` is 0, so the JobSet's
+**What was wrong.** The ClusterQueue's cpu `nominalQuota` is 0, so the JobSet's
 Workload cannot reserve quota for the whole gang. Kueue keeps the gang
 suspended, and no Pod is made.
 
@@ -3458,8 +3476,8 @@ kubectl get workloads.kueue.x-k8s.io -n g-s25 -o jsonpath='{.items[0].status.con
 kubectl get clusterqueue g-s25-cq -o jsonpath='{range .spec.resourceGroups[0].flavors[0].resources[*]}{.name}{" nominalQuota "}{.nominalQuota}{"\n"}{end}'
 ```
 
-**Fix.** Set the cpu `nominalQuota` back to 4, or ask for less in the JobSet.
-Kueue then admits the whole gang, and its Pods start together.
+**The fix.** Set the cpu `nominalQuota` back to 4, or ask for less in the
+JobSet. Kueue then admits the whole gang, and its Pods start together.
 
 **Taught in.** [12.03, section 3][ref2] sets the quota to 0, shows the empty
 RESERVED IN column and restores it. [12.16, Part 1][ref3] shows the same kind
@@ -3472,8 +3490,9 @@ its Workload was admitted.
 
 <details markdown="1">
 <summary>Scenario 26</summary>
-**Fault.** The ResourceClaimTemplate asks for a device with at least 100Gi of
-memory. Every device in the slices has 80Gi, so no device can match the claim.
+**What was wrong.** The ResourceClaimTemplate asks for a device with at least
+100Gi of memory. Every device in the slices has 80Gi, so no device can match
+the claim.
 
 **How to find it.** Work through the checks in [12.02, section 6f][ref4] in
 order. The event does not name the cause. Read the claim, then the devices
@@ -3486,7 +3505,7 @@ kubectl get resourceslices -o json
 kubectl get resourceclaimtemplate big-gpu -n g-s26 -o jsonpath='{.spec.spec.devices.requests[0].exactly.selectors[0].cel.expression}'
 ```
 
-**Fix.** Create a new ResourceClaimTemplate whose selector a free device
+**The fix.** Create a new ResourceClaimTemplate whose selector a free device
 meets, for example a memory threshold of 80Gi or less. Then delete the Pod and
 create it again so that it uses the new template.
 
@@ -3502,10 +3521,10 @@ claim is allocated and reserved.
 
 <details markdown="1">
 <summary>Scenario 27</summary>
-**Fault.** The fake device plugin's DaemonSet was deleted, so the kubelet has
-no healthy devices. The Pod was given `nodeName`, so it skipped the scheduler
-and was refused at admission. A Pod that is Failed this way does not recover
-on its own.
+**What was wrong.** The fake device plugin's DaemonSet was deleted, so the
+kubelet has no healthy devices. The Pod was given `nodeName`, so it skipped
+the scheduler and was refused at admission. A Pod that is Failed this way does
+not recover on its own.
 
 **How to find it.** Read the Pod's phase, reason and message, then the node's
 allocatable count, then the DaemonSets that should be running:
@@ -3516,9 +3535,9 @@ kubectl get node pg-gauntlet-worker -o jsonpath='{.status.allocatable.example\.c
 kubectl get daemonsets -A
 ```
 
-**Fix.** Apply the plugin DaemonSet again and wait for its rollout to finish.
-Then delete the Failed Pod and create it again, so that the Pod is scheduled
-with its device.
+**The fix.** Apply the plugin DaemonSet again and wait for its rollout to
+finish. Then delete the Failed Pod and create it again, so that the Pod is
+scheduled with its device.
 
 **Taught in.** [12.11, Step 8][ref7] shows the capacity and allocatable split,
 the Failed Pod that stays Failed until it is deleted, and the Pending result
@@ -3532,10 +3551,10 @@ that a recreated GPU Pod is Running.
 
 <details markdown="1">
 <summary>Scenario 28</summary>
-**Fault.** A fatal Xid 79 line was written to the fake kernel log on the
-worker. node-problem-detector set `GPUFatalXid` to True, and the remediation
-stand-in tainted the node with `gpu.example.com/unhealthy`, cordoned it and
-drained it.
+**What was wrong.** A fatal Xid 79 line was written to the fake kernel log on
+the worker. node-problem-detector set `GPUFatalXid` to True, and the
+remediation stand-in tainted the node with `gpu.example.com/unhealthy`,
+cordoned it and drained it.
 
 **How to find it.** Read the condition and the taints on the worker. The node
 reads Ready, so the condition is the place to look:
@@ -3545,7 +3564,7 @@ kubectl get node pg-gauntlet-worker -o jsonpath='{range .status.conditions[?(@.t
 kubectl get node pg-gauntlet-worker -o jsonpath='{.spec.taints}{"\n"}'
 ```
 
-**Fix.** In this order: empty `/var/log/gpu-fake/kern.log` on the worker,
+**The fix.** In this order: empty `/var/log/gpu-fake/kern.log` on the worker,
 delete the node-problem-detector Pod so that it rebuilds the condition, then
 `kubectl taint node pg-gauntlet-worker gpu.example.com/unhealthy-` and
 `kubectl uncordon pg-gauntlet-worker`.
@@ -3561,8 +3580,9 @@ unhealthy taint and is schedulable, and that both trainer Pods are Running.
 
 <details markdown="1">
 <summary>Scenario 29</summary>
-**Fault.** The simulator Deployment runs with `--max-num-seqs=1`. Every user
-after the first waits for a slot, while the KV cache stays almost empty.
+**What was wrong.** The simulator Deployment runs with `--max-num-seqs=1`.
+Every user after the first waits for a slot, while the KV cache stays almost
+empty.
 
 **How to find it.** Read the three gauges on the simulator's `/metrics`:
 running, waiting and cache usage. Running at the slot limit, waiting above
@@ -3576,7 +3596,7 @@ curl -s localhost:18291/metrics | grep -E '^vllm:(num_requests_running|num_reque
 kill %1
 ```
 
-**Fix.** Set `--max-num-seqs` back to 4 in the Deployment's args and let the
+**The fix.** Set `--max-num-seqs` back to 4 in the Deployment's args and let the
 Deployment roll out. Adding replicas on a queue-depth rule is the other lever.
 
 **Taught in.** [12.13, Three causes of queueing][ref10] says to read
@@ -3593,7 +3613,7 @@ value below 1, and a client p95 below 1.5 times the set-up baseline.
 
 <details markdown="1">
 <summary>Scenario 30</summary>
-**Fault.** The endpoint picker's default profile no longer has
+**What was wrong.** The endpoint picker's default profile no longer has
 `prefix-cache-scorer` at weight 3. Nothing steers a prompt to the replica that
 holds its prefix.
 
@@ -3607,7 +3627,7 @@ kubectl -n g-s30-pool logs deployment/vllm-sim-epp | jq -r 'select(.body == "Cal
 helm get values vllm-sim -n g-s30-pool -o yaml | grep -n -E 'type:|pluginRef|weight'
 ```
 
-**Fix.** Put `prefix-cache-scorer` back with weight 3 under the default
+**The fix.** Put `prefix-cache-scorer` back with weight 3 under the default
 profile in `pluginsCustomConfig`. Then upgrade the router gateway chart with
 the edited values file, and wait for the picker's rollout.
 
@@ -3622,9 +3642,9 @@ and how to change it.
 
 <details markdown="1">
 <summary>Scenario 31</summary>
-**Fault.** The InferencePool's `failureMode` is `FailClose`, and the gateway
-applies it. The endpoint picker Deployment is at zero replicas, so the gateway
-refuses every request it cannot score.
+**What was wrong.** The InferencePool's `failureMode` is `FailClose`, and the
+gateway applies it. The endpoint picker Deployment is at zero replicas, so the
+gateway refuses every request it cannot score.
 
 **How to find it.** Read the status code and the picker first. Then read the
 pool's failure mode, and the gateway's own `failure_mode_allow` value. The
@@ -3638,13 +3658,13 @@ sleep 2; curl -s localhost:15000/config_dump | jq -c '[.. | objects | select(has
 kill %1
 ```
 
-**Fix.** Scale the picker back to one replica:
+**The fix.** Scale the picker back to one replica:
 
 ```sh
 kubectl scale deployment/vllm-sim-epp -n g-s30-pool --replicas=1
 ```
 
-**Then.** Decide whether `FailOpen` suits the service. Keep `FailClose` when
+Then decide whether `FailOpen` suits the service. Keep `FailClose` when
 refusing a request is better than sending it unscored.
 
 **Taught in.** [12.15, Part A3][ref15] scales the picker to zero, reads
@@ -3660,9 +3680,9 @@ that the picker has one ready replica.
 
 <details markdown="1">
 <summary>Scenario 32</summary>
-**Fault.** The object store is a lab container beside the cluster, not part of
-it. The fault takes it off the `kind` Docker network, so the archiver cannot
-reach it.
+**What was wrong.** The object store is a lab container beside the cluster,
+not part of it. The fault takes it off the `kind` Docker network, so the
+archiver cannot reach it.
 
 **How to find it.** The Cluster condition says the archiver failed. The
 archiver counters show the same thing:
@@ -3677,7 +3697,7 @@ The plugin sidecar log also says `Could not connect to the endpoint URL`.
 [08.07][c08.07] does not show that log, so read it as an extra step: `kubectl
 -n g-s32 logs db-1 -c plugin-barman-cloud`.
 
-**Fix.** Connect the store to the `kind` network at the address its
+**The fix.** Connect the store to the `kind` network at the address its
 NetworkPolicy allows. Then switch WAL and read the counters again after a
 short wait:
 
@@ -3701,9 +3721,9 @@ ContinuousArchiving True.
 
 <details markdown="1">
 <summary>Scenario 33</summary>
-**Fault.** An upgrade to an image tag that does not exist ran with `--wait`
-and a short timeout. Helm recorded the revision as failed, and the new Pods
-stayed in ErrImagePull.
+**What was wrong.** An upgrade to an image tag that does not exist ran with
+`--wait` and a short timeout. Helm recorded the revision as failed, and the
+new Pods stayed in ErrImagePull.
 
 **How to find it.** The history shows the newest revision failed and the one
 before it deployed. The Pods show the pull error:
@@ -3713,17 +3733,17 @@ helm history ci-app -n g-s33
 kubectl -n g-s33 get pods
 ```
 
-**Fix.** Roll back to the last deployed revision, then upgrade again with the
-good tag, using `--atomic` so a failed upgrade rolls itself back. The chart
-carries the good tag in its own values:
+**The fix.** Roll back to the last deployed revision, then upgrade again with
+the good tag, using `--atomic` so a failed upgrade rolls itself back. The
+chart carries the good tag in its own values:
 
 ```bash
 helm rollback ci-app 1 -n g-s33 --wait
-helm upgrade ci-app work/33/ci-app -n g-s33 --atomic --timeout 60s
+helm upgrade ci-app "$(dirname "$KUBECONFIG")/work/33/ci-app" \
+  -n g-s33 --atomic --timeout 60s
 kubectl -n g-s33 rollout status deploy/ci-app --timeout=60s
 ```
 
-Run the `helm upgrade` from the harness directory, the one that holds `work/`.
 On Helm 4 use `--rollback-on-failure` in place of `--atomic`. Do not roll back
 to the failed revision: it carries the bad tag.
 
@@ -3738,8 +3758,8 @@ its rollout, and it runs the good image reference.
 
 <details markdown="1">
 <summary>Scenario 34</summary>
-**Fault.** The runner's image tag does not exist. The Deployment was set to
-`registry.k8s.io/pause:9.99-missing`.
+**What was wrong.** The runner's image tag does not exist. The Deployment was
+set to `registry.k8s.io/pause:9.99-missing`.
 
 **How to find it.** The Pod status shows the pull error. Read the Events, not
 the logs, because the container never started:
@@ -3749,7 +3769,7 @@ kubectl -n g-s34 get pods
 kubectl -n g-s34 describe $(kubectl -n g-s34 get pods --field-selector status.phase=Pending -o name)
 ```
 
-**Fix.** Set the image to a reference you know exists, or undo the rollout.
+**The fix.** Set the image to a reference you know exists, or undo the rollout.
 The recorded run did both. Undoing the rollout also works, and `kubectl` warns
 that the Deployment was last applied with `kubectl apply`:
 
@@ -3775,13 +3795,14 @@ rollout completes, and no ci-runner container waits on a pull or a start.
 
 <details markdown="1">
 <summary>Scenario 35</summary>
-**Fault.** The base renamed the Deployment from `catalog` to `catalog-api`.
-The overlay's JSON patch still targets `catalog`, so it matches nothing, and
-Kustomize does not report that as an error.
+**What was wrong.** The base renamed the Deployment from `catalog` to
+`catalog-api`. The overlay's JSON patch still targets `catalog`, so it matches
+nothing, and Kustomize does not report that as an error.
 
 **How to find it.** Diff the render with and without the patch, or grep for
 the name. The overlay renders `replicas: 1` with exit 0, so the render alone
-does not look wrong:
+does not look wrong. Run these from `work/35` in the directory that holds the
+kubeconfig:
 
 ```bash
 diff <(kubectl kustomize base) <(kubectl kustomize overlay)
@@ -3791,9 +3812,9 @@ grep -rn 'name: catalog' base overlay
 `kubectl diff -k overlay` against the live object shows nothing here, because
 the live Deployment already has one replica. Diff two renders instead.
 
-**Fix.** Point the patch at the name the base has. The recorded run rewrote
+**The fix.** Point the patch at the name the base has. The recorded run rewrote
 the overlay with `target: {kind: Deployment, name: catalog-api}` and
-`namespace: g-s35`, then applied it:
+`namespace: g-s35`, then applied it. Run these from the same directory:
 
 ```bash
 kubectl kustomize overlay | grep replicas
@@ -3812,7 +3833,7 @@ Deployment `catalog-api` in `g-s35` has three replicas.
 
 <details markdown="1">
 <summary>Scenario 36</summary>
-**Fault.** Someone ran `kubectl label` to set the enforce label to
+**What was wrong.** Someone ran `kubectl label` to set the enforce label to
 `privileged` on a namespace the code manages as `restricted`. The live object
 and the code now disagree.
 
@@ -3820,17 +3841,19 @@ and the code now disagree.
 shows the live value:
 
 ```bash
-terraform -chdir=work/36/tf plan -detailed-exitcode -input=false
+terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" plan \
+  -detailed-exitcode -input=false
 kubectl get ns g-s36-managed --show-labels
 ```
 
-**Fix.** Decide who is right. The code says `restricted` and is right here, so
-apply puts the label back. If the hand edit was right, write it into the code
-first, then apply:
+**The fix.** Decide who is right. The code says `restricted` and is right
+here, so apply puts the label back. If the hand edit was right, write it into
+the code first, then apply:
 
 ```bash
-terraform -chdir=work/36/tf apply -input=false
-terraform -chdir=work/36/tf plan -detailed-exitcode -input=false
+terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" apply -input=false
+terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" plan \
+  -detailed-exitcode -input=false
 ```
 
 The second plan exits 0. Do not edit the code down to `privileged` to match
@@ -3851,9 +3874,9 @@ both say `restricted`.
 
 <details markdown="1">
 <summary>Scenario 37</summary>
-**Fault.** The Application's `spec.destination.namespace` is `kube-system`.
-The AppProject `g-s37` allows only `g-s37-apps`, so Argo CD refuses the
-Application before it syncs.
+**What was wrong.** The Application's `spec.destination.namespace` is
+`kube-system`. The AppProject `g-s37` allows only `g-s37-apps`, so Argo CD
+refuses the Application before it syncs.
 
 **How to find it.** The condition names the namespace and the project. The
 sync status stays Unknown, but an unreachable repository gives the same
@@ -3865,8 +3888,8 @@ kubectl -n g-s37-argocd get appproject g-s37 -o jsonpath='{.spec.destinations}{"
 kubectl -n g-s37-argocd get application g-s37-web -o jsonpath='{.spec.destination}{"\n"}'
 ```
 
-**Fix.** Point the destination back at the namespace the project allows. Then
-ask Argo CD to look now, rather than wait for its three minute poll:
+**The fix.** Point the destination back at the namespace the project allows.
+Then ask Argo CD to look now, rather than wait for its three minute poll:
 
 ```bash
 kubectl -n g-s37-argocd patch application g-s37-web --type merge -p '{"spec":{"destination":{"namespace":"g-s37-apps"}}}'
@@ -3889,7 +3912,7 @@ information but does not decide the result.
 
 <details markdown="1">
 <summary>Scenario 38</summary>
-**Fault.** The Certificate's `issuerRef` names `g-s38-ca-typo`, and no
+**What was wrong.** The Certificate's `issuerRef` names `g-s38-ca-typo`, and no
 ClusterIssuer has that name.
 
 **How to find it.** Read the chain: the Certificate, then the
@@ -3901,7 +3924,7 @@ kubectl get certificaterequest -n g-s38 -o jsonpath='{range .items[*]}{.status.c
 kubectl get clusterissuer
 ```
 
-**Fix.** Point the issuer at one that exists, then wait for Ready:
+**The fix.** Point the issuer at one that exists, then wait for Ready:
 
 ```bash
 kubectl patch certificate g-s38-tls -n g-s38 --type=merge -p '{"spec":{"issuerRef":{"name":"g-s38-ca"}}}'
@@ -3919,14 +3942,15 @@ Certificate is Ready, and the Secret `g-s38-tls` exists.
 
 <details markdown="1">
 <summary>Scenario 39</summary>
-**Fault.** One rank's worker process is stopped with SIGSTOP. The other rank
-waits in a collective, so both Pods stay Running and the step counters stop.
+**What was wrong.** One rank's worker process is stopped with SIGSTOP. The
+other rank waits in a collective, so both Pods stay Running and the step
+counters stop.
 
 **How to find it.** `TrainNoProgress` says the job is hung but names no rank.
 `TrainRankScrapeFailing` names the stopped rank, because a frozen process stops
-answering its scrape. [12.24, No progress: the hang][c24-hang] explains both.
+answering its scrape.
 
-**Fix.** Three settings, all taught in [12.21, Drill 5: a hung rank][c21-d5]:
+**The fix.** Three settings:
 
 1. A short process-group timeout: `--pg-timeout 20` on the trainer, in place
    of the 1800 in the manifest. A blocked collective then fails in 20 s.
@@ -3943,6 +3967,9 @@ the file. A group recreated at once can fail against Pods still terminating.
 The recording stops rank 1 again after the fix. The group restarts 32 s later,
 and the restart count reads 1.
 
+**Taught in.** [12.24, No progress: the hang][c24-hang] explains both alerts.
+[12.21, Drill 5: a hung rank][c21-d5] teaches the three settings.
+
 **What check tests.** The process-group timeout is 120 s or less, `maxRestarts`
 is at least 1, and the child Jobs have a deadline. Both ranks answer and their
 step counters move, and `TrainNoProgress` is not firing.
@@ -3951,25 +3978,23 @@ step counters move, and `TrainNoProgress` is not firing.
 
 <details markdown="1">
 <summary>Scenario 40</summary>
-**Fault.** Rank 1's CPU limit is cut from 1 to 250m while its Pod runs. The
-container is resized in place, so the Pod is not replaced and its restart
-count stays at 0.
+**What was wrong.** Rank 1's CPU limit is cut from 1 to 250m while its Pod
+runs. The container is resized in place, so the Pod is not replaced and its
+restart count stays at 0.
 
 **How to find it.** `TrainStraggler` fires, but the steps per second look the
 same on all three ranks, so the rate does not name the slow rank. Compare each
 rank's compute time per step with the median instead. The slow rank's ratio is
 well above 1.5. Its phase shares show why: it spends most of each step
 computing, while the other two spend most of theirs communicating.
-[12.24, A straggler][c24-strag] and [A slow node][c24-slow] teach this.
 
 ```bash
 kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- --post-data 'query=job_rank:train_compute_seconds_per_step:ratio' http://localhost:9090/api/v1/query
 kubectl get pods -n g-s40 -o custom-columns=NAME:.metadata.name,CPU_LIMIT:.spec.containers[0].resources.limits.cpu
 ```
 
-**Fix.** Give rank 1 its CPU limit back in place, with the same resize
-subresource that cut it. [12.24, Step 10: a slow node][c24-step10] uses that
-call to cut the limit and restores the limit afterwards. The recording uses:
+**The fix.** Give rank 1 its CPU limit back in place, with the same resize
+subresource that cut it. The recording uses:
 
 ```bash
 kubectl -n g-s40 patch pod rank-1 --subresource resize --patch '{"spec":{"containers":[{"name":"trainer","resources":{"requests":{"cpu":"500m"},"limits":{"cpu":"1"}}}]}}'
@@ -3977,6 +4002,10 @@ kubectl -n g-s40 patch pod rank-1 --subresource resize --patch '{"spec":{"contai
 
 Moving the rank to another node is not taught in 12.24, so this answer does
 not offer it.
+
+**Taught in.** [12.24, A straggler][c24-strag] and [A slow node][c24-slow]
+teach the diagnosis. [12.24, Step 10: a slow node][c24-step10] uses the resize
+call to cut the limit and restores the limit afterwards, which is the fix.
 
 **What check tests.** No rank's CPU limit is below 1, and a removed limit
 counts as passing. All three ranks are Ready and their steps move. The slowest
