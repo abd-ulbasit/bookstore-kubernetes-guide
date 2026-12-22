@@ -81,11 +81,13 @@ pull request that adds the chapter.
 - **[19.02 cgroups v2, CPU throttling and pressure stall
   information](02-cgroups-throttling-and-pressure.md).** The cgroup path from
   a Pod to its files, CFS throttling under a CPU limit with the latency
-  measured, and pressure stall information.
+  measured, pressure stall information, and the Go runtime under a CPU limit
+  and a memory limit (`GOMAXPROCS` and `GOMEMLIMIT`).
 - **[19.03 The Pod start path, the container runtime and node
   debugging](03-pod-start-path-and-node-debugging.md).** Every step a Pod
   takes to start, each failure induced and read from the status, the event and
-  `crictl`, then the tools for a node you can reach.
+  `crictl`, the tools for a node you can reach, and exhaustion inside the Pod
+  boundary: the process limit, open files and ephemeral ports.
 - **[19.04 Node maintenance, failure and replacement][ch1904]**
   (`04-node-maintenance-and-failure.md`). The eviction API called directly, a
   stateful Pod stuck on a dead node, an automatic reboot with a lock, and a
@@ -98,7 +100,8 @@ pull request that adds the chapter.
 - **[19.06 etcd and control-plane state: keyspace, backup, restore and
   rebuild](06-etcd-backup-restore-and-rebuild.md).** What etcd holds and how
   a Secret is stored, a snapshot restored, an encrypted backup kept outside
-  the cluster, and a timed rebuild.
+  the cluster, a timed rebuild, and the disk under etcd read with fio's
+  `fdatasync` test.
 - **[19.07 Upgrades you run: kubeadm, certificates, skew and removed
   APIs](07-upgrades-certificates-and-version-skew.md).** The version skew
   policy as an upgrade order, certificate renewal, a one-minor kubeadm

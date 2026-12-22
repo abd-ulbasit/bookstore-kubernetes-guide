@@ -87,8 +87,9 @@ Each line gives the number, the title and what the chapter is for.
   that stay out of image layers.
 - **[18.11 Posture and compliance as
   code](11-posture-and-compliance-as-code.md).** Benchmark scans as a CI gate,
-  policy reports kept as evidence, and a recurring evidence bundle mapped to a
-  control framework.
+  policy reports kept as evidence, a recurring evidence bundle mapped to a
+  control framework, and a cardholder-data environment scoped with labels and
+  a segmentation matrix.
 - **[18.12 Detection engineering and response
   drills](12-detection-engineering-and-response-drills.md).** A runtime rule
   written from scratch and unit tested, detections mapped to attacker

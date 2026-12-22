@@ -315,6 +315,8 @@ Markdown source is authoritative.
 - [05: Progressive delivery](07-delivery/05-progressive-delivery.md)
 - [06: Flux in practice](07-delivery/06-flux-in-practice.md)
 - [07: Preview environments and fleet upgrade waves](07-delivery/07-preview-environments-and-upgrade-waves.md)
+- [08: Image builds and registry operations inside the cluster](07-delivery/08-image-builds-and-registry-operations.md)
+- [09: CI engines on Kubernetes: Jenkins and GitLab CI](07-delivery/09-ci-engines-jenkins-and-gitlab.md)
 
 ### Part 08: Day-2 Operations
 
@@ -329,6 +331,7 @@ Markdown source is authoritative.
 - [05: Operators and CRDs](08-day-2-operations/05-operators-and-crds.md)
 - [06: Restore drills: Velero, data movement and cluster migration](08-day-2-operations/06-restore-drills-and-cluster-migration.md)
 - [07: Database recovery with CloudNativePG](08-day-2-operations/07-database-recovery-with-cloudnativepg.md)
+- [08: Automation scripts that are safe to run](08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md)
 
 ### Part 09: Capstone
 - [01: Bookstore end-to-end](09-end-to-end-bookstore/01-bookstore-end-to-end.md)
@@ -341,14 +344,42 @@ Markdown source is authoritative.
 > balancing, and node autoscaling/cost: every concept anchored back to its
 > Part 00–09 origin.
 
-- [01: The managed Kubernetes model](10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md): what you actually buy with EKS/GKE/AKS, the shared-responsibility split, control-plane SLAs.
+- [01: The managed Kubernetes model](10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md):
+  what you actually buy with EKS/GKE/AKS, the shared-responsibility split,
+  control-plane SLAs, and the managed compute modes (Standard, Auto Mode,
+  Autopilot, Automatic and the rest) compared on who patches nodes, billing
+  and what they refuse.
 - [02: Provisioning and infrastructure-as-code](10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md): `eksctl`/`gcloud`/`az` CLIs vs **Terraform** (remote state, modules) vs **Crossplane**; choosing between them; then Terraform at scale: state split by blast radius, pinned module refs, and what a plan costs.
-- [03: Cloud identity for workloads](10-cloud-and-managed-kubernetes/03-cloud-identity.md): **IRSA / Workload Identity / Azure AD Workload Identity** via OIDC federation, no static keys in Pods.
-- [04: Cloud networking and load balancing](10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md): cloud CNIs (VPC-CNI / GKE CNI / Azure CNI / Cilium), CIDR planning, cloud LBs and AWS LBC.
-- [05: Cloud storage and data](10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md): cloud CSI drivers (EBS / PD / Azure Disk; EFS / Filestore / Azure Files), snapshots, cloud-managed databases.
-- [06: Node autoscaling, cost & multi-cloud](10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md): **Cluster Autoscaler vs Karpenter** (NodePool, EC2NodeClass, consolidation), spot/preemptible, multi-AZ/region, OpenCost.
+- [03: Cloud identity for workloads](10-cloud-and-managed-kubernetes/03-cloud-identity.md):
+  **IRSA / Workload Identity / Azure AD Workload Identity** via OIDC
+  federation, no static keys in Pods; then a GitHub Actions job as the
+  workload (GCP and Azure cited, not run), a trust condition tried on four
+  token payloads, and a CI token's claims read beside a cluster token's.
+- [04: Cloud networking and load balancing](10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md):
+  cloud CNIs (VPC-CNI / GKE CNI / Azure CNI / Cilium), CIDR planning, cloud
+  LBs and AWS LBC; then a `LoadBalancer` on kind with cloud-provider-kind, and
+  cross-zone load balancing and its cost (cited, not run).
+- [05: Cloud storage and data](10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md):
+  cloud CSI drivers (EBS / PD / Azure Disk; EFS / Filestore / Azure Files),
+  snapshots, cloud-managed databases; then a Pod's connection to one: the
+  token or proxy it is handed, a connection budget, a pooler, password
+  rotation, a killed primary, and `verify-full` TLS.
+- [06: Node autoscaling, cost & multi-cloud](10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md):
+  **Cluster Autoscaler vs Karpenter** (NodePool, EC2NodeClass, consolidation),
+  spot/preemptible, multi-AZ/region, OpenCost; then a FOCUS 1.0 bill read in
+  DuckDB, and quotas told apart from API throttling (cited, not run).
 - [07: IaC scanning and cloud IAM guardrails](10-cloud-and-managed-kubernetes/07-iac-scanning-and-cloud-iam-guardrails.md): two free scanners read one weak Terraform fixture, a plan-time test and a guardrail over the plan JSON catch what they miss, the order in which AWS evaluates IAM policy, and the provider security services for EKS, GKE and AKS side by side.
 - [08: Self-managed and bare metal](10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md): what a cloud does that a rack does not: a **MetalLB** address for a Service of type LoadBalancer, replicated storage, and a node OS that someone patches, with Talos Linux run as containers. Then BGP routes per Service from MetalLB to an FRR router (ECMP against one next hop, a wrong AS number, a node lost), a **kube-vip** address for the control plane, and k3s set against kubeadm.
+- [09: Terraform modules, the alternatives and node images](10-cloud-and-managed-kubernetes/09-terraform-modules-and-node-images.md):
+  a module versioned by a git tag and tested with `terraform test` on a mock
+  provider and under OpenTofu, an apply against an emulator, the same bucket
+  and role in AWS CDK and Pulumi, and a node image baked with its user-data
+  validated and its playbook run twice. No cloud account.
+- [10: Cloud foundations under the cluster: accounts, access, addresses and private paths](10-cloud-and-managed-kubernetes/10-cloud-foundations-accounts-access-and-addresses.md):
+  the four decisions made before the first cluster exists: account boundaries
+  (SCPs and RCPs), cross-account access and the denials it produces, the
+  address plan for 10, 100 and 1000 nodes, and which paths stay private.
+  Worked on paper and in an emulator, with no cloud account.
 - [11: GKE operations for engineers who know EKS](10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md): Autopilot against Standard, release channels and maintenance windows, Dataplane V2 and Hubble, Gateway API policy objects against Envoy Gateway, and Cloud Logging cost. Run offline: a `terraform test` suite against a mock provider and an Autopilot-style admission policy on kind; GKE itself is cited, not run.
 - [12: AKS for engineers who know EKS](10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md): the four places AKS differs from EKS (identity and access, networking, upgrades, policy and edge) read from Microsoft's documentation, plus an offline azurerm Terraform root checked with `terraform test` on a mock provider and Trivy.
 
@@ -358,7 +389,8 @@ Markdown source is authoritative.
 > Building (not just consuming) operators; the admission and APF protections
 > the apiserver gives itself; service mesh, secrets-at-scale, multi-cluster
 > fleets, chaos engineering, HA control plane / etcd ops, performance & scale,
-> and platform engineering.
+> and platform engineering; then, in 11.16 to 11.18, testing a distributed
+> system on kind, controllers for external systems, and a stateful operator.
 
 - [01: Admission webhooks](11-advanced-production-patterns/01-admission-webhooks.md): the mutating / validating webhook pipeline, when (and when not) to use Kyverno / ValidatingAdmissionPolicy / a custom webhook.
 - [02: Operator development](11-advanced-production-patterns/02-operator-development.md): **Kubebuilder / controller-runtime** building a real `BookstoreTenant` CRD; finalizers, conversion webhooks, status conditions, envtest; preceded by the Go a controller is written in, run with no cluster.
@@ -367,15 +399,30 @@ Markdown source is authoritative.
 - [05: Secrets at scale](11-advanced-production-patterns/05-secrets-at-scale.md): **External Secrets Operator** + **Vault** (and CSI Secrets Store driver), rotation, dynamic secrets.
 - [06: Multi-cluster and fleet](11-advanced-production-patterns/06-multi-cluster-and-fleet.md): when one cluster stops being enough; **Argo CD ApplicationSet**, Karmada, Cluster API, and a **Cilium ClusterMesh** run on two kind clusters with a global Service that fails over and a policy that names the cluster; then two cells behind an Envoy router, one cell stopped, a tenant moved.
 - [07: Chaos engineering](11-advanced-production-patterns/07-chaos-engineering.md): the chaos loop (hypothesis → blast radius → inject → observe → learn), **Chaos Mesh** experiments against the Bookstore.
-- [08: HA control plane and etcd](11-advanced-production-patterns/08-ha-control-plane-and-etcd.md): stacked vs external etcd, raft quorum, defrag, backup/restore depth.
+- [08: HA control plane and etcd](11-advanced-production-patterns/08-ha-control-plane-and-etcd.md):
+  stacked vs external etcd, raft quorum, defrag, backup/restore depth, and
+  etcd's Raft metrics read while one member's traffic is delayed.
 - [09: Performance and scalability](11-advanced-production-patterns/09-performance-and-scalability.md): control-plane latency budgets, watch cache, kube-proxy modes, eBPF dataplane (Cilium), Pod-startup latency.
 - [10: Platform engineering](11-advanced-production-patterns/10-platform-engineering.md): Internal Developer Platforms, **Crossplane** (XRD/Composition/claim), **Backstage**, golden paths; the DORA metrics read from Git and the cluster, an adoption ratio from Kyverno policy reports, the CNCF maturity model, and platform as a product.
 - [11: Secret delivery patterns](11-advanced-production-patterns/11-secret-delivery-patterns.md): four ways one Bookstore secret reaches a Pod, **SOPS**, **Sealed Secrets**, the **CSI** driver and **Transit**, and what each one leaves behind on the way.
 - [12: PKI and workload identity](11-advanced-production-patterns/12-pki-and-workload-identity.md): a CA hierarchy, **cert-manager** and trust-manager, ACME against Pebble, a `PodCertificateRequest` signer, **SPIFFE/SPIRE**, an **istio-csr** SVID in Istio ambient, and a non-human identity inventory.
 - [13: A CRD API that lasts](11-advanced-production-patterns/13-crd-validation-versions-and-storage-migration.md): CEL rules and the cost budget, ratcheting a tighter schema under live objects, a second version with conversion `None`, `status.storedVersions` and a **StorageVersionMigration**, and how to drop an old version without leaving an object unreadable.
-- [14: Controller engineering and testing](11-advanced-production-patterns/14-controller-engineering-and-testing.md): what a controller does after months on a cluster: a lagging cache, **leader election** with Leases, **envtest**, **Chainsaw** and **kubeconform**, an upgrade over existing objects, and a client-go and Python tool with server-side apply.
+- [14: Controller engineering and testing](11-advanced-production-patterns/14-controller-engineering-and-testing.md):
+  what a controller does after months on a cluster: a lagging cache, **leader
+  election** with Leases (and what `LeaseDuration`, `RenewDeadline` and
+  `RetryPeriod` each trade), **envtest**, **Chainsaw** and **kubeconform**, an
+  upgrade over existing objects, and a client-go and Python tool with
+  server-side apply.
 - [15: The platform API: compositions, kro and self-service inference](11-advanced-production-patterns/15-platform-api-compositions-and-kro.md): one self-service `InferenceEndpoint` built twice, as a **Crossplane** v2 composition and as a **kro** graph, with revisions, a **Usage** guard, an offline render check, and **Score** with a security patch.
+- [16: Partitions, pauses and fencing: testing a distributed system on kind](11-advanced-production-patterns/16-partitions-pauses-and-fencing.md):
+  one etcd member cut off, a leader paused past its lease, a recorded history
+  run through a linearizability checker, and the fencing token that makes the
+  pause harmless.
 - [17: Controllers for external systems](11-advanced-production-patterns/17-controllers-for-external-systems.md): a **CloudBucket** controller against a fake cloud API, the external ID written before anything else, an idempotency key, adoption by owner tag, finalizers with a deletion policy, and backoff under 429 and 500, with envtest tests and fault steps on kind.
+- [18: A stateful operator: membership, quorum and upgrades](11-advanced-production-patterns/18-a-stateful-operator.md):
+  an operator for a three-member etcd that changes membership one learner at a
+  time behind a health gate, replaces a member whose volume is gone, upgrades
+  with the leader last, and resumes after it is killed mid-scale-up.
 
 ### Part 12: Kubernetes for Machine Learning
 
@@ -387,7 +434,9 @@ Markdown source is authoritative.
 > running an inference engine, inference autoscaling and routing, and sharing
 > a fleet with Kueue, and in 12.17 to 12.20, serving across several GPUs,
 > releasing and metering an LLM service, planning a serving fleet, and bringing
-> a GPU node into service.
+> a GPU node into service, and in 12.21 to 12.25, training that survives
+> failure, collectives and the GPU fabric, Ray, observing training, and placing
+> and feeding large training jobs.
 > Every chapter runs CPU-only on kind. The GPU path is cited from upstream and
 > marked not run, and the GPU Operator's privileged namespace is a registered
 > exception ([12.02](12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md)).
@@ -412,6 +461,28 @@ Markdown source is authoritative.
 - [18: Releasing and metering an LLM service: gated rollouts, adapters and token budgets](12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md): a weighted split between two `InferencePool`s with a gate on the engine's own metrics, a mirror, **LoRA** adapters pinned by digest, tokens-per-minute limits per tenant with **Envoy AI Gateway**, and what a leaving client does to a stream.
 - [19: Planning an LLM serving fleet: capacity, cost, start-up, engines and disaggregation](12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md): a knee, an SLO and a forecast turned into replicas, GPUs, nodes, regions and a bill, with cost per million tokens against an API price, start-up time, an engine comparison, and when prefill/decode disaggregation pays.
 - [20: Bringing a GPU node into service: drivers, toolkit, acceptance and sharing](12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md): the **NVIDIA Container Toolkit** CVEs, a driver, toolkit and CUDA version matrix, an unvalidated taint with an all-reduce gate, and **time-slicing**, **MPS** and **MIG** under Kueue.
+- [21: Training that survives failure: restarts, checkpoints and training goodput](12-kubernetes-for-machine-learning/21-training-that-survives-failure.md):
+  what a failure restarts and what that costs, evictions that spend the
+  restart budget and ones that do not, Kueue preemption, a checkpoint commit
+  protocol a torn save cannot corrupt, and the Young and Daly interval.
+- [22: Collectives, parallelism and the GPU fabric: the arithmetic and the Pod](12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md):
+  the bytes a ring all-reduce sends, which collective each parallelism
+  strategy calls, memory per parameter by ZeRO stage and MFU, the Pod Security
+  level that `IPC_LOCK` or `hostNetwork` needs, and what `hostNetwork` and a
+  Multus network leave outside NetworkPolicy.
+- [23: Ray on Kubernetes: KubeRay, RayJob, RayService and Kueue](12-kubernetes-for-machine-learning/23-ray-on-kubernetes.md):
+  the **Ray** autoscaler inside a Kueue quota, a RayJob preempted, Ray Train
+  resumed after a killed worker, a Serve application kept answering through a
+  head kill, and the job API closed with a NetworkPolicy and a token. CPU
+  only.
+- [24: Observing training and GPU efficiency: step time, stragglers, hangs and idle GPUs](12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md):
+  step time per rank, telling a slow node, a slow network, a starved loader
+  and a hang apart, alerts tested with `promtool`, and what a GPU utilisation
+  figure measures and the allocated-but-idle rule.
+- [25: Placing and feeding large training jobs: topology-aware gangs and data](12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md):
+  a gang placed by rack or block with Kueue topology, an admission policy for
+  who may require a topology, hot swap after a lost node, and a data path fed
+  from an object store with a hash on every shard.
 
 ### Part 13: Grand Capstone: Bookstore Platform v2
 
@@ -431,8 +502,15 @@ Markdown source is authoritative.
 - [03: Multi-region active-active](13-grand-capstone-bookstore-platform/03-multi-region-active-active.md): three regions, Argo CD `ApplicationSet` propagation, CloudNativePG cross-region `ReplicaCluster` streaming replicas, latency-based DNS failover, a real DR drill.
 - [04: Real auth: Keycloak OIDC + IRSA + Istio JWT](13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md): replace v1's shared HMAC JWT with Keycloak; humans use OIDC code+PKCE, workloads use IRSA, the mesh validates JWTs via Istio `RequestAuthentication` + `AuthorizationPolicy`.
 - [05: Search and product discovery](13-grand-capstone-bookstore-platform/05-search-and-product-discovery.md): **Meilisearch** on Kubernetes, Postgres → search index via **Debezium** CDC through Strimzi `KafkaConnect`/`KafkaConnector`, per-tenant index isolation.
-- [06: Payments and event sourcing](13-grand-capstone-bookstore-platform/06-payments-and-event-sourcing.md): Stripe sandbox + the **outbox pattern** + Kafka via **Strimzi** + idempotent `payments-worker` + saga compensation + signed webhook verification.
-- [07: Edge: Istio Gateway + Coraza WAF + per-tenant rate limiting](13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md): **Gateway API** at the edge, **Coraza** WAF (ModSecurity-compatible **OWASP CRS**), per-tenant rate limiting via Envoy's local rate limiter.
+- [06: Payments and event sourcing](13-grand-capstone-bookstore-platform/06-payments-and-event-sourcing.md):
+  Stripe sandbox + the **outbox pattern** + Kafka via **Strimzi** + idempotent
+  `payments-worker` + saga compensation + signed webhook verification, then
+  what `acks`, `min.insync.replicas` and a replayed consumer group do, run on
+  three Strimzi brokers.
+- [07: Edge: Istio Gateway + Coraza WAF + per-tenant rate limiting](13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md):
+  **Gateway API** at the edge, **Coraza** WAF (ModSecurity-compatible **OWASP
+  CRS**), per-tenant rate limiting via Envoy's local rate limiter, then the
+  local limiter set against a global one run on Envoy Gateway with Redis.
 - [08: Real ML loop: training → registry → serving → drift → retrain](13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md): **MLflow** tracking + Model Registry; KServe serving with model canary; **Alibi-Detect** drift; Argo Events drift-triggered retrain: the full MLOps loop, closed.
 - [09: Observability: OpenTelemetry + Loki + Prometheus + Grafana](13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md): end-to-end **OTel** through the v2 app via the **OpenTelemetry Collector** (OTLP) → **Grafana Tempo** for traces + **Grafana Loki** for logs + Prometheus for metrics, per-tenant Grafana dashboards, Alertmanager routed by tenant / region / severity; traces sampled by outcome on a Collector gateway tier.
 - [10: Cost: OpenCost per-tenant, per-cluster, per-region](13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md): **OpenCost** install + per-tenant labels + showback dashboards + budget alerts + the **FinOps Foundation** Inform → Optimize → Operate framework.
@@ -477,7 +555,13 @@ Markdown source is authoritative.
 > production platform.
 
 - [01: The PR-to-production lifecycle](15-day-to-day-production-ops/01-pr-to-production-lifecycle.md): the mental model of the full ops loop Part 15 is built around; the loop's eight stages (commit → PR → CI → review/merge → GitOps repo update → Argo CD reconcile → progressive rollout → SLO gate → done) and the load-bearing rule it enforces: every change to production is a Git commit; nothing else.
-- [02: Application CI/CD pipelines](15-day-to-day-production-ops/02-application-cicd-pipelines.md): the application-side pipeline for the Bookstore Platform via GitHub Actions; build caching (Go modules + Docker buildx GHA cache), fail-fast, branch protection rules, the "CI ate my repo" untrusted-PR-with-secrets footgun, GitHub Actions OIDC trust for ECR push (no static AWS keys, ever).
+- [02: Application CI/CD pipelines](15-day-to-day-production-ops/02-application-cicd-pipelines.md):
+  the application-side pipeline for the Bookstore Platform via GitHub Actions;
+  build caching (Go modules + Docker buildx GHA cache), fail-fast, branch
+  protection rules, the "CI ate my repo" untrusted-PR-with-secrets footgun,
+  GitHub Actions OIDC trust for ECR push (no static AWS keys, ever), then a
+  shared composite action, concurrency groups and release notes tied to the
+  image digests.
 - [03: Image signing and provenance in CI](15-day-to-day-production-ops/03-image-signing-and-provenance.md): the CI-side of supply-chain trust: cosign keyless via GitHub Actions OIDC, SBOM via syft bound to the image digest with `cosign attest`, SLSA provenance, the Kyverno `ClusterPolicy` matching OIDC identity (issuer + subject regexp), and the honest audit → enforce migration path.
 - [04: Multi-environment promotion](15-day-to-day-production-ops/04-multi-environment-promotion.md): the dev → staging → prod pipeline as Git mechanics, not a CI/CD product feature: one Argo CD `ApplicationSet` over the Cluster generator, three Kustomize overlays that differ ONLY in image-tag + secret-source + scale, promotion = a Git PR that bumps `images[].newTag`, environment parity as a hard invariant.
 - [05: Production secrets: Vault + ESO + rotation](15-day-to-day-production-ops/05-production-secrets-vault-eso.md): a real HA Vault provisioned by Phase 15-R Terraform with KMS auto-unseal, the three-step bootstrap (unseal → init Kubernetes auth method → bind first policy), the multi-tenant `ClusterSecretStore` + per-tenant `ExternalSecret` pattern, Vault token leasing and rotation cadence, dynamic Postgres credentials.
@@ -499,11 +583,28 @@ Markdown source is authoritative.
 
 ### Parts 16 and 17: outlines
 
-These two Parts hold a plan and no chapters yet. Their labs wait: no chapter
-is written before its lab has run against a real cluster.
+These two Parts hold a plan and no chapters. They are parked on purpose, and
+each keeps its own rule: no chapter is written before its lab has run, on a
+real GKE cluster for Part 16 and on a GPU on GKE for Part 17. Part 16's labs
+L2 to L4 and Part 17's labs G1 to G8 have not run, and a chapter written from
+documentation would be the unexecuted text that rule exists to prevent.
+
+The same subjects are taught elsewhere, and each chapter says what it ran and
+what it only cites:
+
+- GKE and AKS for engineers who know EKS: [10.11][c1011] and [10.12][c1012],
+  taught from the providers' documentation with offline labs.
+- The ML platform without a GPU: Part 12, from [12.11][c1211] to [12.25][c1225],
+  on kind, CPU runners and simulators, with every GPU path cited and marked
+  not run.
 
 - [Part 16: GKE in production, A to Z](16-gke-in-production-a-to-z/README.md)
 - [Part 17: Running the ML platform on GKE](17-ml-platform-on-gke/README.md)
+
+[c1011]: 10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md
+[c1012]: 10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md
+[c1211]: 12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md
+[c1225]: 12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md
 
 ### Part 18: DevSecOps in practice
 
@@ -526,7 +627,10 @@ is written before its lab has run against a real cluster.
 - [08: The pipeline as a target](18-devsecops-practice/08-the-pipeline-as-a-target.md): the CI/CD risk list mapped to the controls already in place, poisoned pipeline execution exploited and fixed, and runner egress blocked.
 - [09: Runners and repository governance on Kubernetes](18-devsecops-practice/09-runners-and-repository-governance.md): ephemeral runners on a cluster, why a Docker socket breaks isolation, and organisation and repository policy kept as code.
 - [10: Secrets practice: the developer side and leak response](18-devsecops-practice/10-secrets-practice-and-leak-response.md): push protection and history sweeps, a leak runbook that revokes first, and build-time secrets that stay out of image layers.
-- [11: Posture and compliance as code](18-devsecops-practice/11-posture-and-compliance-as-code.md): benchmark scans as a CI gate, policy reports kept as evidence, and a recurring evidence bundle mapped to a control framework.
+- [11: Posture and compliance as code](18-devsecops-practice/11-posture-and-compliance-as-code.md):
+  benchmark scans as a CI gate, policy reports kept as evidence, a recurring
+  evidence bundle mapped to a control framework, and a cardholder-data
+  environment scoped with labels and a segmentation matrix.
 - [12: Detection engineering and response drills](18-devsecops-practice/12-detection-engineering-and-response-drills.md): a runtime rule written from scratch and unit tested, detections mapped to attacker techniques, and a timed game day that measures detection and response.
 
 ### Part 19: Running Kubernetes yourself
