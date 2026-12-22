@@ -93,6 +93,13 @@ the headroom lab is shown in full. It does it again for the load lab, steps
 19p to 19y (sections 7 and 8): the namespace with its NetworkPolicies, the
 service, the k6 Job and the monitoring Deployments are in
 `labs/06-06-load.sh`, and the chapter's note says so.
+12.25 does the same for the pieces of its fake-fleet lab that only repeat:
+the KWOK configuration patch and the two pinned KWOK files, the namespace
+manifests of five of its six namespaces (the chapter shows one, and the others
+are the same object without the last label), seven of the eight fake nodes (the
+chapter shows one), and the fetch and checksum helper are in `labs/12-25.sh`,
+and the chapter's lab section says so. The kind cluster, the KWOK overlay and
+every manifest that teaches a control or a placement are shown in full.
 
 ## 3. Markers
 
