@@ -444,11 +444,11 @@ script runs a command inside a helper function, from the script.
   on a host that does not report its available memory in `/proc/meminfo`.
   GitLab's [install requirements][r7] list 8 vCPU and 16 GB as the baseline
   for a single node. The whole Part C script took 502 seconds.
-- **What did not work the first time.** Parts A and B were recorded ten times,
-  and Part C eight times, and the last recording of each is the one this
-  chapter quotes. The admission policy of step 11 came with the last three
-  recordings of Parts A and B; a fourth attempt did not start, because it was
-  given no cluster and the script refuses to run without a kind context. The
+- **What did not work the first time.** Parts A and B were recorded eleven
+  times, and Part C eight times, and the last recording of each is the one this
+  chapter quotes. The admission policy of step 11 came with the last four
+  recordings of Parts A and B; one earlier attempt did not start, because it
+  was given no cluster and the script refuses to run without a kind context. The
   list below is from the earlier ones.
   - Two Configuration as Code sources set `disableRememberMe`: the chart's
     default configuration and a configScript. Jenkins refused to boot with
@@ -1057,7 +1057,7 @@ STATUS: deployed
 REVISION: 1
 ```
 
-The `helm` command returned 47 seconds after the install started.
+The `helm` command returned 45 seconds after the install started.
 
 <!-- gate: output -->
 ```
@@ -1593,7 +1593,7 @@ registry manifest:   sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fd
 check: the artifact and the registry agree on one digest: ok
 ```
 
-Both digests are `sha256:561f6322c377...`, and they are equal in full. The
+Both digests are `sha256:452b509d7dac...`, and they are equal in full. The
 catalog holds one repository and the tag list holds the one tag, `b1`, which
 is build 1. The password is read from a file in the lab and is never printed.
 The console masks a secret value wherever it appears in build output. In the
@@ -1710,7 +1710,8 @@ standard is in [05.02](../05-security/02-pod-security.md), and CEL is in
 #
 # What the builder is: a container in spec.containers named buildkit whose
 # image carries the pinned digest below. Only the digest is compared, so a
-# registry mirror that rewrites the host or the tag still matches. The test is
+# registry mirror that rewrites the host or the repository path still matches.
+# The test is
 # a suffix match on a string, not a parse of the reference: an image with two
 # digests passes it, and the kubelet then refuses to start the container. The
 # digest must equal the one in BUILDKIT in 07-09.sh. An init container or an
@@ -1993,7 +1994,8 @@ What counts as the builder? A container in `spec.containers` that is named
 `buildkit` and whose image ends in the pinned digest. An init container or an
 ephemeral container is never the builder, even with that name and that image.
 Only the digest is compared, so a registry mirror that rewrites the host or
-the tag still matches. The test is a suffix match on a string, and it does not
+the repository path still matches. The tag is never read, but no probe varies
+it. The test is a suffix match on a string, and it does not
 parse the reference. In a dry run on Kubernetes 1.37.0, which is not part of
 the recorded lab, the API server admitted a Pod named `buildkit` with two
 digests in its image (`name@sha256:...@sha256:<pinned>`). The kubelet then
@@ -2149,8 +2151,9 @@ update-label-on-running-pod     admitted  admitted
 the Pod of build 1 as the API server stored it and sent it to the policy again
 as a server dry run, and the policy admitted it. That copy is a capture, not a
 reconstruction. `builder-mirrored-host` gives the builder a made-up registry
-host and a different tag, with the pinned digest, and it is admitted, because
-only the digest is compared. It is a dry run with a host that does not exist,
+host and repository path, with the same tag and the pinned digest, and it is
+admitted, because only the digest is compared. No probe varies the tag, and the
+policy never reads it. It is a dry run with a host that does not exist,
 not a run through a real mirror. `ephemeral-inherits-pod` adds a debug
 container that leaves out its own seccomp profile and `runAsNonRoot` to
 `target`, whose Pod sets both, and it is admitted, because the effective
@@ -2469,7 +2472,10 @@ volume types beyond the refusal of `hostPath`, so it admits volume types that
 
 **It acts on new and updated Pods only.** A violator that predates it stays,
 and cannot be updated while it breaks a rule, but it can be deleted, as the
-probes above showed. Pod Security instead exempts updates that change only
+probes above showed. For an old violator, delete it, and expect anything that
+patches the Pod, such as a finalizer or a label, to be refused until it is gone;
+this follows from the policy and the recorded refusal, and no probe tried a
+finalizer. Pod Security instead exempts updates that change only
 metadata. Apply the policy before the first build in a real namespace. This
 lab applies it after build 1 so that it can show the namespace before and
 after. A few seconds pass between the creation of a policy and its first
