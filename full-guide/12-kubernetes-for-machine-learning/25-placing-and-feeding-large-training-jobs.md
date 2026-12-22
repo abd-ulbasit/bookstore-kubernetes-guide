@@ -73,7 +73,7 @@ The data side has the same shape. A GPU that waits for the next batch costs as
 much as a GPU that computes, because the hour is billed either way. When the
 loader cannot keep up, the GPUs sit idle and the job looks busy in every
 dashboard that counts Pods. The symptom has a name and a set of causes of its
-own. Guide 12.24 <!-- link-later: 12.24 --> covers it in depth, and this
+own. Guide [12.24](24-observing-training-and-gpu-efficiency.md) covers it in depth, and this
 chapter gives you the placement and the integrity controls that the data path
 needs first.
 
@@ -455,7 +455,7 @@ as `gpu_idle_share`, the share of an epoch the training step spends waiting
 for the next batch. It is `data_wait_s` divided by `wall_s` minus
 `first_batch_s`: worker start-up and the first shard are left out, because
 they are paid once and would hide the steady state. The metric names, and how
-to read a whole run, belong to chapter 12.24 <!-- link-later: 12.24 -->.
+to read a whole run, belong to chapter [12.24](24-observing-training-and-gpu-efficiency.md).
 
 The GPU step in this lab is a 5 ms sleep per batch of 64. It does no math. That
 is deliberate. With compute taken out of the picture, every idle second is the
