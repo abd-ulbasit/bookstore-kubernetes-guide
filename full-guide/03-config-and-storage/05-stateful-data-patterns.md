@@ -1452,7 +1452,8 @@ The client saw one error in the whole run, and every acknowledgement before
 t=40.0 s came from the old primary. That is the danger. A client that receives
 success has no signal that the write was lost. The bound
 on this loss is the next part. The wider failure cases, pauses and fencing,
-belong with 11.16 <!-- link-later: 11.16 -->.
+belong with
+[11.16](../11-advanced-production-patterns/16-partitions-pauses-and-fencing.md).
 
 #### 7e. Bounding the loss
 
