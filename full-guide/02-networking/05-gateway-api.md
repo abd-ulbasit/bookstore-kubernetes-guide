@@ -141,8 +141,8 @@ Gateway API is **not** in core Kubernetes. Install the CRDs, then turn on the
 Gateway provider in Traefik. Traefik is the controller [ch.04](04-ingress.md)
 installs for Ingress. One Traefik serves both APIs: the Ingress provider stays
 on, and the Gateway provider joins it. The CRD version is a decision, and the
-note after the controller check explains it: this lab ran v1.7.0, and
-Traefik's documentation names v1.6.3.
+note after the controller check explains it: this lab ran v1.7.0, and the
+documentation of the Traefik release it ran names v1.6.3.
 
 ```sh
 kubectl apply -f \
@@ -233,13 +233,16 @@ implementation.
 chart's installer notes, printed by the upgrade above, name Gateway API v1.5.1
 for Traefik v3.7. Traefik's v3.7 documentation says "This provider supports
 Standard version v1.6.3 of the Gateway API specification", and gives the
-`standard-install.yaml` of that release as the install
-([Traefik Gateway API provider](https://doc.traefik.io/traefik/reference/install-configuration/providers/kubernetes/kubernetes-gateway/)).
-This chapter ran v1.7.0, which is newer than both. The Gateway was accepted and
-programmed and every request below behaved, but the documentation does not
-promise that pairing. Follow the documentation: the chart note sits oddly
-beside it and looks out of date. On a cluster you keep, install v1.6.3 by
-changing the version in the URL of step 1.
+`standard-install.yaml` of that release as the install ([Traefik v3.7 Gateway
+API provider][traefik-gw-v37]). The lab ran Traefik v3.7.16 and Gateway API
+v1.7.0, which is newer than both. The Gateway was accepted and programmed and
+every request below behaved, but the v3.7 documentation does not promise that
+pairing. Traefik's v3.8 documentation, which the unversioned page shows
+(checked 2026-12-22), names v1.7.0 instead. So v1.7.0 is the pairing
+Traefik's newest release documents. Follow the documentation of the release
+you run: the chart note sits oddly beside both and looks out of date. On a
+cluster you keep on Traefik v3.7, install v1.6.3 by changing the version in
+the URL of step 1.
 The kinds listed there are v1.7.0's, so your list may differ. The lab's CRDs
 are v1.7.0 because the first run of this chapter installed them and left them
 in place: they are cluster-scoped and the cluster is shared.
@@ -919,7 +922,7 @@ Checklist:
   labels that teams can set), hostname hijacking, and `ReferenceGrant`.
 - ReferenceGrant design: <https://gateway-api.sigs.k8s.io/geps/gep-709/>.
 - Release notes for v1.7.0, the version the lab ran, and for v1.6.3, the one
-  Traefik's documentation names:
+  Traefik v3.7's documentation names:
   <https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.7.0> and
   <https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.6.3>.
 - Traefik's Gateway API provider, including its listener-port rule and the
@@ -930,3 +933,5 @@ Checklist:
   the current model).
 - Migration: <https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress/>
   ("Migrating from Ingress", incl. `ingress2gateway`).
+
+[traefik-gw-v37]: https://doc.traefik.io/traefik/v3.7/reference/install-configuration/providers/kubernetes/kubernetes-gateway/
