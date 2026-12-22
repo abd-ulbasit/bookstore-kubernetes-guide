@@ -206,6 +206,10 @@ against Pebble (Part 4), a PodCertificateRequest signer (Part 5), SPIRE (Part
 non-human identities (Part 8). The root key never reaches the cluster. Only
 the workload intermediate and the mesh intermediate go into Secrets.
 
+Steps 5a to 5g of Part 4 are the exception. They run in a second script,
+[labs/11-12-teach.sh](../examples/security-lab/labs/11-12-teach.sh), on its
+own cluster.
+
 The commands below are copied from the recorded run. They use variables and
 helpers the script sets up, so run the script rather than pasting them one by
 one. Steps that show a failure on purpose say so in their first line.
@@ -217,6 +221,11 @@ one. Steps that show a failure on purpose say so in their first line.
   It passed on its fourth run, and all eight parts ran. The script took
   about 19 minutes on the runner, about 16 of them waiting for one kubelet
   refresh in Part 5.
+- **Steps 5a to 5g.** GitHub Actions run 51176615555, attempt 1, on commit
+  ceaa986, the harness's temporary commit of the working tree on 94d859ab. It
+  ran on a GitHub-hosted runner, not on the lab host, and the script exited 0.
+  At the end the kind node used 739.1MiB, and memory pressure averaged 0.00
+  over 10 seconds (PSI avg10). The run is [this one][run-5a-5g].
 - **Transcript and script.** The transcript is
   [evidence/11-12.txt](../examples/security-lab/evidence/11-12.txt), and the
   script is [labs/11-12.sh](../examples/security-lab/labs/11-12.sh).
@@ -240,11 +249,13 @@ one. Steps that show a failure on purpose say so in their first line.
   `security/namespace-exceptions.yaml`, expiring 2027-06-30. `istio-system` is
   `privileged` under its existing entry. The SPIRE server runs `restricted` in
   `p11-12-spire-server`.
-- **No NetworkPolicy.** The `p11-12-*` namespaces carry no default-deny
-  NetworkPolicy, and the lab wrote no allow rules for the ACME solver, SPIRE
-  or istio-csr paths. The baseline in [02.06](../02-networking/06-network-policies.md)
-  asks for one in production. This lab teaches identity and issuance and does
-  not test network isolation.
+- **No NetworkPolicy, except in steps 5a to 5g.** The `p11-12-*` namespaces of
+  [labs/11-12.sh](../examples/security-lab/labs/11-12.sh) carry no default-deny
+  NetworkPolicy, and that script wrote no allow rules for the ACME solver,
+  SPIRE or istio-csr paths. The `p11-12-acme` namespace of the second script
+  has a default-deny policy and the solver rules. The baseline in
+  [02.06](../02-networking/06-network-policies.md) asks for one in production.
+  Apart from those steps, this lab does not test network isolation.
 - **Quiet checks.** The script also runs checks that write to the job summary
   and not to the transcript. It exits 1 if any fails, and the job exited 0.
   This chapter quotes none of them and claims only that.
@@ -1659,8 +1670,9 @@ certificate.cert-manager.io/shop created
 
 **Step 4: while the challenge is open, the objects cert-manager made for it**
 
-While Pebble validates the name, the Challenge is pending. cert-manager
-creates a temporary solver Pod, Service and Ingress for it, and labels them
+The Challenge is pending while cert-manager runs its self check, and again
+while Pebble validates the name. cert-manager creates a temporary solver Pod,
+Service and Ingress for it, and labels them
 `acme.cert-manager.io/http01-solver=true`. The `sed` in each command replaces
 the random parts of the names.
 
@@ -1755,6 +1767,415 @@ The validity runs from Dec 10 2026 to Mar 10 2027, about 90 days. That is the
 Certificate asked for. Pebble is a test server. The chain leads to a test root
 that no browser or verifier trusts, and this lab never asks a public CA for
 anything.
+
+**A challenge that fails**
+
+The steps above all passed. Steps 5a to 5g run the same flow with two
+deliberate faults. They come from a second script,
+[labs/11-12-teach.sh](../examples/security-lab/labs/11-12-teach.sh), which ran
+on its own one-node kind cluster with the same cert-manager and Pebble pins.
+The commands use its variables, such as `$NS` for `p11-12-acme`. Its `scrub`
+helper replaces challenge tokens, IP addresses and the generated number
+suffixes of object names in what is printed.
+
+cert-manager handles a challenge in a fixed order. It creates the solver and
+presents the challenge. It then runs a self check, a GET request from the
+cert-manager controller to the solver's name. Only when the self check passes
+does it ask the ACME server to validate the name [[18]]. A failing self check
+is retried every 10 seconds, with no limit, until the problem is fixed or the
+Order is deleted [[18]].
+
+**Step 5a: cert-manager and Pebble, with default-deny.** The script creates
+the two namespaces, both `restricted`, and installs cert-manager as in Part 2.
+Then `p11-12-acme` gets a default-deny NetworkPolicy and the rules Pebble
+needs: cert-manager may call it on 14000, and it may resolve names and reach
+solver Pods on 8089. Nothing admits traffic to the solver Pods yet. This is
+`netpol.yaml`:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p11-12-acme
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pebble
+  namespace: p11-12-acme
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: pebble
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: p11-12-cert-manager
+      ports:
+        - port: 14000
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              acme.cert-manager.io/http01-solver: "true"
+      ports:
+        - port: 8089
+```
+
+```bash
+kubectl apply -f netpol.yaml
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/pebble created
+```
+
+`pebble.yaml` and `acme-issuer.yaml` are the files of steps 1 and 2 with
+`p11-12-acme` in place of `p11-12-pki`, and the script applies them the same
+way. Pebble is the only ACME server the script configures:
+
+```bash
+kubectl get clusterissuers,issuers -A -o json | jq -r '.items[] | .spec.acme.server // empty'
+```
+
+<!-- gate: output -->
+```text
+https://pebble.p11-12-acme.svc:14000/dir
+```
+
+**Step 5b. This is a deliberate action.** Nothing may reach the solver, so the
+self check cannot succeed. This is `shop.yaml` for the new namespace:
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+  namespace: p11-12-acme
+spec:
+  selector:
+    acme.cert-manager.io/http01-solver: "true"
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8089
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: shop
+  namespace: p11-12-acme
+spec:
+  secretName: shop-tls
+  dnsNames:
+    - shop.p11-12-acme.svc.cluster.local
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: p11-12-pebble
+```
+
+```bash
+kubectl apply -f shop.yaml
+```
+
+<!-- gate: output -->
+```text
+service/shop created
+certificate.cert-manager.io/shop created
+```
+
+Read the chain from the top: the Certificate, the CertificateRequest, the
+Order and the Challenge.
+
+```bash
+kubectl get certificate shop -n "$NS" -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
+```
+
+<!-- gate: output -->
+```text
+Ready=False DoesNotExist: Issuing certificate as Secret does not exist
+Issuing=True DoesNotExist: Issuing certificate as Secret does not exist
+```
+
+```bash
+kubectl get certificaterequest -n "$NS" -o json | jq -r '.items[].status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
+```
+
+<!-- gate: output -->
+```text
+Approved=True cert-manager.io: Certificate request has been approved by cert-manager.io
+Ready=False Pending: Waiting on certificate issuance from order p11-12-acme/shop-<n>: "pending"
+```
+
+```bash
+kubectl get order -n "$NS" -o json | jq -r '.items[] | "\(.metadata.name) state=\(.status.state) reason=\(.status.reason // "-")"' | scrub
+```
+
+<!-- gate: output -->
+```text
+shop-<n> state=pending reason=-
+```
+
+```bash
+kubectl get challenge -n "$NS" -o json | jq -r '.items[].status | "state=\(.state) presented=\(.presented) processing=\(.processing)\nreason: \(.reason)"' | scrub
+```
+
+<!-- gate: output -->
+```text
+state=pending presented=true processing=true
+reason: Waiting for HTTP-01 challenge propagation: failed to perform self check GET request 'http://shop.p11-12-acme.svc.cluster.local/.well-known/acme-challenge/<token>': Get "http://shop.p11-12-acme.svc.cluster.local/.well-known/acme-challenge/<token>": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+```
+
+Nothing has failed yet. The Certificate says it is issuing, the
+CertificateRequest waits on the Order, and the Order is pending. Only the
+Challenge says why. The self check request timed out, because nothing reached
+the solver. Read the Challenge first.
+
+**Step 5c. This is a deliberate action.** A policy now admits the
+cert-manager namespace to the solver, and nothing else. Pebble is still
+blocked. This is `solver-netpol.yaml`:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: acme-solver
+  namespace: p11-12-acme
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: p11-12-cert-manager
+      ports:
+        - port: 8089
+```
+
+```bash
+kubectl apply -f solver-netpol.yaml
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io/acme-solver created
+```
+
+```bash
+kubectl get certificate shop -n "$NS" -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
+```
+
+<!-- gate: output -->
+```text
+Ready=False DoesNotExist: Issuing certificate as Secret does not exist
+Issuing=False Failed: The certificate request has failed to complete and will be retried: Failed to wait for order resource "shop-<n>" to become ready: order is in "invalid" state: 
+```
+
+```bash
+kubectl get certificaterequest -n "$NS" -o json | jq -r '.items[].status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
+```
+
+<!-- gate: output -->
+```text
+Approved=True cert-manager.io: Certificate request has been approved by cert-manager.io
+Ready=False Failed: Failed to wait for order resource "shop-<n>" to become ready: order is in "invalid" state: 
+```
+
+```bash
+kubectl get order -n "$NS" -o json | jq -r '.items[] | "\(.metadata.name) state=\(.status.state) reason=\(.status.reason // "-")"' | scrub
+```
+
+<!-- gate: output -->
+```text
+shop-<n> state=invalid reason=-
+```
+
+The Order is invalid, and its reason is empty. The Challenge gives the cause:
+
+```bash
+kubectl get challenge -n "$NS" -o json | jq -r '.items[].status | "state=\(.state) presented=\(.presented) processing=\(.processing)\nreason: \(.reason)"' | scrub
+```
+
+<!-- gate: output -->
+```text
+state=invalid presented=true processing=true
+reason: Error accepting authorization: acme: authorization error for shop.p11-12-acme.svc.cluster.local: 400 urn:ietf:params:acme:error:connection: Get "http://shop.p11-12-acme.svc.cluster.local:80/.well-known/acme-challenge/<token>": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+```
+
+The self check passed, so cert-manager reached the solver. That does not prove
+the CA can reach it. Pebble's connection to the solver on port 80 timed out,
+and the Challenge was rejected with a 400.
+
+**Step 5d: what Pebble saw, and when cert-manager will try again.** Pebble's
+log shows three attempts, then the authorization and the Order set to invalid:
+
+```bash
+kubectl logs -n "$NS" deployment/pebble | grep -E 'Attempting to validate|set INVALID' | sed -E 's/^Pebble [0-9\/]+ [0-9:]+ //; s/(authz|order|challenge) [A-Za-z0-9_-]{16,}/\1 <id>/g' | scrub | sort | uniq -c
+```
+
+<!-- gate: output -->
+```text
+      3 Attempting to validate w/ HTTP: http://shop.p11-12-acme.svc.cluster.local:80/.well-known/acme-challenge/<token>
+      1 authz <id> set INVALID by completed challenge <id>
+      1 order <id> set INVALID by invalid authz <id>
+```
+
+The Certificate keeps a record of the failure:
+
+```bash
+kubectl get certificate shop -n "$NS" -o json | jq -c '.status | {failedIssuanceAttempts, lastFailureTime}'
+```
+
+<!-- gate: output -->
+```text
+{"failedIssuanceAttempts":1,"lastFailureTime":"2026-12-22T21:44:13Z"}
+```
+
+The failed Order is not retried. After a failed issuance, cert-manager waits
+before it tries again with a new request. The delay grows exponentially, from
+1 hour up to 32 hours by default [[21]]. cert-manager works it out from the
+count and the time above.
+
+**Step 5e: the fix admits the ACME server too.** `solver-fix.yaml` is a merge
+patch. A merge patch replaces the whole `ingress` list, so it names
+cert-manager again beside Pebble:
+
+```yaml
+spec:
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: p11-12-cert-manager
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: pebble
+      ports:
+        - port: 8089
+```
+
+```bash
+kubectl patch networkpolicy acme-solver -n "$NS" --type=merge --patch-file solver-fix.yaml
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io/acme-solver patched
+```
+
+Sixty seconds later the Certificate is still False and the Order is still
+invalid. A better policy does not revive a failed Order:
+
+```bash
+sleep 60
+kubectl get certificate shop -n "$NS" --no-headers | awk '{print $1, $2}'
+kubectl get order -n "$NS" -o json | jq -r '.items[] | "\(.metadata.name) state=\(.status.state)"' | scrub
+```
+
+<!-- gate: output -->
+```text
+shop False
+shop-<n> state=invalid
+```
+
+`cmctl renew` starts issuance now, without waiting out the backoff [[21]]:
+
+```bash
+cmctl renew shop -n "$NS"
+kubectl wait --for=condition=Ready certificate/shop -n "$NS" --timeout=180s
+```
+
+<!-- gate: output -->
+```text
+Manually triggered issuance of Certificate p11-12-acme/shop
+certificate.cert-manager.io/shop condition met
+```
+
+**Step 5f: the chain after the fix.**
+
+```bash
+kubectl get certificate shop -n "$NS" -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
+```
+
+<!-- gate: output -->
+```text
+Ready=True Ready: Certificate is up to date and has not expired
+```
+
+```bash
+kubectl get order -n "$NS" -o json | jq -r '.items[] | "\(.metadata.name) state=\(.status.state) reason=\(.status.reason // "-")"' | scrub
+```
+
+<!-- gate: output -->
+```text
+shop-<n> state=valid reason=-
+```
+
+A valid Order has its Challenges deleted, so the Challenge read printed
+nothing. The script then reads the leaf from the `shop-tls` Secret into
+`shop.pem`. The issuer is Pebble's intermediate:
+
+```bash
+openssl x509 -in shop.pem -noout -issuer -ext subjectAltName | sed -E 's/(Pebble Intermediate CA) [0-9a-f]+/\1 <id>/'
+```
+
+<!-- gate: output -->
+```text
+issuer=CN=Pebble Intermediate CA <id>
+X509v3 Subject Alternative Name: critical
+    DNS:shop.p11-12-acme.svc.cluster.local
+```
+
+The failure counters are cleared:
+
+```bash
+kubectl get certificate shop -n "$NS" -o json | jq -c '.status | {revision, failedIssuanceAttempts, lastFailureTime}'
+```
+
+<!-- gate: output -->
+```text
+{"revision":1,"failedIssuanceAttempts":null,"lastFailureTime":null}
+```
+
+**Reading the failure.** Both faults leave the Certificate False. The
+Challenge tells them apart.
+
+| Challenge state | Reason says | Look at |
+|---|---|---|
+| `pending` | self check failed | the route from cert-manager to the solver |
+| `invalid` | ACME `...:connection` | the CA's route to the solver |
+
+For a pending Challenge, check the NetworkPolicy, the `ingressClassName`
+[[20]] and DNS. The recorded run broke only the NetworkPolicy. Deleting the
+Challenge of a failed Order does nothing [[19]]. Fix the route first, then run
+`cmctl renew` to skip the wait.
 
 ### Part 5: a signer for PodCertificateRequest
 
@@ -3429,6 +3850,19 @@ its source, so you can check it yourself.
   Source: [cert-manager DNS-01][dns01] and [Let's Encrypt challenge
   types][chal].
 
+### ACME challenge failures
+
+- **Not run.** A wrong `ingressClassName` on the solver Ingress. The lab has
+  no ingress controller.
+  Source: [HTTP-01 solver][http01].
+
+- **Not run.** A failing DNS-01 challenge. It was not attempted.
+  Source: [cert-manager DNS-01][dns01].
+
+- **Not run.** The automatic retry after the 1 hour backoff. Step 5e used
+  `cmctl renew` and did not wait for it.
+  Source: [cert-manager FAQ](https://cert-manager.io/docs/faq/).
+
 ### Non-human identity outside the cluster
 
 - **Not run.** Cloud roles and CI identities (workload identity federation, CI
@@ -3643,6 +4077,7 @@ see [05.04](../05-security/04-secrets-and-cluster-hardening.md). Source:
 
 [lep]: https://letsencrypt.org/docs/profiles/
 [ocsp]: https://letsencrypt.org/2025/08/06/ocsp-service-has-reached-end-of-life.html
+[http01]: https://cert-manager.io/docs/configuration/acme/http01/
 [dns01]: https://cert-manager.io/docs/configuration/acme/dns01/
 [chal]: https://letsencrypt.org/docs/challenge-types/
 [vaultpki]: https://developer.hashicorp.com/vault/docs/secrets/pki
@@ -3670,6 +4105,12 @@ see [05.04](../05-security/04-secrets-and-cluster-hardening.md). Source:
 The lab builds the whole chain in one kind cluster, from an offline root to a
 mesh identity. A production system keeps the same shape. The lab did not test
 several things a production system needs, and the callouts below name them.
+
+> **In production: let both callers reach the solver.** An HTTP-01 solver has
+> two callers. The self check comes from the cert-manager controller, and the
+> ACME server arrives through the ingress controller or Gateway [[20]]. Allow
+> both in the NetworkPolicy. An allow rule for cert-manager alone passes the
+> self check and then fails validation, as step 5c shows.
 
 > **In production: keep the root offline, on hardware.** The lab's root signs
 > two intermediates and then is not used again. Its key sits encrypted in a
@@ -3792,6 +4233,21 @@ with the intermediate passed as untrusted.
 ```bash
 openssl x509 -in catalog.crt -noout -subject -issuer -dates -ext subjectAltName
 openssl verify -CAfile root.crt -untrusted int-workload.crt catalog.crt
+```
+
+For a Certificate stuck in ACME, read the Challenge's reason and the Order's
+state. In the recorded run the Order gave no reason in either fault. Here
+`$NS` is `p11-12-acme`:
+
+```bash
+kubectl get challenge -n "$NS" -o json | jq -r '.items[].status | "state=\(.state) presented=\(.presented) processing=\(.processing)\nreason: \(.reason)"'
+kubectl get order -n "$NS" -o json | jq -r '.items[] | "\(.metadata.name) state=\(.status.state) reason=\(.status.reason // "-")"'
+```
+
+Once the cause is fixed, this starts issuance without waiting out the backoff:
+
+```bash
+cmctl renew shop -n "$NS"
 ```
 
 ### Pod certificates
@@ -4006,6 +4462,31 @@ transcript.
 
    </details>
 
+6. **A Challenge is pending, and its reason is a self check timeout. Has
+   Pebble been asked to validate the name?**
+   <details><summary>Show answer</summary>
+
+   No. cert-manager runs the self check before it asks the ACME server to
+   validate [[18]]. The self check is cert-manager's own GET request to the
+   solver's name, and it timed out, so the Challenge stays pending. Look at
+   the route from cert-manager to the solver: the NetworkPolicy, the
+   `ingressClassName` and DNS.
+
+   </details>
+
+7. **The policy is fixed, and 60 seconds later the Certificate is still False
+   with the Order invalid. Why, and what do you run?**
+   <details><summary>Show answer</summary>
+
+   The Certificate is in backoff. The failed issuance set
+   `failedIssuanceAttempts` to 1 and recorded a `lastFailureTime`, and the
+   next try waits at least 1 hour by default. Changing the policy does not
+   skip that wait. Run `cmctl renew shop -n "$NS"`, which starts issuance
+   now. The recorded run shows the wait for `condition=Ready` succeed after
+   that.
+
+   </details>
+
 ## Further reading
 
 - cert-manager documentation [[11]], with its release support table [[3]].
@@ -4020,7 +4501,15 @@ transcript.
 - The OWASP Non-Human Identities Top 10 2025 [[16]], for the identity risks
   that certificates and tokens create, such as long-lived secrets and
   offboarding.
+- cert-manager's page on ACME Orders and Challenges [[18]], for the states
+  and the self check.
+- The cert-manager ACME troubleshooting guide [[19]], for reading Challenge
+  reasons and why deleting one does not help.
+- The HTTP-01 solver settings [[20]], for `ingressClassName` and how the
+  solver is exposed.
+- The cert-manager FAQ [[21]], for the issuance backoff and `cmctl renew`.
 
+[run-5a-5g]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51176615555
 [1]: https://developer.hashicorp.com/vault/docs/secrets/pki
 [2]: https://cert-manager.io/docs/usage/certificate/
 [3]: https://cert-manager.io/docs/releases/
@@ -4038,3 +4527,7 @@ transcript.
 [15]: https://github.com/spiffe/spiffe/blob/main/standards/X509-SVID.md
 [16]: https://owasp.github.io/www-project-non-human-identities-top-10/2025/top-10-2025
 [17]: ../10-cloud-and-managed-kubernetes/03-cloud-identity.md
+[18]: https://cert-manager.io/docs/concepts/acme-orders-challenges/
+[19]: https://cert-manager.io/docs/troubleshooting/acme/
+[20]: https://cert-manager.io/docs/configuration/acme/http01/
+[21]: https://cert-manager.io/docs/faq/
