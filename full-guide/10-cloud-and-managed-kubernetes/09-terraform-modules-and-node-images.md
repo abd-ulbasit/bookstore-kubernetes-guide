@@ -33,7 +33,7 @@ module that other people can use safely, or what runs on the node once the
 cluster exists. Three gaps are left. Writing a module that others consume
 is one: its interface, its tests per example and what a consumer sees when an
 output changes. OpenTofu appears in 10.02 only as a state-encryption note, and
-Pulumi and AWS CDK are not covered in the guide yet.
+Pulumi and AWS CDK were not covered before this chapter.
 The layer under the node, its image, its first boot and its host
 configuration, is the third.
 

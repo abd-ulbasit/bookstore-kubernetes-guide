@@ -940,7 +940,13 @@ The full ML-on-K8s arc. Read in order; later chapters assume the earlier ones.
 | 27 | [14.09: ARM/Graviton on EKS](../14-eks-in-production-a-to-z/09-arm-graviton-on-eks.md) | Cost lever specific to large inference fleets |
 | 28 | [13.08: Real ML loop on bookstore-v2](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md) | The end-to-end capstone: train→registry→serve→drift→retrain |
 
-**You'll be ready to:** stand up a Kubeflow-style ML platform on K8s (train, serve, monitor drift, and re-train) and explain to a finance team where the money goes. You'll also be able to secure and run an LLM inference service (engine metrics, autoscaling, routing, gated rollouts, token budgets), plan its fleet and bring a GPU node into service. You'll also be able to keep a training run alive through failures, read its step time and idle GPUs, and place its gangs by topology.
+**You'll be ready to:** stand up a Kubeflow-style ML platform on K8s (train,
+serve, monitor drift, and re-train) and explain to a finance team where the
+money goes. You'll also be able to secure and run an LLM inference service
+(engine metrics, autoscaling, routing, gated rollouts, token budgets), plan
+its fleet and bring a GPU node into service. You'll also be able to keep a
+training run alive through failures, read its step time and idle GPUs, and
+place its gangs by topology.
 
 ### Path 6: Day-2 operations (~16 hours)
 
@@ -965,12 +971,22 @@ chronological: from "cluster exists" through "it caught fire at 3am."
 | 14 | [15.11: Day-to-day production operations](../15-day-to-day-production-ops/11-day-to-day-production-ops.md) | The non-incident steady-state |
 | 15 | [15.12: Capstone: the first 90 days](../15-day-to-day-production-ops/12-capstone-first-90-days.md) | The 90-day plan to inherit a running platform |
 
+08.08 lists [11.14](../11-advanced-production-patterns/14-controller-engineering-and-testing.md)
+for the hash-pinned client install and the Go 409 retry. 11.16 builds on 11.14
+and on [11.08](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md),
+the three-member etcd and its quorum. This path lists neither, so read the
+11.14 section for 08.08 and read 11.08 and 11.14 before 11.16.
+
 **You'll be ready to:** be on-call for a production K8s platform, run a DR drill quarterly, and write postmortems that nobody hates.
 
 ### Path 7: Cloud (AWS) specifically (~22 hours)
 
-The full EKS-and-AWS arc. Skip Part 10 if you only care about AWS; Part 14 is
-AWS-specific top to bottom.
+The full EKS-and-AWS arc. Part 14 is AWS-specific top to bottom. Rows 21 and
+22 (10.11 GKE, 10.12 AKS) are optional and not AWS.
+
+10.09 lists [10.07](../10-cloud-and-managed-kubernetes/07-iac-scanning-and-cloud-iam-guardrails.md)
+Parts 2 and 3 for tflint and the mock provider. This path does not list 10.07,
+so read those two parts before 10.09.
 
 | # | Chapter | Why here |
 |---|---|---|
@@ -1024,6 +1040,14 @@ golden-path / IDP story.
 | 16 | [07.09: CI engines on Kubernetes: Jenkins and GitLab CI](../07-delivery/09-ci-engines-jenkins-and-gitlab.md) | The CI engine as a workload to run: agents as Pods, and the controller as a target
 | 17 | [15.01: The PR-to-production lifecycle](../15-day-to-day-production-ops/01-pr-to-production-lifecycle.md) | The user-visible interface of the platform |
 | 18 | [15.12: Capstone: the first 90 days](../15-day-to-day-production-ops/12-capstone-first-90-days.md) | What "platform success" looks like 90 days in |
+
+10.09 lists 10.07 Parts 2 and 3 for tflint and the mock provider, and
+[10.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md) for
+module layout and state. This path lists neither, so read them before 10.09.
+11.18 lists [11.08](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md)
+for quorum, learners and the member commands by hand, so read 11.08 before
+11.18. 11.17 lists [08.05](../08-day-2-operations/05-operators-and-crds.md)
+for finalizers and deletion, so read 08.05 before 11.17.
 
 **You'll be ready to:** define a golden path for an internal application team (onboarding, paved-road deploy, observability defaults, cost visibility) and ship it as a product, not a side-project.
 

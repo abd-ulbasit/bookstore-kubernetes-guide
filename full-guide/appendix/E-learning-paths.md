@@ -98,7 +98,11 @@ skip them if you're going to production). 07.07 lists
 [11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md) as a
 prerequisite, for the cluster generator and a hand-written cluster Secret.
 This path reaches 07.07 before Part 11, so read 11.06 first for 07.07's second
-part, or take 07.07 after Part 11.
+part, or take 07.07 after Part 11. 08.08 lists
+[11.14](../11-advanced-production-patterns/14-controller-engineering-and-testing.md)
+for the hash-pinned client install and the Go 409 retry. This path reaches
+08.08 before Part 11 as well, so read that section of 11.14 first, or take
+08.08 after Part 11.
 
 ---
 
@@ -198,7 +202,10 @@ pipelines and MLOps) apart from the six chapters named above, which the last
 ten assume. 07.07 assumes
 [11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md)'s
 cluster registration, which this track does not list. Read 11.06 first or skip
-07.07. 19.08 also assumes
+07.07. 08.08 assumes
+[11.14](../11-advanced-production-patterns/14-controller-engineering-and-testing.md)'s
+hash-pinned client install and Go 409 retry, which this track does not list
+either. Read that section of 11.14 first. 19.08 also assumes
 [10.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md), for the
 Cluster API object table, and
 [10.08](../10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md),

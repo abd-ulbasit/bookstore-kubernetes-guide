@@ -184,10 +184,10 @@ Event sourcing (full)         strongest     event log = SoT  high               
 Assumes ch.13.05 ran: Strimzi, the Kafka cluster with its TLS listener and
 simple authorization, and the topics are live. CNPG from ch.13.03 is the
 Postgres backend. Every workload in this chapter carries the
-[security baseline](../01-core-workloads/01-pods.md#baseline). Ch.13.05 still
-pins Strimzi 0.40.0, which does not start on Kubernetes 1.37. Step 8 installs
-1.4.0 as step 8d shows, and step 8 needs a cluster with no Strimzi, so it
-does not run on the cluster that 13.05 built.
+[security baseline](../01-core-workloads/01-pods.md#baseline). Ch.13.05 pins
+Strimzi 1.4.0 and applies the Kafka files through `sed`. Step 8 installs its
+own operator, so run it on a cluster with no Strimzi CRDs, not on the one
+that 13.05 built.
 
 Two kinds of step need more than a single kind cluster. The order walk-through
 in step 5 needs Strimzi, CNPG and ESO, so its output is illustrative. Steps 6
@@ -210,11 +210,11 @@ Go client is in
 is a separate recording, appended to the end of the chapter's transcript. The
 recording is one run of the committed script on a GitHub-hosted runner (4
 vCPU, about 15 GiB), and the script exited 0. The lab runs Strimzi 1.4.0 and
-Kafka 4.3.2, not the example's 0.40.0 and 3.7.0, because 0.40.0 does not start
-on Kubernetes 1.37.0 and Strimzi 1.x serves only the v1 API. Steps 8c and 8d
-show both refusals. In step 8l the seven containers used 2068 MiB, above the
-1.8 GiB the lab aimed for. The script deletes its namespace, the Strimzi CRDs
-(which are cluster-wide) and its client image.
+Kafka 4.3.2, not the 0.40.0 and 3.7.0 the example first pinned, because
+0.40.0 does not start on Kubernetes 1.37.0 and Strimzi 1.x serves only the v1
+API. Steps 8c and 8d show both refusals. In step 8l the seven containers used
+2068 MiB, above the 1.8 GiB the lab aimed for. The script deletes its
+namespace, the Strimzi CRDs (which are cluster-wide) and its client image.
 
 ### 1. Apply the outbox schema
 
@@ -1795,11 +1795,12 @@ session expires, and a larger batch means more duplicates.
 > you need it.
 
 > **In production:** **Run dedicated controllers.** The example's
-> `nodepool.yaml` says three combined nodes are the smallest production shape.
+> `nodepool.yaml` used to call three combined nodes the smallest production
+> shape, and a reader may carry that view over.
 > [Strimzi's deployment guide](https://strimzi.io/docs/operators/1.4.0/deploying.html)
-> disagrees. In a typical production environment, use dedicated broker and
-> controller nodes, and keep the dual-role configuration for development or
-> testing. Step 8j shows the cost of the combined shape. With two of three
+> says otherwise. In a typical production environment, use dedicated broker
+> and controller nodes, and keep the dual-role configuration for development
+> or testing. Step 8j shows the cost of the combined shape. With two of three
 > nodes stopped, the survivor lost the controller quorum as well as its
 > in-sync peers.
 > Give the controllers their own nodes, three of them, and scale the brokers
