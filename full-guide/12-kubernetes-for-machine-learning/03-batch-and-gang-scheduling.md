@@ -14,13 +14,15 @@
 > [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md) priority/
 > preemption (deepened, not re-taught); applied by installing Kueue + JobSet
 > (pinned, own namespaces) and running a 2-worker recommendations "training"
-> **CPU-only on kind** through a Kueue queue, in
-> [`examples/bookstore/ml/batch/`](../examples/bookstore/ml/batch/).
+> **CPU-only on kind** through a Kueue queue, with a small `submit` and `why`
+> pair for researchers on top, in
+> [`examples/bookstore/ml/batch/`](../examples/bookstore/ml/batch/) and
+> [`examples/ml-submit/`](../examples/ml-submit/).
 
-**Estimated time:** ~45 min read · ~120 min hands-on
+**Estimated time:** ~45 min read · ~145 min hands-on
 **Lab tier:** A (kind). The GPU path is cited upstream and not run.
 **Prerequisites:** [Part 01 ch.07](../01-core-workloads/07-jobs-and-cronjobs.md): Job primitive this chapter wraps for gang scheduling · [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md): priority/preemption Kueue extends · [Part 12 ch.02](02-gpus-and-accelerators.md): GPU quota Kueue partitions
-**You'll know after this:** • explain why the default scheduler deadlocks multi-worker training · • install JobSet + Kueue (pinned Helm) into their own namespaces · • author a Kueue ResourceFlavor / ClusterQueue / LocalQueue with GPU quota · • run a 2-worker training Job admitted through Kueue's `suspend`-based gate · • choose between Kueue and Volcano for a given multi-tenant scheduler profile
+**You'll know after this:** • explain why the default scheduler deadlocks multi-worker training · • install JobSet + Kueue (pinned Helm) into their own namespaces · • author a Kueue ResourceFlavor / ClusterQueue / LocalQueue with GPU quota · • run a 2-worker training Job admitted through Kueue's `suspend`-based gate · • choose between Kueue and Volcano for a given multi-tenant scheduler profile · • read why a queued job waits with a tested `why` command, and submit through a path that stamps the queue, priority and baseline
 
 <!-- tags: ml, batch, scheduling, kueue, jobset, multi-tenancy -->
 
@@ -185,6 +187,14 @@ of `jobset-system`, `kueue-system` and `bookstore-ml`, and applied the chapter's
 files with only the name `bookstore-ml` replaced, so captured lines carry the
 lab's names where yours carry those. The node name differs from yours too. The
 quota probe in step 4 was captured in an earlier run. No GPU was involved.
+
+Section 5 was recorded later, on a GitHub-hosted runner, by
+[`labs/12-03-submit.sh`](../examples/security-lab/labs/12-03-submit.sh). It
+ran as steps 8a to 8m of the same transcript, with JobSet 0.13.1 and Kueue
+0.21.1 (the pair 12.20, 12.21 and 12.23 pin) and in its own namespaces,
+`p12-03-*`. The unit tests in section 5 read objects recorded earlier, from a
+run of the same script on a kind cluster on a laptop, with the same node image
+and chart versions; the runner's steps show the same conditions live.
 
 > **CPU-only, runs on kind: no GPU.** The recommendations "training" here is a
 > deliberately tiny 2-worker JobSet that just sleeps/echoes (it stands in for
@@ -623,6 +633,627 @@ it (teams queue, borrow idle quota, and are preempted back to their share):
 the multi-tenant GPU story, built on the [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md)
 priority/preemption model rather than re-implementing it.
 
+### 5. A submission path for researchers: `submit` and `why`
+
+Without a submission path, a researcher writes the JobSet by hand. The JobSet
+needs the queue label, the priority label, a ServiceAccount, the baseline, a
+request that fits the queue's quota and a checkpoint claim. To learn why the
+job waits, the researcher reads `status.conditions` on a Workload. This section
+adds two commands. `submit` stamps the JobSet and applies it, and `why` says in
+words what Kueue is doing with it.
+
+The lab runs on CPU only, on kind. Kueue and JobSet are the real controllers,
+installed from their pinned charts. The "training" is a shell loop that writes
+a step counter to a checkpoint volume. Nothing here trains a model, and no GPU
+is involved. To follow along, run the unit tests from `examples/ml-submit`,
+which need no cluster, and then the lab script on a kind cluster. The Quick
+Reference lists the commands.
+
+Four decisions shape this section.
+
+- **Versions.** Steps 1 to 4 use Kueue 0.17.0 and JobSet 0.11.1. This section
+  uses Kueue 0.21.1 and JobSet 0.13.1, the pair that 12.20, 12.21 and 12.23
+  pin. The finer `QuotaReserved` reasons that `why` prints (`WaitingForQuota`,
+  `ExceedsMaxQuota`) come from the feature gate
+  `UnadmittedWorkloadsObservability`. It was alpha in Kueue 0.19 and on by
+  default from 0.20. On 0.17.0 the reason is only `Pending`, and `why` prints
+  Kueue's message for that case. That case is unit tested on a constructed
+  object and was not run. Kueue v0.21.2 exists; the guide keeps 0.21.1 in all
+  four chapters.
+- **Namespaces.** The lab uses `p12-03-team-a` and `p12-03-team-b`, with queue
+  names of its own, and does not touch `bookstore-ml`. The Composition in 13.02
+  stamps one LocalQueue per tenant
+  ([13.02](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md)).
+  `submit` uses the LocalQueue the spec names, or the namespace's only one, so
+  the two meet there.
+- **Serving.** `submit` is not for model servers. A server is not queued. It is
+  requested from the platform as an `InferenceEndpoint`
+  ([11.15](../11-advanced-production-patterns/15-platform-api-compositions-and-kro.md)).
+- **Topology.** Topology-aware placement of a gang belongs to chapter 12.25
+  <!-- link-later: 12.25 -->, which is written in parallel, so it is named
+  here and not linked. `why` prints `TopologyPlacementFailed` from the reason
+  alone, and no placement failure was run.
+
+What ran: transcript steps 8a to 8m, on one GitHub-hosted runner, as
+[`labs/12-03-submit.sh`](../examples/security-lab/labs/12-03-submit.sh). The
+script exited 0 and printed `checks failed: 0`. The runner job took a little
+over 3 minutes, setup included. The footprint, from step 8l, is below. The
+full transcript is in the
+[evidence file](../examples/security-lab/evidence/12-03.txt).
+
+<!-- gate: output -->
+```
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
+bookstore-control-plane 947.8MiB / 15.61GiB
+# ...
+$ docker exec "$NODE" crictl stats -o json 2>/dev/null | jq -r '.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p12-03")) | "\(.attributes.labels["io.kubernetes.pod.namespace"]) \(.attributes.metadata.name) \(((.memory.workingSetBytes.value // "0") | tonumber) / 1048576 | floor) MiB"' | awk '{t += $3; if ($2 ~ /controller|manager/) print} END {print "working set of all p12-03 Pods, in total: " t " MiB"}'
+p12-03-jobset controller 21 MiB
+p12-03-kueue manager 55 MiB
+working set of all p12-03 Pods, in total: 76 MiB
+```
+
+The node container used 947.8 MiB of the runner's 15.61 GiB, so the lab needs
+about 1 GiB free. The two controllers used 21 MiB and 55 MiB, and the working
+set of all p12-03 Pods came to 76 MiB.
+
+#### The package, and what its tests do and do not prove
+
+The tool is in [`examples/ml-submit`](../examples/ml-submit/). Its layout is:
+
+```
+ml-submit/
+  pyproject.toml
+  uv.lock
+  src/bksubmit/    __main__.py, cli.py, kueue.py, quota.py, spec.py,
+                   stamp.py, why.py
+  tests/           test files, conftest.py, fixtures/ (7 recorded objects)
+  ci/              the CI template (not run)
+```
+
+The project is not built or installed as a package. `pyproject.toml` sets
+`package = false` under `[tool.uv]`, so `uv sync --locked` installs only the
+locked dependencies: the Kubernetes client 37.0.3 and PyYAML 6.0.5, and pytest
+and ruff from the dev group. No build backend is fetched, and `uv.lock` covers
+every wheel the commands load. The commands run as `python -m bksubmit`.
+
+Two pieces of code are worth reading. The first makes Kueue's dictionary lists
+look like the typed lists that `paginate` expects. `CustomObjectsApi` returns
+dictionaries, and `paginate` reads attributes, so this adapter rebuilds the
+shape (`kueue.py`):
+
+```python
+def listed(list_fn):
+    """Make a custom-object list call look like a typed list, for kube_ops.paginate."""
+    def call(*args, **kwargs):
+        page = list_fn(*args, **kwargs)
+        items = [SimpleNamespace(metadata=SimpleNamespace(uid=i["metadata"]["uid"]), raw=i)
+                 for i in page.get("items", [])]
+        token = (page.get("metadata") or {}).get("continue")
+        return SimpleNamespace(items=items, metadata=SimpleNamespace(_continue=token))
+    return call
+```
+
+The second is the read-back in `cli.py`, which follows the create path:
+
+```python
+    # A create answers 201, and client 37.0.3 deserializes only the 200 of a custom-object
+    # patch, so the call returns None. Read the object back for its resourceVersion.
+    result = result or kueue.jobset(namespace, spec.name)
+```
+
+The rest of the client code is 08.08's. Its helpers (`paginate`, `apply`,
+`FieldConflict` and the others) live in `kube_ops.py`, which this tool imports
+rather than copies. See
+[the helpers](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md#the-helpers-kube_opspy)
+and
+[where they live](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md#where-the-helpers-live-and-how-to-reuse-them)
+in 08.08.
+
+Step 8b ran the locked install, the linter and the tests before any cluster
+existed. Its transcript, with the prompts kept:
+
+<!-- gate: output -->
+```
+$ (cd "$PKG" && uv sync --locked --managed-python --python 3.12 2>&1 | grep -E '^(Installed|Audited)')
+Installed 33 packages in 31ms
+$ (cd "$PKG" && uv run --frozen --no-sync python --version)
+Python 3.12.16
+$ (cd "$PKG" && uv run --frozen --no-sync python -c 'import kubernetes; print("kubernetes client", kubernetes.__version__)')
+kubernetes client 37.0.3
+$ (cd "$PKG" && uv run --frozen --no-sync ruff check --no-cache)
+All checks passed!
+$ (cd "$PKG" && uv run --frozen --no-sync pytest -q -p no:cacheprovider 2>&1 | tail -n 1)
+78 passed in 0.12s
+```
+
+The install was 33 packages, the interpreter was CPython 3.12.16 managed by
+uv, the Kubernetes client was 37.0.3, ruff found nothing, and all 78 tests
+passed.
+
+The same step also changed one hash on purpose. In a copy of `uv.lock`, one
+wheel's hash was set to zeros. uv refused that file and installed nothing from
+it:
+
+<!-- gate: output -->
+```
+--- (deliberate) one wheel hash in a copy of uv.lock is changed to zeros: uv refuses the file and installs nothing from it
+$ (cd tamper && UV_CACHE_DIR="$work/tamper-cache" UV_PROJECT_ENVIRONMENT="$work/tamper-venv" uv sync --locked --python 3.12 2>&1 | grep -E 'Failed to download|Hash mismatch|sha256:')
+error: Failed to download `certifi==2026.11.20`
+  cause: Hash mismatch for `certifi==2026.11.20`
+           sha256:0000000000000000000000000000000000000000000000000000000000000000
+           sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+
+check: uv stopped on the wrong hash: ok
+check: ruff is clean: ok
+check: the unit tests pass: ok
+```
+
+The run shows that a changed lock fails closed, before anything is installed.
+It does not show that the lock is right. A hash binds a file to the lock, and
+says nothing about whether the locked versions are the ones you want. The
+primary uv docs do not state the hash check in words, so this claim rests on
+this run.
+
+The 78 tests use a fake `CustomObjectsApi` with the real method names. Most
+run against recorded Workloads: a running job that borrows, a job waiting for
+quota, a gang over nominal plus borrowing, an evicted job, a finished job and a
+job waiting on an admission check. The cases marked `test_constructed_` edit a
+recorded object into a state the lab did not reach. They are an admitted job
+whose Pods are not ready, a deactivated Workload, each other pending reason and
+an unknown reason. A JobSet with no Workload yet is constructed too. The
+`evicting` state, where Kueue has set `Evicted` and the Pods are still stopping,
+has a recorded fixture, but the transcript never reaches it. The topology reason
+is tested from the reason alone.
+
+What no unit test can show is what the API server accepts. That is the live
+half, and the transcript is it.
+
+The CI workflow is a template in `ci/`. It installs uv at a pinned release and
+checks it against that release's SHA-256. Then it runs `uv sync --locked`,
+`ruff check` and `pytest`. It is the guide's first Python lint step, since no
+earlier workflow runs a linter. The template was not run, and actionlint was not
+run on it.
+
+#### The platform side and the researcher's identity
+
+The platform team builds a cohort of two ClusterQueues. Each team's queue can
+borrow idle quota from the cohort and preempt lower priority work in its own
+queue. This is the team-a queue from step 8d:
+
+```yaml
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata: {name: p12-03-team-a-cq}
+spec:
+  cohortName: p12-03-research
+  namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: p12-03-team-a}}
+  preemption: {withinClusterQueue: LowerPriority}
+  resourceGroups:
+    - coveredResources: [cpu, memory]
+      flavors:
+        - name: p12-03-default
+          resources:
+            - {name: cpu, nominalQuota: "1", borrowingLimit: 500m}
+            - {name: memory, nominalQuota: 1Gi, borrowingLimit: 512Mi}
+```
+
+`cohortName` is the v1beta2 field that puts two queues in one cohort. One
+sentence of Kueue's concepts page still says `.spec.cohort`, so check the API
+type when in doubt. `borrowingLimit: 500m` caps how far team-a may borrow above
+its nominal CPU. Team-b sets no limit, so its limit is the cohort's total
+nominal quota. `withinClusterQueue: LowerPriority` lets a higher priority job
+preempt a lower one in the same queue. Step 8j uses it.
+
+Each tenant namespace gets a ServiceAccount named `trainer` for the Pods, with
+no token mounted, and a `ckpt` claim for checkpoints. It also gets a
+default-deny NetworkPolicy, and a ServiceAccount named `researcher` for the
+person. The transcript lists them:
+
+<!-- gate: output -->
+```
+$ kubectl -n "$TA" get serviceaccount,persistentvolumeclaim,networkpolicy,role,rolebinding -o name
+serviceaccount/default
+serviceaccount/researcher
+serviceaccount/trainer
+persistentvolumeclaim/ckpt
+networkpolicy.networking.k8s.io/default-deny
+role.rbac.authorization.k8s.io/researcher
+rolebinding.rbac.authorization.k8s.io/researcher
+```
+
+The researcher's Role lets them get, list, create, patch and delete JobSets,
+get and list Workloads and LocalQueues, get and list Pods and Events, and read
+Pod logs. A ClusterRole, limited by `resourceNames` to that tenant's own
+ClusterQueue, lets them get that ClusterQueue and read the
+WorkloadPriorityClasses. Nothing in either grants `create` on Pods, any access
+to Secrets, or any write to `workloads/status`.
+
+Step 8e asks the API server seven questions as the researcher. The answers are
+in the transcript. The researcher's kubeconfig is built from a one-hour
+ServiceAccount token, which the transcript does not print.
+
+<!-- gate: output -->
+```
+$ ra auth can-i create jobsets.jobset.x-k8s.io -n p12-03-team-a
+yes
+$ ra auth can-i create jobsets.jobset.x-k8s.io -n p12-03-team-b
+no
+[exit 1]
+$ ra auth can-i create pods -n p12-03-team-a
+no
+[exit 1]
+$ ra auth can-i get secrets -n p12-03-team-a
+no
+[exit 1]
+$ ra auth can-i get clusterqueues.kueue.x-k8s.io/p12-03-team-a-cq 2>/dev/null
+yes
+$ ra auth can-i get clusterqueues.kueue.x-k8s.io/p12-03-team-b-cq 2>/dev/null
+no
+[exit 1]
+$ ra auth can-i patch workloads.kueue.x-k8s.io --subresource=status -n p12-03-team-a
+no
+[exit 1]
+```
+
+The researcher can create JobSets in their own namespace, and not in the
+neighbour's. They cannot create Pods or read Secrets. They can read their own
+ClusterQueue and not the other one. The last answer matters most. The
+`workloads/status` subresource is where an admission check controller writes a
+check's state. A researcher who could patch it could mark their own check as
+Ready. Step 8k sets that state by hand, as the platform side would. 12.16 Part 3
+builds an admission check that waits for capacity
+([12.16, Part 3](16-sharing-a-gpu-fleet.md#part-3-an-admission-check-that-waits-for-capacity)).
+
+#### `submit`
+
+The researcher writes a short spec. This is the first job's spec, from step
+8f. The `image` is pinned by digest. `command` is the shell loop. `workers` is
+the number of Pods in the gang. `cpu` and `memory` are per worker. `priority`
+names a WorkloadPriorityClass, and `checkpoint` names the claim that mounts at
+`/ckpt`.
+
+```yaml
+name: tune-1
+image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+command:
+  - sh
+  - -c
+  - |
+    d=$CKPT_DIR/$RANK; mkdir -p "$d"; s=$(cat "$d/step" 2>/dev/null || echo 0)
+    trap 'echo "rank $RANK: SIGTERM at step $s"; exit 143' TERM
+    echo "rank $RANK of $WORLD_SIZE resumed from step $s"
+    while [ "$s" -lt 150 ]; do s=$((s+1)); echo "$s" > "$d/step.tmp"; mv "$d/step.tmp" "$d/step"; sleep 1; done
+    echo "rank $RANK finished at step $s"
+workers: 2
+cpu: 250m
+memory: 64Mi
+priority: research-low
+checkpoint: ckpt
+```
+
+`submit` turns that spec into a JobSet with the following stamped on it:
+
+| Stamped | Purpose |
+| --- | --- |
+| `kueue.x-k8s.io/queue-name` | the named LocalQueue, or the only one |
+| `kueue.x-k8s.io/priority-class` | the WorkloadPriorityClass |
+| `serviceAccountName: trainer` | its own ServiceAccount, no token |
+| the baseline | [01.01](../01-core-workloads/01-pods.md#baseline) |
+| per-Pod requests and memory limit | the limit equals the memory request |
+| `CKPT_DIR` and `RANK` | `/ckpt/<name>`; RANK from the completion index |
+| one Job of N Indexed workers | Kueue admits the whole gang, or none |
+
+The first run is a server-side dry run. The API server validates the object
+and stores nothing:
+
+<!-- gate: output -->
+```
+$ submit tune-1.yaml --dry-run
+queue research -> p12-03-team-a-cq; priority research-low (100); 2 workers; the gang asks cpu 500m, memory 128Mi
+quota check: fits flavor p12-03-default
+dry run: the API server accepted jobset/tune-1 and stored nothing
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: tune-1
+  namespace: p12-03-team-a
+  labels:
+    app.kubernetes.io/name: tune-1
+    app.kubernetes.io/managed-by: bksubmit
+    kueue.x-k8s.io/queue-name: research
+    kueue.x-k8s.io/priority-class: research-low
+spec:
+```
+
+The real run comes next, and then the same command again:
+
+<!-- gate: output -->
+```
+$ submit tune-1.yaml
+queue research -> p12-03-team-a-cq; priority research-low (100); 2 workers; the gang asks cpu 500m, memory 128Mi
+quota check: fits flavor p12-03-default
+jobset/tune-1 created in p12-03-team-a (field manager bksubmit)
+checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/tune-1
+next: why tune-1
+$ submit tune-1.yaml
+queue research -> p12-03-team-a-cq; priority research-low (100); 2 workers; the gang asks cpu 500m, memory 128Mi
+quota check: fits flavor p12-03-default
+jobset/tune-1 unchanged in p12-03-team-a (field manager bksubmit)
+checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/tune-1
+next: why tune-1
+```
+
+The second run changes nothing, and the tool says so. `submit` applies the
+JobSet with server-side apply under the field manager `bksubmit`, which is
+safe to run twice
+([08.08](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md#the-helpers-kube_opspy)).
+Apply can also create the object. With client 37.0.3, a create returns HTTP
+201, and the client returns `None` for it, because its response map holds only
+200 and 401 for custom-object patches. So the code reads the object back for
+its `resourceVersion`, as the excerpt above shows.
+
+`submit` refuses three things on purpose, before it sends anything. Step 8i
+shows each one.
+
+<!-- gate: output -->
+```
+--- (deliberate) the gang asks for more than nominal plus borrowing: submit refuses before anything is sent
+$ submit xl.yaml
+queue research -> p12-03-team-a-cq; priority research-low (100); 8 workers; the gang asks cpu 2, memory 512Mi
+quota check: cpu: asks 2, the most this queue can hold is 1500m (nominal 1 + borrowingLimit 500m)
+refused: the gang can never fit this queue (--allow-over-quota sends it anyway; Kueue then holds it pending)
+[exit 2]
+```
+
+This gang asks for 2 CPU. The most this queue can hold is 1500m, its nominal
+quota plus its borrowing limit, so the gang can never fit. The check is
+advisory. The lab also sent the gang with `--allow-over-quota`, and `why xl`
+then reported Kueue's own reason for it, `ExceedsMaxQuota`, with Kueue's
+message beside it:
+
+<!-- gate: output -->
+```
+$ why xl
+jobset      xl (workload jobset-xl-5db54, queue research, priority research-low = 100)
+state       PENDING: can never be admitted as written: the gang asks for more than the queue's nominal quota plus its borrowing limit
+asks        cpu 2, memory 512Mi
+queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
+            memory: 384Mi reserved of 1Gi nominal
+            2 admitted, 2 pending in p12-03-team-a-cq
+kueue says  couldn't assign flavors to pod set worker: insufficient quota for cpu in flavor p12-03-default, previously considered podsets requests (0) + current podset request (2) > maximum capacity (1500m)
+next        submit fewer workers or smaller requests, or ask the platform team for more quota
+```
+
+<!-- gate: output -->
+```
+--- (deliberate) a tag instead of a digest
+$ submit tagged.yaml
+refused: image: pin it by digest (name@sha256:<64 hex>); a tag can move
+[exit 2]
+```
+
+A tag can move to another image, so the spec must pin a digest.
+
+<!-- gate: output -->
+```
+--- (deliberate) team-a's researcher asks for team-b's namespace
+$ submit tune-1.yaml -n p12-03-team-b
+API error 403: localqueues.kueue.x-k8s.io is forbidden: User "system:serviceaccount:p12-03-team-a:researcher" cannot list resource "localqueues" in API group "kueue.x-k8s.io" in the namespace "p12-03-team-b"
+[exit 1]
+```
+
+Team-a's researcher cannot submit into team-b's namespace. The API refuses the
+request, because that researcher may not list LocalQueues there, and the tool
+exits with status 1.
+
+`submit` refuses only what can never fit. Whether a gang fits now is Kueue's
+decision.
+
+#### `why`
+
+`why` reads the Workload and nothing else. It checks the conditions in a fixed
+order, and the first match gives the verdict:
+
+1. `Finished` is true: finished.
+2. `spec.active` is false: deactivated.
+3. `Evicted` is true while quota is still held: evicting.
+4. `Admitted` is true: running.
+5. `QuotaReserved` is true and an admission check is not Ready: waiting on the
+   check.
+6. `QuotaReserved` is false: pending, with the reason.
+
+A job that was evicted and has lost its quota is reported as evicted, with the
+reason. The third case is the short window after Kueue sets `Evicted` while
+the Pods are still stopping and quota is still held. No transcript step caught
+that window. It is tested from a recorded object only.
+
+`why` words each pending reason itself. The reasons come from Kueue 0.21.1's
+`workload_types.go`, and Kueue's own message is printed beside them on a
+`kueue says` line.
+
+| Reason | `why` says | Next step |
+| --- | --- | --- |
+| `WaitingForQuota` | too little unused quota | wait, or ask for less |
+| `ExceedsMaxQuota` | can never be admitted | fewer workers, or more quota |
+| `NoMatchingFlavor` | no flavor matches | remove the selector, or ask |
+| `Misconfigured` | a queue is missing | ask the platform team |
+| `Suspended` | the queue is stopped | ask when it resumes |
+| `WaitingForPreemptedWorkloads` | victims still stopping | nothing to do |
+| `TopologyPlacementFailed` | topology cannot be placed | relax it (12.25) |
+| `WaitingForPodsReady` | an earlier gang not ready | nothing to do |
+| `PendingEvaluation` | Kueue has not looked yet | wait, then run `why` |
+| `Pending` | an older Kueue, no finer reason | read the message |
+
+The four live cases follow. Each is copied from the transcript.
+
+First, a job that runs and borrows, from step 8g:
+
+<!-- gate: output -->
+```
+$ why tune-1
+jobset      tune-1 (workload jobset-tune-1-069d1, queue research, priority research-low = 100)
+state       RUNNING: admitted: it holds quota
+queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
+            memory: 384Mi reserved of 1Gi nominal
+            2 admitted, 0 pending in p12-03-team-a-cq
+next        nothing to do
+```
+
+`tune-1` holds its quota and borrows 500m from the cohort, which is its limit.
+
+Second, a job that waits for quota, from step 8h. The list at the end is
+`--page-size 2`, so `why` follows the continue token to read all three jobs:
+
+<!-- gate: output -->
+```
+$ why tune-3
+jobset      tune-3 (workload jobset-tune-3-e7d92, queue research, priority research-low = 100)
+state       PENDING: waiting for quota: the queue and its cohort have too little unused quota right now
+asks        cpu 500m, memory 128Mi
+queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
+            memory: 384Mi reserved of 1Gi nominal
+            2 admitted, 1 pending in p12-03-team-a-cq
+kueue says  couldn't assign flavors to pod set worker: insufficient unused quota for cpu in flavor p12-03-default, 500m more needed
+next        wait for a running job of this queue or cohort to finish, or ask for less
+$ why --page-size 2
+JOBSET                      STATE       REASON
+tune-1                      running     Admitted
+tune-2                      running     Admitted
+tune-3                      pending     WaitingForQuota
+3 workloads, read in 2 list call(s) of at most 2
+```
+
+Third, a job that is preempted, from step 8j. `hi-1` took quota from `tune-2`.
+`why` names the preemptor and the mechanism, and the next line says what
+happens next. When `hi-1` finished, `tune-2` was admitted again and resumed
+from its checkpoint:
+
+<!-- gate: output -->
+```
+$ why "$VICTIM"
+jobset      tune-2 (workload jobset-tune-2-bc47d, queue research, priority research-low = 100)
+state       EVICTED: preempted by hi-1 (priority 1000): prioritization in the ClusterQueue (InClusterQueue)
+now         back in the queue, waiting for quota: the queue and its cohort have too little unused quota right now
+asks        cpu 1, memory 256Mi
+queue       cpu: 1 reserved of 1 nominal
+            memory: 256Mi reserved of 1Gi nominal
+            2 admitted, 1 pending in p12-03-team-a-cq
+kueue says  couldn't assign flavors to pod set worker: insufficient unused quota for cpu in flavor p12-03-default, 500m more needed
+next        wait for a running job of this queue or cohort to finish, or ask for less
+```
+
+<!-- gate: output -->
+```
+$ why "$VICTIM"
+jobset      tune-2 (workload jobset-tune-2-bc47d, queue research, priority research-low = 100)
+state       RUNNING: admitted: it holds quota
+queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
+            memory: 384Mi reserved of 1Gi nominal
+            2 admitted, 0 pending in p12-03-team-a-cq
+next        nothing to do
+$ kubectl -n "$TA" logs -l "jobset.sigs.k8s.io/jobset-name=$VICTIM" --max-log-requests 8 | grep resumed | sort | head -n 2
+rank 0 of 4 resumed from step 15
+rank 1 of 4 resumed from step 15
+```
+
+[12.16](16-sharing-a-gpu-fleet.md#what-a-team-sees-when-its-job-is-preempted)
+lists the other preemption reasons.
+[12.21, Drill 7](21-training-that-survives-failure.md#drill-7-kueue-preempts-a-trainjob)
+shows what a preemption does to a run, and the checkpoint volume in that
+chapter is what saves the work.
+
+Fourth, a job that waits on an admission check, from step 8k. `sweep-1` has
+quota, but its check, `p12-03-manual-check`, is still `Pending`. The check is
+outside the job, so `why` says to ask who runs the check controller. The lab
+sets the check's state by hand, and then the job runs:
+
+<!-- gate: output -->
+```
+$ why sweep-1
+jobset      sweep-1 (workload jobset-sweep-1-52984, queue research, priority research-low = 100)
+state       WAITING: quota is reserved, but admission check(s) p12-03-manual-check have not passed
+queue       cpu: 500m reserved of 1 nominal
+            memory: 128Mi reserved of 1Gi nominal
+            0 admitted, 0 pending in p12-03-team-b-cq
+check       p12-03-manual-check: Pending
+next        an admission check is outside your job: ask who runs the check controller (p12-03-manual-check)
+```
+
+<!-- gate: output -->
+```
+$ why sweep-1
+jobset      sweep-1 (workload jobset-sweep-1-52984, queue research, priority research-low = 100)
+state       RUNNING: admitted: it holds quota
+queue       cpu: 500m reserved of 1 nominal
+            memory: 128Mi reserved of 1Gi nominal
+            1 admitted, 0 pending in p12-03-team-b-cq
+next        nothing to do
+```
+
+`why` does not show queue position. That is the visibility API, which lists
+pending workloads with a position in the queue. It is beta since Kueue 0.9 and
+on by default, and it is served from its own API group,
+`visibility.kueue.x-k8s.io`, which the researcher's Role above does not cover.
+Neither command calls it, and this section does not run it. `why` also
+changes nothing. It reads the
+Workload, the ClusterQueue, the LocalQueue and the JobSet, and prints a
+verdict. Any fix is for the researcher or the platform team to make.
+
+#### When this becomes a controller
+
+`submit` and `why` are scripts, and each command runs once. A team that wants
+the stamping and the verdict in a loop, or on every new JobSet, writes a
+controller. In Python the route is Kopf, the Kubernetes Operators Framework,
+version 1.45.2 on PyPI, which needs Python 3.11 or later. The Go route, the
+one that suits a tool that must reconcile at scale, is in 11.14's
+[client tooling](../11-advanced-production-patterns/14-controller-engineering-and-testing.md#client-tooling).
+Step 8m removed both charts, the queue objects and the CRDs. Its checks found
+zero Kueue or JobSet CRDs and zero p12-03 namespaces left.
+
+<!-- gate: output -->
+```
+$ echo "Kueue and JobSet CRDs left: $(kubectl get crd -o name | grep -c -E 'kueue|jobset')"
+Kueue and JobSet CRDs left: 0
+$ echo "p12-03 namespaces left: $(kubectl get namespace -o name | grep -c p12-03)"
+p12-03 namespaces left: 0
+
+checks failed: 0
+```
+
+**Cited, not run.** Each item has the source the section relies on.
+
+- **Topology placement failure.** `TopologyPlacementFailed` is in the table
+  from the reason constant
+  `WorkloadQuotaReservedReasonTopologyPlacementFailed` in Kueue's
+  [`workload_types.go`](https://github.com/kubernetes-sigs/kueue/blob/v0.21.1/apis/kueue/v1beta2/workload_types.go)
+  (line 1067), and a constructed unit test covers its wording. Chapter 12.25
+  <!-- link-later: 12.25 --> owns the live case.
+- **The other pending reasons.** `NoMatchingFlavor`, `Misconfigured`,
+  `Suspended`, `WaitingForPreemptedWorkloads`, `WaitingForPodsReady` and
+  `PendingEvaluation` come from the same file (lines 1040 to 1100). Constructed
+  unit tests cover them. No step reached them.
+- **The transient `evicting` state.** `Evicted` true while quota is still held
+  is in a recorded fixture and a unit test, not in the runner transcript.
+- **Queue position.** The visibility API is cited from
+  [Kueue's page on pending workloads](https://kueue.sigs.k8s.io/docs/tasks/manage/monitor_pending_workloads/pending_workloads_on_demand/).
+  Neither command calls it.
+- **A real admission check controller.** The lab set the check's state by
+  hand. The real `ProvisioningRequest` run is
+  [12.16, Part 3](16-sharing-a-gpu-fleet.md#part-3-an-admission-check-that-waits-for-capacity),
+  and the check semantics are on
+  [Kueue's admission check page](https://kueue.sigs.k8s.io/docs/concepts/admission_check/).
+- **Kueue 0.17.0 with `why`.** The chapter's own install would report the
+  older `Pending`, because `UnadmittedWorkloadsObservability` is alpha in 0.19
+  and beta, on by default, from 0.20
+  ([`kube_features.go`](https://github.com/kubernetes-sigs/kueue/blob/v0.21.1/pkg/features/kube_features.go),
+  lines 1461 to 1464). A constructed unit test covers it.
+- **`submit` as a controller.** Kopf ([docs](https://docs.kopf.dev/en/stable/),
+  1.45.2 on PyPI) and client-go (11.14) are cited only.
+- **The CI template.** `ci/.github-workflows-submit.yml` was never executed
+  and not linted with actionlint.
+- **GPUs and real training.** The job is a shell loop that writes a step
+  counter to the checkpoint volume.
+
 ## How it works under the hood
 
 - **`suspend` is the whole trick.** `Job.spec.suspend`/`JobSet.spec.suspend`,
@@ -656,10 +1287,10 @@ priority/preemption model rather than re-implementing it.
   `LocalQueue` = a namespaced pointer to a ClusterQueue (the team's submission
   handle, so RBAC and quota are per-namespace). `Workload` = the per-job
   bookkeeping object Kueue reconciles (you watch it to see *why* a job is
-  pending: `QuotaReserved`/`Admitted` conditions). A job opts in purely with
-  the label `kueue.x-k8s.io/queue-name`. Kueue ships integrations for plain
-  `Job`, `JobSet`, and the Kubeflow training operators; it *wraps* them, it
-  is not a new workload type.
+  pending: `QuotaReserved`/`Admitted` conditions, or ask `why`, section 5). A
+  job opts in purely with the label `kueue.x-k8s.io/queue-name`. Kueue ships
+  integrations for plain `Job`, `JobSet`, and the Kubeflow training operators;
+  it *wraps* them, it is not a new workload type.
 - **Quota is not capacity.** Kueue checks a gang against the ClusterQueue's
   quota, which is a logical count. It does not look at free nodes. So a gang
   can be admitted and then placed only in part, when fragmentation or a slow
@@ -764,6 +1395,14 @@ spell Kueue's as `workloads.kueue.x-k8s.io`.
 > stack (Spark/MPI/HPC) standardised on it. Document which one is the cluster's
 > batch system.
 
+> **In production:** give each tenant its own `LocalQueue`, and grant the
+> researcher a `ClusterRole` by `resourceNames` for that tenant's ClusterQueue
+> only. Never grant `workloads/status`: an admission check controller writes
+> there, and a researcher who can write it can clear their own check. Lock the
+> submit tool's dependencies with hashes, and run `uv sync --locked` in CI so a
+> changed lock fails the build. A Workload's conditions are Kueue's API, so pin
+> the Kueue version the tool's reason table was written for, here 0.21.1.
+
 > **In production:** keep training **checkpointing** so a preempted/evicted
 > gang resumes instead of restarting from zero; fair-sharing/preemption (and
 > spot GPU nodes) *will* interrupt long jobs, and an un-checkpointed 6-hour
@@ -793,9 +1432,16 @@ kubectl apply -f examples/bookstore/ml/batch/recommender-jobset.yaml
 # Observe gang admission via suspend
 kubectl get jobset,workloads.kueue.x-k8s.io -n bookstore-ml
 kubectl get clusterqueue bookstore-ml-cq -o wide
+# On Kueue 0.21 the reason reads WaitingForQuota; on 0.17.0 it reads Pending.
 kubectl get workloads.kueue.x-k8s.io -n bookstore-ml -o yaml \
   | grep -A3 'conditions:'                               # why pending
 kubectl create -n bookstore-ml quota gpu-quota --hard=requests.nvidia.com/gpu=4
+
+# Submit and why (examples/ml-submit; uv 0.14.0; run from that directory)
+uv sync --locked --managed-python --python 3.12
+PYTHONPATH=src:../ops-scripts/python uv run --frozen --no-sync python -m bksubmit -n TEAM-NS submit JOB.yaml --dry-run
+PYTHONPATH=src:../ops-scripts/python uv run --frozen --no-sync python -m bksubmit -n TEAM-NS why [JOBSET]
+uv run --frozen --no-sync pytest -q
 ```
 
 The objects behind these commands are the files in `examples/bookstore/ml/batch/`.
@@ -811,6 +1457,10 @@ Checklist:
 - [ ] Kueue vs Volcano chosen deliberately and documented (not both by accident)
 - [ ] CRD-backed manifests carry the CRD-intrinsic note; installs are pinned-Helm
 - [ ] Long training checkpoints (gang preemption/spot *will* interrupt it)
+- [ ] A researcher submits through a path that stamps the queue label, the
+  priority class, the baseline and the checkpoint claim, and refuses a tag
+- [ ] "Why is it pending" is a read-only command the researcher can run, not a
+  request to the platform team
 
 ## Test your understanding
 
@@ -852,9 +1502,13 @@ Checklist:
    `Admitted`, `Finished`. If `QuotaReserved` is `False`, the ClusterQueue or its
    cohort has no free quota for the whole job, even if the nodes have room,
    because Kueue counts quota logically. If `QuotaReserved` is `True` but
-   `Admitted` is `False`, check the ClusterQueue's status and the Kueue
-   controller logs. If the Job has no queue label, it has no Workload at all,
-   because it is not queued. Check the label first.
+   `Admitted` is `False`, read `status.admissionChecks` first. A check that is
+   still `Pending` (the reason is `UnsatisfiedAdmissionChecks`) is the usual
+   cause. Then check the ClusterQueue's status and the Kueue controller logs,
+   or run `why`
+   ([section 5](#5-a-submission-path-for-researchers-submit-and-why)). If the
+   Job has no queue label, it has no Workload at all, because it is not
+   queued. Check the label first.
 
    </details>
 
@@ -872,6 +1526,42 @@ Checklist:
 
    </details>
 
+6. **Quota is reserved, the job is not admitted, and it has been 10 minutes.
+   Which field says why, and who can clear it?**
+   <details><summary>Show answer</summary>
+
+   Read `status.admissionChecks` on the Workload. A check that is still
+   `Pending` holds the job, and `Admitted` gives the reason
+   `UnsatisfiedAdmissionChecks`. An admission check controller clears it, not
+   the researcher. `why` prints the check's name and state, and says who to ask.
+
+   </details>
+
+7. **Your job was evicted with reason `Preempted`. Is it failed, what does the
+   researcher read, and what saves the work?**
+   <details><summary>Show answer</summary>
+
+   It is not failed. It is back in the queue. The `Preempted` condition names
+   the preemptor and the reason, and `why` prints both. Only a checkpoint on
+   the volume saves the work, because the job resumes from it when it is
+   admitted again. [12.21, Drill 7](21-training-that-survives-failure.md#drill-7-kueue-preempts-a-trainjob)
+   shows this on a TrainJob.
+
+   </details>
+
+8. **Why does `submit` refuse an image with a tag, but not a gang that is over
+   the nominal quota alone?**
+   <details><summary>Show answer</summary>
+
+   A tag can move to a different image, and the digest is a fact in the spec
+   that `submit` can check by itself. Whether a gang fits is different.
+   `submit` knows the queue's nominal quota and borrowing limit, but not what
+   the cohort will lend at a given moment. So it refuses only a gang that can
+   never fit, and leaves the rest to Kueue. The transcript shows
+   `--allow-over-quota` sending such a gang anyway.
+
+   </details>
+
 ## Further reading
 
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Batch Job* (ch.7)**: the
@@ -884,3 +1574,18 @@ Checklist:
   ResourceFlavor/ClusterQueue/LocalQueue/Workload; run/jobs &
   run/jobsets), JobSet <https://jobset.sigs.k8s.io/>, and Volcano
   <https://volcano.sh/en/docs/> (PodGroup gang scheduling).
+- Kueue concepts: [admission checks](https://kueue.sigs.k8s.io/docs/concepts/admission_check/),
+  [WorkloadPriorityClass](https://kueue.sigs.k8s.io/docs/concepts/workload_priority_class/),
+  and [pending workloads on demand](https://kueue.sigs.k8s.io/docs/tasks/manage/monitor_pending_workloads/pending_workloads_on_demand/),
+  the visibility API that `why` does not call.
+- Kubernetes [server-side apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+- uv [projects and `uv sync`](https://docs.astral.sh/uv/concepts/projects/sync/).
+- The [Kubernetes Python client](https://github.com/kubernetes-client/python).
+- [Kopf](https://docs.kopf.dev/en/stable/), for the controller route.
+- In this guide: [08.08](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md)
+  for the helpers, [12.16](16-sharing-a-gpu-fleet.md) for preemption and
+  admission checks, [12.21](21-training-that-survives-failure.md) for
+  checkpoints,
+  [11.14](../11-advanced-production-patterns/14-controller-engineering-and-testing.md),
+  [11.15](../11-advanced-production-patterns/15-platform-api-compositions-and-kro.md)
+  and [13.02](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md).
