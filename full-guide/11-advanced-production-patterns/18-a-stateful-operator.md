@@ -66,7 +66,7 @@ safety rule against a real API server and real etcd members.
 The operator builds on the layout from
 [Part 11 ch.02](./02-operator-development.md). Controllers for systems whose
 state lives outside the cluster are a different problem, covered in Part 11
-ch.17 <!-- link-later: 11.17 -->.
+[ch.17](./17-controllers-for-external-systems.md).
 
 ## Mental model
 
@@ -2254,8 +2254,8 @@ before 2026-12-21. The operator in this chapter is the example in the guide's
 examples folder. It is neither of those projects.
 
 A controller for a system whose state lives outside the cluster is a
-different problem. It is the subject of Part 11 ch.17
-<!-- link-later: 11.17 -->. The state in this chapter lives inside the
+different problem. It is the subject of Part 11
+[ch.17](./17-controllers-for-external-systems.md). The state in this chapter lives inside the
 cluster, in the members' own data directories.
 
 ## Production notes
