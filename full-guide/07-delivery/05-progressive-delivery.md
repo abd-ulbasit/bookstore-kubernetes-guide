@@ -1092,7 +1092,8 @@ recorded as steps 10a to 10o. It made its own kind cluster, `p07-05-mig`
 (kind v0.33.0, Kubernetes v1.37.0), with two restricted namespaces,
 `p07-05-edge` for Traefik and `p07-05-app` for the rest (`$NS` below). A
 GitHub-hosted runner ran it, and it exited 0 with `checks failed: 0`. Run it
-from `full-guide/` with `bash examples/security-lab/labs/07-05-migrate.sh`. It
+with `bash examples/security-lab/labs/07-05-migrate.sh`; the script finds the
+repository from its own location, so the working directory does not matter. It
 refuses to run if a cluster of that name exists or the Docker engine is
 remote. On macOS with Colima or Docker Desktop, set `TMPDIR` to a directory
 under your home first. The script holds the manifests this part does not
@@ -1109,7 +1110,8 @@ VM reads `PORT`, `LOG_LEVEL` and `REDIS_ADDR` from its env file, and the lab
 prints the names without their values (`cut -d= -f1 vm.env`). The state is
 Valkey 9.2.2 with protected mode off, because the catalog's Redis client sets
 no password. That is acceptable only because the container publishes no port
-and sits on the kind network.
+and sits on the kind network, and anything on that Docker network can still
+reach it, so it is lab only.
 
 ```bash
 docker logs p07-05-vm | jq -r '.msg'
@@ -1124,7 +1126,7 @@ catalog listening
 
 Step 10d tests the stop path on purpose. A shell loop as PID 1 drops SIGTERM,
 for the reason [01.02](../01-core-workloads/02-health-and-lifecycle.md)
-gives, so on a VM-style host `docker stop` waits out its timeout, kills it,
+gives, so in a container `docker stop` waits out its timeout, kills it,
 and the exit code is 137. The catalog handles the signal and exits 0:
 
 ```bash
@@ -1145,10 +1147,10 @@ shutdown signal received
 shutdown complete
 ```
 
-Not run: on a real VM, files on local disk need a home both sides reach, a
-scheduled job stays on the VM unless something else runs it, and a start
-script that does not `exec` the process leaves the shell as PID 1, which
-gives the 137 above.
+Not run: on a real VM, files on local disk need a home both sides reach, and
+a scheduled job stays on the VM unless something else runs it. When the start
+script becomes the container's entrypoint, a script that does not `exec` the
+process makes the shell PID 1 and gives the 137 above.
 
 #### The VM behind the Gateway: a Service without a selector
 
@@ -1181,10 +1183,15 @@ endpoints:
     conditions: {ready: true}
 ```
 
+Set `conditions.ready` explicitly: Traefik 3.7 skips an endpoint that leaves
+it unset. Nothing keeps `ready` truthful on a hand-written slice, so a dead VM
+needs an operator, or a small checker that patches the slice.
+
 A Gateway on port 8000, served by Traefik, takes routes from its own
 namespace. The route sends `books.example.test` to one backend, the VM:
 
 ```yaml
+apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata: {name: catalog, namespace: p07-05-app}
 spec:
@@ -1239,20 +1246,22 @@ containers:
       - {name: REDIS_ADDR, value: "192.0.2.11:6379"}
     readinessProbe:
       httpGet: {path: /readyz, port: 8080}
-      initialDelaySeconds: 30
+      initialDelaySeconds: 30 # lab only: see the paragraph after the output
       periodSeconds: 2
       failureThreshold: 2
 ```
 
 Step 10g denies egress on purpose. Step 10e had already applied a
-default-deny egress policy to the catalog Pods, before the Pods exist, because
-in an earlier local trial the Pods became Ready when the policy went in with
-the Deployment (a connection opened before the policy was programmed stayed
-allowed). With no egress rule, the catalog cannot reach the state:
+default-deny egress policy to the catalog Pods, before the Pods exist. That
+was not enough on its own: the first runner run, with the policy in place
+about 20 seconds before the Pods, still showed both Pods Ready. What made the
+denial show was the 30-second probe delay below. With no egress rule, the
+catalog cannot reach the state:
 
 ```bash
 kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=catalog \
-  -o jsonpath='ready endpoints: {.items[0].endpoints[*].conditions.ready}{"\n"}'
+  -o jsonpath=\
+'ready endpoints: {.items[0].endpoints[*].conditions.ready}{"\n"}'
 kubectl -n "$NS" logs -l app=catalog --tail=3 \
   | jq -r 'select(.level == "WARN") | .msg + ": " + .err' | sort -u
 ```
@@ -1373,12 +1382,16 @@ httproute.gateway.networking.k8s.io/catalog configured
 check: after the rollback all 40 requests were answered by the VM: ok
 ```
 
-Argo Rollouts can drive these weights from steps and analysis (the
-`trafficRouting` bullet under [How it works](#how-it-works-under-the-hood)).
-This part is the manual version, and Argo Rollouts' Gateway API support was
-not run. Step 10m measured the arrangement: the node container, Valkey and
-the VM held about 0.9 GiB, Traefik 26 MiB and each catalog Pod 2 MiB, so it
-fits a small machine.
+Argo Rollouts can drive a canary's HTTPRoute weights from steps and analysis
+through its
+[Gateway API plugin](https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi),
+but only between a Rollout's own stable and canary Services, so it fits the
+cluster side after the move and not this VM-to-cluster split (the
+`trafficRouting` bullet under [How it works](#how-it-works-under-the-hood) is
+where it plugs in). This part is the manual version, and the plugin was not
+run. Step 10m measured the arrangement: the node container (which holds
+Traefik at 26 MiB and each catalog Pod at 2 MiB), Valkey and the VM together
+held about 0.9 GiB by `docker stats`, a measurement and not an estimate.
 
 #### The cutover, sessions and the database
 
@@ -1642,7 +1655,8 @@ kubectl apply -f vm-service.yaml -f gw.yaml -f route.yaml
 kubectl apply -f route.yaml
 # The slice behind a Service, and the route status
 kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=catalog \
-  -o jsonpath='ready endpoints: {.items[0].endpoints[*].conditions.ready}{"\n"}'
+  -o jsonpath=\
+'ready endpoints: {.items[0].endpoints[*].conditions.ready}{"\n"}'
 kubectl -n "$NS" get httproute catalog -o jsonpath=\
 '{range .status.parents[*].conditions[*]}{.type}={.status} ({.reason}){"\n"}{end}'
 # The Docker network that the kind node, the old side and its state share
