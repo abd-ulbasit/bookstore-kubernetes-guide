@@ -1819,11 +1819,14 @@ sources. The rule admits the Docker network named `kind`, where the router and
 both nodes sit, so on a cloud it would name the router's addresses instead. The
 policy model is in [Part 02 ch.06](../02-networking/06-network-policies.md).
 
+The first group creates the probe Pod and waits until it is Ready. The probe
+asks for t1's balance, and the policies refuse it: the request times out and
+`exit code` is 1.
+
 ```bash
 kubectl --context $A apply -f probe.yaml | grep pod/
+kubectl --context $A -n p11-06-probe wait --for=condition=Ready pod/probe --timeout=180s
 kubectl --context $A -n p11-06-probe exec probe -- wget -q -T 5 -O- http://store.$NS.svc.cluster.local:8080/t1/balance; echo "exit code: $?"
-kubectl --context $A -n $NS delete networkpolicy default-deny allow-router
-kubectl --context $A apply -f cellstack.yaml | grep networkpolicy
 ```
 
 <!-- gate: output -->
@@ -1833,6 +1836,17 @@ pod/probe condition met
 wget: download timed out
 command terminated with exit code 1
 exit code: 1
+```
+
+The second group runs in this order. It deletes the two policies, and the probe
+asks again (the request is answered). It applies the policies again, and the
+probe asks a third time (the request is refused again).
+
+```bash
+kubectl --context $A -n $NS delete networkpolicy default-deny allow-router
+kubectl --context $A -n p11-06-probe exec probe -- wget -q -T 5 -O- http://store.$NS.svc.cluster.local:8080/t1/balance; echo "exit code: $?"
+kubectl --context $A apply -f cellstack.yaml | grep networkpolicy
+kubectl --context $A -n p11-06-probe exec probe -- wget -q -T 5 -O- http://store.$NS.svc.cluster.local:8080/t1/balance; echo "exit code: $?"
 ```
 
 <!-- gate: output -->
@@ -1857,9 +1871,34 @@ the parsed contents change. Envoy's docs say that only a move replaces the file
 atomically, so the lab moves a new file into place
 ([PathConfigSource][envoy-cs]).
 
+The commands in this section call small shell functions that the script
+defines. They are not tools to install. In the transcript they appear as
+written, unexpanded.
+
+- `req TENANT [PATH]` sends one request through the router on the loopback
+  address, with the header `x-tenant: TENANT`, and prints one line:
+  `tenant path -> status cell=<x-cell> | body`. The cell is the value of the
+  `x-cell` response header, empty when the response has none. The body is cut
+  to 60 characters.
+- `newlog` prints the router's access-log lines written since its last call.
+- `mkroutes "t1=a t2=a ..."` writes the route table to a new file and moves it
+  into place, and keeps its argument in `$MAP`. `route_of TENANT` prints that
+  tenant's entry from the file.
+- `tree_sha CONTEXT` prints the first 16 hex digits of a SHA-256 over the
+  SHA-256 sums of tenant t2's files, in sorted order, in one cell.
+- `code_is TENANT STATUS` succeeds when a request answers that status.
+  `until_ok` polls such a check silently, once a second, and stops the script
+  if it never succeeds. Those polls are the waits that the commands below show
+  as comments.
+
 Each tenant is a route with a match on the `x-tenant` header. Step 10m shows the
 entry for t2 once cell b serves it. The entry carries a cluster, a prefix
 rewrite and a response header that names the cell.
+
+```bash
+mkroutes "t1=a t2=b t3=b t4=b"
+route_of t2
+```
 
 <!-- gate: output -->
 ```text
@@ -1869,7 +1908,15 @@ response_headers_to_add: [{header: {key: x-cell, value: "b"}}]
 ```
 
 Step 10l shows the entry for a tenant that is being moved. The router answers
-it with a 503 of its own, and the request never reaches a cell.
+it with a 503 of its own, and the request never reaches a cell. The lab's 503
+has a body and no `Retry-After` header, so a client has no machine-readable
+hint. A real drain would add one, for example with `response_headers_to_add` on
+the drain route.
+
+```bash
+mkroutes "t1=a t2=drain t3=b t4=b"
+route_of t2
+```
 
 <!-- gate: output -->
 ```text
@@ -1884,6 +1931,7 @@ starts the router with hardening flags.
 docker run --rm --user "$(id -u):$(id -g)" -v "$work/envoy:/etc/envoy:ro" "$ENVOY" --mode validate -c /etc/envoy/envoy.yaml --log-level error
 docker run -d --name $ROUTER --network kind --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 256 -p "$LOOP:$PORT:8080" -v "$work/envoy:/etc/envoy:ro" "$ENVOY" -c /etc/envoy/envoy.yaml --log-level warning --disable-hot-restart --file-flush-interval-msec 100 >/dev/null
 docker inspect $ROUTER --format 'router: user={{.Config.User}} readonly-rootfs={{.HostConfig.ReadonlyRootfs}} cap-drop={{.HostConfig.CapDrop}} memory={{.HostConfig.Memory}} network={{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}'
+echo "routes: $MAP"
 ```
 
 <!-- gate: output -->
@@ -1896,13 +1944,21 @@ routes: t1=a t2=a t3=b t4=b
 The flags apply the baseline of [Part 01
 ch.01](../01-core-workloads/01-pods.md#baseline) to a plain container: a
 non-root user (UID 1001 on the runner), a read-only root filesystem, no
-capabilities and `no-new-privileges`. Three things are specific to the router.
+capabilities and `no-new-privileges`. The router runs as the caller's own user,
+so the script refuses to start as root, which would give a root router. Three things are specific to the router.
 The port is published on the loopback address (`$LOOP`) only. Memory is capped
 at 256 MiB with `--memory`, and processes at 256 with `--pids-limit`. The
 `docker inspect` line reads the settings back from the running container.
 
-Step 10f sends each tenant through the one endpoint. Each request lands in its
-own cell, and the access log names the upstream.
+Step 10f sends each tenant through the one endpoint, then asks for t2's
+orders. Each request lands in its own cell, and the access log names the
+upstream.
+
+```bash
+for t in t1 t2 t3 t4; do req $t; done
+req t2 /orders
+newlog
+```
 
 <!-- gate: output -->
 ```text
@@ -1910,21 +1966,37 @@ t1 /balance -> 200 cell=a | t1 balance 100
 t2 /balance -> 200 cell=a | t2 balance 200 
 t3 /balance -> 200 cell=b | t3 balance 300 
 t4 /balance -> 200 cell=b | t4 balance 400 
-# ...
+t2 /orders -> 200 cell=a | t2 order 1001 
 tenant=t1 upstream=cell_a code=200 flags=- detail=via_upstream
 tenant=t2 upstream=cell_a code=200 flags=- detail=via_upstream
 tenant=t3 upstream=cell_b code=200 flags=- detail=via_upstream
 tenant=t4 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t2 upstream=cell_a code=200 flags=- detail=via_upstream
 ```
 
 **The threat is the header.** The router picks the cell from `x-tenant`, and
 the lab trusts that header as sent. A caller who sends another tenant's name
 reaches that tenant's cell. A real router must take the key from something it
 verifies, such as a token it checks or a host name it has issued. The lab has
-no TLS, so nothing here stops a forged header or a read of it on the wire. Step
-10h, deliberate, shows the default the lab does refuse. A tenant the router
-does not know, and a request with no tenant, both get no cell. There is no
-default cell to fall back to.
+no TLS, so nothing here stops a forged header or a read of it on the wire.
+
+The prefix rewrite is not a boundary between tenants either. It sends a
+tenant's requests to that tenant's directory, and the router does not reject
+`..` segments or encoded dots, so a caller can ask for a path that leaves its
+tenant's directory. Inside one cell, keeping tenants apart is the application's
+job. The cell is the isolation boundary this lab demonstrates. The lab did not
+run a request with a dot segment, so no recording here shows what the router or
+the web tier does with one.
+
+Step 10h, deliberate, shows the default the lab does refuse. A tenant the
+router does not know, and a request with no tenant, both get no cell. There is
+no default cell to fall back to.
+
+```bash
+req t9
+curl -4 -s -m 5 -o /dev/null -w 'no x-tenant header -> %{http_code}\n' "http://localhost:$PORT/balance"
+newlog
+```
 
 <!-- gate: output -->
 ```text
@@ -1938,12 +2010,15 @@ tenant=- upstream=- code=404 flags=- detail=direct_response
 of cell b. Tenants t1 and t2, in cell a, still get 200. Tenants t3 and t4 get
 503 with "no healthy upstream". Envoy's access log flags those requests UH,
 which means no healthy upstream hosts in the cluster ([substitution
-formatter][envoy-fmt]). Two of four tenants are answered. Step 10j starts the
-node again. t3 reads its balance from the same volume, so the data survived.
+formatter][envoy-fmt]). Two of four tenants are answered. After step 10j, t3
+reads its balance from the same volume, so the data survived.
 
 ```bash
 docker stop $CB-control-plane
-docker start $CB-control-plane
+# until_ok: poll until t3 answers "no healthy upstream" (at most 60 s)
+for t in t1 t2 t3 t4; do req $t; done
+newlog
+echo "tenants answered: $(for t in t1 t2 t3 t4; do code_is $t 200 && echo $t; done | grep -c .) of 4"
 ```
 
 <!-- gate: output -->
@@ -1957,6 +2032,16 @@ tenant=t2 upstream=cell_a code=200 flags=- detail=via_upstream
 tenant=t3 upstream=cell_b code=503 flags=UH detail=no_healthy_upstream
 tenant=t4 upstream=cell_b code=503 flags=UH detail=no_healthy_upstream
 tenants answered: 2 of 4
+```
+
+Step 10j starts the node again and waits until the router answers t3 and the
+API server of cell b answers.
+
+```bash
+docker start $CB-control-plane
+# until_ok: poll until t3 answers 200 (at most 240 s), then until kubectl get nodes works (at most 120 s)
+kubectl --context $B wait --for=condition=Ready node --all --timeout=120s
+for t in t1 t2 t3 t4; do req $t; done
 ```
 
 <!-- gate: output -->
@@ -2033,6 +2118,9 @@ refused, and the other three tenants still get 200.
 
 ```bash
 kubectl --context $A -n $NS exec deploy/store -- sh -c "echo 't2 order 1002' >> /data/t2/orders"
+req t2 /orders
+mkroutes "t1=a t2=drain t3=b t4=b"
+route_of t2
 ```
 
 <!-- gate: output -->
@@ -2040,6 +2128,14 @@ kubectl --context $A -n $NS exec deploy/store -- sh -c "echo 't2 order 1002' >> 
 t2 /orders -> 200 cell=a | t2 order 1001 t2 order 1002 
 - match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
 direct_response: {status: 503, body: {inline_string: "tenant t2 is being moved, retry shortly\n"}}
+```
+
+The script then polls until t2 answers 503 (at most 30 s) and sends one request
+per tenant.
+
+```bash
+for t in t1 t2 t3 t4; do req $t; done
+newlog
 ```
 
 <!-- gate: output -->
@@ -2057,11 +2153,25 @@ tenant=t4 upstream=cell_b code=200 flags=- detail=via_upstream
 Step 10m is deliberate. It flips the route to cell b before the copy. Cell b has
 no data for t2, so cell b answers 404. The script then drains t2 again.
 
+```bash
+mkroutes "t1=a t2=b t3=b t4=b"
+route_of t2
+```
+
 <!-- gate: output -->
 ```text
 - match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
 route: {cluster: cell_b, prefix_rewrite: "/t2/"}
 response_headers_to_add: [{header: {key: x-cell, value: "b"}}]
+```
+
+The script polls until t2 answers 404 (at most 30 s), then asks for t2's orders
+and drains t2 again.
+
+```bash
+req t2 /orders
+mkroutes "t1=a t2=drain t3=b t4=b"
+route_of t2
 ```
 
 <!-- gate: output -->
@@ -2092,11 +2202,23 @@ is the one from step 10m, now live. The removal is the last step, and it runs
 only after the flip answers.
 
 ```bash
+mkroutes "t1=a t2=b t3=b t4=b"
+route_of t2
+# until_ok: poll until t2 answers with x-cell: b (at most 30 s)
+for t in t1 t2 t3 t4; do req $t; done
+req t2 /orders
 kubectl --context $A -n $NS exec deploy/store -- rm -r /data/t2
+echo "cell a holds: $(kubectl --context $A -n $NS exec deploy/store -- ls /data | tr '\n' ' ')"
+echo "cell b holds: $(kubectl --context $B -n $NS exec deploy/store -- ls /data | tr '\n' ' ')"
+newlog
 ```
 
 <!-- gate: output -->
 ```text
+- match: {prefix: "/", headers: [{name: x-tenant, string_match: {exact: t2}}]}
+route: {cluster: cell_b, prefix_rewrite: "/t2/"}
+response_headers_to_add: [{header: {key: x-cell, value: "b"}}]
+# ...
 t1 /balance -> 200 cell=a | t1 balance 100 
 t2 /balance -> 200 cell=b | t2 balance 200 
 t3 /balance -> 200 cell=b | t3 balance 300 
@@ -2104,11 +2226,16 @@ t4 /balance -> 200 cell=b | t4 balance 400
 t2 /orders -> 200 cell=b | t2 order 1001 t2 order 1002 
 cell a holds: t1 
 cell b holds: t2 t3 t4 
+tenant=t1 upstream=cell_a code=200 flags=- detail=via_upstream
+tenant=t2 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t3 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t4 upstream=cell_b code=200 flags=- detail=via_upstream
+tenant=t2 upstream=cell_b code=200 flags=- detail=via_upstream
 ```
 
 The drain is the router refusing t2. It does not fence cell a. A writer that
 goes around the router can still write to cell a, and the lab does not stop
-one. Fencing <!-- link-later: 11.16 --> is the step that does that. The copy
+one. Fencing ([11.16](16-partitions-pauses-and-fencing.md)) is the step that does that. The copy
 is a tar of files, not a replicated database. The script has no handling for a
 failure halfway, so a copy that stops in the middle, or a write that lands
 during the copy, is not recovered by these steps. The lab has one router, so
@@ -2119,13 +2246,13 @@ straight after the flip, so the flip cannot be undone. In the AWS design, the
 control plane owns this procedure.
 
 **Footprint and cleanup.** Step 10p measures the two nodes and the router. The
-router used 15.88 MiB. The nodes used 476.7 MiB and 550.6 MiB, about 1.0 GiB
+router used 15.88 MiB. The nodes used 488.6 MiB and 568.5 MiB, about 1.0 GiB
 together. The runner recorded these figures. No laptop run was made, so a small
 machine is not measured here. Step 10q deletes the router and both clusters,
 then checks the host for what they left behind.
 
 ```bash
-docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p11-06-')
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep -E '^p11-06-(cell-|router$)')
 cat /proc/pressure/memory
 ```
 
@@ -2133,14 +2260,34 @@ cat /proc/pressure/memory
 ```text
 NAME                          MEM USAGE / LIMIT
 p11-06-router                 15.88MiB / 256MiB
-p11-06-cell-b-control-plane   476.7MiB / 15.61GiB
-p11-06-cell-a-control-plane   550.6MiB / 15.61GiB
+p11-06-cell-b-control-plane   488.6MiB / 15.61GiB
+p11-06-cell-a-control-plane   568.5MiB / 15.61GiB
 ```
+
+The second block is the runner's memory pressure (PSI), read from
+`/proc/pressure/memory`. It belongs to the host, not to a cell. `avg10`,
+`avg60` and `avg300` are the share of time tasks stalled on memory over the last
+10, 60 and 300 seconds, and `total` is the stall time in microseconds since the
+runner booted. The averages are zero, and the totals are about 2 ms in all, so
+memory was not a constraint on this runner.
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=30
-full avg10=0.00 avg60=0.00 avg300=0.00 total=19
+some avg10=0.00 avg60=0.00 avg300=0.00 total=2049
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1861
+```
+
+Step 10q deletes the router and both clusters, then counts what is left. Its
+`grep` matches the lab's own names (`p11-06-cell-` and `p11-06-router`), so
+that the ClusterMesh lab's `p11-06-a` and `p11-06-b` are not counted if both
+labs are present.
+
+```bash
+docker rm -f $ROUTER
+kind delete cluster --name $CA 2>&1 | grep -E 'Deleted|Deleting'
+kind delete cluster --name $CB 2>&1 | grep -E 'Deleted|Deleting'
+echo "containers left: $(docker ps -a --format '{{.Names}}' | grep -cE '^p11-06-(cell-|router$)')"
+echo "clusters of this lab left: $(kind get clusters 2>/dev/null | grep -c '^p11-06-cell-')"
 ```
 
 <!-- gate: output -->
@@ -2336,7 +2483,7 @@ constantly. Four rules keep one leak from becoming a fleet-wide compromise.
 > release or a poison request stops in one cell ([AWS guidance][aws-cells]).
 > Decide the partition key and the control plane that provisions and moves
 > cells before the second cell exists. Move a tenant in order: drain, copy,
-> verify, flip, fence <!-- link-later: 11.16 -->, remove. Provider-level
+> verify, flip, fence ([11.16](16-partitions-pauses-and-fencing.md)), remove. Provider-level
 > routers and regional cells were not run here.
 >
 > The router also holds the tenant-to-cell map, and the router and the map
@@ -2374,7 +2521,7 @@ the evidence is.
   is confirmed on all of them, was not run.
 - **Online migration under writes, and fencing.** The move stops no writer and
   fences nothing; the drain is the router's refusal. Fencing
-  <!-- link-later: 11.16 --> and replication under live writes were not run.
+  ([11.16](16-partitions-pauses-and-fencing.md)) and replication under live writes were not run.
   A failure halfway through the copy was not run either.
 - **Shuffle sharding on a live system.** The 28 and 75,287,520 figures are
   computed in step 10k, and 1/28th is the article's figure. No traffic was
@@ -2502,7 +2649,8 @@ Checklist:
 - [ ] A **router** that takes the tenant key from something it verifies, with
       **no default cell**: a request it cannot place gets a 404, not a guess
 - [ ] A **drain** before the copy and a **checksum match** before the flip;
-      the old copy is removed only after the flip answers
+      the old copy is removed only after the new cell has served the tenant
+      for an agreed period (the lab removed it at once)
 - [ ] A **cell stopped as a game day** before production, with the answered
       count and the time to detect written down (one node stopped is not a
       regional outage)
@@ -2658,8 +2806,10 @@ Checklist:
   [substitution formatter docs][envoy-fmt].
 - **Kubernetes, Service**: the NodePort type and its port range:
   [Services][k8s-nodeport].
-- **kindnet, network policies**: the default CNI of kind and its
-  NetworkPolicy support: [kindnet network policies][kindnet-np].
+- **kindnet, network policies**: kindnet implements Kubernetes NetworkPolicy
+  with kube-network-policies: [kindnet network policies][kindnet-np].
+- **kind, default CNI**: kind ships kindnetd as its default CNI, and the page
+  has a section on disabling it: [kind configuration][kind-cfg].
 
 [cilium-setup]: https://docs.cilium.io/en/v1.20/network/clustermesh/setup/index.html
 [cilium-aff]: https://docs.cilium.io/en/v1.20/network/clustermesh/affinity/
@@ -2672,3 +2822,4 @@ Checklist:
 [envoy-fmt]: https://www.envoyproxy.io/docs/envoy/v1.40.2/configuration/advanced/substitution_formatter
 [k8s-nodeport]: https://kubernetes.io/docs/concepts/services-networking/service/
 [kindnet-np]: https://kindnet.sigs.k8s.io/docs/user/network-policies/
+[kind-cfg]: https://kind.sigs.k8s.io/docs/user/configuration/
