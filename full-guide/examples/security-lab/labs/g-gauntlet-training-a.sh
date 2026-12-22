@@ -154,7 +154,7 @@ CMD
 # fixed), the fix, check, reset.
 scenario() {
   local n=$1
-  if [ "$SECONDS" -gt 2400 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
+  if [ "$SECONDS" -gt 2100 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
   echo "## scenario $n: inject"
   g_timer_start
   h inject "$n" || { FAILS=$((FAILS+1)); return; }
