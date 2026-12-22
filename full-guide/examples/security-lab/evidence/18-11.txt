@@ -792,23 +792,25 @@ containers left: 0
 # Step 33a to 33j, recorded later by running
 # examples/security-lab/labs/18-11-scope.sh from the workflow lab-on-runner.yml.
 # It ran on a GitHub-hosted runner, not on the lab host, as a Runner recording.
-# Run URL: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50903392567 (attempt 1)
-# Commit: 619471a5bf9ab18c48dfe6b6cd3eebfa9e0125f9, the run's temporary lab
-# commit on top of the branch head b2a90225 plus uncommitted changes (the
+# Run URL: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51048895471 (attempt 1)
+# Commit: 3b7c3e4f4c71c702e2d3cd34858f5f177526b6d5, the run's temporary lab
+# commit on top of the branch head b5dfd0c4 plus uncommitted changes (the
 # branch is deleted after the run).
 # Tier A: a kind cluster of 1 node, Kubernetes v1.37.0 (kind v0.33.0, node image
 # pinned by digest in examples/security-lab/kind), containerd 2.3.4, kubectl
 # v1.37.2, Helm v3.22.1. Kyverno chart 3.9.2 (v1.19.2), as in steps 27 to 29,
 # and busybox 1.38.0 pinned by digest. The script downloads no binary.
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
 # memory, Docker 29.4.2.
 # etcd fsync: on. The runner's cluster comes from cluster-restricted-default.yaml,
 # which carries no unsafe-no-fsync patch. Registry cache: none. The runner pulled
-# every image from its registry. The script exited 0 after 203 s.
+# every image from its registry. The script exited 0 after 204 s.
 # Paths are redacted and colour codes removed as in the first recording above.
-# Earlier recordings of the same script (runs 50850946807 and 50852118847) are
-# not kept. The last change to the script was to the probe function, which now
-# reads wget's exit status from the Pod, and to the step 33j docker filter.
+# Earlier recordings of the same script (runs 50850946807, 50852118847 and
+# 50903392567) are not kept. The last change to the script was to its exit
+# status: it now also fails when a refused Pod was created, when late-shop is
+# not Pending or late-pay not Running, when the cluster has more than one node,
+# or when the flat and drift runs do not show 8 and 2 open rows.
 ## step 33a: the cluster, and a network plugin that enforces NetworkPolicy
 $ kubectl version
 Client Version: v1.37.2
@@ -991,7 +993,7 @@ pay      shop     8080  DENY     DENY     ok     1.3.2
 vault    pay      8080  DENY     DENY     ok     1.3.2
 matrix: 11 flows, 11 as expected, 0 not
 
-# elapsed: 66s
+# elapsed: 67s
 
 ## step 33h: deliberate, debug policies open the boundary: one side alone is not enough, both sides are, and the matrix notices
 # the ingress half alone: the out-of-scope namespace still refuses to send
@@ -1058,7 +1060,7 @@ pay      shop     8080  DENY     DENY     ok     1.3.2
 vault    pay      8080  DENY     DENY     ok     1.3.2
 matrix: 11 flows, 11 as expected, 0 not
 
-# elapsed: 195s
+# elapsed: 197s
 
 ## step 33i: a label and a taint on the node for in-scope workloads: the scheduler keeps other Pods off
 $ kubectl label node "$NODE" scope.example/pci=cde
@@ -1096,20 +1098,20 @@ pod/late-shop condition met
 
 ## step 33j: the footprint
 $ docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' $(docker ps -q --filter "name=^${NODE}$")
-node container: 1.08GiB / 15.33GiB memory, 11.38% cpu
+node container: 1.074GiB / 15.61GiB memory, 9.05% cpu
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=5
-full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+some avg10=0.00 avg60=0.00 avg300=0.00 total=319
+full avg10=0.00 avg60=0.00 avg300=0.00 total=13
 
 $ echo "Pods in the lab namespaces: $(kubectl get pods -A --no-headers | grep -c '^p18-11-')"
 Pods in the lab namespaces: 8
 
 $ kubectl -n p18-11-kyverno get pods --no-headers | awk '{print $1, $3}'
-kyverno-admission-controller-5b5667c-kzdvv Running
-kyverno-reports-controller-fc699687b-6rfz8 Running
+kyverno-admission-controller-5b5667c-zfb6l Running
+kyverno-reports-controller-fc699687b-xmtzw Running
 
-# elapsed: 203s
+# elapsed: 204s
 
 ## lab complete
 ## cleanup: everything this run created
