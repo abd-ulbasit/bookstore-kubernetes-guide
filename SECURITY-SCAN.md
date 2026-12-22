@@ -1,7 +1,14 @@
 # Security Scan Baseline
 
 **Last hand-verified:** 2026-10-31 (sections 0, 1.0, 1.3, 7 and 8). Older sections carry their own dates.
-**Scanned by:** [`security-scan.yml`](.github/workflows/security-scan.yml) (weekly, on push to `main`, on pull requests that touch the examples); [`security-gates.yml`](.github/workflows/security-gates.yml) (every pull request that touches `full-guide/` or the gates); [`bookstore-pipeline-check.yml`](.github/workflows/bookstore-pipeline-check.yml) (the services' pipeline, plus one control per scanner); [`secret-scan.yml`](.github/workflows/secret-scan.yml) (the full git history).
+**Scanned by:** [`security-scan.yml`](.github/workflows/security-scan.yml)
+(weekly, and on pushes to `main` and pull requests that touch the examples,
+`.trivyignore.yaml`, the workflow or its counts script);
+[`security-gates.yml`](.github/workflows/security-gates.yml) (every pull
+request that touches `full-guide/` or the gates);
+[`bookstore-pipeline-check.yml`](.github/workflows/bookstore-pipeline-check.yml)
+(the services' pipeline, plus one control per scanner);
+[`secret-scan.yml`](.github/workflows/secret-scan.yml) (the full git history).
 **Local-equivalent commands:** `make scan-trivy scan-terraform scan-go scan-secrets` for the scanners, `make gates-test gates-static gates-registry gates-admission` for the gates.
 **Scanner versions in CI:** Trivy v0.76.1 (trivy-action's `version:` input; Dependabot bumps the action's SHA but not this input, so it is bumped by hand, and `security-gates.yml` carries its own copy with a SHA-256), govulncheck v1.9.0, gitleaks v8.30.1. The pipeline's scanners are pinned by digest in [`ci/scan.sh`](full-guide/examples/bookstore/ci/scan.sh). For Trivy, use v0.76.1 or later locally (v0.70.0, the action's own default, is affected by GHSA-mcj4-mphf-j9ff and GHSA-q3fv-x8vg-qqm4).
 
@@ -403,8 +410,9 @@ On 2026-10-31 the Security tab showed, for Terraform, 12 critical (`AWS-0040`,
 > this repo's own `.tf` files. What this repo controls is the input variables it
 > passes, and that is what the acceptances below are about. `AWS-0342` is
 > inside the vendored Karpenter submodule, upstream code this repo does not
-> configure. It is MEDIUM, like `AWS-0178` in section 2.2, so both are in the
-> run artifact and not in the Security tab.
+> configure. It is MEDIUM, like `AWS-0178` in section 2.2, so the Trivy scan
+> reports both only in the run artifact. A stale alert for `AWS-0178` from the
+> retired tfsec job (section 1.0) stays in the tab until it is dismissed.
 
 *Changed 2026-12-23.* The counts above are history. Since this date
 `AWS-0040`, `AWS-0041`, `AWS-0104`, `AWS-0178` and `AWS-0342` each have a
@@ -482,17 +490,16 @@ govulncheck passes on all 11 modules.
 `full-guide/examples` on the runner, scans it with `trivy image` and keeps a
 CycloneDX SBOM. It is report-only, and the Security tab gets only its CRITICAL
 and HIGH findings that have a fixed version. The 567 image alerts in section
-1.0 are
-operating-system packages in base images, and almost all sit in three: the
-storefront's nginx base, and the two Python ML images. The storefront moved
-from nginx 1.27 to 1.30 on the rewrite branch after the pipeline's first real
-run flagged the old base (chapter 07.03). The ML images are the next place to
-look. The 12 `DLA-*` alerts on the Platform v2 images are Debian advisories on
-the distroless static base; the one opened, `DLA-4867-1`, is a `tzdata` data
-update with severity UNKNOWN, fixed by a newer base image. The tab no longer
-lists UNKNOWN, so look for these in the artifacts. The pipeline's own
-`image-scan` stage, which gates, applies `ignore-unfixed`, because a rebuild
-cannot fix a CVE nobody has patched.
+1.0 are operating-system packages in base images, and almost all sit in three:
+the storefront's nginx base, and the two Python ML images. The storefront
+moved from nginx 1.27 to 1.30 on the rewrite branch after the pipeline's first
+real run flagged the old base (chapter 07.03). The ML images are the next
+place to look. The 12 `DLA-*` alerts on the Platform v2 images are Debian
+advisories on the distroless static base; the one opened, `DLA-4867-1`, is a
+`tzdata` data update with severity UNKNOWN, fixed by a newer base image. The
+tab no longer lists UNKNOWN, so look for these in the artifacts. The
+pipeline's own `image-scan` stage, which gates, applies `ignore-unfixed`,
+because a rebuild cannot fix a CVE nobody has patched.
 
 ---
 

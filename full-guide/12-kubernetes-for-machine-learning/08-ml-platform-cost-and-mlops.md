@@ -1364,11 +1364,13 @@ fixed version, or as fix deferred, so there is no newer package to install.
 Five of the 17 are marked Essential in the image's package database and the
 others are their libraries or marked required, so they stay in a Debian slim
 base. The guide's training and serving images, built on `python:3.12-slim`,
-report the same 44. These findings are left reported, and are not listed in
-`.trivyignore.yaml`: that file records accepted findings from the file scan, the
-CI image scan does not read it, and an entry that matches no file finding fails
-the registry check. Rebuild on a newer base when Debian ships fixes, and scan
-again.
+report the same 44.
+These findings are not accepted. The repository's CI image scan keeps them in
+its run artifact and leaves them out of the Security tab, because no version
+fixes them. They are not listed in `.trivyignore.yaml`: that file records
+accepted findings from the file scan, the CI image scan does not read it, and
+an entry that matches no file finding fails the registry check.
+Rebuild on a newer base when Debian ships fixes, and scan again.
 
 ```sh
 docker build -t bookstore/mlflow-auth:dev examples/bookstore/ml/tracking
