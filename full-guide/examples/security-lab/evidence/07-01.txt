@@ -1085,3 +1085,316 @@ namespace "p07-01-ct" deleted
 
 scratch directory removed on exit
 ## done
+
+
+# Step 14a to 14j, recorded later by running examples/security-lab/labs/07-01-teach.sh
+# on a GitHub-hosted runner (not the lab host), run URL
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51177786104
+# (attempt 1), from the temporary commit a484374f021df66b22fb4b4bce53963afbe5ecac.
+# The runner: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB,
+# Docker 29.4.2, containerd 2.3.4 in the node. One kind v0.33.0 node on
+# Kubernetes v1.37.0, created from
+# examples/security-lab/kind/cluster-restricted-default.yaml, so etcd fsync was
+# on, and no registry cache or mirror was used. kubectl v1.37.2. The script
+# downloads Helm v3.22.2 and v4.3.3 itself (the runner's own v3.22.1 is not
+# used). Steps marked deliberate show a failure on purpose. The script exited 0;
+# it runs with set +e, so read the output of each step.
+## step 14a: both Helm releases by published SHA-256, one chart, one install each
+sha256 ok: helm-v3.22.2-linux-amd64.tar.gz  ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd
+sha256 ok: helm-v4.3.3-linux-amd64.tar.gz  6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+
+$ ./bin/helm3 version --short
+./bin/helm4 version --short
+kubectl version -o json | jq -r '"kubectl " + .clientVersion.gitVersion + ", Kubernetes " + .serverVersion.gitVersion'
+kubectl get namespace $N3 $N4 -L pod-security.kubernetes.io/enforce
+v3.22.2+g408a021
+v4.3.3+gcd79a89
+kubectl v1.37.2, Kubernetes v1.37.0
+NAME            STATUS   AGE   ENFORCE
+p07-01-stuck3   Active   0s    restricted
+p07-01-stuck4   Active   0s    restricted
+
+$ ./bin/helm3 install web charts/web -n $N3 --wait --timeout 3m | grep -E '^(NAME|STATUS|REVISION):'
+./bin/helm4 install web charts/web -n $N4 --wait --timeout 3m | grep -E '^(NAME|STATUS|REVISION):'
+NAME: web
+STATUS: deployed
+REVISION: 1
+NAME: web
+STATUS: deployed
+REVISION: 1
+
+## step 14b: Helm 3, an upgrade that cannot become ready, a second one refused, then SIGKILL (deliberate)
+$ # deliberate: the probe points at a closed port, so --wait cannot finish
+./bin/helm3 upgrade web charts/web -n $N3 --set probePort=9999 --set flags.enabled=true --wait --timeout 10m > upgrade3.log 2>&1 &
+HPID=$!
+
+$ pgrep -f 'bin/helm3 upgrade' | wc -l | tr -d ' '
+./bin/helm3 status web -n $N3 | grep -E '^(STATUS|REVISION|DESCRIPTION):'
+# deliberate: a second upgrade while the first is still running
+./bin/helm3 upgrade web charts/web -n $N3 --set note=second
+echo "exit status $?"
+1
+STATUS: pending-upgrade
+REVISION: 2
+Error: UPGRADE FAILED: another operation (install/upgrade/rollback) is in progress
+exit status 1
+
+$ # deliberate: SIGKILL, what a killed CI runner or an OOM kill does to helm
+kill -9 $HPID
+wait $HPID 2>/dev/null
+echo "exit status $?"
+exit status 137
+
+## step 14c: Helm 3, what the dead upgrade left behind
+$ pgrep -f 'bin/helm3 upgrade' || echo 'no helm3 upgrade process is running'
+no helm3 upgrade process is running
+
+$ ./bin/helm3 list -n $N3
+./bin/helm3 list -n $N3 --pending
+NAME    NAMESPACE   REVISION    UPDATED STATUS  CHART   APP VERSION
+NAME    NAMESPACE       REVISION    UPDATED                                 STATUS          CHART       APP VERSION
+web     p07-01-stuck3   2           2026-12-22 21:46:42.982472838 +0000 UTC pending-upgrade web-0.1.0   2.68.0     
+
+$ ./bin/helm3 status web -n $N3 | grep -E '^(STATUS|REVISION|DESCRIPTION):'
+./bin/helm3 history web -n $N3
+STATUS: pending-upgrade
+REVISION: 2
+REVISION    UPDATED                     STATUS          CHART       APP VERSION DESCRIPTION      
+1           Tue Dec 22 21:46:37 2026    deployed        web-0.1.0   2.68.0      Install complete 
+2           Tue Dec 22 21:46:42 2026    pending-upgrade web-0.1.0   2.68.0      Preparing upgrade
+
+$ kubectl get secret -n $N3 -l owner=helm -L status,version,modifiedAt
+NAME                        TYPE                 DATA   AGE   STATUS            VERSION   MODIFIEDAT
+sh.helm.release.v1.web.v1   helm.sh/release.v1   1      8s    deployed          1         1797976001
+sh.helm.release.v1.web.v2   helm.sh/release.v1   1      2s    pending-upgrade   2         1797976001
+
+$ # deliberate: the next upgrade, with the mistake removed, is still refused
+./bin/helm3 upgrade web charts/web -n $N3 --set probePort=8080
+echo "exit status $?"
+Error: UPGRADE FAILED: another operation (install/upgrade/rollback) is in progress
+exit status 1
+
+$ kubectl get pods -n $N3
+kubectl get configmap web-flags -n $N3
+NAME                   READY   STATUS    RESTARTS   AGE
+web-5564c7cb58-j7spr   1/1     Running   0          8s
+web-5564c7cb58-l94t5   1/1     Running   0          8s
+web-6dc8f7d6b-drgvz    0/1     Running   0          2s
+NAME        DATA   AGE
+web-flags   1      2s
+
+## step 14d: Helm 3, roll back to the last deployed revision
+$ ./bin/helm3 rollback web 1 -n $N3 --wait --timeout 3m
+./bin/helm3 history web -n $N3
+kubectl get secret -n $N3 -l owner=helm -L status,version
+Rollback was a success! Happy Helming!
+REVISION    UPDATED                     STATUS          CHART       APP VERSION DESCRIPTION      
+1           Tue Dec 22 21:46:37 2026    superseded      web-0.1.0   2.68.0      Install complete 
+2           Tue Dec 22 21:46:42 2026    pending-upgrade web-0.1.0   2.68.0      Preparing upgrade
+3           Tue Dec 22 21:46:45 2026    deployed        web-0.1.0   2.68.0      Rollback to 1    
+NAME                        TYPE                 DATA   AGE   STATUS            VERSION
+sh.helm.release.v1.web.v1   helm.sh/release.v1   1      10s   superseded        1
+sh.helm.release.v1.web.v2   helm.sh/release.v1   1      4s    pending-upgrade   2
+sh.helm.release.v1.web.v3   helm.sh/release.v1   1      2s    deployed          3
+
+$ kubectl get pods -n $N3
+kubectl get configmap web-flags -n $N3
+NAME                   READY   STATUS    RESTARTS   AGE
+web-5564c7cb58-j7spr   1/1     Running   0          13s
+web-5564c7cb58-l94t5   1/1     Running   0          13s
+Error from server (NotFound): configmaps "web-flags" not found
+
+$ ./bin/helm3 upgrade web charts/web -n $N3 --set note=fixed --wait --timeout 3m | grep -E '^(Release|STATUS|REVISION)'
+Release "web" has been upgraded. Happy Helming!
+STATUS: deployed
+REVISION: 4
+
+## step 14e: Helm 4, the same fault and the same fix (deliberate kill)
+$ # deliberate: the same broken upgrade, then SIGKILL once it has applied
+./bin/helm4 upgrade web charts/web -n $N4 --set probePort=9999 --set flags.enabled=true --wait --timeout 10m > upgrade4.log 2>&1 &
+HPID=$!
+
+$ # deliberate: a second upgrade while the first is still running
+./bin/helm4 upgrade web charts/web -n $N4 --set note=second
+echo "exit status $?"
+kill -9 $HPID
+wait $HPID 2>/dev/null
+echo "exit status $?"
+Error: UPGRADE FAILED: another operation (install/upgrade/rollback) is in progress
+exit status 1
+exit status 137
+
+$ ./bin/helm4 list -n $N4
+./bin/helm4 status web -n $N4 | grep -E '^(STATUS|REVISION|DESCRIPTION):'
+./bin/helm4 history web -n $N4
+kubectl get secret -n $N4 -l owner=helm -L status,version
+NAME    NAMESPACE       REVISION    UPDATED                                 STATUS          CHART       APP VERSION
+web     p07-01-stuck4   2           2026-12-22 21:46:54.44173399 +0000 UTC  pending-upgrade web-0.1.0   2.68.0     
+STATUS: pending-upgrade
+REVISION: 2
+DESCRIPTION: Preparing upgrade
+REVISION    UPDATED                     STATUS          CHART       APP VERSION DESCRIPTION      
+1           Tue Dec 22 21:46:41 2026    deployed        web-0.1.0   2.68.0      Install complete 
+2           Tue Dec 22 21:46:54 2026    pending-upgrade web-0.1.0   2.68.0      Preparing upgrade
+NAME                        TYPE                 DATA   AGE   STATUS            VERSION
+sh.helm.release.v1.web.v1   helm.sh/release.v1   1      15s   deployed          1
+sh.helm.release.v1.web.v2   helm.sh/release.v1   1      2s    pending-upgrade   2
+
+$ # deliberate: refused after the process is gone
+./bin/helm4 upgrade web charts/web -n $N4 --set probePort=8080
+echo "exit status $?"
+Error: UPGRADE FAILED: another operation (install/upgrade/rollback) is in progress
+exit status 1
+
+$ ./bin/helm4 rollback web 1 -n $N4 --wait --timeout 3m
+./bin/helm4 history web -n $N4
+kubectl get configmap web-flags -n $N4
+./bin/helm4 upgrade web charts/web -n $N4 --set note=fixed --wait --timeout 3m | grep -E '^(Release|STATUS|REVISION)'
+Rollback was a success! Happy Helming!
+REVISION    UPDATED                     STATUS          CHART       APP VERSION DESCRIPTION      
+1           Tue Dec 22 21:46:41 2026    superseded      web-0.1.0   2.68.0      Install complete 
+2           Tue Dec 22 21:46:54 2026    pending-upgrade web-0.1.0   2.68.0      Preparing upgrade
+3           Tue Dec 22 21:46:57 2026    deployed        web-0.1.0   2.68.0      Rollback to 1    
+Error from server (NotFound): configmaps "web-flags" not found
+Release "web" has been upgraded. Happy Helming!
+STATUS: deployed
+REVISION: 4
+
+## step 14f: SIGTERM in place of SIGKILL, both versions (deliberate)
+# Helm 3, namespace p07-01-stuck3
+$ # deliberate: the same broken upgrade, to be cancelled politely
+./bin/helm$v upgrade web charts/web -n $ns --set probePort=9999 --set flags.enabled=true --wait --timeout 10m > term$v.log 2>&1 &
+HPID=$!
+
+$ kill -TERM $HPID
+wait $HPID 2>/dev/null
+echo "exit status $?"
+cat term$v.log
+./bin/helm$v history web -n $ns | tail -n 2
+exit status 1
+Release web has been cancelled.
+Error: UPGRADE FAILED: context canceled
+4           Tue Dec 22 21:46:50 2026    deployed        web-0.1.0   2.68.0      Upgrade complete                      
+5           Tue Dec 22 21:47:00 2026    failed          web-0.1.0   2.68.0      Upgrade "web" failed: context canceled
+
+$ ./bin/helm$v upgrade web charts/web -n $ns --set note=after-term --wait --timeout 3m | grep -E '^(Release|STATUS|REVISION)'
+Release "web" has been upgraded. Happy Helming!
+STATUS: deployed
+REVISION: 6
+
+$ # what did the cancelled upgrade leave in the cluster?
+kubectl get configmap web-flags -n $ns
+./bin/helm$v get manifest web -n $ns | grep -c 'kind: ConfigMap'
+kubectl delete configmap web-flags -n $ns --ignore-not-found
+NAME        DATA   AGE
+web-flags   1      6s
+0
+configmap "web-flags" deleted from p07-01-stuck3 namespace
+
+# Helm 4, namespace p07-01-stuck4
+$ # deliberate: the same broken upgrade, to be cancelled politely
+./bin/helm$v upgrade web charts/web -n $ns --set probePort=9999 --set flags.enabled=true --wait --timeout 10m > term$v.log 2>&1 &
+HPID=$!
+
+$ kill -TERM $HPID
+wait $HPID 2>/dev/null
+echo "exit status $?"
+cat term$v.log
+./bin/helm$v history web -n $ns | tail -n 2
+exit status 1
+Release web has been cancelled.
+level=WARN msg="upgrade failed" name=web error="context canceled"
+Error: UPGRADE FAILED: context canceled
+4           Tue Dec 22 21:46:57 2026    deployed        web-0.1.0   2.68.0      Upgrade complete                      
+5           Tue Dec 22 21:47:06 2026    failed          web-0.1.0   2.68.0      Upgrade "web" failed: context canceled
+
+$ ./bin/helm$v upgrade web charts/web -n $ns --set note=after-term --wait --timeout 3m | grep -E '^(Release|STATUS|REVISION)'
+Release "web" has been upgraded. Happy Helming!
+STATUS: deployed
+REVISION: 6
+
+$ # what did the cancelled upgrade leave in the cluster?
+kubectl get configmap web-flags -n $ns
+./bin/helm$v get manifest web -n $ns | grep -c 'kind: ConfigMap'
+kubectl delete configmap web-flags -n $ns --ignore-not-found
+NAME        DATA   AGE
+web-flags   1      5s
+0
+configmap "web-flags" deleted from p07-01-stuck4 namespace
+
+## step 14g: a first install that is killed has no revision to go back to (deliberate)
+$ # deliberate: kill the first install of a release
+./bin/helm3 install first charts/web -n $N3 --set probePort=9999 --wait --timeout 10m > first.log 2>&1 &
+HPID=$!
+
+$ kill -9 $HPID
+wait $HPID 2>/dev/null
+./bin/helm3 status first -n $N3 | grep -E '^(STATUS|REVISION):'
+./bin/helm3 upgrade --install first charts/web -n $N3
+echo "exit status $?"
+./bin/helm3 rollback first -n $N3
+echo "exit status $?"
+STATUS: pending-install
+REVISION: 1
+Error: UPGRADE FAILED: another operation (install/upgrade/rollback) is in progress
+exit status 1
+Error: release has no 0 version
+exit status 1
+
+$ ./bin/helm3 uninstall first -n $N3 --wait
+release "first" uninstalled
+
+## step 14h: the last resort, deleting the release Secret by hand (deliberate)
+$ # deliberate: stick the release again
+./bin/helm3 upgrade web charts/web -n $N3 --set probePort=9999 --set flags.enabled=true --wait --timeout 10m > upgrade3.log 2>&1 &
+HPID=$!
+
+$ kill -9 $HPID
+wait $HPID 2>/dev/null
+# the label alone also matches the older dead revision, so take the newest one
+kubectl get secret -n $N3 -l owner=helm,name=web,status=pending-upgrade -o name
+REV=$(./bin/helm3 status web -n $N3 -o json | jq .version)
+PENDING=secret/sh.helm.release.v1.web.v$REV
+echo "$PENDING"
+secret/sh.helm.release.v1.web.v2
+secret/sh.helm.release.v1.web.v7
+secret/sh.helm.release.v1.web.v7
+
+$ # deliberate: remove Helm's record of the killed upgrade, not its objects
+kubectl delete -n $N3 $PENDING
+./bin/helm3 upgrade web charts/web -n $N3 --set note=after-delete --wait --timeout 3m | grep -E '^(Release|STATUS|REVISION)'
+secret "sh.helm.release.v1.web.v7" deleted from p07-01-stuck3 namespace
+Release "web" has been upgraded. Happy Helming!
+STATUS: deployed
+REVISION: 7
+
+$ kubectl get configmap web-flags -n $N3
+./bin/helm3 get manifest web -n $N3 | grep -c 'kind: ConfigMap'
+NAME        DATA   AGE
+web-flags   1      4s
+0
+
+$ # the object no release knows about has to be removed by hand
+kubectl delete configmap web-flags -n $N3
+configmap "web-flags" deleted from p07-01-stuck3 namespace
+
+## step 14i: the footprint
+$ kubectl get pods -n $N3 --no-headers | wc -l | tr -d ' '
+kubectl get pods -n $N4 --no-headers | wc -l | tr -d ' '
+docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' $(docker ps --filter label=io.x-k8s.kind.role --format '{{.Names}}')
+if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "no /proc/pressure/memory on this host"; fi
+3
+2
+bookstore-control-plane: 655MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=8
+full avg10=0.00 avg60=0.00 avg300=0.00 total=6
+
+## step 14j: clean up
+$ ./bin/helm3 uninstall web -n $N3 --wait
+./bin/helm4 uninstall web -n $N4 --wait
+kubectl delete namespace $N3 $N4 --wait=true
+release "web" uninstalled
+release "web" uninstalled
+namespace "p07-01-stuck3" deleted
+namespace "p07-01-stuck4" deleted
+
