@@ -20,7 +20,7 @@
 runs for a few minutes on its own cluster
 **Lab tier:** A (kind). Run this chapter's commands only against clusters you own.
 Step 7 builds its own three-node cluster and runs alone. Its three node
-containers used about 930 MiB at the end of the recorded run; leave room for
+containers used about 940 MiB at the end of the recorded run; leave room for
 the VM and the start-up peak.
 **Prerequisites:** [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): storage durability ≠ data safety · [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md): CSI VolumeSnapshot is the PV backup primitive · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): Git holds the desired state Velero doesn't need to re-back-up
 **You'll know after this:** • distinguish the three things to back up: etcd, PV data and Git · • run `etcdctl snapshot save` / `etcdutl snapshot restore` and the stop-apiserver → repoint sequence on kubeadm · • configure Velero with object storage and the CSI-snapshot or node-agent path · • use Postgres pre-backup consistency hooks and reason about RPO/RTO · • execute the Bookstore DR runbook for namespace, cluster and region loss · • name the four DR tiers by what each one keeps running in a second place · • evacuate a zone under a disruption budget, and read why a drain stalls
@@ -111,16 +111,20 @@ place or measures one.
 
 Each tier keeps a copy of the service somewhere else. The tiers differ in what
 runs in that second place, and so in what bounds the recovery point (RPO) and
-the recovery time (RTO). The table uses words only. The text of the AWS and
-Google pages gives no RPO or RTO figure per tier, so this guide does not
-invent one. A number comes from your own drill.
+the recovery time (RTO). The text of the AWS page gives no RPO or RTO figure
+per tier, and the Google guide gives none at all. AWS's figure 6 does label the
+four tiers: RPO and RTO of hours for backup and restore, tens of minutes for
+pilot light, minutes for warm standby and real-time for active/active, with
+cost from `$` through `$$` and `$$$` to `$$$$`. Those are AWS's labels for the
+tiers, not something measured here. The table below uses words, and a number
+comes from your own drill.
 
 | Tier | What runs in the second place | What bounds RPO | What bounds RTO | Cost shape | What it needs from Kubernetes | Where this guide covers it |
 |---|---|---|---|---|---|---|
 | Backup and restore | Nothing that serves. Copies only: Velero backups in an object store in another place, and etcd snapshots for a self-managed control plane | The backup interval, which is the `Schedule` | Rebuilding the cluster, then restoring the data | Lowest while idle; you pay for storage | A backup tool with CSI snapshot support, restore rights, and a way to rebuild the cluster | This chapter, steps 3 to 5 and the runbook; [08.06](06-restore-drills-and-cluster-migration.md) |
-| Pilot light | The core: a database replica and the cluster, with the app not serving | How far the database copy lags behind | Turning the rest on, promoting the data, then a person's decision to send traffic | Low to moderate: the data tier and the cluster run all the time | A cluster in the second place, or a fast way to build one from Git, and the app's manifests in Git | A CloudNativePG replica cluster that a person promotes ([13.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md)); a GitOps rebuild ([14.10](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md)) |
+| Pilot light | The core: a database replica and the cluster, with the app not serving | How far the database copy lags behind | Turning the rest on, promoting the data, then a person's decision to send traffic | Low to moderate: the data tier and the cluster run all the time | A cluster in the second place, or a fast way to build one from Git, and the app's manifests in Git | A CloudNativePG replica cluster that a person promotes ([13.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md)); what sets the database recovery point, RPO and RTO is in [08.07](07-database-recovery-with-cloudnativepg.md); a GitOps rebuild ([14.10](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md)) |
 | Warm standby | The whole service at reduced size, able to take reduced traffic at once | How far the database copy lags behind | Scaling up, then a person's decision to move traffic | Moderate to high: a full stack runs at low size all the time | The same manifests on a second cluster, kept in step, with autoscaling there | The same two links as pilot light, with the service running in the second place |
-| Active/active | Both places serve. AWS describes no failover step for this tier | Replication lag, and backups for corruption, because corruption replicates | The route change, when the other place already has the capacity | Highest: two full stacks, both serving. The data is either written in one primary region (AWS calls this "write global") or written in both | Two clusters and a way to send users to either. Writes to one primary need a way to route them there; writes in both places need a rule for conflicting writes | The guide's active/active serves from every region but writes to one primary: [13.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md) and [14.11](../14-eks-in-production-a-to-z/11-multi-region-active-active-cloud.md). It builds no conflict rule |
+| Active/active | Both places serve. AWS describes no failover step for this tier | Replication lag, and backups for corruption, because corruption replicates | The route change, when the other place already has the capacity | Highest: two full stacks, both serving. The data is either written in one primary region (AWS calls this "write global") or written in several regions (AWS's write local and write partitioned, the second avoiding conflicts with a partition key) | Two clusters and a way to send users to either. Writes to one primary need a way to route them there; writes in several places need a rule for conflicting writes, unless a partition key avoids them | The guide's active/active serves from every region but writes to one primary: [13.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md) and [14.11](../14-eks-in-production-a-to-z/11-multi-region-active-active-cloud.md). It builds no conflict rule |
 
 [14.17](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md)
 is a worked cross-region example, not a ladder. Read it for how one
@@ -264,20 +268,25 @@ and [`DR-RUNBOOK.md`](../examples/bookstore/operators/DR-RUNBOOK.md). It does
 > store, no snapshot-capable CSI driver, no backup and no restore: the
 > cluster's storage class cannot take snapshots. Steps 3 and 4 are reader
 > steps, and the `velero` CLI step is cited. Steps 0 and 1, the cluster setup
-> and etcd, are not run either.  **Step 7 ran on its own cluster.** Step 7 was
+> and etcd, are not run either.
+>
+> **Step 7 ran on its own cluster.** Step 7 was
 > recorded later, by the script `examples/security-lab/labs/08-02-zones.sh`,
 > on a GitHub-hosted runner, not on the shared cluster above. Its transcript
 > steps are labelled 9a to 9k in `evidence/08-02.txt`, because they continue
 > the lab's steps 1 to 9. It built a three-node kind cluster, `p08-02-zones`,
 > on Kubernetes 1.37.0 (kind v0.33.0, kubectl v1.37.2) and deleted it at the
 > end, with no Velero and no object store. The recorded run is
-> [run 50848290342](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50848290342).
+> [run 50934083483](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50934083483),
+> the third run of the script. The Pod name suffixes and the memory figures in
+> this section are that run's.
 > What did not work the first time: the first run also exited 0, and its
 > rollout restart also ended three and one, but its probe sent requests only
 > through `catalog`, so it could not show a failure. The second run added
 > `catalog-all` and the `matchLabelKeys` patch. Not run: a real zone, a cloud
-> provider, and a drain under a rolling update with traffic.  **MinIO is not
-> installed here.** Its community repository was archived on 2026-04-25 and
+> provider, and a drain under a rolling update with traffic.
+>
+> **MinIO is not installed here.** Its community repository was archived on 2026-04-25 and
 > says it is no longer maintained, and the chart's last release packages a
 > server from December 2024. Point Velero at an S3-compatible bucket that you
 > run, or at a bucket in your own cloud account.
@@ -978,7 +987,7 @@ no velero cluster objects left
 Step 7 is a Tier A lab, like the steps above, but it builds a cluster of its
 own. It starts a three-node kind cluster named `p08-02-zones`, not the
 `bookstore` cluster of step 0, and it runs alone. The three node containers
-used about 930 MiB of memory at the end of the recorded run (transcript step
+used about 940 MiB of memory at the end of the recorded run (transcript step
 9k), so give it the machine. The commands below are the ones the lab script
 runs, in its order. From `full-guide/`:
 
@@ -999,15 +1008,17 @@ show the output. Every workload in them carries the baseline from
 [01.01](../01-core-workloads/01-pods.md): the namespace is labelled
 `restricted`, the Pods run as a non-root user with a read-only root filesystem,
 all capabilities dropped and the default seccomp profile, and the ServiceAccount
-token is not mounted. The script applies no NetworkPolicy.
+token is not mounted. The script applies no NetworkPolicy: the step measures scheduling and
+eviction, and no NetworkPolicy changes either. The default-deny pair is in
+[02.06](../02-networking/06-network-policies.md).
 
 Zones are labels here. Each worker carries `topology.kubernetes.io/zone`,
 which the Kubernetes labels page says you may set yourself. kind has no zones,
 so the script sets them by hand. Nothing reaches a cloud. The `catalog`
 Service is a stand-in: an agnhost 2.68.0 server with the Bookstore catalog's
-name and labels, not its image. Its scheduling stanza is the one from
-[04.02 step 4](../04-scheduling/02-affinity-taints-topology.md#4-spread-catalog-storefront-across-nodes-ha)
-with the zone as the key. The shipped catalog already sets `nodeTaintsPolicy:
+name and labels, not its image. Its spread constraint is the one from
+[04.02 step 4](../04-scheduling/02-affinity-taints-topology.md#4-spread-catalog-storefront-across-nodes-ha),
+with the zone as the key. It has no anti-affinity or priority class. The shipped catalog already sets `nodeTaintsPolicy:
 Honor` on its hostname spread, so it would not stall this way. This step
 leaves the field out, to show the default. The layout of the cluster is the
 three-node config in step 1 of
@@ -1034,7 +1045,7 @@ kubectl get nodes -L topology.kubernetes.io/zone
 NAME                         STATUS   ROLES           AGE   VERSION   ZONE
 p08-02-zones-control-plane   Ready    control-plane   28s   v1.37.0   
 p08-02-zones-worker          Ready    <none>          14s   v1.37.0   zone-a
-p08-02-zones-worker2         Ready    <none>          14s   v1.37.0   zone-b
+p08-02-zones-worker2         Ready    <none>          13s   v1.37.0   zone-b
 ```
 
 The workload is `catalog`, four replicas. Its spread constraint is hard over
@@ -1144,16 +1155,16 @@ kubectl drain p08-02-zones-worker --ignore-daemonsets --delete-emptydir-data --t
 ```
 node/p08-02-zones-worker cordoned
 # ...
-evicting pod p08-02-zones/catalog-867f8589b8-qmz98
-evicting pod p08-02-zones/catalog-867f8589b8-9bhf7
-error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-pod/catalog-867f8589b8-qmz98 evicted
-There are pending pods in node "p08-02-zones-worker" when an error occurred: error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s
-pod/catalog-867f8589b8-9bhf7
-error: unable to drain node "p08-02-zones-worker" due to error: error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s, continuing command...
+evicting pod p08-02-zones/catalog-867f8589b8-vt7gl
+evicting pod p08-02-zones/catalog-867f8589b8-6wth9
+error when evicting pods/"catalog-867f8589b8-vt7gl" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/catalog-867f8589b8-6wth9 evicted
+There are pending pods in node "p08-02-zones-worker" when an error occurred: error when evicting pods/"catalog-867f8589b8-vt7gl" -n "p08-02-zones": global timeout reached: 45s
+pod/catalog-867f8589b8-vt7gl
+error: unable to drain node "p08-02-zones-worker" due to error: error when evicting pods/"catalog-867f8589b8-vt7gl" -n "p08-02-zones": global timeout reached: 45s, continuing command...
 There are pending nodes to be drained:
  p08-02-zones-worker
-error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s
+error when evicting pods/"catalog-867f8589b8-vt7gl" -n "p08-02-zones": global timeout reached: 45s
 ```
 
 The first eviction goes through. The second is refused, and the drain keeps
@@ -1205,7 +1216,8 @@ count, the replacement lands in zone-b, and the skew is zero.
 
 There is a trade. `DoNotSchedule` with `Honor` keeps the spread, but it can
 leave Pods Pending, as the step with eight replicas below shows.
-`ScheduleAnyway`, which the EKS and AKS pages cited below use as their default,
+`ScheduleAnyway`, which the AKS page says its default scheduler uses from
+Kubernetes 1.33, and which the EKS zonal shift page uses in its examples,
 keeps Pods running and lets the skew grow. Pick by which failure you can live
 with: an unbalanced zone, or a Pod that waits for capacity.
 
@@ -1222,6 +1234,7 @@ kubectl -n p08-02-zones rollout status deployment/catalog --timeout=240s | awk '
 ```
 node/p08-02-zones-worker uncordoned
 deployment.apps/catalog patched
+Waiting for deployment "catalog" rollout to finish: 1 out of 4 new replicas have been updated...
 Waiting for deployment "catalog" rollout to finish: 2 out of 4 new replicas have been updated...
 Waiting for deployment "catalog" rollout to finish: 3 out of 4 new replicas have been updated...
 Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
@@ -1254,11 +1267,11 @@ kubectl drain p08-02-zones-worker --ignore-daemonsets --delete-emptydir-data --t
 ```
 node/p08-02-zones-worker cordoned
 # ...
-evicting pod p08-02-zones/catalog-687f99cf6c-kkbsw
-evicting pod p08-02-zones/catalog-687f99cf6c-frxhj
-error when evicting pods/"catalog-687f99cf6c-frxhj" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-pod/catalog-687f99cf6c-kkbsw evicted
-pod/catalog-687f99cf6c-frxhj evicted
+evicting pod p08-02-zones/catalog-687f99cf6c-n62jl
+evicting pod p08-02-zones/catalog-687f99cf6c-4zv55
+error when evicting pods/"catalog-687f99cf6c-4zv55" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/catalog-687f99cf6c-n62jl evicted
+pod/catalog-687f99cf6c-4zv55 evicted
 node/p08-02-zones-worker drained
 ```
 
@@ -1441,11 +1454,11 @@ cat /proc/pressure/memory
 <!-- gate: output -->
 ```
 NAME                         MEM USAGE / LIMIT     CPU %
-p08-02-zones-control-plane   588.9MiB / 15.61GiB   7.26%
-p08-02-zones-worker          160.7MiB / 15.61GiB   1.62%
-p08-02-zones-worker2         180.4MiB / 15.61GiB   1.42%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1599
-full avg10=0.00 avg60=0.00 avg300=0.00 total=336
+p08-02-zones-control-plane   599.3MiB / 15.61GiB   11.47%
+p08-02-zones-worker          160.6MiB / 15.61GiB   1.96%
+p08-02-zones-worker2         179.9MiB / 15.61GiB   2.25%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=273
+full avg10=0.00 avg60=0.00 avg300=0.00 total=249
 ```
 
 ```sh
@@ -1458,8 +1471,10 @@ Deleting cluster "p08-02-zones" ...
 Deleted nodes: ["p08-02-zones-worker2" "p08-02-zones-control-plane" "p08-02-zones-worker"]
 ```
 
-The three node containers together used about 930 MiB (588.9, 160.7 and 180.4
-MiB). Both memory pressure averages over ten seconds were 0.00.
+The three node containers together used about 940 MiB (599.3, 160.6 and 179.9
+MiB). Both memory pressure averages over ten seconds were 0.00. The pressure
+lines come from a Linux host and do not exist on macOS; `docker stats` shows
+your VM's limit.
 
 #### Cited, not run
 
@@ -1520,8 +1535,9 @@ The AKS page was last updated on 2026-09-28.
 - **A drain under real traffic.** The probe above has no preStop hook and no
   rolling update. That drain is
   [06.05 step 9](../06-production-readiness/05-reliability-and-disruptions.md#9-a-node-drain-under-the-same-traffic-and-the-drain-recipe).
-- **Figures per tier.** The text of the AWS and Google pages gives no RPO or
-  RTO range per tier, so the tier table has none.
+- **Figures per tier.** The text of the AWS page gives no range; its figure 6
+  gives the labels in the tier discussion above, and the Google guide gives
+  none. The tier table has no measured figure.
 - Cloud load balancers in front of a Service are covered in
   [10.04](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md).
   This step does not test them.

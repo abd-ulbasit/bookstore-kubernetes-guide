@@ -23,9 +23,12 @@
 # with the Bookstore catalog's name and labels, and the spread stanza of
 # chapter 04.02 over the zone key, not the catalog image), a ServiceAccount,
 # two Services (one with PreferSameZone, one with no preference), a
-# PodDisruptionBudget and one client Pod, all with the section 1 baseline. No NetworkPolicy is applied. The
-# cluster is deleted at the end. Nothing here reaches a cloud account, and no
-# cloud zone is involved: the zone names are labels you set.
+# PodDisruptionBudget and one client Pod, all with the section 1 baseline
+# except the NetworkPolicy. No NetworkPolicy is applied: the step measures
+# scheduling and eviction, and no NetworkPolicy changes either; the
+# default-deny pair is in chapter 02.06. The cluster is deleted at the end.
+# Nothing here reaches a cloud account, and no cloud zone is involved: the
+# zone names are labels you set.
 #
 # The cluster. etcd runs with unsafe-no-fsync: the cluster is disposable and a
 # runner's disk is slow. Never set it on a cluster whose data you need. The
