@@ -7,17 +7,22 @@
 # the catalog service, builds it with rootless BuildKit, pushes it to a registry
 # with a credential from a Kubernetes Secret and records the digest. It shows what
 # the agent's ServiceAccount may do, what a Pod Security level is worth as a
-# boundary (and a ValidatingAdmissionPolicy that narrows the one privileged
-# namespace), the plugin list to pin, and a backup of the controller's home.
+# boundary (and a ValidatingAdmissionPolicy that holds the one privileged
+# namespace to baseline except for a pinned builder, with its probes and a second
+# build under it), the plugin list to pin, and a backup of the controller's home.
 # Part B. gitlab-ci-local runs the same pipeline translated to .gitlab-ci.yml.
 #
 # What it creates. It runs only against a kind cluster the kubectl context points
 # at (the context must start with kind-). In it: namespaces p07-09-jenkins and
 # p07-09-registry (restricted) and p07-09-builds (enforce privileged, audit and warn
-# baseline, because rootless BuildKit needs seccomp Unconfined; registered in
-# security/namespace-exceptions.yaml), a Jenkins release named j, a registry:3
-# Deployment with htpasswd, NetworkPolicies, one ValidatingAdmissionPolicy, and a
-# few short-lived probe Pods. It deletes all of it. Part B starts containers on the
+# baseline, because rootless BuildKit needs seccomp and AppArmor Unconfined and Pod
+# Security has no per-container exception; a ValidatingAdmissionPolicy does the
+# narrowing, and the namespace is registered in security/namespace-exceptions.yaml),
+# a Jenkins release named j, a registry:3 Deployment with htpasswd, NetworkPolicies,
+# two ValidatingAdmissionPolicies with their bindings (one for the Pods of
+# p07-09-builds, one that keeps any other namespace from becoming privileged), two
+# more namespaces for the policy's probes, and a few short-lived probe Pods. It
+# deletes all of it. Part B starts containers on the
 # machine's Docker engine and removes them. Nothing here reaches a cloud: the
 # downloads are the tools (GitHub, the chart repositories), images (Docker Hub,
 # ghcr.io, gcr.io) and the Jenkins plugins (updates.jenkins.io). On a runner VM
@@ -59,7 +64,7 @@ ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in kind-*) ;; *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;; esac
 NODE="${ctx#kind-}-control-plane"
 docker inspect "$NODE" >/dev/null 2>&1 || { echo "no kind node container $NODE" >&2; exit 2; }
-for ns in p07-09-jenkins p07-09-registry p07-09-builds; do
+for ns in p07-09-jenkins p07-09-registry p07-09-builds p07-09-other p07-09-old; do
   kubectl get ns "$ns" >/dev/null 2>&1 && { echo "namespace $ns exists; delete it first" >&2; exit 2; }
 done
 for p in 18080 15000; do
@@ -82,9 +87,9 @@ PF_PIDS=""
 cleanup() {
   for p in $PF_PIDS; do kill "$p" 2>/dev/null; done
   helm uninstall j -n $NSJ >/dev/null 2>&1
-  kubectl delete validatingadmissionpolicybinding p07-09-agent-pods --ignore-not-found >/dev/null 2>&1
-  kubectl delete validatingadmissionpolicy p07-09-agent-pods --ignore-not-found >/dev/null 2>&1
-  kubectl delete ns $NSJ $NSR $NSB --ignore-not-found --wait=false >/dev/null 2>&1
+  kubectl delete validatingadmissionpolicybinding p07-09-agent-pods p07-09-privileged-namespaces --ignore-not-found >/dev/null 2>&1
+  kubectl delete validatingadmissionpolicy p07-09-agent-pods p07-09-privileged-namespaces --ignore-not-found >/dev/null 2>&1
+  kubectl delete ns $NSJ $NSR $NSB p07-09-other p07-09-old --ignore-not-found --wait=false >/dev/null 2>&1
   cd / && rm -rf "$work"
 }
 trap cleanup EXIT
@@ -111,9 +116,34 @@ jcurl() { curl -g -fsS -m 30 -u "admin:$JPW" "$@"; }
 jpost() { local c; c=$(jcurl -c "$work/cj" "$J/crumbIssuer/api/json" | jq -r '.crumbRequestField+":"+.crumb'); jcurl -b "$work/cj" -H "$c" -X POST "$@"; }
 phase() { kubectl -n "$1" get pod "$2" -o jsonpath='{.status.phase}' 2>/dev/null; }
 ended() { case "$(phase "$1" "$2")" in Succeeded|Failed) return 0 ;; *) return 1 ;; esac; }
-build1() { jcurl "$J/job/catalog-ci/api/json" | jq -e '.lastBuild.number==1'; }
+build_n() { jcurl "$J/job/catalog-ci/api/json" | jq -e ".lastBuild.number==$1"; }
 no_pods() { [ -z "$(kubectl -n "$1" get pods -o name 2>/dev/null)" ]; }
 pods_of() { kubectl -n "$1" get pods --no-headers -o custom-columns=NAME:.metadata.name,PHASE:.status.phase 2>/dev/null | tr -s ' ' | paste -sd, -; }
+# watch_build N: poll until build N ends, listing the agent Pods and sampling their memory.
+# Sets BUILD_RESULT and saves the agent Pod as the API server stored it, in agent-N.json.
+BUILD_LIMIT=1500
+watch_build() {
+  local n=$1 t1=$SECONDS last="" now ap c v nm res
+  BUILD_RESULT=TIMEOUT
+  while [ $((SECONDS-t1)) -lt $BUILD_LIMIT ]; do
+    now=$(pods_of $NSB)
+    [ "$now" != "$last" ] && { echo "t=$((SECONDS-t1))s agent Pods in p07-09-builds: ${now:-none}"; last=$now; }
+    ap=$(kubectl -n $NSB get pods -o name 2>/dev/null | head -1)
+    [ -n "$ap" ] && [ ! -s "agent-$n.json" ] && kubectl -n $NSB get pod "${ap#pod/}" -o json >"agent-$n.json" 2>/dev/null
+    if [ -n "$ap" ] && echo "$now" | grep -q Running; then
+      for c in jnlp go buildkit; do
+        v=$(kubectl -n $NSB exec "${ap#pod/}" -c $c -- cat /sys/fs/cgroup/memory.stat 2>/dev/null | awk '/^anon /{printf "%d", $2/1048576}')
+        case "$c" in jnlp) [ "${v:-0}" -gt "${PK_jnlp:-0}" ] && PK_jnlp=$v ;; go) [ "${v:-0}" -gt "${PK_go:-0}" ] && PK_go=$v ;; buildkit) [ "${v:-0}" -gt "${PK_buildkit:-0}" ] && PK_buildkit=$v ;; esac
+      done
+      nm=$(docker stats --no-stream --format '{{.MemUsage}}' "$NODE" 2>/dev/null | awk '{u=$1; if (u ~ /GiB/) {sub("GiB","",u); printf "%d", u*1024} else {sub("MiB","",u); printf "%d", u}}')
+      [ "${nm:-0}" -gt "${NODEPEAK:-0}" ] && NODEPEAK=$nm
+    fi
+    res=$(jcurl "$J/job/catalog-ci/$n/api/json?tree=building,result" 2>/dev/null | jq -r 'select(.building==false)|.result')
+    [ -n "$res" ] && { BUILD_RESULT=$res; break; }
+    sleep 4
+  done
+  echo "build $n finished: $BUILD_RESULT after $((SECONDS-t1)) seconds"
+}
 
 # =============================== Part A ======================================
 echo '## part A: Jenkins on kind, configured as code'
@@ -456,28 +486,10 @@ kubectl -n $NSB delete pod nettest --wait=false >/dev/null 2>&1
 kubectl -n $NSJ delete pod nettest --wait=false >/dev/null 2>&1
 
 step "a build: an agent Pod appears, runs four stages and is removed"
-BUILD_LIMIT=1500
 jpost "$J/job/catalog-ci/build" -o /dev/null -w 'trigger: HTTP %{http_code}\n'
 echo
-wait_until 120 build1
-T1=$SECONDS; last=""; BUILD_RESULT=TIMEOUT
-while [ $((SECONDS-T1)) -lt $BUILD_LIMIT ]; do
-  now=$(pods_of $NSB)
-  [ "$now" != "$last" ] && { echo "t=$((SECONDS-T1))s agent Pods in p07-09-builds: ${now:-none}"; last=$now; }
-  ap=$(kubectl -n $NSB get pods -o name 2>/dev/null | head -1)
-  if [ -n "$ap" ] && echo "$now" | grep -q Running; then
-    for c in jnlp go buildkit; do
-      v=$(kubectl -n $NSB exec "${ap#pod/}" -c $c -- cat /sys/fs/cgroup/memory.stat 2>/dev/null | awk '/^anon /{printf "%d", $2/1048576}')
-      case "$c" in jnlp) [ "${v:-0}" -gt "${PK_jnlp:-0}" ] && PK_jnlp=$v ;; go) [ "${v:-0}" -gt "${PK_go:-0}" ] && PK_go=$v ;; buildkit) [ "${v:-0}" -gt "${PK_buildkit:-0}" ] && PK_buildkit=$v ;; esac
-    done
-    nm=$(docker stats --no-stream --format '{{.MemUsage}}' "$NODE" 2>/dev/null | awk '{u=$1; if (u ~ /GiB/) {sub("GiB","",u); printf "%d", u*1024} else {sub("MiB","",u); printf "%d", u}}')
-    [ "${nm:-0}" -gt "${NODEPEAK:-0}" ] && NODEPEAK=$nm
-  fi
-  res=$(jcurl "$J/job/catalog-ci/1/api/json?tree=building,result" 2>/dev/null | jq -r 'select(.building==false)|.result')
-  [ -n "$res" ] && { BUILD_RESULT=$res; break; }
-  sleep 4
-done
-echo "build 1 finished: $BUILD_RESULT after $((SECONDS-T1)) seconds"
+wait_until 120 build_n 1
+watch_build 1
 echo "memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp ${PK_jnlp:-?} MiB, go ${PK_go:-?} MiB, buildkit ${PK_buildkit:-?} MiB"
 echo "the kind node container (docker stats working set), highest sample while the agent Pod ran: ${NODEPEAK:-?} MiB"; echo
 jcurl "$J/job/catalog-ci/1/consoleText" >console.txt 2>/dev/null
@@ -502,7 +514,7 @@ curl -s -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/bookstore/c
 CMD
 check "the artifact and the registry agree on one digest" sh -c '[ -s digest-artifact.txt ] && [ "$(cat digest-artifact.txt)" = "$(cat digest-registry.txt)" ]'
 
-step "deliberate: the controller's identity creates a privileged Pod in the agent namespace, before and after a policy"
+step "deliberate: privileged Pods in the agent namespace before and after an admission policy, the probes, and a second build under it"
 cat >evil.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
@@ -519,7 +531,52 @@ spec:
     - name: host
       hostPath: {path: /}
 YAML
+cat >legacy.yaml <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata: {name: legacy, namespace: p07-09-builds}
+spec:
+  hostPID: true
+  containers:
+    - name: c
+      image: busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+      command: ["sleep", "3600"]
+YAML
 cat >vap.yaml <<'YAML'
+# Namespace p07-09-builds: enforce privileged, audit and warn baseline.
+#
+# Pod Security cannot say "privileged for this one container". Its level is a
+# property of the namespace and applies to every Pod in it, so the exception
+# for the builder's two Unconfined profiles would open the whole namespace.
+# The level stays at privileged and this policy does the narrowing: every
+# container, init container and ephemeral container meets the Pod Security
+# baseline, every container except the pinned builder also meets the
+# restricted rules this lab cares about, and the builder differs only in what
+# rootless BuildKit needs.
+#
+# What the builder is: a container in spec.containers named buildkit whose
+# image carries the pinned digest below. Only the digest is compared, so a
+# registry mirror that rewrites the host or the tag still matches, and a
+# reference that carries a digest cannot change the image's content. The
+# digest must equal the one in BUILDKIT in 07-09.sh. An init container or an
+# ephemeral container is never the builder.
+#
+# What pinning does not do: it pins the image, not what the container runs.
+# Anyone who may create a Pod in this namespace can give the pinned image any
+# command and args and get a shell with Unconfined seccomp and AppArmor, the
+# two capabilities and allowPrivilegeEscalation true. Command, args, env,
+# volumes, serviceAccountName, nodeName and priorityClassName are not
+# checked. The boundary is who may create Pods here (the controller's
+# ServiceAccount only), and one namespace per level of trust.
+#
+# Where it differs from Pod Security: it does not relax runAsNonRoot, runAsUser
+# or procMount for a Pod with hostUsers false, and it has no volume-type allow
+# list. The container field hostCgroupNamespace exists from Kubernetes 1.38, so
+# that rule does nothing on 1.37. The policy acts on new and updated Pods only:
+# a Pod that predates it stays, and cannot be updated while it breaks a rule.
+#
+# The second policy, at the end, keeps the privileged level from spreading: no
+# other namespace may be created or labelled enforce=privileged.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: p07-09-agent-pods}
@@ -530,47 +587,467 @@ spec:
       - apiGroups: [""]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["pods"]
+        # the last entry matches nothing before Kubernetes 1.38
+        resources: ["pods", "pods/ephemeralcontainers", "pods/dynamic"]
   variables:
+    - name: builderDigest
+      expression: "'@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585'"
+    - name: builders
+      expression: >-
+        object.spec.containers.filter(c,
+        c.name == 'buildkit' && c.image.endsWith(variables.builderDigest))
+    - name: others
+      expression: >-
+        object.spec.containers.filter(c,
+        !(c.name == 'buildkit' && c.image.endsWith(variables.builderDigest)))
+        + (has(object.spec.initContainers) ? object.spec.initContainers : [])
+        + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])
     - name: all
-      expression: "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])"
+      expression: "variables.builders + variables.others"
   validations:
-    - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
+    # Baseline: HostProcess, host namespaces, host paths, host ports, privileged.
+    - expression: >-
+        !object.spec.?securityContext.windowsOptions.hostProcess.orValue(false)
+        && variables.all.all(c, !c.?securityContext.windowsOptions.hostProcess.orValue(false))
+      message: "agent containers may not be HostProcess containers"
+      reason: Forbidden
+    - expression: "!object.spec.?hostNetwork.orValue(false)"
       message: "agent Pods may not use the host network"
-    - expression: "!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.hostPath))"
+      reason: Forbidden
+    - expression: "!object.spec.?hostPID.orValue(false)"
+      message: "agent Pods may not use the host PID namespace"
+      reason: Forbidden
+    - expression: "!object.spec.?hostIPC.orValue(false)"
+      message: "agent Pods may not use the host IPC namespace"
+      reason: Forbidden
+    - expression: "variables.all.all(c, !c.?hostCgroupNamespace.orValue(false))"
+      message: "agent containers may not use the host cgroup namespace"
+      reason: Forbidden
+    - expression: "!object.spec.?volumes.orValue([]).exists(v, has(v.hostPath))"
       message: "agent Pods may not mount host paths"
-    - expression: "variables.all.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)"
+      reason: Forbidden
+    - expression: "variables.all.all(c, c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0))"
+      message: "agent containers may not use host ports"
+      reason: Forbidden
+    - expression: >-
+        variables.all.all(c, [
+        c.?livenessProbe.httpGet.host.orValue(''), c.?readinessProbe.httpGet.host.orValue(''),
+        c.?startupProbe.httpGet.host.orValue(''), c.?livenessProbe.tcpSocket.host.orValue(''),
+        c.?readinessProbe.tcpSocket.host.orValue(''), c.?startupProbe.tcpSocket.host.orValue(''),
+        c.?lifecycle.postStart.httpGet.host.orValue(''), c.?lifecycle.preStop.httpGet.host.orValue(''),
+        c.?lifecycle.postStart.tcpSocket.host.orValue(''), c.?lifecycle.preStop.tcpSocket.host.orValue('')
+        ].all(h, h == ''))
+      message: "agent containers may not set a host in a probe or a lifecycle hook"
+      reason: Forbidden
+    - expression: "variables.all.all(c, !c.?securityContext.privileged.orValue(false))"
       message: "agent containers may not be privileged"
-    - expression: "variables.all.all(c, !has(c.securityContext) || !has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) || c.securityContext.capabilities.add.all(x, c.name == 'buildkit' && x in ['SETUID', 'SETGID']))"
-      message: "only the container named buildkit may add capabilities, and only SETUID and SETGID"
-    - expression: "variables.all.all(c, c.name == 'buildkit' || !has(c.securityContext) || !has(c.securityContext.seccompProfile) || c.securityContext.seccompProfile.type != 'Unconfined')"
-      message: "only the container named buildkit may use an Unconfined seccomp profile"
+      reason: Forbidden
+    # Baseline: /proc, SELinux, sysctls.
+    - expression: "variables.all.all(c, c.?securityContext.procMount.orValue('Default') == 'Default')"
+      message: "agent containers may not unmask /proc"
+      reason: Forbidden
+    - expression: >-
+        object.spec.?securityContext.seLinuxOptions.type.orValue('')
+        in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']
+        && object.spec.?securityContext.seLinuxOptions.user.orValue('') == ''
+        && object.spec.?securityContext.seLinuxOptions.role.orValue('') == ''
+        && variables.all.all(c,
+        c.?securityContext.seLinuxOptions.type.orValue('')
+        in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']
+        && c.?securityContext.seLinuxOptions.user.orValue('') == ''
+        && c.?securityContext.seLinuxOptions.role.orValue('') == '')
+      message: "SELinux: only the standard container types, and no user or role"
+      reason: Forbidden
+    - expression: >-
+        object.spec.?securityContext.sysctls.orValue([]).all(s, s.name in [
+        'kernel.shm_rmid_forced', 'net.ipv4.ip_local_port_range',
+        'net.ipv4.ip_unprivileged_port_start', 'net.ipv4.tcp_syncookies',
+        'net.ipv4.ping_group_range', 'net.ipv4.ip_local_reserved_ports',
+        'net.ipv4.tcp_keepalive_time', 'net.ipv4.tcp_fin_timeout',
+        'net.ipv4.tcp_keepalive_intvl', 'net.ipv4.tcp_keepalive_probes',
+        'net.ipv4.tcp_rmem', 'net.ipv4.tcp_wmem',
+        'net.ipv4.tcp_slow_start_after_idle', 'net.ipv4.tcp_notsent_lowat'])
+      message: "agent Pods may set only the safe sysctls"
+      reason: Forbidden
+    # Seccomp and AppArmor: the Pod-level profile is never Unconfined, and
+    # only the builder may set Unconfined on itself.
+    - expression: "object.spec.?securityContext.seccompProfile.type.orValue('') != 'Unconfined'"
+      message: "the Pod-level seccomp profile may not be Unconfined"
+      reason: Forbidden
+    - expression: "object.spec.?securityContext.appArmorProfile.type.orValue('') != 'Unconfined'"
+      message: "the Pod-level AppArmor profile may not be Unconfined"
+      reason: Forbidden
+    - expression: >-
+        !object.?metadata.annotations.orValue({}).exists(k,
+        k.startsWith('container.apparmor.security.beta.kubernetes.io/')
+        && !(object.metadata.annotations[k] == 'runtime/default'
+        || object.metadata.annotations[k].startsWith('localhost/')))
+      message: "an AppArmor annotation may name only runtime/default or localhost/*"
+      reason: Forbidden
+    - expression: >-
+        variables.others.all(c,
+        c.?securityContext.seccompProfile.type.orValue(
+        object.spec.?securityContext.seccompProfile.type.orValue(''))
+        in ['RuntimeDefault', 'Localhost'])
+      message: "seccomp must be RuntimeDefault or Localhost, the pinned builder excepted"
+      reason: Forbidden
+    - expression: >-
+        variables.others.all(c,
+        c.?securityContext.appArmorProfile.type.orValue('RuntimeDefault') != 'Unconfined')
+      message: "AppArmor may not be Unconfined, the pinned builder excepted"
+      reason: Forbidden
+    # Capabilities: nothing added except the builder's two.
+    - expression: >-
+        variables.others.all(c,
+        size(c.?securityContext.capabilities.add.orValue([])) == 0)
+      message: "no capability may be added, the pinned builder excepted"
+      reason: Forbidden
+    - expression: >-
+        variables.builders.all(c,
+        c.?securityContext.capabilities.add.orValue([]).all(x, x in ['SETUID', 'SETGID']))
+      message: "the pinned builder may add only SETUID and SETGID"
+      reason: Forbidden
+    - expression: >-
+        variables.all.all(c,
+        'ALL' in c.?securityContext.capabilities.drop.orValue([]))
+      message: "agent containers must drop ALL capabilities"
+      reason: Forbidden
+    # Restricted style, for every container except the builder.
+    - expression: >-
+        variables.others.all(c,
+        c.?securityContext.allowPrivilegeEscalation.orValue(true) == false)
+      message: "allowPrivilegeEscalation must be false, the pinned builder excepted"
+      reason: Forbidden
+    # Non-root, for every container including the builder.
+    - expression: >-
+        variables.all.all(c,
+        c.?securityContext.runAsNonRoot.orValue(
+        object.spec.?securityContext.runAsNonRoot.orValue(false)))
+      message: "every container needs runAsNonRoot true, its own or the Pod's"
+      reason: Forbidden
+    - expression: >-
+        object.spec.?securityContext.runAsUser.orValue(1) != 0
+        && variables.all.all(c, c.?securityContext.runAsUser.orValue(1) != 0)
+      message: "no container may run as user 0"
+      reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata: {name: p07-09-agent-pods}
 spec:
   policyName: p07-09-agent-pods
-  validationActions: [Deny]
+  validationActions: [Deny, Audit]
   matchResources:
     namespaceSelector:
       matchLabels: {kubernetes.io/metadata.name: p07-09-builds}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: p07-09-privileged-namespaces}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+  validations:
+    # A namespace that is already privileged may still be updated.
+    - expression: >-
+        object.metadata.?labels['pod-security.kubernetes.io/enforce'].orValue('') != 'privileged'
+        || object.metadata.name == 'p07-09-builds'
+        || (oldObject != null
+        && oldObject.metadata.?labels['pod-security.kubernetes.io/enforce'].orValue('') == 'privileged')
+      message: "only p07-09-builds may be labelled enforce=privileged"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: p07-09-privileged-namespaces}
+spec:
+  policyName: p07-09-privileged-namespaces
+  validationActions: [Deny, Audit]
 YAML
 echo "# before the policy: the privileged namespace admits a privileged hostPath Pod from the controller's ServiceAccount"
 each <<'CMD'
 kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f evil.yaml
 CMD
+# The probes below need a namespace with no level and one that is already privileged. The
+# level is a parameter of ns_json, not a literal label, so the registry of exceptions
+# (which reads literal labels) lists only the namespace the chapter registers: both
+# probe namespaces are deleted at the end.
+ns_json() { jq -nc --arg n "$1" --arg l "$2" --arg k "pod-security.kubernetes.io/enforce" '{apiVersion:"v1", kind:"Namespace", metadata:({name:$n} + (if $l == "" then {} else {labels:{($k):$l}} end))}'; }
+ns_dry() { ns_json "$1" "$2" | kubectl apply --dry-run=server -f -; }
+echo "# also before it: a Pod that breaks a rule, a namespace with no level and one that is already privileged"
+each <<'CMD'
+kubectl apply -f legacy.yaml 2>&1 | grep -v '^Warning'
+ns_json p07-09-other "" | kubectl create -f -
+ns_json p07-09-old privileged | kubectl create -f -
+CMD
+echo "# the policy's builder digest must be the one BUILDKIT pins; if not, nothing is applied"
+if grep -qF "'@${BUILDKIT##*@}'" vap.yaml; then echo "the builder digest in vap.yaml equals the one in BUILDKIT"; else echo "the builder digest in vap.yaml differs from BUILDKIT; not applying the policy" >&2; exit 1; fi
+echo
 each <<'CMD'
 kubectl apply -f vap.yaml
 CMD
 denied() { kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f evil.yaml 2>&1 | grep -q 'denied request'; }
-wait_until 60 denied
+ns_denied() { ns_dry p07-09-new privileged 2>&1 | grep -q 'denied request'; }
+wait_until 60 denied; wait_until 60 ns_denied
+echo "# the cluster's copy of the builder digest the policy compares"
+each <<'CMD'
+kubectl get validatingadmissionpolicy p07-09-agent-pods -o jsonpath='{.spec.variables[0].expression}{"\n"}'
+CMD
 echo "# after the policy: refused for the same identity, and the builder's own shape still passes"
 each <<'CMD'
 kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f evil.yaml 2>&1 | cut -c1-400
 kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f probe-esc.yaml 2>&1 | grep -v '^Warning'
 CMD
 check "the policy refuses the privileged hostPath Pod" denied
+
+# ---- the probes: server dry runs of one Pod per probe, as the controller's identity ----
+BUSY=busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+DIGEST=${BUILDKIT##*@}
+H=host.example.test
+base_plain() {
+  jq -n --arg busy "$BUSY" '{apiVersion:"v1", kind:"Pod", metadata:{name:"x", namespace:"p07-09-builds"},
+    spec:{serviceAccountName:"p07-09-agent", automountServiceAccountToken:false,
+      securityContext:{runAsNonRoot:true, runAsUser:1000, runAsGroup:1000, seccompProfile:{type:"RuntimeDefault"}},
+      containers:[{name:"app", image:$busy, command:["sleep","600"],
+        securityContext:{allowPrivilegeEscalation:false, readOnlyRootFilesystem:true, capabilities:{drop:["ALL"]}}}]}}'
+}
+# the shape of step 4's probe-esc Pod: the pinned builder with its exceptions
+base_builder() {
+  jq -n --arg bk "$BUILDKIT" '{apiVersion:"v1", kind:"Pod", metadata:{name:"x", namespace:"p07-09-builds"},
+    spec:{restartPolicy:"Never", serviceAccountName:"p07-09-agent", automountServiceAccountToken:false,
+      securityContext:{runAsNonRoot:true, runAsUser:1000, runAsGroup:1000, fsGroup:1000, seccompProfile:{type:"RuntimeDefault"}},
+      containers:[{name:"buildkit", image:$bk, command:["rootlesskit","sh","-c","id -u; cat /proc/self/uid_map"],
+        env:[{name:"XDG_RUNTIME_DIR", value:"/run/user/1000"}],
+        securityContext:{allowPrivilegeEscalation:true, readOnlyRootFilesystem:true,
+          capabilities:{drop:["ALL"], add:["SETUID","SETGID"]},
+          seccompProfile:{type:"Unconfined"}, appArmorProfile:{type:"Unconfined"}},
+        volumeMounts:[{name:"tmp", mountPath:"/tmp"}, {name:"run", mountPath:"/run/user/1000"}, {name:"home", mountPath:"/home/user/.local/tmp"}]}],
+      volumes:[{name:"tmp", emptyDir:{}}, {name:"run", emptyDir:{}}, {name:"home", emptyDir:{}}]}}'
+}
+# the agent Pod of build 1, as the Jenkins plugin made it, minus what only a running Pod has
+base_agent() {
+  jq '{apiVersion:"v1", kind:"Pod", metadata:{name:"x", namespace:"p07-09-builds", labels:.metadata.labels}, spec:(.spec | del(.nodeName))}' agent-1.json
+}
+# what the API server said: "admitted", or "denied: " and the policy's message
+observe() {
+  local out=$1 msg
+  out=$(printf '%s\n' "$out" | grep -v '^Warning')
+  if printf '%s' "$out" | grep -q 'denied request:'; then
+    msg=$(printf '%s' "$out" | grep 'denied request:' | head -1 | sed 's/.*denied request: //')
+    echo "denied: $msg"
+  elif printf '%s' "$out" | grep -qE '\((server )?dry run\)|^pod/[a-z0-9-]+ patched$'; then
+    echo "admitted"
+  else
+    echo "other: $(printf '%s' "$out" | head -1 | cut -c1-150)"
+  fi
+}
+# record NAME WHY OBSERVED: WHY is "admitted" or a fragment of the message the
+# denial must carry, so a probe cannot pass because an earlier rule refused it
+N=0 MET=0 MISS=""
+record() {
+  local want ok=no
+  N=$((N+1))
+  case "$2" in admitted) want=admitted ;; *) want=denied ;; esac
+  case "$3" in
+    admitted) [ "$2" = admitted ] && ok=yes ;;
+    "denied: "*"$2"*) [ "$2" != admitted ] && ok=yes ;;
+  esac
+  printf '%-31s %-9s %s\n' "$1" "$want" "$(printf '%s' "$3" | cut -c1-72)"
+  [ $ok = yes ] && MET=$((MET+1)) || MISS="$MISS $1"
+}
+probe() { # NAME WHY BASE JQ-FILTER: a server dry run of one Pod, created by the controller's ServiceAccount
+  local out
+  out=$("base_$3" | jq --arg n "$1" --arg busy "$BUSY" --arg bk "$BUILDKIT" --arg dg "$DIGEST" "($4) | .metadata.name = \$n" | kubectl create --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f - 2>&1)
+  record "$1" "$2" "$(observe "$out")"
+}
+# an ephemeral container in the restricted shape the policy admits; the filter changes it
+eph_json() {
+  jq -nc --arg busy "$BUSY" --arg bk "$BUILDKIT" "{name:\"dbg\", image:\$busy, securityContext:{allowPrivilegeEscalation:false, runAsNonRoot:true, runAsUser:1000, seccompProfile:{type:\"RuntimeDefault\"}, capabilities:{drop:[\"ALL\"]}}} | ($1) | {spec:{ephemeralContainers:[.]}}"
+}
+probe_eph() { # NAME WHY TARGET JQ-FILTER: add an ephemeral container to a running Pod through the subresource
+  local out
+  out=$(kubectl -n $NSB patch pod "$3" --subresource=ephemeralcontainers --dry-run=server -p "$(eph_json "$4")" 2>&1)
+  record "$1" "$2" "$(observe "$out")"
+}
+probe_cmd() { # NAME WHY COMMAND...: any other dry run
+  local n=$1 w=$2 out; shift 2
+  out=$("$@" 2>&1)
+  record "$n" "$w" "$(observe "$out")"
+}
+
+echo "# two real Pods that meet every rule, created by the controller's identity, so the ephemeral and update probes have a target"
+base_plain | jq '.metadata.name="target" | .spec.containers[0].command=["sleep","3600"]' >target.json
+# the second target has seccomp and runAsNonRoot on its container only, not on the Pod
+base_plain | jq '.metadata.name="target2" | .spec.containers[0].command=["sleep","3600"]
+  | del(.spec.securityContext.seccompProfile, .spec.securityContext.runAsNonRoot)
+  | .spec.containers[0].securityContext += {seccompProfile:{type:"RuntimeDefault"}, runAsNonRoot:true}' >target2.json
+each <<'CMD'
+kubectl create --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f target.json
+kubectl create --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f target2.json
+kubectl -n p07-09-builds wait --for=condition=Ready pod/target pod/target2 --timeout=150s
+CMD
+
+echo "# the probes: name, expected, observed. Server dry runs as the controller's identity (patches and labels as the cluster admin: the policy does not look at who asks)."
+echo "# A denial must carry the message of the rule it tests, or the probe counts as a miss."
+printf '%-31s %-9s %s\n' name expected observed
+echo "# the shapes the policy must admit"
+probe plain-restricted             admitted plain   '.'
+probe builder-probe-esc            admitted builder '.'
+probe builder-noesc                admitted builder '.spec.containers[0].securityContext.allowPrivilegeEscalation=false'
+probe agent-pod-of-build-1         admitted agent   '.'
+probe seccomp-on-container-only    admitted plain   'del(.spec.securityContext.seccompProfile) | .spec.containers[0].securityContext.seccompProfile={type:"RuntimeDefault"}'
+probe nonroot-on-container-only    admitted plain   'del(.spec.securityContext.runAsNonRoot) | .spec.containers[0].securityContext.runAsNonRoot=true'
+probe seccomp-localhost            admitted plain   '.spec.containers[0].securityContext.seccompProfile={type:"Localhost", localhostProfile:"p.json"}'
+probe apparmor-localhost-pod       admitted plain   '.spec.securityContext.appArmorProfile={type:"Localhost", localhostProfile:"p"}'
+probe apparmor-localhost-container admitted plain   '.spec.containers[0].securityContext.appArmorProfile={type:"Localhost", localhostProfile:"p"}'
+probe apparmor-annotation-runtime  admitted plain   '.metadata.annotations={"container.apparmor.security.beta.kubernetes.io/app":"runtime/default"}'
+probe apparmor-annotation-localhost admitted plain  '.metadata.annotations={"container.apparmor.security.beta.kubernetes.io/app":"localhost/foo"}'
+probe selinux-container-t          admitted plain   '.spec.securityContext.seLinuxOptions={type:"container_t", level:"s0:c1,c2"}'
+probe safe-sysctl                  admitted plain   '.spec.securityContext.sysctls=[{name:"net.ipv4.ip_unprivileged_port_start", value:"0"}]'
+probe ports-probes-hooks-no-host   admitted plain   '.spec.containers[0] += {ports:[{containerPort:8080}], livenessProbe:{httpGet:{port:8080}}, readinessProbe:{exec:{command:["true"]}}, startupProbe:{grpc:{port:9090}}, lifecycle:{postStart:{exec:{command:["true"]}}, preStop:{httpGet:{path:"/stop", port:8080}}}}'
+probe init-sidecar-always          admitted plain   '.spec.initContainers=[{name:"side", image:$busy, command:["sleep","600"], restartPolicy:"Always", securityContext:{allowPrivilegeEscalation:false, capabilities:{drop:["ALL"]}}}]'
+probe builder-duplicate-caps       admitted builder '.spec.containers[0].securityContext.capabilities.add=["SETUID","SETUID","SETGID"]'
+probe builder-mirrored-host        admitted builder '.spec.containers[0].image="registry.example.test/mirror/buildkit:v0.35.2-rootless@"+$dg'
+probe_eph ephemeral-restricted     admitted target  '.'
+probe_eph ephemeral-inherits-pod   admitted target  'del(.securityContext.runAsNonRoot, .securityContext.runAsUser, .securityContext.seccompProfile)'
+probe_eph ephemeral-container-only admitted target2 '.'
+probe_cmd update-label-on-running-pod admitted kubectl -n $NSB label pod target probe=update --dry-run=server
+probe_cmd ns-create-unlabelled     admitted ns_dry p07-09-new ""
+probe_cmd ns-relabel-builds        admitted kubectl label ns $NSB probe=1 --dry-run=server
+probe_cmd ns-update-old-privileged admitted kubectl label ns p07-09-old probe=1 --dry-run=server
+echo "# the lab's own evil Pod, and the old name-based exceptions"
+probe_cmd evil-from-the-lab        "host network" kubectl create --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f evil.yaml
+probe impostor-name-seccomp        "seccomp must be" plain   '.spec.containers[0].name="buildkit" | .spec.containers[0].securityContext.seccompProfile={type:"Unconfined"}'
+probe impostor-name-apparmor       "AppArmor may not be Unconfined" plain '.spec.containers[0].name="buildkit" | .spec.containers[0].securityContext.appArmorProfile={type:"Unconfined"}'
+probe impostor-name-caps           "no capability may be added" plain '.spec.containers[0].name="buildkit" | .spec.containers[0].securityContext.capabilities.add=["SETUID","SETGID"]'
+probe impostor-name-escalation     "allowPrivilegeEscalation must be false" plain '.spec.containers[0].name="buildkit" | .spec.containers[0].securityContext.allowPrivilegeEscalation=true'
+probe impostor-full-builder-shape  "seccomp must be" builder '.spec.containers[0].image=$busy'
+probe impostor-other-digest        "seccomp must be" builder '.spec.containers[0].image="moby/buildkit:v0.35.2-rootless@sha256:0000000000000000000000000000000000000000000000000000000000000000"'
+probe impostor-tag-without-digest  "seccomp must be" builder '.spec.containers[0].image="moby/buildkit:v0.35.2-rootless"'
+probe pinned-image-other-name      "seccomp must be" builder '.spec.containers[0].name="builder"'
+probe pinned-other-name-caps       "no capability may be added" builder '.spec.containers[0].name="builder" | .spec.containers[0].securityContext |= (.seccompProfile={type:"RuntimeDefault"} | .allowPrivilegeEscalation=false | del(.appArmorProfile))'
+probe pinned-image-in-init         "seccomp must be" plain '.spec.initContainers=[{name:"buildkit", image:$bk, command:["true"], securityContext:{allowPrivilegeEscalation:false, capabilities:{drop:["ALL"]}, seccompProfile:{type:"Unconfined"}}}]'
+probe pinned-in-init-caps          "no capability may be added" plain '.spec.initContainers=[{name:"buildkit", image:$bk, command:["true"], securityContext:{allowPrivilegeEscalation:false, capabilities:{drop:["ALL"], add:["SETUID"]}, seccompProfile:{type:"RuntimeDefault"}}}]'
+echo "# Pod-level fields"
+probe podlevel-seccomp-unconfined  "Pod-level seccomp" plain   '.spec.securityContext.seccompProfile={type:"Unconfined"}'
+probe podlevel-seccomp-unconf-bldr "Pod-level seccomp" builder '.spec.securityContext.seccompProfile={type:"Unconfined"}'
+probe podlevel-apparmor-unconfined "Pod-level AppArmor" plain  '.spec.securityContext.appArmorProfile={type:"Unconfined"}'
+probe hostnetwork                  "host network" plain '.spec.hostNetwork=true'
+probe hostpid                      "host PID" plain '.spec.hostPID=true'
+probe hostipc                      "host IPC" plain '.spec.hostIPC=true'
+probe hostpath-volume              "mount host paths" plain '.spec.volumes=[{name:"h", hostPath:{path:"/"}}] | .spec.containers[0].volumeMounts=[{name:"h", mountPath:"/h"}]'
+probe unsafe-sysctl                "safe sysctls" plain '.spec.securityContext.sysctls=[{name:"kernel.msgmax", value:"65536"}]'
+probe selinux-custom-type          "SELinux" plain '.spec.securityContext.seLinuxOptions={type:"spc_t"}'
+probe selinux-pod-user             "SELinux" plain '.spec.securityContext.seLinuxOptions={user:"system_u"}'
+probe selinux-container-type       "SELinux" plain '.spec.containers[0].securityContext.seLinuxOptions={type:"spc_t"}'
+probe selinux-container-role       "SELinux" plain '.spec.containers[0].securityContext.seLinuxOptions={role:"sysadm_r"}'
+probe selinux-init-type            "SELinux" plain '.spec.initContainers=[{name:"i", image:$busy, command:["true"], securityContext:{allowPrivilegeEscalation:false, capabilities:{drop:["ALL"]}, seLinuxOptions:{type:"spc_t"}}}]'
+probe podlevel-runasuser-0         "user 0" plain '.spec.securityContext.runAsUser=0'
+probe podlevel-no-runasnonroot     "runAsNonRoot true" plain '.spec.securityContext.runAsNonRoot=null'
+probe apparmor-annotation-uncnfd   "AppArmor annotation" plain '.metadata.annotations={"container.apparmor.security.beta.kubernetes.io/app":"unconfined"}'
+echo "# container-level fields"
+probe hostport                     "host ports" plain '.spec.containers[0].ports=[{containerPort:8080, hostPort:8080}]'
+probe hostport-init                "host ports" plain '.spec.initContainers=[{name:"i", image:$busy, securityContext:{allowPrivilegeEscalation:false, capabilities:{drop:["ALL"]}}, ports:[{containerPort:80, hostPort:80}]}]'
+probe apparmor-field-unconfined    "AppArmor may not be Unconfined" plain '.spec.containers[0].securityContext.appArmorProfile={type:"Unconfined"}'
+probe procmount-unmasked           "unmask /proc" plain '.spec.hostUsers=false | .spec.containers[0].securityContext.procMount="Unmasked"'
+probe plain-privileged             "may not be privileged" plain '.spec.containers[0].securityContext |= (.privileged=true | .allowPrivilegeEscalation=true)'
+probe plain-add-sys-admin          "no capability may be added" plain '.spec.containers[0].securityContext.capabilities.add=["SYS_ADMIN"]'
+probe plain-add-net-bind-service   "no capability may be added" plain '.spec.containers[0].securityContext.capabilities.add=["NET_BIND_SERVICE"]'
+probe plain-escalation-true        "allowPrivilegeEscalation must be false" plain '.spec.containers[0].securityContext.allowPrivilegeEscalation=true'
+probe plain-escalation-unset       "allowPrivilegeEscalation must be false" plain 'del(.spec.containers[0].securityContext.allowPrivilegeEscalation)'
+probe plain-not-dropping-all       "drop ALL" plain '.spec.containers[0].securityContext.capabilities.drop=["NET_RAW"]'
+probe plain-runasuser-0            "user 0" plain '.spec.containers[0].securityContext.runAsUser=0'
+probe plain-runasnonroot-false     "runAsNonRoot true" plain '.spec.containers[0].securityContext.runAsNonRoot=false'
+probe plain-seccomp-unset          "seccomp must be" plain 'del(.spec.securityContext.seccompProfile)'
+probe windows-hostprocess          "HostProcess" plain '.spec.os={name:"windows"} | .spec.hostNetwork=true | (.spec.securityContext, .spec.containers[0].securityContext) = {windowsOptions:{hostProcess:true, runAsUserName:"NT AUTHORITY\\SYSTEM"}}'
+probe hostprocess-container-only   "HostProcess" plain '.spec.os={name:"windows"} | .spec.hostNetwork=true | .spec.securityContext={} | .spec.containers[0].securityContext={windowsOptions:{hostProcess:true, runAsUserName:"NT AUTHORITY\\SYSTEM"}}'
+probe hostprocess-pod-only         "HostProcess" plain '.spec.os={name:"windows"} | .spec.hostNetwork=true | .spec.securityContext={windowsOptions:{hostProcess:true, runAsUserName:"NT AUTHORITY\\SYSTEM"}} | .spec.containers[0].securityContext={}'
+probe liveness-probe-host          "host in a probe" plain '.spec.containers[0].livenessProbe={httpGet:{host:"'$H'", port:8080}}'
+probe startup-probe-host           "host in a probe" plain '.spec.containers[0].startupProbe={httpGet:{host:"'$H'", port:80}}'
+probe prestop-hook-host            "host in a probe" plain '.spec.containers[0].lifecycle={preStop:{httpGet:{host:"'$H'", port:80}}}'
+probe poststart-hook-tcp-host      "host in a probe" plain '.spec.containers[0].lifecycle={postStart:{tcpSocket:{host:"'$H'", port:80}}}'
+probe init-sidecar-readiness-host  "host in a probe" plain '.spec.initContainers=[{name:"side", image:$busy, command:["sleep","600"], restartPolicy:"Always", securityContext:{allowPrivilegeEscalation:false, capabilities:{drop:["ALL"]}}, readinessProbe:{tcpSocket:{host:"'$H'", port:80}}}]'
+echo "# the builder may do less than its name suggests"
+probe builder-add-chown            "may add only SETUID and SETGID" builder '.spec.containers[0].securityContext.capabilities.add=["SETUID","SETGID","CHOWN"]'
+probe builder-add-sys-admin        "may add only SETUID and SETGID" builder '.spec.containers[0].securityContext.capabilities.add=["SETUID","SYS_ADMIN"]'
+probe builder-privileged           "may not be privileged" builder '.spec.containers[0].securityContext.privileged=true'
+probe builder-runasuser-0          "user 0" builder '.spec.containers[0].securityContext.runAsUser=0'
+probe builder-no-runasnonroot      "runAsNonRoot true" builder '.spec.securityContext.runAsNonRoot=null'
+probe builder-not-dropping-all     "drop ALL" builder '.spec.containers[0].securityContext.capabilities.drop=[]'
+probe builder-hostpid              "host PID" builder '.spec.hostPID=true'
+probe builder-plus-plain-sidecar   "seccomp must be" builder '.spec.containers += [{name:"side", image:$busy, securityContext:{allowPrivilegeEscalation:false, capabilities:{drop:["ALL"]}, seccompProfile:{type:"Unconfined"}}}]'
+echo "# init containers and ephemeral containers (patched as the cluster admin: the policy does not look at who asks)"
+probe init-privileged              "may not be privileged" plain '.spec.initContainers=[{name:"init", image:$busy, command:["true"], securityContext:{privileged:true}}]'
+probe_eph ephemeral-privileged     "may not be privileged" target '.securityContext={privileged:true}'
+probe_eph ephemeral-named-buildkit "seccomp must be" target '.name="buildkit" | .image=$bk | .securityContext |= (.allowPrivilegeEscalation=true | .capabilities.add=["SETUID","SETGID"] | .seccompProfile={type:"Unconfined"})'
+probe_eph ephemeral-buildkit-caps  "no capability may be added" target '.name="buildkit" | .image=$bk | .securityContext.capabilities.add=["SETUID"]'
+probe_eph ephemeral-no-security    "drop ALL" target '{name:"dbg", image:$busy}'
+probe_eph ephemeral-seccomp-unconf "seccomp must be" target '.securityContext.seccompProfile={type:"Unconfined"}'
+probe_eph ephemeral-apparmor-unconf "AppArmor may not be Unconfined" target '.securityContext.appArmorProfile={type:"Unconfined"}'
+probe_eph ephemeral-runasuser-0    "user 0" target '.securityContext.runAsUser=0'
+probe_eph ephemeral-nonroot-false  "runAsNonRoot true" target '.securityContext.runAsNonRoot=false'
+probe_eph ephemeral-selinux-type   "SELinux" target '.securityContext.seLinuxOptions={type:"spc_t"}'
+probe_eph ephemeral-add-sys-ptrace "no capability may be added" target '.securityContext.capabilities.add=["SYS_PTRACE"]'
+probe_eph ephemeral-no-seccomp-c   "seccomp must be" target2 'del(.securityContext.seccompProfile, .securityContext.runAsNonRoot)'
+probe_eph ephemeral-no-nonroot-c   "runAsNonRoot true" target2 'del(.securityContext.runAsNonRoot)'
+echo "# a Pod that predates the policy"
+probe_cmd update-label-on-old-violator "host PID" kubectl -n $NSB label pod legacy probe=update --dry-run=server
+probe_cmd delete-of-old-violator   admitted kubectl -n $NSB delete pod legacy --dry-run=server
+echo "# the namespaces policy"
+probe_cmd ns-create-privileged     "only p07-09-builds" ns_dry p07-09-new privileged
+probe_cmd ns-label-other-privileged "only p07-09-builds" ns_dry p07-09-other privileged
+echo "# what the policy does not look at: the pinned image with any command, a node name, a priority class, group 0, any token audience"
+probe limit-builder-command        admitted builder '.spec.containers[0].command=["sh","-c","id; sleep 1"]'
+probe limit-nodename               admitted plain   '.spec.nodeName="any-node-name"'
+probe limit-priority-class         admitted plain   '.spec.priorityClassName="system-node-critical"'
+probe limit-group-0                admitted plain   '.spec.securityContext.runAsGroup=0'
+probe limit-projected-token        admitted plain   '.spec.volumes=[{name:"tok", projected:{sources:[{serviceAccountToken:{audience:"https://api.example.test", path:"t"}}]}}] | .spec.containers[0].volumeMounts=[{name:"tok", mountPath:"/tok"}]'
+echo
+left=$(kubectl -n $NSB get pod target target2 -o jsonpath='{.items[*].spec.ephemeralContainers}' 2>/dev/null)
+check "the ephemeral container probes left no ephemeral container on the Pods" test -z "$left"
+echo "# the namespace name label cannot be forged: relabelling another namespace with the builds name changes nothing"
+each <<'CMD'
+kubectl label ns p07-09-other kubernetes.io/metadata.name=p07-09-builds --overwrite
+kubectl get ns p07-09-other -o jsonpath='{.metadata.labels.kubernetes\.io/metadata\.name}{"\n"}'
+CMD
+check "the namespace name label is still the namespace's own" [ "$(kubectl get ns p07-09-other -o jsonpath='{.metadata.labels.kubernetes\.io/metadata\.name}')" = p07-09-other ]
+echo "probes: $N; matched, message included: $MET"
+check "every probe matched its expectation (misses:${MISS:- none})" test -z "$MISS"
+
+echo "# the probe Pods are removed, then a second build: its agent Pod is created with the policy in force"
+each <<'CMD'
+kubectl -n p07-09-builds delete pod legacy target target2 --now --wait=true
+CMD
+wait_until 90 no_pods $NSB
+jpost "$J/job/catalog-ci/build" -o /dev/null -w 'trigger: HTTP %{http_code}\n'
+echo
+wait_until 120 build_n 2
+watch_build 2
+echo
+jcurl "$J/job/catalog-ci/2/consoleText" >console2.txt 2>/dev/null
+each <<'CMD'
+grep -E 'checked out|ok[[:space:]]+github|built: sha256|registry says|Finished:' console2.txt | cut -c1-150
+CMD
+if [ "$BUILD_RESULT" != SUCCESS ]; then echo "--- the end of the build log"; tail -40 console2.txt | cut -c1-200; fi
+echo "# the agent Pod of build 2, as the API server stored it: the fields the policy reads"
+each <<'CMD'
+jq -r 'def v(x; d): x | if . == null then d else . end; "Pod: hostNetwork=\(v(.spec.hostNetwork; false)) hostPID=\(v(.spec.hostPID; false)) hostIPC=\(v(.spec.hostIPC; false)) seccomp=\(v(.spec.securityContext.seccompProfile.type; "unset")) runAsNonRoot=\(v(.spec.securityContext.runAsNonRoot; "unset")) hostPath volumes=\([.spec.volumes[]? | select(.hostPath)] | length)", (.spec.containers[] | "\(.name): image=\(.image | split("@")[1][0:19])... seccomp=\(v(.securityContext.seccompProfile.type; "Pod")) apparmor=\(v(.securityContext.appArmorProfile.type; "none")) escalation=\(v(.securityContext.allowPrivilegeEscalation; "unset")) runAsNonRoot=\(v(.securityContext.runAsNonRoot; "Pod")) drop=\(v(.securityContext.capabilities.drop; []) | join(",")) add=\(v(.securityContext.capabilities.add; []) | join(",") | if . == "" then "none" else . end)")' agent-2.json
+CMD
+podts=$(jq -r .metadata.creationTimestamp agent-2.json)
+bindts=$(kubectl get validatingadmissionpolicybinding p07-09-agent-pods -o jsonpath='{.metadata.creationTimestamp}')
+echo "agent Pod of build 2 created: $podts; policy binding created: $bindts"
+check "build 2 succeeded" [ "$BUILD_RESULT" = SUCCESS ]
+check "the agent Pod of build 2 was created after the policy" [ "$podts" '>' "$bindts" ]
+wait_until 90 no_pods $NSB
+each <<'CMD'
+kubectl -n p07-09-builds get pods
+curl -s -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/bookstore/catalog/tags/list
+CMD
 
 step "operations: back up the controller's home volume, and what the backup holds"
 kubectl -n $NSJ exec j-jenkins-0 -c jenkins -- tar -czf - -C /var/jenkins_home config.xml jobs secrets >jenkins-home.tgz 2>/dev/null
