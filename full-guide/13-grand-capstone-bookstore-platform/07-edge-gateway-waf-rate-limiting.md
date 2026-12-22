@@ -501,8 +501,13 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}
           podSelector: {matchLabels: {app.kubernetes.io/name: envoy-ratelimit}}
       ports: [{port: 6379}]
----
-# in the Deployment's container (image redis 8.12.2-alpine, by digest):
+```
+
+This is the Deployment's container (image redis 8.12.2-alpine, by digest)
+in the script, reduced to its arguments, and it is a fragment, not a
+manifest:
+
+```yaml
 args: [redis-server, --save, "", --appendonly, "no", --protected-mode, "no"]
 ```
 
