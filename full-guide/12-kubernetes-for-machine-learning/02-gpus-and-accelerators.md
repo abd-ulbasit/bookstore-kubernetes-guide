@@ -1739,12 +1739,11 @@ The Pod "huge-pod" is invalid: spec: Forbidden: pod updates may not change field
 
 The second message goes on with a diff of the Pod spec, which is not shown
 here. A template's spec is immutable, and a Pod update may not change its
-`resourceClaims`. The update rule allows only images,
-`activeDeadlineSeconds`, added tolerations and
-`terminationGracePeriodSeconds`. So delete the template and apply the
-corrected one, then recreate the Pod. The lab did the first part and then
-checked the Pod and its claim. The Pod was still `Pending` at 16s, and the
-claim still asked for 100Gi:
+`resourceClaims`. The refusal lists what an ordinary update may change, such
+as container images and added tolerations, and `resourceClaims` is not among
+them. So delete the template and apply the corrected one, then recreate the
+Pod. The lab did the first part and then checked the Pod and its claim. The
+Pod was still `Pending` at 16s, and the claim still asked for 100Gi:
 
 ```bash
 kubectl delete resourceclaimtemplate huge-gpu -n "$NS"
@@ -2009,13 +2008,13 @@ relies on instead.
   created none of these controls.
 - **Pod Security audit output for the driver namespace.** The labels are set
   and shown, and the lab captured no audit log.
-- **The corrected template on the cluster of steps 6a to 6g.** Steps 6i to 6k
-  ran on a fresh cluster, so your claim list and device name will differ.
 - **Correcting a hand-made `ResourceClaim`.** Its spec is immutable in the
   v1.37.0
   [validation source](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/apis/resource/validation/validation.go).
 - **A corrected template under a new name,** with a new Pod that points at it.
   The lab replaced the template under the same name.
+  See the [`ResourceClaimTemplate`
+  reference](https://kubernetes.io/docs/reference/kubernetes-api/resource/resource-claim-template-v1/).
 
 ## How it works under the hood
 
