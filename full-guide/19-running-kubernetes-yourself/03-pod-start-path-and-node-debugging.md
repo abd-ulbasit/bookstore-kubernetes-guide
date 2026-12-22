@@ -234,7 +234,10 @@ into a shell:
 
 A second script, `labs/19-03-exhaustion.sh`, adds steps 20b to 20g and 25b on
 a cluster of its own. They are in the section after step 20, and they define
-their own helpers there.
+their own helpers there. A third script, `labs/19-03-teach.sh`, adds steps
+13b to 13d and 23b to 23g on another cluster of its own. They sit under
+steps 13 and 23, and in them `NS` and `W` name that cluster's namespace and
+worker.
 
 ### Lab header
 
@@ -255,9 +258,9 @@ their own helpers there.
   `security/namespace-exceptions.yaml` with its reason and an expiry of
   2027-06-30.
 - **Script:** [labs/19-03.sh][script] (649 lines).
-- **Evidence:** [evidence/19-03.txt][transcript] (836 lines) is the captured
-  transcript. Lines 1 to 594 record this script, and lines 596 to 836 record
-  the second script, below.
+- **Evidence:** [evidence/19-03.txt][transcript] (1026 lines) is the captured
+  transcript. Lines 1 to 594 record this script, lines 596 to 836 record the
+  second script, below, and lines 839 to 1026 record the third script, below.
 - **Touches:** the kind cluster, one Docker container, `p19-03-mirror`, on
   the `kind` network, and node files that the script removes again (a CNI
   file, a static Pod manifest, a kubelet drop-in). Nothing reaches a cloud
@@ -279,6 +282,16 @@ their own helpers there.
   about 2.5 minutes. The two node containers peaked at 703.6 MiB. At the end
   the script deleted its cluster, and `kind get clusters` printed `No kind
   clusters found.`
+- **Third script:** [labs/19-03-teach.sh][script3] (351 lines), tier A, with
+  its own kind cluster, `p19-03-teach` (one control plane, one worker). Its
+  namespace is also `p19-03-teach`, at `restricted`, with a default-deny
+  NetworkPolicy, and there is no privileged namespace. It needs `docker
+  buildx`, and it refuses a remote engine. It writes
+  `/etc/containerd/certs.d/registry.k8s.io` on its worker and removes it
+  again. It ran on a GitHub-hosted runner, not on the lab host
+  ([run][run-teach]), and its job took about 2.5 minutes. The two node
+  containers read 527.8 MiB and 138.7 MiB in one stats sample taken before the
+  cleanup. That is not a peak, and the memory pressure averages read 0.00.
 
 The lab runs etcd with `unsafe-no-fsync`, because the lab disk may be slow and
 the cluster is disposable. That setting trades durability for speed,
@@ -297,12 +310,15 @@ Every other image is pinned by digest too, with the tag in the table:
 | `python:3.13.18-slim-trixie` | `sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7` |
 | `redis:8.6.10-alpine` | `sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22` |
 | `nginxinc/nginx-unprivileged:1.31.7-alpine` | `sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e` |
+| `registry.k8s.io/pause:3.9` | `sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097` |
 
 The digests were read on the recording host. A tag can move, and a digest
 cannot, so check them again before you rely on them. The digest is the pin,
 and some tags have moved since: on 2026-12-21 `python:3.13.18-alpine` and
 `python:3.13.18-slim-trixie` pointed at newer builds than the digests in the
-table, so a pull by tag returns different content than the table shows.
+table, so a pull by tag returns different content than the table shows. The
+`pause` digest is the third script's, and it was checked against
+registry.k8s.io on 2026-12-23.
 
 Memory and time. Over the run, the two node containers peaked at 1010.7 MiB,
 sampled with a 4 second pause between samples. At the end, the control plane
@@ -1248,11 +1264,140 @@ Do not expect the text `exec format error` in `crictl` or in the events: it is
 only in `kubectl logs`, and the exit code is 255. So the first check is the
 node's architecture against the image's. On a real cluster that is
 `kubectl get node NAME -o jsonpath='{.status.nodeInfo.architecture}'` and
-`docker buildx imagetools inspect IMAGE`. Neither command was run in the lab.
-The fix is a multi-arch image, pinned by its index digest, which lets each
-node pick its own manifest (not run in the lab either). To revert, put the
-arm64 digest back. The [containers and images chapter][p00-02] covers
-manifests and digests.
+`docker buildx imagetools inspect IMAGE`. The lab ran both, the node check in
+step 1b and the digest check in step 13c. With `--raw`, a single-platform
+digest shows `platform: null`, so read its architecture from the config with
+`--format '{{json .Image}}'`. The fix is a multi-arch image pinned by its
+index digest, which lets each node pick its own manifest. Steps 13c and 13d
+show the check and the fix, in the subsection below. The
+[containers and images chapter][p00-02] covers manifests and digests.
+
+#### Reading a digest's architecture, and the fix (steps 13b to 13d)
+
+Steps 13b to 13d come from the third script, `labs/19-03-teach.sh`. It runs
+in its own cluster, `p19-03-teach`, on the same node image as the steps
+above, so here `NS` is `p19-03-teach` and `W` is `p19-03-teach-worker`. On
+this amd64 node, `$WRONG` is the arm64 manifest that `f-arch` pins above, and
+`$BB_INDEX` is the index digest of `busybox:1.36`, which lists one manifest
+for each platform. The same failure, induced on purpose again in step 13b,
+logs the same line:
+
+```bash
+kubectl -n $NS logs f-arch
+```
+
+<!-- gate: output -->
+```
+exec /bin/sleep: exec format error
+```
+
+Reading the architecture comes first. A single-platform manifest does not name
+its platform. Its `platform` field is `null`, and the architecture is in the
+config blob, so the lab asked for the config:
+
+```bash
+docker buildx imagetools inspect --raw $WRONG | jq -c '{mediaType, platform, config: .config.mediaType}'
+```
+
+<!-- gate: output -->
+```
+{"mediaType":"application/vnd.oci.image.manifest.v1+json","platform":null,"config":"application/vnd.oci.image.config.v1+json"}
+```
+
+```bash
+docker buildx imagetools inspect $WRONG --format '{{json .Image}}' | jq -c '{os, architecture}'
+```
+
+<!-- gate: output -->
+```
+{"os":"linux","architecture":"arm64"}
+```
+
+On the node, containerd reads the same config for an image it holds, so no
+registry client is needed:
+
+```bash
+docker exec $W crictl inspecti $WRONG | jq -c '.info.imageSpec | {os, architecture}'
+```
+
+<!-- gate: output -->
+```
+{"os":"linux","architecture":"arm64"}
+```
+
+An index lists one digest for each platform. The filter keeps the amd64 and
+arm64 entries:
+
+```bash
+docker buildx imagetools inspect --raw $BB_INDEX | jq -r '.mediaType, (.manifests[] | select(.platform.architecture == "amd64" or .platform.architecture == "arm64") | .platform.os + "/" + .platform.architecture + " " + .digest)'
+```
+
+<!-- gate: output -->
+```
+application/vnd.oci.image.index.v1+json
+linux/amd64 sha256:b7f3d86d6e84fc17718c48bcde1450807faa2d56704205c697b4bd5df7b9e29f
+linux/arm64 sha256:bd44eb136a95dcc8dc58995e43abc40a413f2e8e3d4a2aae6bccbe94686acb05
+```
+
+The node reports `amd64` (`kubectl get node`, step 1b of the same run), so the
+arm64 binary cannot start on it.
+
+A container's image is one of the few fields of an existing Pod that can
+change ([Pods, pod update and replacement][pod-update]). Setting it to the
+index digest lets the kubelet restart the container in the same Pod, on the
+right manifest:
+
+```bash
+kubectl -n $NS set image pod/f-arch app=$BB_INDEX
+```
+
+<!-- gate: output -->
+```
+pod/f-arch image updated
+```
+
+```bash
+kubectl -n $NS get pod f-arch
+```
+
+<!-- gate: output -->
+```
+NAME     READY   STATUS    RESTARTS     AGE
+f-arch   1/1     Running   3 (3s ago)   19s
+```
+
+RESTARTS was 2 in step 13b and is 3 now. The binary runs on the node's own
+architecture:
+
+```bash
+kubectl -n $NS exec f-arch -- uname -m
+```
+
+<!-- gate: output -->
+```
+x86_64
+```
+
+```bash
+docker exec $W crictl inspecti $BB_INDEX | jq -c '.info.imageSpec | {os, architecture}'
+```
+
+<!-- gate: output -->
+```
+{"os":"linux","architecture":"amd64"}
+```
+
+The script's UID check printed the next line. The Pod was not replaced, so
+the fix changed it in place:
+
+<!-- gate: output -->
+```
+Pod UID: unchanged
+```
+
+Under a Deployment, change the image in the pod template instead. The
+controller then creates new Pods, and each new Pod has its own UID
+([Pods, pod update and replacement][pod-update]).
 
 ### A missing command and a process that exits (step 14)
 
@@ -2928,9 +3073,279 @@ docker start $MIRROR >/dev/null && echo "mirror started again"
 mirror started again
 ```
 
-A mirror that is down does not stop pulls, because `server` is the fallback.
-That also means nothing fails loudly: watch for `trying next host` in
-containerd's journal, as you would watch the mirror's own log.
+A mirror that is down does not stop pulls, while `server` names the real
+registry or is left out, because containerd falls back to that registry. If
+`server` names the mirror, there is no fallback, and the pull fails (steps 23b
+to 23f). With a working fallback nothing fails loudly, so watch for
+`trying next host` in containerd's journal, as you would watch the mirror's
+own log.
+
+#### A wrong server line in hosts.toml (steps 23b to 23f)
+
+This fault is deliberate, and it runs in the `p19-03-teach` cluster of the
+third script. The lab sets `server` and the `[host]` table to the dead
+address `$DEAD`, which is `http://127.0.0.1:5999`. Nothing listens there on
+the node. With `server` dead there is no fallback, so every pull through
+this directory fails. `$HOSTS` is
+`/etc/containerd/certs.d/registry.k8s.io`, and `$PAUSE` is
+`registry.k8s.io/pause` at 3.9, pinned by digest. The image was not on the
+node yet. A cached copy would hide the fault, because the kubelet may use the
+copy it already has.
+
+Note containerd's process ID and start time first, to compare after the fix:
+
+```bash
+docker exec $W systemctl show -p MainPID -p ActiveEnterTimestamp containerd
+```
+
+<!-- gate: output -->
+```
+MainPID=138
+ActiveEnterTimestamp=Tue 2026-12-22 21:47:00 UTC
+```
+
+The lab wrote the file:
+
+```bash
+docker exec -i $W sh -c "mkdir -p $HOSTS && cat > $HOSTS/hosts.toml" <<TOML
+server = "$DEAD"
+
+[host."$DEAD"]
+  capabilities = ["pull", "resolve"]
+TOML
+docker exec $W cat $HOSTS/hosts.toml
+```
+
+<!-- gate: output -->
+```
+server = "http://127.0.0.1:5999"
+
+[host."http://127.0.0.1:5999"]
+  capabilities = ["pull", "resolve"]
+```
+
+Then it started a Pod that pulls the image. The script's namespace enforces
+`restricted`, has a default-deny NetworkPolicy and holds the ServiceAccount
+`p19-03-app`. This is `mirror-pull.yaml`:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mirror-pull
+  namespace: p19-03-teach
+  labels: {app: mirror-pull}
+spec:
+  serviceAccountName: p19-03-app
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: app
+      image: registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097 # pause:3.9
+      command: ["/pause"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+      resources: {requests: {cpu: 10m, memory: 8Mi}, limits: {memory: 64Mi}}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+```
+
+```bash
+kubectl apply -f mirror-pull.yaml
+```
+
+<!-- gate: output -->
+```
+pod/mirror-pull created
+```
+
+```bash
+kubectl -n $NS get pod mirror-pull
+```
+
+<!-- gate: output -->
+```
+NAME          READY   STATUS             RESTARTS   AGE
+mirror-pull   0/1     ImagePullBackOff   0          17s
+```
+
+The Pod events show the same failure. The first event that starts with
+`Failed to pull image` is split here, one cause per line:
+
+```bash
+kubectl -n $NS get events --field-selector involvedObject.name=mirror-pull -o json | jq -r '[.items[].message | select(startswith("Failed to pull image"))][0]' | sed 's/: failed /:\n  failed /g'
+```
+
+<!-- gate: output -->
+```
+Failed to pull image "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097":
+  failed to pull and unpack image "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097":
+  failed to resolve reference "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097":
+  failed to do request: Head "http://127.0.0.1:5999/v2/pause/manifests/sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097?ns=%5BREDACTED%5D": dial tcp 127.0.0.1:5999: connect: connection refused
+```
+
+The error ends in the address that was tried. The same pull on the node fails
+the same way, and the containerd journal names the host it tried:
+
+```bash
+docker exec $W crictl pull $PAUSE 2>&1 | tail -n 1 | sed 's/: failed /:\n  failed /g'
+```
+
+<!-- gate: output -->
+```
+time="2026-12-22T21:48:09Z" level=fatal msg="pulling image:
+  failed to pull and unpack image \"registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097\":
+  failed to resolve reference \"registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097\":
+  failed to do request: Head \"http://127.0.0.1:5999/v2/pause/manifests/sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097?ns=%5BREDACTED%5D\": dial tcp 127.0.0.1:5999: connect: connection refused"
+```
+
+```bash
+docker exec $W journalctl -u containerd --no-pager -o cat | grep 'trying next host' | tail -n 1 | cut -c1-330
+```
+
+<!-- gate: output -->
+```
+time="2026-12-22T21:48:09.792808656Z" level=info msg="trying next host" error="failed to do request: Head \"http://127.0.0.1:5999/v2/pause/blobs/sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097?ns=registry.k8s.io\": dial tcp 127.0.0.1:5999: connect: connection refused" host="127.0.0.1:5999" method=HEAD url
+```
+
+The `?ns=%5BREDACTED%5D` at the end of the URL is containerd's redaction of a
+query value in error text ([sanitize.go][cd-sanitize]). The journal shows the
+value, `registry.k8s.io`, and it names the host that was tried,
+`127.0.0.1:5999`.
+
+`ctr` reads `hosts.toml` only when it is given `--hosts-dir`. This is the
+trap. The lab ran `ctr` both ways, removed the test image, and ran
+`crictl pull` again:
+
+```bash
+docker exec $W ctr -n p19-03-scratch images pull --hosts-dir /etc/containerd/certs.d $PAUSE 2>&1 | tail -n 1 | cut -c1-400
+```
+
+<!-- gate: output -->
+```
+ctr: failed to resolve image: failed to do request: Head "http://127.0.0.1:5999/v2/pause/manifests/sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097?ns=registry.k8s.io": dial tcp 127.0.0.1:5999: connect: connection refused
+```
+
+```bash
+docker exec $W ctr -n p19-03-scratch images pull $PAUSE >/dev/null 2>&1 && echo "ctr without --hosts-dir: pulled"
+```
+
+<!-- gate: output -->
+```
+ctr without --hosts-dir: pulled
+```
+
+```bash
+docker exec $W ctr -n p19-03-scratch images rm --sync $PAUSE
+```
+
+<!-- gate: output -->
+```
+registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097
+```
+
+```bash
+docker exec $W crictl pull $PAUSE >/dev/null 2>&1 && echo "crictl pull: works" || echo "crictl pull: still fails"
+```
+
+<!-- gate: output -->
+```
+crictl pull: still fails
+```
+
+With `--hosts-dir`, `ctr` fails the way the kubelet does. Without it, `ctr`
+skips `hosts.toml` and pulls from `registry.k8s.io` directly, so a plain `ctr`
+pull can pass while the kubelet fails. `crictl pull` goes through the CRI, as
+the kubelet does, so use it to reproduce the kubelet's pull.
+
+The fix changes the `server` line and nothing else. The lab did not restart
+containerd, because a change under the directory needs none
+([hosts.md][cd-hosts]). The next pull worked, and the PID and start time are
+the ones noted above:
+
+```bash
+docker exec $W sed -i 's|^server = .*|server = "https://registry.k8s.io"|' $HOSTS/hosts.toml
+docker exec $W cat $HOSTS/hosts.toml
+docker exec $W crictl pull $PAUSE
+docker exec $W systemctl show -p MainPID -p ActiveEnterTimestamp containerd
+```
+
+<!-- gate: output -->
+```
+server = "https://registry.k8s.io"
+
+[host."http://127.0.0.1:5999"]
+  capabilities = ["pull", "resolve"]
+Image is up to date for sha256:e6f1816883972d4be47bd48879a08919b96afcd344132622e4d444987919323c
+MainPID=138
+ActiveEnterTimestamp=Tue 2026-12-22 21:47:00 UTC
+
+containerd PID: unchanged (138)
+```
+
+The `[host]` table still names the dead address. containerd tries it first,
+fails, and moves on to `server`, so the journal still shows the failed attempt
+before the pull succeeds. `$FIXED` is the node's time in epoch seconds, taken
+just before the fix:
+
+```bash
+docker exec $W journalctl -u containerd --since "@$FIXED" --no-pager -o cat | grep -E 'trying next host|PullImage' | cut -c1-260
+```
+
+<!-- gate: output -->
+```
+time="2026-12-22T21:48:12.669875136Z" level=info msg="PullImage \"registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097\""
+time="2026-12-22T21:48:12.670987549Z" level=info msg="trying next host" error="failed to do request: Head \"http://127.0.0.1:5999/v2/pause/manifests/sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097?ns=registry.k8s.io\": dial tcp 127.0.0.
+time="2026-12-22T21:48:12.936287226Z" level=info msg="PullImage \"registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097\" returns image reference \"sha256:e6f1816883972d4be47bd48879a08919b96afcd344132622e4d444987919323c\
+```
+
+A clean file would drop the `[host]` table too. The lab kept it, so each pull
+still tries the dead address first. Deleting the `server` line instead should
+also work, because containerd then uses the image's own registry namespace
+([hosts.md][cd-hosts]). The lab did not run that.
+
+The Pod recovered without any change to it. The manual `crictl pull` had put
+the image on the node, so the kubelet's next attempt found it:
+
+```bash
+kubectl -n $NS get pod mirror-pull
+```
+
+<!-- gate: output -->
+```
+NAME          READY   STATUS    RESTARTS   AGE
+mirror-pull   1/1     Running   0          31s
+```
+
+```bash
+ev mirror-pull | tail -n 3 | cut -c1-200
+```
+
+<!-- gate: output -->
+```
+Normal | Pulled | kubelet | Container image "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097" already present on machine and can be accessed by the pod
+Normal | Created | kubelet | Container created
+Normal | Started | kubelet | Container started
+```
+
+Without that pull, the kubelet would retry on its own. Its back-off grows to
+300 seconds at most ([images][images]), so the wait could be that long. The
+lab did not time it, and the mirror was still dead throughout.
+
+Step 23g removes the directory that the lab wrote. The script then deletes
+its namespace and cluster:
+
+```bash
+docker exec $W rm -r $HOSTS
+```
 
 ### Serial and parallel image pulls (steps 24 to 24c)
 
@@ -3240,6 +3655,11 @@ containerd resolves a registry through a directory named after the host. A
 - Hosts are tried in the order listed, and `server` is used last. If a host
   fails, containerd moves to the next entry. Step 23 showed the `trying next
   host` line for the mirror.
+- If `server` names the mirror, nothing is left to fall back to, and steps 23b
+  to 23f show the pull failing. If `server` is left out, containerd uses the
+  image's own registry namespace.
+- `ctr` reads `hosts.toml` only with `--hosts-dir`. Without it, `ctr` skips
+  the file (step 23d).
 - A change under the directory takes effect without a restart of containerd.
 - If no registry-specific options are set, `config_path` defaults to
   `/etc/containerd/certs.d:/etc/docker/certs.d` ([registry
@@ -3292,7 +3712,8 @@ containerd resolves a registry through a directory named after the host. A
 > `imagePullPolicy: Always`, the kubelet asks the runtime to pull the image
 > each time it starts a container ([images page][images]), so a mirror and its
 > fallback sit in that path on every start. Watch for `trying next host` in
-> containerd's journal, because a dead mirror does not fail the pull.
+> containerd's journal, because a dead mirror does not fail the pull while
+> `server` names the upstream (steps 23b to 23f).
 
 > **In production: image garbage collection and disk.** When the disk fills,
 > image garbage collection decides what the kubelet removes. Size the disk for
@@ -3347,9 +3768,15 @@ makes no claim about how they behave on the lab node.
 - **CRI-O as the runtime.** `crictl` works with it, and the kind node runs
   containerd only, so nothing here is verified on CRI-O ([crictl
   reference][crictl-ref]).
-- **A multi-arch image as the fix for `exec format error`.** Described in step
-  13 and in the production notes, and not run. `docker buildx imagetools
-  inspect` shows the platforms behind an index digest.
+- **A `server` line left out.** Described in step 23e and in "Resolving the
+  image", and not run. containerd then uses the image's own registry
+  namespace ([hosts.md][cd-hosts]).
+- **The kubelet's own retry after the `hosts.toml` fix.** The `mirror-pull`
+  Pod recovered from the image that the manual `crictl pull` had stored. The
+  300-second back-off limit is from the [images page][images] and was not
+  timed.
+- **The third script on arm64, macOS or a small machine.** It was recorded
+  only on an amd64 runner.
 - **Per-Pod PID limit.** `spec.resources.limits.pids`, stated under step 20e
   above. Not run.
 - **KEP-5758, per-container ulimits.** Alpha since v1.38, behind the
@@ -3395,6 +3822,17 @@ crictl inspect CONTAINER_ID | jq -c '.status | {state, reason, exitCode, message
 crictl logs CONTAINER_ID
 crictl pull IMAGE@sha256:DIGEST
 crictl info | jq -r '.status.conditions[] | [.type, .status] | @tsv'
+```
+
+Images and hosts, from steps 13c, 13d and 23b to 23e:
+
+```sh
+docker buildx imagetools inspect IMAGE@sha256:DIGEST --format '{{json .Image}}'
+docker buildx imagetools inspect --raw IMAGE@sha256:INDEX
+crictl inspecti IMAGE | jq -c '.info.imageSpec | {os, architecture}'
+kubectl -n NS set image pod/POD CONTAINER=IMAGE@sha256:INDEX
+ctr -n SCRATCH_NS images pull --hosts-dir /etc/containerd/certs.d IMAGE@sha256:DIGEST
+cat /etc/containerd/certs.d/REGISTRY/hosts.toml
 ```
 
 What the container really got, and which namespaces it joined:
@@ -3469,6 +3907,8 @@ Checklist before you debug a node:
 - [ ] You read `crictl ps -a` before you assume a container exists.
 - [ ] You read the Pod events for the failing step, not only the status.
 - [ ] Images for a mixed-architecture pool are pinned by index digest.
+- [ ] In `hosts.toml`, `server` names the real registry (or is left out),
+      not the mirror.
 - [ ] You delete the debug Pod when you are done, and any capture with it.
 - [ ] You read `pids.events` and `/proc/PID/limits` before you raise a limit,
       and for "too many open files" you also check `fs.inotify.max_user_instances`.
@@ -3509,7 +3949,10 @@ Checklist before you debug a node:
    pull and the create succeeded. The message is only in `kubectl logs`, and
    `crictl inspect` shows `Error`, exit 255 and an empty message. Check the
    node's architecture against the image's: the image was a single-platform
-   manifest for the other CPU (step 13).
+   manifest for the other CPU (step 13). Read the architecture with
+   `crictl inspecti` on the node, or with `docker buildx imagetools inspect
+   --format '{{json .Image}}'`, and set the image to the index digest (steps
+   13c and 13d).
 
    </details>
 
@@ -3547,17 +3990,34 @@ Checklist before you debug a node:
    <details><summary>Show answer</summary>
 
    containerd logs `trying next host` for the mirror and falls back to the
-   `server` line (registry-1.docker.io; on the lab host a local cache may have
-   answered), so the pull succeeds (step 23). The OCI distribution spec says
-   a client should check fetched bytes against the requested digest, so a
-   fallback should not be able to substitute different content, though the
-   lab did not serve a wrong blob to test it. The digest protects integrity and not availability: if the
-   upstream is also unreachable the pull fails, and a copy in a registry you
-   control is the remedy.
+   `server` line when `server` names the upstream (registry-1.docker.io; on
+   the lab host a local cache may have answered), so the pull succeeds (step
+   23). If `server` names the mirror, there is no fallback, and the pull fails
+   (steps 23b to 23f). The OCI distribution spec says a client should check
+   fetched bytes against the requested digest, so a fallback should not be
+   able to substitute different content, though the lab did not serve a
+   wrong blob to test it. The digest protects integrity and not availability:
+   if the upstream is also unreachable the pull fails, and a copy in a
+   registry you control is the remedy.
 
    </details>
 
-7. **With the kubelet's defaults, why does the third Pod's pull report a much
+7. **A new `hosts.toml` is in place, and every Pod that has to pull a
+   `registry.k8s.io` image goes `ImagePullBackOff`, naming your mirror.
+   `ctr images pull` works on the node. Why? What do you change, and do you
+   restart containerd?**
+   <details><summary>Show answer</summary>
+
+   `server` names the dead mirror, so no fallback is left (steps 23b and 23c).
+   `ctr` ignored `hosts.toml` because it ran without `--hosts-dir`, so its
+   success says nothing about the kubelet's path (step 23d). Change the
+   `server` line to the real registry, and check it with `crictl pull`. No
+   restart is needed, because containerd reads the directory again on the next
+   pull (step 23e).
+
+   </details>
+
+8. **With the kubelet's defaults, why does the third Pod's pull report a much
    longer time "including waiting", and what is the config change and its
    failure mode?**
    <details><summary>Show answer</summary>
@@ -3571,7 +4031,7 @@ Checklist before you debug a node:
 
    </details>
 
-8. **A service's logs say `Resource temporarily unavailable` from `fork`, yet
+9. **A service's logs say `Resource temporarily unavailable` from `fork`, yet
    the Pod is Running and the node has PIDs to spare. Which limit, where is
    it set, and what shows it hit?**
    <details><summary>Show answer</summary>
@@ -3588,19 +4048,19 @@ Checklist before you debug a node:
 
    </details>
 
-9. **A log search for `Too many open files` finds the error in one Pod and
-   misses it in another that hit the same limit. Why, and what should the
-   search use?**
-   <details><summary>Show answer</summary>
+10. **A log search for `Too many open files` finds the error in one Pod and
+    misses it in another that hit the same limit. Why, and what should the
+    search use?**
+    <details><summary>Show answer</summary>
 
-   Errno 24 (`EMFILE`) has no fixed text. glibc prints `Too many open files`
-   and musl prints `No file descriptors available` (step 20f). Search for the
-   errno or for both strings. `EMFILE` is the per-process limit, and the
-   system-wide limit is `ENFILE`. `EMFILE` also comes from `inotify_init` when
-   `fs.inotify.max_user_instances` is hit, and raising `nofile` does not fix
-   that one: read `/proc/PID/limits` first, then the inotify limit.
+    Errno 24 (`EMFILE`) has no fixed text. glibc prints `Too many open files`
+    and musl prints `No file descriptors available` (step 20f). Search for the
+    errno or for both strings. `EMFILE` is the per-process limit, and the
+    system-wide limit is `ENFILE`. `EMFILE` also comes from `inotify_init` when
+    `fs.inotify.max_user_instances` is hit, and raising `nofile` does not fix
+    that one: read `/proc/PID/limits` first, then the inotify limit.
 
-   </details>
+    </details>
 
 ## Further reading
 
@@ -3633,6 +4093,8 @@ Checklist before you debug a node:
 - [KEP-5758][kep-5758] and [the kubelet configuration
   file][kubelet-config-file]: the Alpha ulimits proposal and the drop-in
   directory.
+- [docker buildx imagetools inspect][imagetools]: `--raw` for the manifest,
+  and `--format` with `.Image` for the config.
 
 [p00-02]: ../00-foundations/02-containers-and-images.md
 [p00-05]: ../00-foundations/05-node-components.md
@@ -3647,6 +4109,7 @@ Checklist before you debug a node:
 [script]: ../examples/security-lab/labs/19-03.sh
 [transcript]: ../examples/security-lab/evidence/19-03.txt
 [script2]: ../examples/security-lab/labs/19-03-exhaustion.sh
+[script3]: ../examples/security-lab/labs/19-03-teach.sh
 [run-exh]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50848781149
 [k8s-pid-limits]: https://kubernetes.io/docs/concepts/policy/pid-limiting/
 [k8s-sysctl]: https://kubernetes.io/docs/tasks/administer-cluster/sysctl-cluster/
@@ -3654,6 +4117,7 @@ Checklist before you debug a node:
 [cadvisor-prom]: https://github.com/google/cadvisor/blob/master/docs/storage/prometheus.md
 [t-0207]: ../02-networking/07-service-data-path.md#threats-and-controls
 [run-exh-1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50837962920
+[run-teach]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51178138583
 [man-fork]: https://man7.org/linux/man-pages/man2/fork.2.html
 [man-open]: https://man7.org/linux/man-pages/man2/open.2.html
 [man-inotify]: https://man7.org/linux/man-pages/man7/inotify.7.html
@@ -3668,6 +4132,9 @@ Checklist before you debug a node:
 [kl-cm-137]: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.37.2/pkg/kubelet/cm/pod_container_manager_linux.go
 [cni-spec]: https://raw.githubusercontent.com/containernetworking/cni/main/SPEC.md
 [images]: https://kubernetes.io/docs/concepts/containers/images/
+[pod-update]: https://kubernetes.io/docs/concepts/workloads/pods/#pod-update-and-replacement
+[cd-sanitize]: https://raw.githubusercontent.com/containerd/containerd/v2.3.4/internal/cri/util/sanitize.go
+[imagetools]: https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/
 [oci-dist]: https://raw.githubusercontent.com/opencontainers/distribution-spec/main/spec.md
 [static]: https://kubernetes.io/docs/concepts/workloads/pods/static-pods/
 [kubelet-types]: https://raw.githubusercontent.com/kubernetes/kubernetes/master/staging/src/k8s.io/kubelet/config/v1beta1/types.go
