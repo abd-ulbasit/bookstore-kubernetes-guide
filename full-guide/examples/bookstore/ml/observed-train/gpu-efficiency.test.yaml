@@ -1,0 +1,39 @@
+# Unit tests for gpu-efficiency.rules.yml.
+# promtool test rules gpu-efficiency.test.yaml
+rule_files:
+  - gpu-efficiency.rules.yml
+evaluation_interval: 5s
+tests:
+  - name: an idle GPU held by a Pod that requested it fires, and a busy one, an unheld one and an unrequested one do not
+    interval: 5s
+    input_series:
+      - series: 'DCGM_FI_DEV_GPU_UTIL_RATIO{gpu="0",hostname="node-a",namespace="team-a",pod="notebook-1"}'
+        values: '0.9x12 0.01x87'
+      - series: 'DCGM_FI_DEV_GPU_UTIL_RATIO{gpu="1",hostname="node-a",namespace="team-a",pod="train-1"}'
+        values: '0.9x99'
+      - series: 'DCGM_FI_DEV_GPU_UTIL_RATIO{gpu="2",hostname="node-a"}'
+        values: '0x99'
+      - series: 'DCGM_FI_DEV_GPU_UTIL_RATIO{gpu="3",hostname="node-a",namespace="team-b",pod="sidecar-1"}'
+        values: '0x99'
+      - series: 'kube_pod_container_resource_requests{namespace="team-a",pod="notebook-1",container="main",resource="nvidia_com_gpu",unit="integer"}'
+        values: '1x99'
+      - series: 'kube_pod_container_resource_requests{namespace="team-a",pod="train-1",container="main",resource="nvidia_com_gpu",unit="integer"}'
+        values: '1x99'
+      - series: 'kube_pod_container_resource_requests{namespace="team-b",pod="sidecar-1",container="main",resource="cpu",unit="core"}'
+        values: '0.5x99'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: GPUAllocatedIdle
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: GPUAllocatedIdle
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              gpu: 0
+              hostname: node-a
+              namespace: team-a
+              pod: notebook-1
+            exp_annotations:
+              summary: GPU 0 held by team-a/notebook-1 has been idle.
+              runbook: Ask the owner; for a notebook the culler (12.05) stops it, for a batch Pod check its quota and its input.

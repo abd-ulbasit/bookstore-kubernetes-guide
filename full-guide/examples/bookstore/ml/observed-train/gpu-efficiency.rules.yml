@@ -1,0 +1,28 @@
+# The allocated-but-idle rule (chapter 12.24), in the terms of dcgm-exporter 4.9.0
+# and later (DCGM_FI_DEV_GPU_UTIL_RATIO is a 0 to 1 ratio there; before 4.9.0 the
+# series was DCGM_FI_DEV_GPU_UTIL, in percent). Unit-tested in
+# gpu-efficiency.test.yaml.
+#
+# The exporter's `namespace` and `pod` labels name the Pod that holds the GPU
+# (a real exporter adds them with its Kubernetes mapping; the lab's stub gets
+# them from a relabel rule). kube-state-metrics' kube_pod_container_resource_requests
+# says which Pods ask for a GPU at all. The join keeps a GPU that is both idle and
+# held by a Pod that requested it. An idle GPU that no Pod holds is capacity, not a
+# waste to chase; chapter 12.12's rules cover a GPU that went missing.
+#
+# What the alert drives: the notebook culler (12.05) for a notebook, a Kueue quota
+# or a ticket to the owner for a batch Pod. The window is scaled for the lab.
+groups:
+  - name: gpu-efficiency
+    rules:
+      - alert: GPUAllocatedIdle
+        expr: |
+          (avg_over_time(DCGM_FI_DEV_GPU_UTIL_RATIO[2m]) < 0.05)
+          and on (namespace, pod)
+          (sum by (namespace, pod) (kube_pod_container_resource_requests{resource="nvidia_com_gpu"}) > 0)
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: GPU {{ $labels.gpu }} held by {{ $labels.namespace }}/{{ $labels.pod }} has been idle.
+          runbook: Ask the owner; for a notebook the culler (12.05) stops it, for a batch Pod check its quota and its input.

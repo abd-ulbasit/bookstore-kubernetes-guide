@@ -1,0 +1,429 @@
+# Unit tests for training-alerts.rules.yml. Time starts at 0 and a scrape arrives every 5 s; every fault starts at 60 s.
+# promtool test rules training-alerts.test.yaml
+rule_files:
+  - training-alerts.rules.yml
+evaluation_interval: 5s
+tests:
+  - name: one rank that computes five times as long fires TrainStraggler for that rank only
+    interval: 5s
+    input_series:
+      - series: 'train_steps_total{job="train",rank="0"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="data"}'
+        values: '0+0.5x12 6.166+0.166x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="compute"}'
+        values: '0+2.5x12 30.83+0.83x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="communicate"}'
+        values: '0+2x12 27.98+3.98x86'
+      - series: 'train_steps_total{job="train",rank="1"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="data"}'
+        values: '0+0.5x12 6.166+0.166x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="compute"}'
+        values: '0+2.5x12 34.15+4.15x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="communicate"}'
+        values: '0+2x12 24.66+0.66x86'
+      - series: 'train_steps_total{job="train",rank="2"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="data"}'
+        values: '0+0.5x12 6.166+0.166x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="compute"}'
+        values: '0+2.5x12 30.83+0.83x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="communicate"}'
+        values: '0+2x12 27.98+3.98x86'
+      - series: 'train_world_size{job="train",rank="0"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="0"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="0"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="0"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="1"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="1"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="1"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="1"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="2"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="2"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="2"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="2"}'
+        values: '20x99'
+    alert_rule_test:
+      - eval_time: 70s
+        alertname: TrainStraggler
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TrainStraggler
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: train
+              rank: 1
+            exp_annotations:
+              summary: Rank 1 computes 5 times as long per step as the median rank.
+      - eval_time: 2m
+        alertname: TrainCommunicationBound
+        exp_alerts: []
+  - name: every rank in the all-reduce, all computing alike, fires TrainCommunicationBound and not TrainStraggler
+    interval: 5s
+    input_series:
+      - series: 'train_steps_total{job="train",rank="0"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="data"}'
+        values: '0+0.5x12 6.166+0.166x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="compute"}'
+        values: '0+2.5x12 30.83+0.83x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="communicate"}'
+        values: '0+2x12 27.98+3.98x86'
+      - series: 'train_steps_total{job="train",rank="1"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="data"}'
+        values: '0+0.5x12 6.166+0.166x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="compute"}'
+        values: '0+2.5x12 30.83+0.83x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="communicate"}'
+        values: '0+2x12 27.98+3.98x86'
+      - series: 'train_steps_total{job="train",rank="2"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="data"}'
+        values: '0+0.5x12 6.166+0.166x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="compute"}'
+        values: '0+2.5x12 30.83+0.83x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="communicate"}'
+        values: '0+2x12 27.98+3.98x86'
+      - series: 'train_world_size{job="train",rank="0"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="0"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="0"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="0"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="1"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="1"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="1"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="1"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="2"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="2"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="2"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="2"}'
+        values: '20x99'
+    alert_rule_test:
+      - eval_time: 70s
+        alertname: TrainCommunicationBound
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TrainCommunicationBound
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: train
+            exp_annotations:
+              summary: Ranks of train spend most of each step in the all-reduce, and all compute alike.
+      - eval_time: 2m
+        alertname: TrainStraggler
+        exp_alerts: []
+  - name: a long data phase on every rank fires TrainInputBound
+    interval: 5s
+    input_series:
+      - series: 'train_steps_total{job="train",rank="0"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="data"}'
+        values: '0+0.5x12 9.49+3.49x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="compute"}'
+        values: '0+2.5x12 30.83+0.83x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="communicate"}'
+        values: '0+2x12 24.66+0.66x86'
+      - series: 'train_steps_total{job="train",rank="1"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="data"}'
+        values: '0+0.5x12 9.49+3.49x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="compute"}'
+        values: '0+2.5x12 30.83+0.83x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="communicate"}'
+        values: '0+2x12 24.66+0.66x86'
+      - series: 'train_steps_total{job="train",rank="2"}'
+        values: '0+50x12 616.6+16.6x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="data"}'
+        values: '0+0.5x12 9.49+3.49x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="compute"}'
+        values: '0+2.5x12 30.83+0.83x86'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="communicate"}'
+        values: '0+2x12 24.66+0.66x86'
+      - series: 'train_world_size{job="train",rank="0"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="0"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="0"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="0"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="1"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="1"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="1"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="1"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="2"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="2"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="2"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="2"}'
+        values: '20x99'
+    alert_rule_test:
+      - eval_time: 70s
+        alertname: TrainInputBound
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TrainInputBound
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: train
+            exp_annotations:
+              summary: Ranks of train wait for input for 70.08% of each step.
+  - name: a step counter that stops on every rank fires TrainNoProgress, and one that crawls does not
+    interval: 5s
+    input_series:
+      - series: 'train_steps_total{job="train",rank="0"}'
+        values: '0+50x12 600x87'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="data"}'
+        values: '0+0.5x12 6x87'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="compute"}'
+        values: '0+2.5x12 30x87'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="communicate"}'
+        values: '0+2x12 24x87'
+      - series: 'train_steps_total{job="train",rank="1"}'
+        values: '0+50x12 600x87'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="data"}'
+        values: '0+0.5x12 6x87'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="compute"}'
+        values: '0+2.5x12 30x87'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="communicate"}'
+        values: '0+2x12 24x87'
+      - series: 'train_steps_total{job="train",rank="2"}'
+        values: '0+50x12 600x87'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="data"}'
+        values: '0+0.5x12 6x87'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="compute"}'
+        values: '0+2.5x12 30x87'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="communicate"}'
+        values: '0+2x12 24x87'
+      - series: 'train_world_size{job="train",rank="0"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="0"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="0"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="0"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="1"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="1"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="1"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="1"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="2"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="2"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="2"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="2"}'
+        values: '20x99'
+      - series: 'train_steps_total{job="slow",rank="0"}'
+        values: '0+1x99'
+      - series: 'train_steps_total{job="slow",rank="1"}'
+        values: '0+1x99'
+    alert_rule_test:
+      - eval_time: 70s
+        alertname: TrainNoProgress
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: TrainNoProgress
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: train
+            exp_annotations:
+              summary: No rank of train has finished a step for 30 s.
+  - name: a rank that stops answering fires TrainRankScrapeFailing, and its missing series TrainRankMissing
+    interval: 5s
+    input_series:
+      - series: 'train_steps_total{job="train",rank="0"}'
+        values: '0+50x12 650+50x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="data"}'
+        values: '0+0.5x12 6.5+0.5x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="compute"}'
+        values: '0+2.5x12 32.5+2.5x86'
+      - series: 'train_phase_seconds_total{job="train",rank="0",phase="communicate"}'
+        values: '0+2x12 26+2x86'
+      - series: 'train_steps_total{job="train",rank="1"}'
+        values: '0+50x12 650+50x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="data"}'
+        values: '0+0.5x12 6.5+0.5x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="compute"}'
+        values: '0+2.5x12 32.5+2.5x86'
+      - series: 'train_phase_seconds_total{job="train",rank="1",phase="communicate"}'
+        values: '0+2x12 26+2x86'
+      - series: 'train_steps_total{job="train",rank="2"}'
+        values: '0+50x12 stale'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="data"}'
+        values: '0+0.5x12 stale'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="compute"}'
+        values: '0+2.5x12 stale'
+      - series: 'train_phase_seconds_total{job="train",rank="2",phase="communicate"}'
+        values: '0+2x12 stale'
+      - series: 'train_world_size{job="train",rank="0"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="0"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="0"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="0"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="1"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="1"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="1"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="1"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="2"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="2"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="2"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="2"}'
+        values: '20x99'
+      - series: 'up{job="train",instance="10.244.0.12:9100",pod="rank-2"}'
+        values: '1x12 0x87'
+      - series: 'up{job="train",instance="10.244.0.10:9100",pod="rank-0"}'
+        values: '1x99'
+    alert_rule_test:
+      - eval_time: 70s
+        alertname: TrainRankScrapeFailing
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TrainRankScrapeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: train
+              instance: 10.244.0.12:9100
+              pod: rank-2
+            exp_annotations:
+              summary: rank-2 of train does not answer its scrape.
+      - eval_time: 2m
+        alertname: TrainRankMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: train
+            exp_annotations:
+              summary: Only 2 ranks of train report; it was started with more.
+  - name: a checkpoint that is more than three intervals old fires TrainCheckpointStale
+    interval: 5s
+    input_series:
+      - series: 'train_checkpoint_last_success_timestamp_seconds{job="train",rank="0"}'
+        values: '0+5x12 60x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="0"}'
+        values: '20x99'
+    alert_rule_test:
+      - eval_time: 100s
+        alertname: TrainCheckpointStale
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: TrainCheckpointStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: train
+            exp_annotations:
+              summary: The newest checkpoint of train is 2m 0s old.
+  - name: a job whose steps run at a fifth of the reference rate falls under the goodput floor
+    interval: 5s
+    input_series:
+      - series: 'train_steps_total{job="train",rank="0"}'
+        values: '0+50x12 610+10x86'
+      - series: 'train_reference_step_seconds{job="train",rank="0"}'
+        values: '0.1x99'
+    alert_rule_test:
+      - eval_time: 70s
+        alertname: TrainGoodputLow
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TrainGoodputLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: train
+            exp_annotations:
+              summary: Training goodput of train is 20%, under the 50% floor.
+    promql_expr_test:
+      - expr: job:train_goodput:ratio
+        eval_time: 40s
+        exp_samples:
+          - labels: 'job:train_goodput:ratio{job="train"}'
+            value: 1
+  - name: the MFU rule divides the FLOP/s the ranks achieve by the peak they measured
+    interval: 5s
+    input_series:
+      - series: 'train_samples_total{job="train",rank="0"}'
+        values: '0+25600x99'
+      - series: 'train_samples_total{job="train",rank="1"}'
+        values: '0+25600x99'
+      - series: 'train_samples_total{job="train",rank="2"}'
+        values: '0+25600x99'
+      - series: 'train_world_size{job="train",rank="0"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="0"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="0"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="0"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="1"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="1"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="1"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="1"}'
+        values: '20x99'
+      - series: 'train_world_size{job="train",rank="2"}'
+        values: '3x99'
+      - series: 'train_flops_per_sample{job="train",rank="2"}'
+        values: '12598272x99'
+      - series: 'train_peak_flops_per_second{job="train",rank="2"}'
+        values: '91000000000x99'
+      - series: 'train_checkpoint_interval_seconds{job="train",rank="2"}'
+        values: '20x99'
+    promql_expr_test:
+      - expr: job:train_mfu:ratio
+        eval_time: 40s
+        exp_samples:
+          - labels: 'job:train_mfu:ratio{job="train"}'
+            value: 0.7088258531868132
