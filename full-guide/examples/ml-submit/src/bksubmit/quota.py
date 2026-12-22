@@ -24,7 +24,8 @@ def limits(cq):
     judged against the flavors of the group that covers it, never against another group's
     (cpu and memory usually sit in one group and nvidia.com/gpu in another). A missing
     borrowingLimit means the cohort decides: the most this queue could hold is not known
-    from here, and the check must not refuse on it.
+    from here, and the check must not refuse on it (`check` treats a queue with no
+    cohortName differently: it has nobody to borrow from).
     """
     out = []
     for group in cq.get("spec", {}).get("resourceGroups", []):
@@ -39,14 +40,23 @@ def limits(cq):
     return out
 
 
-def _over(want, res):
-    """What keeps this flavor from ever holding the gang's requests: a list of problems."""
+def _over(want, res, cohort=True):
+    """What keeps this flavor from ever holding the gang's requests: a list of problems.
+
+    Without a cohort a queue cannot borrow, so a missing borrowingLimit is a limit of zero.
+    """
     problems = []
     for name, value in want.items():
         if name not in res:
             problems.append(f"{name}: not covered by this flavor")
             continue
         nominal, borrow = res[name]
+        if borrow is None and not cohort:
+            if value > nominal:
+                problems.append(
+                    f"{name}: asks {fmt(name, value)}, the most this queue can hold is "
+                    f"{fmt(name, nominal)} (nominal; the queue has no cohort to borrow from)")
+            continue
         if borrow is not None and value > nominal + borrow:
             problems.append(
                 f"{name}: asks {fmt(name, value)}, the most this queue can hold is "
@@ -64,6 +74,7 @@ def check(total, cq):
     the group covers, as Kueue assigns one flavor per group.
     """
     groups = limits(cq)
+    cohort = bool(cq.get("spec", {}).get("cohortName"))
     if not groups:
         return False, ["the ClusterQueue has no resource groups"]
     covered = {name for flavors in groups for res in flavors.values() for name in res}
@@ -76,7 +87,7 @@ def check(total, cq):
             continue
         failed = []
         for flavor, res in flavors.items():
-            problems = _over(want, res)
+            problems = _over(want, res, cohort)
             if not problems:
                 chosen.append(flavor)
                 break

@@ -129,8 +129,14 @@ def explain(wl, cq=None, lq=None, jobset=None, known=None):
         return Verdict("finished", c["Finished"]["reason"], "finished: " + c["Finished"]["message"],
                        details, "nothing to do")
     if wl["spec"].get("active") is False:
+        if "Evicted" in c:
+            # Kueue's own reason says who or what deactivated it (a person, a PodsReady
+            # timeout, a rejected check); the researcher's Role cannot read more than this.
+            details.append(("kueue says", f"{c['Evicted'].get('reason', 'Evicted')}: "
+                                          f"{c['Evicted'].get('message', '')}".rstrip(": ")))
         return Verdict("stopped", "Deactivated", "deactivated: spec.active is false, so Kueue "
-                       "will not admit it", details, "set spec.active back to true to requeue it")
+                       "will not admit it", details, "ask the platform team to set spec.active "
+                       "back to true (your Role cannot), or delete the JobSet and submit it again")
     q = queue_lines(cq)
     if q:
         details.append(("queue", q))

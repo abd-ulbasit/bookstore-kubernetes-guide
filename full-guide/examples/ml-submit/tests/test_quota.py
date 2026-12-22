@@ -36,6 +36,19 @@ def test_without_a_borrowing_limit_the_cohort_decides_and_the_check_does_not_ref
     assert ok
 
 
+def test_a_queue_with_no_cohort_cannot_borrow_so_a_missing_limit_means_nominal_only():
+    ok, lines = quota.check(total("2"), cluster_queue("1", None, cohort=None))
+    assert not ok
+    assert lines == ["cpu: asks 2, the most this queue can hold is 1 "
+                     "(nominal; the queue has no cohort to borrow from)"]
+    assert quota.check(total("1"), cluster_queue("1", None, cohort=None))[0]
+
+
+def test_a_queue_with_no_cohort_still_honours_an_explicit_borrowing_limit_as_written():
+    ok, _ = quota.check(total("1.5"), cluster_queue("1", "500m", cohort=None))
+    assert ok
+
+
 def test_a_resource_the_queue_does_not_cover_is_a_problem():
     ok, lines = quota.check({"cpu": Decimal(1), "example.com/gpu": Decimal(1)}, cluster_queue())
     assert not ok and "example.com/gpu: not covered" in lines[0]

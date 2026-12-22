@@ -26,6 +26,20 @@ def listed(list_fn):
     return call
 
 
+class _Unreadable:
+    """What cluster_queue returns when the API says 403: the queue may exist, this identity
+    cannot read it. Falsy, so code that only wants the queue's data can test `if cq`."""
+
+    def __bool__(self):
+        return False
+
+    def __repr__(self):
+        return "UNREADABLE"
+
+
+UNREADABLE = _Unreadable()
+
+
 class Kueue:
     """The reads submit and why make. `co` is a CustomObjectsApi, or a fake with its methods."""
 
@@ -59,7 +73,15 @@ class Kueue:
                           "localqueues")
 
     def cluster_queue(self, name):
-        return self._get(self.co.get_cluster_custom_object, GROUP, VERSION, "clusterqueues", name)
+        """The ClusterQueue, None if it does not exist (404), UNREADABLE if this identity may not
+        read it (403). The tool then skips the quota check, as the queue is advisory input."""
+        try:
+            return self._get(self.co.get_cluster_custom_object, GROUP, VERSION, "clusterqueues",
+                             name)
+        except ApiException as exc:
+            if exc.status == 403:
+                return UNREADABLE
+            raise
 
     def priority_class(self, name):
         return self._get(self.co.get_cluster_custom_object, GROUP, VERSION,

@@ -110,7 +110,10 @@ labels from [Part 05 ch.02](../05-security/02-pod-security.md).
 |---|---|---|
 | A Job or JobSet without the queue label runs at once, outside the queue | `manageJobsWithoutQueueName: true`, scoped by `managedJobsNamespaceSelector` to the `bookstore-ml` label (`kueue-values.yaml`) | [Part 05 ch.02](../05-security/02-pod-security.md) for the namespace label |
 | One team takes every GPU | Kueue `nominalQuota`, `borrowingLimit` and `lendingLimit` for fair share, a `namespaceSelector` on the ClusterQueue that names `bookstore-ml` by `kubernetes.io/metadata.name`, and a hard `ResourceQuota` on `requests.nvidia.com/gpu` as the ceiling | [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md), [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) |
-| A high PriorityClass lets one gang preempt another team's Pods | Not taught here. Kueue preemption is set on the ClusterQueue, and PriorityClass belongs to Part 04 | [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md) |
+| A high PriorityClass lets one gang preempt another team's Pods | Not taught here. Kueue preemption is set on the ClusterQueue, and PriorityClass belongs to Part 04. Section 5 shows the gap: a researcher names `research-high` in a label, `submit` does not gate it, and RBAC cannot limit which WorkloadPriorityClass a label names | [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md), [12.16, threats and controls](16-sharing-a-gpu-fleet.md#threats-and-controls) for the limit |
+| A researcher marks their own admission check Ready | The researcher's Role has no write on `workloads/status`, and step 8e checks it with `can-i` | [section 5](#5-a-submission-path-for-researchers-submit-and-why) |
+| A moved image tag changes what a job runs | The spec must pin a digest, and `submit` refuses a tag | [section 5](#5-a-submission-path-for-researchers-submit-and-why) |
+| A changed dependency reaches the tool | `uv.lock` holds hashes and `uv sync --locked` fails when the lock is out of date | [section 5](#5-a-submission-path-for-researchers-submit-and-why) |
 | The Kueue and JobSet controllers hold cluster-wide RBAC | Pinned charts, restricted namespaces, and the charts' own securityContext | [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md) |
 
 ## Diagrams
@@ -191,7 +194,8 @@ quota probe in step 4 was captured in an earlier run. No GPU was involved.
 Section 5 was recorded later, on a GitHub-hosted runner, by
 [`labs/12-03-submit.sh`](../examples/security-lab/labs/12-03-submit.sh). It
 ran as steps 8a to 8m of the same transcript, with JobSet 0.13.1 and Kueue
-0.21.1 (the pair 12.20, 12.21 and 12.23 pin) and in its own namespaces,
+0.21.1 (the versions 12.21 pins; 12.16, 12.20 and 12.23 pin the same Kueue) and
+in its own namespaces,
 `p12-03-*`. The unit tests in section 5 read objects recorded earlier, from a
 run of the same script on a kind cluster on a laptop, with the same node image
 and chart versions; the runner's steps show the same conditions live.
@@ -661,14 +665,14 @@ describes the rest.
 Four decisions shape this section.
 
 - **Versions.** Steps 1 to 4 use Kueue 0.17.0 and JobSet 0.11.1. This section
-  uses Kueue 0.21.1 and JobSet 0.13.1, the pair that 12.20, 12.21 and 12.23
-  pin. The finer `QuotaReserved` reasons that `why` prints (`WaitingForQuota`,
+  uses Kueue 0.21.1, the version 12.16, 12.20, 12.21 and 12.23 pin, and
+  JobSet 0.13.1, the version 12.21 pins. The finer `QuotaReserved` reasons that `why` prints (`WaitingForQuota`,
   `ExceedsMaxQuota`) come from the feature gate
   `UnadmittedWorkloadsObservability`. It was alpha in Kueue 0.19 and on by
   default from 0.20. On 0.17.0 the reason is only `Pending`, and `why` prints
   Kueue's message for that case. That case is unit tested on a constructed
-  object and was not run. Kueue v0.21.2 exists; the guide keeps 0.21.1 in all
-  four chapters.
+  object and was not run. Kueue v0.21.2 exists; the guide keeps 0.21.1 in those
+  chapters.
 - **Namespaces.** The lab uses `p12-03-team-a` and `p12-03-team-b`, with queue
   names of its own, and does not touch `bookstore-ml`. The Composition in 13.02
   stamps one LocalQueue per tenant
@@ -693,17 +697,17 @@ full transcript is in the
 <!-- gate: output -->
 ```
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
-bookstore-control-plane 950.5MiB / 15.61GiB
+bookstore-control-plane 933.6MiB / 15.61GiB
 # ...
 $ docker exec "$NODE" crictl stats -o json 2>/dev/null | jq -r '.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p12-03")) | "\(.attributes.labels["io.kubernetes.pod.namespace"]) \(.attributes.metadata.name) \(((.memory.workingSetBytes.value // "0") | tonumber) / 1048576 | floor) MiB"' | awk '{t += $3; if ($2 ~ /controller|manager/) print} END {print "working set of all p12-03 Pods, in total: " t " MiB"}'
-p12-03-jobset controller 22 MiB
 p12-03-kueue manager 55 MiB
-working set of all p12-03 Pods, in total: 77 MiB
+p12-03-jobset controller 21 MiB
+working set of all p12-03 Pods, in total: 76 MiB
 ```
 
-The node container used 950.5 MiB of the runner's 15.61 GiB, so the lab needs
-about 1 GiB free. The two controllers used 22 MiB and 55 MiB, and the working
-set of all p12-03 Pods came to 77 MiB.
+The node container used 933.6 MiB of the runner's 15.61 GiB, so the lab needs
+about 1 GiB free. The two controllers used 55 MiB (Kueue) and 21 MiB (JobSet),
+and the working set of all p12-03 Pods came to 76 MiB.
 
 #### The package, and what its tests do and do not prove
 
@@ -768,7 +772,7 @@ cluster. Its transcript, with the prompts kept:
 <!-- gate: output -->
 ```
 $ (cd "$PKG" && uv sync --locked --managed-python --python 3.12 2>&1 | grep -E '^(Installed|Audited)')
-Installed 33 packages in 63ms
+Installed 33 packages in 53ms
 $ (cd "$PKG" && uv run --frozen --no-sync python --version)
 Python 3.12.16
 $ (cd "$PKG" && uv run --frozen --no-sync python -c 'import kubernetes; print("kubernetes client", kubernetes.__version__)')
@@ -776,11 +780,11 @@ kubernetes client 37.0.3
 $ (cd "$PKG" && uv run --frozen --no-sync ruff check --no-cache)
 All checks passed!
 $ (cd "$PKG" && uv run --frozen --no-sync pytest -q -p no:cacheprovider 2>&1 | tail -n 1)
-85 passed in 0.14s
+91 passed in 0.09s
 ```
 
 The install was 33 packages, the interpreter was CPython 3.12.16 managed by
-uv, the Kubernetes client was 37.0.3, ruff found nothing, and all 85 tests
+uv, the Kubernetes client was 37.0.3, ruff found nothing, and all 91 tests
 passed.
 
 The same step also changed one hash on purpose. In a copy of `uv.lock`, one
@@ -804,10 +808,11 @@ check: the unit tests pass: ok
 The run shows that a changed lock fails closed, before anything is installed.
 It does not show that the lock is right. A hash binds a file to the lock, and
 says nothing about whether the locked versions are the ones you want. The
-primary uv docs do not state the hash check in words, so this claim rests on
-this run.
+uv docs state it only for proxied artifacts
+([`concepts/indexes`](https://github.com/astral-sh/uv/blob/0.14.0/docs/concepts/indexes.md)),
+so this claim rests on this run.
 
-The 85 tests use a fake `CustomObjectsApi` with the real method names. Most
+The 91 tests use a fake `CustomObjectsApi` with the real method names. Most
 run against recorded Workloads: a running job that borrows, a job waiting for
 quota, a gang over nominal plus borrowing, an evicted job, a finished job and a
 job waiting on an admission check. The cases marked `test_constructed_` edit a
@@ -863,7 +868,14 @@ queue. Step 8j uses it.
 Each tenant namespace gets a ServiceAccount named `trainer` for the Pods, with
 no token mounted, and a `ckpt` claim for checkpoints. It also gets a
 default-deny NetworkPolicy, and a ServiceAccount named `researcher` for the
-person. The transcript lists them:
+person.
+
+The lab's claim is ReadWriteOnce, which works because kind has one node. A gang
+on several nodes needs a ReadWriteMany volume or object storage for the
+checkpoint, as [12.21](21-training-that-survives-failure.md) says; `submit`
+mounts whatever claim the spec names.
+
+The transcript lists the objects:
 
 <!-- gate: output -->
 ```
@@ -935,7 +947,9 @@ The researcher writes a short spec. This is the first job's spec, from step
 8f. The `image` is pinned by digest. `command` is the shell loop. `workers` is
 the number of Pods in the gang. `cpu` and `memory` are per worker. `priority`
 names a WorkloadPriorityClass, and `checkpoint` names the claim that mounts at
-`/ckpt`.
+`/ckpt`. Two more fields are optional. `queue` names a LocalQueue, for a
+namespace that has more than one, and `maxRestarts` (default 2, from 0 to 10)
+says how many times a failed gang restarts.
 
 ```yaml
 name: tune-1
@@ -967,6 +981,7 @@ checkpoint: ckpt
 | per-Pod requests and memory limit | the limit equals the memory request |
 | `CKPT_DIR` and `RANK` | `/ckpt/<name>`; RANK from the completion index |
 | one Job of N Indexed workers | Kueue admits the whole gang, or none |
+| `failurePolicy.maxRestarts` (default 2), Pod `restartPolicy: Never`, Job `backoffLimit: 0` | a failed rank restarts the whole gang, up to `maxRestarts` times ([12.21](21-training-that-survives-failure.md) teaches restarts) |
 
 The first run is a server-side dry run. The API server validates the object
 and stores nothing:
@@ -1039,12 +1054,12 @@ message beside it:
 <!-- gate: output -->
 ```
 $ why xl
-jobset      xl (workload jobset-xl-380ee, queue research, priority research-low = 100)
+jobset      xl (workload jobset-xl-c4352, queue research, priority research-low = 100)
 state       PENDING: can never be admitted as written: the gang asks for more than the queue's nominal quota plus its borrowing limit
 asks        cpu 2, memory 512Mi
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
             memory: 384Mi reserved of 1Gi nominal
-            2 admitted, 2 pending in p12-03-team-a-cq
+            2 admitted, 1 pending in p12-03-team-a-cq
 kueue says  couldn't assign flavors to pod set worker: insufficient quota for cpu in flavor p12-03-default, previously considered podsets requests (0) + current podset request (2) > maximum capacity (1500m)
 next        submit fewer workers or smaller requests, or ask the platform team for more quota
 ```
@@ -1072,7 +1087,12 @@ request, because that researcher may not list LocalQueues there, and the tool
 exits with status 1.
 
 `submit` refuses only what can never fit. Whether a gang fits now is Kueue's
-decision. The check judges each resource against the flavors of the resource
+decision. A queue with a cohort and no `borrowingLimit` is never refused, since
+the cohort decides how much it can borrow. A queue with no `cohortName` cannot
+borrow, so a missing limit counts as zero there. If the identity cannot read
+the ClusterQueue (a 403), or the LocalQueue points at one that does not exist
+(a 404), `submit` says that it skipped the check and sends the JobSet; `why`
+leaves the queue lines out in the same cases. The check judges each resource against the flavors of the resource
 group that covers it, so a queue with CPU and memory in one group and
 `nvidia.com/gpu` in another is not refused for the wrong reason. That layout
 is covered by unit tests on a constructed queue only. The spec has `cpu` and
@@ -1084,7 +1104,10 @@ The verdict of `why` comes from the Workload's conditions alone. It checks them
 in a fixed order, and the first match gives the verdict:
 
 1. `Finished` is true: finished.
-2. `spec.active` is false: deactivated.
+2. `spec.active` is false: deactivated. `why` prints Kueue's `Evicted` reason
+   and message when there is one, which says whether a person, a `PodsReady`
+   timeout or a rejected check deactivated it, and tells the researcher to ask
+   the platform team, since the researcher's Role cannot write a Workload.
 3. `Evicted` is true while quota is still held: evicting.
 4. `Admitted` is true: running.
 5. `QuotaReserved` is true and an admission check is not Ready: waiting on the
@@ -1121,7 +1144,7 @@ First, a job that runs and borrows, from step 8g:
 <!-- gate: output -->
 ```
 $ why tune-1
-jobset      tune-1 (workload jobset-tune-1-35721, queue research, priority research-low = 100)
+jobset      tune-1 (workload jobset-tune-1-74095, queue research, priority research-low = 100)
 state       RUNNING: admitted: it holds quota
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
             memory: 384Mi reserved of 1Gi nominal
@@ -1137,12 +1160,12 @@ Second, a job that waits for quota, from step 8h. The list at the end is
 <!-- gate: output -->
 ```
 $ why tune-3
-jobset      tune-3 (workload jobset-tune-3-2d1f1, queue research, priority research-low = 100)
+jobset      tune-3 (workload jobset-tune-3-817e5, queue research, priority research-low = 100)
 state       PENDING: waiting for quota: the queue and its cohort have too little unused quota right now
 asks        cpu 500m, memory 128Mi
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
             memory: 384Mi reserved of 1Gi nominal
-            2 admitted, 1 pending in p12-03-team-a-cq
+            2 admitted, 0 pending in p12-03-team-a-cq
 kueue says  couldn't assign flavors to pod set worker: insufficient unused quota for cpu in flavor p12-03-default, 500m more needed
 next        wait for a running job of this queue or cohort to finish, or ask for less
 $ why --page-size 2
@@ -1153,6 +1176,11 @@ tune-3                      pending     WaitingForQuota
 3 workloads, read in 2 list call(s) of at most 2
 ```
 
+The counts on the queue line come from the ClusterQueue's status, not from the
+Workload, and they are approximate. This block reads `0 pending` for a job that
+is pending, and an earlier recording of the same step read `1 pending`. Trust
+the state, the `asks` line and Kueue's own message over those counts.
+
 Third, a job that is preempted, from step 8j. `hi-1` took quota from `tune-2`.
 `why` names the preemptor and the mechanism, and the next line says what
 happens next. When `hi-1` finished, `tune-2` was admitted again and resumed
@@ -1161,7 +1189,7 @@ from its checkpoint:
 <!-- gate: output -->
 ```
 $ why "$VICTIM"
-jobset      tune-2 (workload jobset-tune-2-fcc15, queue research, priority research-low = 100)
+jobset      tune-2 (workload jobset-tune-2-6ac2e, queue research, priority research-low = 100)
 state       EVICTED: preempted by hi-1 (priority 1000): prioritization in the ClusterQueue (InClusterQueue)
 now         back in the queue, waiting for quota: the queue and its cohort have too little unused quota right now
 asks        cpu 1, memory 256Mi
@@ -1175,15 +1203,15 @@ next        wait for a running job of this queue or cohort to finish, or ask for
 <!-- gate: output -->
 ```
 $ why "$VICTIM"
-jobset      tune-2 (workload jobset-tune-2-fcc15, queue research, priority research-low = 100)
+jobset      tune-2 (workload jobset-tune-2-6ac2e, queue research, priority research-low = 100)
 state       RUNNING: admitted: it holds quota
 queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
             memory: 384Mi reserved of 1Gi nominal
             2 admitted, 0 pending in p12-03-team-a-cq
 next        nothing to do
 $ kubectl -n "$TA" logs -l "jobset.sigs.k8s.io/jobset-name=$VICTIM" --max-log-requests 8 | grep resumed | sort | head -n 2
-rank 0 of 4 resumed from step 17
-rank 1 of 4 resumed from step 16
+rank 0 of 4 resumed from step 13
+rank 1 of 4 resumed from step 12
 ```
 
 [12.16](16-sharing-a-gpu-fleet.md#what-a-team-sees-when-its-job-is-preempted)
@@ -1194,13 +1222,16 @@ chapter is what saves the work.
 
 Fourth, a job that waits on an admission check, from step 8k. `sweep-1` has
 quota, but its check, `p12-03-manual-check`, is still `Pending`. The check is
-outside the job, so `why` says to ask who runs the check controller. The lab
-sets the check's state by hand, and then the job runs:
+outside the job, so `why` says to ask who runs the check controller. The queue
+line reads `0 admitted, 0 pending` and does not mean the job is missing. By the
+API type's own comment, Kueue counts a workload that holds quota and is not yet
+admitted under `reservingWorkloads`, which `why` does not print. The lab sets
+the check's state by hand, and then the job runs:
 
 <!-- gate: output -->
 ```
 $ why sweep-1
-jobset      sweep-1 (workload jobset-sweep-1-4de51, queue research, priority research-low = 100)
+jobset      sweep-1 (workload jobset-sweep-1-d3e42, queue research, priority research-low = 100)
 state       WAITING: quota is reserved, but admission check(s) p12-03-manual-check have not passed
 queue       cpu: 500m reserved of 1 nominal
             memory: 128Mi reserved of 1Gi nominal
@@ -1212,7 +1243,7 @@ next        an admission check is outside your job: ask who runs the check contr
 <!-- gate: output -->
 ```
 $ why sweep-1
-jobset      sweep-1 (workload jobset-sweep-1-4de51, queue research, priority research-low = 100)
+jobset      sweep-1 (workload jobset-sweep-1-d3e42, queue research, priority research-low = 100)
 state       RUNNING: admitted: it holds quota
 queue       cpu: 500m reserved of 1 nominal
             memory: 128Mi reserved of 1Gi nominal
@@ -1229,14 +1260,8 @@ changes nothing. It reads the
 Workload, the ClusterQueue, the LocalQueue and the JobSet, and prints a
 verdict. Any fix is for the researcher or the platform team to make.
 
-#### When this becomes a controller
+#### Cleanup
 
-`submit` and `why` are scripts, and each command runs once. A team that wants
-the stamping and the verdict in a loop, or on every new JobSet, writes a
-controller. In Python the route is Kopf, the Kubernetes Operators Framework,
-version 1.45.2 on PyPI, which needs Python 3.11 or later. The Go route, the
-one that suits a tool that must reconcile at scale, is in 11.14's
-[client tooling](../11-advanced-production-patterns/14-controller-engineering-and-testing.md#client-tooling).
 Step 8m removed both charts, the queue objects and the CRDs. Its checks found
 zero Kueue or JobSet CRDs and zero p12-03 namespaces left.
 
@@ -1249,6 +1274,15 @@ p12-03 namespaces left: 0
 
 checks failed: 0
 ```
+
+#### When this becomes a controller
+
+`submit` and `why` are scripts, and each command runs once. A team that wants
+the stamping and the verdict in a loop, or on every new JobSet, writes a
+controller. In Python the route is Kopf, the Kubernetes Operators Framework,
+version 1.45.2 on PyPI, which needs Python 3.11 or later. The Go route, the
+one that suits a tool that must reconcile at scale, is in 11.14's
+[client tooling](../11-advanced-production-patterns/14-controller-engineering-and-testing.md#client-tooling).
 
 **Cited, not run.** Each item has the source the section relies on.
 

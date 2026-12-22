@@ -114,6 +114,20 @@ def test_constructed_a_deactivated_workload():
     wl["spec"]["active"] = False
     v = why.explain(wl)
     assert (v.state, v.reason) == ("stopped", "Deactivated")
+    assert "ask the platform team" in v.advice and "your Role cannot" in v.advice
+    assert ("kueue says",) not in [(k,) for k, _ in v.details]  # no Evicted condition, no detail
+
+
+def test_constructed_a_deactivated_workload_says_kueues_reason_from_the_evicted_condition():
+    r = recorded("pending-waiting-for-quota")
+    wl = copy.deepcopy(r["workload"])
+    wl["spec"]["active"] = False
+    wl["status"]["conditions"].append({
+        "type": "Evicted", "status": "True", "reason": "DeactivatedDueToAdmissionCheck",
+        "message": "The workload is deactivated due to a rejected admission check"})
+    v = why.explain(wl)
+    assert ("kueue says", "DeactivatedDueToAdmissionCheck: The workload is deactivated due to a "
+            "rejected admission check") in v.details
 
 
 @pytest.mark.parametrize("reason, words", [

@@ -16,7 +16,7 @@
 # The lab removes everything it created (the Helm releases, the namespaces, the cluster-scoped
 # queue objects, the roles and the CRDs) and the work directory. Run it from any directory; it
 # finds the repository from its own path. Needs kubectl 1.37 and helm 3.22 on the PATH, curl, jq,
-# tar and docker. About 4 minutes on a 4 vCPU runner. The harness runs it with cluster=kind (one
+# tar and docker. About 3 minutes on a 4 vCPU runner, setup included. The harness runs it with cluster=kind (one
 # node, etcd with fsync on, from cluster-restricted-default.yaml).
 set +e
 

@@ -10,7 +10,7 @@ from kubernetes.client.exceptions import ApiException
 
 import kube_ops
 from bksubmit import quota, spec as specmod, stamp, why as whymod
-from bksubmit.kueue import Kueue
+from bksubmit.kueue import UNREADABLE, Kueue
 
 MANAGER = "bksubmit"
 
@@ -49,8 +49,12 @@ def run_submit(kueue, patch_jobset, doc, namespace, out, dry_run=False, allow_ov
     asks = ", ".join(f"{k} {quota.fmt(k, v)}" for k, v in total.items())
     print(f"queue {lq['metadata']['name']} -> {cq_name}; priority {spec.priority} "
           f"({wpc['value']}); {spec.workers} workers; the gang asks {asks}", file=out)
-    if cq is None:
-        print("quota check skipped: this identity cannot read the ClusterQueue", file=out)
+    if cq is UNREADABLE:
+        print(f"quota check skipped: this identity cannot read the ClusterQueue {cq_name}",
+              file=out)
+    elif cq is None:
+        print(f"quota check skipped: the LocalQueue points at ClusterQueue {cq_name}, which "
+              "does not exist", file=out)
     else:
         ok, lines = quota.check(total, cq)
         for line in lines:
@@ -108,7 +112,8 @@ def run_why(kueue, namespace, name, out):
         lqs = {q["metadata"]["name"]: q for q in kueue.local_queues(namespace)}
         lq = lqs.get(wl["spec"].get("queueName"))
         if lq is not None:
-            cq = kueue.cluster_queue(lq["spec"]["clusterQueue"])
+            # A ClusterQueue this identity cannot read (or that is gone) only costs the queue lines.
+            cq = kueue.cluster_queue(lq["spec"]["clusterQueue"]) or None
         if any(c["type"] == "Preempted" and c["status"] == "True"
                for c in (wl.get("status") or {}).get("conditions", [])):
             known = {w["metadata"]["uid"]: w for w in kueue.workloads(namespace)}
