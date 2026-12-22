@@ -52,11 +52,11 @@ show is a CPU ring whose busbw follows the nccl-tests factor, and the Pod rules
 that a fabric Pod meets at admission. Where a claim comes from a source and not
 from the lab, the text says so.
 
-Two later chapters build on this arithmetic: 12.24, observing training and
-GPU efficiency <!-- link-later: 12.24 -->, which links to the MFU definition
-here, and [12.25](25-placing-and-feeding-large-training-jobs.md),
-topology-aware placement. Serving a model on several GPUs is not repeated
-here; it is [12.17][c17]'s.
+Two later chapters build on this arithmetic: [12.24][c24], observing training
+and GPU efficiency, which links to the MFU definition here, and
+[12.25](25-placing-and-feeding-large-training-jobs.md), topology-aware
+placement. Serving a model on several GPUs is not repeated here; it is
+[12.17][c17]'s.
 
 ## Mental model
 
@@ -2154,6 +2154,7 @@ spec:
 [c16]: 16-sharing-a-gpu-fleet.md
 [c17]: 17-serving-a-model-on-several-gpus.md
 [c20]: 20-bringing-a-gpu-node-into-service.md
+[c24]: 24-observing-training-and-gpu-efficiency.md
 [s02]: ../05-security/02-pod-security.md
 [s09]: ../05-security/09-running-security-on-a-platform-team.md
 [p01]: ../01-core-workloads/01-pods.md
