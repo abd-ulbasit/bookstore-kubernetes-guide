@@ -372,7 +372,7 @@ cat <<YAML
 YAML
 } >csi-driver.yaml
 quiet kubectl apply -f csi-ns.yaml
-quiet kubectl label ns p03-06-csi pod-security.kubernetes.io/enforce=privileged --overwrite
+kubectl label ns p03-06-csi pod-security.kubernetes.io/enforce=privileged --overwrite >/dev/null || { echo "setup failed: could not label p03-06-csi" >&2; exit 2; }
 quiet kubectl apply -f csi-roles.yaml -f csi-bindings.yaml -f csi-driver.yaml
 quiet kubectl -n p03-06-csi rollout status sts/csi-hostpathplugin --timeout=300s
 # registry: p03-06-app restricted
