@@ -1,0 +1,121 @@
+# Alerts for a data-parallel training job that exports the metrics of train.py
+# (chapter 12.24). Checked with `promtool check rules` and unit-tested in
+# training-alerts.test.yaml. Routing, inhibition and where these tests run in CI
+# belong to the platform alerting chapter (06.08); these rules only name
+# severities.
+#
+# The windows are scaled for a lab whose scrape interval is 5 s and whose steps
+# take about 0.1 s: rates use [30s] and each alert waits 30 s. On a job whose
+# steps take seconds, scrape every 15 s, use [5m] windows and wait 5 to 10
+# minutes, so one slow step or one missed scrape does not page.
+#
+# Training goodput is defined once in chapter 12.21 (useful steps times the step
+# time, over wall-clock time). job:train_goodput:ratio is that ratio with the
+# step time of the healthy job as the reference. It is not request goodput
+# (12.13). MFU is defined once in chapter 12.22; here the peak is a stand-in
+# measured on the CPU at start, where a real job uses the GPU's datasheet peak.
+groups:
+  - name: train-signals
+    rules:
+      # Seconds per second the job spends in each phase, then each phase's share
+      # of the step. Every rank is in exactly one phase at a time, so the three
+      # shares of a rank add up to 1.
+      - record: job_rank_phase:train_phase_seconds:rate30s
+        expr: sum by (job, rank, phase) (rate(train_phase_seconds_total[30s]))
+      - record: job_rank_phase:train_phase_share:ratio
+        expr: |
+          job_rank_phase:train_phase_seconds:rate30s
+            / on (job, rank) group_left
+          sum by (job, rank) (job_rank_phase:train_phase_seconds:rate30s)
+      # Mean seconds of compute per step, per rank. In a synchronous job every
+      # rank takes the same time per step, because the all-reduce waits for the
+      # slowest; the compute phase is where a slow rank shows.
+      - record: job_rank:train_compute_seconds_per_step:ratio
+        expr: |
+          sum by (job, rank) (rate(train_phase_seconds_total{phase="compute"}[30s]))
+            / sum by (job, rank) (rate(train_steps_total[30s]))
+      - record: job:train_goodput:ratio
+        expr: max by (job) (rate(train_steps_total[30s])) * max by (job) (train_reference_step_seconds)
+      - record: job:train_mfu:ratio
+        expr: |
+          sum by (job) (rate(train_samples_total[30s]) * on (job, rank) train_flops_per_sample)
+            / sum by (job) (train_peak_flops_per_second)
+  - name: train-alerts
+    rules:
+      - alert: TrainRankScrapeFailing
+        # The target exists (the Pod does) and does not answer: a stopped or
+        # hung process, a blocked port, a Pod that is not serving yet. The scrape
+        # config puts the Pod's name in the `pod` label of `up`.
+        expr: up{job="train"} == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.pod }} of {{ $labels.job }} does not answer its scrape."
+      - alert: TrainRankMissing
+        # The series is absent: fewer ranks report than the job was started with.
+        expr: count by (job) (train_steps_total) < max by (job) (max_over_time(train_world_size[10m]))
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: Only {{ $value }} ranks of {{ $labels.job }} report; it was started with more.
+      - alert: TrainStraggler
+        # One rank's compute time per step against the median of the job's ranks.
+        expr: |
+          job_rank:train_compute_seconds_per_step:ratio
+            / on (job) group_left
+          quantile by (job) (0.5, job_rank:train_compute_seconds_per_step:ratio)
+            > 1.5
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: Rank {{ $labels.rank }} computes {{ $value | humanize }} times as long per step as the median rank.
+      - alert: TrainCommunicationBound
+        # Most of every rank's step is the all-reduce, and no rank computes
+        # slower than the rest. A straggler also makes the other ranks wait, but
+        # then the compute times differ; here they do not.
+        expr: |
+          quantile by (job) (0.5, job_rank_phase:train_phase_share:ratio{phase="communicate"}) > 0.5
+          and on (job)
+          (max by (job) (job_rank:train_compute_seconds_per_step:ratio)
+             / min by (job) (job_rank:train_compute_seconds_per_step:ratio) < 1.3)
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: Ranks of {{ $labels.job }} spend most of each step in the all-reduce, and all compute alike.
+      - alert: TrainInputBound
+        # The data phase is the larger part of the step: the loader starves the GPU.
+        expr: quantile by (job) (0.5, job_rank_phase:train_phase_share:ratio{phase="data"}) > 0.4
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: Ranks of {{ $labels.job }} wait for input for {{ $value | humanizePercentage }} of each step.
+      - alert: TrainNoProgress
+        # The step counter does not move on any rank: a hang.
+        expr: max by (job) (rate(train_steps_total[30s])) == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: No rank of {{ $labels.job }} has finished a step for 30 s.
+      - alert: TrainCheckpointStale
+        # The age of the newest checkpoint against three times the interval the job was given.
+        expr: |
+          time() - max by (job) (train_checkpoint_last_success_timestamp_seconds)
+            > 3 * max by (job) (train_checkpoint_interval_seconds)
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: The newest checkpoint of {{ $labels.job }} is {{ $value | humanizeDuration }} old.
+      - alert: TrainGoodputLow
+        expr: job:train_goodput:ratio < 0.5
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: Training goodput of {{ $labels.job }} is {{ $value | humanizePercentage }}, under the 50% floor.
