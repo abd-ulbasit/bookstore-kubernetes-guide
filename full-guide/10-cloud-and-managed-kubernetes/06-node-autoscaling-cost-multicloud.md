@@ -1259,10 +1259,10 @@ throttled call. For Karpenter, see the code path above.
    04.04 section 14 again. If it stays, the cause was another one: go back to
    step 1.
 
-Chapter 10.10 <!-- link-later: 10.10 --> covers accounts, addresses and
-private paths. [Chapter 10.11](11-gke-for-eks-engineers.md) covers GKE
-operations. [Chapter 10.12](12-aks-for-eks-engineers.md) covers AKS. Chapter
-10.10 is not in this tree yet.
+[Chapter 10.10](10-cloud-foundations-accounts-access-and-addresses.md) covers
+accounts, addresses and private paths.
+[Chapter 10.11](11-gke-for-eks-engineers.md) covers GKE operations.
+[Chapter 10.12](12-aks-for-eks-engineers.md) covers AKS.
 
 **Cited, not run.** This section did not check:
 
