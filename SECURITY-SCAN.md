@@ -1,6 +1,7 @@
 # Security Scan Baseline
 
-**Last hand-verified:** 2026-10-31 (sections 0, 1.0, 1.3, 7 and 8). Older sections carry their own dates.
+**Last hand-verified:** 2026-12-23 (sections 1 and 2) and 2026-10-31
+(sections 0, 7 and 8). Older entries carry their own dates.
 **Scanned by:** [`security-scan.yml`](.github/workflows/security-scan.yml)
 (weekly, and on pushes to `main` and pull requests that touch the examples,
 `.trivyignore.yaml`, the workflow or its counts script);
@@ -34,7 +35,7 @@ date*, or *a false positive against something the guide shows on purpose*.
 > being the list. Things it said that were no longer true, now corrected:
 >
 > * **Platform RBAC: "~70" findings.** The Security tab showed 12 open alerts
->   for `platform-base/01-rbac.yaml` on `main` that day (section 1.3).
+>   for `platform-base/01-rbac.yaml` on `main` that day.
 > * **Backstage ConfigMap.** It named the wrong chapter and said the file holds
 >   "an inline OIDC client secret". The file is
 >   `bookstore-platform/backstage/app-config.yaml`, the chapter is 13.11, and
@@ -47,8 +48,8 @@ date*, or *a false positive against something the guide shows on purpose*.
 >   from section 5. A clean report means the scanner was pointed at the
 >   right place, and section 6 says where each one is blind.
 >
-> The `runAsNonRoot` row and the 49-Pod-spec count were checked on 2026-10-31
-> and still hold (section 1.3).
+> The `runAsNonRoot` result and its count of 49 Pod specs were checked on
+> 2026-10-31 (section 1.3 has the current check).
 >
 > **2026-07-27. The earlier version of this page was materially wrong, and so
 > was the scanner.** Three claims were false: that the workflow regenerated
@@ -179,27 +180,58 @@ the `node_modules`, `site` and `.terraform` directories.
 * **This changes reporting, not a gate.** `security-gates.yml`, govulncheck,
   gitleaks and the pipeline's own scans run as before.
 
-### 1.0) What the Security tab showed on `main`, 2026-10-31
+### 1.0) Measured, 2026-12-23
 
-Open alerts on `main`, before the security-first rewrite merges
-(`gh api .../code-scanning/alerts?state=open&ref=refs/heads/main`). 1,327 in
-all.
+Trivy v0.76.1, vulnerability database of 2026-12-22, on this tree. `SKIP` is
+the `SKIP_DIRS` list in `security-scan.yml`. The fresh `TMPDIR` matters: with
+a half-deleted module cache under the old one, Trivy drops the AWS module
+findings and reports no error.
 
-| Class | Open | By severity | What it is |
-|---|---:|---|---|
-| Kubernetes misconfiguration (`KSV-*`) | 654 | 551 low, 67 medium, 26 high, 10 critical | 478 are `KSV-0039` and `KSV-0040` (239 each), "limit range usage" and "resource quota usage", raised on workload files that have no LimitRange or ResourceQuota beside them (the guide's are in `00-namespace.yaml`). The 36 high and critical are section 1.3. |
-| Vulnerabilities in built images | 567 | 156 high, 3 critical, 222 medium, 160 low, 26 note | Almost all in three images: `app/storefront` (the nginx 1.27 base), `ml/train` and `ml/serve` (Python bases). Section 3. |
-| Vulnerabilities in dependency files | 54 | 25 high, 19 medium | Mostly `go.mod` files in the Platform v2 tree (`catalog`, `events`, then one each in `recommendations` and `payments-gateway`), where Trivy lists every vulnerable module and govulncheck finds none reachable (section 3). |
-| Terraform (`AWS-*`, `GCP-*`) | 24 | 12 critical, 1 high | Section 2. |
-| Dockerfile (`DS-*`) | 14 | all low | `DS-0026`, "no HEALTHCHECK", one per Dockerfile. |
-| Secrets | 0 | | Section 1.2. |
-| Retired scanners | 4 | | Alerts from `tfsec` (tool `defsec`) on `eks.tf` and `vpc.tf`. CI stopped running tfsec, so nothing will ever close them. They should be dismissed in the Security tab. |
+```sh
+export TMPDIR="$(mktemp -d)"
+# complete result: every severity, nothing ignored
+trivy fs --scanners vuln,secret,misconfig --skip-dirs "$SKIP" \
+  --ignorefile /dev/null --format json --output full.json .
+# what the Security tab gets
+trivy fs --scanners vuln,secret,misconfig --skip-dirs "$SKIP" \
+  --ignorefile .trivyignore.yaml --severity CRITICAL,HIGH \
+  --format sarif --output tab.sarif .
+```
 
-The branch that carries the rewrite changes this picture: the read-only root
-filesystem fixes remove the `KSV-0014` highs in the raw manifests, the
-Kustomize base and the Helm chart, and the storefront image moved to nginx
-1.30. The Security tab will say so after the merge, and this table is dated
-so it can be compared.
+| Filesystem scan | Critical | High | Medium | Low | Total |
+|---|---:|---:|---:|---:|---:|
+| Complete result | 22 | 9 | 81 | 871 | 983 |
+| Registry applied | 0 | 3 | 47 | 868 | 918 |
+| Security tab | 0 | 3 | | | 3 |
+
+The complete result is 978 misconfigurations and 5 vulnerabilities, with no
+secrets. The three results in the tab are the `mlflow` advisories (section
+1.1).
+
+The images were built for arm64 on 2026-12-23; CI builds amd64. "With a fix"
+means that a fixed version exists.
+
+| Image | HIGH and CRITICAL with a fix, before and after | All severities with a fix, before and after | HIGH and CRITICAL with no fix |
+|---|---|---|---:|
+| `ml/train` | 14, 0 | 92, 0 | 53 |
+| `ml/serve` | 0, 0 | 0, 0 | 53 |
+| `ml/tracking` | 17, 3 (`mlflow`) | 95, 3 | 53 |
+| `ops-scripts/python` | 11, 0 | 66, 0 | 53 |
+| Platform `catalog` | 0, 0 | 4, 4 (UNKNOWN) | 0 |
+| Platform `orders`, `payments-worker` | 0, 0 | 4, 0 each | 0 |
+| Platform `events` | 0 | 0 | 0 |
+| Bookstore `catalog` | 0 | 1 (`x/sys`, LOW) | 0 |
+| Bookstore `orders`, `payments-worker` | 0 | 0 | 0 |
+
+The other images under `full-guide/examples` had no alert before this triage
+and were not rebuilt for it.
+
+Before the triage, `main` had 2,160 open alerts (2026-12-22). From the local
+scans, 10 should remain after the next run on `main`: the three filesystem
+and three image `mlflow` alerts, and four from the retired `tfsec` job (on
+`eks.tf` and `vpc.tf`), which nothing reports any more, so they stay until
+someone dismisses them. An alert that leaves the tab is not always a fixed
+finding: much of the drop is the filter described above.
 
 ### 1.1) Vulnerabilities fixed in the Go modules
 
@@ -276,22 +308,29 @@ go.dev on that date.
 | CVE-2026-137940 | `pillow` | ML tracking service | **Accepted** until 2027-03-31: no fixed release on 2026-12-23. |
 | CVE-2026-53995, -150441 | `mlflow` | ML tracking service | **Open.** `3.18.0` fixes both. Chapter 18.04 records `3.17.2` and its fix as a worked example, so the bump waits for a new recording of that lab and of 12.08. |
 
+On the same day `govulncheck` v1.9.0 (Go 1.26.12, `GOOS=linux`) found no
+reachable vulnerability in any of the 17 Go modules.
+
 **Image bases.** The four Python images moved to the current index digests of
 `python:3.12-slim` and `python:3.14-slim`, the job cleaner no longer ships
 pip, and the platform orders service and payments worker moved to
-`distroless/static-debian13`. This rebuild replaces the note in section 3
-that the ML images are the next place to look. In the images rebuilt on
-2026-12-23, the only HIGH or CRITICAL findings with a fix are the `mlflow`
-ones. Each Python image still has 53 HIGH or CRITICAL findings in Debian
-packages with no fixed version. A digest pin does not update itself, so these
-need a scheduled bump.
+`distroless/static-debian13`. The 53 findings with no fix in each Python
+image (section 1.0) are in Debian packages. A digest pin does not update
+itself, so these images need a scheduled bump.
 
 **Still open: the platform catalog image.** It stays on
 `distroless/static-debian12` because chapter 07.08 and its lab record a build
 on that base. A scan on 2026-12-23 found four Debian advisories of UNKNOWN
 severity with a fix that the tag does not carry: DLA-4792-1, DLA-4854-1 and
 DLA-4867-1 (`tzdata`) and DLA-4845-1 (`ca-certificates`). Moving it to
-`static-debian13` waits for a new recording of that lab.
+`static-debian13` waits for a new recording of that lab. These four leave the
+Security tab because they are below HIGH, not because they are fixed.
+
+**Still open: `mlflow`.** `CVE-2026-150441` lets an authenticated user read
+traces of experiments they have no access to, which applies to the basic-auth
+tracking server the guide deploys. `CVE-2026-53995` is a path traversal in the
+FileStore backend; the guide's manifest takes a database URI from a Secret.
+Neither is accepted: a fix exists.
 
 ### 1.2) Secrets: 0
 
@@ -308,7 +347,7 @@ to one rule, one file and one line shape. The DEMO-ONLY demo passwords and the
 Stripe-shaped `REPLACE` placeholders produce no finding with the default
 rules, so they are not allowlisted. The pipeline's `secrets` job also runs
 gitleaks and TruffleHog over every commit (section 8). Local equivalent:
-`make scan-secrets`.
+`make scan-secrets`. The Trivy scan of section 1.0 found no secret either.
 
 > **Correction (2026-10-24).** This section used to say a CI `leak-scan` job
 > was a second secret scanner. It was a grep for five fixed strings in
@@ -318,39 +357,34 @@ gitleaks and TruffleHog over every commit (section 8). Local equivalent:
 
 ### 1.3) Misconfigurations: what the registry accepts, and why
 
-The accepted misconfigurations that have an exception are in the registry
-(section 0.2). The reasoning behind each category is here, followed by the
-low and medium rules that have no registry entry. The Security tab still lists
-all of them, because `security-scan.yml` runs Trivy without reading the
-registry.
+The reasons are in the registry (section 0.2), one entry per finding and file
+set. This is the summary, with the counts of section 1.0. An accepted finding
+leaves the Security tab, whatever its severity.
 
-*Updated 2026-12-23. The counts column is still what the tab showed on
-2026-10-31. The RBAC row describes the file as it is now, and the rows added
-on this date have no 2026-10-31 count.*
+| Accepted | Findings | Why |
+|---|---|---|
+| **Platform roles** in `platform-base/01-rbac.yaml` | `KSV-0041` x1, `-0044` x1, `-0046` x4, `-0048` x3, `-0049` x2, `-0056` x2 | `bookstore-platform-admin` is the break-glass role, as strong as `cluster-admin`; the binding and the process in [13.12](full-guide/13-grand-capstone-bookstore-platform/12-capstone-day-2-the-run.md) set its reach. `bookstore-platform-operator` reads everything, Secrets included, and writes no Secret. `bookstore-platform-tenant-admin` lists its verbs, without `impersonate`, and reads the Secrets of its own namespace. |
+| **Controller, pipeline and tenant roles** in other files | `KSV-0048`, `-0049`, `-0056`, `-0113` | Controllers and pipeline steps write what they reconcile or read the Secrets they need, mostly in one namespace (the Bookstore operator's manager role is a ClusterRole). The tenant role `acme-tenant-admin` manages its own workloads, Secrets included, in `tenant-acme` (08.04). |
+| **ConfigMaps that look like they hold secrets** | `KSV-0109` x1, `KSV-01010` x5 | False positives, read one by one: `${ENV_VAR}` references, MkDocs and Grafana data source settings, and test data. No credential. |
+| **Training workflow token** | `KSV-0036` x1 | The Argo executor writes a WorkflowTaskResult with it. |
+| **Terraform** | `AWS-*`, `GCP-0059`, `AZU-0067` | Section 2. |
 
-| Category | Open on `main`, 2026-10-31 | Status | Why |
-|---|---:|---|---|
-| **Platform RBAC roles** in `platform-base/01-rbac.yaml` | 12 (`KSV-0041` x2, `-0044` x1, `-0045` x3, `-0046` x4, `-0056` x2) | **Accepted, with the risk stated** | `bookstore-platform-admin` is the break-glass role: `*/*/*`, equivalent to `cluster-admin`. Its blast radius is set by the binding and by the human gate in 13.12, not by the rule. `bookstore-platform-operator` reads everything, Secrets included, and no longer has any write on Secrets. `bookstore-platform-tenant-admin` now lists its verbs instead of `*`, which removed `impersonate` on ServiceAccounts; it reads the Secrets of its own namespace. Each binding sets the reach. The roles are introduced in [13.01](full-guide/13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md). *Changed 2026-12-23: on this file Trivy 0.76.1 now reports `KSV-0041` x1, `-0044` x1, `-0046` x4 and `-0056` x2, and no `KSV-0045`. Corrected 2026-10-31: this row said "about 70"; the tab showed 12 for this file.* |
-| **Operator manager role** (`KSV-0056`) | 1 | **Accepted** | Writes the Services of each `BookstoreTenant` it reconciles. No Secrets, no wildcards (header of `operator/config/rbac/role.yaml`, Part 08 ch.05). |
-| **Second-tenant Role** (`KSV-0053`, `KSV-0056`) | 2 | **Accepted** | A worked tenant Role, namespaced to `tenant-acme`, granting `pods/exec` and Services so the tenant can debug its own pods (08.04). |
-| **Backstage ConfigMap names secret keys** (`KSV-0109`) | 1 | **Accepted** | `bookstore-platform/backstage/app-config.yaml` (chapter [13.11](full-guide/13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md)) lists the Keycloak, GitHub App, Argo CD and PagerDuty secret keys, but every value is an `${ENV_VAR}` reference. External Secrets materialises them from the secret backend at runtime. *Corrected 2026-10-31: this row used to name a different chapter and say the file held an inline OIDC client secret. It does not.* |
-| **`KSV-0014` read-only root filesystem** (HIGH) | 15 | **Fixed on the rewrite branch** | The raw manifests, the Kustomize base, the Helm templates and one mesh example ran Postgres, RabbitMQ and the Jobs with a writable root. The branch gives them read-only roots and the `emptyDir` volumes they need, and the runtime gate (section 7) proves the workloads still start. The alerts close when the branch merges. |
-| **`KSV-0118` default security context** (HIGH) | 5 | **Fixed on the rewrite branch** | The two Part 01 teaching Pods now carry the full baseline (01.01). |
-| **`runAsNonRoot` missing** (`KSV-0012`) | 0 | **Fixed (was 2, accepted)** | The only two Pod specs without `runAsNonRoot` were the Part 00/01 teaching seeds, [`01-catalog-pod.yaml`](full-guide/examples/bookstore/raw-manifests/01-catalog-pod.yaml) and [`02-catalog-pod-sidecar.yaml`](full-guide/examples/bookstore/raw-manifests/02-catalog-pod-sidecar.yaml). Both now carry the full baseline, explained field by field in [01.01](full-guide/01-core-workloads/01-pods.md#baseline). They run in the `bookstore` namespace, which enforces `restricted`. [`check-runasnonroot.py`](.github/scripts/check-runasnonroot.py) checks 49 Pod specs across 33 sources (the raw manifests, the rendered Helm chart and all three Kustomize overlays) with an empty allowlist. |
-| **Reconciler, pipeline and tenant roles** (`KSV-0048`, `-0049`, `-0056`, `-0113`) | | **Accepted** | Each writes what it reconciles or reads named Secrets, mostly in one namespace (the operator manager and platform roles are ClusterRoles). One registry entry per file with its reason. |
-| **ConfigMaps that look like they hold secrets** (`KSV-0109`, `KSV-01010`) | | **False positives, read one by one** | `${ENV_VAR}` references, MkDocs and Grafana datasource configuration, and `isbn` test data. No credential. |
-| **Training workflow token** (`KSV-0036`) | | **Accepted** | The Argo executor writes a WorkflowTaskResult with it. |
+Every Pod spec that
+[`check-runasnonroot.py`](.github/scripts/check-runasnonroot.py) reads
+declares `runAsNonRoot`, with an empty allowlist (49 Pod specs across 34
+sources on 2026-12-23).
 
-The rules below are low or medium and have no registry entry. The gate G2
-does not use them: it checks five (section 7).
+The rules below are low or medium and have no registry entry. They are not
+accepted: they are in the run artifact and not in the tab. The gate G2 does
+not use them: it checks five (section 7).
 
-**`KSV-0039` and `KSV-0040` (LimitRange, ResourceQuota).** In Trivy 0.76.1
-these two checks test the document in front of them for LimitRange or
+**`KSV-0039` and `KSV-0040`** (389 each; LimitRange, ResourceQuota). In Trivy
+0.76.1 these two checks test the document in front of them for LimitRange or
 ResourceQuota fields, so they fire on a Service, and on a file that does hold
 a LimitRange and a ResourceQuota. They say nothing about whether a namespace
 has either. The guide teaches both in Part 01 chapter 03.
 
-**`KSV-0125` (untrusted registry).** The check's built-in list is Azure
+**`KSV-0125`** (46; untrusted registry). The check's built-in list is Azure
 Container Registry, Amazon ECR in a fixed set of regions and Google Container
 Registry. Every other image with a `/` in its name is flagged, which includes
 Docker Hub, `registry.k8s.io`, Quay and the guide's own `bookstore/*` and
@@ -358,70 +392,50 @@ Docker Hub, `registry.k8s.io`, Quay and the guide's own `bookstore/*` and
 trust is a decision for your platform; enforce it at admission. The
 third-party images in these findings are pinned by digest.
 
-**`DS-0026` (no HEALTHCHECK).** Kubernetes decides a container's health from
-the probes in the Pod spec, not from a `HEALTHCHECK` in the image. Adding one
-to these Dockerfiles would change nothing in a cluster.
+**`DS-0026`** (23; no HEALTHCHECK). Kubernetes decides a container's health
+from the probes in the Pod spec, not from a `HEALTHCHECK` in the image. Adding
+one would change nothing in a cluster.
 
-**`KSV-0011` (no CPU limit).** Each flagged container has a CPU request and a
-memory limit and leaves the CPU limit out. A CPU limit throttles a container
-even when the node has spare CPU (Part 06 chapter 06), so it is a choice to
-make from measurements. A namespace that needs one can set a default with a
+**`KSV-0011`** (19; no CPU limit). Each flagged container has a CPU request
+and a memory limit and leaves the CPU limit out. A CPU limit throttles a
+container even when the node has spare CPU (Part 06 chapter 06), so choose it
+from measurements. A namespace that needs one can set a default with a
 LimitRange.
 
-**`KSV-0020` and `KSV-0021` (UID or GID of 10000 or less).** The check wants a
-high ID so that a container's user cannot match a user on the node. The
-flagged containers run as the user their image was built for (Postgres, Redis,
-RabbitMQ, nginx, curl, Jupyter), or, in the mesh example, as 1337, Istio's
-proxy UID. The notebook and the two mesh containers set no group ID. All set
-`runAsNonRoot`, so none runs as root. The overlap with host users stays open.
-A user namespace (`hostUsers: false`) is the control for it, and these
-examples do not set one.
+**`KSV-0020` and `KSV-0021`** (20 and 21; UID or GID of 10000 or less). The
+check wants a high ID so that a container's user cannot match a user on the
+node. The flagged containers run as the user their image was built for
+(Postgres, Redis, RabbitMQ, nginx, curl, Jupyter), or, in the mesh example, as
+1337, Istio's proxy UID. The notebook and the two mesh containers set no group
+ID. All set `runAsNonRoot`, so none runs as root. The overlap with host users
+stays open. A user namespace (`hostUsers: false`) is the control for it, and
+these examples do not set one.
 
-**`KSV-0110` (default namespace).** Four manifests name no namespace, so that
-you choose one with `-n` or, for the kube-burner template, in the job file.
-The scanner reads that as `default`. The Karpenter smoke test did say
-`default` and now has its own restricted namespace.
+**`KSV-0110`** (4; default namespace). Four manifests name no namespace, so
+that you choose one with `-n` or, for the kube-burner template, in the job
+file. The scanner reads that as `default`.
 
 ---
 
-## 2) Terraform: measured with tfsec 1.28.14, now scanned by Trivy
+## 2) Terraform
 
-Scanner at the time of the measurement below: `tfsec --no-color --soft-fail`
-on two trees, **on 2026-07-27**. CI no longer runs tfsec. The `trivy` job's
-`misconfig` scanner already evaluates every Terraform root with the same
-`AVD-*` checks, and covers the two roots tfsec never saw
-(`terraform/multi-region` and `examples/gke/terraform`). Per-tree local
-equivalent: `make scan-terraform`. The table is the 2026-07-27 tfsec
-measurement, kept because the triage under it is still correct; the rule IDs
-are the same in Trivy.
+The `trivy` job's `misconfig` scanner reads every Terraform root; CI no longer
+runs tfsec. To scan one tree at a time, run `make scan-terraform`. On
+2026-12-23 the complete result held these Terraform findings.
 
-| Tree | CRITICAL | HIGH | MEDIUM | LOW |
-|---|---:|---:|---:|---:|
-| `examples/bookstore-platform/terraform` | 3 | 0 | 2 | 0 |
-| `examples/bookstore-platform/terraform-account-baseline` | 0 | 0 | 0 | 0 |
+| Severity | Findings | Status |
+|---|---|---|
+| CRITICAL (16) | `AWS-0040` x5, `AWS-0041` x5, `AWS-0104` x6 | Accepted (2.1) |
+| MEDIUM (9) | `AWS-0178` x6, `AWS-0342`, `GCP-0059`, `GCP-0076` | Accepted, except `GCP-0076` (2.2) |
+| LOW (5) | `AWS-0089`, `AZU-0067`, `GCP-0029`, `GCP-0054`, `GCP-0075` | The first two accepted (2.2) |
 
-On 2026-10-31 the Security tab showed, for Terraform, 12 critical (`AWS-0040`,
-`AWS-0041` and `AWS-0104`, four alerts each), 1 high (`GCP-0061`, in
-`examples/gke`), 8 medium and 3 low.
+The `terraform-account-baseline` tree has none.
 
-> **Read the file column carefully.** The AWS findings are raised against the
-> **upstream `terraform-aws-modules/*` source** that the scanner downloads
-> (`terraform-aws-modules/eks/aws/main.tf`, `.../vpc/aws/main.tf`), not against
-> this repo's own `.tf` files. What this repo controls is the input variables it
-> passes, and that is what the acceptances below are about. `AWS-0342` is
-> inside the vendored Karpenter submodule, upstream code this repo does not
-> configure. It is MEDIUM, like `AWS-0178` in section 2.2, so the Trivy scan
-> reports both only in the run artifact. A stale alert for `AWS-0178` from the
-> retired tfsec job (section 1.0) stays in the tab until it is dismissed.
-
-*Changed 2026-12-23.* The counts above are history. Since this date
-`AWS-0040`, `AWS-0041`, `AWS-0104`, `AWS-0178` and `AWS-0342` each have a
-registry entry, and 2.1 and 2.2 describe the trees as they are now.
+The AWS findings on the EKS, VPC and Karpenter resources are raised inside the
+downloaded `terraform-aws-modules` source, not in this repository's `.tf`
+files. What the repository controls is the inputs it passes.
 
 ### 2.1) Critical findings, accepted
-
-All are raised inside the downloaded `terraform-aws-modules` source, because of
-inputs the trees pass.
 
 | Rule | Why it stays |
 |---|---|
@@ -429,12 +443,17 @@ inputs the trees pass.
 | `AWS-0041` public CIDR | The single-region and multi-region trees have no default range. You give your own, and a prefix shorter than `/8` (`0.0.0.0/0`, `::/0`) is refused unless `allow_public_endpoint_from_any_address` is set, which a stack tagged `prod` or `production` cannot use. The 10.09 module refuses `0.0.0.0/0` only. Trivy flags any public range, and reads an empty default as `0.0.0.0/0`. |
 | `AWS-0104` node egress | Nodes pull images and call AWS APIs through NAT. Narrowing egress needs VPC endpoints, which the single-region tree builds only with `enable_vpc_endpoints` set (14.08), and mirrored registries, which no tree builds. |
 
-### 2.2) Medium findings
+### 2.2) Medium and low findings
 
-`AWS-0178`, accepted: in the single-region and multi-region trees, VPC Flow
-Logs are on for a stack tagged `prod` or `production` and off for DEV, because
-they cost money per gigabyte. `AWS-0342`, accepted: Karpenter's `iam:PassRole`
-names the node role and requires `iam:PassedToService` to be EC2.
+Accepted:
+
+- `AWS-0178`: in the single-region and multi-region trees, VPC Flow Logs are
+  on for a stack tagged `prod` or `production` and off for DEV, because they
+  cost money per gigabyte.
+- `AWS-0342`: Karpenter's `iam:PassRole` names the node role and requires
+  `iam:PassedToService` to be EC2.
+- `AWS-0089` (the emulator tree only), `GCP-0059` (private nodes are off by
+  default because of the NAT cost) and `AZU-0067`: see their registry entries.
 
 Still open, not fixed and not accepted:
 
@@ -445,19 +464,10 @@ Still open, not fixed and not accepted:
   prints them as recorded scan output, so changing the tree needs that lab to
   be run again. `GCP-0029` and `GCP-0076` (subnet flow logs) have a small fix.
 
-### 2.3) `terraform-account-baseline`: clean
-
-Zero findings at all severity levels on 2026-07-27. The baseline tree is the
-account-wide guardrail layer (CloudTrail, GuardDuty, Security Hub, IAM Access
-Analyzer). It provisions controls, not workloads, so the surface for
-misconfiguration findings is much smaller. No misconfiguration scanner
-validates that the controls themselves are correctly scoped; that is a
-separate review pass.
-
-During this rewrite none of the Terraform is applied: no cluster is created on
-AWS or GCP (ADR 0009). The trees are validated (`terraform validate`, `fmt`)
-and scanned, and a chapter that depends on a live cloud cluster cites its
-source and says it was not run.
+None of the Terraform is applied: no cluster is created on AWS or GCP (ADR
+0009). The trees are validated (`terraform validate`, `fmt`) and scanned, and
+a chapter that depends on a live cloud cluster cites its source and says it
+was not run.
 
 ---
 
@@ -469,9 +479,8 @@ Scanner: `govulncheck ./...` per module, run in CI from
 The module list is **discovered** (`find full-guide/examples -name go.mod`,
 minus the pipeline's vulnerable fixture), not hardcoded, and a
 `discover-go-modules` job fails outright if it finds zero modules. A green scan
-over an empty matrix is the failure mode that hid GO-2026-5004. As of
-2026-10-31 it discovers **11 modules**; the hardcoded list it replaced covered
-7, all in the Platform v2 tree.
+over an empty matrix is the failure mode that hid GO-2026-5004. On 2026-12-23
+it discovers **17 modules**.
 
 Findings surface as a matrix-job failure, one job per module, so the failing
 module is named in the job title. They do not produce a SARIF upload:
@@ -482,24 +491,14 @@ modules. Local equivalent: `make scan-go`, which uses the same discovery.
 The overlap with section 1.1 is the same set of vulnerabilities seen two ways.
 Trivy reports any vulnerable dependency, govulncheck reports the ones whose
 vulnerable symbols are reachable from the service's own code. That
-distinction is what made GO-2026-5004 urgent rather than theoretical, and it
-is why the 54 dependency-file alerts in section 1.0 do not fail anything:
-govulncheck passes on all 11 modules.
+distinction is what made GO-2026-5004 urgent rather than theoretical.
 
 **Images.** The `image-scan` job builds every Dockerfile under
 `full-guide/examples` on the runner, scans it with `trivy image` and keeps a
 CycloneDX SBOM. It is report-only, and the Security tab gets only its CRITICAL
-and HIGH findings that have a fixed version. The 567 image alerts in section
-1.0 are operating-system packages in base images, and almost all sit in three:
-the storefront's nginx base, and the two Python ML images. The storefront
-moved from nginx 1.27 to 1.30 on the rewrite branch after the pipeline's first
-real run flagged the old base (chapter 07.03). The ML images are the next
-place to look. The 12 `DLA-*` alerts on the Platform v2 images are Debian
-advisories on the distroless static base; the one opened, `DLA-4867-1`, is a
-`tzdata` data update with severity UNKNOWN, fixed by a newer base image. The
-tab no longer lists UNKNOWN, so look for these in the artifacts. The
-pipeline's own `image-scan` stage, which gates, applies `ignore-unfixed`,
-because a rebuild cannot fix a CVE nobody has patched.
+and HIGH findings that have a fixed version. Section 1.0 has the current
+numbers. The pipeline's own `image-scan` stage, which gates, applies
+`ignore-unfixed` too, because a rebuild cannot fix a CVE nobody has patched.
 
 ---
 
@@ -562,7 +561,7 @@ spot, and the blind spots are where this repo has actually been wrong.
 |---|---|---|
 | **Trivy `fs`** (vuln + secret + misconfig) | No (`exit-code: 0`, report-only) | Anything inside a built image: base-image OS packages, and the Go toolchain compiled into a binary. It reads `go.mod`, not the builder image, so it could not have caught the `golang:1.22` builders (section 1.1). It also omits npm/yarn/pnpm devDependencies unless run with `--include-dev-deps`. It reports any vulnerable module, reachable or not, which is why it does not gate. The Security tab shows only its CRITICAL and HIGH findings that the registry does not accept. |
 | **Trivy `image`** + CycloneDX SBOM (`security-scan.yml`) | No (report-only) | The Security tab omits anything below HIGH or without a fixed version; the run artifacts keep it. The scan covers only what the example Dockerfiles build. Images readers pull from elsewhere (Helm chart dependencies, operators, the `kubectl` image the ML pipeline's register and promote steps run) are not scanned. On 2026-10-29 those steps moved from `bitnami/kubectl:1.31.1`, which Docker Hub no longer serves, to a digest-pinned `cgr.dev/chainguard/kubectl:latest-dev`; the new image is not scanned either. |
-| **Trivy misconfig on Terraform** | No | Your `*.tfvars` (never committed), so it judges the defaults. That is why the DEV defaults in section 2.1 fire. The EKS and VPC findings are raised against upstream `terraform-aws-modules` source, not this repo's files. It cannot tell whether a control is correctly scoped: it does not know whether an IAM statement is too broad for its purpose. |
+| **Trivy misconfig on Terraform** | No | Your `*.tfvars` (never committed), so it judges the defaults. That is why the findings of section 2.1 fire. The EKS and VPC findings are raised against upstream `terraform-aws-modules` source, not this repo's files. It cannot tell whether a control is correctly scoped: it does not know whether an IAM statement is too broad for its purpose. |
 | **govulncheck** | **Yes** (the only vulnerability gate for dependencies) | Non-Go code (Python ML images, nginx, npm). Its standard-library verdict is about `GO_VERSION` only; `go-toolchain-matches-scan` ties that to the shipped images. |
 | **gitleaks** (`secret-scan.yml`) | **Yes** | Credentials that match no rule (a plain-word demo password is invisible to it), and anything outside git: issues, PR comments, Actions logs, artifacts. It reads history but cannot unpublish it. A file deleted in a later commit, such as the generation specs removed in `d21571d`, is still in history and still public ([ADR 0002](docs/adr/0002-multi-agent-fix-loop.md)). |
 | **host-path-scan** | Yes | Not a secret scanner. It catches workstation traces in prose and nothing else. |
