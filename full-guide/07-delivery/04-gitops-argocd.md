@@ -14,7 +14,7 @@
 
 **Estimated time:** ~30 min read · ~90 min hands-on
 **Prerequisites:** [Part 07 ch.02](02-packaging-kustomize.md): the overlays Argo will reconcile · [Part 07 ch.03](03-cicd-pipeline.md): CI commits the digests Argo deploys · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): RBAC, which Argo's own RBAC follows · [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline): the baseline the chart's pods are checked against
-**You'll know after this:** • explain why the GitOps controller is a privileged system and fence it with AppProjects · • install Argo CD from a pinned chart with the local admin disabled and SSO in front · • write Argo RBAC so developers can sync dev and staging but not production · • keep production behind a manual sync and say why auto-sync is a blast radius · • recover by `git revert`, and say what a Git-only rollback cannot undo · • make Argo CD refuse a commit that no trusted GnuPG key signed, and say which signatures it cannot read
+**You'll know after this:** • explain why the GitOps controller is a privileged system and fence it with AppProjects · • install Argo CD from a pinned chart with the local admin disabled and SSO in front · • write Argo RBAC so developers can sync dev and staging but not production · • keep production behind a manual sync and say why auto-sync is a blast radius · • recover by `git revert`, and say what a Git-only rollback cannot undo · • make Argo CD refuse a commit that no trusted GnuPG key signed, and say which signatures it cannot read · • diagnose a failed sync from the Application status, and say when a revert syncs by itself
 
 <!-- tags: gitops, argo-cd, platform-engineering, ci-cd, drift, security -->
 
@@ -174,6 +174,15 @@ tree and operates it. It does not change the Kustomize tree: Argo CD consumes
 > It used Helm v3.22.1, where steps 1 to 11 used Helm v4.1.4. The Argo CD CLI
 > and UI key commands, and gitsign, were not run, and step 6a lists them as
 > cited, not run.
+>
+> **Section 7a is a third recording.** It is appended to the same transcript
+> as steps 11a to 11j. The script
+> [`07-04-teach.sh`](../examples/security-lab/labs/07-04-teach.sh) ran as a
+> [GitHub Actions run][sync-run] on a kind cluster, with 17 checks, and
+> every check passed. It used Helm v3.22.1. The Argo CD CLI was not run, so
+> every `argocd app` command in section 7a is cited, not run. Its node
+> container used 1.062 GiB of a 15.61 GiB limit, and its memory pressure
+> reading was zero (11j).
 
 ### 1. Pin the chart and install with the secure values
 
@@ -322,15 +331,15 @@ rules:
 ```
 
 That is the controller's ClusterRole with every verb on every resource. The
-AppProject below does not change it. The AppProject limits what Git may
-ask the controller to write, while this rule limits what a compromised
-controller can do. The chart can narrow it through `controller.clusterRoleRules`,
-and this chapter leaves that value at its default. A narrower rule set must
-cover every kind the three overlays reconcile, and a set that is too narrow
-stops the reconcile loop. The lab ran no sync, so it cannot show that a
-narrower set works. The wildcard is therefore an accepted risk for this lab
-install only, for the reason just given, until 2027-04-30, when the install is
-reviewed again. It is not accepted for production.
+AppProject below does not change it. The AppProject limits what Git may ask
+the controller to write, while this rule limits what a compromised controller
+can do. The chart can narrow it through `controller.clusterRoleRules`, and
+this chapter leaves that value at its default. A narrower rule set must cover
+every kind the three overlays reconcile, and a set that is too narrow stops
+the reconcile loop. The lab did not test a narrower set. The wildcard is
+therefore an accepted risk for this lab install only, for the reason just
+given, until 2027-04-30, when the install is reviewed again. It is not
+accepted for production.
 
 The API server's role is also wide. Its own rules include a wildcard on
 resources, with `get`, `patch` and `delete`:
@@ -530,8 +539,8 @@ The status reads `InvalidSpecError`, and the probe's sync status stayed
 
 > **Not run.** The kind-level refusal, a ClusterRole or a CRD that the project
 > does not allow, needs a Git source with that object in it. The first
-> recording had none, and the step 6a recording did not test it, so the check
-> is still to do. The destination refusal above is what ran.
+> recording had none, and neither later recording tested it, so the check is
+> still to do. The destination refusal above is what ran.
 
 ### 5. Production is a reviewed promotion followed by a sync
 
@@ -1582,19 +1591,181 @@ ClusterRoles left from the chart: 0
 ### 7. Drift and rollback: a commit is the only fix
 
 With `selfHeal` on, a manual `kubectl edit` is reverted at the next
-reconciliation, because Git is the truth. That is the feature. The cost is
-that an incident mitigation done by hand disappears quietly. The rule is to
-write the mitigation into Git as a commit, then let the loop deploy it.
+reconciliation, because Git is the truth. That is the feature. With
+`selfHeal` off, a hand edit made with `kubectl patch` was still there 30 s
+later (11i). It was reverted only after `selfHeal` was turned on. The cost of
+the feature is that an incident mitigation done by hand disappears quietly.
+The rule is to write the mitigation into Git as a commit, then let the loop
+deploy it.
 
 Rollback is `git revert`. The revert is a new commit, the loop reconciles it,
 and the repository and the cluster never disagree. Argo keeps its own history
-of synced revisions, and `argocd app rollback` can go back to one. The durable
-record is still Git, so prefer the revert.
+of synced revisions, and `argocd app rollback` can go back to one, but only
+with automated sync off. With automated sync on, rollback cannot be performed
+([automated sync][auto-sync]). The durable record is still Git, so prefer the
+revert.
 
-> **Not run.** Both need a Git remote with history to revert and a sync that
-> did not run in the first recording. The step 6a recording synced, but it
-> tested no drift and no rollback. The mechanism is upstream behaviour, and it
-> is cited above.
+> **Not run.** The revert and self-heal were measured: the revert in 7a, and
+> drift in 11i, where the hand edit stayed with `selfHeal` off and was
+> reverted with it on. `argocd app rollback` was not run. Its mechanism is
+> upstream behaviour, and it is cited above.
+
+### 7a. Deliberate: a sync that fails
+
+This recording fails a sync on purpose, fixes it with `git revert`, and times
+each way the fix reaches the cluster. The steps are 11a to 11j in the
+[transcript](../examples/security-lab/evidence/07-04.txt).
+
+The Application syncs automatically with `prune`. It has no `selfHeal` and no
+`retry` block, and it deploys into a namespace labelled `restricted`. The next
+commit moves the ConfigMap from v1 to v2 and adds a Pod named `smoke` with no
+`securityContext` (11a, 11b).
+
+Read an Application with three commands: its status, its last operation and
+the result for each resource. They are the `jq` forms that the lab script's
+`show` and `results` helpers run. `wants` is the commit Argo CD last compared
+against, and `operationRevision` is the commit the last operation synced:
+
+```sh
+kubectl -n argocd get application <app> -o json | jq -c \
+  '{sync: .status.sync.status, health: .status.health.status,
+    wants: .status.sync.revision[0:7]}'
+kubectl -n argocd get application <app> -o json | jq -c \
+  '.status.operationState | {phase,
+    operationRevision: (.syncResult.revision // .operation.sync.revision)[0:7],
+    retryCount, message}'
+kubectl -n argocd get application <app> -o json | jq -r \
+  '.status.operationState.syncResult.resources[]?
+   | "\(.kind)/\(.name) \(.status // "-"): \(.message // "")"'
+```
+
+The sync did not fail as a whole. Right after that commit, the status was
+`OutOfSync` and `Healthy`, and the operation was `Running` with a retry count
+of one. Its message ends `Retrying attempt #1 at 9:56PM.` and names the
+PodSecurity refusal. The ConfigMap already said v2. The results list each
+resource on its own line, and the long `Pod/smoke` line, marked `SyncFailed`,
+is left out below. `SyncFailed` is the result of one resource, while the
+operation is `Running` and later `Failed`. The dry run before apply is
+client-side ([`sync_context.go`][sync-context]), so the admission check
+refused the Pod only at apply time, after other objects had gone in. Health
+stayed `Healthy`, because health is a separate signal from sync.
+
+<!-- gate: output -->
+
+```text
+{"sync":"OutOfSync","health":"Healthy","wants":"f473d36"}
+# ...
+ConfigMap release version: v2
+```
+
+<!-- gate: output -->
+
+```text
+ConfigMap/release Synced: configmap/release configured
+# ...
+```
+
+Automated sync does not retry the same commit forever. The default retry limit
+is 5 ([`appcontroller.go`][app-ctrl]), the waits start at 5 s, double each
+time, and stop growing at 3 minutes
+([`application_defaults.go`][app-defaults]). The waits add up to 155 s, but
+the lab measured about 310 s before the operation reached `Failed` (11c, 11d).
+This chapter does not explain the gap. The lab cut the long message to its
+two ends:
+
+```sh
+kubectl -n argocd get application <app> -o json | jq -r \
+  '.status.operationState.message | .[0:60] + " [...] " + .[-60:]'
+```
+
+<!-- gate: output -->
+
+```text
+one or more synchronization tasks completed unsuccessfully,  [...] .type to "RuntimeDefault" or "Localhost") (retried 5 times).
+```
+
+The operation ended `Failed`, with `(retried 5 times).` at the end of its
+message, and the `SyncError` condition named the commit that failed. Automated
+sync does not try that commit again ([automated sync][auto-sync]). The fix is
+`git revert`. The table shows how long the cluster took to reach the revert:
+
+| Application state at the revert | Revert synced after | Step |
+| ------------------------------- | ------------------- | ---- |
+| Automated, retries finished     | 2 s                 | 11c  |
+| Automated, still retrying       | 310 s               | 11d  |
+| Automated, `retry.refresh: true`| 21 s                | 11e  |
+| Manual policy                   | Not until a sync    | 11f  |
+
+With the retries finished, neither `selfHeal` nor a manual sync was needed.
+While the old operation was still retrying, the revert waited for it. `wants`
+pointed at the revert, and `operationRevision` still named the bad commit
+(11d). With `retry.refresh: true` (11e), the next retry takes the newest
+commit. With a manual policy (11f), the bad commit ended `Failed` at once,
+with no retry, and the app stayed `OutOfSync` after the revert until a manual
+sync ran. The lab started that sync by patching the Application with
+`{"operation":{"sync":{}}}`, not with `argocd app sync`.
+
+The lab forced a hard refresh after each publish, with the
+`argocd.argoproj.io/refresh=hard` annotation. Without one, the Application
+waits for the next poll, which by default is every 120 s plus up to 60 s of
+jitter ([automated sync][auto-sync]). The lab did not measure that wait.
+
+Two traps follow a revert. A Service with port 70000 is refused by the API
+server. After its revert the app showed `Synced` with no new sync, because the
+Service had never been created. `operationState` still said `Failed`, because
+that was the last operation. Compare `operationRevision` with `wants` to tell
+them apart (11g). The second trap is a ConfigMap whose manifest puts a field
+named `datta` where `data` belongs. It synced as `Succeeded`, with no data.
+The policy was manual by then, because 11f turned automated sync off, and
+only a sync with `prune` removed the ConfigMap (11g).
+
+```sh
+kubectl -n p07-04-sync-app get cm typo -o json | jq -c '{data}'
+```
+
+<!-- gate: output -->
+
+```text
+{"data":null}
+```
+
+Not every refusal is a `SyncFailed`. In 11h a Deployment breaks the
+`restricted` rules, and the sync still ends `Succeeded`. The Application shows
+`Degraded` health, and the refusal sits in the Deployment's `ReplicaFailure`
+condition. The lab set `progressDeadlineSeconds: 30` on that Deployment, and
+health turned `Degraded` 29 s after the sync ended. The Kubernetes default is
+600 s. Read the condition:
+
+```sh
+kubectl -n p07-04-sync-app get deploy web -o json | jq -r '.status.conditions[] | select(.type == "ReplicaFailure") | .message' | cut -c1-200
+```
+
+<!-- gate: output -->
+
+```text
+pods "web-69c9556c7d-wnrvz" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "web" must set securityContext.allowPrivilegeEscalation=false), unrestr
+```
+
+<!-- gate: output -->
+
+```text
+{"sync":"Synced","health":"Degraded","wants":"178bb70"}
+{"phase":"Succeeded","operationRevision":"178bb70","retryCount":null,"message":"successfully synced (all tasks run)"}
+```
+
+The admission rules are in [01.01](../01-core-workloads/01-pods.md#baseline)
+and [05.02](../05-security/02-pod-security.md), so this section does not
+repeat them. Drift is measured in 11i, and section 7 reports it.
+
+> **Not run.** The lab did not execute these.
+>
+> - The `argocd` CLI (`app get`, `app sync`, `app rollback`). The lab used
+>   `kubectl`. That rollback is unavailable with automated sync rests on the
+>   [automated sync][auto-sync] page.
+> - A commit picked up without the forced refresh. The polling interval is the
+>   documented one.
+> - An explanation for two measurements: why five retries took about 310 s,
+>   and why the misspelled ConfigMap field was accepted.
 
 ### 8. Sync waves and hooks: the migration runs before the app
 
@@ -1755,6 +1926,8 @@ argocd app sync bookstore-prod                # a platform role, after review
 kubectl -n argocd exec deploy/argocd-server -- \
   argocd admin settings rbac can role:bookstore-syncer sync applications bookstore/bookstore-prod
 argocd app history bookstore-dev              # rollback = git revert, not this
+kubectl -n argocd get application <app> -o json | jq -c '.status.operationState | {phase, retryCount, message}'
+git revert --no-edit <sha>                    # the fix: a new commit that the loop syncs
 
 # Verify signatures before sync (GnuPG, strict mode)
 gpg --armor --export <KEYID>                  # the public key for the keyring
@@ -1797,6 +1970,8 @@ Checklist:
 - [ ] No plaintext Secret in Git.
 - [ ] The project verifies signatures in `strict` mode from a seal commit,
       with the trusted keys in `argocd-gpg-keys-cm`.
+- [ ] Automated apps that retry set `retry.refresh: true`, so a revert is
+      not held behind the retries.
 
 ## Test your understanding
 
@@ -1865,6 +2040,28 @@ Checklist:
 
    </details>
 
+8. **You reverted a bad commit while its sync was still retrying. The app is not on the fix. Why, and what shortens the wait?**
+   <details><summary>Show answer</summary>
+
+   The operation that is running still targets the bad commit, and its retries
+   keep that revision. The revert waits for the operation to end. In the lab,
+   with the default retry policy, the revert synced 310 s after it was
+   published (11d). Setting `retry.refresh: true` lets the next retry take the
+   newest commit, and the revert then synced in 21 s (11e).
+
+   </details>
+
+9. **A sync shows `Succeeded`, but no Pod runs. Where do you look?**
+   <details><summary>Show answer</summary>
+
+   Look at health and at the Deployment, not at the sync phase. `Succeeded`
+   only means the objects were applied. In 11h the Application was `Degraded`,
+   and the Deployment's `ReplicaFailure` condition held the PodSecurity
+   refusal. Check that condition first, then the namespace's Pod Security
+   labels, which [05.02](../05-security/02-pod-security.md) covers.
+
+   </details>
+
 ## Further reading
 
 - **_Argo CD Up & Running_ (O'Reilly).** The primary reference for the App,
@@ -1890,6 +2087,9 @@ Checklist:
   `upload-pack` only by default: <https://git-scm.com/docs/git-daemon>.
 - gitsign, the X.509 signer that Argo CD does not read:
   <https://github.com/sigstore/gitsign>.
+- Kubernetes, Pod Security Admission, the admission check that refused the
+  `smoke` Pod in section 7a:
+  <https://kubernetes.io/docs/concepts/security/pod-security-admission/>.
 
 [si]: https://argo-cd.readthedocs.io/en/stable/user-guide/source-integrity/
 [si-gpg]: https://argo-cd.readthedocs.io/en/stable/user-guide/source-integrity-git-gpg/
@@ -1902,3 +2102,8 @@ Checklist:
 [cli-proj-sig]: https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_add-signature-key/
 [comparison-error]: https://github.com/argoproj/argo-cd/blob/v3.5.6/pkg/apis/application/v1alpha1/types.go
 [gpg-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48877651891
+[sync-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51179712676
+[auto-sync]: https://github.com/argoproj/argo-cd/blob/v3.5.6/docs/user-guide/auto_sync.md
+[sync-context]: https://github.com/argoproj/argo-cd/blob/v3.5.6/gitops-engine/pkg/sync/sync_context.go
+[app-ctrl]: https://github.com/argoproj/argo-cd/blob/v3.5.6/controller/appcontroller.go
+[app-defaults]: https://github.com/argoproj/argo-cd/blob/v3.5.6/pkg/apis/application/v1alpha1/application_defaults.go
