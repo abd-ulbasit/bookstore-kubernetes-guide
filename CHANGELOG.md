@@ -655,6 +655,229 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   says 07.07 assumes 11.06 and 19.08 assumes 10.02 and 10.08. 14.01 points
   to 10.02, 14.16 to the 07.03 inner loop, and 00.07 to Part 19. The Part 17
   overview gives Part 12's current word count, 304,110.
+- Round 7: fifteen chapters and twenty-eight extensions (PRs 172 to 220).
+  Each chapter has a scripted lab and a recorded transcript, and so does each
+  extension except five that are text only: 00.04, 06.06, 10.01, 10.07 and
+  11.14 (PRs 175, 176, 192, 194 and 174). 10.11 and 10.12 are taught from the
+  providers' documentation and their labs run offline. The guide now has 187
+  chapters in 18 Parts that hold chapters, 167 of them in Parts 00 to 15.
+  - 07.08 Image builds and registry operations inside the cluster (PR 193):
+    rootless BuildKit, rootless buildah and the maintained Kaniko fork run as
+    Jobs that build the catalog service, with what `restricted`, `baseline`
+    and `privileged` admit for each and the fields that decide it (a field by
+    field ablation for BuildKit; for buildah only the Job as run was shown to
+    build). Then the registry as a build cache read cold against warm, ko with
+    its SBOM, skopeo and crane, and a mirror for an offline install. 13.05 and
+    14.16 now link it for the Kaniko fork.
+  - 07.09 CI engines on Kubernetes: Jenkins and GitLab CI (PRs 201, 211 and
+    213): Jenkins on kind with a separate agent namespace and a rootless
+    BuildKit build whose digest is compared with the registry,
+    gitlab-ci-local against the guide's own pipeline, GitLab CE with a
+    Kubernetes-executor runner, and a six-engine comparison of where state
+    lives, scaling, secrets, tenancy and what a compromised job can reach. The
+    builds namespace is `privileged` for the one pinned builder, so a
+    ValidatingAdmissionPolicy holds every other container to baseline and
+    refuses `enforce=privileged` on any other namespace (103 of 103 probes
+    matched). The probe namespace `p07-09-old` is registered after the lab
+    had hidden it from the registry gate behind a helper.
+  - 08.08 Automation scripts that are safe to run (PR 185): strict-mode bash
+    checked with shellcheck and bats-core (both pinned), Python that pages,
+    retries 429 and 409 and applies with a field manager, an offline
+    boto3 and moto S3 sweep that tags first and deletes second, and a Job
+    cleaner CronJob whose Role allows two verbs in labelled namespaces.
+  - 10.09 Terraform modules, the alternatives and node images, offline (PR
+    188): a module versioned by git tag and tested with `terraform test` on a
+    mock provider and under OpenTofu, an apply against an emulator, the same
+    bucket and role in AWS CDK and Pulumi, and a node image with its user-data
+    validated and its playbook run twice. 10.02 points to it.
+  - 10.10 Cloud foundations under the cluster (PR 181): account boundaries
+    (organisations, SCPs and RCPs, projects and subscriptions), cross-account
+    access and where to look in an access-denied message, address plans where
+    they run out at 10, 100 and 1000 nodes on EKS, GKE and AKS, and private
+    cluster endpoints and their DNS. The lab runs an AWS organisation and a
+    Pod Identity chain against moto, with no cloud account.
+  - 10.11 GKE operations for engineers who know EKS (PR 186): Autopilot
+    against Standard, release channels and maintenance windows, Dataplane V2
+    and Hubble, Gateway API policy objects against Envoy Gateway, and Cloud
+    Logging cost, taught from Google's documentation. A table maps each of
+    Part 16's 17 rows to the chapter that covers it and says what ran, what is
+    cited and what waits. The lab is a `terraform test` suite on a mock
+    provider and a scanner, with an Autopilot-style admission policy on kind.
+    10.01, 10.07 and 10.12 turned their link-later markers into links.
+  - 10.12 AKS for engineers who know EKS (PR 177): a half-size chapter that
+    maps each EKS piece to its AKS piece and covers identity and access,
+    networking (Azure CNI Overlay, Cilium, outbound types), upgrades and
+    policy and edge, from Microsoft's documentation with each source dated.
+    It adds an AKS Terraform root (`examples/aks/terraform`) that is tested
+    offline, and corrects 10.04's "VPC-native" wording for the AKS default.
+  - 11.16 Partitions, pauses and fencing: testing a distributed system on
+    kind (PR 195): one member of a three-member etcd cut off with Chaos Mesh
+    and a recorded history checked with Porcupine (linearizable reads fail on
+    the cut member, serializable reads go stale), then a client-go leader
+    elector paused with `kill -STOP` past its lease, a stale write, and a
+    fencing token that the store refuses it with. It records that a
+    NetworkPolicy did not cut established flows on kindnet.
+  - 11.17 Controllers for external systems (PR 187): a CloudBucket controller
+    against a fake cloud API that writes the external ID first, sends an
+    idempotency key on create, adopts by owner tag, honours a deletion policy
+    in its finalizer and backs off per item, with envtest tests and 18
+    numbered steps, most of them fault steps, on kind. It corrects 11.14:
+    controller-runtime v0.25.3 applies client-go's overall token bucket only
+    with the priority queue off.
+  - 11.18 A stateful operator: membership, quorum and upgrades (PR 189): an
+    etcd operator that adds members as learners and promotes them, refuses a
+    scale-down that would break quorum, never reuses a removed member's name,
+    sizes a PodDisruptionBudget by quorum, runs a snapshot Job and upgrades one
+    minor at a time (3.6 to 3.7) with the leader last. The lab kills the
+    operator mid scale-up and a new one finishes from what it observes.
+  - 12.21 Training that survives failure (PR 203): restarts and what a
+    failure policy restarts, the Young and Daly interval and training goodput
+    as one definition, `podFailurePolicy` on `DisruptionTarget`, `RestartJob`
+    and elastic torchrun, synchronous against asynchronous checkpoint saves, a
+    hung rank, and Kueue preempting a TrainJob, on CPU with Kubeflow Trainer
+    2.4.0. The legacy PyTorchJob is mapped field by field and not run.
+  - 12.22 Collectives, parallelism and the GPU fabric (PR 180): ring
+    all-reduce bytes and why nccl-tests `busbw` uses 2(n-1)/n, ZeRO and FSDP
+    traffic, MFU against a dated H100 peak, the parallelism map against NVLink
+    and network links, and the Pod Security price of `IPC_LOCK` and
+    `hostNetwork`. The lab has no GPU: it runs the calculators, a gloo sweep
+    at 2 and 4 ranks on CPU and Pod admission against a patched node resource.
+  - 12.23 Ray on Kubernetes (PR 204): KubeRay v1.8.0 scoped to one namespace,
+    an autoscaling RayCluster under Kueue v0.21.1, a RayJob preempted by a
+    higher-priority one, Ray Train resumed after a killed worker, a
+    RayService kept answering through a head kill, and the job API
+    (CVE-2023-48022) closed with a NetworkPolicy and a token. Every Ray Pod is
+    CPU only.
+  - 12.24 Observing training and GPU efficiency (PR 220): step time as data,
+    compute and communicate per rank, how a slow node, a slow network, a
+    starved loader and a hang differ, alert rules with `promtool` unit tests,
+    and the allocated-but-idle rule over a stub DCGM exporter.
+  - 12.25 Placing and feeding large training jobs (PR 219): Kueue topology
+    aware scheduling on eight KWOK nodes (required and preferred levels, a
+    gang that waits, hot swap), a ValidatingAdmissionPolicy that refuses a
+    required topology from an unlabelled namespace, and a DataLoader fed from
+    Garage with a pinned manifest digest and a SHA-256 check on every shard,
+    with the GPU idle share measured and a node-local cache cold then warm.
+  - Extension: 10.03 CI federation (PRs 172, 173 and 199, steps 2e to 2h):
+    GitHub Actions to GCP and to Azure (cited, not run), a trust condition on
+    names against numeric repository IDs tried on four token payloads, the
+    claims of a CI token beside a cluster token's, and the immutable-subject
+    change. PRs 172 and 173 add the dispatch-only workflow
+    `lab-10-03-runner-side.yml` that prints a decoded token payload, and send
+    its mask to the step's stdout.
+  - Extension: 11.14 lease timing (PR 174): `LeaseDuration`, `RenewDeadline`
+    and `RetryPeriod`, what each trades, and why a Lease is not a fence. The
+    worst-case exit arithmetic is read from the source and labelled not run.
+  - Extension: 00.04 what a read promises (PR 175): which store answers each
+    read level, the failures (504, 429, 410), and what a controller may rely
+    on. It corrects the old claim that the `ConsistentListFromCache` gate
+    still exists (removed in 1.37).
+  - Extension: 06.06 queueing and tail latency (PR 176): why latency climbs
+    before 100 percent utilisation, the lab's open sweep laid against M/M/1
+    and Kingman's form, and what a fan-out and a hedged request do to the
+    tail.
+  - Extension: 19.02 the Go runtime under a CPU limit and a memory limit (PR
+    178, steps 5c, 5d and 7e): `GOMAXPROCS` from the cgroup limit in Go 1.25
+    against 1.24, and `GOMEMLIMIT` against the memory limit.
+  - Extension: 02.08 retries, measured (PR 179, steps 20a to 20h): full
+    jitter, a deadline passed through two hops, retry amplification across
+    three layers (27 and 64 backend requests per client request) and a retry
+    budget that brings 27.00 down to 1.50.
+  - Extension: 19.03 exhaustion inside the Pod boundary (PR 182): the Pod
+    PID limit, open files and ephemeral ports.
+  - Extension: 06.05 a budget sized by quorum (PR 183, step 12): a
+    PodDisruptionBudget on a three-member etcd, a `minAvailable: 1` that loses
+    quorum, and `unhealthyPodEvictionPolicy`.
+  - Extension: 06.03 one request timed hop by hop (PR 184, step 10): curl's
+    phases against span self time, joined in one ledger.
+  - Extension: 19.06 the disk under etcd (PR 190, steps 6b to 6f): fio's
+    `fdatasync` test on a disk-backed and a memory-backed `emptyDir`, read
+    against etcd's 10 ms.
+  - Extension: 10.01 managed compute modes (PR 192): EKS, GKE and AKS modes
+    compared on who patches nodes, GPUs, billing unit, DaemonSets and
+    privileged Pods, and how to leave a mode.
+  - Extension: 10.07 provider security services (PR 194): the audit-log,
+    runtime sensor, posture and admission services of EKS, GKE and AKS side by
+    side, with their cost units and overlap with Falco.
+  - Extension: 10.05 connecting to a managed database (PR 196, sections 7 to
+    11): what the client is handed, the connection budget as arithmetic, a
+    pooler, password rotation, a killed primary and `verify-full` TLS.
+  - Extension: 08.07 synchronous against asynchronous replication (PR 197,
+    steps 13b to 13k): asynchronous lost 44 of 116 acknowledged inserts when
+    the primary was deleted with both standbys cut off, and `required` lost
+    none.
+  - Extension: 11.08 etcd's Raft metrics under delay (PR 198, step 10): `tc
+    netem` on one member of three etcd containers, 150 ms and 1500 ms.
+  - Extension: 03.05 Valkey with Sentinel (PR 202, section 7): a failover,
+    the writes it loses, a Service that points at one ordinal, and
+    `min-replicas-to-write`, which limits the loss to a window.
+  - Extension: 10.06 a FOCUS 1.0 bill in DuckDB (PR 205, sections 5b to 5d):
+    cost by service and tag, tagging coverage and a day-over-day spike, then
+    quotas told apart from throttling (cited, not run).
+  - Extension: 10.04 a LoadBalancer on kind (PR 206, step 4a): what
+    cloud-provider-kind v0.12.0 adds, then cross-zone load balancing and its
+    cost, and Azure probe behaviour (cited, not run).
+  - Extension: 08.02 DR tiers and a zone evacuation (PR 207, steps 9a to 9k):
+    the tier ladder as a table, and a drain on a three-node kind cluster under
+    a PodDisruptionBudget.
+  - Extension: 11.06 cells (PR 208, section 10): two kind clusters as cells
+    behind an Envoy router, an unknown tenant refused, a stopped cell and a
+    moved tenant, and shuffle sharding as arithmetic.
+  - Extension: 06.01 remote write (PR 209, sections 7 to 11): Basic-auth
+    `remote_write` to a stand-in backend, series and bytes measured before and
+    after a `user_id` label, and the same numbers priced in four billing units.
+  - Extension: 15.02 (PR 210): a composite action for the shared Go steps,
+    concurrency groups and debug logging, and release notes and a version tag
+    tied to the image digests. It adds the dispatch-only workflow
+    `lab-15-02-runner-side.yml`.
+  - Extension: 15.07 online schema migrations (PR 212, steps 5a to 5l): index
+    builds, `lock_timeout`, defaults and a batched backfill on a live Postgres
+    16 table with a writer running.
+  - Extension: 07.05 moving a service that is not on Kubernetes yet (PR 214):
+    the strangler pattern with a selectorless Service and an EndpointSlice
+    behind a Gateway, then rolling back by weight.
+  - Extension: 13.07 local against global rate limiting (PR 215, step 8): run
+    on Envoy Gateway v1.10.1 with Redis, including three Redis-down results.
+  - Extension: 18.11 a cardholder-data environment on kind (PR 216, part 3a):
+    scope as labels with a Kyverno policy, and a segmentation matrix of 11
+    flows that fails 8 on a flat network and passes all 11 after default-deny.
+  - Extension: 13.06 delivery semantics on Kafka (PR 217, steps 8a to 8l):
+    `acks=1` against `acks=all`, `min.insync.replicas` and a replayed consumer
+    group on three Strimzi brokers (Kafka 4.3.2). Strimzi 0.40.0 does not
+    start on Kubernetes 1.37.
+  - Extension: 12.03 a submission path for researchers (PR 218, section 5):
+    `submit` and `why`, a tested Python package over the Kueue queues.
+  - Labs and CI. `lab-on-runner.yml` accepts an appendix path such as
+    `appendix/G-mastery-path.md` as the chapter input (PR 191). Five lab
+    scripts (`02-06-admin.sh`, `05-02-migrate.sh`, `06-03-profiling.sh`,
+    `18-09.sh` and `18-10.sh`) no longer run a pinned download before its
+    check has passed (PR 200); PR 151 had left the first use in the same
+    block as the check.
+  - Gates and exceptions. 07.08 registers `p07-08-baseline` and
+    `p07-08-privileged` (expire 2027-06-30), 07.09 registers `p07-09-builds`
+    and `p07-09-old` as `privileged`, 11.16 registers `p11-16-chaos` as
+    `privileged` (expires 2027-06-30), and 12.22 registers `p12-22-base` as
+    `baseline` and `p12-22-fabric` as `privileged` (both expire 2027-11-30).
+    07.08 and 11.18 add Trivy statements to `.trivyignore.yaml` (07.08: the
+    builder Jobs as run; 11.18: KSV-0056 for the operator's Role that creates
+    two Services), and `.gitleaks.toml` gains allowances for 06.01, 07.09,
+    10.11 and 12.03.
+- Integration pass for round 7, navigation and counts. The guide contents
+  lists 07.08, 07.09, 08.08, 10.09, 10.10, 11.16, 11.18 and 12.21 to 12.25
+  (10.11, 10.12 and 11.17 were listed with their chapters), and its lines for
+  10.01, 10.03 to 10.06, 11.08, 11.14, 13.06, 13.07, 15.02 and 18.11 and the
+  Part 18 and Part 19 overviews say what their extensions added. The counts in
+  the README, the about page, Appendix B, Appendix F and 15.12 are 187
+  chapters, 167 of them in Parts 00 to 15; the Part 17 outline says Part 12 is
+  25 chapters and 397,531 words, counted with `cat` and `wc -w`. The Part 16
+  and 17 outlines and the contents say plainly that both Parts are parked
+  under their own rule, point to 10.11 and 10.12 and to Part 12 (12.11 to
+  12.25) as the counterparts that run offline, and the Part 17 lab table says,
+  for G1, G2, G4, G5, G6 and G8, what is now shown on CPU and what a GPU run
+  would add.
+- INTEGRATION-A-CORRECTIONS (placeholder): the combine step replaces this
+  line with the corrections this integration pass made to chapters and
+  appendices.
 
 ### Changed
 - Seven claims the role-fit review found unsupported are corrected (PR 98): a
