@@ -311,6 +311,15 @@ class TreeScanTests(unittest.TestCase):
         self.assertTrue(any("values-priv.yaml" in where for where in by_where), by_where)
         self.assertEqual((scan.unattached, scan.nonliteral), ([], []))
 
+    def test_a_heredoc_after_a_here_string_is_read(self):
+        # A here-string once opened a heredoc that ran to the end of the file,
+        # so the Namespace below was read as shell, its label unattached.
+        doc = namespace_doc("lab-a", enforce="privileged", audit="restricted")
+        write(self.root, "examples/lab.sh", 'v=$(jq -r .x <<<"$json")\nkubectl apply -f - <<EOF\n' + doc + "EOF\n")
+        scan = self.scan()
+        self.assertEqual(scan.unattached, [])
+        self.assertEqual(self.found(scan), {("lab-a", "enforce", "privileged"), ("lab-a", "audit", "restricted")})
+
     def test_a_label_on_several_namespaces_credits_each(self):
         write(self.root, "examples/lab.sh", f"kubectl label ns a b c {self.key}/enforce=privileged\n")
         scan = self.scan()
