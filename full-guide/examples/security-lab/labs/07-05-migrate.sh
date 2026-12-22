@@ -316,9 +316,9 @@ spec:
       ports: [{port: 8080}]
 ---
 # The catalog Pods may send nothing at all until a policy names a destination.
-# It is applied here, long before the Pods exist: a connection the Pod opened
-# before the policy was programmed stays allowed, and the readiness probe reuses
-# it.
+# It is applied here, before the Pods exist. That alone did not make the denial
+# show (run 1 had the Pods Ready about 20 s after it); the 30 s probe delay
+# below does.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: default-deny-egress, namespace: $NS}
