@@ -180,7 +180,7 @@ tree and operates it. It does not change the Kustomize tree: Argo CD consumes
 > [`07-04-teach.sh`](../examples/security-lab/labs/07-04-teach.sh) ran as a
 > [GitHub Actions run][sync-run] on a kind cluster, with 17 checks, and
 > every check passed. It used Helm v3.22.1. The Argo CD CLI was not run, so
-> every `argocd app` command in section 7a is cited, not run. Its node
+> no `argocd app` command in section 7a was run. Its node
 > container used 1.062 GiB of a 15.61 GiB limit, and its memory pressure
 > reading was zero (11j).
 
@@ -1639,16 +1639,16 @@ kubectl -n argocd get application <app> -o json | jq -r \
    | "\(.kind)/\(.name) \(.status // "-"): \(.message // "")"'
 ```
 
-The sync did not fail as a whole. Right after that commit, the status was
+The sync was partly applied. Right after that commit, the status was
 `OutOfSync` and `Healthy`, and the operation was `Running` with a retry count
 of one. Its message ends `Retrying attempt #1 at 9:56PM.` and names the
 PodSecurity refusal. The ConfigMap already said v2. The results list each
-resource on its own line, and the long `Pod/smoke` line, marked `SyncFailed`,
-is left out below. `SyncFailed` is the result of one resource, while the
-operation is `Running` and later `Failed`. The dry run before apply is
-client-side ([`sync_context.go`][sync-context]), so the admission check
-refused the Pod only at apply time, after other objects had gone in. Health
-stayed `Healthy`, because health is a separate signal from sync.
+resource on its own line, and `Pod/smoke` is marked `SyncFailed`. `SyncFailed`
+is the result of one resource, while the operation is `Running` and later
+`Failed`. The dry run before apply is client-side
+([`sync_context.go`][sync-context]), so the admission check refused the Pod
+only at apply time, after other objects had gone in. Health stayed `Healthy`,
+because health is a separate signal from sync.
 
 <!-- gate: output -->
 
@@ -1662,16 +1662,17 @@ ConfigMap release version: v2
 
 ```text
 ConfigMap/release Synced: configmap/release configured
-# ...
+Pod/smoke SyncFailed: pods "smoke" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "smoke" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "smoke" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "smoke" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "smoke" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 ```
 
-Automated sync does not retry the same commit forever. The default retry limit
-is 5 ([`appcontroller.go`][app-ctrl]), the waits start at 5 s, double each
-time, and stop growing at 3 minutes
-([`application_defaults.go`][app-defaults]). The waits add up to 155 s, but
-the lab measured about 310 s before the operation reached `Failed` (11c, 11d).
-This chapter does not explain the gap. The lab cut the long message to its
-two ends:
+Automated sync does not retry the same commit forever. The default retry
+limit is 5 ([`appcontroller.go`][app-ctrl]). With the default backoff of 5 s,
+factor 2 and a 3 minute cap ([`application_defaults.go`][app-defaults]), the
+controller waits 10, 20, 40, 80 and 160 s, because it computes each wait from
+the retry count after incrementing it. That is 310 s, which matches the
+measurement (11c, 11d). The time in the `Retrying attempt #N at ...` message
+is computed before the increment, so it is earlier than the real retry. The
+lab cut the long message to its two ends:
 
 ```sh
 kubectl -n argocd get application <app> -o json | jq -r \
@@ -1700,10 +1701,13 @@ With the retries finished, neither `selfHeal` nor a manual sync was needed.
 While the old operation was still retrying, the revert waited for it. `wants`
 pointed at the revert, and `operationRevision` still named the bad commit
 (11d). With `retry.refresh: true` (11e), the next retry takes the newest
-commit. With a manual policy (11f), the bad commit ended `Failed` at once,
-with no retry, and the app stayed `OutOfSync` after the revert until a manual
-sync ran. The lab started that sync by patching the Application with
-`{"operation":{"sync":{}}}`, not with `argocd app sync`.
+commit. Set `limit` with it. A `retry` block replaces the default one, so
+`retry: {refresh: true}` alone has a limit of 0 and never retries
+([`appcontroller.go`][app-ctrl]). The lab patched
+`{"limit":5,"refresh":true}`. With a manual policy (11f), the bad commit ended
+`Failed` at once, with no retry, and the app stayed `OutOfSync` after the
+revert until a manual sync ran. The lab started that sync by patching the
+Application with `{"operation":{"sync":{}}}`, not with `argocd app sync`.
 
 The lab forced a hard refresh after each publish, with the
 `argocd.argoproj.io/refresh=hard` annotation. Without one, the Application
@@ -1764,8 +1768,7 @@ repeat them. Drift is measured in 11i, and section 7 reports it.
 >   [automated sync][auto-sync] page.
 > - A commit picked up without the forced refresh. The polling interval is the
 >   documented one.
-> - An explanation for two measurements: why five retries took about 310 s,
->   and why the misspelled ConfigMap field was accepted.
+> - An explanation for why the misspelled ConfigMap field was accepted.
 
 ### 8. Sync waves and hooks: the migration runs before the app
 
@@ -1970,8 +1973,8 @@ Checklist:
 - [ ] No plaintext Secret in Git.
 - [ ] The project verifies signatures in `strict` mode from a seal commit,
       with the trusted keys in `argocd-gpg-keys-cm`.
-- [ ] Automated apps that retry set `retry.refresh: true`, so a revert is
-      not held behind the retries.
+- [ ] Automated apps that retry set `retry.limit` and `retry.refresh: true`
+      together, so a revert is not held behind the retries.
 
 ## Test your understanding
 
@@ -2046,8 +2049,9 @@ Checklist:
    The operation that is running still targets the bad commit, and its retries
    keep that revision. The revert waits for the operation to end. In the lab,
    with the default retry policy, the revert synced 310 s after it was
-   published (11d). Setting `retry.refresh: true` lets the next retry take the
-   newest commit, and the revert then synced in 21 s (11e).
+   published (11d). Setting `retry.refresh: true`, together with a `limit`,
+   lets the next retry take the newest commit, and the revert then synced in
+   21 s (11e).
 
    </details>
 
