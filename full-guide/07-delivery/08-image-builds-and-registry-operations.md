@@ -41,7 +41,7 @@ baseline's fields and the `restricted` level ·
 
 A build can run on a CI runner outside the cluster, with a Docker daemon that
 the runner owns. Builds move into the cluster because the CI agents do. When
-the agents run as Pods, as 07.09 <!-- link-later: 07.09 --> explains, the image
+the agents run as Pods, as [07.09](09-ci-engines-jenkins-and-gitlab.md) explains, the image
 build runs as a Pod too. The build then needs the same answers as any other
 workload: what it may mount, which user it runs as, and where its images come
 from.
