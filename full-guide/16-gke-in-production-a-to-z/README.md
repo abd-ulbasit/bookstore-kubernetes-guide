@@ -3,6 +3,21 @@
 The GCP counterpart to [Part 14 (EKS)](../14-eks-in-production-a-to-z/), which
 is 17 chapters and about 109,000 words.
 
+> **This Part is parked.** It holds a plan and no chapters. The rule below
+> allows no chapter before its lab has run against a real GKE cluster, and
+> labs L2 to L4 have not run. A chapter written from documentation instead
+> would be the unexecuted text that rule exists to prevent, so none is
+> written here.
+>
+> What a GKE-first reader needs and can get without a cluster is taught
+> elsewhere, from Google's documentation and labelled as such:
+> [10.11 GKE operations for engineers who know EKS][c1011] maps each of the
+> 17 rows below to the chapter that covers it now, and says what was run,
+> what is cited and what waits for this Part ([the table][c1011-rows]).
+> [10.12 AKS for engineers who know EKS][c1012] does the same for Azure.
+> Both have offline labs, and neither replaces this Part: the rule below
+> stands.
+
 ## The rule for this Part, which is different from every other Part
 
 > **No chapter in Part 16 is written before its lab has been run against a
@@ -111,3 +126,7 @@ in this repo, now fixed. See
 Then [Part 17](../17-ml-platform-on-gke/) picks up with the GPU labs, which
 need the same cluster plus the node pool in
 [`gpu.tf`](../examples/gke/terraform/gpu.tf).
+
+[c1011]: ../10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md
+[c1011-rows]: ../10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md#part-16s-17-rows-and-where-each-is-covered
+[c1012]: ../10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md

@@ -12,7 +12,7 @@
 
 A standalone, hands-on Kubernetes learning guide that takes you from container
 fundamentals to running multi-region production platforms across
-**18 Parts / 172 chapters**, all anchored on one evolving microservices
+**18 Parts / 187 chapters**, all anchored on one evolving microservices
 application, *Bookstore*. Concepts compound instead of resetting per topic:
 every chapter's hands-on section advances the *same* app.
 
@@ -31,7 +31,7 @@ chapter follows are in [`docs/security-first-authoring.md`](docs/security-first-
 and the targets are Kubernetes 1.37 and kind v0.33.0.
 
 **Done.** Parts 00 to 15 and Part 18 are rewritten and enforced, and so are
-the eight chapters of Part 19: 172 chapters, from
+the eight chapters of Part 19: 187 chapters, from
 [00.01 Why Kubernetes](full-guide/00-foundations/01-why-kubernetes.md) to
 [19.08 Clusters as objects](full-guide/19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md).
 CI fails a pull request that breaks any of them, and it fails one that
@@ -55,9 +55,13 @@ chapters in Parts 10 and 14 validate their Terraform offline and mark the
 cloud steps as cited, not run.
 
 **Not done.** Parts 16 and 17 are outlines: GKE in production, and the ML
-platform on GKE. They hold a plan and no chapters yet. Their labs wait,
-because no chapter is written before its lab has run against a real
-cluster. Their pages say what has been run so far.
+platform on GKE. They hold a plan and no chapters. They are parked, because
+no chapter is written before its lab has run against a real cluster or a GPU,
+and none has. The same subjects are taught from documentation or on
+simulators in
+[10.11](full-guide/10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md),
+[10.12](full-guide/10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md)
+and Part 12 (12.11 to 12.25). Their pages say what has been run so far.
 
 ## Try the hands-on, zero setup
 
@@ -74,7 +78,7 @@ both just work. Config: [`.devcontainer/`](.devcontainer/).
 
 | Path | Contents |
 |---|---|
-| `full-guide/00-foundations/` … `15-day-to-day-production-ops/` | The chapters themselves (152 of them). Each one has a per-chapter learning-metadata block, a self-assessment section with collapsible answers, and runnable hands-on steps that touch the example trees below. |
+| `full-guide/00-foundations/` … `15-day-to-day-production-ops/` | The chapters themselves (167 of them). Each one has a per-chapter learning-metadata block, a self-assessment section with collapsible answers, and runnable hands-on steps that touch the example trees below. |
 | `full-guide/18-devsecops-practice/` | Part 18: twelve chapters on the practice around the controls (threat modelling, vulnerability ranking, pipeline and application attacks, runners, secrets, posture, detection). Labs run on kind and GitHub Actions runners |
 | `full-guide/19-running-kubernetes-yourself/` | Part 19: running Kubernetes yourself (the kubelet, cgroups, containerd, etcd and kubeadm, worked on a kind node). All eight chapters are written. Read it after Part 08 |
 | `full-guide/appendix/` | A–F: glossary, cheat sheets, reading paths, **concept map + tag index** |
@@ -100,7 +104,7 @@ want to read the chapters most relevant to a specific role first:
   and understand what's happening."
 - **Platform / DevOps engineer** → all of Backend above, then 04
   (scheduling) · 07 (delivery) · 08 (Day-2 ops) · 10 (cloud-managed K8s)
-  · 14 (EKS-in-production A-Z). ~60 chapters; gets you the operator's
+  · 14 (EKS-in-production A-Z). ~80 chapters; gets you the operator's
   view end to end.
 - **SRE / on-call engineer** → 01.02 (probes & lifecycle) · 06 entirely
   (production-readiness) · 08 (Day-2 ops) · 14.13 (runtime defense) ·
