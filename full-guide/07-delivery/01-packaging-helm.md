@@ -13,7 +13,7 @@
 
 **Estimated time:** ~60 min read · ~150 min hands-on
 **Prerequisites:** [Part 00 ch.06](../00-foundations/06-declarative-api-model.md): the declarative manifests Helm renders · [Part 03 ch.01](../03-config-and-storage/01-configmaps.md): values as the input layer over manifests · [Part 05 ch.02](../05-security/02-pod-security.md): `restricted` PSA invariants Helm must preserve
-**You'll know after this:** • explain Helm 3 (no Tiller; releases stored as in-cluster Secrets) and revision/rollback semantics · • lay out a chart with `Chart.yaml`, `values.yaml`, `templates/`, `_helpers.tpl` and `NOTES.txt` · • write Go templating with Sprig, `include`, `tpl`, `required`, `default` and `toYaml` · • use Helm hooks for the migration-Job pattern and decide library vs application charts · • render the 49-object Bookstore as a Helm chart, and keep its values from weakening the baseline · • run a chart test, a helm-unittest suite and `ct`, and name what breaks moving to Helm 4
+**You'll know after this:** • explain Helm 3 (no Tiller; releases stored as in-cluster Secrets) and revision/rollback semantics · • lay out a chart with `Chart.yaml`, `values.yaml`, `templates/`, `_helpers.tpl` and `NOTES.txt` · • write Go templating with Sprig, `include`, `tpl`, `required`, `default` and `toYaml` · • use Helm hooks for the migration-Job pattern and decide library vs application charts · • render the 49-object Bookstore as a Helm chart, and keep its values from weakening the baseline · • run a chart test, a helm-unittest suite and `ct`, and name what breaks moving to Helm 4 · • clear a release stuck in `pending-upgrade` after a killed upgrade
 
 <!-- tags: helm, platform-engineering, gitops, ci-cd -->
 
@@ -174,7 +174,8 @@ We will: (0) install Helm + a clean kind cluster + the four images; (1) `helm
 lint`/`template` and read the render; (2) create a PSA-labelled namespace and
 `helm install` into it; (3) inspect the release
 (`list`/`status`/`get manifest`/`history`); (4) a values override + `helm
-upgrade` + `helm rollback`; (5) prove restricted admission with a server
+upgrade` + `helm rollback`; (4a) recover a release stuck in pending-upgrade
+after a killed upgrade; (5) prove restricted admission with a server
 dry-run; (6) toggle a CRD-backed extra and see the honest "needs an operator"
 behaviour; (7) a library chart, chart tests, helm-unittest, `ct` and Helm 4
 beside Helm 3.
@@ -219,6 +220,16 @@ helm-unittest 1.3.0 and `ct` v3.15.0, each checked against its published SHA-256
 cluster, `kubectl`, `jq`, `git`, `curl`, `tar` and Docker. It labels its two
 namespaces `restricted` and deletes them. The node used 609.5 MiB in that
 run. What failed first in that script is listed in 7.
+
+Subsection 4a is a fourth script, `labs/07-01-teach.sh`, which you can run
+from any directory against a kind cluster you own, on Linux x86_64 or macOS
+arm64. It refuses any other kubectl context. It needs `kubectl`, `jq`, `curl`,
+`tar`, `pgrep` and Docker (Docker only to read the node's memory at the end).
+It creates two namespaces labelled `restricted`, with a default-deny ingress
+policy, and removes all of it at the end. It runs with `set +e`, so read each
+step. Its output is transcript steps 14a to 14j. It ran on a GitHub-hosted
+runner, not the lab host, on 2026-12-22 UTC, and the script exited 0. The node
+used 655 MiB.
 
 ### 0. Prerequisites: Helm, a fresh cluster, the images (self-bootstrapping)
 
@@ -1780,6 +1791,450 @@ Revision 4 is the rollback, and catalog is back to three replicas. The rollback
 does not rewind history: it re-applies revision 1's stored manifest as a new
 revision.
 
+### 4a. A release stuck in pending-upgrade
+
+Helm records the new revision as `pending-upgrade`, with the description
+`Preparing upgrade`, before it applies anything (`upgrade.go`, further
+reading). Only the running helm process moves that status on. If that process
+is killed, nothing does, and every later `helm upgrade` is refused until the
+release is repaired. A rollback does not change the dead revision. It stays
+`pending-upgrade` in the history, and the release works again (14d).
+
+The script `labs/07-01-teach.sh` reproduces this on Helm 3.22.2 and Helm
+4.3.3, with one small chart, `web`, in two namespaces: `p07-01-stuck3` for
+Helm 3 and `p07-01-stuck4` for Helm 4. Every kill in it is deliberate. The run
+is [run
+51177786104](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51177786104),
+and the commands below use `$N3` for `p07-01-stuck3` and `$N4` for
+`p07-01-stuck4`.
+
+The blocks below are excerpts from that script, which downloads both Helm
+releases into `./bin` and writes the chart to `charts/web` in a scratch
+directory. They are not shown in full here: the script holds the chart (a
+ServiceAccount, a two-replica Deployment with the baseline, and a ConfigMap
+that only `flags.enabled=true` renders), the two namespaces and their
+default-deny policy.
+
+#### Reproduce it
+
+Start an upgrade whose probe points at a closed port, so `--wait` cannot
+finish. Start a second upgrade while the first is still running. Then kill
+the first one with SIGKILL. A killed CI runner or an out-of-memory kill does
+the same to helm (transcript step 14b). Before it goes on, the script waits
+until `web-flags` exists and the new Pod is there, so that the kill lands
+after the apply. Each later kill of an upgrade waits the same way.
+
+```sh
+# deliberate: the probe points at a closed port, so --wait cannot finish
+./bin/helm3 upgrade web charts/web -n $N3 --set probePort=9999 --set flags.enabled=true --wait --timeout 10m > upgrade3.log 2>&1 &
+HPID=$!
+pgrep -f 'bin/helm3 upgrade' | wc -l | tr -d ' '
+./bin/helm3 status web -n $N3 | grep -E '^(STATUS|REVISION|DESCRIPTION):'
+# deliberate: a second upgrade while the first is still running
+./bin/helm3 upgrade web charts/web -n $N3 --set note=second
+echo "exit status $?"
+```
+
+<!-- gate: output -->
+```text
+1
+STATUS: pending-upgrade
+REVISION: 2
+Error: UPGRADE FAILED: another operation (install/upgrade/rollback) is in progress
+exit status 1
+```
+
+The second upgrade is refused while the first one runs. Now the kill:
+
+```sh
+# deliberate: SIGKILL, what a killed CI runner or an OOM kill does to helm
+kill -9 $HPID
+wait $HPID 2>/dev/null
+echo "exit status $?"
+```
+
+<!-- gate: output -->
+```text
+exit status 137
+```
+
+Exit status 137 is what a process killed by SIGKILL reports. Helm gets no
+chance to clean up. The release stays `pending-upgrade`, and the next upgrade
+is refused. A live upgrade looks the same from outside, which is why the
+diagnosis starts with a process check.
+
+#### Diagnose it
+
+Before you change anything, check that no helm process is still running, on
+the machine that ran the upgrade and in the CI job. Helm 3's `rollback` has no
+pending-status check (the further reading lists `rollback.go`), so by the
+source a rollback can run while a live upgrade holds the release. The lab did
+not run that case. Then read what the cluster has (transcript step 14c):
+
+```sh
+pgrep -f 'bin/helm3 upgrade' || echo 'no helm3 upgrade process is running'
+./bin/helm3 list -n $N3
+./bin/helm3 list -n $N3 --pending
+./bin/helm3 status web -n $N3 | grep -E '^(STATUS|REVISION|DESCRIPTION):'
+./bin/helm3 history web -n $N3
+```
+
+<!-- gate: output -->
+```text
+no helm3 upgrade process is running
+```
+
+Plain `list` hides the release in Helm 3. It shows only the header:
+
+<!-- gate: output -->
+```text
+NAME    NAMESPACE   REVISION    UPDATED STATUS  CHART   APP VERSION
+```
+
+With `--pending` it shows the release:
+
+<!-- gate: output -->
+```text
+NAME    NAMESPACE       REVISION    UPDATED                                 STATUS          CHART       APP VERSION
+web     p07-01-stuck3   2           2026-12-22 21:46:42.982472838 +0000 UTC pending-upgrade web-0.1.0   2.68.0     
+```
+
+Revision 2 is `pending-upgrade` with the description `Preparing upgrade`.
+Revision 1 is still the last `deployed` one.
+
+<!-- gate: output -->
+```text
+STATUS: pending-upgrade
+REVISION: 2
+REVISION    UPDATED                     STATUS          CHART       APP VERSION DESCRIPTION      
+1           Tue Dec 22 21:46:37 2026    deployed        web-0.1.0   2.68.0      Install complete 
+2           Tue Dec 22 21:46:42 2026    pending-upgrade web-0.1.0   2.68.0      Preparing upgrade
+```
+
+The release Secrets carry the same status in a label. This listing is from
+step 14e, on Helm 4. The Secrets also have a `modifiedAt` label. Do not read
+it as the age of a record: in step 14c, revision 2 carries a `modifiedAt` of
+21:46:41 UTC, earlier than its own `UPDATED` time of 21:46:42.
+
+```sh
+kubectl get secret -n $N4 -l owner=helm -L status,version
+```
+
+<!-- gate: output -->
+```text
+NAME                        TYPE                 DATA   AGE   STATUS            VERSION
+sh.helm.release.v1.web.v1   helm.sh/release.v1   1      15s   deployed          1
+sh.helm.release.v1.web.v2   helm.sh/release.v1   1      2s    pending-upgrade   2
+```
+
+Next, the Pods and the ConfigMap:
+
+```sh
+kubectl get pods -n $N3
+kubectl get configmap web-flags -n $N3
+```
+
+<!-- gate: output -->
+```text
+NAME                   READY   STATUS    RESTARTS   AGE
+web-5564c7cb58-j7spr   1/1     Running   0          8s
+web-5564c7cb58-l94t5   1/1     Running   0          8s
+web-6dc8f7d6b-drgvz    0/1     Running   0          2s
+NAME        DATA   AGE
+web-flags   1      2s
+```
+
+The two Pods from revision 1 are Ready. The new Pod is `0/1`, because its probe
+never succeeds. The ConfigMap `web-flags` exists, because revision 2 sets
+`flags.enabled=true`. Fixing the values does not help while the record says
+pending. The next upgrade is still refused:
+
+```sh
+# deliberate: the next upgrade, with the mistake removed, is still refused
+./bin/helm3 upgrade web charts/web -n $N3 --set probePort=8080
+echo "exit status $?"
+```
+
+<!-- gate: output -->
+```text
+Error: UPGRADE FAILED: another operation (install/upgrade/rollback) is in progress
+exit status 1
+```
+
+#### Fix it: roll back, then upgrade
+
+Read the history and pick the last `deployed` revision. Here it is revision 1.
+Pass that number to `rollback`. Do not leave the number out. With no revision,
+Helm rolls back to the one before the current revision (current minus one),
+and that one need not be the last deployed one (see the `helm_rollback`
+reference in the further reading). Add `--wait` so the command returns when
+the Pods are ready again (transcript step 14d):
+
+```sh
+./bin/helm3 rollback web 1 -n $N3 --wait --timeout 3m
+./bin/helm3 history web -n $N3
+kubectl get secret -n $N3 -l owner=helm -L status,version
+```
+
+<!-- gate: output -->
+```text
+Rollback was a success! Happy Helming!
+REVISION    UPDATED                     STATUS          CHART       APP VERSION DESCRIPTION      
+1           Tue Dec 22 21:46:37 2026    superseded      web-0.1.0   2.68.0      Install complete 
+2           Tue Dec 22 21:46:42 2026    pending-upgrade web-0.1.0   2.68.0      Preparing upgrade
+3           Tue Dec 22 21:46:45 2026    deployed        web-0.1.0   2.68.0      Rollback to 1    
+NAME                        TYPE                 DATA   AGE   STATUS            VERSION
+sh.helm.release.v1.web.v1   helm.sh/release.v1   1      10s   superseded        1
+sh.helm.release.v1.web.v2   helm.sh/release.v1   1      4s    pending-upgrade   2
+sh.helm.release.v1.web.v3   helm.sh/release.v1   1      2s    deployed          3
+```
+
+Revision 3 is the rollback and is now `deployed`. Revision 2 stays
+`pending-upgrade` in the history, because a rollback supersedes only the
+`deployed` revisions. The rollback also removed `web-flags`, because revision 1
+has no flags. A rollback compares the newest revision's manifest with the
+target's, and removes what only the newest one has (`rollback.go`):
+
+```sh
+kubectl get pods -n $N3
+kubectl get configmap web-flags -n $N3
+```
+
+<!-- gate: output -->
+```text
+NAME                   READY   STATUS    RESTARTS   AGE
+web-5564c7cb58-j7spr   1/1     Running   0          13s
+web-5564c7cb58-l94t5   1/1     Running   0          13s
+Error from server (NotFound): configmaps "web-flags" not found
+```
+
+The next upgrade is no longer refused, and becomes revision 4:
+
+```sh
+./bin/helm3 upgrade web charts/web -n $N3 --set note=fixed --wait --timeout 3m | grep -E '^(Release|STATUS|REVISION)'
+```
+
+<!-- gate: output -->
+```text
+Release "web" has been upgraded. Happy Helming!
+STATUS: deployed
+REVISION: 4
+```
+
+#### Helm 3 and Helm 4
+
+The same fault and the same fix work on Helm 4 (transcript step 14e). The
+commands are the same. What you see differs:
+
+| | Helm 3.22.2 | Helm 4.3.3 |
+|---|---|---|
+| Refused upgrade | `another operation (install/upgrade/rollback) is in progress` | Same text |
+| `helm list`, no flags | Hides the pending release (14c) | Shows it (14e) |
+| `helm status` | No `DESCRIPTION` line (14c) | `DESCRIPTION: Preparing upgrade` (14e) |
+| Pending releases in `list` | `--pending` or `-a` | No `-a` flag; all statuses shown by default |
+| Recovery | `rollback web 1 --wait`, then upgrade | Same commands, same result (14e) |
+| SIGTERM | `Release web has been cancelled.` | Adds `level=WARN msg="upgrade failed" name=web error="context canceled"` (14f) |
+
+#### Cancelled is not killed
+
+A cancelled upgrade is a different case. Helm catches SIGINT and SIGTERM,
+cancels the upgrade, and records it as `failed`. The lab ran this on both
+versions, with SIGTERM in place of SIGKILL (transcript step 14f). The output
+here is Helm 3's, where `v` is 3 and `ns` is `p07-01-stuck3`:
+
+```sh
+# deliberate: the same broken upgrade, to be cancelled politely
+./bin/helm$v upgrade web charts/web -n $ns --set probePort=9999 --set flags.enabled=true --wait --timeout 10m > term$v.log 2>&1 &
+HPID=$!
+kill -TERM $HPID
+wait $HPID 2>/dev/null
+echo "exit status $?"
+cat term$v.log
+./bin/helm$v history web -n $ns | tail -n 2
+```
+
+<!-- gate: output -->
+```text
+exit status 1
+Release web has been cancelled.
+Error: UPGRADE FAILED: context canceled
+4           Tue Dec 22 21:46:50 2026    deployed        web-0.1.0   2.68.0      Upgrade complete                      
+5           Tue Dec 22 21:47:00 2026    failed          web-0.1.0   2.68.0      Upgrade "web" failed: context canceled
+```
+
+The next upgrade works without a rollback:
+
+```sh
+./bin/helm$v upgrade web charts/web -n $ns --set note=after-term --wait --timeout 3m | grep -E '^(Release|STATUS|REVISION)'
+```
+
+<!-- gate: output -->
+```text
+Release "web" has been upgraded. Happy Helming!
+STATUS: deployed
+REVISION: 6
+```
+
+But the object that the cancelled revision added is still there after that
+upgrade. The current manifest has no ConfigMap, so the count from
+`helm get manifest` is zero. When the latest revision is not `deployed`, Helm
+compares against the last deployed one, so the next upgrade does not remove
+the object (`upgrade.go`, further reading). Both versions did this. Delete it
+by hand:
+
+```sh
+kubectl get configmap web-flags -n $ns
+./bin/helm$v get manifest web -n $ns | grep -c 'kind: ConfigMap'
+kubectl delete configmap web-flags -n $ns --ignore-not-found
+```
+
+<!-- gate: output -->
+```text
+NAME        DATA   AGE
+web-flags   1      6s
+0
+configmap "web-flags" deleted from p07-01-stuck3 namespace
+```
+
+SIGKILL cannot be caught, blocked or ignored (`signal(7)`, further reading).
+A killed process cannot run its own cleanup. That includes `--atomic`
+(`--rollback-on-failure` on Helm 4), which is a rollback that the helm process
+runs itself after a failure. After SIGKILL it cannot run. This is an inference
+from the signal rules. The lab did not test `--atomic` against a kill.
+
+A cancelled CI job can end either way. GitHub Actions sends SIGINT to the
+step's entry process. If that process has not exited after 7.5 seconds, it
+sends SIGTERM and waits 2.5 seconds more. Then the runner kills the process
+tree. The workflow cancellation page does not name the signal for that kill
+(further reading). If helm is still running at that point, the release can
+stay `pending-upgrade`. The lab did not run the CI path.
+
+#### A first install that is killed
+
+A first install has no earlier revision to return to. The lab killed one with
+SIGKILL (transcript step 14g). Helm 3 only was run for this case:
+
+```sh
+# deliberate: kill the first install of a release
+./bin/helm3 install first charts/web -n $N3 --set probePort=9999 --wait --timeout 10m > first.log 2>&1 &
+HPID=$!
+kill -9 $HPID
+wait $HPID 2>/dev/null
+./bin/helm3 status first -n $N3 | grep -E '^(STATUS|REVISION):'
+./bin/helm3 upgrade --install first charts/web -n $N3
+echo "exit status $?"
+./bin/helm3 rollback first -n $N3
+echo "exit status $?"
+```
+
+<!-- gate: output -->
+```text
+STATUS: pending-install
+REVISION: 1
+Error: UPGRADE FAILED: another operation (install/upgrade/rollback) is in progress
+exit status 1
+Error: release has no 0 version
+exit status 1
+```
+
+`upgrade --install` is refused, and `rollback` has no revision to go back to.
+The lab removed the release with `helm uninstall`:
+
+```sh
+./bin/helm3 uninstall first -n $N3 --wait
+```
+
+<!-- gate: output -->
+```text
+release "first" uninstalled
+```
+
+The lab did not check what the killed install left in the namespace. Check
+that by hand before you reinstall.
+
+#### Last resort: delete the release Secret
+
+Deleting the release Secret removes Helm's record of the killed revision. It
+does not remove the objects that revision applied. Use this only when rollback
+cannot work. The label selector in the command matches every `pending-upgrade`
+revision, including the old one from earlier (v2 and v7 here), so take the
+number from `helm status`, which reports the newest revision (transcript step
+14h):
+
+```sh
+# deliberate: stick the release again
+./bin/helm3 upgrade web charts/web -n $N3 --set probePort=9999 --set flags.enabled=true --wait --timeout 10m > upgrade3.log 2>&1 &
+HPID=$!
+kill -9 $HPID
+wait $HPID 2>/dev/null
+# the label alone also matches the older dead revision, so take the newest one
+kubectl get secret -n $N3 -l owner=helm,name=web,status=pending-upgrade -o name
+REV=$(./bin/helm3 status web -n $N3 -o json | jq .version)
+PENDING=secret/sh.helm.release.v1.web.v$REV
+echo "$PENDING"
+# deliberate: remove Helm's record of the killed upgrade, not its objects
+kubectl delete -n $N3 $PENDING
+./bin/helm3 upgrade web charts/web -n $N3 --set note=after-delete --wait --timeout 3m | grep -E '^(Release|STATUS|REVISION)'
+kubectl get configmap web-flags -n $N3
+./bin/helm3 get manifest web -n $N3 | grep -c 'kind: ConfigMap'
+# the object no release knows about has to be removed by hand
+kubectl delete configmap web-flags -n $N3
+```
+
+<!-- gate: output -->
+```text
+secret/sh.helm.release.v1.web.v2
+secret/sh.helm.release.v1.web.v7
+secret/sh.helm.release.v1.web.v7
+```
+
+<!-- gate: output -->
+```text
+secret "sh.helm.release.v1.web.v7" deleted from p07-01-stuck3 namespace
+Release "web" has been upgraded. Happy Helming!
+STATUS: deployed
+REVISION: 7
+```
+
+<!-- gate: output -->
+```text
+NAME        DATA   AGE
+web-flags   1      4s
+0
+```
+
+<!-- gate: output -->
+```text
+configmap "web-flags" deleted from p07-01-stuck3 namespace
+```
+
+The release came back at revision 7, but `web-flags` was still there. The
+manifest of revision 7 has no ConfigMap, so Helm no longer tracks the object.
+The rollback in the fix section removed it, because Helm still had the record
+of the revision that added it. Deleting a release Secret needs RBAC rights on
+Secrets in that namespace, so treat that access as access to the release
+history. The lab ran this on Helm 3 only.
+
+#### Cited, not run (4a)
+
+The lab did not run the items below. Each one names what the text relies on.
+
+- **`helm rollback` while an upgrade is still running.** `rollback.go` has no
+  pending-status check.
+- **`--atomic` or `--rollback-on-failure` with a killed process.** An
+  inference from `signal(7)` and from `upgrade.go`, where the helm process
+  runs that rollback itself.
+- **SIGINT, and a cancelled CI job.** Helm's upgrade command catches SIGINT as
+  it does SIGTERM. The CI steps come from [GitHub, workflow
+  cancellation](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation).
+- **A release stuck in `pending-rollback`.** Helm counts it as a pending
+  status, like the other two
+  ([`status.go`](https://github.com/helm/helm/blob/v3.22.2/pkg/release/status.go)).
+- **A kill during a `pre-upgrade` hook.** The lab killed an upgrade only while
+  `--wait` was waiting on a Pod.
+- **The killed first install and the Secret deletion on Helm 4.** Only Helm 3
+  was run.
+
 ### 5. Prove restricted admission with a server-side dry-run
 
 A client dry-run does not run admission. A **server** dry-run does, including
@@ -3078,10 +3533,13 @@ upgrade's three-way diff before applying; named here, not run).
 > On Helm 4 the flag is `--rollback-on-failure`; `--atomic` still runs there
 > with a deprecation warning ([7e](#7e-what-breaks-and-what-does-not)).
 > `--install` makes it idempotent (first run installs);
-> `--atomic` (`--rollback-on-failure` on Helm 4) auto-rolls-back on failure so
-> a bad deploy never leaves a half-applied release; `--wait`/`--timeout` gate
-> on readiness. Add
-> `--cleanup-on-fail` to remove objects a failed install created. Preview with
+> `--atomic` (`--rollback-on-failure` on Helm 4) auto-rolls-back a failure that
+> helm itself sees, so a bad deploy does not leave a half-applied release. A
+> killed helm process cannot run that rollback (inference, not tested), and the
+> release then stays `pending-upgrade`. See
+> [4a](#4a-a-release-stuck-in-pending-upgrade).
+> `--wait`/`--timeout` gate on readiness. Add
+> `--cleanup-on-fail` to remove objects a failed upgrade created. Preview with
 > `helm diff upgrade` first.
 
 > **In production: umbrella charts compose a system; libraries share
@@ -3118,6 +3576,13 @@ helm upgrade  bookstore examples/bookstore/helm/bookstore -n bookstore \
   --atomic --wait          # --rollback-on-failure on Helm 4
 helm rollback bookstore 1 -n bookstore --wait
 helm uninstall bookstore -n bookstore
+
+# Stuck in pending-upgrade (4a): first, is a helm process still running?
+pgrep -f 'helm.* upgrade'
+helm list -n NAMESPACE --pending      # Helm 3 hides pending releases by default
+helm history RELEASE -n NAMESPACE
+kubectl get secret -n NAMESPACE -l owner=helm -L status,version
+helm rollback RELEASE <LAST_DEPLOYED_REV> -n NAMESPACE --wait
 
 # Package / publish (OCI)
 helm package examples/bookstore/helm/bookstore --version 0.1.1
@@ -3197,6 +3662,10 @@ Checklist:
 - [ ] A Helm 4 plan: post-renderers are plugins, `--atomic` and `--force` are
       renamed, each Helm has its own `HELM_DATA_HOME`, and the apply method is
       decided per release ([7e](#7e-what-breaks-and-what-does-not))
+- [ ] A killed pipeline leaves a release at `pending-upgrade`. The runbook
+      checks that no helm process runs, rolls back to the last deployed
+      revision, then upgrades. Nobody deletes release Secrets first
+      ([4a](#4a-a-release-stuck-in-pending-upgrade))
 
 ## Test your understanding
 
@@ -3321,6 +3790,20 @@ and name it in `keda.connectionSecretName`. The chart then only references it.
 
     </details>
 
+13. **Your CI job was cancelled, and every later deploy says `another
+    operation (install/upgrade/rollback) is in progress`. What do you check
+    and run, and why not delete the release Secret?**
+    <details><summary>Show answer</summary>
+
+    Check that no helm process is still running, on the runner or the machine
+    that ran it. Read `helm history` and find the last `deployed` revision.
+    Roll back to that number with `--wait`, then upgrade again. Deleting the
+    Secret removes Helm's record, but the objects the killed upgrade added stay
+    in the namespace, and nothing tracks them. In the lab, the rollback removed
+    the `web-flags` ConfigMap that the killed upgrade had added (4a).
+
+    </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.11: Building Platform
@@ -3361,3 +3844,13 @@ and name it in `keda.connectionSecretName`. The chart then only references it.
 - Helm 4 overview: <https://helm.sh/docs/overview/>.
 - helm-unittest: <https://github.com/helm-unittest/helm-unittest>.
 - chart-testing: <https://github.com/helm/chart-testing>.
+- Helm, `helm rollback` (revision 0 and the previous revision):
+  <https://helm.sh/docs/helm/helm_rollback/>.
+- Helm, `helm list` (state filters and `--pending`):
+  <https://helm.sh/docs/helm/helm_list/>.
+- Helm source, `pkg/action/upgrade.go` at v3.22.2 (the pending check):
+  <https://github.com/helm/helm/blob/v3.22.2/pkg/action/upgrade.go>.
+- Helm source, `pkg/action/rollback.go` at v3.22.2 (no pending check):
+  <https://github.com/helm/helm/blob/v3.22.2/pkg/action/rollback.go>.
+- Linux man-pages, `signal(7)` (SIGKILL cannot be caught or ignored):
+  <https://man7.org/linux/man-pages/man7/signal.7.html>.
