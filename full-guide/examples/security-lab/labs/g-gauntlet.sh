@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Appendix G: the troubleshooting gauntlet. Tier A (kind).
 #
-#   g-gauntlet.sh setup core|gpu|data|delivery [N ...]
+#   g-gauntlet.sh setup core|gpu|data|delivery|training [N ...]
 #   g-gauntlet.sh list [all]
 #   g-gauntlet.sh inject N
 #   g-gauntlet.sh check [N]
@@ -62,8 +62,9 @@ usage() {
   cat <<'TXT'
 usage: g-gauntlet.sh COMMAND
 
-  setup PACK [N ...]  build the cluster for one pack (core, gpu, data or delivery)
-                      and prepare the listed scenarios (default: all of the pack)
+  setup PACK [N ...]  build the cluster for one pack (core, gpu, data, delivery
+                      or training) and prepare the listed scenarios (default:
+                      all of the pack)
   list [all]          the prepared scenarios: number, time box, title
   inject N            break the cluster as scenario N and show the symptom
   check [N]           test whether the injected scenario is fixed (it never changes
@@ -135,11 +136,11 @@ in_prepped() { grep -qx "$1" "$G_HOME/prepped" 2>/dev/null; }
 cmd_setup() {
   local pack=$1 n nn nums="" t
   [ -n "$pack" ] || { usage >&2; exit 2; }
-  g_pack_valid "$pack" || refuse "unknown pack '$pack' (core, gpu, data or delivery)"
+  g_pack_valid "$pack" || refuse "unknown pack '$pack' (core, gpu, data, delivery or training)"
   shift
   # Every host tool a pack or a fix needs is checked here, before the cluster is built.
   for t in docker curl tar awk sed grep python3 openssl; do command -v "$t" >/dev/null 2>&1 || refuse "$t is not installed"; done
-  case "$pack" in core|gpu) command -v jq >/dev/null 2>&1 || refuse "jq is not installed (the $pack pack and its fixes use it)" ;; esac
+  case "$pack" in core|gpu|training) command -v jq >/dev/null 2>&1 || refuse "jq is not installed (the $pack pack and its fixes use it)" ;; esac
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || refuse "neither sha256sum nor shasum is installed"
   docker info >/dev/null 2>&1 || refuse "docker is not reachable"
   [ -f "$PSA_SRC" ] || refuse "not in the repository: $PSA_SRC is missing"

@@ -8,11 +8,12 @@
 #   teardown_NAME        (optional) remove what the pack made outside the cluster
 # The core pack's etcd carries a 32 MiB quota, small enough to fill in a minute
 # and large enough for the cluster to start (lab 19.05 found 16 MiB too small).
-# The other packs keep etcd's default quota. The gpu, data and delivery add-ons
-# are installed by their scenarios' prep functions, never here, so one cluster
-# holds one pack.
+# The other packs keep etcd's default quota. The gpu, data, delivery and
+# training add-ons are installed by their scenarios' prep functions, never
+# here, so one cluster holds one pack (the training pack never shares a cluster
+# with the gpu pack).
 
-G_PACKS="core gpu data delivery"
+G_PACKS="core gpu data delivery training"
 
 g_pack_valid() { case " $G_PACKS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
@@ -122,6 +123,7 @@ base_core() {
 base_gpu() { base_all; }
 base_data() { base_all; }
 base_delivery() { base_all; }
+base_training() { base_all; }
 
 # --- teardown hooks ------------------------------------------------------------------
 # A pack that makes something outside the cluster (the data pack's object-store
