@@ -905,7 +905,7 @@ idempotent reconciliation: controllers that write level-triggered state
 converge when two of them act briefly. Work outside the API server (cloud
 calls, an external database) is not covered. It needs its own fencing token
 or a conditional write. Fencing tokens, and how to check a history under a
-pause, are the subject of 11.16 <!-- link-later: 11.16 -->.
+pause, are the subject of [11.16](16-partitions-pauses-and-fencing.md).
 
 The lab's single control-plane node holds both leases. The output is:
 
