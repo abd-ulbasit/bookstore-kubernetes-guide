@@ -1,0 +1,4274 @@
+# Transcript for appendix/G-mastery-path.md: the troubleshooting gauntlet,
+# recorded one pack at a time on GitHub-hosted runners. Each pack below
+# starts with its own runner header (run URL, commit, host). Packs in order:
+# core-a, core-b, core-c, core-d, gpu-a, gpu-b, data, delivery-a, delivery-b.
+
+# ======== pack core-a ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50946958637 (attempt 1)
+# Commit: 1d1655289eda5ca0b5def36451022179af773927
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-core-a.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1024-azure x86_64
+
+$ getconf _NPROCESSORS_ONLN
+4
+
+$ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
+16 GiB of memory
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+$ openssl version | cut -d' ' -f1,2
+OpenSSL 3.5.5
+
+## step 2: set up the core pack with scenarios 1 to 7 (kind and kubectl are downloaded and checked here)
+$ g-gauntlet.sh setup core 1 2 3 4 5 6 7
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the core pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the core pack
+g-gauntlet: preparing scenario 1
+g-gauntlet: preparing scenario 2
+g-gauntlet: preparing scenario 3
+g-gauntlet: preparing scenario 4
+g-gauntlet: preparing scenario 5
+g-gauntlet: preparing scenario 6
+g-gauntlet: preparing scenario 7
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.aZz5JK/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.aZz5JK/bin:$PATH
+(exit 0)
+
+time: setup after 59s
+## step 3: the tools in use, the cluster and the scenarios
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+$ kubectl version --client | head -n 1
+Client Version: v1.37.2
+
+$ kubectl config get-contexts -o name
+kind-pg-gauntlet
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE   VERSION
+pg-gauntlet-control-plane   Ready    control-plane   38s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          28s   v1.37.0
+
+$ g-gauntlet.sh list
+01   15 min  The API server does not answer
+02   10 min  New Pods stay Pending with no events
+03   20 min  Writes are refused while reads work
+04   15 min  A node stops reporting
+05   15 min  A new Pod on the worker never starts
+06   15 min  A Pod that crash-loops right after it starts
+07   20 min  A teammate's kubeconfig is refused
+(exit 0)
+
+## scenario 1: inject (deliberate)
+$ g-gauntlet.sh inject 1
+g-gauntlet: injecting scenario 1
+kubectl stops answering. The control-plane node is the container pg-gauntlet-control-plane; docker exec is the way into it.
+$ kubectl get nodes --request-timeout=5s
+context deadline exceeded - error from a previous attempt: EOF
+
+$ docker exec pg-gauntlet-control-plane crictl ps -a --name kube-apiserver
+CONTAINER           IMAGE               CREATED             STATE               NAME                ATTEMPT             POD ID              POD                                        NAMESPACE
+217e36fb42f68       bec5f0e1e2eeb       6 seconds ago       Exited              kube-apiserver      1                   36b0596c38438       kube-apiserver-pg-gauntlet-control-plane   kube-system
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 1 fault and symptom after 49s
+## scenario 1: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 1
+check: the API server answers /readyz with ok: FAILED
+check: both nodes are Ready: FAILED
+check: the manifest holds the real flag: FAILED
+scenario 1: not fixed
+(exit 1)
+
+## scenario 1: the fix
+$ docker exec pg-gauntlet-control-plane crictl logs "$(docker exec pg-gauntlet-control-plane crictl ps -a --name kube-apiserver -q | head -n 1)" 2>&1 | head -n 2
+Error: unknown flag: --allow-priviliged
+
+$ docker exec pg-gauntlet-control-plane grep -n 'allow-priv' /etc/kubernetes/manifests/kube-apiserver.yaml
+16:    - --allow-priviliged=true
+
+$ docker exec pg-gauntlet-control-plane sed -i 's/--allow-priviliged=true/--allow-privileged=true/' /etc/kubernetes/manifests/kube-apiserver.yaml
+
+$ docker exec pg-gauntlet-control-plane grep -n 'allow-priv' /etc/kubernetes/manifests/kube-apiserver.yaml
+16:    - --allow-privileged=true
+
+## scenario 1: check
+$ g-gauntlet.sh check 1
+check: the API server answers /readyz with ok: ok
+check: both nodes are Ready: ok
+check: the manifest holds the real flag: ok
+scenario 1: fixed
+(exit 0)
+
+time: scenario 1 fixed after 15s
+## scenario 1: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 1
+etcd: database size 610304 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 1 reset after 42s
+## scenario 2: inject (deliberate)
+$ g-gauntlet.sh inject 2
+g-gauntlet: injecting scenario 2
+A new Pod in the namespace g-s02 stays Pending.
+$ kubectl -n g-s02 get pod demo -o wide
+NAME   READY   STATUS    RESTARTS   AGE   IP       NODE     NOMINATED NODE   READINESS GATES
+demo   0/1     Pending   0          11s   <none>   <none>   <none>           <none>
+
+$ kubectl -n g-s02 describe pod demo | sed -n '/^Events:/,$p'
+Events:          <none>
+
+$ kubectl -n kube-system get pods -l component=kube-scheduler
+No resources found in kube-system namespace.
+
+time box: 10 minutes
+(exit 0)
+
+time: scenario 2 fault and symptom after 11s
+## scenario 2: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 2
+check: the test Pod is Ready: FAILED
+check: the default scheduler scheduled it: FAILED
+check: the scheduler Lease is renewed: FAILED
+scenario 2: not fixed
+(exit 1)
+
+## scenario 2: the fix
+$ docker exec pg-gauntlet-control-plane ls /etc/kubernetes/manifests /root
+/etc/kubernetes/manifests:
+etcd.yaml
+kube-apiserver.yaml
+kube-controller-manager.yaml
+
+/root:
+g-saved
+kube-scheduler.yaml
+
+$ docker exec pg-gauntlet-control-plane mv /root/kube-scheduler.yaml /etc/kubernetes/manifests/kube-scheduler.yaml
+
+## scenario 2: check
+$ g-gauntlet.sh check 2
+check: the test Pod is Ready: ok
+check: the default scheduler scheduled it: ok
+check: the scheduler Lease is renewed: ok
+scenario 2: fixed
+(exit 0)
+
+time: scenario 2 fixed after 23s
+## scenario 2: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 2
+etcd: database size 622592 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 2 reset after 9s
+## scenario 3: inject (deliberate)
+$ g-gauntlet.sh inject 3
+g-gauntlet: injecting scenario 3
+Writes to the cluster fail while reads work.
+$ kubectl -n g-s03 create configmap x --from-literal=a=b
+error: failed to create configmap: etcdserver: mvcc: database space exceeded
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE     VERSION
+pg-gauntlet-control-plane   Ready    control-plane   3m17s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          3m7s    v1.37.0
+
+$ kubectl get --raw /readyz; echo
+ok
+
+$ kubectl -n kube-system exec etcd-pg-gauntlet-control-plane -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key alarm list
+memberID:1033796535975940116 alarm:NOSPACE
+
+time box: 20 minutes
+(exit 0)
+
+time: scenario 3 fault and symptom after 9s
+## scenario 3: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 3
+check: etcd has no alarm: FAILED
+check: a write to the API server succeeds: FAILED
+check: the alarm stays clear after that write: FAILED
+scenario 3: not fixed
+(exit 1)
+
+## scenario 3: the fix
+$ ETCDCTL="kubectl -n kube-system exec etcd-pg-gauntlet-control-plane -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key"
+
+$ $ETCDCTL endpoint status -w json | grep -o '"dbSize[A-Za-z]*":[0-9]*'
+"dbSize":33640448
+"dbSizeInUse":28430336
+"dbSizeQuota":33554432
+
+$ kubectl -n g-s03 get configmap
+NAME               DATA   AGE
+bloat              1      9s
+kube-root-ca.crt   1      2m44s
+
+$ REV=$($ETCDCTL endpoint status -w json | grep -o '"revision":[0-9]*' | head -n 1 | cut -d: -f2); echo "current revision: $REV"
+current revision: 869
+
+$ $ETCDCTL compact "$REV"
+compacted revision 869
+
+$ $ETCDCTL defrag
+Finished defragmenting etcd member[https://127.0.0.1:2379]. took 20.597934ms
+
+$ $ETCDCTL endpoint status -w json | grep -o '"dbSize[A-Za-z]*":[0-9]*'
+"dbSize":1490944
+"dbSizeInUse":1482752
+"dbSizeQuota":33554432
+
+$ $ETCDCTL alarm list
+memberID:1033796535975940116 alarm:NOSPACE
+
+$ $ETCDCTL alarm disarm
+memberID:1033796535975940116 alarm:NOSPACE
+
+$ $ETCDCTL alarm list
+
+$ kubectl -n g-s03 create configmap another --from-literal=k=v
+configmap/another created
+
+$ kubectl -n g-s03 delete configmap another
+configmap "another" deleted from g-s03 namespace
+
+## scenario 3: check
+$ g-gauntlet.sh check 3
+check: etcd has no alarm: ok
+check: a write to the API server succeeds: ok
+check: the alarm stays clear after that write: ok
+scenario 3: fixed
+(exit 0)
+
+time: scenario 3 fixed after 5s
+## scenario 3: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 3
+etcd: database size 622592 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 3 reset after 5s
+## scenario 4: inject (deliberate)
+$ g-gauntlet.sh inject 4
+g-gauntlet: injecting scenario 4
+The worker node has stopped reporting.
+$ kubectl get nodes
+NAME                        STATUS     ROLES           AGE     VERSION
+pg-gauntlet-control-plane   Ready      control-plane   4m15s   v1.37.0
+pg-gauntlet-worker          NotReady   <none>          4m5s    v1.37.0
+
+$ kubectl get node pg-gauntlet-worker -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}: {.status.conditions[?(@.type=="Ready")].message}{"\n"}'
+NodeStatusUnknown: Kubelet stopped posting node status.
+
+$ kubectl get node pg-gauntlet-worker -o jsonpath='{range .spec.taints[*]}{.key}:{.effect}{"\n"}{end}'
+node.kubernetes.io/unreachable:NoSchedule
+node.kubernetes.io/unreachable:NoExecute
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 4 fault and symptom after 48s
+## scenario 4: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 4
+check: the kubelet on the worker is active: FAILED
+check: the worker is Ready and has no unreachable taint: FAILED
+scenario 4: not fixed
+(exit 1)
+
+## scenario 4: the fix
+$ kubectl get lease pg-gauntlet-worker -n kube-node-lease -o jsonpath='lease renewed at {.spec.renewTime}{"\n"}'
+lease renewed at 2026-12-22T02:13:31.312713Z
+
+$ date -u +'now: %FT%TZ'
+now: 2026-12-22T02:14:23Z
+
+$ docker exec pg-gauntlet-worker systemctl is-active kubelet
+inactive
+
+$ docker exec pg-gauntlet-worker systemctl start kubelet
+
+$ docker exec pg-gauntlet-worker systemctl is-active kubelet
+active
+
+## scenario 4: check
+$ g-gauntlet.sh check 4
+check: the kubelet on the worker is active: ok
+check: the worker is Ready and has no unreachable taint: ok
+scenario 4: fixed
+(exit 0)
+
+time: scenario 4 fixed after 5s
+## scenario 4: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 4
+etcd: database size 638976 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 4 reset after 3s
+## scenario 5: inject (deliberate)
+$ g-gauntlet.sh inject 5
+g-gauntlet: injecting scenario 5
+A new Pod on the worker node stays ContainerCreating. The node is Ready.
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE     VERSION
+pg-gauntlet-control-plane   Ready    control-plane   4m27s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          4m17s   v1.37.0
+
+$ kubectl -n g-s05 get pod demo -o wide
+NAME   READY   STATUS              RESTARTS   AGE   IP       NODE                 NOMINATED NODE   READINESS GATES
+demo   0/1     ContainerCreating   0          2s    <none>   pg-gauntlet-worker   <none>           <none>
+
+$ kubectl -n g-s05 describe pod demo | sed -n '/^Events:/,$p'
+Events:
+  Type     Reason                  Age   From               Message
+  ----     ------                  ----  ----               -------
+  Normal   Scheduled               2s    default-scheduler  Successfully assigned g-s05/demo to pg-gauntlet-worker
+  Warning  FailedCreatePodSandBox  2s    kubelet            Failed to create pod sandbox: rpc error: code = Unknown desc = failed to setup network for sandbox "6bac0fd870ad0b5ad418262a30ff7d8f50d9416c027e1c2d12c5f4ed949b9d27": plugin type="g-missing" failed (add): failed to find plugin "g-missing" in path [/opt/cni/bin]
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 5 fault and symptom after 3s
+## scenario 5: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 5
+check: the test Pod is Ready: FAILED
+check: /etc/cni/net.d on the worker holds only 10-kindnet.conflist: FAILED
+scenario 5: not fixed
+(exit 1)
+
+## scenario 5: the fix
+$ docker exec pg-gauntlet-worker ls /etc/cni/net.d /opt/cni/bin
+/etc/cni/net.d:
+05-g-broken.conflist
+10-kindnet.conflist
+
+/opt/cni/bin:
+host-local
+loopback
+portmap
+ptp
+
+$ docker exec pg-gauntlet-worker cat /etc/cni/net.d/05-g-broken.conflist
+{"cniVersion": "1.0.0", "name": "g-broken", "plugins": [{"type": "g-missing"}]}
+
+$ docker exec pg-gauntlet-worker rm /etc/cni/net.d/05-g-broken.conflist
+
+## scenario 5: check
+$ g-gauntlet.sh check 5
+check: the test Pod is Ready: ok
+check: /etc/cni/net.d on the worker holds only 10-kindnet.conflist: ok
+scenario 5: fixed
+(exit 0)
+
+time: scenario 5 fixed after 10s
+## scenario 5: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 5
+etcd: database size 634880 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 5 reset after 7s
+## scenario 6: inject (deliberate)
+$ g-gauntlet.sh inject 6
+g-gauntlet: injecting scenario 6
+A Pod in the namespace g-s06 keeps failing.
+$ kubectl -n g-s06 get pod demo
+NAME   READY   STATUS   RESTARTS     AGE
+demo   0/1     Error    1 (1s ago)   2s
+
+$ kubectl -n g-s06 describe pod demo | sed -n '/^Events:/,$p'
+Events:
+  Type     Reason     Age              From               Message
+  ----     ------     ----             ----               -------
+  Normal   Scheduled  2s               default-scheduler  Successfully assigned g-s06/demo to pg-gauntlet-worker
+  Normal   Pulled     1s (x2 over 1s)  kubelet            spec.containers{app}: Container image "busybox@sha256:bd44eb136a95dcc8dc58995e43abc40a413f2e8e3d4a2aae6bccbe94686acb05" already present on machine and can be accessed by the pod
+  Normal   Created    1s (x2 over 1s)  kubelet            spec.containers{app}: Container created
+  Normal   Started    1s (x2 over 1s)  kubelet            spec.containers{app}: Container started
+  Warning  BackOff    0s               kubelet            spec.containers{app}: Back-off restarting failed container app in pod demo_g-s06(e7d6a81a-745d-4716-8521-1151ba304952)
+
+$ kubectl -n g-s06 logs demo
+exec /bin/sleep: exec format error
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 6 fault and symptom after 3s
+## scenario 6: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 6
+check: the test Pod is Ready: FAILED
+check: its restart count does not grow for 20 seconds: FAILED
+scenario 6: not fixed
+(exit 1)
+
+## scenario 6: the fix
+$ kubectl get node pg-gauntlet-worker -o jsonpath='{.status.nodeInfo.architecture}{"\n"}'
+amd64
+
+$ kubectl -n g-s06 get pod demo -o jsonpath='{.spec.containers[0].image}{"\n"}'
+busybox@sha256:bd44eb136a95dcc8dc58995e43abc40a413f2e8e3d4a2aae6bccbe94686acb05
+
+$ docker buildx imagetools inspect busybox@sha256:bd44eb136a95dcc8dc58995e43abc40a413f2e8e3d4a2aae6bccbe94686acb05 --format '{{.Image.OS}}/{{.Image.Architecture}}{{"\n"}}'
+linux/arm64
+
+$ docker buildx imagetools inspect busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 --format '{{.Manifest.MediaType}}{{"\n"}}{{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}}{{"\n"}}{{end}}' | sort -u
+application/vnd.oci.image.index.v1+json
+linux/386
+linux/amd64
+linux/arm
+linux/arm64
+linux/ppc64le
+linux/riscv64
+linux/s390x
+unknown/unknown
+
+$ kubectl -n g-s06 set image pod/demo app=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+pod/demo image updated
+
+## scenario 6: check
+$ g-gauntlet.sh check 6
+check: the test Pod is Ready: ok
+check: its restart count does not grow for 20 seconds: ok
+scenario 6: fixed
+(exit 0)
+
+time: scenario 6 fixed after 22s
+## scenario 6: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 6
+etcd: database size 638976 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 6 reset after 7s
+## scenario 7: inject (deliberate)
+$ g-gauntlet.sh inject 7
+g-gauntlet: injecting scenario 7
+A teammate's kubeconfig is $(dirname "$KUBECONFIG")/work/07/alice.kubeconfig. It no longer works for her.
+$ kubectl --kubeconfig "$(dirname "$KUBECONFIG")/work/07/alice.kubeconfig" get pods -n g-s07
+error: You must be logged in to the server (Unauthorized)
+
+$ kubectl get pods -n g-s07
+No resources found in g-s07 namespace.
+
+time box: 20 minutes
+(exit 0)
+
+time: scenario 7 fault and symptom after 1s
+## scenario 7: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 7
+check: the teammate's kubeconfig lists the Pods of g-s07: FAILED
+check: the certificate in that kubeconfig has not expired: FAILED
+scenario 7: not fixed
+(exit 1)
+
+## scenario 7: the fix
+$ A="$(dirname "$KUBECONFIG")/work/07"
+
+$ openssl x509 -in "$A/alice.crt" -noout -subject -enddate
+subject=CN=alice
+notAfter=Dec 21 02:15:44 2026 GMT
+
+$ date -u +'now: %FT%TZ'
+now: 2026-12-22T02:15:45Z
+
+$ openssl req -new -key "$A/alice.key" -subj "/CN=alice" -out "$A/alice-renewed.csr"
+
+$ kubectl apply -f - <<YAML
+apiVersion: certificates.k8s.io/v1
+kind: CertificateSigningRequest
+metadata: {name: alice-renewed}
+spec:
+  request: $(base64 < "$A/alice-renewed.csr" | tr -d '\n')
+  signerName: kubernetes.io/kube-apiserver-client
+  expirationSeconds: 3600
+  usages: [client auth]
+YAML
+certificatesigningrequest.certificates.k8s.io/alice-renewed created
+
+$ kubectl certificate approve alice-renewed
+certificatesigningrequest.certificates.k8s.io/alice-renewed approved
+
+$ kubectl wait csr/alice-renewed --for=jsonpath='{.status.certificate}' --timeout=60s
+certificatesigningrequest.certificates.k8s.io/alice-renewed condition met
+
+$ kubectl get csr alice-renewed -o jsonpath='{.status.certificate}' | base64 -d > "$A/alice.crt"
+
+$ kubectl config --kubeconfig "$A/alice.kubeconfig" set-credentials alice --client-certificate="$A/alice.crt" --client-key="$A/alice.key" --embed-certs=true
+User "alice" set.
+
+$ kubectl --kubeconfig "$A/alice.kubeconfig" get pods -n g-s07
+No resources found in g-s07 namespace.
+
+## scenario 7: check
+$ g-gauntlet.sh check 7
+check: the teammate's kubeconfig lists the Pods of g-s07: ok
+check: the certificate in that kubeconfig has not expired: ok
+scenario 7: fixed
+(exit 0)
+
+time: scenario 7 fixed after 1s
+## scenario 7: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 7
+etcd: database size 634880 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 7 reset after 3s
+## the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
+NAME                        MEM USAGE / LIMIT     CPU %
+pg-gauntlet-control-plane   703.1MiB / 15.61GiB   9.85%
+pg-gauntlet-worker          120.1MiB / 15.61GiB   1.31%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=204
+full avg10=0.00 avg60=0.00 avg300=0.00 total=128
+
+checks failed: 0
+the lab ran for 6 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
+check: the state directory is gone: ok
+
+# ======== pack core-b ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50961703842 (attempt 1)
+# Commit: 1f0284df4db27f983dc1e8e5dda30669ed3d6ad0
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-core-b.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1024-azure x86_64
+
+$ getconf _NPROCESSORS_ONLN
+4
+
+$ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
+16 GiB of memory
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+$ jq --version
+jq-1.8.1
+
+## step 2: set up the core pack with scenarios 8 to 15 (kind and kubectl are downloaded and checked here)
+$ g-gauntlet.sh setup core 8 9 10 11 12 13 14 15
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the core pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the core pack
+g-gauntlet: preparing scenario 8
+g-gauntlet: preparing scenario 9
+g-gauntlet: preparing scenario 10
+g-gauntlet: preparing scenario 11
+g-gauntlet: preparing scenario 12
+g-gauntlet: preparing scenario 13
+g-gauntlet: preparing scenario 14
+g-gauntlet: preparing scenario 15
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.1zuGo5/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.1zuGo5/bin:$PATH
+(exit 0)
+
+time: setup after 97s
+## step 3: the tools in use and the cluster
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ kubectl config get-contexts -o name
+kind-pg-gauntlet
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE   VERSION
+pg-gauntlet-control-plane   Ready    control-plane   77s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          67s   v1.37.0
+
+$ g-gauntlet.sh list
+08   25 min  Pods evicted from the worker, over and over
+09   25 min  A small HTTP service is slow under load
+10   15 min  A Pod ended Failed: which death was it?
+11   20 min  In-cluster name lookups fail and CoreDNS keeps restarting
+12   15 min  An app's lookup of an external name makes several queries
+13   10 min  Requests to a Service fail while its Pods look healthy
+14   10 min  A new Deployment whose Pods never become Ready
+15   15 min  Name lookups time out in one namespace
+(exit 0)
+
+## scenario 8: inject (deliberate: the fault is made here)
+$ g-gauntlet.sh inject 8
+g-gauntlet: injecting scenario 8
+Pods of the scratch-writer Deployment in g-s08 keep ending Failed, and the worker node reports a condition.
+$ kubectl -n g-s08 get pods
+NAME                             READY   STATUS    RESTARTS   AGE
+scratch-writer-b88646665-5nzrm   0/1     Error     0          19s
+scratch-writer-b88646665-cbl9g   0/1     Pending   0          2s
+
+$ kubectl -n g-s08 get pods --field-selector=status.phase=Failed -o jsonpath='{range .items[*]}{.status.reason}: {.status.message}{"\n"}{end}'
+Evicted: The node was low on resource: ephemeral-storage. Threshold quantity: 84075Mi, available: 85950648Ki. 
+
+$ kubectl describe node pg-gauntlet-worker | grep -E '^Taints:|DiskPressure'
+Taints:             node.kubernetes.io/disk-pressure:NoSchedule
+  DiskPressure     True    Tue, 22 Dec 2026 03:45:58 +0000   Tue, 22 Dec 2026 03:45:58 +0000   KubeletHasDiskPressure       kubelet has disk pressure
+  Normal  NodeHasNoDiskPressure    73s   kubelet          Node pg-gauntlet-worker status is now: NodeHasNoDiskPressure
+  Normal  NodeHasNoDiskPressure    34s   kubelet          Node pg-gauntlet-worker status is now: NodeHasNoDiskPressure
+  Normal  NodeHasDiskPressure      14s   kubelet          Node pg-gauntlet-worker status is now: NodeHasDiskPressure
+
+time box: 25 minutes
+(exit 0)
+
+time: scenario 8 fault and symptom after 35s
+## scenario 8: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 8
+check: the injected eviction threshold is no longer in the kubelet configuration: FAILED
+check: the worker has no DiskPressure and no disk-pressure taint: FAILED
+check: the writer Pod has been Running for 60 seconds with its data written: FAILED
+scenario 8: not fixed
+(exit 1)
+
+## scenario 8: the fix
+$ kubectl -n g-s08 get pods --field-selector=status.phase=Failed -o jsonpath='{.items[0].status.message}{"\n"}'
+The node was low on resource: ephemeral-storage. Threshold quantity: 84075Mi, available: 85950648Ki. 
+
+$ docker exec pg-gauntlet-worker sh -c 'journalctl -u kubelet --no-pager | grep "pods ranked for eviction" | tail -1' | sed -E 's/^.*(Eviction manager: .*)$/\1/'
+Eviction manager: pods ranked for eviction" pods=["kube-system/kindnet-x2ffh","kube-system/kube-proxy-8sswg","g-s08/scratch-writer-b88646665-5nzrm"]
+
+$ docker exec pg-gauntlet-worker sh -c 'tr "\0" " " < /proc/$(pgrep -x kubelet)/cmdline' | grep -oE -- '--config-dir=[^ ]+'
+--config-dir=/etc/kubernetes/kubelet.conf.d
+
+$ docker exec pg-gauntlet-worker sh -c 'tail -n +1 /etc/kubernetes/kubelet.conf.d/*.conf'
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+evictionHard:
+  nodefs.available: "84075Mi"
+evictionPressureTransitionPeriod: 30s
+
+$ kubectl get --raw /api/v1/nodes/pg-gauntlet-worker/proxy/configz | jq -c '.kubeletconfig.evictionHard'
+{"imagefs.available":"0%","nodefs.available":"84075Mi","nodefs.inodesFree":"0%"}
+
+# the threshold was set from the free space when the fault was made, so freeing disk would not help; remove it
+$ docker exec pg-gauntlet-worker rm /etc/kubernetes/kubelet.conf.d/40-disk.conf
+
+$ docker exec pg-gauntlet-worker systemctl restart kubelet
+
+$ kubectl -n g-s08 delete pods --field-selector=status.phase=Failed
+pod "scratch-writer-b88646665-5nzrm" deleted from g-s08 namespace
+
+## scenario 8: check
+$ g-gauntlet.sh check 8
+check: the injected eviction threshold is no longer in the kubelet configuration: ok
+check: the worker has no DiskPressure and no disk-pressure taint: ok
+check: the writer Pod has been Running for 60 seconds with its data written: ok
+scenario 8: fixed
+(exit 0)
+
+time: scenario 8 fixed after 66s
+## scenario 8: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 8
+etcd: database size 757760 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 8 reset after 50s
+## scenario 9: inject (deliberate: the fault is made here)
+$ g-gauntlet.sh inject 9
+g-gauntlet: injecting scenario 9
+A small HTTP service in g-s09 is slow under load. The CGI script of each request burns about 40 ms of CPU.
+$ kubectl -n g-s09 get pods -l app=web
+NAME                   READY   STATUS    RESTARTS   AGE
+web-58d5b46f9c-7jj86   1/1     Running   0          2s
+
+A load of 25 requests, 0.3 s apart, sent from the worker node to the Pod, and the CPU counters of its container:
+25 requests from the worker node: median 189 ms
+the same service with no CPU limit, measured at set-up: median 43 ms
+cpu.stat of the container's cgroup over the run: nr_periods 100, nr_throttled 49
+time box: 25 minutes
+(exit 0)
+
+time: scenario 9 fault and symptom after 15s
+## scenario 9: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 9
+check: the median of 25 requests is within 1.5 times the median measured with no CPU limit: FAILED
+check: less than 10 percent of the CPU periods of the run were throttled: FAILED
+scenario 9: not fixed
+(exit 1)
+
+## scenario 9: the fix
+$ kubectl -n g-s09 get pods -l app=web -o jsonpath='{.items[0].spec.containers[0].resources}{"\n"}'
+{"limits":{"cpu":"200m","memory":"32Mi"},"requests":{"cpu":"100m","memory":"16Mi"}}
+
+$ docker exec pg-gauntlet-worker sh -c "cat \$(find /sys/fs/cgroup -type d -name cri-containerd-$(kubectl -n g-s09 get pods -l app=web -o jsonpath='{.items[0].status.containerStatuses[0].containerID}' | sed 's#.*://##').scope)/cpu.stat"
+usage_usec 2277005
+user_usec 2067932
+system_usec 209072
+nice_usec 0
+core_sched.force_idle_usec 0
+nr_periods 206
+nr_throttled 101
+throttled_usec 5919397
+nr_bursts 0
+burst_usec 0
+
+# a 40 ms burst in each 100 ms period needs about 400m; 500m leaves room, as the 500m Pod of 19.02 did
+$ kubectl -n g-s09 set resources deploy/web --limits=cpu=500m
+deployment.apps/web resource requirements updated
+
+$ kubectl -n g-s09 rollout status deploy/web --timeout=120s
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+deployment "web" successfully rolled out
+
+## scenario 9: check
+$ g-gauntlet.sh check 9
+check: the median of 25 requests is within 1.5 times the median measured with no CPU limit: ok
+check: less than 10 percent of the CPU periods of the run were throttled: ok
+scenario 9: fixed
+(exit 0)
+
+time: scenario 9 fixed after 10s
+## scenario 9: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 9
+etcd: database size 774144 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 9 reset after 35s
+## scenario 10: inject (deliberate: the fault is made here) (variant a, pinned by this script)
+$ g-gauntlet.sh inject 10
+g-gauntlet: injecting scenario 10
+A Pod in the namespace g-s10 has ended Failed.
+$ kubectl -n g-s10 get pod
+NAME         READY   STATUS      RESTARTS   AGE
+report-job   0/1     OOMKilled   0          9s
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 10 fault and symptom after 9s
+## scenario 10: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 10
+check: the Pod report-job was replaced and has been Running for 60 seconds with no restart: FAILED
+check: the Pod did not end OOMKilled or Evicted: FAILED
+scenario 10: not fixed
+(exit 1)
+
+## scenario 10: the fix
+$ kubectl -n g-s10 get pod report-job -o jsonpath='{.status.containerStatuses[0].state.terminated.reason} {.status.containerStatuses[0].state.terminated.exitCode}{"\n"}'
+OOMKilled 137
+
+$ kubectl -n g-s10 get pod report-job -o jsonpath='{.status.reason}: {.status.message}{"\n"}'
+: 
+
+# OOMKilled at a limit: raise the memory limit above the real working set (the process holds 200 MiB)
+$ kubectl -n g-s10 get pod report-job -o json | jq 'del(.status, .metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .spec.nodeName) | .spec.containers[0].resources.limits.memory = "320Mi"' | kubectl replace --force -f -
+pod "report-job" deleted from g-s10 namespace
+pod/report-job replaced
+
+## scenario 10: check
+$ g-gauntlet.sh check 10
+check: the Pod report-job was replaced and has been Running for 60 seconds with no restart: ok
+check: the Pod did not end OOMKilled or Evicted: ok
+scenario 10: fixed
+(exit 0)
+
+time: scenario 10 fixed after 61s
+## scenario 10: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 10
+etcd: database size 786432 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 10 reset after 6s
+## scenario 10: inject (deliberate: the fault is made here) (variant b, pinned by this script)
+$ g-gauntlet.sh inject 10
+g-gauntlet: injecting scenario 10
+A Pod in the namespace g-s10 has ended Failed.
+$ kubectl -n g-s10 get pod
+NAME         READY   STATUS   RESTARTS   AGE
+report-job   0/1     Error    0          16s
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 10 fault and symptom after 17s
+## scenario 10: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 10
+check: the Pod report-job was replaced and has been Running for 60 seconds with no restart: FAILED
+check: the Pod did not end OOMKilled or Evicted: FAILED
+scenario 10: not fixed
+(exit 1)
+
+## scenario 10: the fix
+$ kubectl -n g-s10 get pod report-job -o jsonpath='{.status.containerStatuses[0].state.terminated.reason} {.status.containerStatuses[0].state.terminated.exitCode}{"\n"}'
+Error 137
+
+$ kubectl -n g-s10 get pod report-job -o jsonpath='{.status.reason}: {.status.message}{"\n"}'
+Evicted: Usage of EmptyDir volume "tmp" exceeds the limit "30Mi". 
+
+# Evicted for an emptyDir: raise the sizeLimit above what the writer puts there (60 MiB)
+$ kubectl -n g-s10 get pod report-job -o json | jq 'del(.status, .metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .spec.nodeName) | .spec.volumes[0].emptyDir.sizeLimit = "100Mi"' | kubectl replace --force -f -
+pod "report-job" deleted from g-s10 namespace
+pod/report-job replaced
+
+## scenario 10: check
+$ g-gauntlet.sh check 10
+check: the Pod report-job was replaced and has been Running for 60 seconds with no restart: ok
+check: the Pod did not end OOMKilled or Evicted: ok
+scenario 10: fixed
+(exit 0)
+
+time: scenario 10 fixed after 60s
+## scenario 10: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 10
+etcd: database size 794624 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 10 reset after 6s
+## scenario 11: inject (deliberate: the fault is made here)
+$ g-gauntlet.sh inject 11
+g-gauntlet: injecting scenario 11
+Every in-cluster name lookup fails.
+$ kubectl -n kube-system get pods -l k8s-app=kube-dns
+NAME                       READY   STATUS    RESTARTS     AGE
+coredns-5d6d9b9855-2xfw6   0/1     Error     1 (2s ago)   3s
+coredns-5d6d9b9855-x5cwv   0/1     Running   0            3s
+
+$ kubectl -n kube-system logs -l k8s-app=kube-dns --tail=4
+maxprocs: Leaving GOMAXPROCS=4: CPU quota undefined
+.:53
+[FATAL] plugin/loop: Loop (127.0.0.1:57060 -> :53) detected for zone ".", see https://coredns.io/plugins/loop#troubleshooting. Query: "HINFO 3088253232675586867.3837753408805586527."
+[INFO] plugin/reload: Running configuration SHA512 = 1b226df79860026c6a52e67daa10d7f0d57ec5b023288ec00c5e05f93523c894564e15b91770d3a07ae1cfbe861d15b37d4a0027e69c546ab112970993a3b03b
+CoreDNS-1.14.6
+linux/amd64, go1.26.5, 424d125
+[FATAL] plugin/loop: Loop (127.0.0.1:36579 -> :53) detected for zone ".", see https://coredns.io/plugins/loop#troubleshooting. Query: "HINFO 4530476721135159315.3936116562047675259."
+
+$ g_probe g-s11 probe "$G_BUSYBOX" nslookup kubernetes.default
+nslookup: write to '10.96.0.10': Connection refused
+;; connection timed out; no servers could be reached
+
+
+time box: 20 minutes
+(exit 0)
+
+time: scenario 11 fault and symptom after 14s
+## scenario 11: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 11
+check: the coredns Deployment has rolled out with every Pod Ready: FAILED
+check: a probe Pod resolves kubernetes.default.svc.cluster.local: FAILED
+check: the kube-dns Pods have no plugin/loop line in their last 50 log lines, 30 seconds after Ready: FAILED
+scenario 11: not fixed
+(exit 1)
+
+## scenario 11: the fix
+$ kubectl -n kube-system get deploy coredns -o jsonpath='{.spec.template.spec.dnsPolicy} {.spec.template.spec.dnsConfig}{"\n"}'
+None {"nameservers":["127.0.0.1"]}
+
+$ kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}'
+.:53 {
+    errors
+    health {
+       lameduck 5s
+    }
+    ready
+    kubernetes cluster.local in-addr.arpa ip6.arpa {
+       pods insecure
+       fallthrough in-addr.arpa ip6.arpa
+       ttl 30
+    }
+    prometheus :9153
+    forward . /etc/resolv.conf {
+       max_concurrent 1000
+    }
+    cache 30 {
+       disable success cluster.local
+       disable denial cluster.local
+    }
+    loop
+    reload
+    loadbalance
+}
+
+# the Corefile forwards to /etc/resolv.conf, and the Pods now get a resolv.conf that names a loopback address: give them the node's own
+$ kubectl -n kube-system patch deploy coredns --type=merge -p '{"spec":{"template":{"spec":{"dnsPolicy":"Default","dnsConfig":null}}}}'
+deployment.apps/coredns patched
+
+$ kubectl -n kube-system rollout status deploy/coredns --timeout=120s
+Waiting for deployment "coredns" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "coredns" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "coredns" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "coredns" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "coredns" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "coredns" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "coredns" rollout to finish: 1 old replicas are pending termination...
+deployment "coredns" successfully rolled out
+
+$ kubectl -n kube-system get pods -l k8s-app=kube-dns
+NAME                       READY   STATUS        RESTARTS     AGE
+coredns-559f6c778d-bg9xl   1/1     Running       0            1s
+coredns-559f6c778d-jhd84   1/1     Running       0            1s
+coredns-5d6d9b9855-2xfw6   0/1     Terminating   1 (8s ago)   9s
+
+## scenario 11: check
+$ g-gauntlet.sh check 11
+check: the coredns Deployment has rolled out with every Pod Ready: ok
+check: a probe Pod resolves kubernetes.default.svc.cluster.local: ok
+check: the kube-dns Pods have no plugin/loop line in their last 50 log lines, 30 seconds after Ready: ok
+scenario 11: fixed
+(exit 0)
+
+time: scenario 11 fixed after 32s
+## scenario 11: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 11
+etcd: database size 868352 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 11 reset after 11s
+## scenario 12: inject (deliberate: the fault is made here)
+$ g-gauntlet.sh inject 12
+g-gauntlet: injecting scenario 12
+An app in g-s12 that calls an external host name makes several DNS queries for each lookup.
+$ kubectl -n g-s12 exec deploy/ndots-app -- cat /etc/resolv.conf
+search g-s12.svc.cluster.local svc.cluster.local cluster.local
+nameserver 10.96.0.10
+options ndots:5
+
+$ kubectl -n g-s12 exec deploy/ndots-app -- dig +search +showsearch +noall +comments +question api.github.com
+;; Got answer:
+;; WARNING: .local is reserved for Multicast DNS
+;; You are currently testing what happens when an mDNS query is leaked to DNS
+;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 40782
+;; flags: qr aa rd; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1
+;; WARNING: recursion requested but not available
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; COOKIE: 9e827f5d1d4fd1d0 (echoed)
+;; QUESTION SECTION:
+;api.github.com.g-s12.svc.cluster.local.    IN A
+
+;; Got answer:
+;; WARNING: .local is reserved for Multicast DNS
+;; You are currently testing what happens when an mDNS query is leaked to DNS
+;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 31093
+;; flags: qr aa rd; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1
+;; WARNING: recursion requested but not available
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; COOKIE: 9e827f5d1d4fd1d0 (echoed)
+;; QUESTION SECTION:
+;api.github.com.svc.cluster.local. IN   A
+
+;; Got answer:
+;; WARNING: .local is reserved for Multicast DNS
+;; You are currently testing what happens when an mDNS query is leaked to DNS
+;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 4240
+;; flags: qr aa rd; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1
+;; WARNING: recursion requested but not available
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; COOKIE: 9e827f5d1d4fd1d0 (echoed)
+;; QUESTION SECTION:
+;api.github.com.cluster.local.  IN  A
+
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 3651
+;; flags: qr rd; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
+;; WARNING: recursion requested but not available
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; COOKIE: 9e827f5d1d4fd1d0 (echoed)
+;; QUESTION SECTION:
+;api.github.com.            IN  A
+
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 12 fault and symptom after 9s
+## scenario 12: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 12
+check: the Deployment sets ndots to 1, or the target name ends with a dot: FAILED
+check: a lookup of the target from the app Pod has no failed attempt and ends NOERROR: FAILED
+scenario 12: not fixed
+(exit 1)
+
+## scenario 12: the fix
+$ kubectl -n g-s12 patch deploy ndots-app -p '{"spec":{"template":{"spec":{"dnsConfig":{"options":[{"name":"ndots","value":"1"}]}}}}}'
+deployment.apps/ndots-app patched
+
+$ kubectl -n g-s12 rollout status deploy/ndots-app --timeout=120s
+Waiting for deployment "ndots-app" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "ndots-app" rollout to finish: 1 old replicas are pending termination...
+deployment "ndots-app" successfully rolled out
+
+$ kubectl -n g-s12 exec deploy/ndots-app -- dig +search +showsearch +noall +comments +question api.github.com
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 52182
+;; flags: qr aa rd; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
+;; WARNING: recursion requested but not available
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; COOKIE: 3c25b3ef753cdb03 (echoed)
+;; QUESTION SECTION:
+;api.github.com.            IN  A
+
+
+## scenario 12: check
+$ g-gauntlet.sh check 12
+check: the Deployment sets ndots to 1, or the target name ends with a dot: ok
+check: a lookup of the target from the app Pod has no failed attempt and ends NOERROR: ok
+scenario 12: fixed
+(exit 0)
+
+time: scenario 12 fixed after 2s
+## scenario 12: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 12
+etcd: database size 884736 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 12 reset after 34s
+## scenario 13: inject (deliberate: the fault is made here)
+$ g-gauntlet.sh inject 13
+g-gauntlet: injecting scenario 13
+A probe Pod's request to the Service web in g-s13 fails, while the Pods look healthy.
+$ kubectl -n g-s13 get pods
+NAME                   READY   STATUS    RESTARTS   AGE
+web-6c4b97fc96-fsrgt   1/1     Running   0          1s
+web-6c4b97fc96-gmtn6   1/1     Running   0          1s
+
+$ g_probe g-s13 probe "$G_BUSYBOX" wget -q -T 5 -O - http://web.g-s13.svc
+wget: download timed out
+
+$ kubectl -n g-s13 get endpointslice -l kubernetes.io/service-name=web
+NAME        ADDRESSTYPE   PORTS     ENDPOINTS   AGE
+web-ck5tz   IPv4          <unset>   <unset>     9s
+
+time box: 10 minutes
+(exit 0)
+
+time: scenario 13 fault and symptom after 10s
+## scenario 13: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 13
+check: the Service has at least 2 ready endpoints: FAILED
+check: a probe Pod gets the page from the Service: FAILED
+scenario 13: not fixed
+(exit 1)
+
+## scenario 13: the fix
+$ kubectl get svc web -n g-s13 -o jsonpath='{.spec.selector}{"\n"}'
+{"app":"Web"}
+
+$ kubectl get pods -n g-s13 --show-labels
+NAME                   READY   STATUS    RESTARTS   AGE   LABELS
+web-6c4b97fc96-fsrgt   1/1     Running   0          29s   app=web,pod-template-hash=6c4b97fc96
+web-6c4b97fc96-gmtn6   1/1     Running   0          29s   app=web,pod-template-hash=6c4b97fc96
+
+$ kubectl patch svc web -n g-s13 -p '{"spec":{"selector":{"app":"web"}}}'
+service/web patched
+
+## scenario 13: check
+$ g-gauntlet.sh check 13
+check: the Service has at least 2 ready endpoints: ok
+check: a probe Pod gets the page from the Service: ok
+scenario 13: fixed
+(exit 0)
+
+time: scenario 13 fixed after 5s
+## scenario 13: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 13
+etcd: database size 909312 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 13 reset after 34s
+## scenario 14: inject (deliberate: the fault is made here)
+$ g-gauntlet.sh inject 14
+g-gauntlet: injecting scenario 14
+Pods in g-s14 stay at 0/1 READY, and the Service web has nothing to send traffic to.
+$ kubectl -n g-s14 get pods
+NAME                   READY   STATUS    RESTARTS   AGE
+web-7cd6978c6f-77hd5   0/1     Running   0          2s
+web-7cd6978c6f-dlchh   0/1     Running   0          2s
+
+$ kubectl -n g-s14 get endpointslice -l kubernetes.io/service-name=web -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]}{" ready="}{.conditions.ready}{"\n"}{end}'
+10.244.1.31 ready=false
+10.244.1.32 ready=false
+
+$ kubectl -n g-s14 describe $(kubectl -n g-s14 get pods -l app=web -o name | head -n 1) | sed -n '/^Events:/,$p'
+Events:
+  Type     Reason     Age              From               Message
+  ----     ------     ----             ----               -------
+  Normal   Scheduled  3s               default-scheduler  Successfully assigned g-s14/web-7cd6978c6f-77hd5 to pg-gauntlet-worker
+  Normal   Pulled     2s               kubelet            spec.containers{app}: Container image "busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" already present on machine and can be accessed by the pod
+  Normal   Created    2s               kubelet            spec.containers{app}: Container created
+  Normal   Started    2s               kubelet            spec.containers{app}: Container started
+  Warning  Unhealthy  2s (x2 over 2s)  kubelet            spec.containers{app}: Readiness probe failed: HTTP probe failed with statuscode: 404
+
+$ kubectl -n g-s14 get events --field-selector reason=Unhealthy
+LAST SEEN   TYPE      REASON      OBJECT                     MESSAGE
+2s          Warning   Unhealthy   pod/web-7cd6978c6f-77hd5   Readiness probe failed: HTTP probe failed with statuscode: 404
+2s          Warning   Unhealthy   pod/web-7cd6978c6f-dlchh   Readiness probe failed: HTTP probe failed with statuscode: 404
+
+time box: 10 minutes
+(exit 0)
+
+time: scenario 14 fault and symptom after 3s
+## scenario 14: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 14
+check: the Service has at least 1 ready endpoint: FAILED
+check: the rollout of the Deployment web completes: FAILED
+check: a probe Pod gets HTTP 200 from the Service: FAILED
+scenario 14: not fixed
+(exit 1)
+
+## scenario 14: the fix
+$ kubectl -n g-s14 get deploy web -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet}{"\n"}'
+{"path":"/ready","port":8080,"scheme":"HTTP"}
+
+$ kubectl patch deploy/web -n g-s14 --type=json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/readyz"}]'
+deployment.apps/web patched
+
+$ kubectl rollout status deploy/web -n g-s14 --timeout=90s
+Waiting for deployment "web" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+deployment "web" successfully rolled out
+
+## scenario 14: check
+$ g-gauntlet.sh check 14
+check: the Service has at least 1 ready endpoint: ok
+check: the rollout of the Deployment web completes: ok
+check: a probe Pod gets HTTP 200 from the Service: ok
+scenario 14: fixed
+(exit 0)
+
+time: scenario 14 fixed after 7s
+## scenario 14: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 14
+etcd: database size 909312 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 14 reset after 39s
+## scenario 15: inject (deliberate: the fault is made here)
+$ g-gauntlet.sh inject 15
+g-gauntlet: injecting scenario 15
+From the client Pod of g-s15, name lookups time out, while the web Pods are Ready.
+$ kubectl -n g-s15 get pods
+NAME                      READY   STATUS    RESTARTS   AGE
+client-745c6c4bc8-fjqrm   1/1     Running   0          9m46s
+web-6c4b97fc96-s7rmb      1/1     Running   0          9m53s
+web-6c4b97fc96-v28x8      1/1     Running   0          9m50s
+
+$ kubectl -n g-s15 get endpointslice -l kubernetes.io/service-name=web
+NAME        ADDRESSTYPE   PORTS   ENDPOINTS                AGE
+web-gmdcm   IPv4          8080    10.244.1.9,10.244.1.10   10m
+
+$ kubectl -n g-s15 exec deploy/client -- curl -sS -m 5 http://web.g-s15.svc.cluster.local
+curl: (28) Resolving timed out after 5001 milliseconds
+command terminated with exit code 28
+
+$ kubectl -n g-s15 exec deploy/client -- timeout 12 nslookup web.g-s15.svc.cluster.local
+;; connection timed out; no servers could be reached
+
+command terminated with exit code 1
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 15 fault and symptom after 21s
+## scenario 15: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 15
+check: the client Pod resolves web.g-s15.svc.cluster.local: FAILED
+scenario 15: not fixed
+(exit 1)
+
+## scenario 15: the fix
+$ kubectl -n g-s15 get networkpolicy
+NAME                   POD-SELECTOR   AGE
+allow-same-namespace   <none>         10m
+default-deny           <none>         10m
+
+$ kubectl -n g-s15 get networkpolicy default-deny -o jsonpath='{.spec}{"\n"}'
+{"podSelector":{},"policyTypes":["Ingress","Egress"]}
+
+$ kubectl -n g-s15 apply -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-dns-egress}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+EOF
+networkpolicy.networking.k8s.io/allow-dns-egress created
+
+## scenario 15: check
+$ g-gauntlet.sh check 15
+check: the client Pod resolves web.g-s15.svc.cluster.local: ok
+scenario 15: fixed
+(exit 0)
+
+time: scenario 15 fixed after 0s
+## scenario 15: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 15
+etcd: database size 917504 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 15 reset after 4s
+## the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
+NAME                        MEM USAGE / LIMIT     CPU %
+pg-gauntlet-control-plane   601.2MiB / 15.61GiB   10.79%
+pg-gauntlet-worker          244.2MiB / 15.61GiB   6.19%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1313
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1120
+
+checks failed: 0
+the lab ran for 12 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
+check: the state directory is gone: ok
+
+# ======== pack core-c ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50942878545 (attempt 1)
+# Commit: bc68d9c68f3b429615e0203f55dab40ad9032939
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-core-c.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1024-azure x86_64
+
+$ getconf _NPROCESSORS_ONLN
+4
+
+$ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
+16 GiB of memory
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+## step 2: set up the core pack with scenarios 16 to 21 (kind and kubectl are downloaded and checked here)
+$ g-gauntlet.sh setup core 16 17 18 19 20 21
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the core pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the core pack
+g-gauntlet: preparing scenario 16
+g-gauntlet: preparing scenario 17
+g-gauntlet: preparing scenario 18
+g-gauntlet: preparing scenario 19
+g-gauntlet: preparing scenario 20
+g-gauntlet: preparing scenario 21
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.bKDTHE/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.bKDTHE/bin:$PATH
+(exit 0)
+
+time: setup after 90s
+## step 3: the tools in use
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ g_helm version --short
+v3.22.1+gd6c1a0e
+
+$ kubectl config get-contexts -o name
+kind-pg-gauntlet
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE   VERSION
+pg-gauntlet-control-plane   Ready    control-plane   70s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          55s   v1.37.0
+
+$ g-gauntlet.sh list
+16   15 min  A claim and its Pod stay Pending
+17   15 min  A namespace delete never finishes
+18   15 min  A second namespace delete never finishes
+19   15 min  Every new Pod in a namespace is refused
+20   30 min  An autoscaler that does not scale
+21   25 min  A scrape target that goes down after a release
+(exit 0)
+
+## scenario 16: inject
+$ g-gauntlet.sh inject 16
+g-gauntlet: injecting scenario 16
+A Pod in the namespace g-s16 is Pending, and so is the claim it mounts.
+$ kubectl get pod app -n g-s16
+NAME   READY   STATUS    RESTARTS   AGE
+app    0/1     Pending   0          0s
+
+$ kubectl get pvc data -n g-s16
+NAME   STATUS    VOLUME   CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+data   Pending                                      fast-ssd       <unset>                 0s
+
+$ kubectl describe pvc data -n g-s16 | sed -n '/^Events:/,$p'
+Events:
+  Type     Reason              Age   From                         Message
+  ----     ------              ----  ----                         -------
+  Warning  ProvisioningFailed  0s    persistentvolume-controller  storageclass.storage.k8s.io "fast-ssd" not found
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 16 fault and symptom after 0s
+## scenario 16: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 16
+check: the claim data is Bound: FAILED
+check: the Pod app is Ready: FAILED
+scenario 16: not fixed
+(exit 1)
+
+## scenario 16: the fix
+The claim names a class. Read the claim, then the classes the cluster has.
+$ kubectl get pvc data -n g-s16 -o jsonpath='{.spec.storageClassName}{"\n"}'
+fast-ssd
+
+$ kubectl get storageclass
+NAME                 PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
+standard (default)   rancher.io/local-path   Delete          WaitForFirstConsumer   false                  68s
+
+storageClassName cannot be changed on an existing claim, so the class the claim names is created, as a copy of standard.
+$ kubectl apply -f - <<'EOF'
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: fast-ssd
+provisioner: rancher.io/local-path
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+EOF
+storageclass.storage.k8s.io/fast-ssd created
+
+$ kubectl wait --for=jsonpath='{.status.phase}'=Bound pvc/data -n g-s16 --timeout=90s
+persistentvolumeclaim/data condition met
+
+$ kubectl wait --for=condition=Ready pod/app -n g-s16 --timeout=90s
+pod/app condition met
+
+## scenario 16: check
+$ g-gauntlet.sh check 16
+check: the claim data is Bound: ok
+check: the Pod app is Ready: ok
+scenario 16: fixed
+(exit 0)
+
+time: scenario 16 fixed after 6s
+## scenario 16: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 16
+etcd: database size 704512 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 16 reset after 8s
+## scenario 17: inject
+$ g-gauntlet.sh inject 17
+g-gauntlet: injecting scenario 17
+kubectl delete namespace g-s17-victim was run. The namespace is still there.
+$ kubectl get namespace g-s17-victim
+NAME           STATUS        AGE
+g-s17-victim   Terminating   7s
+
+$ kubectl get namespace g-s17-victim -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type} {.reason}: {.message}{"\n"}{end}' | cut -c1-230
+NamespaceDeletionDiscoveryFailure DiscoveryFailed: Discovery failed for some groups, 1 failing: unable to retrieve the complete list of server APIs: ghost.example.com/v1alpha1: stale GroupVersion discovery: ghost.example.com/v1alp
+
+$ kubectl get apiservice | grep -E 'NAME|False'
+NAME                              SERVICE           AVAILABLE                 AGE
+v1alpha1.ghost.example.com        g-s17/ghost-api   False (ServiceNotFound)   7s
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 17 fault and symptom after 8s
+## scenario 17: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 17
+check: the APIService of the missing backend is gone: FAILED
+check: the namespace g-s17-victim is gone: FAILED
+scenario 17: not fixed
+(exit 1)
+
+## scenario 17: the fix
+The namespace has no content left. Read the condition and the registrations that are not available.
+$ kubectl get apiservice v1alpha1.ghost.example.com -o jsonpath='{range .status.conditions[*]}{.type} {.status} {.reason}: {.message}{"\n"}{end}'
+Available False ServiceNotFound: service/ghost-api in "g-s17" is not present
+
+$ kubectl -n g-s17-victim get configmap
+No resources found in g-s17-victim namespace.
+
+Fix the registration, not the namespace: delete the APIService, because nothing should serve this group.
+$ kubectl delete apiservice v1alpha1.ghost.example.com
+apiservice.apiregistration.k8s.io "v1alpha1.ghost.example.com" deleted
+
+$ kubectl wait --for=delete namespace/g-s17-victim --timeout=180s
+namespace/g-s17-victim condition met
+
+## scenario 17: check
+$ g-gauntlet.sh check 17
+check: the APIService of the missing backend is gone: ok
+check: the namespace g-s17-victim is gone: ok
+scenario 17: fixed
+(exit 0)
+
+time: scenario 17 fixed after 2s
+## scenario 17: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 17
+etcd: database size 704512 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 17 reset after 4s
+## scenario 18: inject
+$ g-gauntlet.sh inject 18
+g-gauntlet: injecting scenario 18
+kubectl delete ns g-s18 was run. The namespace is still there.
+$ kubectl get namespace g-s18
+NAME    STATUS        AGE
+g-s18   Terminating   8s
+
+$ kubectl get namespace g-s18 -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type} {.reason}: {.message}{"\n"}{end}'
+NamespaceContentRemaining SomeResourcesRemain: Some resources are remaining: widgets.gauntlet.example has 1 resource instances
+NamespaceFinalizersRemaining SomeFinalizersRemain: Some content in the namespace has finalizers remaining: gauntlet.example/cleanup in 1 resource instances
+
+$ kubectl get widget w1 -n g-s18 -o jsonpath='{.metadata.deletionTimestamp} {.metadata.finalizers}{"\n"}'
+2026-12-22T01:37:27Z ["gauntlet.example/cleanup"]
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 18 fault and symptom after 9s
+## scenario 18: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 18
+check: the namespace g-s18 is gone: FAILED
+check: no Widget is left in any namespace: FAILED
+scenario 18: not fixed
+(exit 1)
+
+## scenario 18: the fix
+Read what remains in the namespace and who owns the finalizer's key (its domain is gauntlet.example).
+$ kubectl api-resources --verbs=list --namespaced -o name | xargs -n1 kubectl get --show-kind --ignore-not-found -o name -n g-s18 2>/dev/null
+widget.gauntlet.example/w1
+
+$ kubectl get crd | grep gauntlet.example
+widgets.gauntlet.example   Namespaced   v1(storage)   2026-12-22T01:37:19Z
+
+$ kubectl get deploy,statefulset,daemonset -A | grep -i -E 'widget|gauntlet' || echo 'no controller for gauntlet.example is running'
+no controller for gauntlet.example is running
+
+No controller runs and the Widget stands for nothing outside the cluster (deliberate: this lab made it), so the key is cleared on that one object. The namespace finalize shortcut is not used: it leaves the Widget in storage.
+$ kubectl patch widget w1 -n g-s18 --type=merge -p '{"metadata":{"finalizers":null}}'
+widget.gauntlet.example/w1 patched
+
+$ kubectl wait --for=delete namespace/g-s18 --timeout=120s
+namespace/g-s18 condition met
+
+## scenario 18: check
+$ g-gauntlet.sh check 18
+check: the namespace g-s18 is gone: ok
+check: no Widget is left in any namespace: ok
+scenario 18: fixed
+(exit 0)
+
+time: scenario 18 fixed after 3s
+## scenario 18: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 18
+etcd: database size 704512 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 18 reset after 4s
+## scenario 19: inject
+$ g-gauntlet.sh inject 19
+g-gauntlet: injecting scenario 19
+A new Deployment in the namespace g-s19 has no Pods.
+$ kubectl get deployment web -n g-s19
+NAME   READY   UP-TO-DATE   AVAILABLE   AGE
+web    0/1     0            0           0s
+
+$ kubectl get pods -n g-s19
+No resources found in g-s19 namespace.
+
+$ kubectl get events -n g-s19 --field-selector reason=FailedCreate
+LAST SEEN   TYPE      REASON         OBJECT                      MESSAGE
+0s          Warning   FailedCreate   replicaset/web-5875bd86f6   Error creating: Internal error occurred: failed calling webhook "vpod.gauntlet.example": failed to call webhook: Post "https://g-s19-webhook.g-s19.svc:443/validate-pod?timeout=5s": service "g-s19-webhook" not found
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 19 fault and symptom after 1s
+## scenario 19: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 19
+check: a probe Pod can be created in g-s19: FAILED
+check: the webhook configuration no longer has failurePolicy Fail: FAILED
+scenario 19: not fixed
+(exit 1)
+
+## scenario 19: the fix
+Read the webhook configuration and the Service it calls.
+$ kubectl get validatingwebhookconfiguration g-s19-webhook -o jsonpath='{.webhooks[0].failurePolicy} {.webhooks[0].clientConfig.service}{"\n"}'
+Fail {"name":"g-s19-webhook","namespace":"g-s19","path":"/validate-pod","port":443}
+
+$ kubectl get service,endpoints -n g-s19
+Warning: v1 Endpoints is deprecated in v1.33+; use discovery.k8s.io/v1 EndpointSlice
+No resources found in g-s19 namespace.
+
+There is no backend to bring back here, so the emergency step of 11.01 is the end: failurePolicy Ignore. A real backend would be restored and the reviewed configuration applied again.
+$ kubectl patch validatingwebhookconfiguration g-s19-webhook --type=json -p '[{"op":"replace","path":"/webhooks/0/failurePolicy","value":"Ignore"}]'
+validatingwebhookconfiguration.admissionregistration.k8s.io/g-s19-webhook patched
+
+$ kubectl rollout status deployment/web -n g-s19 --timeout=120s
+Waiting for deployment "web" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 0 of 1 updated replicas are available...
+deployment "web" successfully rolled out
+
+## scenario 19: check
+$ g-gauntlet.sh check 19
+check: a probe Pod can be created in g-s19: ok
+check: the webhook configuration no longer has failurePolicy Fail: ok
+scenario 19: fixed
+(exit 0)
+
+time: scenario 19 fixed after 4s
+## scenario 19: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 19
+etcd: database size 716800 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 19 reset after 35s
+## scenario 20: inject
+$ g-gauntlet.sh inject 20
+g-gauntlet: injecting scenario 20
+The HorizontalPodAutoscaler web in the namespace g-s20 does not scale.
+$ kubectl get hpa web -n g-s20
+NAME   REFERENCE        TARGETS              MINPODS   MAXPODS   REPLICAS   AGE
+web    Deployment/web   cpu: <unknown>/50%   1         3         1          3s
+
+$ kubectl describe hpa web -n g-s20 | sed -n '/^Conditions:/,$p'
+Conditions:
+  Type           Status  Reason                   Message
+  ----           ------  ------                   -------
+  AbleToScale    True    SucceededGetScale        the HPA controller was able to get the target's current scale
+  ScalingActive  False   FailedGetResourceMetric  the HPA was unable to compute the replica count: failed to get cpu utilization: unable to get metrics for resource cpu: unable to fetch metrics from resource metrics API: the server is currently unable to handle the request (get pods.metrics.k8s.io)
+Events:
+  Type     Reason                        Age   From                       Message
+  ----     ------                        ----  ----                       -------
+  Warning  FailedGetResourceMetric       3s    horizontal-pod-autoscaler  failed to get cpu utilization: unable to get metrics for resource cpu: unable to fetch metrics from resource metrics API: the server is currently unable to handle the request (get pods.metrics.k8s.io)
+  Warning  FailedComputeMetricsReplicas  3s    horizontal-pod-autoscaler  invalid metrics (1 invalid out of 1), first error is: failed to get cpu resource metric value: failed to get cpu utilization: unable to get metrics for resource cpu: unable to fetch metrics from resource metrics API: the server is currently unable to handle the request (get pods.metrics.k8s.io)
+
+$ kubectl top nodes
+error: Metrics API not available
+
+$ kubectl get apiservice v1beta1.metrics.k8s.io
+NAME                     SERVICE                        AVAILABLE                  AGE
+v1beta1.metrics.k8s.io   g-s20-metrics/metrics-server   False (MissingEndpoints)   3s
+
+time box: 30 minutes
+(exit 0)
+
+time: scenario 20 fault and symptom after 3s
+## scenario 20: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 20
+check: the metrics API is available: FAILED
+check: kubectl top nodes prints rows: FAILED
+check: the HPA web reports ScalingActive True: FAILED
+check: metrics-server has no insecure flag: ok
+scenario 20: not fixed
+(exit 1)
+
+## scenario 20: the fix
+Follow the HPA to the metrics API, then to the metrics-server Pod and its log.
+$ kubectl -n g-s20-metrics get pods
+NAME                             READY   STATUS    RESTARTS   AGE
+metrics-server-7f456868d-nrmt6   0/1     Running   0          4s
+
+$ kubectl -n g-s20-metrics logs deploy/metrics-server --tail=200 | grep 'Failed to scrape' | head -2 | cut -c1-330 | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<node address>/g'
+E1222 01:38:18.739000       1 scraper.go:149] "Failed to scrape node" err="Get \"https://<node address>:10250/metrics/resource\": tls: failed to verify certificate: x509: cannot validate certificate for <node address> because it doesn't contain any IP SANs" node="pg-gauntlet-worker"
+E1222 01:38:18.750146       1 scraper.go:149] "Failed to scrape node" err="Get \"https://<node address>:10250/metrics/resource\": tls: failed to verify certificate: x509: cannot validate certificate for <node address> because it doesn't contain any IP SANs" node="pg-gauntlet-control-plane"
+
+Each kubelet's serving certificate lists no IP address and metrics-server refuses it. Verification stays on. Each kubelet is set to ask the cluster CA for a serving certificate.
+$ for n in pg-gauntlet-control-plane pg-gauntlet-worker; do
+  docker exec "$n" sh -c 'cp /var/lib/kubelet/config.yaml /var/lib/kubelet/config.yaml.orig && echo "serverTLSBootstrap: true" >> /var/lib/kubelet/config.yaml && systemctl restart kubelet && grep serverTLSBootstrap /var/lib/kubelet/config.yaml'
+done
+serverTLSBootstrap: true
+serverTLSBootstrap: true
+
+$ for i in $(seq 1 30); do [ "$(kubectl get csr --field-selector spec.signerName=kubernetes.io/kubelet-serving -o name | wc -l)" -ge 2 ] && break; sleep 2; done
+kubectl get csr --field-selector spec.signerName=kubernetes.io/kubelet-serving
+NAME        AGE   SIGNERNAME                      REQUESTOR                               REQUESTEDDURATION   CONDITION
+csr-6j7j9   1s    kubernetes.io/kubelet-serving   system:node:pg-gauntlet-worker          <none>              Pending
+csr-7cfjp   1s    kubernetes.io/kubelet-serving   system:node:pg-gauntlet-control-plane   <none>              Pending
+
+The controller manager does not approve these. Each request is checked first: the requestor is the node it names, and the names inside are that node's own (the address is masked here).
+$ for c in $(kubectl get csr --field-selector spec.signerName=kubernetes.io/kubelet-serving -o name); do
+  u=$(kubectl get "$c" -o jsonpath='{.spec.username}')
+  s=$(kubectl get "$c" -o jsonpath='{.spec.request}' | base64 -d | openssl req -noout -text | grep -A1 'Alternative Name' | tail -1 | sed -E 's/^ *//; s/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<node address>/')
+  echo "${c#*/} $u $s"
+done
+kubectl certificate approve $(kubectl get csr --field-selector spec.signerName=kubernetes.io/kubelet-serving -o name)
+csr-6j7j9 system:node:pg-gauntlet-worker DNS:pg-gauntlet-worker, IP Address:<node address>
+csr-7cfjp system:node:pg-gauntlet-control-plane DNS:pg-gauntlet-control-plane, IP Address:<node address>
+certificatesigningrequest.certificates.k8s.io/csr-6j7j9 approved
+certificatesigningrequest.certificates.k8s.io/csr-7cfjp approved
+
+$ kubectl -n g-s20-metrics rollout status deployment/metrics-server --timeout=300s
+deployment "metrics-server" successfully rolled out
+
+$ kubectl wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=120s
+apiservice.apiregistration.k8s.io/v1beta1.metrics.k8s.io condition met
+
+$ kubectl get apiservice v1beta1.metrics.k8s.io
+NAME                     SERVICE                        AVAILABLE   AGE
+v1beta1.metrics.k8s.io   g-s20-metrics/metrics-server   True        7s
+
+$ kubectl -n g-s20-metrics get deploy metrics-server -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}'
+["--secure-port=10250","--cert-dir=/tmp","--kubelet-preferred-address-types=InternalIP,ExternalIP,Hostname","--kubelet-use-node-status-port","--metric-resolution=15s"]
+
+$ kubectl -n g-s20-metrics get deploy metrics-server -o jsonpath='{.spec.template.spec.containers[0].args}' | grep -c insecure
+0
+
+## scenario 20: check
+$ g-gauntlet.sh check 20
+check: the metrics API is available: ok
+check: kubectl top nodes prints rows: ok
+check: the HPA web reports ScalingActive True: ok
+check: metrics-server has no insecure flag: ok
+scenario 20: fixed
+(exit 0)
+
+time: scenario 20 fixed after 43s
+## scenario 20: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 20
+etcd: database size 843776 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 20 reset after 5s
+## scenario 21: inject
+$ g-gauntlet.sh inject 21
+g-gauntlet: injecting scenario 21
+The app's target in the Prometheus of the namespace g-s21 is down, and the app's series have stopped.
+$ kubectl -n g-s21 exec prometheus-0 -- wget -qO- 'http://localhost:9090/api/v1/targets' | jq -r '.data.activeTargets[] | select(.labels.job=="bookstore") | "job=\(.labels.job) health=\(.health) lastError=\(.lastError)"'
+job=bookstore health=down lastError=sample limit exceeded
+
+$ kubectl -n g-s21 exec prometheus-0 -- wget -qO- 'http://localhost:9090/api/v1/query?query=up' | jq -r '.data.result[] | select(.metric.job=="bookstore") | "up{job=bookstore} = \(.value[1])"'
+up{job=bookstore} = 0
+
+$ kubectl -n g-s21 exec prometheus-0 -- wget -qO- 'http://localhost:9090/api/v1/query?query=prometheus_target_scrapes_exceeded_sample_limit_total' | jq -r '.data.result[0].value[1] | "prometheus_target_scrapes_exceeded_sample_limit_total = \(.)"'
+prometheus_target_scrapes_exceeded_sample_limit_total = 1
+
+time box: 25 minutes
+(exit 0)
+
+time: scenario 21 fault and symptom after 19s
+## scenario 21: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 21
+check: up for the job bookstore is 1: FAILED
+check: a scrape keeps at most 500 samples after relabelling: FAILED
+check: the target has no last error: FAILED
+scenario 21: not fixed
+(exit 1)
+
+## scenario 21: the fix
+The target's samples per scrape against the limit in the configuration, and the release that changed the app.
+$ kubectl -n g-s21 exec prometheus-0 -- wget -qO- 'http://localhost:9090/api/v1/query?query=scrape_samples_scraped' | jq -r '.data.result[] | select(.metric.job=="bookstore") | "scrape_samples_scraped = \(.value[1])"'
+scrape_samples_scraped = 4003
+
+$ kubectl -n g-s21 get configmap prom-config -o jsonpath='{.data.prometheus\.yml}' | grep sample_limit
+    sample_limit: 500
+
+$ kubectl -n g-s21 set env deploy/catalog --list
+# Deployment catalog, container catalog
+USERS=500
+
+Roll the release back and keep sample_limit in place.
+$ kubectl -n g-s21 set env deploy/catalog USERS-
+deployment.apps/catalog env updated
+
+$ kubectl -n g-s21 rollout status deploy/catalog --timeout=120s
+Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
+deployment "catalog" successfully rolled out
+
+## scenario 21: check
+$ g-gauntlet.sh check 21
+check: up for the job bookstore is 1: ok
+check: a scrape keeps at most 500 samples after relabelling: ok
+check: the target has no last error: ok
+scenario 21: fixed
+(exit 0)
+
+time: scenario 21 fixed after 17s
+## scenario 21: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 21
+etcd: database size 761856 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 21 reset after 4s
+## scenario 17 again: give up. Reset without a fix
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 17
+etcd: database size 782336 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+## scenario 18 again: give up. Reset without a fix
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 18
+etcd: database size 770048 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+## scenario 20 again: half a fix (the kubelets are changed, no request is approved), then reset
+$ for n in pg-gauntlet-control-plane pg-gauntlet-worker; do
+  docker exec "$n" sh -c 'cp /var/lib/kubelet/config.yaml /var/lib/kubelet/config.yaml.orig && echo "serverTLSBootstrap: true" >> /var/lib/kubelet/config.yaml && systemctl restart kubelet && grep serverTLSBootstrap /var/lib/kubelet/config.yaml'
+done
+serverTLSBootstrap: true
+serverTLSBootstrap: true
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 20
+etcd: database size 843776 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+## reset with nothing injected
+$ g-gauntlet.sh reset
+etcd: database size 794624 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+## the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
+NAME                        MEM USAGE / LIMIT     CPU %
+pg-gauntlet-control-plane   598.3MiB / 15.61GiB   9.87%
+pg-gauntlet-worker          209.3MiB / 15.61GiB   3.49%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=3168
+full avg10=0.00 avg60=0.00 avg300=0.00 total=36
+
+checks failed: 0
+the lab ran for 5 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
+check: the state directory is gone: ok
+
+# ======== pack core-d ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50960459284 (attempt 1)
+# Commit: 669628700b70be560df785e7fe7980be3352a4a4
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-core-d.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1024-azure x86_64
+
+$ getconf _NPROCESSORS_ONLN
+4
+
+$ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
+16 GiB of memory
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+## step 2: set up the core pack with scenarios 22, 23 and 24 (kind and kubectl are downloaded and checked here; Traefik is installed from its chart)
+$ g-gauntlet.sh setup core 22 23 24
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the core pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the core pack
+g-gauntlet: preparing scenario 22
+g-gauntlet: preparing scenario 23
+g-gauntlet: preparing scenario 24
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.hqtNuQ/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.hqtNuQ/bin:$PATH
+(exit 0)
+
+time: setup after 88s
+## step 3: the tools in use, the cluster and the prepared scenarios
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ kubectl config get-contexts -o name
+kind-pg-gauntlet
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE   VERSION
+pg-gauntlet-control-plane   Ready    control-plane   63s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          49s   v1.37.0
+
+$ kubectl get pods -n g-s23-edge
+NAME                       READY   STATUS    RESTARTS   AGE
+traefik-5f54d44984-lp5nc   1/1     Running   0          18s
+
+$ g-gauntlet.sh list
+22   15 min  A node drain that never finishes
+23   30 min  Errors during a rolling restart
+24   25 min  Uneven load across gRPC backends
+(exit 0)
+
+## scenario 22: inject
+$ g-gauntlet.sh inject 22
+g-gauntlet: injecting scenario 22
+Draining the worker for maintenance does not finish.
+$ kubectl drain pg-gauntlet-worker --ignore-daemonsets --delete-emptydir-data --timeout=30s
+node/pg-gauntlet-worker cordoned
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-prbnp, kube-system/kube-proxy-flfsx
+evicting pod g-s22/web-8df96fcb4-znp52
+evicting pod g-s22/web-8df96fcb4-b2rq9
+evicting pod g-s22/web-8df96fcb4-kcm9n
+error when evicting pods/"web-8df96fcb4-znp52" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-b2rq9" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-kcm9n" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod g-s22/web-8df96fcb4-znp52
+evicting pod g-s22/web-8df96fcb4-kcm9n
+evicting pod g-s22/web-8df96fcb4-b2rq9
+error when evicting pods/"web-8df96fcb4-kcm9n" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-b2rq9" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-znp52" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod g-s22/web-8df96fcb4-znp52
+evicting pod g-s22/web-8df96fcb4-b2rq9
+evicting pod g-s22/web-8df96fcb4-kcm9n
+error when evicting pods/"web-8df96fcb4-b2rq9" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-znp52" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-kcm9n" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod g-s22/web-8df96fcb4-kcm9n
+evicting pod g-s22/web-8df96fcb4-b2rq9
+evicting pod g-s22/web-8df96fcb4-znp52
+error when evicting pods/"web-8df96fcb4-kcm9n" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-znp52" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-b2rq9" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod g-s22/web-8df96fcb4-znp52
+evicting pod g-s22/web-8df96fcb4-b2rq9
+evicting pod g-s22/web-8df96fcb4-kcm9n
+error when evicting pods/"web-8df96fcb4-znp52" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-kcm9n" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-b2rq9" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod g-s22/web-8df96fcb4-znp52
+evicting pod g-s22/web-8df96fcb4-b2rq9
+evicting pod g-s22/web-8df96fcb4-kcm9n
+error when evicting pods/"web-8df96fcb4-znp52" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-b2rq9" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+error when evicting pods/"web-8df96fcb4-kcm9n" -n "g-s22" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod g-s22/web-8df96fcb4-b2rq9
+evicting pod g-s22/web-8df96fcb4-znp52
+evicting pod g-s22/web-8df96fcb4-kcm9n
+There are pending pods in node "pg-gauntlet-worker" when an error occurred: [error when evicting pods/"web-8df96fcb4-b2rq9" -n "g-s22": global timeout reached: 30s, error when evicting pods/"web-8df96fcb4-znp52" -n "g-s22": global timeout reached: 30s, error when evicting pods/"web-8df96fcb4-kcm9n" -n "g-s22": global timeout reached: 30s]
+pod/web-8df96fcb4-b2rq9
+pod/web-8df96fcb4-kcm9n
+pod/web-8df96fcb4-znp52
+error: unable to drain node "pg-gauntlet-worker" due to error: [error when evicting pods/"web-8df96fcb4-b2rq9" -n "g-s22": global timeout reached: 30s, error when evicting pods/"web-8df96fcb4-znp52" -n "g-s22": global timeout reached: 30s, error when evicting pods/"web-8df96fcb4-kcm9n" -n "g-s22": global timeout reached: 30s], continuing command...
+There are pending nodes to be drained:
+ pg-gauntlet-worker
+error when evicting pods/"web-8df96fcb4-b2rq9" -n "g-s22": global timeout reached: 30s
+error when evicting pods/"web-8df96fcb4-znp52" -n "g-s22": global timeout reached: 30s
+error when evicting pods/"web-8df96fcb4-kcm9n" -n "g-s22": global timeout reached: 30s
+
+$ kubectl get nodes
+NAME                        STATUS                     ROLES           AGE   VERSION
+pg-gauntlet-control-plane   Ready                      control-plane   94s   v1.37.0
+pg-gauntlet-worker          Ready,SchedulingDisabled   <none>          80s   v1.37.0
+
+$ kubectl get pdb web -n g-s22
+NAME   MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+web    3               N/A               0                     30s
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 22 fault and symptom after 31s
+## scenario 22: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 22
+check: the budget leaves room to lose a Pod: FAILED
+check: the budget allows a disruption now: FAILED
+check: the worker is schedulable: FAILED
+check: web has three ready replicas: ok
+scenario 22: not fixed
+(exit 1)
+
+## scenario 22: the fix
+$ kubectl get pdb web -n g-s22
+NAME   MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+web    3               N/A               0                     31s
+
+$ kubectl get pods -n g-s22 -o wide
+NAME                  READY   STATUS    RESTARTS   AGE   IP           NODE                 NOMINATED NODE   READINESS GATES
+web-8df96fcb4-b2rq9   1/1     Running   0          56s   10.244.1.4   pg-gauntlet-worker   <none>           <none>
+web-8df96fcb4-kcm9n   1/1     Running   0          56s   10.244.1.5   pg-gauntlet-worker   <none>           <none>
+web-8df96fcb4-znp52   1/1     Running   0          56s   10.244.1.6   pg-gauntlet-worker   <none>           <none>
+
+$ kubectl describe pdb web -n g-s22 | sed -n '1,14p'
+Name:           web
+Namespace:      g-s22
+Min available:  3
+Selector:       app=web
+Status:
+    Allowed disruptions:  0
+    Current:              3
+    Desired:              3
+    Total:                3
+Events:                   <none>
+
+(the drain cordoned the worker and left it cordoned; the budget allows no eviction)
+$ kubectl patch pdb web -n g-s22 --type merge -p '{"spec":{"minAvailable":2}}'
+poddisruptionbudget.policy/web patched
+
+$ kubectl uncordon pg-gauntlet-worker
+node/pg-gauntlet-worker uncordoned
+
+$ kubectl get pdb web -n g-s22
+NAME   MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+web    2               N/A               1                     31s
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE   VERSION
+pg-gauntlet-control-plane   Ready    control-plane   95s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          81s   v1.37.0
+
+## scenario 22: check
+$ g-gauntlet.sh check 22
+check: the budget leaves room to lose a Pod: ok
+check: the budget allows a disruption now: ok
+check: the worker is schedulable: ok
+check: web has three ready replicas: ok
+scenario 22: fixed
+(exit 0)
+
+time: scenario 22 fixed after 1s
+## scenario 22: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 22
+etcd: database size 1667072 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 22 reset after 3s
+## scenario 23: inject
+$ g-gauntlet.sh inject 23
+g-gauntlet: injecting scenario 23
+Every so often a deploy of web in g-s23 drops requests that go through the ingress.
+The harness starts a load Pod (100 requests a second for 60 seconds, through Traefik) and restarts the Deployment while it runs.
+$ kubectl rollout restart deploy/web -n g-s23
+deployment.apps/web restarted
+
+$ kubectl rollout status deploy/web -n g-s23 --timeout=180s | tail -n 1
+deployment "web" successfully rolled out
+
+$ kubectl logs load -n g-s23-edge | grep -E '^(Code|All done)' | sed 's/ [0-9.]* ms avg.*//'
+Code  -1 : 8 (0.1 %)
+Code 200 : 5981 (99.7 %)
+Code 502 : 11 (0.2 %)
+All done 6000 calls (plus 8 warmup)
+
+time box: 30 minutes
+(exit 0)
+
+time: scenario 23 fault and symptom after 75s
+## scenario 23: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 23
+check: the Pods have a readiness probe: FAILED
+check: the Pods have a preStop sleep: FAILED
+check: the grace period is longer than the sleep: FAILED
+check: the Deployment has rolled out with every Pod Ready: FAILED
+scenario 23: not fixed
+(exit 1)
+
+## scenario 23: the fix
+$ kubectl get deploy web -n g-s23 -o jsonpath='grace={.spec.template.spec.terminationGracePeriodSeconds} readiness={.spec.template.spec.containers[0].readinessProbe} preStop={.spec.template.spec.containers[0].lifecycle}{"\n"}'
+grace=2 readiness= preStop=
+
+(deliberate) first the sleep alone: the API server refuses a sleep that is not shorter than the 2 s grace period
+$ kubectl patch deploy web -n g-s23 -p '{"spec":{"template":{"spec":{"containers":[{"name":"app","lifecycle":{"preStop":{"sleep":{"seconds":5}}}}]}}}}'
+The Deployment "web" is invalid: spec.template.spec.containers[0].lifecycle.preStop.sleep: Invalid value: 5: must be non-negative and less than terminationGracePeriodSeconds (2)
+
+now the grace period, the readiness probe and the sleep together, with maxUnavailable 0:
+$ kubectl patch deploy web -n g-s23 -p '{"spec":{"strategy":{"rollingUpdate":{"maxUnavailable":0}},"template":{"spec":{"terminationGracePeriodSeconds":30,"containers":[{"name":"app","readinessProbe":{"httpGet":{"path":"/healthz","port":8080},"periodSeconds":1},"lifecycle":{"preStop":{"sleep":{"seconds":5}}}}]}}}}'
+deployment.apps/web patched
+
+$ kubectl rollout status deploy/web -n g-s23 --timeout=180s | tail -n 1
+deployment "web" successfully rolled out
+
+## scenario 23: check
+$ g-gauntlet.sh check 23
+check: the Pods have a readiness probe: ok
+check: the Pods have a preStop sleep: ok
+check: the grace period is longer than the sleep: ok
+check: the Deployment has rolled out with every Pod Ready: ok
+restart under 100 requests a second for 60 s: 6000 of 6000 answered 200 (printed, not part of the result)
+scenario 23: fixed
+(exit 0)
+
+time: scenario 23 fixed after 105s
+## scenario 23: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 23
+etcd: database size 1802240 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 23 reset after 10s
+## scenario 24: inject
+$ g-gauntlet.sh inject 24
+g-gauntlet: injecting scenario 24
+A client holds one gRPC channel to the Service grpc in g-s24 and makes 300 calls. The server has three replicas.
+$ kubectl get pods -n g-s24 -l app=grpc
+NAME                   READY   STATUS    RESTARTS   AGE
+grpc-d47d4d67b-2n9kb   1/1     Running   0          7s
+grpc-d47d4d67b-6mwfl   1/1     Running   0          7s
+grpc-d47d4d67b-zqhx9   1/1     Running   0          7s
+
+$ kubectl exec -n g-s24 deploy/lg -c app -- python -u /code/lg.py grpc-one grpc:50051 300
+grpc-d47d4d67b-zqhx9: 300
+
+time box: 25 minutes
+(exit 0)
+
+time: scenario 24 fault and symptom after 7s
+## scenario 24: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 24
+check: the servers and the client are rolled out: ok
+check: calls on one channel reach at least two Pods over 40 seconds: FAILED
+scenario 24: not fixed
+(exit 1)
+
+## scenario 24: the fix
+$ kubectl get svc grpc -n g-s24
+NAME   TYPE        CLUSTER-IP    EXTERNAL-IP   PORT(S)     AGE
+grpc   ClusterIP   10.96.86.29   <none>        50051/TCP   49s
+
+$ kubectl get deploy grpc -n g-s24 -o jsonpath='{.spec.template.spec.containers[0].env}{"\n"}'
+[{"name":"POD_NAME","valueFrom":{"fieldRef":{"apiVersion":"v1","fieldPath":"metadata.name"}}},{"name":"PYTHONPATH","value":"/pylib"}]
+
+$ kubectl set env deploy/grpc -n g-s24 MAX_AGE_MS=5000
+deployment.apps/grpc env updated
+
+$ kubectl rollout status deploy/grpc -n g-s24 --timeout=240s | tail -n 1
+deployment "grpc" successfully rolled out
+
+## scenario 24: check
+$ g-gauntlet.sh check 24
+check: the servers and the client are rolled out: ok
+check: calls on one channel reach at least two Pods over 40 seconds: ok
+scenario 24: fixed
+(exit 0)
+
+time: scenario 24 fixed after 53s
+## scenario 24: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 24
+etcd: database size 1884160 bytes after compaction and defragmentation (quota 33554432)
+known-good: ok
+(exit 0)
+
+time: scenario 24 reset after 9s
+## the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
+NAME                        MEM USAGE / LIMIT     CPU %
+pg-gauntlet-control-plane   762.9MiB / 15.61GiB   9.26%
+pg-gauntlet-worker          179.8MiB / 15.61GiB   2.63%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=120
+full avg10=0.00 avg60=0.00 avg300=0.00 total=93
+
+checks failed: 0
+the lab ran for 7 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
+check: the state directory is gone: ok
+
+# ======== pack gpu-a ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50944073148 (attempt 1)
+# Commit: b78363760675a715bfb65cbe29d4237be4cf4925
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-gpu-a.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1024-azure x86_64
+
+$ getconf _NPROCESSORS_ONLN
+4
+
+$ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
+16 GiB of memory
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+## step 2: set up the gpu pack with scenarios 25 to 28 (kind and kubectl are downloaded and checked here; Kueue, the DRA driver, the fake plugin and node-problem-detector are installed by the preps)
+$ g-gauntlet.sh setup gpu 25 26 27 28
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the gpu pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the gpu pack
+g-gauntlet: preparing scenario 25
+g-gauntlet: preparing scenario 26
+g-gauntlet: preparing scenario 27
+g-gauntlet: preparing scenario 28
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.tgoLYZ/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.tgoLYZ/bin:$PATH
+(exit 0)
+
+time: setup after 149s
+## step 3: the tools that are in use, and the cluster
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ g_helm version --short
+v3.22.1+gd6c1a0e
+
+$ kubectl config get-contexts -o name
+kind-pg-gauntlet
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE    VERSION
+pg-gauntlet-control-plane   Ready    control-plane   2m3s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          109s   v1.37.0
+
+$ g-gauntlet.sh list
+25   15 min  A queued JobSet creates no Pods
+26   20 min  A Pod waiting on a device claim
+27   20 min  A GPU Pod ends Failed on the GPU node
+28   25 min  GPU trainer Pods stay Pending
+(exit 0)
+
+$ g-gauntlet.sh list all
+25  gpu        15 min  A queued JobSet creates no Pods
+26  gpu        20 min  A Pod waiting on a device claim
+27  gpu        20 min  A GPU Pod ends Failed on the GPU node
+28  gpu        25 min  GPU trainer Pods stay Pending
+(exit 0)
+
+## scenario 25: inject (the fault is deliberate)
+$ g-gauntlet.sh inject 25
+g-gauntlet: injecting scenario 25
+A JobSet submitted to the queue in g-s25 does not start, and the nodes have room.
+$ kubectl get jobset -n g-s25
+NAME    TERMINALSTATE   RESTARTS   COMPLETED   SUSPENDED   AGE
+train                   0                      true        8s
+
+$ kubectl get pods -n g-s25
+No resources found in g-s25 namespace.
+
+$ kubectl get workloads.kueue.x-k8s.io -n g-s25
+NAME                 QUEUE      RESERVED IN   ADMITTED   FINISHED   AGE
+jobset-train-29946   g-s25-lq                                       8s
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 25 fault and symptom after 8s
+## scenario 25: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 25
+check: the ClusterQueue has cpu quota for the whole gang: FAILED
+check: the Workload was admitted: FAILED
+check: the JobSet completed: FAILED
+scenario 25: not fixed
+(exit 1)
+
+## scenario 25: the fix
+$ kubectl get workloads.kueue.x-k8s.io -n g-s25 -o jsonpath='{.items[0].status.conditions[?(@.type=="QuotaReserved")].message}{"\n"}'
+couldn't assign flavors to pod set worker: insufficient quota for cpu in flavor g-s25-flavor, previously considered podsets requests (0) + current podset request (500m) > maximum capacity (0)
+
+$ kubectl get clusterqueue g-s25-cq -o jsonpath='{range .spec.resourceGroups[0].flavors[0].resources[*]}{.name}{" nominalQuota "}{.nominalQuota}{"\n"}{end}'
+cpu nominalQuota 0
+memory nominalQuota 8Gi
+
+$ kubectl patch clusterqueue g-s25-cq --type=json -p '[{"op":"replace","path":"/spec/resourceGroups/0/flavors/0/resources/0/nominalQuota","value":"4"}]'
+clusterqueue.kueue.x-k8s.io/g-s25-cq patched
+
+$ kubectl wait --for=condition=Completed jobset/train -n g-s25 --timeout=240s
+jobset.jobset.x-k8s.io/train condition met
+
+$ kubectl get workloads.kueue.x-k8s.io -n g-s25
+NAME                 QUEUE      RESERVED IN   ADMITTED   FINISHED   AGE
+jobset-train-29946   g-s25-lq   g-s25-cq      True       True       32s
+
+## scenario 25: check
+$ g-gauntlet.sh check 25
+check: the ClusterQueue has cpu quota for the whole gang: ok
+check: the Workload was admitted: ok
+check: the JobSet completed: ok
+scenario 25: fixed
+(exit 0)
+
+time: scenario 25 fixed after 24s
+## scenario 25: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 25
+known-good: ok
+(exit 0)
+
+time: scenario 25 reset after 2s
+## scenario 26: inject (the fault is deliberate)
+$ g-gauntlet.sh inject 26
+g-gauntlet: injecting scenario 26
+A Pod in g-s26 stays Pending.
+$ kubectl get pods -n g-s26
+NAME      READY   STATUS    RESTARTS   AGE
+dra-pod   0/1     Pending   0          3s
+
+$ kubectl get events -n g-s26 --field-selector reason=FailedScheduling -o custom-columns=REASON:.reason,MESSAGE:.message
+REASON             MESSAGE
+FailedScheduling   0/2 nodes are available: 1 cannot allocate all claims, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+$ kubectl get resourceclaim -n g-s26
+NAME                STATE     AGE
+dra-pod-gpu-ftrrf   pending   3s
+
+time box: 20 minutes
+(exit 0)
+
+time: scenario 26 fault and symptom after 4s
+## scenario 26: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 26
+check: a Pod in g-s26 is scheduled: FAILED
+check: the Pod is Ready: FAILED
+check: its claim is allocated and reserved: FAILED
+scenario 26: not fixed
+(exit 1)
+
+## scenario 26: the fix
+$ kubectl get events -n g-s26 --field-selector reason=FailedScheduling -o custom-columns=MESSAGE:.message --no-headers | sort -u | head -n 1 | cut -c1-230
+0/2 nodes are available: 1 cannot allocate all claims, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+$ kubectl get resourceclaim -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" holds "}{.status.allocation.devices.results[*].device}{"\n"}{end}'
+g-s26/dra-pod-gpu-ftrrf holds 
+
+$ kubectl get resourceslices -o jsonpath='{range .items[*].spec.devices[*]}{.name}{" memory "}{.capacity.memory.value}{"\n"}{end}'
+gpu-0 memory 80Gi
+gpu-1 memory 80Gi
+
+$ kubectl get resourceclaimtemplate big-gpu -n g-s26 -o jsonpath='{.spec.spec.devices.requests[0].exactly.selectors[0].cel.expression}{"\n"}'
+device.capacity['gpu.example.com'].memory.compareTo(quantity('100Gi')) >= 0
+
+$ kubectl apply -f - <<'YAML'
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata: {name: gpu-80gi, namespace: g-s26}
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: gpu.example.com
+            selectors:
+              - cel:
+                  expression: "device.capacity['gpu.example.com'].memory.compareTo(quantity('64Gi')) >= 0"
+YAML
+resourceclaimtemplate.resource.k8s.io/gpu-80gi created
+
+$ kubectl get pod dra-pod -n g-s26 -o json | jq 'del(.metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, .status) | .spec.resourceClaims[0].resourceClaimTemplateName = "gpu-80gi"' | kubectl replace --force -f -
+pod "dra-pod" deleted from g-s26 namespace
+pod/dra-pod replaced
+
+$ kubectl wait pod/dra-pod -n g-s26 --for=condition=Ready --timeout=120s
+pod/dra-pod condition met
+
+$ kubectl get resourceclaim -n g-s26
+NAME                STATE                AGE
+dra-pod-gpu-9d89x   allocated,reserved   0s
+
+## scenario 26: check
+$ g-gauntlet.sh check 26
+check: a Pod in g-s26 is scheduled: ok
+check: the Pod is Ready: ok
+check: its claim is allocated and reserved: ok
+scenario 26: fixed
+(exit 0)
+
+time: scenario 26 fixed after 1s
+## scenario 26: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 26
+known-good: ok
+(exit 0)
+
+time: scenario 26 reset after 3s
+## scenario 27: inject (the fault is deliberate)
+$ g-gauntlet.sh inject 27
+g-gauntlet: injecting scenario 27
+A GPU Pod pinned to the worker in g-s27 ends in an error.
+$ kubectl get pods -n g-s27
+NAME      READY   STATUS                     RESTARTS   AGE
+gpu-pod   0/1     UnexpectedAdmissionError   0          0s
+
+$ kubectl get pod gpu-pod -n g-s27 -o jsonpath='{.status.phase}{" "}{.status.reason}{"\n"}{.status.message}{"\n"}'
+Failed UnexpectedAdmissionError
+Pod was rejected: Allocate failed due to no healthy devices present; cannot allocate unhealthy devices example.com/gpu, which is unexpected
+
+$ kubectl get node pg-gauntlet-worker -o jsonpath='example.com/gpu capacity {.status.capacity.example\.com/gpu}, allocatable {.status.allocatable.example\.com/gpu}{"\n"}'
+example.com/gpu capacity 4, allocatable 0
+
+time box: 20 minutes
+(exit 0)
+
+time: scenario 27 fault and symptom after 2s
+## scenario 27: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 27
+check: the worker's allocatable example.com/gpu is back to the plugin's device count: FAILED
+check: a GPU Pod is Running in g-s27: FAILED
+check: no Failed Pod is left in g-s27: FAILED
+scenario 27: not fixed
+(exit 1)
+
+## scenario 27: the fix
+$ kubectl get node pg-gauntlet-worker -o jsonpath='example.com/gpu capacity {.status.capacity.example\.com/gpu}, allocatable {.status.allocatable.example\.com/gpu}{"\n"}'
+example.com/gpu capacity 4, allocatable 0
+
+$ kubectl get pods -n g-s27-plugin
+No resources found in g-s27-plugin namespace.
+
+$ kubectl apply -f "$(dirname "$KUBECONFIG")/work/27/fake-gpu.yaml"
+kubectl -n g-s27-plugin rollout status ds/fake-gpu --timeout=120s
+kubectl wait node/pg-gauntlet-worker --for=jsonpath='{.status.allocatable.example\.com/gpu}'=4 --timeout=90s
+Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "device-plugins" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
+daemonset.apps/fake-gpu created
+Waiting for daemon set "fake-gpu" rollout to finish: 0 of 1 updated pods are available...
+daemon set "fake-gpu" successfully rolled out
+node/pg-gauntlet-worker condition met
+
+$ kubectl get pod gpu-pod -n g-s27
+NAME      READY   STATUS                     RESTARTS   AGE
+gpu-pod   0/1     UnexpectedAdmissionError   0          9s
+
+$ kubectl get pod gpu-pod -n g-s27 -o json | jq 'del(.metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, .status)' | kubectl replace --force -f -
+pod "gpu-pod" deleted from g-s27 namespace
+pod/gpu-pod replaced
+
+$ kubectl wait pod/gpu-pod -n g-s27 --for=condition=Ready --timeout=120s
+pod/gpu-pod condition met
+
+$ kubectl get pods -n g-s27
+NAME      READY   STATUS    RESTARTS   AGE
+gpu-pod   1/1     Running   0          0s
+
+## scenario 27: check
+$ g-gauntlet.sh check 27
+check: the worker's allocatable example.com/gpu is back to the plugin's device count: ok
+check: a GPU Pod is Running in g-s27: ok
+check: no Failed Pod is left in g-s27: ok
+scenario 27: fixed
+(exit 0)
+
+time: scenario 27 fixed after 8s
+## scenario 27: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 27
+known-good: ok
+(exit 0)
+
+time: scenario 27 reset after 4s
+## scenario 28: inject (the fault is deliberate)
+$ g-gauntlet.sh inject 28
+g-gauntlet: injecting scenario 28
+The GPU trainer Pods in g-s28 are Pending, and the GPU node reads Ready.
+$ kubectl get pods -n g-s28
+NAME                       READY   STATUS    RESTARTS   AGE
+trainer-6f968fd45b-f5gmw   0/1     Pending   0          6s
+trainer-6f968fd45b-x2bpg   0/1     Pending   0          6s
+
+$ kubectl get events -n g-s28 --field-selector reason=FailedScheduling -o custom-columns=MESSAGE:.message --no-headers | sort -u | head -n 1 | cut -c1-230
+0/2 nodes are available: 1 node(s) had untolerated taint(s), 1 node(s) were unschedulable. preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+$ kubectl get nodes
+NAME                        STATUS                     ROLES           AGE     VERSION
+pg-gauntlet-control-plane   Ready                      control-plane   3m29s   v1.37.0
+pg-gauntlet-worker          Ready,SchedulingDisabled   <none>          3m15s   v1.37.0
+
+time box: 25 minutes
+(exit 0)
+
+time: scenario 28 fault and symptom after 8s
+## scenario 28: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 28
+check: the GPUFatalXid condition is False: FAILED
+check: the worker has no gpu.example.com/unhealthy taint: FAILED
+check: the worker is schedulable: FAILED
+check: both trainer Pods are Running: FAILED
+scenario 28: not fixed
+(exit 1)
+
+## scenario 28: the fix
+$ kubectl get node pg-gauntlet-worker -o jsonpath='{range .status.conditions[?(@.type=="GPUFatalXid")]}{.type}={.status} reason={.reason}{"\n"}{end}'
+GPUFatalXid=True reason=XidGPUOffBus
+
+$ kubectl get node pg-gauntlet-worker -o jsonpath='{.spec.taints}{"\n"}'
+[{"effect":"NoSchedule","key":"gpu.example.com/unhealthy","value":"XidGPUOffBus"},{"effect":"NoSchedule","key":"node.kubernetes.io/unschedulable","timeAdded":"2026-12-22T01:51:13Z"}]
+
+$ docker exec pg-gauntlet-worker sh -c ': > /var/log/gpu-fake/kern.log'
+
+$ kubectl -n g-s28-npd delete pod -l app=node-problem-detector --wait=true
+pod "node-problem-detector-5ljdn" deleted from g-s28-npd namespace
+
+$ kubectl wait node/pg-gauntlet-worker --for=condition=GPUFatalXid=False --timeout=120s
+node/pg-gauntlet-worker condition met
+
+$ kubectl taint node pg-gauntlet-worker gpu.example.com/unhealthy-
+node/pg-gauntlet-worker untainted
+
+$ kubectl uncordon pg-gauntlet-worker
+node/pg-gauntlet-worker uncordoned
+
+$ kubectl rollout status deployment/trainer -n g-s28 --timeout=120s
+Waiting for deployment "trainer" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "trainer" rollout to finish: 1 of 2 updated replicas are available...
+deployment "trainer" successfully rolled out
+
+$ kubectl get pods -n g-s28
+NAME                       READY   STATUS    RESTARTS   AGE
+trainer-6f968fd45b-f5gmw   1/1     Running   0          39s
+trainer-6f968fd45b-x2bpg   1/1     Running   0          39s
+
+## scenario 28: check
+$ g-gauntlet.sh check 28
+check: the GPUFatalXid condition is False: ok
+check: the worker has no gpu.example.com/unhealthy taint: ok
+check: the worker is schedulable: ok
+check: both trainer Pods are Running: ok
+scenario 28: fixed
+(exit 0)
+
+time: scenario 28 fixed after 33s
+## scenario 28: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 28
+known-good: ok
+(exit 0)
+
+time: scenario 28 reset after 10s
+## reset without a fix: each fault is injected again and the reset must still end in known-good: ok (28 last: it drains the worker)
+## scenario 25 again: give up and reset
+$ g-gauntlet.sh inject 25
+g-gauntlet: injecting scenario 25
+A JobSet submitted to the queue in g-s25 does not start, and the nodes have room.
+$ kubectl get jobset -n g-s25
+NAME    TERMINALSTATE   RESTARTS   COMPLETED   SUSPENDED   AGE
+train                   0                      true        7s
+
+$ kubectl get pods -n g-s25
+No resources found in g-s25 namespace.
+
+$ kubectl get workloads.kueue.x-k8s.io -n g-s25
+NAME                 QUEUE      RESERVED IN   ADMITTED   FINISHED   AGE
+jobset-train-73afc   g-s25-lq                                       7s
+
+time box: 15 minutes
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 25
+known-good: ok
+(exit 0)
+
+## scenario 26 again: give up and reset
+$ g-gauntlet.sh inject 26
+g-gauntlet: injecting scenario 26
+A Pod in g-s26 stays Pending.
+$ kubectl get pods -n g-s26
+NAME      READY   STATUS    RESTARTS   AGE
+dra-pod   0/1     Pending   0          3s
+
+$ kubectl get events -n g-s26 --field-selector reason=FailedScheduling -o custom-columns=REASON:.reason,MESSAGE:.message
+REASON             MESSAGE
+FailedScheduling   0/2 nodes are available: 1 cannot allocate all claims, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+$ kubectl get resourceclaim -n g-s26
+NAME                STATE     AGE
+dra-pod-gpu-spmw8   pending   4s
+
+time box: 20 minutes
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 26
+known-good: ok
+(exit 0)
+
+## scenario 27 again: give up and reset
+$ g-gauntlet.sh inject 27
+g-gauntlet: injecting scenario 27
+A GPU Pod pinned to the worker in g-s27 ends in an error.
+$ kubectl get pods -n g-s27
+NAME      READY   STATUS                     RESTARTS   AGE
+gpu-pod   0/1     UnexpectedAdmissionError   0          0s
+
+$ kubectl get pod gpu-pod -n g-s27 -o jsonpath='{.status.phase}{" "}{.status.reason}{"\n"}{.status.message}{"\n"}'
+Failed UnexpectedAdmissionError
+Pod was rejected: Allocate failed due to no healthy devices present; cannot allocate unhealthy devices example.com/gpu, which is unexpected
+
+$ kubectl get node pg-gauntlet-worker -o jsonpath='example.com/gpu capacity {.status.capacity.example\.com/gpu}, allocatable {.status.allocatable.example\.com/gpu}{"\n"}'
+example.com/gpu capacity 4, allocatable 0
+
+time box: 20 minutes
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 27
+known-good: ok
+(exit 0)
+
+## scenario 28 again: give up and reset
+$ g-gauntlet.sh inject 28
+g-gauntlet: injecting scenario 28
+The GPU trainer Pods in g-s28 are Pending, and the GPU node reads Ready.
+$ kubectl get pods -n g-s28
+NAME                       READY   STATUS    RESTARTS   AGE
+trainer-6f968fd45b-q67tp   0/1     Pending   0          7s
+trainer-6f968fd45b-srd7s   0/1     Pending   0          7s
+
+$ kubectl get events -n g-s28 --field-selector reason=FailedScheduling -o custom-columns=MESSAGE:.message --no-headers | sort -u | head -n 1 | cut -c1-230
+0/2 nodes are available: 1 node(s) had untolerated taint(s), 1 node(s) were unschedulable. preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+$ kubectl get nodes
+NAME                        STATUS                     ROLES           AGE     VERSION
+pg-gauntlet-control-plane   Ready                      control-plane   5m1s    v1.37.0
+pg-gauntlet-worker          Ready,SchedulingDisabled   <none>          4m47s   v1.37.0
+
+time box: 25 minutes
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 28
+known-good: ok
+(exit 0)
+
+## the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
+NAME                        MEM USAGE / LIMIT     CPU %
+pg-gauntlet-control-plane   858.5MiB / 15.61GiB   7.41%
+pg-gauntlet-worker          301.7MiB / 15.61GiB   3.95%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=89
+full avg10=0.00 avg60=0.00 avg300=0.00 total=77
+
+checks failed: 0
+the lab ran for 6 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
+check: the state directory is gone: ok
+
+# ======== pack gpu-b ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50950270707 (attempt 1)
+# Commit: 508f92c715e8720c46352fdfa32962480cef521f
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-gpu-b.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1024-azure x86_64
+
+$ getconf _NPROCESSORS_ONLN
+4
+
+$ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
+16 GiB of memory
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+## step 2: set up the gpu pack with scenarios 29, 30 and 31 (kind and kubectl are downloaded and checked here; the inference stack is installed)
+$ g-gauntlet.sh setup gpu 29 30 31
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the gpu pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the gpu pack
+g-gauntlet: preparing scenario 29
+g-gauntlet: preparing scenario 30
+g-gauntlet: preparing scenario 31
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.u2LlvV/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.u2LlvV/bin:$PATH
+(exit 0)
+
+time: setup after 149s
+## step 3: the tools that are in use, and the helper Helm (downloaded and checked on first use)
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ g_helm version --short
+v3.22.1+gd6c1a0e
+
+$ kubectl config get-contexts -o name
+kind-pg-gauntlet
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE    VERSION
+pg-gauntlet-control-plane   Ready    control-plane   2m9s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          119s   v1.37.0
+
+$ g-gauntlet.sh list
+29   25 min  Inference requests slow down under steady load
+30   30 min  Repeated prompts stop hitting the cache
+31   25 min  Requests through the inference gateway return 500
+(exit 0)
+
+## scenario 29: inject
+$ g-gauntlet.sh inject 29
+g-gauntlet: injecting scenario 29
+Under steady load of 4 users, requests to the inference service in g-s29 are much slower than at set-up.
+$ kubectl -n g-s29 get pods
+NAME                    READY   STATUS    RESTARTS   AGE
+load-5994f86b64-mbk68   1/1     Running   0          10s
+sim-b94d9f9b8-d6f8k     1/1     Running   0          10s
+
+$ kubectl -n g-s29 get configmap baseline -o jsonpath='the client p95 measured at set-up: {.data.p95_ms} ms{"\n"}'
+the client p95 measured at set-up: 1081 ms
+
+$ kubectl -n g-s29 logs deployment/load --since=20s | awk '$1 == "C" && $2 == "200" {n++; s += $3; if ($3 > m) m = $3} END {printf "last 20 s: %d requests, mean %.2f s, slowest %.2f s\n", n, s / n, m}'
+last 20 s: 12 requests, mean 2.49 s, slowest 3.58 s
+
+$ kubectl -n g-s29 port-forward svc/sim 18291:8000 >/dev/null 2>&1 </dev/null & pf=$!
+sleep 3
+curl -s localhost:18291/metrics | grep -E '^vllm:(num_requests_running|num_requests_waiting|kv_cache_usage_perc)\{'
+kill $pf
+vllm:kv_cache_usage_perc{model_name="chat-sim"} 0.046875
+vllm:num_requests_running{model_name="chat-sim"} 1
+vllm:num_requests_waiting{model_name="chat-sim"} 3
+
+time box: 25 minutes
+(exit 0)
+
+time: scenario 29 fault and symptom after 14s
+## scenario 29: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 29
+check: the waiting gauge averages 2.67 over the last 20 s (it must be below 1): FAILED
+check: the client p95 is 3578 ms over 17 requests (it must be below 1.5 times the baseline of 1081 ms): FAILED
+scenario 29: not fixed
+(exit 1)
+
+## scenario 29: the fix
+$ kubectl -n g-s29 get deployment sim -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}'
+["--model=chat-sim","--port=8000","--max-num-seqs=1","--max-model-len=1024","--latency-calculator=per-token","--prefill-overhead=30ms","--prefill-time-per-token=2ms","--inter-token-latency=25ms","--time-factor-under-load=1.5","--enable-kvcache","--kv-cache-size=64","--block-size=16"]
+
+$ kubectl -n g-s29 port-forward svc/sim 18291:8000 >/dev/null 2>&1 </dev/null & pf=$!
+sleep 3
+curl -s localhost:18291/metrics | grep -E '^vllm:(num_requests_running|num_requests_waiting|kv_cache_usage_perc)\{'
+kill $pf
+vllm:kv_cache_usage_perc{model_name="chat-sim"} 0.046875
+vllm:num_requests_running{model_name="chat-sim"} 1
+vllm:num_requests_waiting{model_name="chat-sim"} 3
+
+running sits at the slot limit, waiting is above 0 and the cache is nearly empty: the queue is slot-bound, not cache-bound. The Deployment runs --max-num-seqs=1 where 12.13 runs 4.
+$ kubectl -n g-s29 patch deployment sim --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/args/2","value":"--max-num-seqs=4"}]'
+deployment.apps/sim patched
+
+$ kubectl -n g-s29 rollout status deployment/sim --timeout=120s
+Waiting for deployment "sim" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "sim" rollout to finish: 1 old replicas are pending termination...
+deployment "sim" successfully rolled out
+
+## scenario 29: check
+$ g-gauntlet.sh check 29
+check: the waiting gauge averages 0.00 over the last 20 s (it must be below 1): ok
+check: the client p95 is 1080 ms over 73 requests (it must be below 1.5 times the baseline of 1081 ms): ok
+scenario 29: fixed
+(exit 0)
+
+time: scenario 29 fixed after 27s
+## scenario 29: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 29
+known-good: ok
+(exit 0)
+
+time: scenario 29 reset after 34s
+## scenario 30: inject
+$ g-gauntlet.sh inject 30
+g-gauntlet: injecting scenario 30
+Repeated system prompts no longer hit the prefix cache in g-s30-pool: the hit ratio over the prompt script is far below the healthy figure.
+$ for pod in $(kubectl -n g-s30-pool get pods -l app=vllm-sim -o name | sort); do
+  kubectl -n g-s30-pool port-forward "$pod" 18199:8000 >/dev/null 2>&1 </dev/null & pf=$!
+  sleep 3
+  echo "$pod $(curl -s localhost:18199/metrics | awk '/^vllm:prefix_cache_hits_total\{/ {h = $NF} /^vllm:prefix_cache_queries_total\{/ {q = $NF} END {printf "%d %d", h, q}')"
+  kill $pf
+done | awk '{printf "%-34s hits %6d  queries %6d\n", $1, $2, $3; H += $2; Q += $3} END {printf "%-34s hits %6d  queries %6d  (%.0f%%)\n", "all replicas", H, Q, (Q ? 100 * H / Q : 0)}'
+pod/vllm-sim-6fc84fd8b-gmq6m       hits   4160  queries   9137
+pod/vllm-sim-6fc84fd8b-j8qhk       hits   3520  queries   5216
+pod/vllm-sim-6fc84fd8b-z4vhr       hits   2560  queries   9128
+all replicas                       hits  10240  queries  23481  (44%)
+
+time box: 30 minutes
+(exit 0)
+
+time: scenario 30 fault and symptom after 78s
+## scenario 30: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 30
+check: the endpoint picker is ready: ok
+check: the prompt script hits the prefix cache for 41 percent of its queries (at least 85 percent): FAILED
+scenario 30: not fixed
+(exit 1)
+
+## scenario 30: the fix
+$ kubectl -n g-s30-pool logs deployment/vllm-sim-epp | jq -r 'select(.body == "Calculated score") | .plugin' | sort | uniq -c
+    222 kv-cache-utilization-scorer/kv-cache-utilization-scorer
+    222 queue-scorer/queue-scorer
+
+$ helm get values vllm-sim -n g-s30-pool -o yaml | grep -n -E 'type:|pluginRef|weight'
+16:        - type: queue-scorer
+17:        - type: kv-cache-utilization-scorer
+18:        - type: metrics-data-source
+20:        - type: core-metrics-extractor
+24:          - pluginRef: queue-scorer
+25:            weight: 2
+26:          - pluginRef: kv-cache-utilization-scorer
+27:            weight: 2
+33:        type: RuntimeDefault
+
+the profile scores with queue-scorer and kv-cache-utilization-scorer only. Put prefix-cache-scorer back, weight 3, under the default profile, and upgrade the chart with the edited file.
+$ cat > "$G_HOME/work/30/epp-values-fixed.yaml" <<'EOF'
+provider:
+  name: istio
+router:
+  inferencePool:
+    failureMode: FailOpen
+  modelServers:
+    matchLabels:
+      app: vllm-sim
+  epp:
+    replicas: 1
+    haMode: ""
+    pluginsConfigFile: lab-plugins.yaml
+    pluginsCustomConfig:
+      lab-plugins.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        plugins:
+        - type: queue-scorer
+        - type: kv-cache-utilization-scorer
+        - type: prefix-cache-scorer
+        - type: metrics-data-source
+          parameters: {scheme: "http", path: "/metrics"}
+        - type: core-metrics-extractor
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: queue-scorer
+            weight: 2
+          - pluginRef: kv-cache-utilization-scorer
+            weight: 2
+          - pluginRef: prefix-cache-scorer
+            weight: 3
+    flags:
+      v: 4
+    image:
+      tag: v1.1.0@sha256:66cac0fba6de24a582e3cc8b1bd5d4b803da8dbfcb78aec08fb1192faff60940
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 512Mi
+    podSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 65532
+      runAsGroup: 65532
+      seccompProfile:
+        type: RuntimeDefault
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+EOF
+
+$ helm upgrade vllm-sim "$G_HOME/work/30/llm-d-router-gateway-v1.1.0.tgz" -n g-s30-pool -f "$G_HOME/work/30/epp-values-fixed.yaml" --wait --timeout 5m
+Release "vllm-sim" has been upgraded. Happy Helming!
+NAME: vllm-sim
+LAST DEPLOYED: Tue Dec 22 02:37:37 2026
+NAMESPACE: g-s30-pool
+STATUS: deployed
+REVISION: 3
+TEST SUITE: None
+NOTES:
+llm-d-router-gateway vllm-sim deployed.
+
+$ kubectl rollout status deployment/vllm-sim-epp -n g-s30-pool --timeout=120s
+deployment "vllm-sim-epp" successfully rolled out
+
+## scenario 30: check
+$ g-gauntlet.sh check 30
+check: the endpoint picker is ready: ok
+check: the prompt script hits the prefix cache for 90 percent of its queries (at least 85 percent): ok
+scenario 30: fixed
+(exit 0)
+
+time: scenario 30 fixed after 66s
+## scenario 30: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 30
+known-good: ok
+(exit 0)
+
+time: scenario 30 reset after 3s
+## scenario 31: inject
+$ g-gauntlet.sh inject 31
+g-gauntlet: injecting scenario 31
+Every request through the inference gateway returns 500 within milliseconds, while the model server Pods are Ready.
+$ kubectl -n g-s30-pool get pods -l app=vllm-sim
+kubectl -n g-s30-igw port-forward svc/gateway-istio 18080:80 >/dev/null 2>&1 </dev/null & pf=$!
+sleep 3
+for i in 1 2 3; do curl -s -o /dev/null -m 15 -w '%{http_code} in %{time_total}s\n' localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"bookstore-sim","max_tokens":5,"messages":[{"role":"user","content":"Recommend a book."}]}'; done
+kill $pf
+NAME                       READY   STATUS    RESTARTS   AGE
+vllm-sim-6fc84fd8b-gmq6m   1/1     Running   0          2m59s
+vllm-sim-6fc84fd8b-j8qhk   1/1     Running   0          2m57s
+vllm-sim-6fc84fd8b-z4vhr   1/1     Running   0          2m58s
+500 in 0.009528s
+500 in 0.004367s
+500 in 0.004105s
+
+time box: 25 minutes
+(exit 0)
+
+time: scenario 31 fault and symptom after 69s
+## scenario 31: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 31
+check: the endpoint picker Deployment has 1 ready replica: FAILED
+check: three requests through the gateway return 200: FAILED
+scenario 31: not fixed
+(exit 1)
+
+## scenario 31: the fix
+$ kubectl -n g-s30-igw port-forward svc/gateway-istio 18080:80 >/dev/null 2>&1 </dev/null & pf=$!
+sleep 3
+curl -s -o /dev/null -m 15 -w '%{http_code} in %{time_total}s\n' localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"bookstore-sim","max_tokens":5,"messages":[{"role":"user","content":"Recommend a book."}]}'
+500 in 0.008689s
+
+$ kubectl -n g-s30-pool get deployment vllm-sim-epp
+NAME           READY   UP-TO-DATE   AVAILABLE   AGE
+vllm-sim-epp   0/0     0            0           5m23s
+
+$ kubectl -n g-s30-pool get inferencepool vllm-sim -o jsonpath='{.spec.endpointPickerRef}{"\n"}'
+{"failureMode":"FailClose","group":"","kind":"Service","name":"vllm-sim-epp","port":{"number":9002}}
+
+$ kubectl -n g-s30-igw exec deployment/gateway-istio -c istio-proxy -- pilot-agent request GET config_dump 2>/dev/null | jq -c '[.. | objects | select(has("overrides")) | .overrides | {failure_mode_allow, grpc: (.grpc_service.envoy_grpc.cluster_name // "?")}] | unique'
+[{"failure_mode_allow":false,"grpc":"outbound|9002||vllm-sim-epp.g-s30-pool.svc.cluster.local"}]
+
+the picker is at zero replicas, the pool says FailClose and the gateway's own configuration agrees (failure_mode_allow false), so the gateway refuses what it cannot score. Scale the picker back to 1.
+$ kubectl scale deployment/vllm-sim-epp -n g-s30-pool --replicas=1
+deployment.apps/vllm-sim-epp scaled
+
+$ kubectl rollout status deployment/vllm-sim-epp -n g-s30-pool --timeout=180s
+Waiting for deployment "vllm-sim-epp" rollout to finish: 0 of 1 updated replicas are available...
+deployment "vllm-sim-epp" successfully rolled out
+
+$ sleep 5
+for i in 1 2 3; do curl -s -o /dev/null -m 15 -w '%{http_code} in %{time_total}s\n' localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"bookstore-sim","max_tokens":5,"messages":[{"role":"user","content":"Recommend a book."}]}'; done
+kill $pf
+200 in 0.271432s
+200 in 0.262026s
+200 in 0.261311s
+
+FailClose stays as a choice: it refuses a request rather than send it unscored, and it needs an alert on the picker's health, because a picker outage becomes a request outage.
+## scenario 31: check
+$ g-gauntlet.sh check 31
+check: the endpoint picker Deployment has 1 ready replica: ok
+check: three requests through the gateway return 200: ok
+scenario 31: fixed
+(exit 0)
+
+time: scenario 31 fixed after 18s
+## scenario 31: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 31
+known-good: ok
+(exit 0)
+
+time: scenario 31 reset after 41s
+## scenario 31 again: give up. Reset without a fix
+$ g-gauntlet.sh inject 31
+g-gauntlet: injecting scenario 31
+Every request through the inference gateway returns 500 within milliseconds, while the model server Pods are Ready.
+$ kubectl -n g-s30-pool get pods -l app=vllm-sim
+kubectl -n g-s30-igw port-forward svc/gateway-istio 18080:80 >/dev/null 2>&1 </dev/null & pf=$!
+sleep 3
+for i in 1 2 3; do curl -s -o /dev/null -m 15 -w '%{http_code} in %{time_total}s\n' localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"bookstore-sim","max_tokens":5,"messages":[{"role":"user","content":"Recommend a book."}]}'; done
+kill $pf
+NAME                       READY   STATUS    RESTARTS   AGE
+vllm-sim-6fc84fd8b-gmq6m   1/1     Running   0          4m51s
+vllm-sim-6fc84fd8b-j8qhk   1/1     Running   0          4m49s
+vllm-sim-6fc84fd8b-z4vhr   1/1     Running   0          4m50s
+500 in 0.006422s
+500 in 0.004333s
+500 in 0.003833s
+
+time box: 25 minutes
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 31
+known-good: ok
+(exit 0)
+
+## scenario 30 again: give up. Reset without a fix
+$ g-gauntlet.sh inject 30
+g-gauntlet: injecting scenario 30
+Repeated system prompts no longer hit the prefix cache in g-s30-pool: the hit ratio over the prompt script is far below the healthy figure.
+$ for pod in $(kubectl -n g-s30-pool get pods -l app=vllm-sim -o name | sort); do
+  kubectl -n g-s30-pool port-forward "$pod" 18199:8000 >/dev/null 2>&1 </dev/null & pf=$!
+  sleep 3
+  echo "$pod $(curl -s localhost:18199/metrics | awk '/^vllm:prefix_cache_hits_total\{/ {h = $NF} /^vllm:prefix_cache_queries_total\{/ {q = $NF} END {printf "%d %d", h, q}')"
+  kill $pf
+done | awk '{printf "%-34s hits %6d  queries %6d\n", $1, $2, $3; H += $2; Q += $3} END {printf "%-34s hits %6d  queries %6d  (%.0f%%)\n", "all replicas", H, Q, (Q ? 100 * H / Q : 0)}'
+pod/vllm-sim-866c86d7d9-rxsk5      hits   3520  queries  10441
+pod/vllm-sim-866c86d7d9-swztp      hits   2880  queries   4564
+pod/vllm-sim-866c86d7d9-z6rd2      hits   3840  queries   8476
+all replicas                       hits  10240  queries  23481  (44%)
+
+time box: 30 minutes
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 30
+known-good: ok
+(exit 0)
+
+## reset with nothing injected
+$ g-gauntlet.sh reset
+known-good: ok
+(exit 0)
+
+## what each inject reported about itself (the recording only; a reader does not see this)
+
+scenario 30: after the fault: hits 10240 of 23481 queries (44 percent);
+scenario 31: failure_mode_allow reads: true;the gateway runs FailClose; istiod restarts needed: 1;
+scenario 31: the gateway runs FailClose; istiod restarts needed: 0;
+scenario 30: after the fault: hits 10240 of 23481 queries (44 percent);
+
+## the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
+NAME                        MEM USAGE / LIMIT     CPU %
+pg-gauntlet-control-plane   909.4MiB / 15.61GiB   10.87%
+pg-gauntlet-worker          395.7MiB / 15.61GiB   22.83%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=3008
+full avg10=0.00 avg60=0.00 avg300=0.00 total=214
+
+checks failed: 0
+the lab ran for 12 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
+check: the state directory is gone: ok
+
+# ======== pack data ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50958854032 (attempt 1)
+# Commit: 424bb0820a037ddc115280aa7e213d5305f5a2b6
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-data.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1021-aws x86_64
+
+$ getconf _NPROCESSORS_ONLN
+4
+
+$ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
+15 GiB of memory
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+## step 2: set up the data pack with scenario 32 (kind and kubectl are downloaded and checked here; the add-ons take several minutes)
+$ g-gauntlet.sh setup data 32
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the data pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the data pack
+g-gauntlet: preparing scenario 32
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.TwFd70/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.TwFd70/bin:$PATH
+(exit 0)
+
+time: setup after 132s
+## step 3: what the set-up of scenario 32 did, and the tools in use
+$ cat "$G_HOME/work/prep-32.log"
+data: tools and manifests, each checked against its pinned SHA-256
+cert-manager.yaml: sha256 c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74 verified; the pin is the digest GitHub records for the cert-manager/cert-manager v1.21.3 asset
+cnpg-1.31.0.yaml: sha256 8c21ba315125dc9b32f7c7e91dd25afd417b13865d5d4b1fd924b3387a404520 verified; the pin is the digest GitHub records for the cloudnative-pg/cloudnative-pg v1.31.0 asset
+manifest.yaml: sha256 aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155 verified; the pin is the digest GitHub records for the cloudnative-pg/plugin-barman-cloud v0.16.0 asset
+data: namespaces cert-manager and cnpg-system, restricted, before anything runs in them
+data: cert-manager v1.21.3
+data: CloudNativePG 1.31.0
+data: Barman Cloud plugin v0.16.0
+data: the object store, Garage, a container on the kind network
+data: the namespace g-s32, the credentials, the policies, the ObjectStore and the Cluster
+data: waiting for the Cluster to be healthy
+data: waiting for the first WAL segment to reach the object store
+data: ContinuousArchiving is True and the archive works
+
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ kubectl config get-contexts -o name
+kind-pg-gauntlet
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE    VERSION
+pg-gauntlet-control-plane   Ready    control-plane   108s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          94s    v1.37.0
+
+$ kubectl -n g-s32 get cluster,objectstore,pods
+NAME                            AGE   INSTANCES   READY   STATUS                     PRIMARY
+cluster.postgresql.cnpg.io/db   29s   1           1       Cluster in healthy state   db-1
+
+NAME                                    AGE
+objectstore.barmancloud.cnpg.io/store   29s
+
+NAME       READY   STATUS    RESTARTS   AGE
+pod/db-1   2/2     Running   0          28s
+
+$ kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{range .spec.initContainers[*]}{.image}{" "}{end}{range .spec.containers[*]}{.image}{" "}{end}{"\n"}{end}' | awk '$1=="cert-manager"||$1=="cnpg-system"||$1=="g-s32"{for(i=2;i<=NF;i++) print $i}' | sort -u | sed -E 's/(sha256:[0-9a-f]{12})[0-9a-f]+/\1.../'
+ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0@sha256:6ed63fb1eabc...
+ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed...
+ghcr.io/cloudnative-pg/plugin-barman-cloud@sha256:6404a416718b...
+ghcr.io/cloudnative-pg/postgresql:16.16-minimal-trixie@sha256:7476a580f4d3...
+quay.io/jetstack/cert-manager-cainjector@sha256:083d0e906f8e...
+quay.io/jetstack/cert-manager-controller@sha256:9f4f96a33c77...
+quay.io/jetstack/cert-manager-webhook@sha256:055ac8e9de6a...
+
+$ kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{range .spec.initContainers[*]}{.image}{" "}{end}{range .spec.containers[*]}{.image}{" "}{end}{"\n"}{end}' | awk '$1=="cert-manager"||$1=="cnpg-system"||$1=="g-s32"{for(i=2;i<=NF;i++) print $i}' | grep -vc '@sha256:'
+0
+
+$ g-gauntlet.sh list
+32   30 min  WAL archiving fails
+(exit 0)
+
+## scenario 32: inject
+$ g-gauntlet.sh inject 32
+g-gauntlet: injecting scenario 32
+The CloudNativePG Cluster in g-s32 archives no WAL: the archiver keeps failing.
+$ kubectl -n g-s32 get cluster db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.type}={.status} {.reason}{"\n"}{end}'
+ContinuousArchiving=False ContinuousArchivingFailing
+
+$ kubectl -n g-s32 exec db-1 -c postgres -- psql -d app -tAqc "SELECT failed_count, last_failed_time > last_archived_time FROM pg_stat_archiver"
+1|t
+
+time box: 30 minutes
+(exit 0)
+
+time: scenario 32 fault and symptom after 72s
+## scenario 32: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 32
+check: the object store is on the kind network: FAILED
+check: the last archive is newer than the last failure: FAILED
+check: the Cluster reports ContinuousArchiving True: FAILED
+scenario 32: not fixed
+(exit 1)
+
+## scenario 32: the fix
+$ kubectl -n g-s32 get cluster db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.type}={.status} {.reason} {.message}{"\n"}{end}'
+ContinuousArchiving=False ContinuousArchivingFailing rpc error: code = Unknown desc = unexpected failure invoking barman-cloud-wal-archive: exit status 4
+
+$ kubectl -n g-s32 get objectstore store -o jsonpath='{.spec.configuration.endpointURL}{"\n"}'
+http://pg-gauntlet-garage:3900
+
+$ kubectl -n g-s32 logs db-1 -c plugin-barman-cloud | grep -o 'Could not connect to the endpoint URL' | sort | uniq -c
+      1 Could not connect to the endpoint URL
+
+$ docker ps --filter name=pg-gauntlet-garage --format '{{.Names}}: {{.Status}}'
+pg-gauntlet-garage: Up About a minute
+
+$ docker network inspect kind -f '{{range .Containers}}{{.Name}}{{"\n"}}{{end}}'
+pg-gauntlet-worker
+pg-gauntlet-control-plane
+
+
+$ GIP=$(kubectl -n g-s32 get networkpolicy allow-object-store -o jsonpath='{.spec.egress[0].to[0].ipBlock.cidr}' | cut -d/ -f1)
+
+$ docker network connect --ip "$GIP" kind pg-gauntlet-garage && echo "the object store is back"
+the object store is back
+
+$ kubectl -n g-s32 exec db-1 -c postgres -- psql -d app -tAqc "SELECT pg_switch_wal() IS NOT NULL AS switched"
+t
+
+$ sleep 20
+
+$ kubectl -n g-s32 exec db-1 -c postgres -- psql -d app -tAqc "SELECT last_archived_time > last_failed_time AS archiving_again FROM pg_stat_archiver"
+t
+
+$ kubectl -n g-s32 get cluster db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.type}={.status} {.reason}{"\n"}{end}'
+ContinuousArchiving=True ContinuousArchivingSuccess
+
+## scenario 32: check
+$ g-gauntlet.sh check 32
+check: the object store is on the kind network: ok
+check: the last archive is newer than the last failure: ok
+check: the Cluster reports ContinuousArchiving True: ok
+scenario 32: fixed
+(exit 0)
+
+time: scenario 32 fixed after 20s
+## scenario 32: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 32
+known-good: ok
+(exit 0)
+
+time: scenario 32 reset after 3s
+## scenario 32 again: a wrong fix on purpose (the store is reconnected without its address), then a reset
+$ g-gauntlet.sh inject 32
+g-gauntlet: injecting scenario 32
+The CloudNativePG Cluster in g-s32 archives no WAL: the archiver keeps failing.
+$ kubectl -n g-s32 get cluster db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.type}={.status} {.reason}{"\n"}{end}'
+ContinuousArchiving=False ContinuousArchivingFailing
+
+$ kubectl -n g-s32 exec db-1 -c postgres -- psql -d app -tAqc "SELECT failed_count, last_failed_time > last_archived_time FROM pg_stat_archiver"
+1|t
+
+time box: 30 minutes
+(exit 0)
+
+$ docker network connect kind pg-gauntlet-garage && echo "reconnected, deliberately without --ip"
+reconnected, deliberately without --ip
+
+$ g-gauntlet.sh check 32
+check: the object store is on the kind network: ok
+check: the last archive is newer than the last failure: FAILED
+check: the Cluster reports ContinuousArchiving True: FAILED
+scenario 32: not fixed
+(exit 1)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 32
+known-good: ok
+(exit 0)
+
+## scenario 32 again: give up. Reset without a fix
+$ g-gauntlet.sh inject 32
+g-gauntlet: injecting scenario 32
+The CloudNativePG Cluster in g-s32 archives no WAL: the archiver keeps failing.
+$ kubectl -n g-s32 get cluster db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.type}={.status} {.reason}{"\n"}{end}'
+ContinuousArchiving=False ContinuousArchivingFailing
+
+$ kubectl -n g-s32 exec db-1 -c postgres -- psql -d app -tAqc "SELECT failed_count, last_failed_time > last_archived_time FROM pg_stat_archiver"
+1|t
+
+time box: 30 minutes
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 32
+known-good: ok
+(exit 0)
+
+## a blind round: the harness shows only the symptom
+$ g-gauntlet.sh blind
+g-gauntlet: a scenario has been injected, and you are not told which
+The CloudNativePG Cluster in g-s32 archives no WAL: the archiver keeps failing.
+$ kubectl -n g-s32 get cluster db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.type}={.status} {.reason}{"\n"}{end}'
+ContinuousArchiving=False ContinuousArchivingFailing
+
+$ kubectl -n g-s32 exec db-1 -c postgres -- psql -d app -tAqc "SELECT failed_count, last_failed_time > last_archived_time FROM pg_stat_archiver"
+1|t
+
+time box: 30 minutes
+
+when you think it is fixed: g-gauntlet.sh check
+to give up and put the cluster back: g-gauntlet.sh reset
+(exit 0)
+
+time: blind fault and symptom after 74s
+(the recording script reads the number from the harness's state directory; the harness does not print it)
+## blind: check before the fix (expected: not fixed, and no description of a condition)
+$ g-gauntlet.sh check
+not fixed: 3 of 3 conditions still fail
+(exit 1)
+
+## blind: the fix
+$ kubectl -n g-s32 get cluster db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.type}={.status} {.reason} {.message}{"\n"}{end}'
+ContinuousArchiving=False ContinuousArchivingFailing rpc error: code = Unknown desc = unexpected failure invoking barman-cloud-wal-archive: exit status 4
+
+$ kubectl -n g-s32 get objectstore store -o jsonpath='{.spec.configuration.endpointURL}{"\n"}'
+http://pg-gauntlet-garage:3900
+
+$ kubectl -n g-s32 logs db-1 -c plugin-barman-cloud | grep -o 'Could not connect to the endpoint URL' | sort | uniq -c
+      5 Could not connect to the endpoint URL
+
+$ docker ps --filter name=pg-gauntlet-garage --format '{{.Names}}: {{.Status}}'
+pg-gauntlet-garage: Up 8 minutes
+
+$ docker network inspect kind -f '{{range .Containers}}{{.Name}}{{"\n"}}{{end}}'
+pg-gauntlet-worker
+pg-gauntlet-control-plane
+
+
+$ GIP=$(kubectl -n g-s32 get networkpolicy allow-object-store -o jsonpath='{.spec.egress[0].to[0].ipBlock.cidr}' | cut -d/ -f1)
+
+$ docker network connect --ip "$GIP" kind pg-gauntlet-garage && echo "the object store is back"
+the object store is back
+
+$ kubectl -n g-s32 exec db-1 -c postgres -- psql -d app -tAqc "SELECT pg_switch_wal() IS NOT NULL AS switched"
+t
+
+$ sleep 20
+
+$ kubectl -n g-s32 exec db-1 -c postgres -- psql -d app -tAqc "SELECT last_archived_time > last_failed_time AS archiving_again FROM pg_stat_archiver"
+t
+
+$ kubectl -n g-s32 get cluster db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.type}={.status} {.reason}{"\n"}{end}'
+ContinuousArchiving=True ContinuousArchivingSuccess
+
+## blind: check
+$ g-gauntlet.sh check
+scenario 32: fixed
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting the injected scenario
+known-good: ok
+(exit 0)
+
+## reset with nothing injected
+$ g-gauntlet.sh reset
+known-good: ok
+(exit 0)
+
+## the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
+NAME                        MEM USAGE / LIMIT     CPU %
+pg-gauntlet-control-plane   809.5MiB / 15.33GiB   7.42%
+pg-gauntlet-worker          411.3MiB / 15.33GiB   5.04%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=76
+full avg10=0.00 avg60=0.00 avg300=0.00 total=73
+
+checks failed: 0
+the lab ran for 11 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
+check: the object store container is gone: ok
+check: the state directory is gone: ok
+
+# ======== pack delivery-a ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50964827826 (attempt 1)
+# Commit: 166da2eb38804b1265ef44f8e844bb481853a767
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-delivery-a.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1024-azure x86_64
+
+$ getconf _NPROCESSORS_ONLN
+4
+
+$ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
+16 GiB of memory
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+## step 2: set up the delivery pack with scenarios 33 to 36 (kind, kubectl, Helm and Terraform are downloaded and checked here)
+$ g-gauntlet.sh setup delivery 33 34 35 36
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the delivery pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the delivery pack
+g-gauntlet: preparing scenario 33
+g-gauntlet: preparing scenario 34
+g-gauntlet: preparing scenario 35
+g-gauntlet: preparing scenario 36
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.HljhF9/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.HljhF9/bin:$PATH
+(exit 0)
+
+time: setup after 74s
+## step 3: the tools that are in use, and the checks the set-up made on Helm and Terraform
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ cat "$G_HOME/work/delivery-a-tools.txt"
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
+terraform 1.14.8: sha256 56a5d12f47cbc1c6... matches the pin and the published file
+
+$ helm version --short
+v3.22.1+gd6c1a0e
+
+$ terraform version | head -1
+Terraform v1.14.8
+
+$ kubectl config get-contexts -o name
+kind-pg-gauntlet
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE   VERSION
+pg-gauntlet-control-plane   Ready    control-plane   48s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          34s   v1.37.0
+
+$ g-gauntlet.sh list
+33   15 min  A Helm release stuck after an upgrade
+34   10 min  A CI runner Pod that does not start
+35   15 min  A Deployment that ignores its overlay's replica count
+36   20 min  A Terraform plan that reports a change nobody wrote
+(exit 0)
+
+## scenario 33: inject
+$ g-gauntlet.sh inject 33
+g-gauntlet: injecting scenario 33
+The new Pods of the release ci-app in g-s33 never become ready.
+$ helm history ci-app -n g-s33
+REVISION    UPDATED                     STATUS      CHART           APP VERSION DESCRIPTION                                       
+1           Tue Dec 22 03:57:22 2026    deployed    ci-app-0.1.0    1.0         Install complete                                  
+2           Tue Dec 22 03:57:30 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
+
+$ kubectl -n g-s33 get pods
+NAME                      READY   STATUS             RESTARTS   AGE
+ci-app-7d545f4558-krlds   0/1     ImagePullBackOff   0          40s
+ci-app-f54b88c7b-j9txv    1/1     Running            0          48s
+ci-app-f54b88c7b-tf6j4    1/1     Running            0          48s
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 33 fault and symptom after 40s
+## scenario 33: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 33
+check: the newest revision of ci-app is deployed: FAILED
+check: the Deployment ci-app finishes its rollout: FAILED
+check: the Deployment runs the good image reference: FAILED
+scenario 33: not fixed
+(exit 1)
+
+## scenario 33: the fix
+$ helm history ci-app -n g-s33
+REVISION    UPDATED                     STATUS      CHART           APP VERSION DESCRIPTION                                       
+1           Tue Dec 22 03:57:22 2026    deployed    ci-app-0.1.0    1.0         Install complete                                  
+2           Tue Dec 22 03:57:30 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
+
+$ kubectl -n g-s33 get pods
+NAME                      READY   STATUS             RESTARTS   AGE
+ci-app-7d545f4558-krlds   0/1     ImagePullBackOff   0          40s
+ci-app-f54b88c7b-j9txv    1/1     Running            0          48s
+ci-app-f54b88c7b-tf6j4    1/1     Running            0          48s
+
+$ helm rollback ci-app 1 -n g-s33 --wait
+Rollback was a success! Happy Helming!
+
+$ helm history ci-app -n g-s33
+REVISION    UPDATED                     STATUS      CHART           APP VERSION DESCRIPTION                                       
+1           Tue Dec 22 03:57:22 2026    superseded  ci-app-0.1.0    1.0         Install complete                                  
+2           Tue Dec 22 03:57:30 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
+3           Tue Dec 22 03:58:10 2026    deployed    ci-app-0.1.0    1.0         Rollback to 1                                     
+
+The chart carries the good tag in its own values, so the upgrade without --set returns to them. --atomic rolls the upgrade back by itself if it fails.
+$ helm upgrade ci-app "$(dirname "$KUBECONFIG")/work/33/ci-app" -n g-s33 --atomic --timeout 60s
+Release "ci-app" has been upgraded. Happy Helming!
+NAME: ci-app
+LAST DEPLOYED: Tue Dec 22 03:58:13 2026
+NAMESPACE: g-s33
+STATUS: deployed
+REVISION: 4
+TEST SUITE: None
+
+$ helm history ci-app -n g-s33
+REVISION    UPDATED                     STATUS      CHART           APP VERSION DESCRIPTION                                       
+1           Tue Dec 22 03:57:22 2026    superseded  ci-app-0.1.0    1.0         Install complete                                  
+2           Tue Dec 22 03:57:30 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
+3           Tue Dec 22 03:58:10 2026    superseded  ci-app-0.1.0    1.0         Rollback to 1                                     
+4           Tue Dec 22 03:58:13 2026    deployed    ci-app-0.1.0    1.0         Upgrade complete                                  
+
+$ kubectl -n g-s33 rollout status deploy/ci-app --timeout=60s
+deployment "ci-app" successfully rolled out
+
+## scenario 33: check
+$ g-gauntlet.sh check 33
+check: the newest revision of ci-app is deployed: ok
+check: the Deployment ci-app finishes its rollout: ok
+check: the Deployment runs the good image reference: ok
+scenario 33: fixed
+(exit 0)
+
+time: scenario 33 fixed after 3s
+## scenario 33: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 33
+known-good: ok
+(exit 0)
+
+time: scenario 33 reset after 4s
+## scenario 34: inject
+$ g-gauntlet.sh inject 34
+g-gauntlet: injecting scenario 34
+A new CI runner Pod in g-s34 does not start, and the rollout has stalled.
+$ kubectl -n g-s34 get pods
+NAME                         READY   STATUS         RESTARTS   AGE
+ci-runner-555659699-tnx78    0/1     ErrImagePull   0          2s
+ci-runner-6b6c8d58cb-v5rf9   1/1     Running        0          55s
+
+$ kubectl -n g-s34 rollout status deploy/ci-runner --timeout=15s; echo "exit code: $?"
+Waiting for deployment "ci-runner" rollout to finish: 1 old replicas are pending termination...
+error: timed out waiting for the condition
+exit code: 1
+
+$ kubectl -n g-s34 describe $(kubectl -n g-s34 get pods --field-selector status.phase=Pending -o name) | sed -n '/^Events:/,$p'
+Events:
+  Type     Reason     Age               From               Message
+  ----     ------     ----              ----               -------
+  Normal   Scheduled  17s               default-scheduler  Successfully assigned g-s34/ci-runner-555659699-tnx78 to pg-gauntlet-worker
+  Normal   BackOff    16s               kubelet            spec.containers{runner}: Back-off pulling image "registry.k8s.io/pause:9.99-missing"
+  Warning  Failed     16s               kubelet            spec.containers{runner}: Error: ImagePullBackOff
+  Normal   Pulling    5s (x2 over 17s)  kubelet            spec.containers{runner}: Pulling image "registry.k8s.io/pause:9.99-missing"
+  Warning  Failed     5s (x2 over 17s)  kubelet            spec.containers{runner}: Failed to pull image "registry.k8s.io/pause:9.99-missing": rpc error: code = NotFound desc = failed to pull and unpack image "registry.k8s.io/pause:9.99-missing": failed to resolve reference "registry.k8s.io/pause:9.99-missing": registry.k8s.io/pause:9.99-missing: not found
+  Warning  Failed     5s (x2 over 17s)  kubelet            spec.containers{runner}: Error: ErrImagePull
+
+time box: 10 minutes
+(exit 0)
+
+time: scenario 34 fault and symptom after 18s
+## scenario 34: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 34
+check: the Deployment no longer names the missing image: FAILED
+check: the rollout of ci-runner completes: FAILED
+check: no ci-runner container is waiting on a pull or a start: FAILED
+scenario 34: not fixed
+(exit 1)
+
+## scenario 34: the fix
+$ kubectl -n g-s34 get deploy ci-runner -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+registry.k8s.io/pause:9.99-missing
+
+$ kubectl -n g-s34 rollout history deploy/ci-runner
+deployment.apps/ci-runner 
+REVISION  CHANGE-CAUSE
+1         <none>
+2         <none>
+
+
+$ kubectl -n g-s34 set image deploy/ci-runner runner=registry.k8s.io/pause:3.10.1@sha256:278fb9dbcca9518083ad1e11276933a2e96f23de604a3a08cc3c80002767d24c
+deployment.apps/ci-runner image updated
+
+$ kubectl -n g-s34 rollout status deploy/ci-runner --timeout=90s
+deployment "ci-runner" successfully rolled out
+
+## scenario 34: check
+$ g-gauntlet.sh check 34
+check: the Deployment no longer names the missing image: ok
+check: the rollout of ci-runner completes: ok
+check: no ci-runner container is waiting on a pull or a start: ok
+scenario 34: fixed
+(exit 0)
+
+time: scenario 34 fixed after 1s
+## scenario 34: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 34
+known-good: ok
+(exit 0)
+
+time: scenario 34 reset after 1s
+## scenario 35: inject
+$ g-gauntlet.sh inject 35
+g-gauntlet: injecting scenario 35
+After kubectl apply -k on the overlay, the Deployment in g-s35 stays at one replica. The files are in work/35 in the directory that holds the kubeconfig.
+$ kubectl -n g-s35 get deploy
+NAME          READY   UP-TO-DATE   AVAILABLE   AGE
+catalog-api   1/1     1            1           0s
+
+$ (cd "$(dirname "$KUBECONFIG")/work/35" && kubectl kustomize overlay | grep replicas); echo "exit code: ${PIPESTATUS[0]}"
+  replicas: 1
+exit code: 0
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 35 fault and symptom after 1s
+## scenario 35: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 35
+check: the overlay renders replicas: 3 once: FAILED
+check: the Deployment catalog-api in g-s35 has 3 replicas: FAILED
+scenario 35: not fixed
+(exit 1)
+
+## scenario 35: the fix
+$ (cd "$(dirname "$KUBECONFIG")/work/35" && diff <(kubectl kustomize base) <(kubectl kustomize overlay))
+7a8
+>   namespace: g-s35
+
+$ (cd "$(dirname "$KUBECONFIG")/work/35" && grep -rn 'name: catalog' base overlay)
+base/deployment.yaml:4:  name: catalog-api
+overlay/kustomization.yaml:5:  - target: {kind: Deployment, name: catalog}
+
+The patch names a Deployment, catalog, that the base no longer has. Point it at catalog-api.
+$ (cd "$(dirname "$KUBECONFIG")/work/35" && cat > overlay/kustomization.yaml <<'EOF'
+resources:
+  - ../base
+namespace: g-s35
+patches:
+  - target: {kind: Deployment, name: catalog-api}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+EOF
+)
+
+$ (cd "$(dirname "$KUBECONFIG")/work/35" && kubectl kustomize overlay | grep replicas)
+  replicas: 3
+
+$ kubectl apply -k "$(dirname "$KUBECONFIG")/work/35/overlay"
+deployment.apps/catalog-api configured
+
+$ kubectl -n g-s35 rollout status deploy/catalog-api --timeout=90s
+Waiting for deployment "catalog-api" rollout to finish: 1 of 3 updated replicas are available...
+Waiting for deployment "catalog-api" rollout to finish: 2 of 3 updated replicas are available...
+deployment "catalog-api" successfully rolled out
+
+$ kubectl -n g-s35 get deploy catalog-api
+NAME          READY   UP-TO-DATE   AVAILABLE   AGE
+catalog-api   3/3     3            3           1s
+
+## scenario 35: check
+$ g-gauntlet.sh check 35
+check: the overlay renders replicas: 3 once: ok
+check: the Deployment catalog-api in g-s35 has 3 replicas: ok
+scenario 35: fixed
+(exit 0)
+
+time: scenario 35 fixed after 1s
+## scenario 35: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 35
+known-good: ok
+(exit 0)
+
+time: scenario 35 reset after 3s
+## scenario 36: inject
+$ g-gauntlet.sh inject 36
+g-gauntlet: injecting scenario 36
+A scheduled Terraform plan reports a change that nobody wrote. The root is work/36/tf in the directory that holds the kubeconfig.
+$ terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" plan -detailed-exitcode -input=false -no-color; echo "exit code: $?"
+kubernetes_namespace_v1.managed: Refreshing state... [id=g-s36-managed]
+
+Terraform used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+  ~ update in-place
+
+Terraform will perform the following actions:
+
+  # kubernetes_namespace_v1.managed will be updated in-place
+  ~ resource "kubernetes_namespace_v1" "managed" {
+        id                               = "g-s36-managed"
+        # (1 unchanged attribute hidden)
+
+      ~ metadata {
+          ~ generation       = 0 -> (known after apply)
+          ~ labels           = {
+              ~ "pod-security.kubernetes.io/enforce" = "privileged" -> "restricted"
+                # (4 unchanged elements hidden)
+            }
+            name             = "g-s36-managed"
+          ~ resource_version = "1066" -> (known after apply)
+            # (1 unchanged attribute hidden)
+        }
+    }
+
+Plan: 0 to add, 1 to change, 0 to destroy.
+
+─────────────────────────────────────────────────────────────────────────────
+
+Note: You didn't use the -out option to save this plan, so Terraform can't
+guarantee to take exactly these actions if you run "terraform apply" now.
+exit code: 2
+
+time box: 20 minutes
+(exit 0)
+
+time: scenario 36 fault and symptom after 1s
+## scenario 36: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 36
+check: terraform plan finds no change: FAILED
+check: the label in the cluster is the label the code names: FAILED
+scenario 36: not fixed
+(exit 1)
+
+## scenario 36: the fix
+The code says restricted and the cluster says something else. The code is right, so the apply puts the label back.
+$ kubectl get ns g-s36-managed --show-labels
+NAME            STATUS   AGE   LABELS
+g-s36-managed   Active   75s   gauntlet.example/prep=true,gauntlet.example/scenario=36,kubernetes.io/metadata.name=g-s36-managed,pod-security.kubernetes.io/audit=restricted,pod-security.kubernetes.io/enforce=privileged,pod-security.kubernetes.io/warn=restricted
+
+$ terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" apply -auto-approve -input=false -no-color
+kubernetes_namespace_v1.managed: Refreshing state... [id=g-s36-managed]
+
+Terraform used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+  ~ update in-place
+
+Terraform will perform the following actions:
+
+  # kubernetes_namespace_v1.managed will be updated in-place
+  ~ resource "kubernetes_namespace_v1" "managed" {
+        id                               = "g-s36-managed"
+        # (1 unchanged attribute hidden)
+
+      ~ metadata {
+          ~ generation       = 0 -> (known after apply)
+          ~ labels           = {
+              ~ "pod-security.kubernetes.io/enforce" = "privileged" -> "restricted"
+                # (4 unchanged elements hidden)
+            }
+            name             = "g-s36-managed"
+          ~ resource_version = "1066" -> (known after apply)
+            # (1 unchanged attribute hidden)
+        }
+    }
+
+Plan: 0 to add, 1 to change, 0 to destroy.
+kubernetes_namespace_v1.managed: Modifying... [id=g-s36-managed]
+kubernetes_namespace_v1.managed: Modifications complete after 0s [id=g-s36-managed]
+
+Apply complete! Resources: 0 added, 1 changed, 0 destroyed.
+
+$ terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" plan -detailed-exitcode -input=false -no-color; echo "exit code: $?"
+kubernetes_namespace_v1.managed: Refreshing state... [id=g-s36-managed]
+
+No changes. Your infrastructure matches the configuration.
+
+Terraform has compared your real infrastructure against your configuration
+and found no differences, so no changes are needed.
+exit code: 0
+
+$ kubectl get ns g-s36-managed --show-labels
+NAME            STATUS   AGE   LABELS
+g-s36-managed   Active   76s   gauntlet.example/prep=true,gauntlet.example/scenario=36,kubernetes.io/metadata.name=g-s36-managed,pod-security.kubernetes.io/audit=restricted,pod-security.kubernetes.io/enforce=restricted,pod-security.kubernetes.io/warn=restricted
+
+## scenario 36: check
+$ g-gauntlet.sh check 36
+check: terraform plan finds no change: ok
+check: the label in the cluster is the label the code names: ok
+scenario 36: fixed
+(exit 0)
+
+time: scenario 36 fixed after 2s
+## scenario 36: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 36
+known-good: ok
+(exit 0)
+
+time: scenario 36 reset after 2s
+## scenario 34 again: the other fix, an undo of the rollout
+$ g-gauntlet.sh inject 34
+g-gauntlet: injecting scenario 34
+A new CI runner Pod in g-s34 does not start, and the rollout has stalled.
+$ kubectl -n g-s34 get pods
+NAME                         READY   STATUS         RESTARTS   AGE
+ci-runner-555659699-4dnv4    0/1     ErrImagePull   0          2s
+ci-runner-6b6c8d58cb-v5rf9   1/1     Running        0          84s
+
+$ kubectl -n g-s34 rollout status deploy/ci-runner --timeout=15s; echo "exit code: $?"
+Waiting for deployment "ci-runner" rollout to finish: 1 old replicas are pending termination...
+error: timed out waiting for the condition
+exit code: 1
+
+$ kubectl -n g-s34 describe $(kubectl -n g-s34 get pods --field-selector status.phase=Pending -o name) | sed -n '/^Events:/,$p'
+Events:
+  Type     Reason     Age               From               Message
+  ----     ------     ----              ----               -------
+  Normal   Scheduled  17s               default-scheduler  Successfully assigned g-s34/ci-runner-555659699-4dnv4 to pg-gauntlet-worker
+  Normal   BackOff    16s               kubelet            spec.containers{runner}: Back-off pulling image "registry.k8s.io/pause:9.99-missing"
+  Warning  Failed     16s               kubelet            spec.containers{runner}: Error: ImagePullBackOff
+  Normal   Pulling    4s (x2 over 17s)  kubelet            spec.containers{runner}: Pulling image "registry.k8s.io/pause:9.99-missing"
+  Warning  Failed     4s (x2 over 16s)  kubelet            spec.containers{runner}: Failed to pull image "registry.k8s.io/pause:9.99-missing": rpc error: code = NotFound desc = failed to pull and unpack image "registry.k8s.io/pause:9.99-missing": failed to resolve reference "registry.k8s.io/pause:9.99-missing": registry.k8s.io/pause:9.99-missing: not found
+  Warning  Failed     4s (x2 over 16s)  kubelet            spec.containers{runner}: Error: ErrImagePull
+
+time box: 10 minutes
+(exit 0)
+
+$ kubectl -n g-s34 rollout undo deploy/ci-runner
+Warning: resource deployments/ci-runner was previously managed with 'kubectl apply'. Rolling back will not update the kubectl.kubernetes.io/last-applied-configuration annotation, which may cause unexpected behavior on future 'kubectl apply' operations. Consider using 'kubectl apply' with your previous configuration file instead.
+deployment.apps/ci-runner rolled back
+
+$ g-gauntlet.sh check 34
+check: the Deployment no longer names the missing image: ok
+check: the rollout of ci-runner completes: ok
+check: no ci-runner container is waiting on a pull or a start: ok
+scenario 34: fixed
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 34
+known-good: ok
+(exit 0)
+
+## scenario 36 again: the other direction, the code is changed to match the cluster
+$ g-gauntlet.sh inject 36
+g-gauntlet: injecting scenario 36
+A scheduled Terraform plan reports a change that nobody wrote. The root is work/36/tf in the directory that holds the kubeconfig.
+$ terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" plan -detailed-exitcode -input=false -no-color; echo "exit code: $?"
+kubernetes_namespace_v1.managed: Refreshing state... [id=g-s36-managed]
+
+Terraform used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+  ~ update in-place
+
+Terraform will perform the following actions:
+
+  # kubernetes_namespace_v1.managed will be updated in-place
+  ~ resource "kubernetes_namespace_v1" "managed" {
+        id                               = "g-s36-managed"
+        # (1 unchanged attribute hidden)
+
+      ~ metadata {
+          ~ generation       = 0 -> (known after apply)
+          ~ labels           = {
+              ~ "pod-security.kubernetes.io/enforce" = "privileged" -> "restricted"
+                # (4 unchanged elements hidden)
+            }
+            name             = "g-s36-managed"
+          ~ resource_version = "1149" -> (known after apply)
+            # (1 unchanged attribute hidden)
+        }
+    }
+
+Plan: 0 to add, 1 to change, 0 to destroy.
+
+─────────────────────────────────────────────────────────────────────────────
+
+Note: You didn't use the -out option to save this plan, so Terraform can't
+guarantee to take exactly these actions if you run "terraform apply" now.
+exit code: 2
+
+time box: 20 minutes
+(exit 0)
+
+$ (cd "$(dirname "$KUBECONFIG")/work/36/tf" && sed -i.bak 's|"pod-security.kubernetes.io/enforce" = "restricted"|"pod-security.kubernetes.io/enforce" = "privileged"|' main.tf && rm main.tf.bak && terraform apply -auto-approve -input=false -no-color | tail -n 2)
+
+Apply complete! Resources: 0 added, 0 changed, 0 destroyed.
+
+$ g-gauntlet.sh check 36
+check: terraform plan finds no change: ok
+check: the label in the cluster is the label the code names: ok
+scenario 36: fixed
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 36
+known-good: ok
+(exit 0)
+
+## give up: inject each scenario and reset it without a fix
+## scenario 33: reset without a fix
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 33
+known-good: ok
+(exit 0)
+
+## scenario 35: reset without a fix
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 35
+known-good: ok
+(exit 0)
+
+## scenario 36: reset without a fix
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 36
+known-good: ok
+(exit 0)
+
+## the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
+NAME                        MEM USAGE / LIMIT     CPU %
+pg-gauntlet-control-plane   582.8MiB / 15.61GiB   6.31%
+pg-gauntlet-worker          145.2MiB / 15.61GiB   1.12%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1325
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1237
+
+checks failed: 0
+the lab ran for 3 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
+check: the state directory is gone: ok
+
+# ======== pack delivery-b ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50962398616 (attempt 1)
+# Commit: 5a8d9c51119056e285dee0c74fef7ef2691eb374
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-delivery-b.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1024-azure x86_64
+
+$ getconf _NPROCESSORS_ONLN
+4
+
+$ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
+16 GiB of memory
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+## step 2: set up the delivery pack with scenarios 37 and 38 (kind, kubectl and Helm are downloaded and checked here; both charts are pulled and compared with their pinned digests)
+$ g-gauntlet.sh setup delivery 37 38
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the delivery pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the delivery pack
+g-gauntlet: preparing scenario 37
+g-gauntlet: preparing scenario 38
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.ZmKRTw/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.ZmKRTw/bin:$PATH
+(exit 0)
+
+time: setup after 116s
+## step 3: the tools that are in use, and what the pack installed
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ helm version --short
+v3.22.1+gd6c1a0e
+
+$ kubectl config get-contexts -o name
+kind-pg-gauntlet
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE   VERSION
+pg-gauntlet-control-plane   Ready    control-plane   91s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          81s   v1.37.0
+
+$ helm list -A
+NAME            NAMESPACE           REVISION    UPDATED                                 STATUS      CHART                   APP VERSION
+argocd          g-s37-argocd        1           2026-12-22 03:47:45.601806268 +0000 UTC deployed    argo-cd-10.11.6         v3.5.6     
+cert-manager    g-s38-certmanager   1           2026-12-22 03:48:15.811225765 +0000 UTC deployed    cert-manager-v1.21.3    v1.21.3    
+
+$ g-gauntlet.sh list
+37   20 min  An Argo CD Application that does not sync
+38   15 min  A cert-manager Certificate that never becomes Ready
+(exit 0)
+
+## scenario 37: inject
+$ g-gauntlet.sh inject 37
+g-gauntlet: injecting scenario 37
+Nothing new deploys: the Application g-s37-web in g-s37-argocd does not sync.
+$ kubectl -n g-s37-argocd get application g-s37-web
+NAME        SYNC STATUS   HEALTH STATUS
+g-s37-web   Unknown       Unknown
+
+time box: 20 minutes
+(exit 0)
+
+time: scenario 37 fault and symptom after 0s
+## scenario 37: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 37
+check: the Application has no InvalidSpecError condition: FAILED
+check: the project still allows only the namespace g-s37-apps: ok
+sync status: Unknown
+scenario 37: not fixed
+(exit 1)
+
+## scenario 37: the fix
+$ kubectl -n g-s37-argocd get application g-s37-web -o jsonpath='{.status.conditions}{"\n"}'
+[{"lastTransitionTime":"2026-12-22T03:48:34Z","message":"application destination server 'https://kubernetes.default.svc' and namespace 'kube-system' do not match any of the allowed destinations in project 'g-s37'","type":"InvalidSpecError"}]
+
+$ kubectl -n g-s37-argocd get appproject g-s37 -o jsonpath='{.spec.destinations}{"\n"}'
+[{"namespace":"g-s37-apps","server":"https://kubernetes.default.svc"}]
+
+$ kubectl -n g-s37-argocd get application g-s37-web -o jsonpath='{.spec.destination}{"\n"}'
+{"namespace":"kube-system","server":"https://kubernetes.default.svc"}
+
+The Application asks for a namespace the project does not allow. Widening the project would undo the tenant fence, so the Application's destination goes back to the allowed namespace.
+$ kubectl -n g-s37-argocd patch application g-s37-web --type merge -p '{"spec":{"destination":{"namespace":"g-s37-apps"}}}'
+application.argoproj.io/g-s37-web patched
+
+Argo CD polls on a three minute cycle by default, so it can take a while to notice the change. To not wait, ask it to look now.
+$ kubectl -n g-s37-argocd annotate application g-s37-web argocd.argoproj.io/refresh=normal --overwrite
+application.argoproj.io/g-s37-web annotated
+
+## scenario 37: check
+$ g-gauntlet.sh check 37
+check: the Application has no InvalidSpecError condition: ok
+check: the project still allows only the namespace g-s37-apps: ok
+sync status: Synced
+scenario 37: fixed
+(exit 0)
+
+time: scenario 37 fixed after 1s
+## scenario 37: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 37
+known-good: ok
+(exit 0)
+
+time: scenario 37 reset after 3s
+## scenario 38: inject
+$ g-gauntlet.sh inject 38
+g-gauntlet: injecting scenario 38
+A Certificate in the namespace g-s38 never becomes Ready.
+$ kubectl get certificate -n g-s38
+NAME        READY   SECRET      AGE
+g-s38-tls   False   g-s38-tls   0s
+
+$ kubectl get certificaterequest -n g-s38
+NAME          APPROVED   DENIED   READY   ISSUER          REQUESTER                                              AGE
+g-s38-tls-1   True                False   g-s38-ca-typo   system:serviceaccount:g-s38-certmanager:cert-manager   0s
+
+time box: 15 minutes
+(exit 0)
+
+time: scenario 38 fault and symptom after 0s
+## scenario 38: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 38
+check: the Certificate names a ClusterIssuer that exists: FAILED
+check: the Certificate is Ready: FAILED
+check: the Secret g-s38-tls exists: FAILED
+scenario 38: not fixed
+(exit 1)
+
+## scenario 38: the fix
+$ kubectl describe certificate g-s38-tls -n g-s38 | sed -n '/^Spec:/,/^Status:/p'
+Spec:
+  Dns Names:
+    web.g-s38.example.test
+  Issuer Ref:
+    Group:  cert-manager.io
+    Kind:   ClusterIssuer
+    Name:   g-s38-ca-typo
+  Private Key:
+    Algorithm:        ECDSA
+    Rotation Policy:  Always
+    Size:             256
+  Secret Name:        g-s38-tls
+Status:
+
+$ kubectl get certificaterequest -n g-s38 -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].message}{"\n"}{end}'
+Referenced "ClusterIssuer" not found: clusterissuer.cert-manager.io "g-s38-ca-typo" not found
+
+$ kubectl get clusterissuer
+NAME               READY   AGE
+g-s38-ca           True    8s
+g-s38-selfsigned   True    8s
+
+$ kubectl patch certificate g-s38-tls -n g-s38 --type=merge -p '{"spec":{"issuerRef":{"name":"g-s38-ca"}}}'
+certificate.cert-manager.io/g-s38-tls patched
+
+$ kubectl wait --for=condition=Ready certificate/g-s38-tls -n g-s38 --timeout=90s
+certificate.cert-manager.io/g-s38-tls condition met
+
+## scenario 38: check
+$ g-gauntlet.sh check 38
+check: the Certificate names a ClusterIssuer that exists: ok
+check: the Certificate is Ready: ok
+check: the Secret g-s38-tls exists: ok
+scenario 38: fixed
+(exit 0)
+
+time: scenario 38 fixed after 0s
+## scenario 38: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 38
+known-good: ok
+(exit 0)
+
+time: scenario 38 reset after 3s
+## scenario 37 again: deliberate wrong fix, widening the project (expected: not fixed), then reset
+$ g-gauntlet.sh inject 37
+g-gauntlet: injecting scenario 37
+Nothing new deploys: the Application g-s37-web in g-s37-argocd does not sync.
+$ kubectl -n g-s37-argocd get application g-s37-web
+NAME        SYNC STATUS   HEALTH STATUS
+g-s37-web   Unknown       Unknown
+
+time box: 20 minutes
+(exit 0)
+
+$ kubectl -n g-s37-argocd patch appproject g-s37 --type merge -p '{"spec":{"destinations":[{"server":"https://kubernetes.default.svc","namespace":"g-s37-apps"},{"server":"https://kubernetes.default.svc","namespace":"kube-system"}]}}'
+appproject.argoproj.io/g-s37 patched
+
+$ g-gauntlet.sh check 37
+check: the Application has no InvalidSpecError condition: FAILED
+check: the project still allows only the namespace g-s37-apps: FAILED
+sync status: Unknown
+scenario 37: not fixed
+(exit 1)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 37
+known-good: ok
+(exit 0)
+
+## scenario 38 again: give up, reset without a fix
+$ g-gauntlet.sh inject 38
+g-gauntlet: injecting scenario 38
+A Certificate in the namespace g-s38 never becomes Ready.
+$ kubectl get certificate -n g-s38
+NAME        READY   SECRET      AGE
+g-s38-tls   False   g-s38-tls   1s
+
+$ kubectl get certificaterequest -n g-s38
+NAME          APPROVED   DENIED   READY   ISSUER          REQUESTER                                              AGE
+g-s38-tls-1   True                False   g-s38-ca-typo   system:serviceaccount:g-s38-certmanager:cert-manager   1s
+
+time box: 15 minutes
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 38
+known-good: ok
+(exit 0)
+
+## the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
+NAME                        MEM USAGE / LIMIT    CPU %
+pg-gauntlet-control-plane   1024MiB / 15.61GiB   8.31%
+pg-gauntlet-worker          486MiB / 15.61GiB    3.15%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=12614
+full avg10=0.00 avg60=0.00 avg300=0.00 total=11600
+
+checks failed: 0
+the lab ran for 2 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
+check: the state directory is gone: ok
