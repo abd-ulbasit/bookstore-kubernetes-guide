@@ -374,15 +374,18 @@ no velero cluster objects left
 # examples/security-lab/labs/08-02-zones.sh on a GitHub-hosted runner (Actions
 # runner image, not the lab host), from the workflow lab-on-runner.yml (generic
 # job, script 08-02-zones). Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50848290342
-# (attempt 1, commit 91b801d427c01d25419f8bd7adfd8e461ced0816, the harness's
-# temporary lab-tmp commit on top of origin/main bd559863). It is the second
-# run of the script. The first run also exited 0. In it the rollout restart
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50934083483
+# (attempt 1, commit 1da2ebdef46e8c72c1fcbb311513e99d3a074f0a, the harness's
+# temporary lab-tmp commit on top of the branch head before the second review's
+# fixes). It is the third run of the script. Its executable lines are those of
+# the second run (run 50848290342); the third run followed a rewrap of the
+# script's header comment, which now says why no NetworkPolicy is applied. The
+# first run also exited 0. In it the rollout restart
 # ended with three Pods in one zone and one in the other, and the probe sent
 # requests only to the Service with PreferSameZone, whose client sits in the
 # surviving zone, so it could not show a failure. The script then gained the
 # second Service and the matchLabelKeys fix of step 9j; the other steps ran the
-# same way both times.
+# same way in all three runs.
 # Unlike the steps above, these did not use the cluster above and did not use
 # Velero. The script built its own kind cluster, p08-02-zones (one control
 # plane and two workers, the workers labelled zone-a and zone-b by hand), in
@@ -398,7 +401,8 @@ no velero cluster objects left
 # digest. Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16
 # GiB of memory, Docker 29.4.2. The lab namespace is p08-02-zones, labelled
 # restricted, and needs no entry in the exceptions registry. The script exited
-# 0. The recorded lines below are the runner's output, untouched. The Pod name
+# 0. The recorded lines below are the runner's output, untouched except that
+# colour codes are removed and tabs expanded. The Pod name
 # suffixes, the elapsed-time figures and the CPU figures of step 9d are the
 # environment's: the requests are derived from the runner's 4 vCPU.
 ## step 9a: the tools, each at a pinned release and checked against a published SHA-256
@@ -421,14 +425,14 @@ Set kubectl context to "kind-p08-02-zones"
 
 kubectl context: kind-p08-02-zones
 
-the cluster was ready after 55 seconds
+the cluster was ready after 48 seconds
 
 $ kubectl get nodes -L topology.kubernetes.io/zone
 kubectl version -o json | jq -r '.serverVersion.gitVersion'
 NAME                         STATUS   ROLES           AGE   VERSION   ZONE
 p08-02-zones-control-plane   Ready    control-plane   28s   v1.37.0   
 p08-02-zones-worker          Ready    <none>          14s   v1.37.0   zone-a
-p08-02-zones-worker2         Ready    <none>          14s   v1.37.0   zone-b
+p08-02-zones-worker2         Ready    <none>          13s   v1.37.0   zone-b
 v1.37.0
 
 ## step 9c: the workload: four replicas, a hard spread over the zones, a budget, two Services
@@ -481,17 +485,17 @@ $ kubectl cordon p08-02-zones-worker
 kubectl drain p08-02-zones-worker --ignore-daemonsets --delete-emptydir-data --timeout=45s 2>&1 | awk '!seen[$0]++'
 node/p08-02-zones-worker cordoned
 node/p08-02-zones-worker already cordoned
-Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-s2m5m, kube-system/kube-proxy-vffrz
-evicting pod p08-02-zones/catalog-867f8589b8-qmz98
-evicting pod p08-02-zones/catalog-867f8589b8-9bhf7
-error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-pod/catalog-867f8589b8-qmz98 evicted
-There are pending pods in node "p08-02-zones-worker" when an error occurred: error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s
-pod/catalog-867f8589b8-9bhf7
-error: unable to drain node "p08-02-zones-worker" due to error: error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s, continuing command...
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-hhjgs, kube-system/kube-proxy-27rhq
+evicting pod p08-02-zones/catalog-867f8589b8-vt7gl
+evicting pod p08-02-zones/catalog-867f8589b8-6wth9
+error when evicting pods/"catalog-867f8589b8-vt7gl" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/catalog-867f8589b8-6wth9 evicted
+There are pending pods in node "p08-02-zones-worker" when an error occurred: error when evicting pods/"catalog-867f8589b8-vt7gl" -n "p08-02-zones": global timeout reached: 45s
+pod/catalog-867f8589b8-vt7gl
+error: unable to drain node "p08-02-zones-worker" due to error: error when evicting pods/"catalog-867f8589b8-vt7gl" -n "p08-02-zones": global timeout reached: 45s, continuing command...
 There are pending nodes to be drained:
  p08-02-zones-worker
-error when evicting pods/"catalog-867f8589b8-9bhf7" -n "p08-02-zones": global timeout reached: 45s
+error when evicting pods/"catalog-867f8589b8-vt7gl" -n "p08-02-zones": global timeout reached: 45s
 
 $ kubectl -n p08-02-zones get pods -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.status.phase}{"\n"}{end}' | sed 's/^p08-02-zones-//' | sort | uniq -c
 kubectl -n p08-02-zones get events --field-selector reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}' | sed 's/ preemption:.*//'
@@ -511,6 +515,7 @@ kubectl -n p08-02-zones patch deployment catalog --type=json -p '[{"op":"add","p
 kubectl -n p08-02-zones rollout status deployment/catalog --timeout=240s | awk '!seen[$0]++'
 node/p08-02-zones-worker uncordoned
 deployment.apps/catalog patched
+Waiting for deployment "catalog" rollout to finish: 1 out of 4 new replicas have been updated...
 Waiting for deployment "catalog" rollout to finish: 2 out of 4 new replicas have been updated...
 Waiting for deployment "catalog" rollout to finish: 3 out of 4 new replicas have been updated...
 Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
@@ -528,12 +533,12 @@ kubectl cordon p08-02-zones-worker
 kubectl drain p08-02-zones-worker --ignore-daemonsets --delete-emptydir-data --timeout=120s 2>&1 | awk '!seen[$0]++'
 node/p08-02-zones-worker cordoned
 node/p08-02-zones-worker already cordoned
-Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-s2m5m, kube-system/kube-proxy-vffrz
-evicting pod p08-02-zones/catalog-687f99cf6c-kkbsw
-evicting pod p08-02-zones/catalog-687f99cf6c-frxhj
-error when evicting pods/"catalog-687f99cf6c-frxhj" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-pod/catalog-687f99cf6c-kkbsw evicted
-pod/catalog-687f99cf6c-frxhj evicted
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-hhjgs, kube-system/kube-proxy-27rhq
+evicting pod p08-02-zones/catalog-687f99cf6c-n62jl
+evicting pod p08-02-zones/catalog-687f99cf6c-4zv55
+error when evicting pods/"catalog-687f99cf6c-4zv55" -n "p08-02-zones" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/catalog-687f99cf6c-n62jl evicted
+pod/catalog-687f99cf6c-4zv55 evicted
 node/p08-02-zones-worker drained
 
 $ sort probe.txt | uniq -c
@@ -606,11 +611,11 @@ catalog   1         4
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p08-02-zones-control-plane p08-02-zones-worker p08-02-zones-worker2
 cat /proc/pressure/memory
 NAME                         MEM USAGE / LIMIT     CPU %
-p08-02-zones-control-plane   588.9MiB / 15.61GiB   7.26%
-p08-02-zones-worker          160.7MiB / 15.61GiB   1.62%
-p08-02-zones-worker2         180.4MiB / 15.61GiB   1.42%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1599
-full avg10=0.00 avg60=0.00 avg300=0.00 total=336
+p08-02-zones-control-plane   599.3MiB / 15.61GiB   11.47%
+p08-02-zones-worker          160.6MiB / 15.61GiB   1.96%
+p08-02-zones-worker2         179.9MiB / 15.61GiB   2.25%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=273
+full avg10=0.00 avg60=0.00 avg300=0.00 total=249
 
 $ kind delete cluster --name p08-02-zones
 Deleting cluster "p08-02-zones" ...
