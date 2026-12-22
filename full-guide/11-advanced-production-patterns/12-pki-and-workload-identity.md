@@ -221,10 +221,10 @@ one. Steps that show a failure on purpose say so in their first line.
   It passed on its fourth run, and all eight parts ran. The script took
   about 19 minutes on the runner, about 16 of them waiting for one kubelet
   refresh in Part 5.
-- **Steps 5a to 5g.** GitHub Actions run 51176615555, attempt 1, on commit
-  ceaa986, the harness's temporary commit of the working tree on 94d859ab. It
+- **Steps 5a to 5g.** GitHub Actions run 51187144593, attempt 1, on commit
+  86f5176, the harness's temporary commit of the working tree on 3d5f59f4. It
   ran on a GitHub-hosted runner, not on the lab host, and the script exited 0.
-  At the end the kind node used 739.1MiB, and memory pressure averaged 0.00
+  At the end the kind node used 746.9MiB, and memory pressure averaged 0.00
   over 10 seconds (PSI avg10). The run is [this one][run-5a-5g].
 - **Transcript and script.** The transcript is
   [evidence/11-12.txt](../examples/security-lab/evidence/11-12.txt). The
@@ -232,9 +232,9 @@ one. Steps that show a failure on purpose say so in their first line.
   steps 5a to 5g it is
   [labs/11-12-teach.sh](../examples/security-lab/labs/11-12-teach.sh).
 - **Tier A.** kind Kubernetes v1.37.0 (kind v0.33.0), kubectl v1.37.2,
-  Helm v3.22.1. The kind node is a container, so the whole cluster, with
-  every component in this chapter, shared one runner. The runner was Ubuntu
-  26.04.1 with 4 vCPU and about 16 GiB of memory.
+  Helm v3.22.1. The kind node is a container, so the whole cluster of
+  labs/11-12.sh, with every component it installs, shared one runner. The
+  runner was Ubuntu 26.04.1 with 4 vCPU and about 16 GiB of memory.
 - **Versions.** cert-manager chart v1.21.3, trust-manager v0.26.0, istio-csr
   v0.20.0, SPIRE 1.16.0 via the hardened chart 0.31.1 (spire-crds 0.6.1),
   Istio 1.32.1, cmctl v2.6.2, Pebble 2.10.3.
@@ -1920,8 +1920,8 @@ kubectl get certificate shop -n "$NS" -o json | jq -r '.status.conditions[] | "\
 
 <!-- gate: output -->
 ```text
-Ready=False DoesNotExist: Issuing certificate as Secret does not exist
 Issuing=True DoesNotExist: Issuing certificate as Secret does not exist
+Ready=False DoesNotExist: Issuing certificate as Secret does not exist
 ```
 
 ```bash
@@ -1997,8 +1997,8 @@ kubectl get certificate shop -n "$NS" -o json | jq -r '.status.conditions[] | "\
 
 <!-- gate: output -->
 ```text
-Ready=False DoesNotExist: Issuing certificate as Secret does not exist
 Issuing=False Failed: The certificate request has failed to complete and will be retried: Failed to wait for order resource "shop-<n>" to become ready: order is in "invalid" state: 
+Ready=False DoesNotExist: Issuing certificate as Secret does not exist
 ```
 
 ```bash
@@ -2028,16 +2028,18 @@ kubectl get challenge -n "$NS" -o json | jq -r '.items[].status | "state=\(.stat
 
 <!-- gate: output -->
 ```text
-state=invalid presented=true processing=true
+state=invalid presented=false processing=false
 reason: Error accepting authorization: acme: authorization error for shop.p11-12-acme.svc.cluster.local: 400 urn:ietf:params:acme:error:connection: Get "http://shop.p11-12-acme.svc.cluster.local:80/.well-known/acme-challenge/<token>": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
 ```
 
 The self check passed, so cert-manager reached the solver. That does not prove
 the CA can reach it. Pebble's connection to the solver on port 80 timed out,
-and the Challenge was rejected with a 400.
+and the Challenge was rejected with a 400. Both flags read false because the
+Challenge is finished: cert-manager removes the solver and resets them.
 
 **Step 5d: what Pebble saw, and when cert-manager will try again.** Pebble's
-log shows three attempts, then the authorization and the Order set to invalid:
+log shows three concurrent validation attempts, then the authorization and the
+Order set to invalid:
 
 ```bash
 kubectl logs -n "$NS" deployment/pebble | grep -E 'Attempting to validate|set INVALID' | sed -E 's/^Pebble [0-9\/]+ [0-9:]+ //; s/(authz|order|challenge) [A-Za-z0-9_-]{16,}/\1 <id>/g' | scrub | sort | uniq -c
@@ -2058,7 +2060,7 @@ kubectl get certificate shop -n "$NS" -o json | jq -c '.status | {failedIssuance
 
 <!-- gate: output -->
 ```text
-{"failedIssuanceAttempts":1,"lastFailureTime":"2026-12-22T21:44:13Z"}
+{"failedIssuanceAttempts":1,"lastFailureTime":"2026-12-22T22:34:39Z"}
 ```
 
 The failed Order is not retried. After a failed issuance, cert-manager waits
@@ -2174,6 +2176,10 @@ Challenge tells them apart.
 |---|---|---|
 | `pending` | self check failed | the route from cert-manager to the solver |
 | `invalid` | ACME `...:connection` | the CA's route to the solver |
+
+If a pending Challenge shows `presented` false, cert-manager has not finished
+creating the solver. If the attempt failed, the reason holds that error, so check admission and quota in
+the namespace before the network.
 
 For a pending Challenge, check the NetworkPolicy, the `ingressClassName`
 [[20]] and DNS. The recorded run broke only the NetworkPolicy. Deleting the
@@ -4115,7 +4121,10 @@ several things a production system needs, and the callouts below name them.
 > cert-manager controller egress on port 80 for the self check [[20]][[22]].
 > This lab has no ingress controller, so cert-manager and Pebble connect to the
 > solver Pod directly, and the rule names both. In step 5c, admitting only
-> cert-manager passed the self check and failed validation.
+> cert-manager passed the self check and failed validation. If the name resolves
+> to a Service inside the cluster, the policy engine may match the backend Pod's
+> port, not 80. In this lab Pebble's egress rule names 8089, although the URL
+> uses port 80.
 
 > **In production: keep the root offline, on hardware.** The lab's root signs
 > two intermediates and then is not used again. Its key sits encrypted in a
@@ -4516,7 +4525,7 @@ transcript.
 - cert-manager's best-practice page [[22]], for the NetworkPolicy rules its
   own Pods need, including egress for the HTTP-01 self check.
 
-[run-5a-5g]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51176615555
+[run-5a-5g]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51187144593
 [1]: https://developer.hashicorp.com/vault/docs/secrets/pki
 [2]: https://cert-manager.io/docs/usage/certificate/
 [3]: https://cert-manager.io/docs/releases/

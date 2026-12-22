@@ -648,9 +648,9 @@ requested; namespace removal finishes in the background
 # Step 5a to 5g, recorded later by running
 # examples/security-lab/labs/11-12-teach.sh. It ran on a GitHub-hosted
 # runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51176615555 (attempt 1)
-# Commit: ceaa9869577b6656fb92f1ae5f63efcd2aa4cbc3 (the harness's temporary
-# commit of the working tree on 94d859ab).
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51187144593 (attempt 1)
+# Commit: 86f5176d4df81a2332a9b0adca3b74e0b1d732cc (the harness's temporary
+# commit of the working tree on 3d5f59f4).
 # A kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0, node image
 # pinned by digest in examples/security-lab/kind). etcd fsync was left on
 # (the generic runner job's cluster config), and no registry cache was used.
@@ -694,8 +694,8 @@ service/shop created
 certificate.cert-manager.io/shop created
 
 $ kubectl get certificate shop -n "$NS" -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
-Ready=False DoesNotExist: Issuing certificate as Secret does not exist
 Issuing=True DoesNotExist: Issuing certificate as Secret does not exist
+Ready=False DoesNotExist: Issuing certificate as Secret does not exist
 
 $ kubectl get certificaterequest -n "$NS" -o json | jq -r '.items[].status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
 Approved=True cert-manager.io: Certificate request has been approved by cert-manager.io
@@ -713,8 +713,8 @@ $ kubectl apply -f solver-netpol.yaml
 networkpolicy.networking.k8s.io/acme-solver created
 
 $ kubectl get certificate shop -n "$NS" -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
-Ready=False DoesNotExist: Issuing certificate as Secret does not exist
 Issuing=False Failed: The certificate request has failed to complete and will be retried: Failed to wait for order resource "shop-<n>" to become ready: order is in "invalid" state: 
+Ready=False DoesNotExist: Issuing certificate as Secret does not exist
 
 $ kubectl get certificaterequest -n "$NS" -o json | jq -r '.items[].status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
 Approved=True cert-manager.io: Certificate request has been approved by cert-manager.io
@@ -724,7 +724,7 @@ $ kubectl get order -n "$NS" -o json | jq -r '.items[] | "\(.metadata.name) stat
 shop-<n> state=invalid reason=-
 
 $ kubectl get challenge -n "$NS" -o json | jq -r '.items[].status | "state=\(.state) presented=\(.presented) processing=\(.processing)\nreason: \(.reason)"' | scrub
-state=invalid presented=true processing=true
+state=invalid presented=false processing=false
 reason: Error accepting authorization: acme: authorization error for shop.p11-12-acme.svc.cluster.local: 400 urn:ietf:params:acme:error:connection: Get "http://shop.p11-12-acme.svc.cluster.local:80/.well-known/acme-challenge/<token>": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
 
 $ kubectl get events -n "$NS" --field-selector involvedObject.kind=Challenge -o json | jq -r '.items[] | "\(.type) \(.reason): \(.message)"' | scrub
@@ -739,7 +739,7 @@ $ kubectl logs -n "$NS" deployment/pebble | grep -E 'Attempting to validate|set 
       1 order <id> set INVALID by invalid authz <id>
 
 $ kubectl get certificate shop -n "$NS" -o json | jq -c '.status | {failedIssuanceAttempts, lastFailureTime}'
-{"failedIssuanceAttempts":1,"lastFailureTime":"2026-12-22T21:44:13Z"}
+{"failedIssuanceAttempts":1,"lastFailureTime":"2026-12-22T22:34:39Z"}
 
 ## step 5e: the fix: admit the ACME server too. The failed Order stays failed until a new one is made
 $ kubectl patch networkpolicy acme-solver -n "$NS" --type=merge --patch-file solver-fix.yaml
@@ -780,9 +780,9 @@ $ kubectl get certificate shop -n "$NS" -o json | jq -c '.status | {revision, fa
 ## step 5g: the footprint
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}' $nodes
 cat /proc/pressure/memory
-bookstore-control-plane 739.1MiB / 15.61GiB 17.69%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=12567
-full avg10=0.00 avg60=0.00 avg300=0.00 total=2562
+bookstore-control-plane 746.9MiB / 15.61GiB 13.59%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 
 ## cleanup: remove what this run installed
 namespace "p11-12-acme" deleted
