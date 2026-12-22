@@ -227,8 +227,10 @@ one. Steps that show a failure on purpose say so in their first line.
   At the end the kind node used 739.1MiB, and memory pressure averaged 0.00
   over 10 seconds (PSI avg10). The run is [this one][run-5a-5g].
 - **Transcript and script.** The transcript is
-  [evidence/11-12.txt](../examples/security-lab/evidence/11-12.txt), and the
-  script is [labs/11-12.sh](../examples/security-lab/labs/11-12.sh).
+  [evidence/11-12.txt](../examples/security-lab/evidence/11-12.txt). The
+  script is [labs/11-12.sh](../examples/security-lab/labs/11-12.sh), and for
+  steps 5a to 5g it is
+  [labs/11-12-teach.sh](../examples/security-lab/labs/11-12-teach.sh).
 - **Tier A.** kind Kubernetes v1.37.0 (kind v0.33.0), kubectl v1.37.2,
   Helm v3.22.1. The kind node is a container, so the whole cluster, with
   every component in this chapter, shared one runner. The runner was Ubuntu
@@ -250,10 +252,11 @@ one. Steps that show a failure on purpose say so in their first line.
   `privileged` under its existing entry. The SPIRE server runs `restricted` in
   `p11-12-spire-server`.
 - **No NetworkPolicy, except in steps 5a to 5g.** The `p11-12-*` namespaces of
-  [labs/11-12.sh](../examples/security-lab/labs/11-12.sh) carry no default-deny
-  NetworkPolicy, and that script wrote no allow rules for the ACME solver,
-  SPIRE or istio-csr paths. The `p11-12-acme` namespace of the second script
-  has a default-deny policy and the solver rules. The baseline in
+  [labs/11-12.sh](../examples/security-lab/labs/11-12.sh) carry no
+  default-deny NetworkPolicy, and that script wrote no allow rules for the
+  ACME solver, SPIRE or istio-csr paths. The `p11-12-acme` namespace of the
+  second script has a default-deny policy and the solver rules. Its
+  `p11-12-cert-manager` namespace has no policy. The baseline in
   [02.06](../02-networking/06-network-policies.md) asks for one in production.
   Apart from those steps, this lab does not test network isolation.
 - **Quiet checks.** The script also runs checks that write to the job summary
@@ -4106,11 +4109,13 @@ The lab builds the whole chain in one kind cluster, from an offline root to a
 mesh identity. A production system keeps the same shape. The lab did not test
 several things a production system needs, and the callouts below name them.
 
-> **In production: let both callers reach the solver.** An HTTP-01 solver has
-> two callers. The self check comes from the cert-manager controller, and the
-> ACME server arrives through the ingress controller or Gateway [[20]]. Allow
-> both in the NetworkPolicy. An allow rule for cert-manager alone passes the
-> self check and then fails validation, as step 5c shows.
+> **In production: allow the path through your ingress.** With an ingress
+> controller or Gateway, the self check and the ACME server both reach the
+> solver through it. Admit its Pods in the solver's NetworkPolicy, and give the
+> cert-manager controller egress on port 80 for the self check [[20]][[22]].
+> This lab has no ingress controller, so cert-manager and Pebble connect to the
+> solver Pod directly, and the rule names both. In step 5c, admitting only
+> cert-manager passed the self check and failed validation.
 
 > **In production: keep the root offline, on hardware.** The lab's root signs
 > two intermediates and then is not used again. Its key sits encrypted in a
@@ -4508,6 +4513,8 @@ transcript.
 - The HTTP-01 solver settings [[20]], for `ingressClassName` and how the
   solver is exposed.
 - The cert-manager FAQ [[21]], for the issuance backoff and `cmctl renew`.
+- cert-manager's best-practice page [[22]], for the NetworkPolicy rules its
+  own Pods need, including egress for the HTTP-01 self check.
 
 [run-5a-5g]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51176615555
 [1]: https://developer.hashicorp.com/vault/docs/secrets/pki
@@ -4531,3 +4538,4 @@ transcript.
 [19]: https://cert-manager.io/docs/troubleshooting/acme/
 [20]: https://cert-manager.io/docs/configuration/acme/http01/
 [21]: https://cert-manager.io/docs/faq/
+[22]: https://cert-manager.io/docs/installation/best-practice/
