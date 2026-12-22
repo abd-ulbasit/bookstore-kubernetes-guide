@@ -216,6 +216,42 @@ cannot catch this class: it reads `go.mod`, not the toolchain inside a builder
 image. Only a `trivy image` scan of the built image, which reads the Go
 version embedded in the binary, would have seen it (section 6).
 
+#### Dependency and base image triage, 2026-12-23
+
+Each Go module moved to the lowest release that fixes its alerts, or to the
+version that release requires. Go stays at 1.26.12, the newest 1.26 patch on
+go.dev on that date.
+
+| Advisory | Package | Where | Status |
+|---|---|---|---|
+| 23 advisories, CVE-2023-45288 the oldest | `golang.org/x/net` | `bookstore-platform/app/events` | **Fixed**, `v0.21.0` to `v0.64.0`. The package is in the module graph, not in the build. |
+| CVE-2026-39827 and related, GO-2026-5932 | `golang.org/x/crypto` | `bookstore-platform/app/catalog` | **Fixed**, `v0.48.0` to `v0.59.0`. Not in the build. |
+| CVE-2026-56851, -56852 | `golang.org/x/text` | `bookstore-platform/app/catalog` | **Fixed**, `v0.34.0` to `v0.44.0`, which `x/crypto` requires. In the build. |
+| CVE-2026-17106, -61801, -128085 | `moby/go-archive`, `moby/sys/user`, `otel/trace` | `bookstore-platform/app/catalog` | **Fixed**, `v0.3.0`, `v0.4.1`, `v1.47.0`. Not in the service binary. |
+| CVE-2026-39824 | `golang.org/x/sys` | `bookstore-platform/app/catalog`, `bookstore/app/orders`, `bookstore/app/payments-worker` | **Fixed**, `v0.50.0` in the first, `v0.44.0` in the others. |
+| CVE-2026-39824 | `golang.org/x/sys` | `bookstore/app/catalog` | **Accepted** until 2027-06-30: chapters 00.02, 05.03 and 18.04 teach this finding. The flaw is in the Windows package, which the Linux build leaves out. |
+| CVE-2026-133245, -140391, -144292, -103923 | `parse5`, `DOMPurify`, `katex` | `.github/scripts` | **Fixed**, `8.1.1`, `3.5.2`, `0.18.2` (an override). |
+| CVE-2026-73295 | `mkdocs-material` | `requirements.txt` | **Fixed**, `9.7.6` to `9.7.7`. |
+| CVE-2026-137940 | `pillow` | ML tracking service | **Accepted** until 2027-03-31: no fixed release on 2026-12-23. |
+| CVE-2026-53995, -150441 | `mlflow` | ML tracking service | **Open.** `3.18.0` fixes both. Chapter 18.04 records `3.17.2` and its fix as a worked example, so the bump waits for a new recording of that lab and of 12.08. |
+
+**Image bases.** The four Python images moved to the current index digests of
+`python:3.12-slim` and `python:3.14-slim`, the job cleaner no longer ships
+pip, and the platform orders service and payments worker moved to
+`distroless/static-debian13`. This rebuild replaces the note in section 3
+that the ML images are the next place to look. In the images rebuilt on
+2026-12-23, the only HIGH or CRITICAL findings with a fix are the `mlflow`
+ones. Each Python image still has 53 HIGH or CRITICAL findings in Debian
+packages with no fixed version. A digest pin does not update itself, so these
+need a scheduled bump.
+
+**Still open: the platform catalog image.** It stays on
+`distroless/static-debian12` because chapter 07.08 and its lab record a build
+on that base. A scan on 2026-12-23 found four Debian advisories of UNKNOWN
+severity with a fix that the tag does not carry: DLA-4792-1, DLA-4854-1 and
+DLA-4867-1 (`tzdata`) and DLA-4845-1 (`ca-certificates`). Moving it to
+`static-debian13` waits for a new recording of that lab.
+
 ### 1.2) Secrets: 0
 
 No real credentials or private keys were found in the working tree by Trivy's

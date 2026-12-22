@@ -1037,8 +1037,10 @@ Step 2, the scorecard, is in the maturity models section above.
 of exceptions. The namespace registry,
 `security/namespace-exceptions.yaml`, records each namespace that is allowed
 below `restricted`. The scanner registry, `.trivyignore.yaml`, records each
-misconfiguration the scanner is told to ignore. Both carry an expiry date.
-The lab counts the entries with yq.
+finding the scanner is told to ignore. Both carry an expiry date. The lab
+counts the entries with yq. In the scanner registry it counts the
+misconfiguration entries only; the vulnerability entries came after the
+recorded run.
 
 ```bash
 cd "$REPO"
