@@ -1,0 +1,463 @@
+{
+ "_recorded": "kind v1.37.0, Kueue v0.21.1, JobSet v0.13.1, from a run of labs/12-03-submit.sh; managedFields and the Pod templates removed",
+ "cq": {
+  "apiVersion": "kueue.x-k8s.io/v1beta2",
+  "kind": "ClusterQueue",
+  "metadata": {
+   "annotations": {
+    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"kind\":\"ClusterQueue\",\"metadata\":{\"annotations\":{},\"name\":\"p12-03-team-a-cq\"},\"spec\":{\"cohortName\":\"p12-03-research\",\"namespaceSelector\":{\"matchLabels\":{\"kubernetes.io/metadata.name\":\"p12-03-team-a\"}},\"preemption\":{\"withinClusterQueue\":\"LowerPriority\"},\"resourceGroups\":[{\"coveredResources\":[\"cpu\",\"memory\"],\"flavors\":[{\"name\":\"p12-03-default\",\"resources\":[{\"borrowingLimit\":\"500m\",\"name\":\"cpu\",\"nominalQuota\":\"1\"},{\"borrowingLimit\":\"512Mi\",\"name\":\"memory\",\"nominalQuota\":\"1Gi\"}]}]}]}}\n"
+   },
+   "creationTimestamp": "2026-12-22T13:33:29Z",
+   "finalizers": [
+    "kueue.x-k8s.io/resource-in-use"
+   ],
+   "generation": 1,
+   "name": "p12-03-team-a-cq",
+   "resourceVersion": "6768",
+   "uid": "61b6afa2-4b4f-4555-bb2e-2360faf28aa4"
+  },
+  "spec": {
+   "cohortName": "p12-03-research",
+   "flavorFungibility": {
+    "whenCanBorrow": "MayStopSearch",
+    "whenCanPreempt": "TryNextFlavor"
+   },
+   "namespaceSelector": {
+    "matchLabels": {
+     "kubernetes.io/metadata.name": "p12-03-team-a"
+    }
+   },
+   "preemption": {
+    "borrowWithinCohort": {
+     "policy": "Never"
+    },
+    "reclaimWithinCohort": "Never",
+    "withinClusterQueue": "LowerPriority"
+   },
+   "queueingStrategy": "BestEffortFIFO",
+   "resourceGroups": [
+    {
+     "coveredResources": [
+      "cpu",
+      "memory"
+     ],
+     "flavors": [
+      {
+       "name": "p12-03-default",
+       "resources": [
+        {
+         "borrowingLimit": "500m",
+         "name": "cpu",
+         "nominalQuota": "1"
+        },
+        {
+         "borrowingLimit": "512Mi",
+         "name": "memory",
+         "nominalQuota": "1Gi"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "stopPolicy": "None"
+  },
+  "status": {
+   "admittedWorkloads": 2,
+   "conditions": [
+    {
+     "lastTransitionTime": "2026-12-22T13:33:29Z",
+     "message": "Can admit new workloads",
+     "observedGeneration": 1,
+     "reason": "Ready",
+     "status": "True",
+     "type": "Active"
+    }
+   ],
+   "flavorsReservation": [
+    {
+     "name": "p12-03-default",
+     "resources": [
+      {
+       "borrowed": "500m",
+       "name": "cpu",
+       "total": "1500m"
+      },
+      {
+       "borrowed": "0",
+       "name": "memory",
+       "total": "384Mi"
+      }
+     ]
+    }
+   ],
+   "flavorsUsage": [
+    {
+     "name": "p12-03-default",
+     "resources": [
+      {
+       "borrowed": "500m",
+       "name": "cpu",
+       "total": "1500m"
+      },
+      {
+       "borrowed": "0",
+       "name": "memory",
+       "total": "384Mi"
+      }
+     ]
+    }
+   ],
+   "pendingWorkloads": 0,
+   "reservingWorkloads": 2
+  }
+ },
+ "jobset": {
+  "apiVersion": "jobset.x-k8s.io/v1alpha2",
+  "kind": "JobSet",
+  "metadata": {
+   "creationTimestamp": "2026-12-22T13:33:37Z",
+   "generation": 2,
+   "labels": {
+    "app.kubernetes.io/managed-by": "bksubmit",
+    "app.kubernetes.io/name": "tune-2",
+    "kueue.x-k8s.io/priority-class": "research-low",
+    "kueue.x-k8s.io/queue-name": "research"
+   },
+   "name": "tune-2",
+   "namespace": "p12-03-team-a",
+   "resourceVersion": "6856",
+   "uid": "77f7dc60-daad-4bb6-bec2-9e84a28397f5"
+  },
+  "spec": {
+   "failurePolicy": {
+    "maxRestarts": 2,
+    "restartStrategy": "Recreate"
+   },
+   "network": {
+    "enableDNSHostnames": true,
+    "publishNotReadyAddresses": true
+   },
+   "replicatedJobs": [
+    {
+     "groupName": "default",
+     "name": "worker",
+     "replicas": 1
+    }
+   ],
+   "startupPolicy": {
+    "startupPolicyOrder": "AnyOrder"
+   },
+   "successPolicy": {
+    "operator": "All"
+   },
+   "suspend": false
+  },
+  "status": {
+   "conditions": [
+    {
+     "lastTransitionTime": "2026-12-22T13:33:38Z",
+     "message": "jobset is resumed",
+     "reason": "ResumeJobs",
+     "status": "False",
+     "type": "Suspended"
+    }
+   ],
+   "replicatedJobsStatus": [
+    {
+     "active": 1,
+     "failed": 0,
+     "name": "worker",
+     "ready": 1,
+     "succeeded": 0,
+     "suspended": 0
+    }
+   ],
+   "restarts": 0
+  }
+ },
+ "workload": {
+  "apiVersion": "kueue.x-k8s.io/v1beta2",
+  "kind": "Workload",
+  "metadata": {
+   "creationTimestamp": "2026-12-22T13:33:37Z",
+   "finalizers": [
+    "kueue.x-k8s.io/resource-in-use"
+   ],
+   "generation": 1,
+   "labels": {
+    "kueue.x-k8s.io/job-uid": "77f7dc60-daad-4bb6-bec2-9e84a28397f5"
+   },
+   "name": "jobset-tune-2-0eb65",
+   "namespace": "p12-03-team-a",
+   "ownerReferences": [
+    {
+     "apiVersion": "jobset.x-k8s.io/v1alpha2",
+     "blockOwnerDeletion": true,
+     "controller": true,
+     "kind": "JobSet",
+     "name": "tune-2",
+     "uid": "77f7dc60-daad-4bb6-bec2-9e84a28397f5"
+    }
+   ],
+   "resourceVersion": "6857",
+   "uid": "70fe5fd3-5ba1-492e-bdd4-a7f4ac53cc42"
+  },
+  "spec": {
+   "active": true,
+   "podSets": [
+    {
+     "count": 4,
+     "name": "worker",
+     "topologyRequest": {
+      "podIndexLabel": "batch.kubernetes.io/job-completion-index",
+      "subGroupCount": 1,
+      "subGroupIndexLabel": "jobset.sigs.k8s.io/job-index"
+     }
+    }
+   ],
+   "priority": 100,
+   "priorityClassRef": {
+    "group": "kueue.x-k8s.io",
+    "kind": "WorkloadPriorityClass",
+    "name": "research-low"
+   },
+   "queueName": "research"
+  },
+  "status": {
+   "admission": {
+    "clusterQueue": "p12-03-team-a-cq",
+    "podSetAssignments": [
+     {
+      "count": 4,
+      "flavors": {
+       "cpu": "p12-03-default",
+       "memory": "p12-03-default"
+      },
+      "name": "worker",
+      "resourceUsage": {
+       "cpu": "1",
+       "memory": "256Mi"
+      }
+     }
+    ]
+   },
+   "conditions": [
+    {
+     "lastTransitionTime": "2026-12-22T13:33:42Z",
+     "message": "All pods reached readiness and the workload is running",
+     "observedGeneration": 1,
+     "reason": "Started",
+     "status": "True",
+     "type": "PodsReady"
+    },
+    {
+     "lastTransitionTime": "2026-12-22T13:33:38Z",
+     "message": "Quota reserved in ClusterQueue p12-03-team-a-cq",
+     "observedGeneration": 1,
+     "reason": "QuotaReserved",
+     "status": "True",
+     "type": "QuotaReserved"
+    },
+    {
+     "lastTransitionTime": "2026-12-22T13:33:38Z",
+     "message": "The workload is admitted",
+     "observedGeneration": 1,
+     "reason": "Admitted",
+     "status": "True",
+     "type": "Admitted"
+    }
+   ]
+  }
+ },
+ "workloads": [
+  {
+   "apiVersion": "kueue.x-k8s.io/v1beta2",
+   "kind": "Workload",
+   "metadata": {
+    "creationTimestamp": "2026-12-22T13:33:35Z",
+    "finalizers": [
+     "kueue.x-k8s.io/resource-in-use"
+    ],
+    "generation": 1,
+    "labels": {
+     "kueue.x-k8s.io/job-uid": "e6641d88-72de-4a01-af10-659a5a3e8719"
+    },
+    "name": "jobset-tune-1-37da8",
+    "namespace": "p12-03-team-a",
+    "ownerReferences": [
+     {
+      "apiVersion": "jobset.x-k8s.io/v1alpha2",
+      "blockOwnerDeletion": true,
+      "controller": true,
+      "kind": "JobSet",
+      "name": "tune-1",
+      "uid": "e6641d88-72de-4a01-af10-659a5a3e8719"
+     }
+    ],
+    "resourceVersion": "6853",
+    "uid": "ef5453da-840c-4c72-9f8c-4b49a4510a13"
+   },
+   "spec": {
+    "active": true,
+    "podSets": [
+     {
+      "count": 2,
+      "name": "worker",
+      "topologyRequest": {
+       "podIndexLabel": "batch.kubernetes.io/job-completion-index",
+       "subGroupCount": 1,
+       "subGroupIndexLabel": "jobset.sigs.k8s.io/job-index"
+      }
+     }
+    ],
+    "priority": 100,
+    "priorityClassRef": {
+     "group": "kueue.x-k8s.io",
+     "kind": "WorkloadPriorityClass",
+     "name": "research-low"
+    },
+    "queueName": "research"
+   },
+   "status": {
+    "admission": {
+     "clusterQueue": "p12-03-team-a-cq",
+     "podSetAssignments": [
+      {
+       "count": 2,
+       "flavors": {
+        "cpu": "p12-03-default",
+        "memory": "p12-03-default"
+       },
+       "name": "worker",
+       "resourceUsage": {
+        "cpu": "500m",
+        "memory": "128Mi"
+       }
+      }
+     ]
+    },
+    "conditions": [
+     {
+      "lastTransitionTime": "2026-12-22T13:33:42Z",
+      "message": "All pods reached readiness and the workload is running",
+      "observedGeneration": 1,
+      "reason": "Started",
+      "status": "True",
+      "type": "PodsReady"
+     },
+     {
+      "lastTransitionTime": "2026-12-22T13:33:35Z",
+      "message": "Quota reserved in ClusterQueue p12-03-team-a-cq",
+      "observedGeneration": 1,
+      "reason": "QuotaReserved",
+      "status": "True",
+      "type": "QuotaReserved"
+     },
+     {
+      "lastTransitionTime": "2026-12-22T13:33:35Z",
+      "message": "The workload is admitted",
+      "observedGeneration": 1,
+      "reason": "Admitted",
+      "status": "True",
+      "type": "Admitted"
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "kueue.x-k8s.io/v1beta2",
+   "kind": "Workload",
+   "metadata": {
+    "creationTimestamp": "2026-12-22T13:33:37Z",
+    "finalizers": [
+     "kueue.x-k8s.io/resource-in-use"
+    ],
+    "generation": 1,
+    "labels": {
+     "kueue.x-k8s.io/job-uid": "77f7dc60-daad-4bb6-bec2-9e84a28397f5"
+    },
+    "name": "jobset-tune-2-0eb65",
+    "namespace": "p12-03-team-a",
+    "ownerReferences": [
+     {
+      "apiVersion": "jobset.x-k8s.io/v1alpha2",
+      "blockOwnerDeletion": true,
+      "controller": true,
+      "kind": "JobSet",
+      "name": "tune-2",
+      "uid": "77f7dc60-daad-4bb6-bec2-9e84a28397f5"
+     }
+    ],
+    "resourceVersion": "6857",
+    "uid": "70fe5fd3-5ba1-492e-bdd4-a7f4ac53cc42"
+   },
+   "spec": {
+    "active": true,
+    "podSets": [
+     {
+      "count": 4,
+      "name": "worker",
+      "topologyRequest": {
+       "podIndexLabel": "batch.kubernetes.io/job-completion-index",
+       "subGroupCount": 1,
+       "subGroupIndexLabel": "jobset.sigs.k8s.io/job-index"
+      }
+     }
+    ],
+    "priority": 100,
+    "priorityClassRef": {
+     "group": "kueue.x-k8s.io",
+     "kind": "WorkloadPriorityClass",
+     "name": "research-low"
+    },
+    "queueName": "research"
+   },
+   "status": {
+    "admission": {
+     "clusterQueue": "p12-03-team-a-cq",
+     "podSetAssignments": [
+      {
+       "count": 4,
+       "flavors": {
+        "cpu": "p12-03-default",
+        "memory": "p12-03-default"
+       },
+       "name": "worker",
+       "resourceUsage": {
+        "cpu": "1",
+        "memory": "256Mi"
+       }
+      }
+     ]
+    },
+    "conditions": [
+     {
+      "lastTransitionTime": "2026-12-22T13:33:42Z",
+      "message": "All pods reached readiness and the workload is running",
+      "observedGeneration": 1,
+      "reason": "Started",
+      "status": "True",
+      "type": "PodsReady"
+     },
+     {
+      "lastTransitionTime": "2026-12-22T13:33:38Z",
+      "message": "Quota reserved in ClusterQueue p12-03-team-a-cq",
+      "observedGeneration": 1,
+      "reason": "QuotaReserved",
+      "status": "True",
+      "type": "QuotaReserved"
+     },
+     {
+      "lastTransitionTime": "2026-12-22T13:33:38Z",
+      "message": "The workload is admitted",
+      "observedGeneration": 1,
+      "reason": "Admitted",
+      "status": "True",
+      "type": "Admitted"
+     }
+    ]
+   }
+  }
+ ]
+}

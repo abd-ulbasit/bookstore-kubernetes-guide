@@ -232,3 +232,530 @@ $ kubectl get validatingwebhookconfiguration,mutatingwebhookconfiguration -o nam
 0
 $ kubectl get clusterrole -o name | grep -c -E 'kueue|jobset'
 0
+
+
+# Steps 8a to 8m, recorded later by running examples/security-lab/labs/12-03-submit.sh
+# on a GitHub-hosted runner (4 vCPU, about 16 GiB, Ubuntu 26.04.1 LTS, Docker 29.4.2),
+# through the generic job of the workflow lab-on-runner.yml, with the cluster kind. Run:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51073363312
+# (attempt 1). Commit 00e81d8294617441bf782015850185167d8de51b, a temporary lab branch on top of
+# origin/main at 05ed7e4f, deleted after the run. The step numbers continue the Kueue lab's, which
+# ended at step 8. The script exited 0 and every check it prints said ok.
+# The cluster: kind v0.33.0, one control-plane node, kindest/node v1.37.0 pinned by digest,
+# Kubernetes v1.37.0 server, kubectl v1.37.2, Helm v3.22.1, from cluster-restricted-default.yaml
+# (Pod Security restricted for enforce, audit and warn). etcd ran with fsync on: that config has no
+# unsafe-no-fsync patch. There was no registry cache or mirror, so a clean runner pulled every image
+# and every wheel. The lab used namespaces p12-03-jobset, p12-03-kueue, p12-03-team-a and
+# p12-03-team-b, all labelled restricted, and removed them, the cluster-scoped queue objects, the
+# roles and the CRDs at the end.
+# Versions: JobSet 0.13.1 and Kueue 0.21.1, charts checked against pinned SHA-256 values, images
+# pinned by digest; uv 0.14.0 (checked against the SHA-256 its release publishes), CPython 3.12.16
+# managed by uv, kubernetes Python client 37.0.3, ruff 0.17.8, pytest 9.2.0, all from uv.lock;
+# busybox 1.36 by digest. The kubeconfigs of the two researchers held one-hour ServiceAccount
+# tokens, which the transcript does not show.
+# The unit tests in step 8b read recorded Kueue objects under examples/ml-submit/tests/fixtures.
+# They were recorded earlier from a run of this same script against a kind cluster on a laptop (the
+# same node image and chart versions), not from this run; the live steps below show the same
+# conditions on this run's cluster.
+## step 8a: the tools and the charts, each checked against a SHA-256 before it is used
+uv 0.14.0: sha256 5ef099434875a9c9... matches the pin and the published file
+JobSet chart 0.13.1: sha256 976eeb2963e32f99... matches the pin only
+Kueue chart 0.21.1: sha256 10041fa9d285d08f... matches the pin only
+$ uv --version; kubectl version --client | head -1; helm version --short
+uv 0.14.0 (x86_64-unknown-linux-gnu)
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+$ kubectl config current-context
+kind-bookstore
+$ kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion
+NAME                      VERSION
+bookstore-control-plane   v1.37.0
+
+## part A: the unit tests, no cluster
+## step 8b: the locked packages, the linter and the tests (uv installs only files whose hash is in uv.lock)
+$ (cd "$PKG" && uv sync --locked --managed-python --python 3.12 2>&1 | grep -E '^(Installed|Audited)')
+Installed 33 packages in 31ms
+$ (cd "$PKG" && uv run --frozen --no-sync python --version)
+Python 3.12.16
+$ (cd "$PKG" && uv run --frozen --no-sync python -c 'import kubernetes; print("kubernetes client", kubernetes.__version__)')
+kubernetes client 37.0.3
+$ (cd "$PKG" && uv run --frozen --no-sync ruff check --no-cache)
+All checks passed!
+$ (cd "$PKG" && uv run --frozen --no-sync pytest -q -p no:cacheprovider 2>&1 | tail -n 1)
+78 passed in 0.12s
+
+--- (deliberate) one wheel hash in a copy of uv.lock is changed to zeros: uv refuses the file and installs nothing from it
+$ (cd tamper && UV_CACHE_DIR="$work/tamper-cache" UV_PROJECT_ENVIRONMENT="$work/tamper-venv" uv sync --locked --python 3.12 2>&1 | grep -E 'Failed to download|Hash mismatch|sha256:')
+error: Failed to download `certifi==2026.11.20`
+  cause: Hash mismatch for `certifi==2026.11.20`
+           sha256:0000000000000000000000000000000000000000000000000000000000000000
+           sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+
+check: uv stopped on the wrong hash: ok
+check: ruff is clean: ok
+check: the unit tests pass: ok
+## part B: a cluster
+## step 8c: four namespaces, all restricted; JobSet and Kueue at pinned versions, images by digest
+$ helm install jobset "jobset-$JOBSET_V.tgz" -n "$JSNS" --wait --timeout 5m -f jobset-values.yaml 2>&1 | grep -E '^(NAME|NAMESPACE|STATUS)'
+NAME: jobset
+NAMESPACE: p12-03-jobset
+STATUS: deployed
+$ helm install kueue "kueue-$KUEUE_V.tgz" -n "$KQNS" --wait --timeout 5m -f kueue-values.yaml 2>&1 | grep -E '^(NAME|NAMESPACE|STATUS)'
+NAME: kueue
+NAMESPACE: p12-03-kueue
+STATUS: deployed
+$ kubectl get pods -n "$JSNS" -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image
+NAME                                 READY   IMAGE
+jobset-controller-6fc6474c59-j57px   true    registry.k8s.io/jobset/jobset:v0.13.1@sha256:f4cb85f3261bb141b94535e42a070f370459c6cd8ec07924705708bf7ca552aa
+$ kubectl get pods -n "$KQNS" -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image
+NAME                                        READY   IMAGE
+kueue-controller-manager-7c55df69b7-5dpsw   true    registry.k8s.io/kueue/kueue:v0.21.1@sha256:2e8b74146b0fc77b12135413f6e7f081cf525c02cf72966bdb74d8b712cb21cb
+$ kubectl get ns "$JSNS" "$KQNS" "$TA" "$TB" -L pod-security.kubernetes.io/enforce
+NAME            STATUS   AGE   ENFORCE
+p12-03-jobset   Active   32s   restricted
+p12-03-kueue    Active   32s   restricted
+p12-03-team-a   Active   32s   restricted
+p12-03-team-b   Active   32s   restricted
+
+## step 8d: the platform side: a cohort of two ClusterQueues, a LocalQueue per tenant, two priority classes
+$ cat queues.yaml
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: p12-03-default}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: research-low}
+value: 100
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: research-high}
+value: 1000
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata: {name: p12-03-team-a-cq}
+spec:
+  cohortName: p12-03-research
+  namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: p12-03-team-a}}
+  preemption: {withinClusterQueue: LowerPriority}
+  resourceGroups:
+    - coveredResources: [cpu, memory]
+      flavors:
+        - name: p12-03-default
+          resources:
+            - {name: cpu, nominalQuota: "1", borrowingLimit: 500m}
+            - {name: memory, nominalQuota: 1Gi, borrowingLimit: 512Mi}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata: {name: p12-03-team-b-cq}
+spec:
+  cohortName: p12-03-research
+  namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: p12-03-team-b}}
+  preemption: {withinClusterQueue: LowerPriority}
+  resourceGroups:
+    - coveredResources: [cpu, memory]
+      flavors:
+        - name: p12-03-default
+          resources:
+            - {name: cpu, nominalQuota: "1"}
+            - {name: memory, nominalQuota: 1Gi}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata: {name: research, namespace: p12-03-team-a}
+spec: {clusterQueue: p12-03-team-a-cq}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata: {name: research, namespace: p12-03-team-b}
+spec: {clusterQueue: p12-03-team-b-cq}
+$ kubectl apply -f queues.yaml
+resourceflavor.kueue.x-k8s.io/p12-03-default created
+workloadpriorityclass.kueue.x-k8s.io/research-low created
+workloadpriorityclass.kueue.x-k8s.io/research-high created
+clusterqueue.kueue.x-k8s.io/p12-03-team-a-cq created
+clusterqueue.kueue.x-k8s.io/p12-03-team-b-cq created
+localqueue.kueue.x-k8s.io/research created
+localqueue.kueue.x-k8s.io/research created
+$ kubectl wait --for=condition=Active clusterqueue/p12-03-team-a-cq clusterqueue/p12-03-team-b-cq --timeout=60s
+clusterqueue.kueue.x-k8s.io/p12-03-team-a-cq condition met
+clusterqueue.kueue.x-k8s.io/p12-03-team-b-cq condition met
+
+## step 8e: each tenant: a ServiceAccount for the job, a checkpoint volume, default-deny, and a researcher who can only submit and read
+$ kubectl apply -f tenants.yaml | wc -l
+16
+$ kubectl -n "$TA" get serviceaccount,persistentvolumeclaim,networkpolicy,role,rolebinding -o name
+serviceaccount/default
+serviceaccount/researcher
+serviceaccount/trainer
+persistentvolumeclaim/ckpt
+networkpolicy.networking.k8s.io/default-deny
+role.rbac.authorization.k8s.io/researcher
+rolebinding.rbac.authorization.k8s.io/researcher
+
+$ # ra is kubectl with team-a's researcher kubeconfig
+$ ra auth can-i create jobsets.jobset.x-k8s.io -n p12-03-team-a
+yes
+$ ra auth can-i create jobsets.jobset.x-k8s.io -n p12-03-team-b
+no
+[exit 1]
+$ ra auth can-i create pods -n p12-03-team-a
+no
+[exit 1]
+$ ra auth can-i get secrets -n p12-03-team-a
+no
+[exit 1]
+$ ra auth can-i get clusterqueues.kueue.x-k8s.io/p12-03-team-a-cq 2>/dev/null
+yes
+$ ra auth can-i get clusterqueues.kueue.x-k8s.io/p12-03-team-b-cq 2>/dev/null
+no
+[exit 1]
+$ ra auth can-i patch workloads.kueue.x-k8s.io --subresource=status -n p12-03-team-a
+no
+[exit 1]
+
+## step 8f: the first job: the spec, a server-side dry run, then the real thing, twice
+$ cat "$work/tune-1.yaml"
+name: tune-1
+image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+command:
+  - sh
+  - -c
+  - |
+    d=$CKPT_DIR/$RANK; mkdir -p "$d"; s=$(cat "$d/step" 2>/dev/null || echo 0)
+    trap 'echo "rank $RANK: SIGTERM at step $s"; exit 143' TERM
+    echo "rank $RANK of $WORLD_SIZE resumed from step $s"
+    while [ "$s" -lt 150 ]; do s=$((s+1)); echo "$s" > "$d/step.tmp"; mv "$d/step.tmp" "$d/step"; sleep 1; done
+    echo "rank $RANK finished at step $s"
+workers: 2
+cpu: 250m
+memory: 64Mi
+priority: research-low
+checkpoint: ckpt
+
+$ submit tune-1.yaml --dry-run
+queue research -> p12-03-team-a-cq; priority research-low (100); 2 workers; the gang asks cpu 500m, memory 128Mi
+quota check: fits flavor p12-03-default
+dry run: the API server accepted jobset/tune-1 and stored nothing
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: tune-1
+  namespace: p12-03-team-a
+  labels:
+    app.kubernetes.io/name: tune-1
+    app.kubernetes.io/managed-by: bksubmit
+    kueue.x-k8s.io/queue-name: research
+    kueue.x-k8s.io/priority-class: research-low
+spec:
+  failurePolicy:
+    maxRestarts: 2
+  replicatedJobs:
+  - name: worker
+    replicas: 1
+    template:
+      spec:
+        parallelism: 2
+        completions: 2
+        completionMode: Indexed
+        backoffLimit: 0
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: tune-1
+              app.kubernetes.io/managed-by: bksubmit
+          spec:
+            restartPolicy: Never
+            serviceAccountName: trainer
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 65532
+              runAsGroup: 65532
+              fsGroup: 65532
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: worker
+              image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+              command:
+              - sh
+              - -c
+              - 'd=$CKPT_DIR/$RANK; mkdir -p "$d"; s=$(cat "$d/step" 2>/dev/null ||
+                echo 0)
+
+                trap ''echo "rank $RANK: SIGTERM at step $s"; exit 143'' TERM
+
+                echo "rank $RANK of $WORLD_SIZE resumed from step $s"
+
+                while [ "$s" -lt 150 ]; do s=$((s+1)); echo "$s" > "$d/step.tmp";
+                mv "$d/step.tmp" "$d/step"; sleep 1; done
+
+                echo "rank $RANK finished at step $s"
+
+                '
+              env:
+              - name: WORLD_SIZE
+                value: '2'
+              - name: RANK
+                valueFrom:
+                  fieldRef:
+                    fieldPath: metadata.annotations['batch.kubernetes.io/job-completion-index']
+              - name: CKPT_DIR
+                value: /ckpt/tune-1
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                  - ALL
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 64Mi
+                limits:
+                  memory: 64Mi
+              volumeMounts:
+              - name: tmp
+                mountPath: /tmp
+              - name: ckpt
+                mountPath: /ckpt
+            volumes:
+            - name: tmp
+              emptyDir: {}
+            - name: ckpt
+              persistentVolumeClaim:
+                claimName: ckpt
+
+$ kubectl -n "$TA" get jobsets 2>&1
+No resources found in p12-03-team-a namespace.
+$ submit tune-1.yaml
+queue research -> p12-03-team-a-cq; priority research-low (100); 2 workers; the gang asks cpu 500m, memory 128Mi
+quota check: fits flavor p12-03-default
+jobset/tune-1 created in p12-03-team-a (field manager bksubmit)
+checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/tune-1
+next: why tune-1
+$ submit tune-1.yaml
+queue research -> p12-03-team-a-cq; priority research-low (100); 2 workers; the gang asks cpu 500m, memory 128Mi
+quota check: fits flavor p12-03-default
+jobset/tune-1 unchanged in p12-03-team-a (field manager bksubmit)
+checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/tune-1
+next: why tune-1
+
+$ submit tune-2.yaml
+queue research -> p12-03-team-a-cq; priority research-low (100); 4 workers; the gang asks cpu 1, memory 256Mi
+quota check: fits flavor p12-03-default
+jobset/tune-2 created in p12-03-team-a (field manager bksubmit)
+checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/tune-2
+next: why tune-2
+
+check: tune-1 is admitted: ok
+check: tune-2 is admitted: ok
+## step 8g: why, for a job that is running, and for one that is borrowing
+$ why tune-1
+jobset      tune-1 (workload jobset-tune-1-069d1, queue research, priority research-low = 100)
+state       RUNNING: admitted: it holds quota
+queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
+            memory: 384Mi reserved of 1Gi nominal
+            2 admitted, 0 pending in p12-03-team-a-cq
+next        nothing to do
+$ why tune-2
+jobset      tune-2 (workload jobset-tune-2-bc47d, queue research, priority research-low = 100)
+state       RUNNING: admitted: it holds quota
+queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
+            memory: 384Mi reserved of 1Gi nominal
+            2 admitted, 0 pending in p12-03-team-a-cq
+next        nothing to do
+
+## step 8h: a job that has to wait, and the namespace at a glance (two jobs to a page: the list follows the continue token)
+$ submit tune-3.yaml
+queue research -> p12-03-team-a-cq; priority research-low (100); 2 workers; the gang asks cpu 500m, memory 128Mi
+quota check: fits flavor p12-03-default
+jobset/tune-3 created in p12-03-team-a (field manager bksubmit)
+checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/tune-3
+next: why tune-3
+
+$ why tune-3
+jobset      tune-3 (workload jobset-tune-3-e7d92, queue research, priority research-low = 100)
+state       PENDING: waiting for quota: the queue and its cohort have too little unused quota right now
+asks        cpu 500m, memory 128Mi
+queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
+            memory: 384Mi reserved of 1Gi nominal
+            2 admitted, 1 pending in p12-03-team-a-cq
+kueue says  couldn't assign flavors to pod set worker: insufficient unused quota for cpu in flavor p12-03-default, 500m more needed
+next        wait for a running job of this queue or cohort to finish, or ask for less
+$ why --page-size 2
+JOBSET                      STATE       REASON
+tune-1                      running     Admitted
+tune-2                      running     Admitted
+tune-3                      pending     WaitingForQuota
+3 workloads, read in 2 list call(s) of at most 2
+
+check: tune-3 waits for quota: ok
+## step 8i: three refusals, deliberate: a gang that can never fit, an image without a digest, and a neighbour's namespace
+--- (deliberate) the gang asks for more than nominal plus borrowing: submit refuses before anything is sent
+$ submit xl.yaml
+queue research -> p12-03-team-a-cq; priority research-low (100); 8 workers; the gang asks cpu 2, memory 512Mi
+quota check: cpu: asks 2, the most this queue can hold is 1500m (nominal 1 + borrowingLimit 500m)
+refused: the gang can never fit this queue (--allow-over-quota sends it anyway; Kueue then holds it pending)
+[exit 2]
+
+--- the check is advisory: --allow-over-quota sends it, and Kueue says the same thing in its own words
+$ submit xl.yaml --allow-over-quota
+queue research -> p12-03-team-a-cq; priority research-low (100); 8 workers; the gang asks cpu 2, memory 512Mi
+quota check: cpu: asks 2, the most this queue can hold is 1500m (nominal 1 + borrowingLimit 500m)
+jobset/xl created in p12-03-team-a (field manager bksubmit)
+checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/xl
+next: why xl
+
+$ why xl
+jobset      xl (workload jobset-xl-5db54, queue research, priority research-low = 100)
+state       PENDING: can never be admitted as written: the gang asks for more than the queue's nominal quota plus its borrowing limit
+asks        cpu 2, memory 512Mi
+queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
+            memory: 384Mi reserved of 1Gi nominal
+            2 admitted, 2 pending in p12-03-team-a-cq
+kueue says  couldn't assign flavors to pod set worker: insufficient quota for cpu in flavor p12-03-default, previously considered podsets requests (0) + current podset request (2) > maximum capacity (1500m)
+next        submit fewer workers or smaller requests, or ask the platform team for more quota
+
+--- (deliberate) a tag instead of a digest
+$ submit tagged.yaml
+refused: image: pin it by digest (name@sha256:<64 hex>); a tag can move
+[exit 2]
+
+--- (deliberate) team-a's researcher asks for team-b's namespace
+$ submit tune-1.yaml -n p12-03-team-b
+API error 403: localqueues.kueue.x-k8s.io is forbidden: User "system:serviceaccount:p12-03-team-a:researcher" cannot list resource "localqueues" in API group "kueue.x-k8s.io" in the namespace "p12-03-team-b"
+[exit 1]
+
+check: xl is ExceedsMaxQuota: ok
+$ ra delete jobset xl tune-3
+jobset.jobset.x-k8s.io "xl" deleted from p12-03-team-a namespace
+jobset.jobset.x-k8s.io "tune-3" deleted from p12-03-team-a namespace
+
+## step 8j: a higher priority job takes quota from a lower one, and why says who and what happens next
+$ submit hi-1.yaml
+queue research -> p12-03-team-a-cq; priority research-high (1000); 2 workers; the gang asks cpu 500m, memory 128Mi
+quota check: fits flavor p12-03-default
+jobset/hi-1 created in p12-03-team-a (field manager bksubmit)
+checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/hi-1
+next: why hi-1
+
+check: a lower priority job was evicted: ok
+$ why "$VICTIM"
+jobset      tune-2 (workload jobset-tune-2-bc47d, queue research, priority research-low = 100)
+state       EVICTED: preempted by hi-1 (priority 1000): prioritization in the ClusterQueue (InClusterQueue)
+now         back in the queue, waiting for quota: the queue and its cohort have too little unused quota right now
+asks        cpu 1, memory 256Mi
+queue       cpu: 1 reserved of 1 nominal
+            memory: 256Mi reserved of 1Gi nominal
+            2 admitted, 1 pending in p12-03-team-a-cq
+kueue says  couldn't assign flavors to pod set worker: insufficient unused quota for cpu in flavor p12-03-default, 500m more needed
+next        wait for a running job of this queue or cohort to finish, or ask for less
+$ why
+JOBSET                      STATE       REASON
+hi-1                        running     Admitted
+tune-1                      running     Admitted
+tune-2                      evicted     WaitingForQuota
+3 workloads, read in 1 list call(s) of at most 100
+
+$ why "$VICTIM"
+jobset      tune-2 (workload jobset-tune-2-bc47d, queue research, priority research-low = 100)
+state       RUNNING: admitted: it holds quota
+queue       cpu: 1500m reserved of 1 nominal, 500m borrowed from the cohort (limit 500m)
+            memory: 384Mi reserved of 1Gi nominal
+            2 admitted, 0 pending in p12-03-team-a-cq
+next        nothing to do
+$ kubectl -n "$TA" logs -l "jobset.sigs.k8s.io/jobset-name=$VICTIM" --max-log-requests 8 | grep resumed | sort | head -n 2
+rank 0 of 4 resumed from step 15
+rank 1 of 4 resumed from step 15
+
+check: the victim was admitted again and resumed from its checkpoint: ok
+## step 8k: a workload that waits on an admission check (the lab sets the check's state, standing in for the controller that would)
+$ kubectl apply -f check.yaml
+admissioncheck.kueue.x-k8s.io/p12-03-manual-check created
+$ kubectl patch admissioncheck p12-03-manual-check --subresource=status --type=merge -p "{\"status\":{\"conditions\":[{\"type\":\"Active\",\"status\":\"True\",\"reason\":\"Active\",\"message\":\"the lab stands in for the check controller\",\"lastTransitionTime\":\"$(now)\"}]}}"
+admissioncheck.kueue.x-k8s.io/p12-03-manual-check patched
+$ kubectl patch clusterqueue p12-03-team-b-cq --type=merge -p '{"spec":{"admissionChecksStrategy":{"admissionChecks":[{"name":"p12-03-manual-check"}]}}}'
+clusterqueue.kueue.x-k8s.io/p12-03-team-b-cq patched
+$ kubectl wait --for=condition=Active clusterqueue/p12-03-team-b-cq --timeout=60s
+clusterqueue.kueue.x-k8s.io/p12-03-team-b-cq condition met
+
+$ submit sweep-1.yaml
+queue research -> p12-03-team-b-cq; priority research-low (100); 2 workers; the gang asks cpu 500m, memory 128Mi
+quota check: fits flavor p12-03-default
+jobset/sweep-1 created in p12-03-team-b (field manager bksubmit)
+checkpoint claim ckpt at /ckpt; CKPT_DIR=/ckpt/sweep-1
+next: why sweep-1
+
+$ why sweep-1
+jobset      sweep-1 (workload jobset-sweep-1-52984, queue research, priority research-low = 100)
+state       WAITING: quota is reserved, but admission check(s) p12-03-manual-check have not passed
+queue       cpu: 500m reserved of 1 nominal
+            memory: 128Mi reserved of 1Gi nominal
+            0 admitted, 0 pending in p12-03-team-b-cq
+check       p12-03-manual-check: Pending
+next        an admission check is outside your job: ask who runs the check controller (p12-03-manual-check)
+
+check: sweep-1 waits on the check: ok
+$ kubectl -n "$TB" patch "$W" --subresource=status --type=merge -p "{\"status\":{\"admissionChecks\":[{\"name\":\"p12-03-manual-check\",\"state\":\"Ready\",\"message\":\"released by the lab\",\"lastTransitionTime\":\"$(now)\"}]}}"
+workload.kueue.x-k8s.io/jobset-sweep-1-52984 patched
+
+$ why sweep-1
+jobset      sweep-1 (workload jobset-sweep-1-52984, queue research, priority research-low = 100)
+state       RUNNING: admitted: it holds quota
+queue       cpu: 500m reserved of 1 nominal
+            memory: 128Mi reserved of 1Gi nominal
+            1 admitted, 0 pending in p12-03-team-b-cq
+next        nothing to do
+
+check: sweep-1 is admitted once the check is Ready: ok
+## step 8l: the footprint with both controllers and the jobs running
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
+bookstore-control-plane 947.8MiB / 15.61GiB
+$ cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
+some avg10=0.00 avg60=0.00 avg300=0.00 total=763
+full avg10=0.00 avg60=0.00 avg300=0.00 total=46
+$ docker exec "$NODE" crictl stats -o json 2>/dev/null | jq -r '.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p12-03")) | "\(.attributes.labels["io.kubernetes.pod.namespace"]) \(.attributes.metadata.name) \(((.memory.workingSetBytes.value // "0") | tonumber) / 1048576 | floor) MiB"' | awk '{t += $3; if ($2 ~ /controller|manager/) print} END {print "working set of all p12-03 Pods, in total: " t " MiB"}'
+p12-03-jobset controller 21 MiB
+p12-03-kueue manager 55 MiB
+working set of all p12-03 Pods, in total: 76 MiB
+
+## step 8m: remove everything, CRDs included
+$ kubectl delete jobset --all -A --wait=true --timeout=180s
+jobset.jobset.x-k8s.io "hi-1" deleted from p12-03-team-a namespace
+jobset.jobset.x-k8s.io "tune-1" deleted from p12-03-team-a namespace
+jobset.jobset.x-k8s.io "tune-2" deleted from p12-03-team-a namespace
+jobset.jobset.x-k8s.io "sweep-1" deleted from p12-03-team-b namespace
+$ kubectl delete clusterqueue,resourceflavor,workloadpriorityclass,admissioncheck --all --wait=true --timeout=120s
+clusterqueue.kueue.x-k8s.io "p12-03-team-a-cq" deleted
+clusterqueue.kueue.x-k8s.io "p12-03-team-b-cq" deleted
+resourceflavor.kueue.x-k8s.io "p12-03-default" deleted
+workloadpriorityclass.kueue.x-k8s.io "research-high" deleted
+workloadpriorityclass.kueue.x-k8s.io "research-low" deleted
+admissioncheck.kueue.x-k8s.io "p12-03-manual-check" deleted
+
+$ helm uninstall kueue -n "$KQNS" --wait
+release "kueue" uninstalled
+$ helm uninstall jobset -n "$JSNS" --wait
+release "jobset" uninstalled
+$ kubectl delete clusterrole,clusterrolebinding -l app.kubernetes.io/part-of=p12-03
+clusterrole.rbac.authorization.k8s.io "p12-03-team-a-queue" deleted
+clusterrole.rbac.authorization.k8s.io "p12-03-team-b-queue" deleted
+clusterrolebinding.rbac.authorization.k8s.io "p12-03-team-a-queue" deleted
+clusterrolebinding.rbac.authorization.k8s.io "p12-03-team-b-queue" deleted
+$ kubectl delete namespace "$TA" "$TB" "$KQNS" "$JSNS" --wait=true --timeout=240s
+namespace "p12-03-team-a" deleted
+namespace "p12-03-team-b" deleted
+namespace "p12-03-kueue" deleted
+namespace "p12-03-jobset" deleted
+
+$ echo "Kueue and JobSet CRDs left: $(kubectl get crd -o name | grep -c -E 'kueue|jobset')"
+Kueue and JobSet CRDs left: 0
+$ echo "p12-03 namespaces left: $(kubectl get namespace -o name | grep -c p12-03)"
+p12-03 namespaces left: 0
+
+checks failed: 0

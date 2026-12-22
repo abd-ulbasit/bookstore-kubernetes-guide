@@ -1,0 +1,68 @@
+################################################################################
+# .github-workflows-submit.yml: CI for the `submit` and `why` package (12.03).
+#
+# This is a TEMPLATE. Copy it to your own repository as
+# `.github/workflows/submit.yml` (GitHub Actions only runs workflows at that
+# path) and set WORKDIR to where the package sits in your repository. It is
+# kept here beside the package and does not run from inside the guide's
+# examples tree.
+#
+# What it does, with no cluster and no secret:
+#
+#   1. installs uv at a pinned release, checked against the SHA-256 the
+#      release publishes (no third-party action, so nothing else to pin);
+#   2. `uv sync --locked`: fails if uv.lock is out of date with
+#      pyproject.toml, and installs only files whose hash is in uv.lock;
+#   3. `ruff check`: the one lint step, from the locked dev group;
+#   4. `pytest`: the unit tests, which run against recorded API objects and
+#      a fake client, so a pull request from a fork can run them.
+#
+# 08.08's kube_ops.py is imported from OPS_DIR (examples/ops-scripts/python
+# in the guide), so a change to it re-runs these tests.
+################################################################################
+name: submit
+
+on:
+  pull_request:
+    paths:
+      - 'full-guide/examples/ml-submit/**'
+      - 'full-guide/examples/ops-scripts/python/kube_ops.py'
+
+permissions:
+  contents: read
+
+env:
+  WORKDIR: full-guide/examples/ml-submit
+  UV_VERSION: '0.14.0'
+  # The SHA-256 in the .sha256 file beside uv-x86_64-unknown-linux-gnu.tar.gz in release 0.14.0.
+  UV_SHA256: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv, checked against its pinned SHA-256
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o uv.tar.gz \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  uv.tar.gz" | sha256sum -c -
+          mkdir -p "${HOME}/.local/bin"
+          tar -xzf uv.tar.gz -C "${HOME}/.local/bin" --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync the locked packages
+        working-directory: ${{ env.WORKDIR }}
+        run: uv sync --locked --managed-python --python 3.12
+      - name: Lint
+        working-directory: ${{ env.WORKDIR }}
+        run: uv run --frozen --no-sync ruff check
+      - name: Unit tests
+        working-directory: ${{ env.WORKDIR }}
+        run: uv run --frozen --no-sync pytest -q
