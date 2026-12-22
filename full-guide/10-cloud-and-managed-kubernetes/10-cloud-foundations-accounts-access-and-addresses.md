@@ -124,7 +124,7 @@ call. It also returned credentials for an external ID that no trust policy
 allows. Treat those results as gaps in the emulator, not as access rules.
 
 The cluster chapters that follow assume the account and address decisions made
-here: 10.09 <!-- link-later: 10.09 -->, 10.11 <!-- link-later: 10.11 --> and
+here: 10.09 <!-- link-later: 10.09 -->, [10.11](11-gke-for-eks-engineers.md) and
 [10.12](12-aks-for-eks-engineers.md). The habit that keeps rows like these
 current is in [Part 05 ch.09][c05-09].
 
