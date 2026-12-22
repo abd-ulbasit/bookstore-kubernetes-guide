@@ -63,8 +63,8 @@ covers those pipelines, and
 [14.01](../14-eks-in-production-a-to-z/01-terraform-state-in-production.md)
 covers the state they write.
 
-The builder that these pipelines call is the subject of 07.08
-<!-- link-later: 07.08 -->, which this chapter uses and does not teach.
+The builder that these pipelines call is the subject of
+[07.08](08-image-builds-and-registry-operations.md), which this chapter uses and does not teach.
 
 ## Mental model
 
@@ -1131,8 +1131,8 @@ shows that it never overrides a field the Pod spec sets. It does not set
 A template that needs one must set it.
 
 The controller is up and configured. The build, the image it pushes and the
-digest check come next. The builder itself is covered in chapter 07.08
-<!-- link-later: 07.08 -->.
+digest check come next. The builder itself is covered in chapter
+[07.08](08-image-builds-and-registry-operations.md).
 
 [r1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50908147940
 [r2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50898273244
@@ -2899,7 +2899,7 @@ That is the cost this part measured, and it is why the 7000 MiB check exists.
 
 Part C builds no image. A job here cannot run `docker build`, because the job
 Pod has no Docker daemon to talk to and `privileged` is false. Image builds
-belong to chapter 07.08 <!-- link-later: 07.08 -->, which covers the rootless
+belong to chapter [07.08](08-image-builds-and-registry-operations.md), which covers the rootless
 path that the Jenkins part uses.
 
 
@@ -2955,7 +2955,7 @@ reached through `docker:dind` or `/var/run/docker.sock` has access to the
 host kernel, so the Pod's limits do not bind the builds. A job here could not
 start such a service under `privileged = false` and a `restricted` namespace.
 The lab did not try it. Builds go to a rootless builder, as in Part A, and
-07.08 <!-- link-later: 07.08 --> teaches it.
+[07.08](08-image-builds-and-registry-operations.md) teaches it.
 
 **`allowed_images`** is not set here. It limits which images a job may name.
 Without it, any image in the pipeline runs under the same security contexts.
