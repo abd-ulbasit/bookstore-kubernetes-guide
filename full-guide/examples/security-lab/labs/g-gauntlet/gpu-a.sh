@@ -198,7 +198,14 @@ s25_prep() {
   g_ns_open 25 kueue "the Kueue controller answers the API server's webhook calls; lab 12.03 runs it with no policy" >/dev/null || return 1
   g_helm upgrade --install jobset "$GPU_A_JOBSET_CHART" -n g-s25-jobset --set image.tag="$GPU_A_JOBSET_TAG" --wait --timeout 5m || return 1
   g_helm upgrade --install kueue "$GPU_A_KUEUE_CHART" -n g-s25-kueue -f "$GPU_A_KUEUE_VALUES" --wait --timeout 5m || return 1
-  g_apply 25 <<'YAML' || return 1
+  # The chart is Ready before its webhook server listens on a slow runner: retry the apply for two minutes.
+  g_wait 120 s25_apply_queue || return 1
+  g_wait 120 s25_queue_active || return 1
+  g_wait 240 s25_dryrun_ok || return 1
+}
+
+s25_apply_queue() {
+  g_apply 25 <<'YAML'
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
 metadata: {name: g-s25-flavor}
@@ -223,8 +230,6 @@ metadata: {name: g-s25-lq, namespace: g-s25}
 spec:
   clusterQueue: g-s25-cq
 YAML
-  g_wait 120 s25_queue_active || return 1
-  g_wait 240 s25_dryrun_ok || return 1
 }
 
 s25_inject() {
@@ -397,6 +402,8 @@ s27_prep() {
 }
 
 s27_teardown() { docker rmi "$GPU_A_PLUGIN_IMAGE" >/dev/null 2>&1; return 0; }
+# Also run when setup stopped inside the prep of 27, which leaves the image behind but no "prepped" line.
+teardown_gpu() { s27_teardown; }
 
 s27_inject() {
   kubectl -n g-s27-plugin delete daemonset fake-gpu --wait=true --timeout=90s || return 1

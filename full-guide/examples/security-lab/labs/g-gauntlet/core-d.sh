@@ -171,9 +171,8 @@ YAML
 s22_symptom() {
   g_say "Draining the worker for maintenance does not finish."
   g_each <<'CMD'
-kubectl drain pg-gauntlet-worker --ignore-daemonsets --delete-emptydir-data --timeout=30s
+kubectl drain pg-gauntlet-worker --ignore-daemonsets --delete-emptydir-data --timeout=30s 2>&1 | tail -n 3
 kubectl get nodes
-kubectl get pdb web -n g-s22
 CMD
 }
 
@@ -387,7 +386,7 @@ s23_inject() {
 }
 
 s23_symptom() {
-  g_say "Every so often a deploy of web in g-s23 drops requests that go through the ingress."
+  g_say "During a deploy of web in g-s23 a small fraction of the requests that go through the ingress fail (a fraction of a percent, not most of them)."
   g_say "The harness starts a load Pod (100 requests a second for 60 seconds, through Traefik) and restarts the Deployment while it runs."
   s23_load_start 60 || return 1
   g_wait 90 s23_load_running

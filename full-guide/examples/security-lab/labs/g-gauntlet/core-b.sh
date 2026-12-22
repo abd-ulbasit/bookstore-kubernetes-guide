@@ -150,7 +150,11 @@ s08_inject() {
   local free thr
   # Image reclaim runs before an eviction and would free unused images instead.
   docker exec "$G_NODE_WK" crictl rmi --prune >/dev/null 2>&1
-  free=$(kubectl get --raw "/api/v1/nodes/$G_NODE_WK/proxy/stats/summary" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["node"]["fs"]["availableBytes"] // 1048576)') || return 1
+  sleep 5
+  # The free space is read from the file system itself, not from the kubelet's summary: the
+  # summary is cached, and with the images that other scenarios pulled ahead of time (the whole
+  # pack) the prune frees more than the cached figure shows, so the threshold would sit too low.
+  free=$(docker exec "$G_NODE_WK" df -P -B1M /var/lib/kubelet | awk 'NR == 2 {print $4}') && [ -n "$free" ] || return 1
   thr=$((free - 300))
   [ "$thr" -gt 1000 ] || return 1
   mkdir -p "$G_HOME/work/08" && printf '%sMi\n' "$thr" > "$G_HOME/work/08/threshold" || return 1
@@ -251,14 +255,13 @@ s09_measure() {
   kubectl -n g-s09 rollout status deploy/web --timeout=120s >/dev/null 2>&1 || return 1
   s09_bench "$(s09_pod)" "$(cat "$G_HOME/work/09/n")" 25
 }
-# What the symptom shows: the run in words, and the container's counters.
+# What the symptom shows: the run in words, and only the slow median. The baseline and
+# the cgroup counters are diagnosis, and the recorded fix reads them.
 s09_load() {
   local m med per thr
   m=$(s09_measure) || { echo "the service did not answer"; return 1; }
   read -r med per thr <<<"$m"
   echo "25 requests from the worker node: median $med ms"
-  echo "the same service with no CPU limit, measured at set-up: median $(cat "$G_HOME/work/09/baseline") ms"
-  echo "cpu.stat of the container's cgroup over the run: nr_periods $per, nr_throttled $thr"
 }
 s09_ratio_ok() { [ -n "$1" ] && [ "$(( $1 * 2 ))" -le "$(( $2 * 3 ))" ]; }  # median <= 1.5 x baseline
 s09_throttle_ok() { [ -n "$1" ] && [ "$1" -gt 0 ] && [ "$(( $2 * 10 ))" -lt "$1" ]; }  # throttled < 10 percent of periods
@@ -383,7 +386,7 @@ s09_symptom() {
   g_each <<'CMD'
 kubectl -n g-s09 get pods -l app=web
 CMD
-  g_say "A load of 25 requests, 0.3 s apart, sent from the worker node to the Pod, and the CPU counters of its container:"
+  g_say "A load of 25 requests, 0.3 s apart, sent from the worker node to the Pod:"
   s09_load
 }
 
@@ -560,7 +563,6 @@ s11_symptom() {
   g_say "Every in-cluster name lookup fails."
   g_each <<'CMD'
 kubectl -n kube-system get pods -l k8s-app=kube-dns
-kubectl -n kube-system logs -l k8s-app=kube-dns --tail=4
 g_probe g-s11 probe "$G_BUSYBOX" nslookup kubernetes.default
 CMD
 }

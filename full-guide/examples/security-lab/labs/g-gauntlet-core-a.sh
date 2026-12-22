@@ -81,6 +81,7 @@ CMD
 fix_03() {
   g_each <<'CMD'
 ETCDCTL="kubectl -n kube-system exec etcd-pg-gauntlet-control-plane -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key"
+$ETCDCTL alarm list
 $ETCDCTL endpoint status -w json | grep -o '"dbSize[A-Za-z]*":[0-9]*'
 kubectl -n g-s03 get configmap
 REV=$($ETCDCTL endpoint status -w json | grep -o '"revision":[0-9]*' | head -n 1 | cut -d: -f2); echo "current revision: $REV"
@@ -162,7 +163,7 @@ CMD
 # scenario N: inject, check before the fix (must say not fixed), the fix, check, reset.
 scenario() {
   local n=$1
-  if [ "$SECONDS" -gt 3000 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
+  if [ "$SECONDS" -gt 2100 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
   echo "## scenario $n: inject (deliberate)"
   g_timer_start
   h inject "$n" || { FAILS=$((FAILS+1)); return; }

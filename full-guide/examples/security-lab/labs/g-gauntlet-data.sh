@@ -78,7 +78,7 @@ CMD
 # scenario N: inject, check before the fix (must say not fixed), the fix, check, reset.
 scenario() {
   local n=$1
-  if [ "$SECONDS" -gt 3000 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
+  if [ "$SECONDS" -gt 2100 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
   echo "## scenario $n: inject"
   g_timer_start
   h inject "$n" || { FAILS=$((FAILS+1)); return; }
@@ -147,7 +147,10 @@ g_timer_start
 G_SEED=3 h blind || FAILS=$((FAILS+1))
 BLIND_N=$(g_state_get injected)
 g_timer_lap "blind fault and symptom"
-echo "(the recording script reads the number from the harness's state directory; the harness does not print it)"
+echo "(the recording script reads the number from the harness's state directory. The harness does not print it, but the namespace in the symptom, g-sNN, carries it: blind play is on your honour)"
+echo '## blind: an inject and a check with a number are refused, so they cannot say which scenario it is'
+h inject "$BLIND_N"; [ $? -eq 2 ] || { echo "FAILED: inject was not refused while a blind scenario was injected"; FAILS=$((FAILS+1)); }
+h check "$BLIND_N"; [ $? -eq 2 ] || { echo "FAILED: check with a number was not refused while a blind scenario was injected"; FAILS=$((FAILS+1)); }
 echo "## blind: check before the fix (expected: not fixed, and no description of a condition)"
 h check; [ $? -eq 1 ] || { echo "FAILED: a check passed before any fix"; FAILS=$((FAILS+1)); }
 echo "## blind: the fix"

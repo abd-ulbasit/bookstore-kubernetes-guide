@@ -40,7 +40,7 @@
 # runner's disk is slow, so the fsync is skipped. Never set it on a cluster whose
 # data you need. (The gpu pack keeps etcd's default quota.)
 #
-# Tools. kind v0.33.0, kubectl v1.37.2 and Helm v3.22.1 are downloaded at a pinned
+# Tools. kind v0.33.0, kubectl v1.37.2 and Helm v3.22.2 are downloaded at a pinned
 # release and checked against the SHA-256 their projects publish before they are
 # used; a mismatch stops this script. The Helm charts are pulled by OCI digest and
 # their controller images are pinned by digest; the plugin image is built from a
@@ -150,7 +150,7 @@ CMD
 # scenario N: inject, check before the fix (must say not fixed), the fix, check, reset.
 scenario() {
   local n=$1
-  if [ "$SECONDS" -gt 3000 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
+  if [ "$SECONDS" -gt 2100 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
   echo "## scenario $n: inject (the fault is deliberate)"
   g_timer_start
   h inject "$n" || { FAILS=$((FAILS+1)); return; }
