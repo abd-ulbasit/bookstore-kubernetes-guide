@@ -4273,12 +4273,12 @@ check: the state directory is gone: ok
 # ======== pack training-a ========
 # Runner recording for appendix/G-mastery-path.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51134200269 (attempt 1)
-# Commit: 3e364cc4205c0fcab25a4bac2ad13f20d637dab7
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51138567528 (attempt 1)
+# Commit: 23d01e87bcace511f6ef956bc1c9b9c0329756ae
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/g-gauntlet-training-a.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -4288,13 +4288,13 @@ check: the state directory is gone: ok
 #
 ## step 1: the machine
 $ uname -srm
-Linux 7.0.0-1024-azure x86_64
+Linux 7.0.0-1021-aws x86_64
 
 $ getconf _NPROCESSORS_ONLN
 4
 
 $ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
-16 GiB of memory
+15 GiB of memory
 
 $ docker version --format 'Docker {{.Server.Version}}'
 Docker 29.4.2
@@ -4312,18 +4312,18 @@ g-gauntlet: preparing scenario 40
 known-good: ok
 
 g-gauntlet: ready. In the shell where you work, run:
-  export KUBECONFIG=<home>/.g-gauntlet-rec.9NyNuv/kubeconfig
-  export PATH=<home>/.g-gauntlet-rec.9NyNuv/bin:$PATH
+  export KUBECONFIG=<home>/.g-gauntlet-rec.wGAB86/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.wGAB86/bin:$PATH
 (exit 0)
 
-time: setup after 163s
+time: setup after 143s
 ## step 3: what the set-up did (the image, the chart check, the pins), and the tools in use
 $ cat "$G_HOME/work/prep-39.log"
 training image: the Python base image was pulled in 2 s
 torch 2.15.0+cpu numpy 2.5.5 gloo True
-training image: built in 69 s (the wheels are downloaded and checked against their hashes inside the build)
-training image: 323393344 bytes
-training image: loaded into the worker in 17 s
+training image: built in 51 s (the wheels are downloaded and checked against their hashes inside the build)
+training image: 323393064 bytes
+training image: loaded into the worker in 12 s
 configmap/prometheus-config created
 configmap/prometheus-rules created
 deployment.apps/prometheus-server created
@@ -4335,7 +4335,7 @@ JobSet chart 0.13.1: sha256 976eeb2963e32f99... matches the pin
 helm v3.22.2: sha256 ceb5ab7ba9f8e973... matches the pin and the published file
 Release "jobset" does not exist. Installing it now.
 NAME: jobset
-LAST DEPLOYED: Tue Dec 22 18:21:31 2026
+LAST DEPLOYED: Tue Dec 22 18:41:40 2026
 NAMESPACE: g-s39-jobset
 STATUS: deployed
 REVISION: 1
@@ -4356,24 +4356,24 @@ $ kubectl config get-contexts -o name
 kind-pg-gauntlet
 
 $ kubectl get nodes
-NAME                        STATUS   ROLES           AGE     VERSION
-pg-gauntlet-control-plane   Ready    control-plane   2m23s   v1.37.0
-pg-gauntlet-worker          Ready    <none>          2m13s   v1.37.0
+NAME                        STATUS   ROLES           AGE    VERSION
+pg-gauntlet-control-plane   Ready    control-plane   2m3s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          113s   v1.37.0
 
 $ kubectl get pods -n g-s39-jobset
 NAME                                 READY   STATUS    RESTARTS   AGE
-jobset-controller-6cdd554869-9tmdd   1/1     Running   0          16s
+jobset-controller-6cdd554869-xwh57   1/1     Running   0          16s
 
 $ kubectl get pods -n g-s39-obs
 NAME                                 READY   STATUS    RESTARTS   AGE
-prometheus-server-5cf887cf9b-b5z79   1/1     Running   0          22s
+prometheus-server-5cf887cf9b-dmszd   1/1     Running   0          23s
 
 $ kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' | awk '$1=="g-s39-jobset" || $1=="g-s39-obs" {print $2}' | sort -u | sed -E 's/(sha256:[0-9a-f]{12})[0-9a-f]+/\1.../'
 quay.io/prometheus/prometheus@sha256:933205452322...
 registry.k8s.io/jobset/jobset:v0.13.1@sha256:f4cb85f3261b...
 
 $ docker image inspect g-gauntlet/train:lab --format 'training image {{.Size}} bytes, from {{index .RepoTags 0}}'
-training image 323393344 bytes, from g-gauntlet/train:lab
+training image 323393064 bytes, from g-gauntlet/train:lab
 
 $ g-gauntlet.sh list
 39   25 min  A training job stops advancing (CPU stand-in)
@@ -4386,18 +4386,18 @@ g-gauntlet: injecting scenario 39
 A training job in g-s39 has stopped learning. Its Pods are Running.
 $ kubectl get jobset,pods -n g-s39
 NAME                           TERMINALSTATE   RESTARTS   COMPLETED   SUSPENDED   STARTTIME   AGE
-jobset.jobset.x-k8s.io/train                   0                                              75s
+jobset.jobset.x-k8s.io/train                   0                                              79s
 
 NAME                       READY   STATUS    RESTARTS   AGE
-pod/train-rank-0-0-rtnk5   1/1     Running   0          75s
-pod/train-rank-1-0-phf5w   1/1     Running   0          75s
+pod/train-rank-0-0-fcclh   1/1     Running   0          79s
+pod/train-rank-1-0-thgmz   1/1     Running   0          79s
 
 $ kubectl logs -n g-s39 -l jobset.sigs.k8s.io/jobset-name=train --tail=1 --prefix
-[pod/train-rank-1-0-phf5w/trainer] t=1797963723.177 rank=1 step=100 loss=1.0139 step_s=0.081
-[pod/train-rank-0-0-rtnk5/trainer] t=1797963723.177 rank=0 step=100 loss=1.0142 step_s=0.080
+[pod/train-rank-0-0-fcclh/trainer] t=1797964933.340 rank=0 step=250 loss=1.0082 step_s=0.046
+[pod/train-rank-1-0-thgmz/trainer] t=1797964933.340 rank=1 step=250 loss=1.0056 step_s=0.046
 
 $ date +%s
-1797963785
+1797964996
 
 $ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- http://127.0.0.1:9090/api/v1/alerts | jq -r '.data.alerts[] | select(.state == "firing") | .labels.alertname + " " + (.labels.pod // "")'
 TrainRankScrapeFailing train-rank-1-0
@@ -4408,25 +4408,25 @@ TrainGoodputLow
 time box: 25 minutes
 (exit 0)
 
-time: scenario 39 fault and symptom after 76s
+time: scenario 39 fault and symptom after 79s
 ## scenario 39: the footprint with the ranks running
 $ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' pg-gauntlet-control-plane pg-gauntlet-worker
-pg-gauntlet-control-plane: 648.7MiB / 15.61GiB
-pg-gauntlet-worker: 904.4MiB / 15.61GiB
+pg-gauntlet-control-plane: 632.6MiB / 15.33GiB
+pg-gauntlet-worker: 903.8MiB / 15.33GiB
 
 $ docker exec pg-gauntlet-worker sh -c 'cat /sys/fs/cgroup/memory.peak' | awk '{printf "the worker container peak: %.0f MiB\n", $1/1048576}'
-the worker container peak: 2923 MiB
+the worker container peak: 2917 MiB
 
 $ docker exec pg-gauntlet-worker crictl stats -o json | jq -r '[.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | test("^g-s(39|40)")) | {n: (.attributes.labels["io.kubernetes.pod.namespace"] + "/" + .attributes.labels["io.kubernetes.pod.name"] | sub("-[0-9a-f]{9,10}-[a-z0-9]{5}$"; "") | sub("-[a-z0-9]{5}$"; "")), m: (.memory.workingSetBytes.value | tonumber)}] | (sort_by(.n)[] | "\(.n): \(.m / 1048576 | round) MiB working set"), "the Pods of the pack together: \(map(.m) | add / 1048576 | round) MiB"'
 g-s39-jobset/jobset-controller: 18 MiB working set
 g-s39-obs/prometheus-server: 31 MiB working set
-g-s39/train-rank-0-0: 302 MiB working set
-g-s39/train-rank-1-0: 297 MiB working set
-the Pods of the pack together: 647 MiB
+g-s39/train-rank-0-0: 301 MiB working set
+g-s39/train-rank-1-0: 299 MiB working set
+the Pods of the pack together: 648 MiB
 
 $ cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this host"
-some avg10=0.00 avg60=0.00 avg300=0.00 total=482
-full avg10=0.00 avg60=0.00 avg300=0.00 total=266
+some avg10=0.00 avg60=0.00 avg300=0.00 total=27
+full avg10=0.00 avg60=0.00 avg300=0.00 total=27
 
 ## scenario 39: check before the fix (expected: not fixed)
 $ g-gauntlet.sh check 39
@@ -4476,11 +4476,11 @@ jobset.jobset.x-k8s.io/train created
 
 $ kubectl -n g-s39 get jobset,pods
 NAME                           TERMINALSTATE   RESTARTS   COMPLETED   SUSPENDED   STARTTIME   AGE
-jobset.jobset.x-k8s.io/train                   0                                              3s
+jobset.jobset.x-k8s.io/train                   0                                              2s
 
 NAME                       READY   STATUS    RESTARTS   AGE
-pod/train-rank-0-0-sgq2l   1/1     Running   0          3s
-pod/train-rank-1-0-ngvh4   1/1     Running   0          3s
+pod/train-rank-0-0-cbbrx   1/1     Running   0          2s
+pod/train-rank-1-0-524vh   1/1     Running   0          2s
 
 ## scenario 39: check
 $ g-gauntlet.sh check 39
@@ -4492,21 +4492,21 @@ check: no alert says the job has stopped advancing: ok
 scenario 39: fixed
 (exit 0)
 
-time: scenario 39 fixed after 26s
+time: scenario 39 fixed after 23s
 ## scenario 39: the fix holds. Stop the same rank again and watch the group restart
 $ kubectl -n g-s39 exec "$(kubectl -n g-s39 get pods -l jobset.sigs.k8s.io/job-index=1 -o name)" -- sh -c 'kill -STOP $(cat /tmp/worker.pid) && echo "rank 1 worker stopped"'
 rank 1 worker stopped
 
-the group restarted 31 s after the stop, and both ranks are Ready again
+the group restarted 32 s after the stop, and both ranks are Ready again
 rank 0 said, before its Pod was replaced:
-rank=0 collective failed at step=157: [gloo/transport/tcp/unbound_buffer.cc:78] Timed out waiting 20000ms for recv operation to complete
+rank=0 collective failed at step=293: [gloo/transport/tcp/unbound_buffer.cc:78] Timed out waiting 20000ms for recv operation to complete
 $ kubectl -n g-s39 get jobset train -o jsonpath='{.status.restarts}{" restart, "}{.status.restartsCountTowardsMax}{" counted toward maxRestarts"}{"\n"}'
 1 restart, 1 counted toward maxRestarts
 
 $ kubectl -n g-s39 get pods
 NAME                   READY   STATUS    RESTARTS   AGE
-train-rank-0-0-fdr9z   1/1     Running   0          8s
-train-rank-1-0-lwpf5   1/1     Running   0          2s
+train-rank-0-0-z56xc   1/1     Running   0          8s
+train-rank-1-0-67wdx   1/1     Running   0          2s
 
 ## scenario 39: reset
 $ g-gauntlet.sh reset
@@ -4521,18 +4521,18 @@ g-gauntlet: injecting scenario 39
 A training job in g-s39 has stopped learning. Its Pods are Running.
 $ kubectl get jobset,pods -n g-s39
 NAME                           TERMINALSTATE   RESTARTS   COMPLETED   SUSPENDED   STARTTIME   AGE
-jobset.jobset.x-k8s.io/train                   0                                              78s
+jobset.jobset.x-k8s.io/train                   0                                              72s
 
 NAME                       READY   STATUS    RESTARTS   AGE
-pod/train-rank-0-0-nskgs   1/1     Running   0          78s
-pod/train-rank-1-0-2xnfc   1/1     Running   0          78s
+pod/train-rank-0-0-dpz7d   1/1     Running   0          72s
+pod/train-rank-1-0-f6h2j   1/1     Running   0          72s
 
 $ kubectl logs -n g-s39 -l jobset.sigs.k8s.io/jobset-name=train --tail=1 --prefix
-[pod/train-rank-1-0-2xnfc/trainer] t=1797963935.574 rank=1 step=100 loss=1.0139 step_s=0.121
-[pod/train-rank-0-0-nskgs/trainer] t=1797963935.574 rank=0 step=100 loss=1.0142 step_s=0.121
+[pod/train-rank-0-0-dpz7d/trainer] t=1797965138.228 rank=0 step=150 loss=1.0144 step_s=0.045
+[pod/train-rank-1-0-f6h2j/trainer] t=1797965138.228 rank=1 step=150 loss=1.0135 step_s=0.045
 
 $ date +%s
-1797964000
+1797965200
 
 $ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- http://127.0.0.1:9090/api/v1/alerts | jq -r '.data.alerts[] | select(.state == "firing") | .labels.alertname + " " + (.labels.pod // "")'
 TrainRankScrapeFailing train-rank-1-0
@@ -4571,45 +4571,46 @@ g-gauntlet: injecting scenario 40
 A training job in g-s40 is slower than when it started. Its three Pods are Running and none restarted.
 $ kubectl get pods -n g-s40
 NAME     READY   STATUS    RESTARTS   AGE
-rank-0   1/1     Running   0          100s
-rank-1   1/1     Running   0          100s
-rank-2   1/1     Running   0          100s
+rank-0   1/1     Running   0          106s
+rank-1   1/1     Running   0          106s
+rank-2   1/1     Running   0          106s
 
 $ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- 'http://127.0.0.1:9090/api/v1/alerts' | jq -r '.data.alerts[] | select(.state == "firing") | .labels.alertname'
 TrainStraggler
 
 $ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- --post-data 'query=sum by (rank) (rate(train_steps_total[30s]))' http://127.0.0.1:9090/api/v1/query | jq -r '.data.result | sort_by(.metric.rank)[] | "rank " + .metric.rank + ": " + (.value[1] | tonumber * 100 | round / 100 | tostring) + " steps per second"'
-rank 0: 2.64 steps per second
-rank 1: 2.68 steps per second
-rank 2: 2.64 steps per second
+rank 0: 4.8 steps per second
+rank 1: 4.76 steps per second
+rank 2: 4.8 steps per second
 
 time box: 20 minutes
 (exit 0)
 
-time: scenario 40 fault and symptom after 101s
+time: scenario 40 fault and symptom after 107s
 ## scenario 40: the footprint with the ranks running
 $ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' pg-gauntlet-control-plane pg-gauntlet-worker
-pg-gauntlet-control-plane: 666.3MiB / 15.61GiB
-pg-gauntlet-worker: 1.205GiB / 15.61GiB
+pg-gauntlet-control-plane: 648MiB / 15.33GiB
+pg-gauntlet-worker: 1.202GiB / 15.33GiB
 
 $ docker exec pg-gauntlet-worker sh -c 'cat /sys/fs/cgroup/memory.peak' | awk '{printf "the worker container peak: %.0f MiB\n", $1/1048576}'
-the worker container peak: 3260 MiB
+the worker container peak: 3277 MiB
 
 $ docker exec pg-gauntlet-worker crictl stats -o json | jq -r '[.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | test("^g-s(39|40)")) | {n: (.attributes.labels["io.kubernetes.pod.namespace"] + "/" + .attributes.labels["io.kubernetes.pod.name"] | sub("-[0-9a-f]{9,10}-[a-z0-9]{5}$"; "") | sub("-[a-z0-9]{5}$"; "")), m: (.memory.workingSetBytes.value | tonumber)}] | (sort_by(.n)[] | "\(.n): \(.m / 1048576 | round) MiB working set"), "the Pods of the pack together: \(map(.m) | add / 1048576 | round) MiB"'
 g-s39-jobset/jobset-controller: 21 MiB working set
 g-s39-obs/prometheus-server: 33 MiB working set
 g-s40/rank-0: 307 MiB working set
-g-s40/rank-1: 292 MiB working set
-g-s40/rank-2: 307 MiB working set
-the Pods of the pack together: 960 MiB
+g-s40/rank-1: 313 MiB working set
+g-s40/rank-2: 317 MiB working set
+the Pods of the pack together: 990 MiB
 
 $ cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this host"
-some avg10=0.00 avg60=0.00 avg300=0.00 total=487
-full avg10=0.00 avg60=0.00 avg300=0.00 total=272
+some avg10=0.00 avg60=0.00 avg300=0.00 total=89
+full avg10=0.00 avg60=0.00 avg300=0.00 total=47
 
 ## scenario 40: check before the fix (expected: not fixed)
 $ g-gauntlet.sh check 40
 check: no rank has a CPU limit below its starting value: FAILED
+check: all three ranks are Ready and report a step that moves: ok
 check: the slowest rank computes within 1.3 times the median rank per step: FAILED
 check: no alert says one rank is slower than the rest: FAILED
 scenario 40: not fixed
@@ -4623,20 +4624,20 @@ rank-1   250m        0
 rank-2   1           0
 
 $ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- --post-data 'query=job_rank:train_compute_seconds_per_step:ratio' http://127.0.0.1:9090/api/v1/query | jq -r '.data.result | sort_by(.metric.rank)[] | "rank " + .metric.rank + ": " + (.value[1] | tonumber * 1000 | round / 1000 | tostring) + " s of compute per step"'
-rank 0: 0.08 s of compute per step
-rank 1: 0.305 s of compute per step
-rank 2: 0.081 s of compute per step
+rank 0: 0.04 s of compute per step
+rank 1: 0.161 s of compute per step
+rank 2: 0.04 s of compute per step
 
 $ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- --post-data 'query=job_rank_phase:train_phase_share:ratio' http://127.0.0.1:9090/api/v1/query | jq -r '.data.result | sort_by(.metric.rank, .metric.phase)[] | "rank " + .metric.rank + " " + .metric.phase + ": " + (.value[1] | tonumber * 100 | round | tostring) + " percent of the step"'
-rank 0 communicate: 77 percent of the step
-rank 0 compute: 21 percent of the step
-rank 0 data: 2 percent of the step
-rank 1 communicate: 14 percent of the step
-rank 1 compute: 81 percent of the step
-rank 1 data: 5 percent of the step
-rank 2 communicate: 77 percent of the step
-rank 2 compute: 22 percent of the step
-rank 2 data: 2 percent of the step
+rank 0 communicate: 80 percent of the step
+rank 0 compute: 19 percent of the step
+rank 0 data: 1 percent of the step
+rank 1 communicate: 15 percent of the step
+rank 1 compute: 77 percent of the step
+rank 1 data: 8 percent of the step
+rank 2 communicate: 80 percent of the step
+rank 2 compute: 19 percent of the step
+rank 2 data: 1 percent of the step
 
 $ kubectl -n g-s40 patch pod rank-1 --subresource resize --patch '{"spec":{"containers":[{"name":"trainer","resources":{"requests":{"cpu":"500m"},"limits":{"cpu":"1"}}}]}}'
 pod/rank-1 patched
@@ -4650,6 +4651,7 @@ rank-2   1           0
 ## scenario 40: check
 $ g-gauntlet.sh check 40
 check: no rank has a CPU limit below its starting value: ok
+check: all three ranks are Ready and report a step that moves: ok
 check: the slowest rank computes within 1.3 times the median rank per step: ok
 check: no alert says one rank is slower than the rest: ok
 scenario 40: fixed
@@ -4657,9 +4659,9 @@ scenario 40: fixed
 
 time: scenario 40 fixed after 27s
 $ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- --post-data 'query=job_rank:train_compute_seconds_per_step:ratio' http://127.0.0.1:9090/api/v1/query | jq -r '.data.result | sort_by(.metric.rank)[] | "rank " + .metric.rank + ": " + (.value[1] | tonumber * 1000 | round / 1000 | tostring) + " s of compute per step"'
-rank 0: 0.104 s of compute per step
-rank 1: 0.118 s of compute per step
-rank 2: 0.103 s of compute per step
+rank 0: 0.055 s of compute per step
+rank 1: 0.071 s of compute per step
+rank 2: 0.055 s of compute per step
 
 $ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- http://127.0.0.1:9090/api/v1/alerts | jq -r '[.data.alerts[] | select(.state == "firing") | .labels.alertname] | if length == 0 then "no alert is firing" else join(", ") end'
 no alert is firing
@@ -4677,17 +4679,17 @@ g-gauntlet: injecting scenario 40
 A training job in g-s40 is slower than when it started. Its three Pods are Running and none restarted.
 $ kubectl get pods -n g-s40
 NAME     READY   STATUS    RESTARTS   AGE
-rank-0   1/1     Running   0          98s
-rank-1   1/1     Running   0          98s
-rank-2   1/1     Running   0          98s
+rank-0   1/1     Running   0          94s
+rank-1   1/1     Running   0          94s
+rank-2   1/1     Running   0          94s
 
 $ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- 'http://127.0.0.1:9090/api/v1/alerts' | jq -r '.data.alerts[] | select(.state == "firing") | .labels.alertname'
 TrainStraggler
 
 $ kubectl -n g-s39-obs exec deploy/prometheus-server -- wget -qO- --post-data 'query=sum by (rank) (rate(train_steps_total[30s]))' http://127.0.0.1:9090/api/v1/query | jq -r '.data.result | sort_by(.metric.rank)[] | "rank " + .metric.rank + ": " + (.value[1] | tonumber * 100 | round / 100 | tostring) + " steps per second"'
-rank 0: 2.6 steps per second
-rank 1: 2.6 steps per second
-rank 2: 2.6 steps per second
+rank 0: 4.64 steps per second
+rank 1: 4.64 steps per second
+rank 2: 4.6 steps per second
 
 time box: 20 minutes
 (exit 0)
@@ -4705,15 +4707,15 @@ known-good: ok
 ## the footprint, then cleanup
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
 NAME                        MEM USAGE / LIMIT     CPU %
-pg-gauntlet-control-plane   668.1MiB / 15.61GiB   18.55%
-pg-gauntlet-worker          296.6MiB / 15.61GiB   2.36%
+pg-gauntlet-control-plane   652.6MiB / 15.33GiB   8.66%
+pg-gauntlet-worker          299.1MiB / 15.33GiB   1.73%
 
 $ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
-some avg10=0.00 avg60=0.00 avg300=0.00 total=489
-full avg10=0.00 avg60=0.00 avg300=0.00 total=273
+some avg10=0.00 avg60=0.00 avg300=0.00 total=276
+full avg10=0.00 avg60=0.00 avg300=0.00 total=51
 
 checks failed: 0
-the lab ran for 12 minutes
+the lab ran for 11 minutes
 
 $ g-gauntlet.sh teardown
 g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone

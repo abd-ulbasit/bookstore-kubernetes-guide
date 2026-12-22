@@ -76,6 +76,15 @@ g_register 40 training straggler-gloo-standin 20 "A training job gets slower (CP
 training_a_pq() {
   kubectl -n "$TRAINING_A_OBS" exec deploy/prometheus-server -- wget -qO- -T 10 --post-data "query=$1" http://127.0.0.1:9090/api/v1/query
 }
+# training_a_iwait LIMIT CMD...: g_wait, but never past 300 seconds after
+# TRAINING_A_T0, the start of the inject (the harness's limit for one inject).
+training_a_iwait() {
+  local l=$1 left=$((300 - (SECONDS - ${TRAINING_A_T0:-$SECONDS})))
+  shift
+  [ "$left" -lt "$l" ] && l=$left
+  [ "$l" -gt 0 ] || return 1
+  g_wait "$l" "$@"
+}
 # training_a_val QUERY: the first sample's value, or nothing.
 training_a_val() { training_a_pq "$1" | jq -r '.data.result[0].value[1] // empty'; }
 training_a_prom_up() { [ "$(training_a_pq up | jq -r .status)" = success ]; }
@@ -347,13 +356,14 @@ s39_prep() {
 }
 
 s39_inject() {
+  TRAINING_A_T0=$SECONDS
   mkdir -p "$G_HOME/work/39" || return 1
   s39_yaml > "$(s39_manifest)" || return 1
   kubectl apply -f "$(s39_manifest)" || return 1
-  g_wait 240 s39_steps_over 100 || return 1
-  g_wait 90 s39_two_scraped || return 1
+  training_a_iwait 240 s39_steps_over 100 || return 1
+  training_a_iwait 90 s39_two_scraped || return 1
   kubectl -n g-s39 exec "$(s39_pod 1)" -c trainer -- sh -c 'kill -STOP $(cat /tmp/worker.pid)' || return 1
-  g_wait 240 training_a_alert TrainNoProgress
+  training_a_iwait 240 training_a_alert TrainNoProgress
 }
 
 s39_symptom() {
@@ -442,14 +452,36 @@ s40_ranks_measured() { [ "$(training_a_pq 'job_rank:train_compute_seconds_per_st
 # fires above 1.5; the check asks for 1.3, so that a ratio that has just
 # dropped under the rule's line does not pass and then flap back over it.
 s40_skew() { training_a_val 'max(job_rank:train_compute_seconds_per_step:ratio) / quantile(0.5, job_rank:train_compute_seconds_per_step:ratio)'; }
-s40_skew_ok() { local v; v=$(s40_skew); [ -n "$v" ] && awk -v v="$v" 'BEGIN{exit !(v+0 <= 1.3)}'; }
+# The value must be a plain number: jq prints a 0/0 ratio as NaN, and some awks
+# (macOS) compare NaN as less than 1.3.
+s40_skew_ok() {
+  local v; v=$(s40_skew)
+  case $v in ''|*[!0-9.]*) return 1 ;; esac
+  awk -v v="$v" 'BEGIN{exit !(v+0 <= 1.3)}'
+}
+# s40_progressing: all three ranks are Ready, all three have a compute time per
+# step, and every rank's step counter moves in 3 seconds. A rank that was
+# deleted, or ranks stalled waiting for one, do not pass.
+s40_progressing() {
+  local a0 a1 a2 b0 b1 b2
+  s40_all_ready && s40_ranks_measured || return 1
+  a0=$(training_a_step g-s40 rank-0) || return 1
+  a1=$(training_a_step g-s40 rank-1) || return 1
+  a2=$(training_a_step g-s40 rank-2) || return 1
+  sleep 3
+  b0=$(training_a_step g-s40 rank-0) || return 1
+  b1=$(training_a_step g-s40 rank-1) || return 1
+  b2=$(training_a_step g-s40 rank-2) || return 1
+  [ "$b0" -gt "$a0" ] 2>/dev/null && [ "$b1" -gt "$a1" ] 2>/dev/null && [ "$b2" -gt "$a2" ] 2>/dev/null
+}
+s40_running() { g_wait 60 s40_progressing; }
 # The lowest CPU limit among the ranks, in millicores; a rank with no limit
 # counts as unlimited.
 s40_min_limit() {
   kubectl -n g-s40 get pods -l app=train -o json 2>/dev/null | jq -r '[.items[] | .spec.containers[0].resources.limits.cpu // "1000"] | map(if endswith("m") then (.[:-1] | tonumber) else (tonumber * 1000) end) | min // empty'
 }
 s40_limits_restored() { local m; m=$(s40_min_limit); [ -n "$m" ] && [ "$m" -ge "$TRAINING_A_RANK_LIMIT_MILLI" ]; }
-s40_balanced() { s40_limits_restored && g_wait 180 s40_skew_ok; }
+s40_balanced() { s40_limits_restored && s40_all_ready && g_wait 180 s40_skew_ok; }
 s40_straggler_clear() { s40_limits_restored && g_wait 150 training_a_alert_clear TrainStraggler; }
 
 s40_prep() {
@@ -460,12 +492,13 @@ s40_prep() {
 }
 
 s40_inject() {
+  TRAINING_A_T0=$SECONDS
   s40_ranks_yaml | g_apply 40 || return 1
-  g_wait 240 s40_all_ready || return 1
-  g_wait 150 s40_ranks_measured || return 1
+  training_a_iwait 240 s40_all_ready || return 1
+  training_a_iwait 150 s40_ranks_measured || return 1
   sleep 30
   kubectl -n g-s40 patch pod rank-1 --subresource resize --patch '{"spec":{"containers":[{"name":"trainer","resources":{"requests":{"cpu":"125m"},"limits":{"cpu":"250m"}}}]}}' || return 1
-  g_wait 240 training_a_alert TrainStraggler
+  training_a_iwait 240 training_a_alert TrainStraggler
 }
 
 s40_symptom() {
@@ -479,6 +512,7 @@ CMD
 
 s40_check() {
   g_check 'no rank has a CPU limit below its starting value' s40_limits_restored
+  g_check 'all three ranks are Ready and report a step that moves' s40_running
   g_check 'the slowest rank computes within 1.3 times the median rank per step' s40_balanced
   g_check 'no alert says one rank is slower than the rest' s40_straggler_clear
   g_check_result
