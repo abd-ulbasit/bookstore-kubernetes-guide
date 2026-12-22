@@ -54,8 +54,9 @@ from the lab, the text says so.
 
 Two later chapters build on this arithmetic: 12.24, observing training and
 GPU efficiency <!-- link-later: 12.24 -->, which links to the MFU definition
-here, and 12.25, topology-aware placement <!-- link-later: 12.25 -->.
-Serving a model on several GPUs is not repeated here; it is [12.17][c17]'s.
+here, and [12.25](25-placing-and-feeding-large-training-jobs.md),
+topology-aware placement. Serving a model on several GPUs is not repeated
+here; it is [12.17][c17]'s.
 
 ## Mental model
 
@@ -706,7 +707,8 @@ it. The queue set-up is in [12.03][c03], and sharing and preemption are in
 Topology-aware placement. Which node a rank lands on decides whether its
 traffic crosses the top-of-rack switch or stays inside the server. The
 scheduler has to place ranks with that in mind, not only count GPUs. Placing
-ranks by topology is covered in chapter 12.25 <!-- link-later: 12.25 -->.
+ranks by topology is covered in chapter
+[12.25](25-placing-and-feeding-large-training-jobs.md).
 
 The short version: tensor groups need a whole server, data groups cross
 servers, and the job needs gang admission and a queue.
