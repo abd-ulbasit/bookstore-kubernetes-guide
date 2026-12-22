@@ -22,14 +22,15 @@
 # Pods of p07-09-builds, one that refuses an enforce=privileged label on any other
 # namespace), two more namespaces for the policy's probes (p07-09-other with no
 # level, p07-09-old already enforce privileged), and a few short-lived probe Pods.
-# The two namespaces above restricted, p07-09-builds and p07-09-old, are labelled in
-# manifests with a literal label and both have an entry in
-# security/namespace-exceptions.yaml. It deletes all of it. Part B starts containers on the
-# machine's Docker engine and removes them. Nothing here reaches a cloud: the
-# downloads are the tools (GitHub, the chart repositories), images (Docker Hub,
-# ghcr.io, gcr.io) and the Jenkins plugins (updates.jenkins.io). On a runner VM
-# only, if Ubuntu restricts unprivileged user namespaces, the script lifts that
-# sysctl on the throwaway VM; elsewhere it stops and tells you what to set.
+# The two namespaces above restricted, p07-09-builds and p07-09-old, are
+# labelled in manifests with a literal label and both have an entry in
+# security/namespace-exceptions.yaml. It deletes all of it. Part B starts
+# containers on the machine's Docker engine and removes them. Nothing here
+# reaches a cloud: the downloads are the tools (GitHub, the chart repositories),
+# images (Docker Hub, ghcr.io, gcr.io) and the Jenkins plugins
+# (updates.jenkins.io). On a runner VM only, if Ubuntu restricts unprivileged
+# user namespaces, the script lifts that sysctl on the throwaway VM; elsewhere
+# it stops and tells you what to set.
 #
 # The cluster. The harness builds it from kind/cluster-restricted-default.yaml with
 # etcd running unsafe-no-fsync: a lab cluster is disposable. Never set that on a
