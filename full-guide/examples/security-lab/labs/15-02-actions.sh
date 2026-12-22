@@ -353,7 +353,7 @@ echo '## step 8: the footprint'
 runblock <<'CMD'
 du -sh "$work/bin" "$work/act-go" "$work/gopath" "$work/gocache" "$work" 2>/dev/null | sed "s#$work#WORK#"
 command -v go >/dev/null 2>&1 && go env GOPATH GOCACHE GOMODCACHE | sed "s#$work#WORK#"
-[ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this machine"
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory here"
 free -m 2>/dev/null | sed -n 1,2p
 CMD
 echo "no cluster and no container were created, so there is no docker stats to take"
