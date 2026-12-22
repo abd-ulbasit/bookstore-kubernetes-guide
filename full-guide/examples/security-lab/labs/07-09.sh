@@ -17,12 +17,14 @@
 # p07-09-registry (restricted) and p07-09-builds (enforce privileged, audit and warn
 # baseline, because rootless BuildKit needs seccomp and AppArmor Unconfined and Pod
 # Security has no per-container exception; a ValidatingAdmissionPolicy does the
-# narrowing, and the namespace is registered in security/namespace-exceptions.yaml),
-# a Jenkins release named j, a registry:3 Deployment with htpasswd, NetworkPolicies,
-# two ValidatingAdmissionPolicies with their bindings (one for the Pods of
-# p07-09-builds, one that refuses an enforce=privileged label on any other
-# namespace), two more namespaces for the policy's probes, and a few
-# short-lived probe Pods. It deletes all of it. Part B starts containers on the
+# narrowing), a Jenkins release named j, a registry:3 Deployment with htpasswd,
+# NetworkPolicies, two ValidatingAdmissionPolicies with their bindings (one for the
+# Pods of p07-09-builds, one that refuses an enforce=privileged label on any other
+# namespace), two more namespaces for the policy's probes (p07-09-other with no
+# level, p07-09-old already enforce privileged), and a few short-lived probe Pods.
+# The two namespaces above restricted, p07-09-builds and p07-09-old, are labelled in
+# manifests with a literal label and both have an entry in
+# security/namespace-exceptions.yaml. It deletes all of it. Part B starts containers on the
 # machine's Docker engine and removes them. Nothing here reaches a cloud: the
 # downloads are the tools (GitHub, the chart repositories), images (Docker Hub,
 # ghcr.io, gcr.io) and the Jenkins plugins (updates.jenkins.io). On a runner VM
@@ -785,17 +787,29 @@ echo "# before the policy: the privileged namespace admits a privileged hostPath
 each <<'CMD'
 kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f evil.yaml
 CMD
-# The probes below need a namespace with no level and one that is already privileged. The
-# level is a parameter of ns_json, not a literal label, so the registry of exceptions
-# (which reads literal labels) lists only the namespace the chapter registers: both
-# probe namespaces are deleted at the end.
+# The probes below need a namespace with no level and one that is already privileged.
+# p07-09-old is a probe namespace, but it is still a namespace above restricted, so it
+# has a literal label in a manifest and an entry in security/namespace-exceptions.yaml,
+# like p07-09-builds. p07-09-other has no level and needs no entry. ns_json builds a
+# Namespace with an optional enforce level: here it creates p07-09-other with none, and
+# ns_dry sends it with "privileged" to the server as a dry run that the policy must
+# refuse, so no namespace above restricted comes from it. Both probe namespaces are
+# deleted at the end.
+cat >old-ns.yaml <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p07-09-old
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+YAML
 ns_json() { jq -nc --arg n "$1" --arg l "$2" --arg k "pod-security.kubernetes.io/enforce" '{apiVersion:"v1", kind:"Namespace", metadata:({name:$n} + (if $l == "" then {} else {labels:{($k):$l}} end))}'; }
 ns_dry() { ns_json "$1" "$2" | kubectl apply --dry-run=server -f -; }
 echo "# also before it: a Pod that breaks a rule, a namespace with no level and one that is already privileged"
 each <<'CMD'
 kubectl apply -f legacy.yaml 2>&1 | grep -v '^Warning'
 ns_json p07-09-other "" | kubectl create -f -
-ns_json p07-09-old privileged | kubectl create -f -
+kubectl create -f old-ns.yaml
 CMD
 echo "# the policy's builder digest must be the one BUILDKIT pins; if not, nothing is applied"
 if grep -qF "'@${BUILDKIT##*@}'" vap.yaml; then echo "the builder digest in vap.yaml equals the one in BUILDKIT"; else echo "the builder digest in vap.yaml differs from BUILDKIT; not applying the policy" >&2; exit 1; fi
@@ -1029,7 +1043,8 @@ kubectl get ns p07-09-other -o jsonpath='{.metadata.labels.kubernetes\.io/metada
 CMD
 check "the namespace name label is still the namespace's own" [ "$(kubectl get ns p07-09-other -o jsonpath='{.metadata.labels.kubernetes\.io/metadata\.name}')" = p07-09-other ]
 echo "probes: $N; matched, message included: $MET"
-probes_ok() { [ -z "$MISS" ] && [ "$N" -ge 100 ] && [ "$N" = "$MET" ]; }
+# no probe missed, none was skipped (103 are written above), and each one matched
+probes_ok() { [ -z "$MISS" ] && [ "$N" -ge 103 ] && [ "$N" = "$MET" ]; }
 check "every probe matched its expectation (misses:${MISS:- none})" probes_ok
 
 echo "# the probe Pods are removed, then a second build: its agent Pod is created with the policy in force"
