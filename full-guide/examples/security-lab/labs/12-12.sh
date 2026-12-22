@@ -212,6 +212,12 @@ kubectl get nodes
 CMD
 
 echo '## step 6: four namespaces; two stay restricted, the other two are labelled for one component each'
+# The level is the loop's second word, so each namespace is named here for the
+# registry gate.
+# registry: p12-12-gpu restricted
+# registry: p12-12-net restricted
+# registry: p12-12-npd privileged
+# registry: p12-12-multus privileged
 for spec in "$GPU restricted" "$NET restricted" "$NPDNS privileged" "$MULTUS privileged"; do
   set -- $spec
   cat <<YAML

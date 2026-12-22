@@ -2082,7 +2082,9 @@ kubectl label --dry-run=server --overwrite ns <NS> pod-security.kubernetes.io/en
 kubectl label --overwrite ns <NS> pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/warn-version=latest pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/audit-version=latest
 kubectl apply --dry-run=server -f fixed.yaml
 kubectl label --overwrite ns <NS> pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.NN
-kubectl label --overwrite ns <NS> pod-security.kubernetes.io/enforce=<OLD-LEVEL>   # rollback
+# Rollback: enforce the level the namespace had before. For p05-02-legacy,
+# the namespace of step 12b, that is baseline.
+kubectl label --overwrite ns p05-02-legacy pod-security.kubernetes.io/enforce=baseline
 ```
 
 The `exemptions` keys of a PodSecurity AdmissionConfiguration. The API

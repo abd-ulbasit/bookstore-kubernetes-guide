@@ -284,6 +284,64 @@ control fixtures are checked before any entry applies, so no entry can blind
 the gate. Write a label where the gate can attach it to a namespace: in a
 Namespace manifest, a `kubectl label` command or a Terraform namespace.
 
+**A level must be a literal.** G5 reports "level is not a literal" for a
+Pod Security label whose value is not exactly `restricted`, `baseline` or
+`privileged` (`$2`, `${LEVEL}`, `{{ }}`, `var.level`, `<OLD-LEVEL>`), for a
+label key built from a variable or passed through one (`KEY/$mode`,
+`$PSA/enforce`, a jq `--arg`) or written in a form G5 does not read (a JSON
+Pointer `KEY~1enforce`), and for a namespace named by a variable
+(`$1`, `$NS`, `var.name`) and labelled above `restricted`. It reads chapter
+fences, shell scripts, YAML and Terraform files and the heredocs in them.
+Rendered charts and the manifests of Kustomize directories are exempt,
+because G5 reads what they render, and so are evidence transcripts and
+Rego. Write each such label as a literal manifest, or annotate it where it
+is used, on a comment line of its own:
+
+```sh
+# registry: p03-06-csi restricted
+ns p03-06-csi restricted >csi-ns.yaml
+# registry: p07-09-new privileged dry-run
+probe_cmd ns-create-privileged "only p07-09-builds" ns_dry p07-09-new privileged
+```
+
+The level is the most permissive one the call gives the namespace, or
+`none` for a request that sets no level; `dry-run` marks a request sent
+with `--dry-run`, which creates nothing. A label inside a shell function
+makes the function a helper, and so does a function that calls a helper:
+annotate each call of a helper from outside the helpers, including a call
+after the `}` of a one-line definition. A label outside a function is
+annotated above its own line, above its heredoc, or above the `for` loop
+around it. The annotation may also sit above the heredoc a call runs in,
+such as `run <<'CMD'`, so that nothing is added to a printed block.
+
+G5 reads a call by putting its arguments in for `$1`, `$2` and so on in
+each helper it reaches (`shift` moves them), with the variables the
+helpers set on the way, then reads each label it ends at as written there.
+A call needs one annotation for each namespace those labels set, and no
+more: a namespace labelled twice (enforce and warn) needs one, and a label
+whose namespace G5 cannot name counts each time it runs. A label by
+selector (`-l`) names no namespace, so write it per namespace. A `for`
+loop counts when the label uses the loop's variable, so a fixed call in a
+retry loop counts once. A loop G5 cannot count (`while`, `$(...)`) around
+a label that depends on it fails.
+
+G5 checks each annotation against those labels. The namespace must be the
+one a label names: the `name` of its Namespace, a namespace after `ns` in
+its `kubectl label`, or the name of its Terraform namespace. A `$VAR` names
+a namespace only if the same file sets it to that one value; a variable
+that `read`, `+=` or `printf -v` sets names nothing. The level must be the
+one the labels send, a default such as `${2:-privileged}` and a level in a
+jq program included, and where part of it is a value G5 cannot read (a
+parameter nothing passes, an environment variable), a level at least as
+permissive as those it can read, never `none`. `dry-run` must be there
+exactly when a kubectl write on the way is a `--dry-run` that prints no
+manifest a later command could apply (`-o name` is fine), and nothing on
+the way sends; a command G5 does not know, such as `$K`, counts as one
+that sends. An annotation that fits nothing fails, and
+one that fits counts as a label of that namespace in that file, so the
+registry entry is seen in the script as well as in the chapter. The format
+is defined in `registry_gate.py`.
+
 **What G3 refuses.** G3 creates the `gate-restricted` namespace, so it runs
 only against a kubectl context that starts with `kind-`. Any other context
 needs `ALLOW_CONTEXT=NAME`. It prints the context before it writes.
