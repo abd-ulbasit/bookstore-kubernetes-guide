@@ -261,6 +261,12 @@ INSPECT:
   [docs.docker.com/buildx/working-with-buildx](https://docs.docker.com/buildx/working-with-buildx/)).
 - An OCI registry the cluster can pull from (ECR, GHCR, Docker Hub).
 - `cosign` (Sigstore), used in step 2 to sign the image.
+- Your own egress address in `cluster_endpoint_public_access_cidrs` for
+  every `terraform plan`, `apply` and `destroy` on this tree. It has no
+  default. Put the line in a `terraform.tfvars` in the tree, which git
+  ignores and Terraform loads by itself, or export
+  `TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'`
+  (a documentation address; use yours).
 
 The Graviton NodePool definition is in
 [`../examples/bookstore-platform/terraform/karpenter-graviton.tf`](../examples/bookstore-platform/terraform/karpenter-graviton.tf).

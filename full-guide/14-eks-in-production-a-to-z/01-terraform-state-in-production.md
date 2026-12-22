@@ -211,6 +211,12 @@ engine runs on Kubernetes in
   to local state. If you've never run `terraform apply` against it,
   the migration step below is a no-op (Terraform just writes an empty
   state to S3 on the first init).
+- Your own egress address in `cluster_endpoint_public_access_cidrs` for
+  every `terraform plan`, `apply` and `destroy` on this tree. It has no
+  default. Put the line in a `terraform.tfvars` in the tree, which git
+  ignores and Terraform loads by itself, or export
+  `TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'`
+  (a documentation address; use yours).
 
 ### 1. Read what already exists
 

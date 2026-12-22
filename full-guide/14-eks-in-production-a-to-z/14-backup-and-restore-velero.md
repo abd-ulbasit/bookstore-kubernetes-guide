@@ -369,6 +369,12 @@ from a run.
   uses Velero 1.18.x, the app version of the chart `velero.tf` pins
   (`velero_chart_version` 12.2.2).
 - AWS CLI configured to inspect the S3 bucket + EC2 snapshots.
+- Your own egress address in `cluster_endpoint_public_access_cidrs` for
+  every `terraform plan`, `apply` and `destroy` on this tree. It has no
+  default. Put the line in a `terraform.tfvars` in the tree, which git
+  ignores and Terraform loads by itself, or export
+  `TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'`
+  (a documentation address; use yours).
 
 The Terraform shipping this is in
 [`../examples/bookstore-platform/terraform/velero.tf`](../examples/bookstore-platform/terraform/velero.tf).

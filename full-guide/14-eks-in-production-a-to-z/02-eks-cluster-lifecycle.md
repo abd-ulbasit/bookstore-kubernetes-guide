@@ -249,6 +249,12 @@ EKS practical:
 - `kubent` installed (`brew install kubent` on
   macOS, or download a binary from
   <https://github.com/doitintl/kube-no-trouble/releases>).
+- Your own egress address in `cluster_endpoint_public_access_cidrs` for
+  every `terraform plan`, `apply` and `destroy` on this tree. It has no
+  default. Put the line in a `terraform.tfvars` in the tree, which git
+  ignores and Terraform loads by itself, or export
+  `TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'`
+  (a documentation address; use yours).
 
 The scenario below walks through bumping the bookstore-platform tree
 from K8s 1.36 to 1.37, the tree's default (EKS has offered 1.37 in

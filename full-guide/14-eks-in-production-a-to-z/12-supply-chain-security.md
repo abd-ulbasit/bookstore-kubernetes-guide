@@ -310,6 +310,12 @@ SLSA BUILD LEVELS (v1.2):
   or download from <https://docs.sigstore.dev/cosign/system_config/installation/>.
 - `syft` CLI installed: `brew install syft` or
   <https://github.com/anchore/syft/releases>.
+- Your own egress address in `cluster_endpoint_public_access_cidrs` for
+  every `terraform plan`, `apply` and `destroy` on this tree. It has no
+  default. Put the line in a `terraform.tfvars` in the tree, which git
+  ignores and Terraform loads by itself, or export
+  `TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'`
+  (a documentation address; use yours).
 
 ### 1. Enable ECR enhanced scanning and immutable tags
 

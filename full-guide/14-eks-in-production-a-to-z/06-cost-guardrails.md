@@ -240,7 +240,7 @@ Cost of each:
 
 - The bookstore-platform tree applied; cluster reachable via `kubectl`.
 - Your own egress address in `cluster_endpoint_public_access_cidrs`. It has
-  no default and the plan refuses `0.0.0.0/0`. `example.tfvars` leaves the
+  no default and the plan refuses a prefix shorter than `/8`. `example.tfvars` leaves the
   line commented out, so export it before the commands below:
   `export TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'`
   (a documentation address; use yours).

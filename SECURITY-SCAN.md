@@ -241,26 +241,69 @@ gitleaks and TruffleHog over every commit (section 8). Local equivalent:
 
 ### 1.3) Misconfigurations: what the registry accepts, and why
 
-The accepted misconfigurations are all in the registry (section 0.2). The
-reasoning behind each category is here. The Security tab still lists them,
-because `security-scan.yml` runs Trivy without reading the registry.
+The accepted misconfigurations that have an exception are in the registry
+(section 0.2). The reasoning behind each category is here, followed by the
+low and medium rules that have no registry entry. The Security tab still lists
+all of them, because `security-scan.yml` runs Trivy without reading the
+registry.
+
+*Updated 2026-12-23. The counts column is still what the tab showed on
+2026-10-31. The RBAC row describes the file as it is now, and the rows added
+on this date have no 2026-10-31 count.*
 
 | Category | Open on `main`, 2026-10-31 | Status | Why |
 |---|---:|---|---|
-| **Platform RBAC roles** in `platform-base/01-rbac.yaml` | 12 (`KSV-0041` x2, `-0044` x1, `-0045` x3, `-0046` x4, `-0056` x2) | **Accepted, with the risk stated** | `bookstore-platform-admin` is the break-glass role: `*/*/*`, equivalent to `cluster-admin`. Its blast radius is set by the binding (a RoleBinding reaches one namespace, a ClusterRoleBinding the whole cluster) and by the human gate in 13.12, not by the rule. `bookstore-platform-operator` is also a wildcard for reads (`*/*` get/list/watch), which includes every Secret it is bound over. `tenant-admin` is the only non-wildcard one. The roles are introduced in [13.01](full-guide/13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md). *Corrected 2026-10-31: this row said "about 70". The earlier figure did not match the Security tab, which shows 12 for this file.* |
+| **Platform RBAC roles** in `platform-base/01-rbac.yaml` | 12 (`KSV-0041` x2, `-0044` x1, `-0045` x3, `-0046` x4, `-0056` x2) | **Accepted, with the risk stated** | `bookstore-platform-admin` is the break-glass role: `*/*/*`, equivalent to `cluster-admin`. Its blast radius is set by the binding and by the human gate in 13.12, not by the rule. `bookstore-platform-operator` reads everything, Secrets included, and no longer has any write on Secrets. `bookstore-platform-tenant-admin` now lists its verbs instead of `*`, which removed `impersonate` on ServiceAccounts; it reads the Secrets of its own namespace. Each binding sets the reach. The roles are introduced in [13.01](full-guide/13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md). *Changed 2026-12-23: on this file Trivy 0.76.1 now reports `KSV-0041` x1, `-0044` x1, `-0046` x4 and `-0056` x2, and no `KSV-0045`. Corrected 2026-10-31: this row said "about 70"; the tab showed 12 for this file.* |
 | **Operator manager role** (`KSV-0056`) | 1 | **Accepted** | Writes the Services of each `BookstoreTenant` it reconciles. No Secrets, no wildcards (header of `operator/config/rbac/role.yaml`, Part 08 ch.05). |
 | **Second-tenant Role** (`KSV-0053`, `KSV-0056`) | 2 | **Accepted** | A worked tenant Role, namespaced to `tenant-acme`, granting `pods/exec` and Services so the tenant can debug its own pods (08.04). |
 | **Backstage ConfigMap names secret keys** (`KSV-0109`) | 1 | **Accepted** | `bookstore-platform/backstage/app-config.yaml` (chapter [13.11](full-guide/13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md)) lists the Keycloak, GitHub App, Argo CD and PagerDuty secret keys, but every value is an `${ENV_VAR}` reference. External Secrets materialises them from the secret backend at runtime. *Corrected 2026-10-31: this row used to name a different chapter and say the file held an inline OIDC client secret. It does not.* |
 | **`KSV-0014` read-only root filesystem** (HIGH) | 15 | **Fixed on the rewrite branch** | The raw manifests, the Kustomize base, the Helm templates and one mesh example ran Postgres, RabbitMQ and the Jobs with a writable root. The branch gives them read-only roots and the `emptyDir` volumes they need, and the runtime gate (section 7) proves the workloads still start. The alerts close when the branch merges. |
 | **`KSV-0118` default security context** (HIGH) | 5 | **Fixed on the rewrite branch** | The two Part 01 teaching Pods now carry the full baseline (01.01). |
 | **`runAsNonRoot` missing** (`KSV-0012`) | 0 | **Fixed (was 2, accepted)** | The only two Pod specs without `runAsNonRoot` were the Part 00/01 teaching seeds, [`01-catalog-pod.yaml`](full-guide/examples/bookstore/raw-manifests/01-catalog-pod.yaml) and [`02-catalog-pod-sidecar.yaml`](full-guide/examples/bookstore/raw-manifests/02-catalog-pod-sidecar.yaml). Both now carry the full baseline, explained field by field in [01.01](full-guide/01-core-workloads/01-pods.md#baseline). They run in the `bookstore` namespace, which enforces `restricted`. [`check-runasnonroot.py`](.github/scripts/check-runasnonroot.py) checks 49 Pod specs across 33 sources (the raw manifests, the rendered Helm chart and all three Kustomize overlays) with an empty allowlist. |
+| **Reconciler, pipeline and tenant roles** (`KSV-0048`, `-0049`, `-0056`, `-0113`) | | **Accepted** | Each writes what it reconciles or reads named Secrets, mostly in one namespace (the operator manager and platform roles are ClusterRoles). One registry entry per file with its reason. |
+| **ConfigMaps that look like they hold secrets** (`KSV-0109`, `KSV-01010`) | | **False positives, read one by one** | `${ENV_VAR}` references, MkDocs and Grafana datasource configuration, and `isbn` test data. No credential. |
+| **Training workflow token** (`KSV-0036`) | | **Accepted** | The Argo executor writes a WorkflowTaskResult with it. |
 
-The remaining `KSV-*` alerts are low or medium. They are not accepted, they
-are not yet worked: `KSV-0039` and `KSV-0040` are an artefact of scanning one
-file at a time, `KSV-0020` and `KSV-0021` flag a UID or GID of 10000 or less
-on images that declare their own (Postgres at 999, for example), and
-`KSV-0125` flags images from outside a trusted-registry list. The gate G2 does
-not use them: it checks five (section 7).
+The rules below are low or medium and have no registry entry. The gate G2
+does not use them: it checks five (section 7).
+
+**`KSV-0039` and `KSV-0040` (LimitRange, ResourceQuota).** In Trivy 0.76.1
+these two checks test the document in front of them for LimitRange or
+ResourceQuota fields, so they fire on a Service, and on a file that does hold
+a LimitRange and a ResourceQuota. They say nothing about whether a namespace
+has either. The guide teaches both in Part 01 chapter 03.
+
+**`KSV-0125` (untrusted registry).** The check's built-in list is Azure
+Container Registry, Amazon ECR in a fixed set of regions and Google Container
+Registry. Every other image with a `/` in its name is flagged, which includes
+Docker Hub, `registry.k8s.io`, Quay and the guide's own `bookstore/*` and
+`bookstore-platform/*` images, which you build yourself. Which registries to
+trust is a decision for your platform; enforce it at admission. The
+third-party images in these findings are pinned by digest.
+
+**`DS-0026` (no HEALTHCHECK).** Kubernetes decides a container's health from
+the probes in the Pod spec, not from a `HEALTHCHECK` in the image. Adding one
+to these Dockerfiles would change nothing in a cluster.
+
+**`KSV-0011` (no CPU limit).** Each flagged container has a CPU request and a
+memory limit and leaves the CPU limit out. A CPU limit throttles a container
+even when the node has spare CPU (Part 06 chapter 06), so it is a choice to
+make from measurements. A namespace that needs one can set a default with a
+LimitRange.
+
+**`KSV-0020` and `KSV-0021` (UID or GID of 10000 or less).** The check wants a
+high ID so that a container's user cannot match a user on the node. The
+flagged containers run as the user their image was built for (Postgres, Redis,
+RabbitMQ, nginx, curl, Jupyter), or, in the mesh example, as 1337, Istio's
+proxy UID. The notebook and the two mesh containers set no group ID. All set
+`runAsNonRoot`, so none runs as root. The overlap with host users stays open.
+A user namespace (`hostUsers: false`) is the control for it, and these
+examples do not set one.
+
+**`KSV-0110` (default namespace).** Four manifests name no namespace, so that
+you choose one with `-n` or, for the kube-burner template, in the job file.
+The scanner reads that as `default`. The Karpenter smoke test did say
+`default` and now has its own restricted namespace.
 
 ---
 
@@ -292,23 +335,36 @@ On 2026-10-31 the Security tab showed, for Terraform, 12 critical (`AWS-0040`,
 > inside the vendored Karpenter submodule, upstream code this repo does not
 > configure; it is listed only so the table matches the Security tab.
 
-These are not in the registry because the guide does not suppress them: they
-are reported, not gated. A Terraform exception that the guide makes on purpose
-is a DEV default, and the next section says so for each.
+*Changed 2026-12-23.* The counts above are history. Since this date
+`AWS-0040`, `AWS-0041`, `AWS-0104`, `AWS-0178` and `AWS-0342` each have a
+registry entry, and 2.1 and 2.2 describe the trees as they are now.
 
-### 2.1) Critical findings: all documented as intentional
+### 2.1) Critical findings, accepted
 
-| Rule | File:Line | Status | Why |
-|---|---|---|---|
-| `AVD-AWS-0040` Public cluster access enabled | `main.tf:70` | **Accepted (DEV default; production override documented)** | `cluster_endpoint_public_access = true` is the default for the DEV example so a reader can `kubectl` from their laptop without a bastion. The variable is gated, and the chapter teaches `cluster_endpoint_public_access = false` for production. |
-| `AVD-AWS-0041` Cluster public CIDR `0.0.0.0/0` | `main.tf:71` | **Accepted (DEV default; production override documented)** | Paired with AVD-0040. `cluster_endpoint_public_access_cidrs` defaults to `["0.0.0.0/0"]` for the DEV example. In production, scope it to the operator egress CIDR. Since 2026-10-24 a variable validation refuses this open default when `tags.Environment` is `prod` or `production`, so the override is enforced at plan time and not only taught. |
-| `AVD-AWS-0104` Security group egress to internet | `node_groups.tf:247` | **Accepted** | Worker nodes egress to the internet for ECR image pulls and EKS addon delivery. The alternative is a private cluster with VPC endpoints for ECR-API, ECR-DKR and S3, covered in 14.08 (`var.enable_vpc_endpoints = true`). |
+All are raised inside the downloaded `terraform-aws-modules` source, because of
+inputs the trees pass.
 
-### 2.2) Medium finding: tracked
+| Rule | Why it stays |
+|---|---|
+| `AWS-0040` public endpoint | DEV keeps a public API endpoint so you can run `kubectl` and `terraform` without a VPN. Production turns it off. |
+| `AWS-0041` public CIDR | The single-region and multi-region trees have no default range. You give your own, and a prefix shorter than `/8` (`0.0.0.0/0`, `::/0`) is refused unless `allow_public_endpoint_from_any_address` is set, which a stack tagged `prod` or `production` cannot use. The 10.09 module refuses `0.0.0.0/0` only. Trivy flags any public range, and reads an empty default as `0.0.0.0/0`. |
+| `AWS-0104` node egress | Nodes pull images and call AWS APIs through NAT. Narrowing egress needs VPC endpoints, which the single-region tree builds only with `enable_vpc_endpoints` set (14.08), and mirrored registries, which no tree builds. |
 
-| Rule | File:Line | Status |
-|---|---|---|
-| `AVD-AWS-0178` VPC Flow Logs not enabled | `main.tf:28` | **Tracked.** Add a `var.enable_vpc_flow_logs = false` default-off variable per the var-gating convention. |
+### 2.2) Medium findings
+
+`AWS-0178`, accepted: in the single-region and multi-region trees, VPC Flow
+Logs are on for a stack tagged `prod` or `production` and off for DEV, because
+they cost money per gigabyte. `AWS-0342`, accepted: Karpenter's `iam:PassRole`
+names the node role and requires `iam:PassedToService` to be EC2.
+
+Still open, not fixed and not accepted:
+
+- The 10.09 authoring module has no flow log input, so `AWS-0178` on it has
+  no production path. Adding one changes the module the 10.09 lab records.
+  The `AWS-0178` registry entry covers the path and says this.
+- `GCP-0029`, `GCP-0054`, `GCP-0075` and `GCP-0076` in `examples/gke`. 10.11
+  prints them as recorded scan output, so changing the tree needs that lab to
+  be run again. `GCP-0029` and `GCP-0076` (subnet flow logs) have a small fix.
 
 ### 2.3) `terraform-account-baseline`: clean
 
@@ -382,8 +438,8 @@ content. They are documented once here rather than triaged on each scan:
    read "permissive examples are flagged as security teaching artifacts" and
    let any chapter keep them.*
 2. **DEV defaults are not production defaults.** Several Terraform variables
-   default to the demo-friendly value (public cluster endpoint, broad node
-   egress) so a reader can apply the tree to a sandbox account and reach the
+   default to the demo-friendly value (a public cluster endpoint limited to
+   your own range, broad node egress) so a reader can apply the tree to a sandbox account and reach the
    cluster. The chapter for each one teaches the production override. A
    scanner flagging the DEV default is correct. What is accepted is that the
    demo and the production path differ on purpose.
