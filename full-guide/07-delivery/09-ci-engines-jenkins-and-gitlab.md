@@ -6,7 +6,7 @@
 > `.gitlab-ci.yml` can ask for things that the cluster should refuse.
 
 **Estimated time:** about 95 min read (an estimate from the length) · about 10
-min hands-on for Parts A and B (the recorded run took 466 s) · Part C is
+min hands-on for Parts A and B (the recorded run took 506 s) · Part C is
 runner evidence only (502 s on a 4 vCPU runner with about 16 GiB)
 
 **Tier:** A, kind on your machine for Parts A and B. Part C needs more memory
@@ -312,8 +312,8 @@ size, and set `runners.jobNamespace` to a namespace of its own.
 ### An agent Pod for one build (Mermaid)
 
 Jenkins' Kubernetes plugin creates one Pod for each agent and deletes it after
-the build. In the lab, one build ran that way. The agent Pod was Pending at 5
-seconds and Running at 13 seconds. The build reported SUCCESS after 92
+the build. In the lab, one build ran that way. The agent Pod was Pending at 8
+seconds and Running at 17 seconds. The build reported SUCCESS after 110
 seconds. The Pod was gone afterwards.
 
 The diagram shows the lifecycle. The `jnlp` container is the agent. Its name
@@ -430,12 +430,12 @@ script runs a command inside a helper function, from the script.
 - **A kind node is a container.** Each kind node is a Docker container that
   shares the host's kernel. The memory figures below are for those containers,
   not for virtual machines.
-- **Memory, Part A.** After two builds, the controller had 564 MiB of
-  anonymous memory and 856 MiB in `memory.current`. Its `memory.peak` was 862
+- **Memory, Part A.** After two builds, the controller had 580 MiB of
+  anonymous memory and 878 MiB in `memory.current`. Its `memory.peak` was 885
   MiB, which counts page cache. The agent containers' anonymous peaks are
-  those of build 1 only: 81 MiB for `jnlp`, 538 MiB for `go` and 629 MiB for
-  `buildkit`. The node container's highest sample was 2373 MiB and it stood at
-  1.405 GiB at the end. The whole script took 466 seconds.
+  those of build 1 only: 76 MiB for `jnlp`, 696 MiB for `go` and 472 MiB for
+  `buildkit`. The node container's highest sample was 2300 MiB and it stood at
+  1.427 GiB at the end. The whole script took 506 seconds.
 - **Memory, Part C.** The GitLab CE container held 2.53 GiB when it became
   ready. After the pipeline ran, it used 2396 MiB of anonymous memory, with a
   `memory.peak` of 3912 MiB that includes page cache. This
@@ -444,9 +444,9 @@ script runs a command inside a helper function, from the script.
   on a host that does not report its available memory in `/proc/meminfo`.
   GitLab's [install requirements][r7] list 8 vCPU and 16 GB as the baseline
   for a single node. The whole Part C script took 502 seconds.
-- **What did not work the first time.** Parts A and B were recorded eleven
+- **What did not work the first time.** Parts A and B were recorded twelve
   times, and Part C eight times, and the last recording of each is the one this
-  chapter quotes. The admission policy of step 11 came with the last four
+  chapter quotes. The admission policy of step 11 came with the last five
   recordings of Parts A and B; one earlier attempt did not start, because it
   was given no cluster and the script refuses to run without a kind context. The
   list below is from the earlier ones.
@@ -520,7 +520,7 @@ helm version --template '{{.Version}}{{"\n"}}'
 <!-- gate: output -->
 ```
 NAME                      STATUS   ROLES           AGE   VERSION
-bookstore-control-plane   Ready    control-plane   39s   v1.37.0
+bookstore-control-plane   Ready    control-plane   38s   v1.37.0
 ```
 
 <!-- gate: output -->
@@ -556,16 +556,17 @@ Three namespaces hold the lab. The controller and the registry run at
 because the rootless builder needs an unconfined seccomp profile and
 `restricted` refuses one. The `baseline` level stays on for audit and warn, so
 the Pod's violation is still printed. The exception is recorded in
-[`security/namespace-exceptions.yaml`][r9], which lists every
-namespace the guide lowers below `restricted`. The entry for `p07-09-builds`
-says that the policy of step 11 holds every container in the namespace to
-`baseline`, that only the container named `buildkit` with the pinned image
-digest is excepted, that the policy does not limit what that container runs,
-and that a second policy refuses an `enforce=privileged` label on other
-namespaces. The entry also says what the policy does not check: the command,
-the node name, the ServiceAccount name, the image of the other containers and
-volume types other than `hostPath`. It acts on new and updated Pods only, and
-it is a CEL copy of baseline that can drift.
+[`security/namespace-exceptions.yaml`][r9], which lists every namespace the
+guide lowers below `restricted`. Step 11 adds a second entry, for the probe
+namespace `p07-09-old`. The entry for `p07-09-builds` says that the policy of
+step 11 holds every container in the namespace to `baseline`, that only the
+container named `buildkit` with the pinned image digest is excepted, that the
+policy does not limit what that container runs, and that a second policy
+refuses an `enforce=privileged` label on other namespaces. The entry also says
+what the policy does not check: the command, the node name, the ServiceAccount
+name, the image of the other containers and volume types other than
+`hostPath`. It acts on new and updated Pods only, and it is a CEL copy of
+baseline that can drift.
 [Chapter 05.09][r10] explains how that registry is kept honest.
 
 ```yaml
@@ -678,9 +679,9 @@ namespace/p07-09-builds created
 <!-- gate: output -->
 ```
 NAME              STATUS   AGE   ENFORCE      WARN
-p07-09-jenkins    Active   0s    restricted   restricted
-p07-09-registry   Active   0s    restricted   restricted
-p07-09-builds     Active   0s    privileged   baseline
+p07-09-jenkins    Active   1s    restricted   restricted
+p07-09-registry   Active   1s    restricted   restricted
+p07-09-builds     Active   1s    privileged   baseline
 ```
 
 The registry is a single-replica Deployment at `restricted`, with the same
@@ -1011,7 +1012,7 @@ Four points about it:
   memory limit. The footprint section measures the controller under that limit.
 - The startup probe allows 60 attempts ten seconds apart, which is ten
   minutes, against the chart's two. This is a precaution. On the runner the
-  install returned 45 seconds after it started, so the raise was not needed
+  install returned 47 seconds after it started, so the raise was not needed
   in the recorded run.
 - `agent.namespace` tells the chart where agent Pods run. The chart then
   creates a Role named `schedule-agents` in that namespace and binds it to the
@@ -1057,15 +1058,15 @@ STATUS: deployed
 REVISION: 1
 ```
 
-The `helm` command returned 45 seconds after the install started.
+The `helm` command returned 47 seconds after the install started.
 
 <!-- gate: output -->
 ```
 NAME              READY   STATUS    RESTARTS   AGE
-pod/j-jenkins-0   2/2     Running   0          47s
+pod/j-jenkins-0   2/2     Running   0          49s
 
 NAME                              STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
-persistentvolumeclaim/j-jenkins   Bound    pvc-592be9ad-ade7-4351-a92d-7183af3b43a4   2Gi        RWO            standard       <unset>                 47s
+persistentvolumeclaim/j-jenkins   Bound    pvc-24aeb8c1-dbb1-4dc8-98c7-d3856be32f52   2Gi        RWO            standard       <unset>                 49s
 ```
 
 <!-- gate: output -->
@@ -1124,7 +1125,7 @@ jcurl "$J/pluginManager/api/json?depth=1&tree=plugins[shortName,version]" | jq -
 configuration-as-code:2160.v83dd55ee0c65
 credentials:1526.v40935b_b_7199d
 git:5.11.1
-installed plugins: 70
+installed plugins: 72
 job-dsl:3759.v91c1108cc4dd
 kubernetes:4568.v451eb_61b_83ea_
 workflow-aggregator:608.v67378e9d3db_1
@@ -1159,7 +1160,7 @@ The controller is up and configured. The build, the image it pushes and the
 digest check come next. The builder itself is covered in chapter
 [07.08](08-image-builds-and-registry-operations.md).
 
-[r1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51020317498
+[r1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51041497859
 [r2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50898273244
 [r3]: ../examples/security-lab/labs/07-09.sh
 [r4]: ../examples/security-lab/evidence/07-09.txt
@@ -1511,15 +1512,15 @@ captured output.
 ```text
 trigger: HTTP 201
 
-t=5s agent Pods in p07-09-builds: catalog-ci-1-gbv66-xvjlf-n9shc Pending
-t=13s agent Pods in p07-09-builds: catalog-ci-1-gbv66-xvjlf-n9shc Running
-build 1 finished: SUCCESS after 92 seconds
-memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp 81 MiB, go 538 MiB, buildkit 629 MiB
-the kind node container (docker stats working set), highest sample while the agent Pod ran: 2373 MiB
+t=8s agent Pods in p07-09-builds: catalog-ci-1-1p1nh-sdqp3-hwqph Pending
+t=17s agent Pods in p07-09-builds: catalog-ci-1-1p1nh-sdqp3-hwqph Running
+build 1 finished: SUCCESS after 110 seconds
+memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp 76 MiB, go 696 MiB, buildkit 472 MiB
+the kind node container (docker stats working set), highest sample while the agent Pod ran: 2300 MiB
 ```
 
-The Pod was Pending at 5 seconds and Running at 13 seconds. The build finished
-with SUCCESS after 92 seconds. The agent Pod was gone afterwards. The builds
+The Pod was Pending at 8 seconds and Running at 17 seconds. The build finished
+with SUCCESS after 110 seconds. The agent Pod was gone afterwards. The builds
 namespace held no Pods at the next check:
 
 ```bash
@@ -1544,12 +1545,12 @@ grep -E 'checked out|^\[Pipeline\] \{ \(|ok[[:space:]]+github|coverage:|built: s
 + git log -1 --format=checked out %h
 checked out 9785fb0
 [Pipeline] { (test)
-ok      github.com/bookstore/catalog    0.005s  coverage: 6.2% of statements
+ok      github.com/bookstore/catalog    0.006s  coverage: 6.2% of statements
 [Pipeline] { (build and push)
-+ echo 'built: sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fdd6bf5bdcf9cd'
-built: sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fdd6bf5bdcf9cd
++ echo 'built: sha256:abc0b1c556153f340668bb4ffe1d7c8c63ec675fd6ec1da75604a29ee86f6105'
+built: sha256:abc0b1c556153f340668bb4ffe1d7c8c63ec675fd6ec1da75604a29ee86f6105
 [Pipeline] { (record the digest)
-registry says: sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fdd6bf5bdcf9cd
+registry says: sha256:abc0b1c556153f340668bb4ffe1d7c8c63ec675fd6ec1da75604a29ee86f6105
 Finished: SUCCESS
 ```
 
@@ -1561,11 +1562,11 @@ the pipeline.
 The memory figures come from a sampling method, and they are not a measurement
 of the whole node. For each container of the agent Pod, the lab read anonymous
 memory every few seconds and kept the highest sample. The three highs are jnlp
-81 MiB, go 538 MiB and buildkit 629 MiB. Their sum is 1248 MiB. Each high can
+76 MiB, go 696 MiB and buildkit 472 MiB. Their sum is 1244 MiB. Each high can
 come from a different sample, so the sum is an upper bound on the Pod's
 anonymous memory at any one moment. It is not a peak that was measured at
-once. The bound is 1248 MiB, about 1.2 GiB. The node container's working set
-peaked at 2373 MiB, and that number covers the whole kind node, with the
+once. The bound is 1244 MiB, about 1.2 GiB. The node container's working set
+peaked at 2300 MiB, and that number covers the whole kind node, with the
 control plane, the controller and the registry in it, so it says nothing about
 the agent alone.
 
@@ -1583,9 +1584,9 @@ curl -s -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/bookstore/c
 
 <!-- gate: output -->
 ```text
-artifact digest.txt: sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fdd6bf5bdcf9cd
+artifact digest.txt: sha256:abc0b1c556153f340668bb4ffe1d7c8c63ec675fd6ec1da75604a29ee86f6105
 # ...
-registry manifest:   sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fdd6bf5bdcf9cd
+registry manifest:   sha256:abc0b1c556153f340668bb4ffe1d7c8c63ec675fd6ec1da75604a29ee86f6105
 # ...
 {"repositories":["bookstore/catalog"]}
 # ...
@@ -1593,7 +1594,7 @@ registry manifest:   sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fd
 check: the artifact and the registry agree on one digest: ok
 ```
 
-Both digests are `sha256:452b509d7dac...`, and they are equal in full. The
+Both digests are `sha256:abc0b1c55615...`, and they are equal in full. The
 catalog holds one repository and the tag list holds the one tag, `b1`, which
 is build 1. The password is read from a file in the lab and is never printed.
 The console masks a secret value wherever it appears in build output. In the
@@ -1650,15 +1651,36 @@ Before it applies the policy, the lab sets up three things that the probes
 need later. This is the lab's work, not yours. A Pod named `legacy` asks for
 `hostPID`, so that the lab can show what the policy does to a Pod that was
 there before it. Two namespaces are for the namespace policy: `p07-09-other`
-has no Pod Security level, and `p07-09-old` is already `privileged`. The level
-of each comes from an argument of the lab's `ns_json` function and not from a
-literal label, so that the registry of exceptions lists only the one namespace
-this chapter registers. The exit trap deletes both.
+has no Pod Security level, and `p07-09-old` is already `privileged`.
+
+A probe namespace above `restricted` is still a namespace above `restricted`.
+The guide's rule is that every one has an entry in the registry of exceptions
+with a reason and an expiry, so `p07-09-old` gets what `p07-09-builds` has: a
+manifest with a literal `enforce: privileged` label, which the registry gate
+can read, and an entry in
+[`security/namespace-exceptions.yaml`][r9]. The entry says that the namespace
+exists only for the probes, holds no Pods, and is deleted when the lab ends.
+An earlier version of this lab built `p07-09-old` with a helper whose level
+was an argument, so that the gate saw no label and the registry listed only
+`p07-09-builds`. That kept a privileged namespace out of the control, and the
+lab no longer does it. `p07-09-other` has no level above `restricted` and needs
+no entry. The lab's `ns_json` function builds it, with an empty level. The same
+function is also given `privileged` for dry-run requests that the policy must
+refuse, which create nothing. The exit trap deletes both namespaces.
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p07-09-old
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+```
 
 ```bash
 kubectl apply -f legacy.yaml 2>&1 | grep -v '^Warning'
 ns_json p07-09-other "" | kubectl create -f -
-ns_json p07-09-old privileged | kubectl create -f -
+kubectl create -f old-ns.yaml
 ```
 
 <!-- gate: output -->
@@ -2352,11 +2374,11 @@ pod "target2" deleted from p07-09-builds namespace
 ```text
 trigger: HTTP 201
 # ...
-t=0s agent Pods in p07-09-builds: catalog-ci-2-hrnsf-0p51h-nskmj Running
-build 2 finished: SUCCESS after 85 seconds
+t=0s agent Pods in p07-09-builds: catalog-ci-2-czkmp-l9bt5-15spn Running
+build 2 finished: SUCCESS after 92 seconds
 ```
 
-The build ran with the policy in force and finished with SUCCESS after 85
+The build ran with the policy in force and finished with SUCCESS after 92
 seconds. The console shows the same stages as build 1, and the registry agrees
 with the build on build 2's own digest:
 
@@ -2368,10 +2390,10 @@ grep -E 'checked out|ok[[:space:]]+github|built: sha256|registry says|Finished:'
 ```text
 + git log -1 --format=checked out %h
 checked out 9785fb0
-ok      github.com/bookstore/catalog    0.005s  coverage: 6.2% of statements
-+ echo 'built: sha256:32f51fc5a8045e25dc9c78657ddda3c6898ed0f013e439da857984238992c2dd'
-built: sha256:32f51fc5a8045e25dc9c78657ddda3c6898ed0f013e439da857984238992c2dd
-registry says: sha256:32f51fc5a8045e25dc9c78657ddda3c6898ed0f013e439da857984238992c2dd
+ok      github.com/bookstore/catalog    0.006s  coverage: 6.2% of statements
++ echo 'built: sha256:6e287a59b358dac01aed8767584d8b49360b54edd175c9494fb4bf621d01f0ad'
+built: sha256:6e287a59b358dac01aed8767584d8b49360b54edd175c9494fb4bf621d01f0ad
+registry says: sha256:6e287a59b358dac01aed8767584d8b49360b54edd175c9494fb4bf621d01f0ad
 Finished: SUCCESS
 ```
 
@@ -2400,7 +2422,7 @@ that the policy was in force when it was created, and that build 2 succeeded:
 
 <!-- gate: output -->
 ```text
-agent Pod of build 2 created: 2026-12-22T09:33:24Z; policy binding created: 2026-12-22T09:32:59Z
+agent Pod of build 2 created: 2026-12-22T11:21:06Z; policy binding created: 2026-12-22T11:20:38Z
 check: build 2 succeeded: ok
 check: the agent Pod of build 2 was created after the policy: ok
 ```
@@ -2531,7 +2553,7 @@ The first is plugin pinning. Jenkins plugins update on their own schedule, and
 a plugin update can change how a build behaves. The "pinned plugins" feature
 that once held a plugin at a version was removed in Jenkins 2.0. Instead the
 chart lists the plugins it installs under `controller.installPlugins`, with a
-version on each, and the lab's controller came up with 70 plugins from five
+version on each, and the lab's controller came up with 72 plugins from five
 pins. Pin the plugins you use, commit the resolved list, and upgrade the chart
 and the pins together, so a chart upgrade cannot move a plugin without a
 review. The [plugin management
@@ -2542,7 +2564,7 @@ The second is the backup. Jenkins keeps its state in `$JENKINS_HOME`: the
 jobs, the configuration and the secrets. The lab archived `config.xml`, `jobs`
 and `secrets` from the controller's home, and then listed the archive. It
 holds the job's `config.xml`, the job's first build record, and the two files
-that decrypt the credentials. The archive is 47812 bytes.
+that decrypt the credentials. The archive is 47959 bytes.
 
 ```bash
 kubectl -n p07-09-jenkins exec j-jenkins-0 -c jenkins -- tar -czf - -C /var/jenkins_home config.xml jobs secrets > jenkins-home.tgz
@@ -2551,7 +2573,7 @@ ls -l jenkins-home.tgz | awk '{print "backup bytes: " $5}'
 
 <!-- gate: output -->
 ```text
-backup bytes: 47812
+backup bytes: 47959
 ```
 
 ```bash
@@ -2834,8 +2856,8 @@ gitlab-ci-local --version
 
 <!-- gate: output -->
 ```
-parsing and downloads finished in 64 ms.
-json schema validated in 252 ms
+parsing and downloads finished in 76 ms.
+json schema validated in 270 ms
 name             description  stage   when        allow_failure  environment  needs
 dockerfile-lint               verify  on_success  false                       []
 secrets                       verify  on_success  false                       []
@@ -2865,37 +2887,37 @@ grep -E 'starting|finished|PASS|FAIL|coverage:|catalog: OK|no leaks' gcl-run.txt
 
 <!-- gate: output -->
 ```
-gitlab-ci-local exit code 0 after 106 seconds
+gitlab-ci-local exit code 0 after 117 seconds
 ```
 
 <!-- gate: output -->
 ```
-parsing and downloads finished in 63 ms.
-dockerfile-lint starting ghcr.io/hadolint/hadolint@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 (verify)
+parsing and downloads finished in 69 ms.
 secrets         starting ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f (verify)
-secrets         > 9:35AM INF no leaks found
-dockerfile-lint finished in 5.8 s
-secrets         finished in 5.84 s
+dockerfile-lint starting ghcr.io/hadolint/hadolint@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 (verify)
+secrets         > 11:23AM INF no leaks found
+dockerfile-lint finished in 6.25 s
+secrets         finished in 6.28 s
 vet             starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (verify)
-vet             finished in 34 s
+vet             finished in 37 s
 unit            starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (test)
-unit            > ok    github.com/bookstore/catalog    0.017s  coverage: 6.2% of statements
-unit            finished in 31 s
+unit            > ok    github.com/bookstore/catalog    0.007s  coverage: 6.2% of statements
+unit            finished in 35 s
 build           starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (build)
-build           finished in 27 s
+build           finished in 29 s
 smoke           starting alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 (build)
 smoke           > dist/catalog: OK
-smoke           finished in 5.51 s
+smoke           finished in 5.91 s
  PASS  dockerfile-lint
  PASS  secrets        
  PASS  vet            
  PASS  unit            6.2% coverage
  PASS  build          
  PASS  smoke          
-pipeline finished in 1.77 min
+pipeline finished in 1.94 min
 ```
 
-The exit code was 0 after 106 seconds, and the tool reported 1.77 minutes.
+The exit code was 0 after 117 seconds, and the tool reported 1.94 minutes.
 Six jobs ran and passed. The two scanners started together and finished
 within a second of each other. `vet` also has `needs: []`, so it was ready at
 the start, and it waited for a free slot, not for another job, because the
@@ -2934,7 +2956,7 @@ coverage.txt
 <!-- gate: output -->
 ```
 deploy-staging $ echo "would roll $CI_COMMIT_SHORT_SHA out to $CI_ENVIRONMENT_NAME"
-deploy-staging > would roll b21fc036 out to staging
+deploy-staging > would roll 1e98e008 out to staging
  PASS  deploy-staging
 ```
 
@@ -2963,8 +2985,8 @@ downstream:
 <!-- gate: output -->
 ```
  WARN  The job: `downstream` will be no-op. Multi-project pipeline is not supported by gitlab-ci-local
-parsing and downloads finished in 43 ms.
-json schema validated in 244 ms
+parsing and downloads finished in 44 ms.
+json schema validated in 274 ms
 name        description  stage   when        allow_failure  environment  needs
 downstream               deploy  on_success  false                     
 ```
@@ -3996,13 +4018,13 @@ against, so that is where the boundary has to sit.
 > more. A single controller is simpler to back up
 > and to upgrade, and the lab's measurements apply to one. The controller's
 > memory on the lab run was set with `-Xms256m -Xmx768m` and a 1536 Mi limit.
-> The peak was 862 MiB with page cache counted, after two builds. Measure
+> The peak was 885 MiB with page cache counted, after two builds. Measure
 > yours before you size it.
 
 > **In production:** size runner concurrency from measured memory, not from
 > the number of cores. In the lab the anonymous memory peaks of the agent
-> containers were 81 MiB for `jnlp`, 538 MiB for `go` and 629 MiB for
-> `buildkit`. The kind node container's highest sample was 2373 MiB. Set the
+> containers were 76 MiB for `jnlp`, 696 MiB for `go` and 472 MiB for
+> `buildkit`. The kind node container's highest sample was 2300 MiB. Set the
 > namespace's ResourceQuota and the job limits to hold the peak of every job
 > that can run at once, so one job cannot take the node.
 
