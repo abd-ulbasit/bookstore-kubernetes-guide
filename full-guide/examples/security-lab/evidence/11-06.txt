@@ -674,9 +674,12 @@ clusters of this lab left:                            0
 # 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory, Docker
 # 29.4.2), not the lab host, through the workflow lab-on-runner.yml. The harness
 # header reads "Runner recording" and gives the run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50897273320 (attempt 1).
-# The runner committed the files on a temporary branch (commit 26138869661e,
-# deleted after the run). The script is unchanged since this run.
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50992937581 (attempt 1).
+# The runner committed the files on a temporary branch (commit e1625496a2b1,
+# deleted after the run). The run did not record a script hash. The script file
+# in the repository has the SHA-256
+# ea39151e327114fcdeddf4fb0467f9f57b71b6356a799da9d0f471308a1bb17e, and it was
+# not edited between starting the run and committing it.
 # Two kind clusters, p11-06-cell-a and p11-06-cell-b, one control-plane node
 # each, kind v0.33.0, node image kindest/node:v1.37.0 pinned by digest
 # (Kubernetes v1.37.0), kubectl v1.37.2, the default CNI and kube-proxy (no
@@ -951,22 +954,22 @@ tenant=t4 upstream=cell_b code=200 flags=- detail=via_upstream
 tenant=t2 upstream=cell_b code=200 flags=- detail=via_upstream
 
 ## step 10p: the footprint of both cells and the router
-$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p11-06-')
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep -E '^p11-06-(cell-|router$)')
 NAME                          MEM USAGE / LIMIT
 p11-06-router                 15.88MiB / 256MiB
-p11-06-cell-b-control-plane   476.7MiB / 15.61GiB
-p11-06-cell-a-control-plane   550.6MiB / 15.61GiB
+p11-06-cell-b-control-plane   488.6MiB / 15.61GiB
+p11-06-cell-a-control-plane   568.5MiB / 15.61GiB
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=30
-full avg10=0.00 avg60=0.00 avg300=0.00 total=19
+some avg10=0.00 avg60=0.00 avg300=0.00 total=2049
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1861
 
 ## step 10q: delete the router and both cells, then check the host for what they left behind
 $ docker rm -f $ROUTER
 kind delete cluster --name $CA 2>&1 | grep -E 'Deleted|Deleting'
 kind delete cluster --name $CB 2>&1 | grep -E 'Deleted|Deleting'
-echo "containers left: $(docker ps -a --format '{{.Names}}' | grep -c '^p11-06-')"
-echo "clusters of this lab left: $(kind get clusters 2>/dev/null | grep -c '^p11-06-')"
+echo "containers left: $(docker ps -a --format '{{.Names}}' | grep -cE '^p11-06-(cell-|router$)')"
+echo "clusters of this lab left: $(kind get clusters 2>/dev/null | grep -c '^p11-06-cell-')"
 p11-06-router
 Deleting cluster "p11-06-cell-a" ...
 Deleted nodes: ["p11-06-cell-a-control-plane"]

@@ -29,9 +29,9 @@
 # each has --unsafe-no-fsync: these clusters are disposable. Every workload
 # runs in the namespace p11-06-cell, labelled restricted, with the baseline
 # fields, a default-deny NetworkPolicy and one allow from the kind network. The
-# router runs as the caller's non-root user, with a read-only root filesystem,
-# all capabilities dropped and a memory limit, and publishes its port on the
-# loopback address only. The x-tenant header is trusted as sent: that is a
+# router runs as the caller's own user, so the script refuses to run as root,
+# and it runs with a read-only root filesystem, all capabilities dropped and a
+# memory limit, and publishes its port on the loopback address only. The x-tenant header is trusted as sent: that is a
 # stand-in for the partition key a real router takes from a token or a host
 # name, and the router has no TLS. The lab router is not a pattern to copy for
 # an exposed endpoint. Everything is deleted at the end and on exit. Nothing
@@ -71,6 +71,7 @@ PSA="$REPO/full-guide/examples/security-lab/kind/pod-security-admission.yaml"
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
+[ "$(id -u)" != 0 ] || { echo "refusing to run as root: the router runs as the caller, and it must not be root" >&2; exit 2; }
 for t in curl python3; do command -v $t >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
 # Pre-flight, before anything is created: refuse if a name of this lab exists.
 for c in $CA-control-plane $CB-control-plane $ROUTER; do
@@ -629,7 +630,7 @@ CMD
 
 echo '## step 10p: the footprint of both cells and the router'
 run <<'CMD'
-docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p11-06-')
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep -E '^p11-06-(cell-|router$)')
 CMD
 run <<'CMD'
 cat /proc/pressure/memory
@@ -640,8 +641,8 @@ run <<'CMD'
 docker rm -f $ROUTER
 kind delete cluster --name $CA 2>&1 | grep -E 'Deleted|Deleting'
 kind delete cluster --name $CB 2>&1 | grep -E 'Deleted|Deleting'
-echo "containers left: $(docker ps -a --format '{{.Names}}' | grep -c '^p11-06-')"
-echo "clusters of this lab left: $(kind get clusters 2>/dev/null | grep -c '^p11-06-')"
+echo "containers left: $(docker ps -a --format '{{.Names}}' | grep -cE '^p11-06-(cell-|router$)')"
+echo "clusters of this lab left: $(kind get clusters 2>/dev/null | grep -c '^p11-06-cell-')"
 CMD
 router_made=0
 echo '## done'
