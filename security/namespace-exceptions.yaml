@@ -727,13 +727,14 @@ exceptions:
       Scenario 26 of the troubleshooting gauntlet (appendix G) installs the
       Kubernetes example DRA driver, as 12.11 does (see p12-11-dra-driver). Its
       kubelet plugin runs as root and mounts hostPath volumes from the kubelet's
-      directories, which baseline forbids and restricted forbids with root, so
-      only privileged admits it. The harness sets the chart's privileged
-      container setting off, turns allowPrivilegeEscalation off, drops every
-      capability and uses the RuntimeDefault seccomp profile. The namespace
-      holds only that DaemonSet, audit and warn stay at restricted, and the
-      Pod that asks for a device runs in the restricted namespace g-s26. The
-      gauntlet runs on its own kind cluster, which its teardown deletes.
+      directories. Baseline forbids hostPath volumes and restricted forbids
+      them and root, so only privileged admits it. The harness sets the
+      chart's privileged container setting off, turns allowPrivilegeEscalation
+      off, drops every capability and uses the RuntimeDefault seccomp profile.
+      The namespace holds only that DaemonSet, audit and warn stay at
+      restricted, and the Pod that asks for a device runs in the restricted
+      namespace g-s26. The gauntlet runs on its own kind cluster, which its
+      teardown deletes.
     upstream: https://github.com/kubernetes-sigs/dra-example-driver/blob/v0.5.0/deployments/helm/dra-example-driver/values.yaml
     chapter: 12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md
     expires: 2027-11-30
