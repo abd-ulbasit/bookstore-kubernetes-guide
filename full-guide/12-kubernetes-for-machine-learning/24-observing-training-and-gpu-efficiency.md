@@ -25,7 +25,8 @@ runner job took 13 minutes)
   network, a starved loader (on every rank or on one), or a hang
 - name the control for each threat this kind of watching adds
 - say why a counter that stops on every rank is a hang and not a slow rank,
-  and why a hang that keeps its metrics thread alive raises only one alert
+  and why a hang that keeps its metrics thread alive leaves no alert that
+  names a rank
 - read a promtool unit test, and say why a job with no ranks left needs an
   alert of its own
 - say what a GPU utilisation figure measures, and which fields say more
@@ -100,9 +101,16 @@ Read the phases per rank, and match the shape to a cause:
 - **Hang.** The step counter stops on every rank. No phase is large, because
   nothing moves.
 
-The lab's slow-node run shows the first shape: rank 1's compute per step rose
-about four times and the other ranks' communicate share rose to about 0.77
+The lab's slow-node run shows the first shape: rank 1's compute went from
+0.079 to 0.226 s per step, about 3.8 times its peers' 0.06 s, and the other
+ranks' communicate share rose to about 0.77. The peers' own compute fell from
+0.079 to 0.06 s. That is an inference, not a measurement: the node has 4 vCPUs,
+and rank 1, throttled to 250m, stopped competing with its peers for them
 (see [Telling the faults apart](#telling-the-faults-apart)).
+
+These phases are timed with host clocks on a CPU in the lab. On a GPU the
+timers and the overlap of communication with compute change what each phase
+means (see [The GPU forms of the same faults](#the-gpu-forms-of-the-same-faults)).
 
 Goodput and MFU are defined in [12.21][c1221] and [12.22][c1222] and are not
 repeated here.
@@ -123,7 +131,7 @@ row is a way the watching can become the weak point.
 | Prometheus accepts connections from any Pod | Its policy has no ingress rule. The lab reaches it with `kubectl port-forward`, which runs inside the Pod's own network namespace and is not filtered by the policy | [02.06][c0206] |
 | A workload that runs as the `default` ServiceAccount inherits whatever is bound to it | The ranks and the GPU Pods run as a ServiceAccount `train` with no token (step 5) | [01.01](../01-core-workloads/01-pods.md#baseline) |
 | A Pod is given `NET_ADMIN` so it can inject network faults | Faults run from the node, not from a Pod. Pod capabilities stay empty (`drop: ["ALL"]`), and lab step 11 prints them. `docker exec` on a node runs as root on that machine, so the node is the boundary | [19.03][c1903] |
-| Unbounded labels exhaust Prometheus | Rank and phase are the only labels on the step series. No Pod UID, step number or batch ID | [06.01][c0601] |
+| Unbounded labels exhaust Prometheus | Rank and phase are the only labels the script adds to the step series; Prometheus adds `job`, `instance` and the pod name, all bounded by the number of ranks. No Pod UID, step number or batch ID | [06.01][c0601] |
 | A silent hang looks like an idle job | `TrainNoProgress`, `TrainRankMissing` and `TrainJobGone` alert on counters that stop or vanish. The gloo or NCCL timeout, and a Job deadline, then end the job | [12.21][c1221] |
 | Flight Recorder dumps hold call stacks and tensor sizes | The [write-up][fr] says each dump records collective type, input and output dtype and size, and the call stack. Treat dumps as sensitive: keep them on a volume the job owns, out of logs and issue trackers, and delete them when the investigation ends | [Flight Recorder write-up][fr] |
 | A control file shared by the ranks lets one Pod slow its peers | Lab only. Lab step 12 writes a control file on the checkpoint volume so the lab can slow every rank's loader. A real job must not share a file like this | Not a pattern to copy |
@@ -167,8 +175,9 @@ leaves the thread alive. The hang rules below do not rely on a failed scrape
 
 ### The metrics, one reason each
 
-Every series carries a `rank` label, and Prometheus adds `job`. The labels
-stay at `rank` and `phase`: a Pod UID, a step number or a batch ID as a label
+Every series carries a `rank` label, and Prometheus adds `job`, `instance` and
+the `pod` label from the relabel rule below, all bounded by the number of
+ranks. The script itself adds only `rank` and `phase`: a Pod UID, a step number or a batch ID as a label
 gets a new series for every value, and Prometheus holds them all in memory
 ([06.01][c0601] covers why cardinality is the failure mode). The script
 exports these names:
@@ -232,8 +241,15 @@ files, one comment above each.
 
 The lab's windows are 30 s, so a test reaches a firing alert in about a
 minute of fake time. A production job should use different values: scrape
-every 15 s, average over 5 m windows, and hold each alert for 5 to 10 minutes
-(`for`) before it fires, so one slow step or one missed scrape does not page.
+every 15 s and average over 5 m windows. Hold the straggler, goodput and input
+alerts for 5 to 10 minutes (`for`) before they fire, so one slow step or one
+missed scrape does not page. `TrainNoProgress` is the exception, because it has
+to fire before the process group timeout ends the job. The budget is that its
+rate window plus its `for` must be less than the timeout minus the slack you
+need to react. A 5 m window and a 5 to 10 minute hold fire after 10 to 15
+minutes, which is after NCCL's 10-minute default has already ended the job. Give
+`TrainNoProgress` its own shorter window and hold, for example `[2m]` and `for:
+2m` against a 10-minute timeout, and keep every step shorter than the window.
 Each alert here holds for 30 s.
 
 | Alert | Fires when | Severity |
@@ -358,10 +374,20 @@ scrape. A hang has two shapes from outside:
   it is easy to cause.
 - **The process waits** inside a collective or on a stalled loader while its
   metrics thread runs. Every scrape succeeds and every rank's counters are
-  flat. Only `TrainNoProgress` fires, and it names the job, not a rank. The
+  flat. `TrainRankScrapeFailing` and `TrainRankMissing` stay quiet, so no
+  alert names a rank. `TrainNoProgress` is the one that says the job is hung,
+  and it names the job. `TrainGoodputLow` (the rate is 0, so goodput is 0) and
+  `TrainCheckpointStale` (rank 0 stops checkpointing) follow it, each after its
+  own window. The
   lab's counters change when a step ends, so they cannot show which phase a
   stuck rank is in. Find the rank from each rank's log and a stack dump, or
   from Flight Recorder on a GPU job.
+
+Two blind spots belong to the rule as written. `TrainNoProgress` is a rate
+equal to 0, so it also fires while the job starts, restores a checkpoint or
+compiles, before the first step ends. Gate it on `train_step > 0`, or lengthen
+`for` to cover the slowest start. The hold does not have to wait out the
+timeout, but it has to outlast that start-up.
 
 PyTorch's collective timeout is the backstop: 10 minutes for NCCL and 30
 minutes for other backends ([PyTorch distributed docs][pt-dist]). The lab sets
@@ -382,7 +408,10 @@ interval of a real job comes from the Young and Daly formula
 ([12.21][c1221-interval]). A stale checkpoint and a wrong interval are
 different faults, and this rule catches the first.
 
-`TrainGoodputLow` fires when `job:train_goodput:ratio` is below 0.5. MFU has a
+`TrainGoodputLow` fires when `job:train_goodput:ratio` is below 0.5. The
+reference is the job's own median step time over steps 20 to 119, so a job
+that is slow from step 0 reads goodput 1.0 and never alerts. In production take
+the reference from a fleet baseline or from a previous run of the same job. MFU has a
 recording rule and no alert: on the lab's CPU it is measured against a
 stand-in peak, so read it as a check that the arithmetic works and as a number
 that moves when the job slows ([12.22][c1222-mfu]).
@@ -507,8 +536,7 @@ outlier, and `TrainInputStraggler` fires on it.
 `GPUAllocatedIdle` also fires in the alert list of step 12. It comes from the
 idle GPU that the lab set up in step 9, not from the loader. A second alert in
 the list is often a separate problem, so read an alert list as one alert per
-cause. The fix for a starved loader is the data path, in 12.25
-<!-- link-later: 12.25 -->.
+cause. The fix for a starved loader is the data path, in [12.25](25-placing-and-feeding-large-training-jobs.md#the-starved-loader).
 
 ### A hang
 
@@ -599,10 +627,32 @@ backends planned for Flight Recorder, so gloo has no recorder today. The lab's
 per-phase timer is the stand-in: it shows where the time of finished steps
 went, but it has no call stack and says nothing about a step that never ends.
 
+**Timing a phase on a GPU.** The lab's split of each step into data, compute
+and communicate is a stand-in that holds for a synchronous, serial CPU gloo
+loop. On a GPU it does not carry over unchanged. CUDA launches are
+asynchronous: PyTorch says that by default GPU operations are asynchronous, and
+that time measurements without synchronisation are not accurate ([CUDA
+semantics][pt-cuda]). A host-side timer around the forward and backward pass
+then measures the launch of the kernels, not their run, until something
+synchronises. Time the phases with CUDA events, with `torch.cuda.synchronize()`
+before each reading, or take them from the profiler. DDP also overlaps
+communication with compute: its reducer starts an asynchronous all-reduce on a
+bucket as soon as that bucket's gradients are ready, while backward goes on
+([DDP design notes][pt-ddp]). The communicate phase of a real step is therefore
+only the exposed part, the all-reduce time that backward did not hide. A job
+can have a small communicate share and still be network-bound, and the
+compute-versus-communicate rule of this chapter should be read with that in
+mind.
+
 **Straggler detection as a product.** CoreWeave ships GPU straggler detection
-as a SUNK feature of Mission Control ([CoreWeave docs][cw-enable]). The pages
-are partly behind a login, so the chapter states no thresholds. The habit is
-the same either way: name the rank first, then the phase, then the resource.
+as part of Mission Control, and its SUNK pages describe a plugin that tracks
+each GPU of a distributed job and flags the rank that falls out of sync
+([CoreWeave docs][cw-enable], [straggler detection][cw-straggler]). Its job
+monitoring tutorial says the NCCL panels sample at one-minute intervals and
+that jobs under about two minutes leave them empty or sparse ([tutorial][cw-monitor]).
+The pages give no detection threshold, and a product's settings can change, so
+the chapter states none. The habit is the same either way: name the rank first,
+then the phase, then the resource.
 
 ## GPU efficiency: busy is not useful
 
@@ -684,8 +734,7 @@ during that wait, so the utilisation field drops as well (an inference from
 the definition above), and a rule on utilisation alone cannot tell a starved
 loader from an idle GPU. Three signals separate them. The data phase takes a
 growing share of each step. The compute time per step does not change. MFU
-falls. Step 12 shows all three. The fix is the data path, in 12.25
-<!-- link-later: 12.25 -->.
+falls. Step 12 shows all three. The fix is the data path, in [12.25](25-placing-and-feeding-large-training-jobs.md#the-starved-loader).
 If the data share is small and compute per step is unchanged, look at the
 checkpoint writes and, on a compiled model, at compilation: the [Flight
 Recorder write-up][fr] names both as CPU-side stalls.
@@ -717,7 +766,10 @@ resource name is `nvidia_com_gpu`.
 
 The `and on (namespace, pod)` clause keeps only the idle GPUs whose holding
 Pod asks for one. A GPU that no Pod asks for does not match, so the rule
-stays quiet about it. That is the point of the join. The lab holds the rule
+stays quiet about it. That is the point of the join. The join sees only
+device-plugin requests: a Pod that gets its GPU through a DRA claim
+([12.11][c1211]) or a MIG resource name such as `nvidia.com/mig-1g.5gb` has no
+matching series, and this rule never fires for it without its own selector. The lab holds the rule
 for 1 minute. A production rule would hold it for 30 minutes to hours, so a
 job between two phases does not page anyone.
 
@@ -775,8 +827,9 @@ where it backfires. To tell `OOMKilled` apart from `Evicted`, read
 
 Steps 1 to 3 need no cluster. Steps 4 to 9 build a cluster, start a healthy
 job, show a denied request and start two Pods that ask for a GPU. Steps 10 to
-15 inject a slow node, a slow network, a starved loader, an idle GPU and a
-hang, and read each one from the metrics. Every fault is injected on purpose,
+12 and 15 inject a slow node, a slow network, a starved loader and a hang,
+step 13 reads the idle GPU that step 9 set up, and step 14 measures the
+footprint. Each fault is read from the metrics. Every fault is injected on purpose,
 and the script removes the first three again. Steps 3, 8 (the denied request)
 and 15 are marked deliberate because they end in a failure: a failed test, a
 refused connection and a job that exits.
@@ -818,8 +871,8 @@ chapter shows a fragment with no `kind:` line. The output is the recorded run.
 - **Time:** the job took 13 minutes. The cluster was ready in 43 seconds,
   and the image was built and loaded in 65 seconds.
 - **Memory (step 14, every pod running):** 1.7 GiB steady by
-  `docker stats`, 985 MiB for the pods, and a peak of 4.2 GiB, mostly page
-  cache.
+  `docker stats`, 985 MiB for the pods, and a node peak of 4.1 GiB (4180 MiB). Of the
+  node's memory, 2422 MiB was file cache when step 14 read it.
 - **Host needs:** step 11 needs the `sch_netem` module in the kernel of the
   Docker host, and a desktop VM kernel may lack it. Step 14 reads
   `/proc/pressure`, which is Linux only, and prints a note without it.
@@ -1425,9 +1478,9 @@ the lab pods together: 985 MiB
 ```
 
 Docker reports the node container at 1.682 GiB of 15.61 GiB, and memory
-pressure is close to zero. The node container peaked at 4180 MiB, mostly file
-cache (2422 MiB, left by importing the training image), which the kernel can
-reclaim. The lab Pods together use 985 MiB. The node and its Pods come to
+pressure is close to zero. The node container peaked at 4180 MiB (4.1 GiB). When the
+step read it, 2422 MiB of its memory was file cache, which the kernel can
+reclaim. The run does not show where that cache came from. The lab Pods together use 985 MiB. The node and its Pods come to
 about 1.7 GiB steady, well inside the 4 GB of free memory the guide asks of a
 reader.
 
@@ -1550,7 +1603,9 @@ it was not run, and what a GPU cluster would run to confirm it.
   check which dump variable the installed version reads.
 - **A hang whose process stays alive.** The lab's SIGSTOP freezes the whole
   process. That a hang inside a collective leaves the metrics thread
-  answering, so that only `TrainNoProgress` fires, follows from the design of
+  answering, so that `TrainRankScrapeFailing` and `TrainRankMissing` stay
+  quiet and `TrainNoProgress` leads the alerts that fire, follows from the
+  design of
   `train.py` and from the unit test of `TrainNoProgress`. On a GPU job, hold
   one rank before a collective and read `up` and the counters.
 - **A slow loader on one rank.** `TrainInputStraggler` is proven by its unit
@@ -1558,8 +1613,29 @@ it was not run, and what a GPU cluster would run to confirm it.
   slow one node's volume and read the data share per rank.
 - **CoreWeave GPU straggler detection.** A product, cited from its [SUNK
   documentation][cw-enable], the [straggler detection page][cw-straggler] and
-  the [job monitoring tutorial][cw-monitor]. The pages are partly behind a
-  login, so the chapter states no thresholds.
+  the [job monitoring tutorial][cw-monitor]. Not run: it is a hosted feature.
+  The pages give no thresholds, and settings can change, so the chapter states
+  none.
+- **Phase timers on a GPU, and overlapped communication.** The lab's
+  per-phase split is a gloo and CPU stand-in. On a GPU the timers need CUDA
+  events or a synchronise, or the profiler ([CUDA semantics][pt-cuda]), and
+  DDP overlaps the all-reduce with backward, so only the exposed part shows as
+  communicate ([DDP design notes][pt-ddp]). Not run: the lab has no GPU. On a
+  GPU job, time the phases with events and compare the communicate share with
+  a profiler trace.
+- **Rank discovery with many training jobs.** The lab scrapes one job through
+  three DNS names. A `PodMonitor`'s `jobLabel` and a Prometheus relabel rule
+  are cited from the [Prometheus Operator API reference][prom-op-api]. Not run: with two jobs, check that the median and
+  world-size rules do not mix their ranks.
+- **GPUs requested through DRA or a MIG resource name.** The idle-GPU join
+  reads `nvidia_com_gpu` requests only. Not run: the lab has neither. A Pod
+  that gets its GPU from a DRA claim ([12.11][c1211]) or asks for a MIG name
+  such as `nvidia.com/mig-1g.5gb` has no matching series, so the rule never
+  fires for it; it needs its own request series or another selector.
+- **GPU memory failures.** `OOMKilled`, CUDA out of memory and the KV cache
+  are [12.17][c1217-oom]'s: it holds the triage table and the case where
+  lowering `--gpu-memory-utilization` backfires. They are not repeated here
+  and the lab does not run them.
 - **MFU against a datasheet peak.** Defined in [12.22][c1222-mfu]; the
   [PaLM paper][palm] introduced it. On a GPU run, divide the achieved model
   FLOP/s by the card's datasheet peak.
@@ -1571,8 +1647,7 @@ it was not run, and what a GPU cluster would run to confirm it.
 - **A real dcgm-exporter adding `namespace`, `pod` and `container` labels.**
   The stub gets them from a Prometheus relabel rule, as [12.08][c1208] does.
   On a GPU node, deploy the real exporter with its Kubernetes mapping and
-  check that the rule joins without the relabel. CUDA out of memory and the KV
-  cache are [12.17][c1217-oom]'s.
+  check that the rule joins without the relabel.
 
 ## Production notes
 
@@ -1584,11 +1659,26 @@ it was not run, and what a GPU cluster would run to confirm it.
 > that have nothing to do with a fault.
 
 > **In production:** choose the `for:` duration of each alert from two limits.
-> It must outlast a missed scrape, so one slow scrape does not page anyone. It
-> must be short enough to fire before the process group timeout ends the job.
-> In the lab `TrainRankScrapeFailing` fired 44 s after the stop,
+> It must outlast a missed scrape, so one slow scrape does not page anyone. For
+> `TrainNoProgress` it must also be short enough to fire before the process
+> group timeout ends the job: the rate window plus `for` must be less than the
+> timeout minus the slack you need, so use about `[2m]` and 2m against NCCL's
+> 10-minute default. Keep the 5 to 10 minute holds for the straggler and
+> goodput alerts, which gain from waiting. In the lab `TrainRankScrapeFailing` fired 44 s after the stop,
 > `TrainNoProgress` at 61 s and `TrainCheckpointStale` at 91 s, and the ranks
 > failed when the 150 s gloo timeout passed.
+
+> **In production:** the rules group `by (job)`, and `job` has to mean one
+> training job. The lab gets that for free: one scrape job, `train`, covers the
+> only job in the cluster. A real platform runs many. Discover the rank Pods
+> with `kubernetes_sd_configs` or a `PodMonitor`, and set the `job` label from
+> a stable Pod label that every rank of one training job shares (a
+> `PodMonitor`'s `jobLabel` field takes the job name from a Pod label, per the
+> [API reference][prom-op-api]; a relabel rule with `target_label: job` does the
+> same). Otherwise the median, world-size and straggler rules mix the ranks of
+> different jobs. Then change the hard-coded `up{job="train"}` in
+> `TrainRankScrapeFailing` to a selector over those jobs. Here `job` is the
+> training job's identity, not the Prometheus scrape job's name.
 
 > **In production:** every metric here carries a `rank` label, so series grow
 > with the world size. Keep per-rank labels to what the alerts read, and add no
@@ -1708,8 +1798,10 @@ variable, which the PyTorch pages name differently (see
    is what rank 1 showed in step 15, and the other ranks stay `Running` until
    the gloo timeout turns them to `Failed`. `kubectl get pods` cannot show the
    hang itself. If the process stayed alive, `up` would stay 1 and every
-   counter would be flat: only `TrainNoProgress` fires, and it names the job,
-   not a rank.
+   counter would be flat. `TrainRankScrapeFailing` and `TrainRankMissing`
+   stay quiet, so no alert names a rank. `TrainNoProgress` is the one that
+   says the job is hung, and it names the job; `TrainGoodputLow` and
+   `TrainCheckpointStale` follow it.
 
 5. Utilisation counts the time at least one kernel was running, not how many
    SMs were busy, so a GPU at 92 percent can use a small part of itself (an
@@ -1761,6 +1853,7 @@ variable, which the PyTorch pages name differently (see
 [c1202]: 02-gpus-and-accelerators.md
 [c1205]: 05-notebooks-and-interactive.md
 [c1208]: 08-ml-platform-cost-and-mlops.md
+[c1211]: 11-dynamic-resource-allocation.md
 [c1212]: 12-gpu-fleet-operations.md
 [c1213]: 13-operating-an-inference-engine.md
 [c1216]: 16-sharing-a-gpu-fleet.md
@@ -1781,6 +1874,9 @@ variable, which the PyTorch pages name differently (see
 [nvml]: https://docs.nvidia.com/deploy/nvml-api/api/structnvmlUtilization__t.html
 [pt-dist]: https://docs.pytorch.org/docs/2.15/distributed.html
 [pt-env]: https://docs.pytorch.org/docs/2.15/torch_nccl_environment_variables.html
+[pt-cuda]: https://docs.pytorch.org/docs/2.15/notes/cuda.html#asynchronous-execution
+[pt-ddp]: https://docs.pytorch.org/docs/2.15/notes/ddp.html#internal-design
+[prom-op-api]: https://prometheus-operator.dev/docs/api-reference/api/
 [fr]: https://pytorch.org/blog/flight-recorder-a-new-lens-for-understanding-nccl-watchdog-timeouts/
 [fr-tutorial]: https://docs.pytorch.org/tutorials/unstable/flight_recorder_tutorial.html
 [dcgm-fields]: https://docs.nvidia.com/datacenter/dcgm/latest/dcgm-api/dcgm-api-field-ids.html
