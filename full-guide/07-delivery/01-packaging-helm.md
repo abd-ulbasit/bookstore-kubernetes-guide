@@ -1867,10 +1867,11 @@ diagnosis starts with a process check.
 #### Diagnose it
 
 Before you change anything, check that no helm process is still running, on
-the machine that ran the upgrade and in the CI job. Helm 3's `rollback` has no
-pending-status check (the further reading lists `rollback.go`), so by the
-source a rollback can run while a live upgrade holds the release. The lab did
-not run that case. Then read what the cluster has (transcript step 14c):
+the machine that ran the upgrade and in the CI job. Neither Helm 3 nor Helm 4
+checks for a pending status in `rollback` (the further reading lists the 3.22.2
+`rollback.go`), so by the source a rollback can run while a live upgrade holds
+the release. The lab did not run that case. Then read what the cluster has
+(transcript step 14c):
 
 ```sh
 pgrep -f 'bin/helm3 upgrade' || echo 'no helm3 upgrade process is running'
@@ -1915,7 +1916,9 @@ REVISION    UPDATED                     STATUS          CHART       APP VERSION 
 The release Secrets carry the same status in a label. This listing is from
 step 14e, on Helm 4. The Secrets also have a `modifiedAt` label. Do not read
 it as the age of a record: in step 14c, revision 2 carries a `modifiedAt` of
-21:46:41 UTC, earlier than its own `UPDATED` time of 21:46:42.
+21:46:41 UTC, earlier than its own `UPDATED` time of 21:46:42. Revision 2
+inherited that label from revision 1: the upgrade copies the previous
+revision's labels, and creating the Secret sets only `createdAt`.
 
 ```sh
 kubectl get secret -n $N4 -l owner=helm -L status,version
@@ -2111,14 +2114,15 @@ runs itself after a failure. After SIGKILL it cannot run. This is an inference
 from the signal rules. The lab did not test `--atomic` against a kill.
 
 A cancelled CI job can end either way. GitHub Actions sends SIGINT to the
-step's entry process. For a `run` step the entry process is the shell (`bash`),
-not helm, so helm is not signalled unless it is the entry process, for example
-when the step ends with `exec helm upgrade ...` (same page; the lab did not run
-it). If the entry process has not exited after 7.5 seconds, it sends SIGTERM
-and waits 2.5 seconds more. Then the runner kills the process tree. The
-workflow cancellation page does not name the signal for that kill (further
-reading). If helm is still running at that point, the release can stay
-`pending-upgrade`. The lab did not run the CI path.
+step's entry process ([workflow
+cancellation](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation)).
+For a `run` step the entry process is the shell (`bash`), not helm, so helm is
+not signalled unless it is the entry process, for example when the step ends
+with `exec helm upgrade ...` (same page; the lab did not run it). If the entry
+process has not exited after 7.5 seconds, the runner sends SIGTERM and waits
+2.5 seconds more. Then the runner kills the process tree. That page does not
+name the signal for that kill. If helm is still running at that point, the
+release can stay `pending-upgrade`. The lab did not run the CI path.
 
 #### A first install that is killed
 
