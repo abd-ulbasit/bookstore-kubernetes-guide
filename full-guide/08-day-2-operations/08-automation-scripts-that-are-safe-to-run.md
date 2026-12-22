@@ -3141,8 +3141,8 @@ an upgrade.
 > **In production:** a script that must keep state matching a spec is a
 > controller. Its loop and its status are the work, not a wrapper around a
 > one-off command. See [the controller chapter][ref-03]. For a controller that
-> manages cloud resources, see chapter 11.17.
-> <!-- link-later: 11.17 -->
+> manages cloud resources, see chapter
+> [11.17](../11-advanced-production-patterns/17-controllers-for-external-systems.md).
 
 > **In production:** a Kubernetes client major can break your script. The 37.0.0
 > release moved the Python client to generated code with Pydantic validation of
