@@ -115,7 +115,7 @@ archive nobody checked, and a password written into a manifest.
 |---|---|---|
 | A pod that is not a Kafka client writes or reads `books.cdc` | One TLS listener with mutual TLS, `authorization: simple`, and a KafkaUser whose ACLs name only the topics it uses (steps 2 and 5) | [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md) for the mesh |
 | A key that can delete indexes or list keys ends up in a workload | Scoped Meilisearch keys: `documents.add` for the sink, `search` for the service, both on `books-*` and both expiring (step 4) | [Meilisearch API keys](https://www.meilisearch.com/docs/learn/security/master_api_keys) |
-| A plugin archive is swapped between review and build | A `sha512sum` on each plugin artifact, verified by Strimzi at build (step 5) | [Strimzi 0.40.0 docs](https://strimzi.io/docs/operators/0.40.0/configuring.html) |
+| A plugin archive is swapped between review and build | A `sha512sum` on each plugin artifact, verified by Strimzi at build (step 5) | [Strimzi 1.4.0 docs](https://strimzi.io/docs/operators/1.4.0/configuring.html) |
 | A password or key is committed in a manifest or a connector spec | External Secrets fills each Secret; connectors read files with `${dir:...}` (steps 3, 5 and 7) | [Part 13 ch.06](06-payments-and-event-sourcing.md) |
 
 ## Diagrams
@@ -231,7 +231,7 @@ kubectl label namespace kafka-system \
   pod-security.kubernetes.io/warn=restricted \
   pod-security.kubernetes.io/warn-version=latest
 
-STRIMZI_VERSION="0.40.0"
+STRIMZI_VERSION="1.4.0"
 
 helm repo add strimzi https://strimzi.io/charts/
 helm install strimzi-operator strimzi/strimzi-kafka-operator \
@@ -246,25 +246,33 @@ chart mounts `/tmp` from an emptyDir, so the read-only root does not stop
 the operator from starting.
 
 **Why baseline.** The operator and the Kafka pods meet `restricted`. The
-KafkaConnect build does not. Strimzi builds the Connect image with the
-Kaniko executor, and that image declares no user and sets `USER=root`, so
-the build runs as root. Kaniko's upstream repository
+KafkaConnect build does not. Strimzi 1.4.0, the release pinned here, builds
+the Connect image with Buildah. Its [changelog][strimzi-changelog] says the
+`UseConnectBuildWithBuildah` feature gate was beta and on by default in 1.0.0,
+and went GA in 1.3.0 with no option to turn it off. Its proposal 114, in
+[strimzi/proposals](https://github.com/strimzi/proposals), says the Buildah
+build can run rootless but still needs `CAP_KILL`, `CAP_SETGID` and
+`CAP_SETUID`, and that `restricted` drops them. The lab did not run a Connect
+build on 1.4.0, so check the Pod Security level again on your own release.
+
+Releases before 1.0.0, such as 0.40.0, build with the Kaniko executor. Its
+image declares no user and sets `USER=root`, so that build runs as root.
+Kaniko's upstream repository
 ([GoogleContainerTools/kaniko](https://github.com/GoogleContainerTools/kaniko))
 is archived, last pushed 2025-06-03. A maintained fork is
 [chainguard-forks/kaniko](https://github.com/chainguard-forks/kaniko). Chapter
 [07.08](../07-delivery/08-image-builds-and-registry-operations.md) runs that
 fork, buildah and rootless BuildKit on the guide's catalog service and shows
 the Pod Security level each Job runs at. Strimzi's own build Pod is a different
-workload. Strimzi 0.40.0, the version pinned here, still builds with Kaniko. A
-newer release exists: on 2026-12-12 the latest stable release on Strimzi's [releases
-page][strimzi-releases] was 1.3.1, published 2026-11-04. The chapter was not
-rerun on it, so the pin stays. On Kubernetes 1.37 this release does not
-start; see [13.06](06-payments-and-event-sourcing.md) steps 8c and 8d. Strimzi has moved the Connect build to Buildah
-(beta and on by default in 1.0.0, GA in 1.3.0, per its changelog). Its
-proposal 114, in [strimzi/proposals](https://github.com/strimzi/proposals),
-says the Buildah build can run rootless but needs capabilities that
-`restricted` drops, so on a newer operator check the namespace level again. A
-namespace has one level, so `kafka-system` takes `baseline`, the strictest
+workload.
+
+Kubernetes 1.37 is why the pin moved. Strimzi 0.40.0, the release this chapter
+first pinned, does not start there, and Strimzi 1.x serves only the `v1` API,
+so the example's `v1beta2` manifests need one string changed (step 2). The
+[13.06 lab][lab-13-06] ran both cases in steps 8c and 8d, then ran 1.4.0 with
+Kafka 4.3.2.
+
+A namespace has one level, so `kafka-system` takes `baseline`, the strictest
 level that admits the build. The exception is registered in
 `security/namespace-exceptions.yaml` with its reason and an
 expiry. `examples/bookstore-platform/kafka/networkpolicy.yaml` gives
@@ -305,9 +313,15 @@ kubectl -n kafka-system get pods
 # the cluster to exist before a KafkaNodePool can reference it. With
 # `strimzi.io/node-pools: enabled`, the broker count + storage +
 # resources live in the KafkaNodePool, not the Kafka CR.
-kubectl apply -f examples/bookstore-platform/kafka/cluster.yaml
-kubectl apply -f examples/bookstore-platform/kafka/nodepool.yaml
-kubectl apply -f examples/bookstore-platform/kafka/topics.yaml
+#
+# Strimzi 1.x serves only kafka.strimzi.io/v1, and 1.4.0 runs Kafka 4.3.2,
+# so the Kafka files change two strings on the way in. The 13.06 lab did
+# the same.
+V1='s#kafka.strimzi.io/v1beta2#kafka.strimzi.io/v1#'
+sed -e "$V1" -e 's#version: "3.7.0"#version: "4.3.2"#' \
+  examples/bookstore-platform/kafka/cluster.yaml | kubectl apply -f -
+sed -e "$V1" examples/bookstore-platform/kafka/nodepool.yaml | kubectl apply -f -
+sed -e "$V1" examples/bookstore-platform/kafka/topics.yaml | kubectl apply -f -
 kubectl apply -f examples/bookstore-platform/kafka/networkpolicy.yaml
 
 # Wait for the cluster (~2 minutes on kind)
@@ -338,6 +352,14 @@ nodes from the KafkaNodePool) + six topics (`books.cdc`, `orders.placed`,
 Each broker container drops all capabilities, forbids privilege escalation
 and runs from a read-only root filesystem. Strimzi mounts `/tmp` from an
 emptyDir. The storage is per-broker PVCs of 10 GiB each.
+
+The combined nodes are a lab shape, not a production one. Strimzi's
+[deployment guide][strimzi-roles] says that in a typical production
+environment you use dedicated broker and controller nodes, and keep the
+dual-role configuration for development or testing. [13.06][lab-13-06] step 8j
+shows the cost: with two of the three nodes stopped, the survivor lost the
+controller quorum as well as its in-sync peers. For production, give the
+controllers their own pool.
 
 ### 3. Apply Meilisearch
 
@@ -476,6 +498,11 @@ kubectl apply -f examples/bookstore-platform/search/debezium-connector.yaml
 kubectl -n kafka-system wait kafkaconnect/bookstore-platform-connect \
   --for=condition=Ready --timeout=600s
 ```
+
+This file says `v1beta2` as well. The 13.06 lab applied only the Kafka, node
+pool and topic manifests to Strimzi 1.4.0, so this step has not run on it.
+Change the apiVersion the way step 2 does, and check the KafkaConnect fields
+against the [1.4.0 configuring guide][strimzi-config] before you rely on it.
 
 The KafkaConnect spec mounts two Secrets through Strimzi's
 `externalConfiguration`: `meilisearch-sink-key`, which holds the sink's
@@ -716,16 +743,19 @@ kubectl label namespace kafka-system \
   pod-security.kubernetes.io/enforce=baseline \
   pod-security.kubernetes.io/audit=restricted \
   pod-security.kubernetes.io/warn=restricted
-STRIMZI_VERSION="0.40.0"
+STRIMZI_VERSION="1.4.0"
 helm repo add strimzi https://strimzi.io/charts/
 helm install strimzi-operator strimzi/strimzi-kafka-operator \
   --version "$STRIMZI_VERSION" -n kafka-system \
   -f examples/bookstore-platform/kafka/strimzi-values.yaml --wait
 
-# Kafka cluster + node pool + topics (cluster must exist before the pool)
-kubectl apply -f examples/bookstore-platform/kafka/cluster.yaml
-kubectl apply -f examples/bookstore-platform/kafka/nodepool.yaml
-kubectl apply -f examples/bookstore-platform/kafka/topics.yaml
+# Kafka cluster + node pool + topics (cluster must exist before the pool).
+# Strimzi 1.x: apiVersion v1, Kafka 4.3.2 (step 2).
+V1='s#kafka.strimzi.io/v1beta2#kafka.strimzi.io/v1#'
+sed -e "$V1" -e 's#version: "3.7.0"#version: "4.3.2"#' \
+  examples/bookstore-platform/kafka/cluster.yaml | kubectl apply -f -
+sed -e "$V1" examples/bookstore-platform/kafka/nodepool.yaml | kubectl apply -f -
+sed -e "$V1" examples/bookstore-platform/kafka/topics.yaml | kubectl apply -f -
 
 # Meilisearch and its ExternalSecrets
 kubectl apply -f examples/bookstore-platform/search/meilisearch.yaml
@@ -748,7 +778,7 @@ Minimal skeletons:
 
 ```yaml
 # Strimzi KafkaConnector for Debezium Postgres
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaConnector
 metadata:
   name: <NAME>
@@ -851,9 +881,13 @@ Checklist (search wired correctly when all six are yes):
   <https://camel.apache.org/camel-kafka-connector/latest/connectors/camel-http-sink-kafka-sink-connector.html>.
 - Official: **Meilisearch API keys** (actions, index patterns, expiry)
   <https://www.meilisearch.com/docs/learn/security/master_api_keys>;
-  **Strimzi 0.40.0 docs**, the configuring guide (plugin `sha512sum`)
-  <https://strimzi.io/docs/operators/0.40.0/configuring.html> and the
-  deploying guide (external configuration, the cluster and clients CAs)
-  <https://strimzi.io/docs/operators/0.40.0/deploying.html>.
+  **Strimzi 1.4.0 docs**, the configuring guide (plugin `sha512sum`)
+  <https://strimzi.io/docs/operators/1.4.0/configuring.html> and the
+  deploying guide (external configuration, the cluster and clients CAs, and
+  the node roles)
+  <https://strimzi.io/docs/operators/1.4.0/deploying.html>.
 
-[strimzi-releases]: https://github.com/strimzi/strimzi-kafka-operator/releases
+[strimzi-changelog]: https://github.com/strimzi/strimzi-kafka-operator/blob/1.4.0/CHANGELOG.md
+[strimzi-config]: https://strimzi.io/docs/operators/1.4.0/configuring.html
+[strimzi-roles]: https://strimzi.io/docs/operators/1.4.0/deploying.html
+[lab-13-06]: 06-payments-and-event-sourcing.md#8-run-the-delivery-semantics-on-three-brokers
