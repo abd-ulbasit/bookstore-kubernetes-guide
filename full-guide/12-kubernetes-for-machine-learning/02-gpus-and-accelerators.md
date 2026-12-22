@@ -249,19 +249,20 @@ and changes nothing in the existing Bookstore.
 > [`evidence/12-02.txt`](../examples/security-lab/evidence/12-02.txt) under a
 > header of its own, after the recording of
 > [`labs/12-02.sh`](../examples/security-lab/labs/12-02.sh) that covers steps 3
-> and 4. It was recorded later, by running the script locally with a harness
-> that mirrors the `lab-on-runner.yml` workflow, not on a GitHub Actions
-> runner. The versions were kind v0.33.0, Kubernetes v1.37.0, kubectl v1.37.2
-> and Helm v3.22.1, and the harness set etcd's `--unsafe-no-fsync` because the
-> host disk was slow, which you do not need on a normal disk. The script needs
-> `kubectl`, `helm` and `jq` on your PATH, and a `docker` CLI that can reach
-> the kind node container for the CDI check in step 6a (without it, that check
-> is skipped and says so). It pins the chart and the images by digest, and it
-> does not pin the three tools: step 6a prints their versions. It refuses to
-> run unless the kubectl context starts with `kind-`, the server is 1.37 or
-> later, neither of its namespaces exists, and neither of the two
-> `DeviceClass` names it uses exists, and it deletes everything it made at the
-> end. When one of its waits times out, it prints a line that says so.
+> and 4. Steps 6a to 6h were recorded later, by running the script locally
+> with a harness that mirrors the `lab-on-runner.yml` workflow, not on a
+> GitHub Actions runner. The versions were kind v0.33.0, Kubernetes v1.37.0,
+> kubectl v1.37.2 and Helm v3.22.1, and the harness set etcd's
+> `--unsafe-no-fsync` because the host disk was slow, which you do not need
+> on a normal disk. The 6a to 6h script needs `kubectl`, `helm` and `jq` on
+> your PATH, and a `docker` CLI that can reach the kind node container for the
+> CDI check in step 6a (without it, that check is skipped and says so). It pins
+> the chart and the images by digest, and it does not pin the three tools: step
+> 6a prints their versions. It refuses to run unless the kubectl context starts
+> with `kind-`, the server is 1.37 or later, neither of its namespaces exists,
+> and neither of the two `DeviceClass` names it uses exists, and it deletes
+> everything it made at the end. When one of its waits times out, it prints a
+> line that says so.
 > What did not work the first time: in the first run, `helm install` hit its
 > 240 second timeout while the driver's Pod was still in `ContainerCreating`,
 > and the script printed no events, so the cause was not captured. The later
@@ -276,6 +277,15 @@ and changes nothing in the existing Bookstore.
 > refusals. The recording is the seventh run. The script ends with an
 > unconditional `exit 0`, so the transcript's content is the evidence, not the
 > script's exit status.
+>
+> Steps 6i to 6k come from
+> [`labs/12-02-teach.sh`](../examples/security-lab/labs/12-02-teach.sh), run on
+> a GitHub-hosted runner, not on the lab host
+> ([run 51179131002](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51179131002),
+> attempt 1). Its output is appended to the same evidence file, and it exited
+> 0. etcd kept its fsync. The cluster had one node, with kind v0.33.0,
+> Kubernetes v1.37.0, kubectl v1.37.2, Helm v3.22.1 and `jq` 1.8.1. At the
+> footprint check in step 6l, the node used 568.6MiB of 15.61GiB.
 
 ### 1. Install the GPU Operator in its own namespace (not run here)
 
@@ -1625,7 +1635,8 @@ To find the cause of a `pending` claim, read these in order:
 4. The claim's selectors, read against the slices. `kubectl get resourceslices
    -o json` gives each device's capacity and attributes, and the first claim of
    this step wanted 100Gi where every device has 80Gi. If a free device exists
-   and nothing matches, the selector is the cause.
+   and nothing matches, the selector is the cause. The fix is below, in
+   "Correct the template and recreate the Pod".
 5. The driver's Pod and the `DeviceClass` selector. If the driver Pod is not
    running, it cannot publish slices. A class selector that is too strict
    matches nothing.
@@ -1635,6 +1646,197 @@ higher-priority Pod that needs a device "will remain in a pending state until
 the device becomes available". The lab's preemption message agrees:
 `Preemption is not helpful for scheduling`. The high-priority case was not run
 here, and the quote is the page's.
+
+##### Correct the template and recreate the Pod
+
+This fixes the first cause, a selector that matches nothing. It was recorded
+separately, as steps 6i to 6k, on a fresh cluster on a GitHub runner. That
+cluster had no `gpu-pod` or `shared-pod`, so its claim lists show one claim.
+If you continue in place, your state differs. Step 6f deleted `huge-pod`, so
+apply the same two files again:
+
+```bash
+kubectl apply -f impossible.yaml -f huge.yaml
+kubectl wait pod/huge-pod -n "$NS" --for=condition=PodScheduled=False --timeout=120s
+kubectl get pod huge-pod -n "$NS"
+```
+
+<!-- gate: output -->
+```
+resourceclaimtemplate.resource.k8s.io/huge-gpu created
+pod/huge-pod created
+pod/huge-pod condition met
+NAME       READY   STATUS    RESTARTS   AGE
+huge-pod   0/1     Pending   0          1s
+```
+
+In place, the template already exists, so expect `unchanged` for it and not
+`created`. Your claim lists also show the claims of `gpu-pod` and
+`shared-pod`. Those two have no selector of their own, so the command below
+prints `null` for them. They hold `gpu-0` and `gpu-1`, so your new Pod gets a
+free device with another name than the recording's `gpu-0`.
+
+A claim is made from the template when the Pod is created, and it is not
+updated after that
+([`ResourceClaimTemplate`](https://kubernetes.io/docs/reference/kubernetes-api/resource/resource-claim-template-v1/)).
+The fix is therefore a corrected template and a new Pod. Read the claim first,
+to see what it asks for and what the slices offer:
+
+```bash
+kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | "claim \(.metadata.name) asks: \(.spec.devices.requests[0].exactly.selectors[0].cel.expression)"'
+kubectl get resourceslices -o json | jq -r '.items[].spec.devices[].capacity.memory.value' | sort | uniq -c
+```
+
+<!-- gate: output -->
+```
+claim huge-pod-gpu-mxf7b asks: device.capacity['gpu.example.com'].memory.compareTo(quantity('100Gi')) >= 0
+      8 80Gi
+```
+
+The claim asks for 100Gi, and eight devices have 80Gi each. The corrected
+template is `impossible.yaml` with `quantity('80Gi')`. Save it as `fixed.yaml`:
+
+```yaml
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: huge-gpu
+  namespace: p12-02-dra
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: p12-02-large-gpu
+            selectors:
+              - cel:
+                  expression: device.capacity['gpu.example.com'].memory.compareTo(quantity('80Gi')) >= 0
+```
+
+The next two commands are meant to fail. The lab tried to edit the template
+and then the Pod in place, and the API refused both. The template first:
+
+```bash
+kubectl apply -f fixed.yaml
+```
+
+<!-- gate: output -->
+```
+The ResourceClaimTemplate "huge-gpu" is invalid: spec: Invalid value: {"Spec":{"Devices":{"Requests":[{"Name":"gpu","Exactly":{"DeviceClassName":"p12-02-large-gpu","Selectors":[{"CEL":{"Expression":"device.capacity['gpu.example.com'].memory.compareTo(quantity('80Gi')) \u003e= 0"}}],"AllocationMode":"ExactCount","Count":1,"AdminAccess":null,"Tolerations":null,"Capacity":null,"DerivedAttributes":null},"FirstAvailable":null}],"Constraints":null,"Config":null}}}: field is immutable
+```
+
+Then the Pod, by patching the claim name in place:
+
+```bash
+kubectl patch pod huge-pod -n "$NS" --type=json -p='[{"op":"replace","path":"/spec/resourceClaims/0/resourceClaimTemplateName","value":"one-gpu"}]'
+```
+
+<!-- gate: output -->
+```
+The Pod "huge-pod" is invalid: spec: Forbidden: pod updates may not change fields other than `spec.containers[*].image`,`spec.initContainers[*].image`,`spec.activeDeadlineSeconds`,`spec.tolerations` (only additions to existing tolerations),`spec.terminationGracePeriodSeconds` (allow it to be set to 1 if it was previously negative)
+```
+
+The second message goes on with a diff of the Pod spec, which is not shown
+here. A template's spec is immutable, and a Pod update may not change its
+`resourceClaims`. The update rule allows only images,
+`activeDeadlineSeconds`, added tolerations and
+`terminationGracePeriodSeconds`. So delete the template and apply the
+corrected one, then recreate the Pod. The lab did the first part and then
+checked the Pod and its claim. The Pod was still `Pending` at 16s, and the
+claim still asked for 100Gi:
+
+```bash
+kubectl delete resourceclaimtemplate huge-gpu -n "$NS"
+kubectl apply -f fixed.yaml
+kubectl get pod huge-pod -n "$NS"
+kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | "claim \(.metadata.name) asks: \(.spec.devices.requests[0].exactly.selectors[0].cel.expression)"'
+```
+
+<!-- gate: output -->
+```
+resourceclaimtemplate.resource.k8s.io "huge-gpu" deleted from p12-02-dra namespace
+resourceclaimtemplate.resource.k8s.io/huge-gpu created
+```
+
+<!-- gate: output -->
+```
+NAME       READY   STATUS    RESTARTS   AGE
+huge-pod   0/1     Pending   0          16s
+claim huge-pod-gpu-mxf7b asks: device.capacity['gpu.example.com'].memory.compareTo(quantity('100Gi')) >= 0
+```
+
+Now recreate the Pod. Deleting it also deletes its claim, because a claim made
+from a template is bound to its Pod and removed when the Pod terminates
+([DRA API
+objects](https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/dra-api/)).
+The new Pod gets a new claim from the corrected template:
+
+```bash
+kubectl delete pod huge-pod -n "$NS" --wait=true
+kubectl apply -f huge.yaml
+kubectl wait pod/huge-pod -n "$NS" --for=condition=Ready --timeout=120s
+kubectl get pod huge-pod -n "$NS"
+kubectl get resourceclaim -n "$NS"
+kubectl get resourceclaim -n "$NS" -o json | jq '.items[] | {name: .metadata.name, ownedBy: (.metadata.ownerReferences[0] | .kind + "/" + .name), reservedFor: [.status.reservedFor[] | .resource + "/" + .name], allocated: [.status.allocation.devices.results[] | {request, driver, pool, device}]}'
+kubectl logs huge-pod -n "$NS"
+```
+
+<!-- gate: output -->
+```
+pod "huge-pod" deleted from p12-02-dra namespace
+pod/huge-pod created
+pod/huge-pod condition met
+NAME       READY   STATUS    RESTARTS   AGE
+huge-pod   1/1     Running   0          3s
+```
+
+<!-- gate: output -->
+```
+NAME                 STATE                AGE
+huge-pod-gpu-d795q   allocated,reserved   3s
+```
+
+<!-- gate: output -->
+```
+{
+  "name": "huge-pod-gpu-d795q",
+  "ownedBy": "Pod/huge-pod",
+  "reservedFor": [
+    "pods/huge-pod"
+  ],
+  "allocated": [
+    {
+      "request": "gpu",
+      "driver": "gpu.example.com",
+      "pool": "bookstore-control-plane",
+      "device": "gpu-0"
+    }
+  ]
+}
+```
+
+<!-- gate: output -->
+```
+DRA_ADMIN_ACCESS=false
+DRA_RESOURCE_DRIVER_NAME=gpu.example.com
+GPU_DEVICE_0=gpu-0
+GPU_DEVICE_0_SHARING_STRATEGY=TimeSlicing
+GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=4846a379-a87b-4e0f-afb7-5421297ab914
+KUBERNETES_NODE_NAME=bookstore-control-plane
+```
+
+A ResourceClaim that you write by hand is immutable in the same way. The
+v1.37.0 validation rejects a change to its spec, so delete the claim and
+create it again. That was cited, not run.
+
+Delete the Pod before step 6g, so that `huge-pod` does not hold a device in
+that step. The recording went straight to the teardown instead:
+
+```bash
+kubectl delete pod huge-pod -n "$NS" --wait=true
+```
 
 #### 6g. The same device through an extended resource name
 
@@ -1807,6 +2009,13 @@ relies on instead.
   created none of these controls.
 - **Pod Security audit output for the driver namespace.** The labels are set
   and shown, and the lab captured no audit log.
+- **The corrected template on the cluster of steps 6a to 6g.** Steps 6i to 6k
+  ran on a fresh cluster, so your claim list and device name will differ.
+- **Correcting a hand-made `ResourceClaim`.** Its spec is immutable in the
+  v1.37.0
+  [validation source](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/apis/resource/validation/validation.go).
+- **A corrected template under a new name,** with a new Pod that points at it.
+  The lab replaced the template under the same name.
 
 ## How it works under the hood
 
@@ -2098,6 +2307,10 @@ kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | select(.metadata.
 # Cause 1: nothing matches (selectors against the slices). Cause 2: nothing is free.
 kubectl get resourceslices -o json | jq -r '.items[].spec.devices[] | [.name, .capacity.memory.value] | @tsv'
 kubectl get resourceclaim -A -o json | jq -r '.items[] | .metadata.name as $c | .status.allocation.devices.results[]? | "\(.device) held by \($c)"' | sort
+# Corrected template: read the claim, replace the template, recreate the Pod
+kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | "claim \(.metadata.name) asks: \(.spec.devices.requests[0].exactly.selectors[0].cel.expression)"'
+kubectl delete resourceclaimtemplate huge-gpu -n "$NS" && kubectl apply -f fixed.yaml
+kubectl delete pod huge-pod -n "$NS" --wait=true && kubectl apply -f huge.yaml
 ```
 
 Checklist:
@@ -2113,7 +2326,7 @@ Checklist:
 - [ ] A DRA driver's namespace is `privileged` and registered, and the Pods
       that claim a device stay `restricted`; a Pending claim is read against
       the slices' attributes and capacity and against the devices other
-      claims already hold
+      claims already hold. A corrected template needs a recreated Pod
 - [ ] DCGM → Prometheus; alert on allocated-but-idle GPUs (the cost lever; the
       rule is in [12.24][c1224])
 - [ ] GPU-needing steps honestly marked; a CPU path exists (the recommender)
@@ -2214,6 +2427,21 @@ Checklist:
 
    </details>
 
+9. **You replaced the template with a correct one and the Pod is still
+   `Pending`. Why, and what do you do?**
+   <details><summary>Show answer</summary>
+
+   The claim was made once, when the Pod was created, from the template that
+   existed then. A ResourceClaimTemplate's spec is immutable, and the claim
+   made from it is not updated when the template changes. The Pod's
+   `resourceClaims` cannot change either. So the Pod still has the old claim,
+   which still asks for 100Gi, and no device has that much. Read the claim's
+   expression to confirm it. Then delete the template and apply the corrected
+   one, and delete the Pod and create it again. The new Pod gets a new claim,
+   made from the corrected template, and a device that matches it.
+
+   </details>
+
 ## Further reading
 
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Operator* (ch.28)** and
@@ -2256,6 +2484,12 @@ Checklist:
   containerd's CRI configuration reference
   <https://github.com/containerd/containerd/blob/main/docs/cri/config.md>,
   and containerd's release notes on CDI
-  <https://github.com/containerd/containerd/blob/main/RELEASES.md>.
+  <https://github.com/containerd/containerd/blob/main/RELEASES.md>, the
+  `ResourceClaimTemplate` reference
+  <https://kubernetes.io/docs/reference/kubernetes-api/resource/resource-claim-template-v1/>,
+  and the v1.37.0 validation source for
+  [resource objects](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/apis/resource/validation/validation.go)
+  and
+  [Pod updates](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/apis/core/validation/validation.go).
 
 [c1224]: 24-observing-training-and-gpu-efficiency.md#allocated-but-idle
