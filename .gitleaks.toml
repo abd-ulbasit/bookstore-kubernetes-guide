@@ -343,3 +343,18 @@ paths = [
 ]
 regexTarget = "line"
 regexes = ['''-u "lab:\$\(cat /creds/password\)"''']
+
+[[allowlists]]
+description = """12.03 names the Kueue visibility API group, visibility.kueue.x-k8s.io, \
+in prose next to the words "API group". generic-api-key reads the group name as a \
+key. It is a public API group name, not a secret. Pinned to the rule, the chapter \
+and the one exact line."""
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^full-guide/12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling\.md$''',
+]
+regexTarget = "line"
+regexes = [
+  '''(?m)^`visibility\.kueue\.x-k8s\.io`, which the researcher's Role above does not cover\.$''',
+]
