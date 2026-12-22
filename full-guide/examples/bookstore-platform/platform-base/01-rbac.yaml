@@ -97,11 +97,12 @@ rules:
     resources: ["applications", "applicationsets", "appprojects"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
-    resources: ["configmaps", "secrets", "services", "serviceaccounts"]
+    resources: ["configmaps", "services", "serviceaccounts"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
-    # No delete on these four, Secrets included. That stops casual
-    # deletion. It is not a confidentiality control: the read rule above
-    # already exposes every Secret, and `update` can overwrite one.
+    # No delete on these three, which stops casual deletion. No write on
+    # Secrets either: External Secrets puts them there, and a person who has
+    # to change one does it through break-glass. That is not confidentiality:
+    # the read rule above already exposes every Secret.
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -111,21 +112,24 @@ metadata:
     app.kubernetes.io/part-of: bookstore-platform
     bookstore-platform.example.com/role: tenant-admin
 rules:
-  # Full control of a tenant's OWN namespace — but a ClusterRole, so the
-  # tenant's blast radius is set by the (namespaced) RoleBinding the
-  # Composition creates. CANNOT escape the binding's namespace.
+  # Control of the workloads in a tenant's OWN namespace. The verbs are
+  # listed, not "*": a wildcard would also grant `impersonate` on
+  # ServiceAccounts. It is a ClusterRole, so the tenant's blast radius is
+  # set by the (namespaced) RoleBinding the Composition creates. CANNOT
+  # escape the binding's namespace.
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
-    verbs: ["*"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
   - apiGroups: ["batch"]
     resources: ["jobs", "cronjobs"]
-    verbs: ["*"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
   - apiGroups: [""]
     resources: ["pods", "services", "configmaps", "persistentvolumeclaims",
                 "serviceaccounts", "events"]
-    verbs: ["*"]
-  # Secrets read-only — tenants can REFERENCE platform-provisioned Secrets
-  # (e.g. ESO-synced Stripe keys, 13.06) but cannot mint new ones cluster-side.
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  # Secrets read-only: a tenant can read the platform-provisioned Secrets of
+  # its namespace (ESO-synced Stripe keys, 13.06; whoever can create a Pod
+  # there can mount them anyway) but cannot create or change them.
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "watch"]
@@ -136,4 +140,4 @@ rules:
     # platform owns the default-deny + allow set (Part 02 ch.06; 13.02).
   - apiGroups: ["autoscaling"]
     resources: ["horizontalpodautoscalers"]
-    verbs: ["*"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]

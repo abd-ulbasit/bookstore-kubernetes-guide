@@ -41,7 +41,7 @@ misconfigurations:
       - full-guide/examples/bookstore-platform/kustomize/regions/ap-southeast
       - full-guide/examples/bookstore-platform/kustomize/regions/eu-west
       - full-guide/examples/bookstore-platform/kustomize/regions/us-east
-    statement: "Platform roles that can manage Secrets, accepted by design (chapter 13.01, SECURITY-SCAN.md section 1.3). bookstore-platform-operator reads and writes Secrets for platform work, and bookstore-platform-tenant-admin reads them only in its own namespace, because the Composition binds it per tenant. The file ships ClusterRoles only, so the blast radius is set by each binding and by the break-glass process in 13.12."
+    statement: "bookstore-platform-tenant-admin can read the Secrets of its own namespace, because the Composition binds it per tenant and a tenant who can create a Pod there can mount them anyway (chapter 13.01). bookstore-platform-operator has no Secret write rule; its wildcard read is KSV-0046. The file ships ClusterRoles only, so each binding sets the reach."
     expired_at: 2027-06-30
   - id: KSV-0044
     paths:
@@ -51,21 +51,13 @@ misconfigurations:
       - full-guide/examples/bookstore-platform/kustomize/regions/us-east
     statement: "Break-glass platform RBAC, accepted by design (chapter 13.01, SECURITY-SCAN.md section 1.3). bookstore-platform-admin is a cluster wildcard as strong as cluster-admin. The file ships ClusterRoles only, so the blast radius is set by each binding and by the break-glass process in 13.12."
     expired_at: 2027-06-30
-  - id: KSV-0045
-    paths:
-      - full-guide/examples/bookstore-platform/platform-base/01-rbac.yaml
-      - full-guide/examples/bookstore-platform/kustomize/regions/ap-southeast
-      - full-guide/examples/bookstore-platform/kustomize/regions/eu-west
-      - full-guide/examples/bookstore-platform/kustomize/regions/us-east
-    statement: "Break-glass platform RBAC, accepted by design (chapter 13.01, SECURITY-SCAN.md section 1.3). bookstore-platform-tenant-admin grants wildcard verbs on workloads and Services, and the Composition binds it only inside each tenant namespace. The file ships ClusterRoles only, so the blast radius is set by each binding and by the break-glass process in 13.12."
-    expired_at: 2027-06-30
   - id: KSV-0046
     paths:
       - full-guide/examples/bookstore-platform/platform-base/01-rbac.yaml
       - full-guide/examples/bookstore-platform/kustomize/regions/ap-southeast
       - full-guide/examples/bookstore-platform/kustomize/regions/eu-west
       - full-guide/examples/bookstore-platform/kustomize/regions/us-east
-    statement: "Break-glass platform RBAC, accepted by design (chapter 13.01, SECURITY-SCAN.md section 1.3). bookstore-platform-admin manages all resources, as a break-glass role must, and bookstore-platform-operator reads every resource and manages the Crossplane API groups. The file ships ClusterRoles only, so the blast radius is set by each binding and by the break-glass process in 13.12."
+    statement: "Break-glass platform RBAC, accepted by design (chapter 13.01, SECURITY-SCAN.md section 1.3). bookstore-platform-admin manages all resources, as a break-glass role must, and bookstore-platform-operator reads every resource, Secrets included, and manages the Crossplane API groups. The file ships ClusterRoles only, so the blast radius is set by each binding and by the break-glass process in 13.12."
     expired_at: 2027-06-30
   - id: KSV-0056
     paths:
@@ -285,6 +277,110 @@ misconfigurations:
       - full-guide/11-advanced-production-patterns/18-a-stateful-operator.md
       - full-guide/examples/etcd-operator/deploy/operator.yaml
     statement: "The operator's Role creates the two Services of an EtcdCluster, the headless Service that gives each member a DNS name and the etcd-client Service (chapter 11.18, step 7). KSV-0056 flags the write verb on services. The Role is namespaced to p11-18-etcd, grants no Secrets and no wildcards, and lists only the kinds the operator creates, which step 7 checks with kubectl auth can-i. The finding is the reconciler's own scope, accepted by design. The Kubernetes RBAC reference: https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    expired_at: 2027-06-30
+  # RBAC that is the work of its holder: platform roles, reconcilers, the
+  # worked tenant Role and two readers of named Secrets.
+  - id: KSV-0048
+    paths:
+      - full-guide/examples/bookstore-platform/platform-base/01-rbac.yaml
+      - full-guide/examples/bookstore-platform/kustomize/regions/ap-southeast
+      - full-guide/examples/bookstore-platform/kustomize/regions/eu-west
+      - full-guide/examples/bookstore-platform/kustomize/regions/us-east
+    statement: "bookstore-platform-tenant-admin manages Deployments, StatefulSets, Jobs and Pods in its own tenant namespace, which is what the role is for (chapter 13.01). bookstore-platform-admin is the break-glass wildcard. The Composition binds tenant-admin per namespace."
+    expired_at: 2027-06-30
+  - id: KSV-0049
+    paths:
+      - full-guide/examples/bookstore-platform/platform-base/01-rbac.yaml
+      - full-guide/examples/bookstore-platform/kustomize/regions/ap-southeast
+      - full-guide/examples/bookstore-platform/kustomize/regions/eu-west
+      - full-guide/examples/bookstore-platform/kustomize/regions/us-east
+    statement: "bookstore-platform-operator creates and updates ConfigMaps for the platform stack, and bookstore-platform-tenant-admin manages them in its own namespace (chapter 13.01). The operator role has no delete on them. Each binding sets the reach."
+    expired_at: 2027-06-30
+  - id: KSV-0048
+    paths:
+      - full-guide/examples/bookstore/operator/config/rbac/role.yaml
+      - full-guide/examples/bookstore/operator/config/default
+    statement: "The operator creates and updates the Deployment of each BookstoreTenant it reconciles (header of operator/config/rbac/role.yaml, Part 08 ch.05). It has no delete and grants no Secrets."
+    expired_at: 2027-06-30
+  - id: KSV-0049
+    paths:
+      - full-guide/examples/bookstore/operator/config/rbac/role.yaml
+      - full-guide/examples/bookstore/operator/config/default
+    statement: "The operator creates and updates the ConfigMap of each BookstoreTenant it reconciles (header of operator/config/rbac/role.yaml, Part 08 ch.05). It has no delete."
+    expired_at: 2027-06-30
+  - id: KSV-0048
+    paths:
+      - full-guide/examples/bookstore/operators/second-tenant.yaml
+    statement: "The tenant admin Role deploys the tenant's own workloads, and it is a Role in tenant-acme, so it reaches that namespace only (chapter 08.04)."
+    expired_at: 2027-06-30
+  - id: KSV-0049
+    paths:
+      - full-guide/examples/bookstore/operators/second-tenant.yaml
+    statement: "A tenant configures its own workloads, so the tenant admin Role writes ConfigMaps in tenant-acme and nowhere else (chapter 08.04)."
+    expired_at: 2027-06-30
+  - id: KSV-0113
+    paths:
+      - full-guide/examples/bookstore/operators/second-tenant.yaml
+    statement: "A tenant manages the Secrets of its own workloads. The Role is namespaced to tenant-acme, so no other tenant's Secret is in reach (chapter 08.04)."
+    expired_at: 2027-06-30
+  - id: KSV-0048
+    paths:
+      - full-guide/examples/etcd-operator/deploy/operator.yaml
+    statement: "The etcd operator creates and deletes its member Pods and writes the snapshot CronJob: that is its reconcile loop. The Role is namespaced to p11-18-etcd (chapter 11.18, step 7)."
+    expired_at: 2027-06-30
+  - id: KSV-0048
+    paths:
+      - full-guide/examples/bookstore/ml/pipeline/recommender-workflow.yaml
+    statement: "The promote step patches one Deployment, named by resourceNames as recommender, in bookstore-ml (chapter 12.07). It cannot create or delete workloads."
+    expired_at: 2027-06-30
+  - id: KSV-0049
+    paths:
+      - full-guide/examples/bookstore/ml/pipeline/recommender-workflow.yaml
+    statement: "The register step stamps one ConfigMap per workflow run, so its name is not known in advance and resourceNames cannot list it (chapter 12.07). The Role is namespaced to bookstore-ml and grants get, create and patch on ConfigMaps only; the manifest says to keep secrets out of them."
+    expired_at: 2027-06-30
+  - id: KSV-0049
+    paths:
+      - full-guide/examples/controller-engineering/deploy/controller.yaml
+    statement: "The shelf controller's job is to write one ConfigMap per Shelf. The Role is namespaced to p11-14-apps (chapter 11.14)."
+    expired_at: 2027-06-30
+  - id: KSV-0113
+    paths:
+      - full-guide/examples/controller-engineering/deploy/controller.yaml
+    statement: "The shelf controller reads the Secret a Shelf names and watches for it to arrive; it has no write verb on Secrets. It copies a value only from a Secret that carries the opt-in label (internal/shelf/render.go). The Role is namespaced to p11-14-apps (chapter 11.14)."
+    expired_at: 2027-06-30
+  - id: KSV-0113
+    paths:
+      - full-guide/examples/bookstore-platform/payments/kafka-users.yaml
+      - full-guide/examples/bookstore-platform/ml/kafka-users.yaml
+    statement: "External Secrets reads the Kafka user Secrets that Strimzi writes in kafka-system. Each Role grants get only, on Secrets listed by name in resourceNames."
+    expired_at: 2027-06-30
+  # A token the workload needs.
+  - id: KSV-0036
+    paths:
+      - full-guide/examples/bookstore-platform/ml/training-workflow.yaml
+    statement: "The Argo executor reports each step's result by creating a WorkflowTaskResult, which needs the Pod's ServiceAccount token. The Role bound to that account is namespaced to bookstore-platform-ml (ml/training-rbac.yaml)."
+    expired_at: 2027-06-30
+  # Placeholders and test data, read one by one: no credential is in them.
+  - id: KSV-01010
+    paths:
+      - full-guide/examples/bookstore-platform/backstage/app-config.yaml
+    statement: "The keys that match, privateKey and email among them, hold ${ENV_VAR} references and an example.com address. External Secrets supplies the values at run time (chapter 13.11)."
+    expired_at: 2027-06-30
+  - id: KSV-01010
+    paths:
+      - full-guide/examples/bookstore-platform/backstage/tech-docs-config.yaml
+    statement: "The ConfigMap holds two MkDocs configuration templates for Backstage TechDocs: theme and plugin settings, and no credential."
+    expired_at: 2027-06-30
+  - id: KSV-01010
+    paths:
+      - full-guide/examples/bookstore-platform/observability/grafana-datasources.yaml
+    statement: "The data is a Grafana datasource file for Tempo and Loki: in-cluster URLs and trace-to-log field mappings. It sets no password, token or secureJsonData."
+    expired_at: 2027-06-30
+  - id: KSV-01010
+    paths:
+      - full-guide/examples/controller-engineering/tests/chainsaw/reconcile/configmap.yaml
+      - full-guide/examples/controller-engineering/tests/chainsaw/upgrade/v2-state.yaml
+    statement: "Chainsaw test expectations. The key that matches is isbn, a book number in test data."
     expired_at: 2027-06-30
   # Terraform. Trivy raises the AWS findings inside the terraform-aws-modules
   # source it downloads, so the paths name the module files. Chapter blocks
