@@ -2,8 +2,9 @@
 # module versions go.sum pins; `go mod verify` checks the downloaded modules
 # against it before the build. The final image has one static binary and no
 # shell.
-# golang:1.26.2
-FROM golang:1.26.2@sha256:b54cbf583d390341599d7bcbc062425c081105cc5ef6d170ced98ef9d047c716 AS build
+# golang:1.26.12-alpine, the Go patch release every builder in these examples
+# uses (the CI check Dockerfile Go builders match GO_VERSION enforces it).
+FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
