@@ -53,6 +53,7 @@ spec:
       - ApplyOutOfSyncOnly=true   # only re-apply objects that actually drifted
     retry:
       limit: 5
+      refresh: true   # a retry takes the newest commit, so a revert is not held
       backoff:
         duration: 5s
         factor: 2

@@ -40,6 +40,7 @@ spec:
       - ApplyOutOfSyncOnly=true
     retry:
       limit: 5
+      refresh: true   # a retry takes the newest commit, so a revert is not held
       backoff: { duration: 5s, factor: 2, maxDuration: 3m }
   # REQUIRED here: the staging overlay KEEPS the catalog HPA (82-) ON. The HPA
   # controller writes `.spec.replicas` on the catalog Deployment at runtime;

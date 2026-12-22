@@ -1708,6 +1708,23 @@ commit. Set `limit` with it. A `retry` block replaces the default one, so
 `Failed` at once, with no retry, and the app stayed `OutOfSync` after the
 revert until a manual sync ran. The lab started that sync by patching the
 Application with `{"operation":{"sync":{}}}`, not with `argocd app sync`.
+That Application had no retry block. `argocd app sync` and the UI copy
+`spec.syncPolicy.retry` into a manual sync
+([`application.go`][app-server]), so `bookstore-prod`, which sets `limit: 5`,
+would retry a failed manual sync. The lab did not run that case; its patch on
+`.operation` does not copy the block.
+
+The two timings depend on when the revert lands. 11d reverted after retry 1
+was scheduled, 11e after retry 2. With `refresh: true` the revert waits only
+for the next retry, which was about 20 s away here and can be 160 s with the
+default backoff.
+
+The shipped dev and staging Applications set `refresh: true` with their
+`limit: 5`. `bookstore-prod` leaves it off, so that a retry of a reviewed sync
+cannot pick up a newer commit that nobody reviewed. To stop a retrying
+operation now, terminate it with `argocd app terminate-op <app>`
+([`terminate-op`][term-op]). While it runs, the API server refuses a new sync
+([`argo.go`][argo-util]). The lab did not run `terminate-op`.
 
 The lab forced a hard refresh after each publish, with the
 `argocd.argoproj.io/refresh=hard` annotation. Without one, the Application
@@ -1738,7 +1755,8 @@ Not every refusal is a `SyncFailed`. In 11h a Deployment breaks the
 `Degraded` health, and the refusal sits in the Deployment's `ReplicaFailure`
 condition. The lab set `progressDeadlineSeconds: 30` on that Deployment, and
 health turned `Degraded` 29 s after the sync ended. The Kubernetes default is
-600 s. Read the condition:
+600 s. Until the deadline passes, health reads `Progressing`, so read the
+`ReplicaFailure` condition rather than waiting for `Degraded`:
 
 ```sh
 kubectl -n p07-04-sync-app get deploy web -o json | jq -r '.status.conditions[] | select(.type == "ReplicaFailure") | .message' | cut -c1-200
@@ -1763,7 +1781,8 @@ repeat them. Drift is measured in 11i, and section 7 reports it.
 
 > **Not run.** The lab did not execute these.
 >
-> - The `argocd` CLI (`app get`, `app sync`, `app rollback`). The lab used
+> - The `argocd` CLI (`app get`, `app sync`, `app terminate-op`,
+>   `app rollback`). The lab used
 >   `kubectl`. That rollback is unavailable with automated sync rests on the
 >   [automated sync][auto-sync] page.
 > - A commit picked up without the forced refresh. The polling interval is the
@@ -1926,6 +1945,7 @@ kubectl apply -n argocd -f examples/bookstore/argocd/01-app-of-apps.yaml
 argocd app list
 argocd app diff bookstore-prod                # desired (Git) vs live
 argocd app sync bookstore-prod                # a platform role, after review
+argocd app terminate-op bookstore-prod        # stop an operation that is still retrying
 kubectl -n argocd exec deploy/argocd-server -- \
   argocd admin settings rbac can role:bookstore-syncer sync applications bookstore/bookstore-prod
 argocd app history bookstore-dev              # rollback = git revert, not this
@@ -2051,7 +2071,9 @@ Checklist:
    with the default retry policy, the revert synced 310 s after it was
    published (11d). Setting `retry.refresh: true`, together with a `limit`,
    lets the next retry take the newest commit, and the revert then synced in
-   21 s (11e).
+   21 s (11e). That revert landed after retry 2, about 20 s before the next
+   one; later in the sequence the wait can be 160 s. `argocd app terminate-op`
+   stops the running operation at once; the lab did not run it.
 
    </details>
 
@@ -2111,3 +2133,6 @@ Checklist:
 [sync-context]: https://github.com/argoproj/argo-cd/blob/v3.5.6/gitops-engine/pkg/sync/sync_context.go
 [app-ctrl]: https://github.com/argoproj/argo-cd/blob/v3.5.6/controller/appcontroller.go
 [app-defaults]: https://github.com/argoproj/argo-cd/blob/v3.5.6/pkg/apis/application/v1alpha1/application_defaults.go
+[app-server]: https://github.com/argoproj/argo-cd/blob/v3.5.6/server/application/application.go
+[argo-util]: https://github.com/argoproj/argo-cd/blob/v3.5.6/util/argo/argo.go
+[term-op]: https://github.com/argoproj/argo-cd/blob/v3.5.6/docs/user-guide/commands/argocd_app_terminate-op.md
