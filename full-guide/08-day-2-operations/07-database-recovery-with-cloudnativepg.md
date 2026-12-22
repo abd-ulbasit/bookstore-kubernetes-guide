@@ -3008,6 +3008,11 @@ archiver tries a failed segment 3 times, then waits for its next wake-up, at
 most 60 s later ([pgarch.c][pgarch]). The lab did not record which attempt
 succeeded, or how the 56.6 s divides between these waits.
 
+Fix a failing archive quickly. PostgreSQL keeps each segment in `pg_wal` until
+it is archived. If that file system fills, PostgreSQL does a PANIC shutdown and
+stays down until space is freed ([continuous archiving][pg-archiving]). This
+lab did not fill the volume.
+
 Step 16h takes a new base backup with the right key and checks the Pods.
 `pods` is the script's helper that prints the UID and restart counts of `db-1`
 and the plugin Pod.
@@ -3818,7 +3823,8 @@ signature`. Correct the Secret. Nothing needs a restart: the sidecar caches
 Secrets for 10 s, and PostgreSQL's archiver retries and then waits. Archiving
 came back 56.6 s after the fix in the lab. The failed Backup stayed `failed`,
 so take a new backup. While the key is wrong nothing reaches the archive, so
-the recovery point stops moving.
+the recovery point stops moving and `pg_wal` grows. A full `pg_wal` volume stops
+PostgreSQL.
 
 ## Further reading
 
@@ -3884,6 +3890,7 @@ the recovery point stops moving.
 [cnpg-pooling]: https://cloudnative-pg.io/docs/1.31/connection_pooling/
 [cnpg-repl]: https://cloudnative-pg.io/docs/1.31/replication/
 [fencing]: https://cloudnative-pg.io/docs/1.31/fencing/
+[pg-archiving]: https://www.postgresql.org/docs/16/continuous-archiving.html
 [pg-warm-standby]: https://www.postgresql.org/docs/16/warm-standby.html
 [pg-monitoring]: https://www.postgresql.org/docs/16/monitoring-stats.html
 [pgbusage]: https://www.pgbouncer.org/usage.html
