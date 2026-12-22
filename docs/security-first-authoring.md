@@ -282,7 +282,10 @@ grants nothing. An inline `trivy:ignore` comment, or any other Trivy ignore
 file, is a failure: the registry is the only place to accept a finding. The
 control fixtures are checked before any entry applies, so no entry can blind
 the gate. Write a label where the gate can attach it to a namespace: in a
-Namespace manifest, a `kubectl label` command or a Terraform namespace.
+Namespace manifest, a `kubectl label` command or a Terraform namespace. A
+`kubectl label` gives its labels to every namespace it names (`ns a b`,
+`ns/a ns/b`); one by selector, `--all` or `-f FILE` names none the gate
+can read, so its label is reported as one that cannot be attached.
 
 **A level must be a literal.** G5 reports "level is not a literal" for a
 Pod Security label whose value is not exactly `restricted`, `baseline` or
