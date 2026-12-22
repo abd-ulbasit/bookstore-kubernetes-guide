@@ -80,7 +80,7 @@ Three metric *sources* you will always run, answering different questions:
 | node-exporter needs host networking and host paths, which the baseline forbids | node-exporter gets a namespace of its own, `node-exporter`, labelled `privileged` and registered as an exception, with host PID off. `monitoring` stays `restricted` (section 2) | [05.02](../05-security/02-pod-security.md) |
 | A Grafana admin password written into a values file or manifest | `grafana.admin.existingSecret`: the password lives in a Secret you create | [03.02](../03-config-and-storage/02-secrets.md) |
 | Personal data or secrets reaching the TSDB through labels | Labels stay bounded (`handler`, `code`); log redaction is in [06.02](02-logging.md) | [06.02](02-logging.md) |
-| A remote write password in a ConfigMap, or a rotated password that silently drops samples | The password is a mounted Secret read through `password_file`; an alert watches `samples_failed_total` (sections 7 and 11) | [03.02](../03-config-and-storage/02-secrets.md) |
+| A remote write password in a ConfigMap, or a rotated password that silently drops samples | The password is a mounted Secret read through `password_file`; alerts watch `samples_failed_total` and the remote write lag (sections 7 and 11) | [03.02](../03-config-and-storage/02-secrets.md) |
 | metrics-server trusting a kubelet it cannot verify | Verification stays on; the insecure flag is never taught | [metrics-server FAQ](https://github.com/kubernetes-sigs/metrics-server/blob/master/FAQ.md) |
 
 ## Diagrams
@@ -1034,8 +1034,8 @@ engine, and it needs kubectl, jq, openssl, awk and docker.
   stands in for a managed endpoint: HTTPS with a self-signed certificate and
   Basic auth. It is one process, not a managed service, so its limits and
   status codes are its own. No request reached a cloud account.
-- **Footprint.** The four Pods used 123 MiB together, and the node
-  container used 766.1 MiB (step 17i).
+- **Footprint.** The four Pods used 119 MiB together, and the node
+  container used 747.1 MiB (step 17i).
 - **Lab-only settings.** The certificate is self-signed and lasts one day. The
   passwords are random, made at run time and never printed. Do not reuse
   either outside a lab.
@@ -1082,8 +1082,10 @@ secret/rw-credentials created
 
 Step 17b starts the receiver with HTTPS and Basic auth. The password comes from
 a file, `file:///auth/password`, not from the flag's value. The flag help says
-the file is re-read at most every two seconds, and the old value is kept if a
-re-read fails. Section 11 depends on that:
+the value can come from a file. The source, [lib/flagutil/password.go][vm-password]
+at v1.158.0, re-reads the file at most every two seconds and keeps the previous
+value if a re-read fails; the flag help does not say that. Section 11 depends on
+it:
 
 ```bash
 kubectl exec -n p06-01-rw deploy/victoriametrics -- /victoria-metrics-prod -version
@@ -1195,8 +1197,9 @@ Prometheus remote write specification calls authentication a transport-layer
 concern and expects senders and receivers to support the usual choices, Basic
 auth among them ([spec][rw-spec]). Keep the password in a mounted Secret,
 never in the config. A password in the config would sit in a ConfigMap, and
-anyone with read access to it can open it. A mounted Secret updates after the
-Secret changes, and section 11 tests that.
+anyone with read access to it can open it. A mounted Secret volume file is
+replaced after the Secret changes ([03.02][c-0302] covers the kubelet sync, and
+that a `subPath` mount does not update), and section 11 tests that.
 
 ### 8. Measure what you send: series, samples per second, bytes, WAL
 
@@ -1233,19 +1236,19 @@ series of the catalog job              305
 samples appended per second            74.8
 samples sent per second (attempts)     74.8
 samples failed per second              0.0
-bytes sent per second (compressed)     1421
-bytes per sample sent                  19.00
+bytes sent per second (compressed)     1422
+bytes per sample sent                  19.01
 requests per second                    0.16
-average request duration, ms           1.1
+average request duration, ms           1.4
 shards in use (max 10)                 1
 seconds behind the WAL                 0
-WAL size on disk, bytes                63619
+WAL size on disk, bytes                67604
 WAL growth, bytes per second           367
 series in the receiver                 1087
-72  /prometheus/wal
+76  /prometheus/wal
 ```
 
-The `du` line is in KiB, so 72 KiB on disk against the 63,619 bytes the gauge
+The `du` line is in KiB, so 76 KiB on disk against the 67,604 bytes the gauge
 reports. The check divides the series count by the 15 second scrape interval:
 
 ```bash
@@ -1267,12 +1270,14 @@ comes from its `/api/v1/series/count` and runs a little under the head's in
 all three snapshots (1087 against 1122, 7119 against 7145, 7120 against
 7146). The lab did not look into why.
 
-Across the three snapshots (steps 17d, 17e and 17g) the wire form was 15.05 to
-19.72 bytes per sample. The storage docs give 1 to 2 bytes per sample on disk
+Across the three snapshots (steps 17d, 17e and 17g) the wire form was 15.00 to
+19.76 bytes per sample. The storage docs give 1 to 2 bytes per sample on disk
 in blocks, so the two numbers measure different things: one is a compressed
 request body with its labels, the other is the TSDB's block format
-([storage][rw-storage]). The ratio drifts while sends are being retried
-(see the note on `samples_total` below). Memory use of the queues is in
+([storage][rw-storage]). The spread between snapshots is the series
+mix, which changes how well a batch compresses; the lab did not test that.
+Separately, the ratio reads low while sends are retried (see the note on
+`samples_total` below). Memory use of the queues is in
 [13.09 section 8g][c-1309-8g].
 
 Step 17e adds a `user_id` label with 100 values to the request counter, as a
@@ -1286,13 +1291,13 @@ kubectl set env deploy/catalog -n p06-01-rw USERS=100
 ```
 series in the head             1122 ->   7145  x6.4
 samples appended per second    74.8 ->  472.3  x6.3
-bytes sent per second          1421 ->   7107  x5.0
-WAL growth, bytes per second     367 ->   2722  x7.4
+bytes sent per second          1422 ->   7087  x5.0
+WAL growth, bytes per second     367 ->   2720  x7.4
 ```
 
-Every number grows with the series count, and the WAL grows the most. At 2722
-bytes per second, two hours of WAL is about 19.6 MB (2722 x 7200 is
-19,598,400 bytes). That is arithmetic from one snapshot, not a measurement,
+Every number grows with the series count, and the WAL grows the most. At 2720
+bytes per second, two hours of WAL is about 19.6 MB (2720 x 7200 is
+19,584,000 bytes). That is arithmetic from one snapshot, not a measurement,
 and it is about 15% of one 128 MB WAL segment ([storage][rw-storage]).
 
 `samples_total` counts attempts, not successes. In the v3.16.0 [queue
@@ -1307,7 +1312,9 @@ every send fails.
 Finding and containing such a label are in
 [06.08][c-0608-find] and [06.08][c-0608-contain].
 The queue defaults and the metric list are in [13.09 section 8g][c-1309-8g],
-and the 90 second outage is in [13.09 section 8h][c-1309-8h].
+and the 90 second outage is in [13.09 section 8h][c-1309-8h]. Section 8g there
+lists `samples_total` as "samples sent to remote storage", which paraphrases
+the help string; as shown above, it counts attempts, retries included.
 
 ### 9. Price the same numbers in four billing units
 
@@ -1316,7 +1323,7 @@ different amount in each place.
 
 | Vendor | Billed unit | What the unit counts |
 |---|---|---|
-| AMP (Amazon Managed Service for Prometheus) | samples ingested per month | every sample, in volume tiers; the first 40 million are free |
+| AMP (Amazon Managed Service for Prometheus) | samples ingested per month | every sample, in volume tiers; the price list file lists the first 40 million at $0, and the pricing page calls it a Free Tier without giving a term |
 | GMP (Google Cloud Managed Service for Prometheus) | samples ingested per month | every sample, in volume tiers; no free allotment |
 | Grafana Cloud | active series, 95th percentile of the month | series with a data point in the last 20 minutes; billable series is the larger of active series and total DPM (data points per minute) divided by the 1 DPM included per series |
 | Datadog | custom metrics, hourly count averaged over the month | each distinct metric name with its tag values |
@@ -1329,8 +1336,8 @@ month, at a 15 second scrape. The function is the arithmetic, with the dated
 list prices inside it. Its arguments are the series per replica, the replica
 count, the scrape interval, a label and the bytes per sample. `PER1` and
 `BPS1_PER` are the catalog job's series count (305) and the bytes per sample
-(19.00), read from Prometheus before the release. `PER2` (6,245) and
-`BPS2_PER` (15.05) are the same two numbers after it:
+(19.01), read from Prometheus before the release. `PER2` (6,245) and
+`BPS2_PER` (15.00) are the same two numbers after it:
 
 ```bash
 price() {
@@ -1375,7 +1382,7 @@ after the release, 100 replicas, 15 s scrape: 624500 series, 41633 samples/s, 10
   Google Cloud Managed Prometheus          $     5780
   Grafana Cloud Pro (2498000 billable series) $    16237
   Datadog custom metrics                   $    31225
-  sent over the network, compressed              1624 GB
+  sent over the network, compressed              1619 GB
 ```
 
 A third call prices a 60 second scrape before the release, with `$PER1`
@@ -1396,7 +1403,7 @@ series. It leaves Datadog's bill alone. A label with many values is the larger
 lever.
 
 The arithmetic leaves out storage, queries, collectors and data transfer. The
-lab sends 1624 GB after the release, and no transfer is priced. It also leaves
+lab sends 1619 GB after the release, and no transfer is priced. It also leaves
 out Grafana's $19 monthly platform fee, which includes 10,000 series, and
 Datadog's included allotments. Grafana Cloud applies volume discounts at
 higher usage, which the flat $6.50 per 1,000 series does not model, so the
@@ -1405,6 +1412,14 @@ custom metrics, which is not added. The lab assumes one series is one Datadog
 custom metric: no source read says how Datadog counts a series from an
 OpenMetrics check, so that line is an assumption. The AMP and GMP lines do
 include their volume tiers.
+
+Two more drivers matter to a platform engineer on a sample-billed backend. An
+HA Prometheus pair sends every sample twice, so the sample-priced lines
+multiply by the replica count unless the backend deduplicates (the dedup
+labels are in [13.09 section 8e][c-1309-8e]). And the series count to price
+includes the platform's own exporters: kube-state-metrics, node-exporter and
+the kubelet add series per node before any application does. The lab prices
+an application job only.
 
 These are list prices read on 2026-12-21: AMP (US East, N. Virginia) from the
 AWS price list file published 2026-10-14, GMP as listed with an effective date
@@ -1419,9 +1434,10 @@ clouds, see [10.06][c-1006]. For the label rule, see [06.08][c-0608].
 
 ### 10. Send less: write_relabel_configs
 
-Step 17g adds a `write_relabel_configs` rule to the `remote_write` block. It
-drops every series with a non-empty `user_id`, and it is applied to samples
-before they are sent:
+Step 17g adds a `write_relabel_configs` rule to the `remote_write` block.
+[13.09 section 8e][c-1309-8e] drops the `replica` label this way; here a
+whole series is dropped. The rule drops every series with a non-empty
+`user_id`, and it is applied to samples before they are sent:
 
 ```yaml
     write_relabel_configs:
@@ -1452,7 +1468,7 @@ series in the Prometheus head          7146
 samples appended per second            472.4
 samples sent per second (attempts)     72.4
 # ...
-WAL growth, bytes per second           2768
+WAL growth, bytes per second           2766
 series in the receiver                 7120
 ```
 
@@ -1462,7 +1478,7 @@ appended 472.4 samples/s locally, sent 72.4 samples/s to the receiver
 ```
 
 Local appends stay at 472.4 samples per second, and the sent rate falls to
-72.4. The WAL still grows at 2768 bytes per second, because the rule changes
+72.4. The WAL still grows at 2766 bytes per second, because the rule changes
 what is sent, not what is stored. The series already sent stay in the
 receiver, which still holds 7120. On Grafana Cloud a series stops counting
 when it has had no data point for 20 minutes, so a bill falls only after that
@@ -1495,29 +1511,42 @@ kubectl logs -n p06-01-rw deploy/prometheus -c prometheus | grep 'non-recoverabl
 ```
 samples failed so far: 0, retried: 0
 secret/receiver-credentials replaced
-sends started failing after 44 s
-samples failed: 4589, retried: 0
+sends started failing after 35 s
+samples failed: 5430, retried: 0
 samples sent per second: 72.4, of which failed: 72.4
 samples appended locally in the last minute: 472.4 per second
-level=ERROR source=queue_manager.go:2042 msg="non-recoverable error" component=remote remote_name=standin failedSampleCount=245 failedHistogramCount=0 failedExemplarCount=0 err="server returned HTTP status 401 Unauthorized: \n"
+level=ERROR source=queue_manager.go:2042 msg="non-recoverable error" component=remote remote_name=standin failedSampleCount=841 failedHistogramCount=0 failedExemplarCount=0 err="server returned HTTP status 401 Unauthorized: \n"
 ```
 
-Sends began to fail 44 s after the replace command started. A mounted Secret
+Sends began to fail 35 s after the replace command started. A mounted Secret
 changes only after the kubelet passes the update on, which can take the
 kubelet sync period plus a cache delay
-([Secrets][k8s-secret]), so expect the time to vary. Prometheus kept
+([Secrets][k8s-secret]; [03.02][c-0302] covers the sync), so expect the time
+to vary. Prometheus kept
 appending locally at 472.4 samples per second throughout, and sent 72.4 per
 second, all of them failing.
 
 The failed samples were not retried: `retried: 0`. Spec 1.0 says a sender must
 not retry a 4xx other than a 429, which it may retry ([spec][rw-spec]). A 401
-is a 4xx, so the WAL does not cover it. A 5xx is different: it is retried
-while the samples are still in the WAL, as [13.09 section 8h][c-1309-8h]
-shows for a 90 second outage.
+is a 4xx, so the WAL does not cover it. A 5xx or a network error is
+different: it is recoverable, so it is retried while the samples are still in
+the WAL. [13.09 section 8h][c-1309-8h] runs a connection failure for 90
+seconds (the receiver scaled to zero), not a 5xx.
 
-Alert on `samples_failed_total`, not on `samples_total`, which counts attempts
-(section 8). The mixin rules in [13.09 section 8g][c-1309-8g] show the
-failed-share alert.
+Two alerts are needed, because the two failures look different. A rejected
+credential such as this 401 raises `samples_failed_total` and leaves the lag at
+0: in the v3.16.0 [queue manager][rw-qm] the highest-sent timestamp is set
+after the retry loop whether or not the send failed. An outage raises
+`samples_retried_total` and the lag, and leaves `samples_failed_total` at 0.
+So alert on the failed rate for non-retryable errors, not on `samples_total`,
+which counts attempts (section 8). And alert on the lag,
+`prometheus_remote_storage_highest_timestamp_in_seconds` minus
+`prometheus_remote_storage_queue_highest_sent_timestamp_seconds`, and on
+`samples_retried_total`, for outages. The mixin rules in [13.09 section
+8g][c-1309-8g] show the failed-share alert, and [13.09 section
+8h][c-1309-8h] reads the `PrometheusRemoteWriteBehind` lag rule, which is the
+one that sees an outage. The lab ran only the 401 case, so the lag rule is
+cited here and not run.
 
 Step 17h then replaces the second Secret, `rw-credentials`, which Prometheus
 reads, with the new password. Run it in the directory that holds `tls.crt`.
@@ -1538,23 +1567,23 @@ samples sent per second: 72.4, of which failed: 0.0
 ```
 
 The data that failed in between is gone from the receiver. The lab counts the
-`up{job="catalog"}` samples in both places over the same 246 second window.
-Prometheus holds 16 and the receiver holds 10, so 6 samples never arrived,
-about 90 seconds at a 15 second scrape:
+`up{job="catalog"}` samples in both places over the same 237 second window.
+Prometheus holds 16 and the receiver holds 8, so 8 samples never arrived,
+about 120 seconds at a 15 second scrape:
 
 <!-- gate: output -->
 ```
-up{job="catalog"} samples over the last 246 s: Prometheus holds 16, the receiver holds 10
-missing from the receiver: 6 samples, about 90 s of data at a 15 s scrape interval
+up{job="catalog"} samples over the last 237 s: Prometheus holds 16, the receiver holds 8
+missing from the receiver: 8 samples, about 120 s of data at a 15 s scrape interval
 ```
 
-The four Pods used 123 MiB together, and the node container 766.1 MiB (step
+The four Pods used 119 MiB together, and the node container 747.1 MiB (step
 17i). Step 17j removes the namespace:
 
 <!-- gate: output -->
 ```
-the four Pods together: 123 MiB
-node container: 766.1MiB / 15.61GiB memory, 9.75% cpu
+the four Pods together: 119 MiB
+node container: 747.1MiB / 15.61GiB memory, 9.84% cpu
 ```
 
 ```bash
@@ -1590,10 +1619,13 @@ The lab did not run these. Each claim here is cited and not shown.
   custom metrics is not sourced, and section 9 labels it as an assumption.
   The [remote write specification][rw-spec] treats authentication as a
   transport-layer concern.
-- **A 5xx or 429 outage with retries.** The lab runs the 401 case only. The
-  5xx outage that the WAL covers is run in [13.09 section 8h][c-1309-8h]. The
-  429 path and `retry_on_http_429` are in the
-  [v3.16.0 configuration reference][rw-cfg] (the `queue_config` section).
+- **A 5xx or 429 response with retries.** The lab runs the 401 case only. A
+  5xx or 429 response is not run. [13.09 section 8h][c-1309-8h] runs a
+  connection failure (the receiver scaled to zero), which Prometheus also
+  treats as recoverable; the 5xx and 429 rules are cited from the
+  [spec][rw-spec] and `client.go` in v3.16.0. The 429 path and
+  `retry_on_http_429` are in the [v3.16.0 configuration
+  reference][rw-cfg] (the `queue_config` section).
 - **Remote write 2.0 and native histograms.** `protobuf_message` is in the
   [configuration reference][rw-cfg]. AMP counts a populated native histogram
   bucket as 0.25 sample ([AMP pricing page][p-amp]).
@@ -1629,8 +1661,9 @@ The lab did not run these. Each claim here is cited and not shown.
 - **Remote write reads the WAL.** Each remote write destination runs a queue
   that reads from the write-ahead log and feeds one in-memory queue per shard.
   When one shard's queue fills, reading the WAL stops for every shard. A send
-  that fails with a 5xx is retried while the samples are still in the WAL
-  ([13.09 section 8h][c-1309-8h]). A 4xx is not retried (section 11).
+  that fails with a 5xx or a network error is retried while the samples are
+  still in the WAL ([13.09 section 8h][c-1309-8h] runs a connection
+  failure). A 4xx is not retried (section 11).
 - **PromQL evaluates over the series.** `rate()` needs a **counter** (the
   client library guarantees monotonicity; `rate` corrects for counter
   resets/restarts). A **histogram** is exposed as cumulative `_bucket{le=...}`
@@ -1716,7 +1749,7 @@ histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[
 up{job="catalog"}                                                       # is it scraped?
 # Samples written to the local TSDB per second
 rate(prometheus_tsdb_head_samples_appended_total[1m])
-# Failed sends per second: the number to alert on
+# Failed sends per second: catches a rejected credential; an outage shows as lag and retries
 sum(rate(prometheus_remote_storage_samples_failed_total[1m]))
 # Bytes per sample on the wire (drifts while sends are being retried)
 sum(rate(prometheus_remote_storage_bytes_total[1m]))/sum(rate(prometheus_remote_storage_samples_total[1m]))
@@ -1763,8 +1796,9 @@ Checklist:
 - [ ] node-exporter alone is in the privileged `node-exporter` namespace, a
   registered exception; Grafana's login is a Secret
 - [ ] Retention/long-term storage and cardinality budget decided
-- [ ] Remote write credential is a mounted Secret, and an alert watches
-  `samples_failed_total`
+- [ ] Remote write credential is a mounted Secret, and two alerts watch it:
+  `samples_failed_total` for a rejected credential, and the remote write lag
+  for an outage ([13.09 section 8h][c-1309-8h])
 - [ ] Series per replica times replicas priced in the vendor's unit before the
   first deploy
 
@@ -1869,7 +1903,8 @@ Checklist:
    (step 17h: 72.4 sent per second, of which 72.4 failed). A steady line shows
    only that Prometheus is still trying. Alert on `samples_failed_total`. A 401
    is not retried, and the WAL does not cover it, so the failure shows up only
-   in the failed counter and in the gap in the receiver's data: 6 of 16
+   in the failed counter (an outage is different: it shows as lag and
+   `samples_retried_total`, so alert on the lag too) and in the gap in the receiver's data: 8 of 16
    `up{job="catalog"}` samples never arrived. The password sits in a mounted
    Secret, so a rotation reaches Prometheus only after the Secret is updated
    there as well, and the kubelet then takes some time to pass it on.
@@ -1893,7 +1928,8 @@ Checklist:
 - Prometheus, [Remote write specification 1.0][rw-spec] (published April
   2023): what a sender retries and what it must not.
 - VictoriaMetrics v1.158.0, [README][vm-readme] (released 2026-12-07; read
-  2026-12-21): the `-httpAuth` and `-tls` flags.
+  2026-12-21): the `-httpAuth` and `-tls` flags, and [lib/flagutil/password.go][vm-password]
+  (the password file re-read).
 - Pricing, read 2026-12-21: [AWS Prometheus pricing][p-amp] and the
   [AMP price list file][p-amp-json] (published 2026-10-14).
 - Pricing: [Google Cloud Managed Service for Prometheus][p-gcp] (effective
@@ -1912,6 +1948,9 @@ Checklist:
 [rw-qm]: https://github.com/prometheus/prometheus/blob/v3.16.0/storage/remote/queue_manager.go
 [k8s-secret]: https://kubernetes.io/docs/concepts/configuration/secret/
 [c-1309-8g]: ../13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md#8g-the-queue-settings-that-matter-and-what-to-alert-on
+[c-1309-8e]: ../13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md#8e-drop-the-replica-label-on-remote-write
+[c-0302]: ../03-config-and-storage/02-secrets.md
+[vm-password]: https://github.com/VictoriaMetrics/VictoriaMetrics/blob/v1.158.0/lib/flagutil/password.go
 [c-1309-8h]: ../13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md#8h-the-receiver-goes-away-for-90-seconds-and-the-wal-covers-it
 [p-amp]: https://aws.amazon.com/prometheus/pricing/
 [p-amp-ingest]: https://docs.aws.amazon.com/prometheus/latest/userguide/AMP-onboard-ingest-metrics-existing-Prometheus.html
