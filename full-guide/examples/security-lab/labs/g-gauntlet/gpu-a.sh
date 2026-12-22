@@ -294,7 +294,8 @@ s26_claim_ok() { s26_scheduled && g_wait 30 s26_claim_now; }
 
 s26_prep() {
   g_ns 26 >/dev/null || return 1
-  g_ns_privileged g-s26-driver 12.11 >/dev/null || return 1
+  g_ns_hostpath g-s26-driver 12.11 >/dev/null || return 1
+  kubectl label ns g-s26-driver pod-security.kubernetes.io/enforce=privileged --overwrite >/dev/null || return 1
   g_helm upgrade --install dra-example-driver "$GPU_A_DRA_CHART" -n g-s26-driver \
     --set image.tag="$GPU_A_DRA_TAG" --set kubeletPlugin.numDevices=2 \
     --set kubeletPlugin.containers.plugin.securityContext.privileged=false \
@@ -390,7 +391,8 @@ s27_running() { s27_ds_ready && g_wait 60 s27_gpu_pod_running; }
 
 s27_prep() {
   g_ns 27 >/dev/null || return 1
-  g_ns_privileged g-s27-plugin 12.11 >/dev/null || return 1
+  g_ns_hostpath g-s27-plugin 12.11 >/dev/null || return 1
+  kubectl label ns g-s27-plugin pod-security.kubernetes.io/enforce=privileged --overwrite >/dev/null || return 1
   docker build -q -t "$GPU_A_PLUGIN_IMAGE" "$GPU_A_PLUGIN_SRC" >/dev/null || return 1
   kind load docker-image "$GPU_A_PLUGIN_IMAGE" --name "$G_CLUSTER" || return 1
   mkdir -p "$G_HOME/work/27" || return 1
@@ -625,7 +627,8 @@ s28_xid() { printf '%s gpu-worker kernel: [ 4242.123456] %s\n' "$(date -u '+%b %
 
 s28_prep() {
   g_ns 28 >/dev/null || return 1
-  g_ns_privileged g-s28-npd 12.12 >/dev/null || return 1
+  g_ns_hostpath g-s28-npd 12.12 >/dev/null || return 1
+  kubectl label ns g-s28-npd pod-security.kubernetes.io/enforce=privileged --overwrite >/dev/null || return 1
   docker exec "$G_NODE_WK" sh -c "mkdir -p /var/log/gpu-fake && : > $GPU_A_XID_LOG && chmod 755 /var/log/gpu-fake && chmod 644 $GPU_A_XID_LOG" || return 1
   # The worker advertises two GPUs it does not have (a status patch, as 12.12 step 7 does).
   kubectl patch node "$G_NODE_WK" --subresource=status --type=json -p '[{"op":"add","path":"/status/capacity/nvidia.com~1gpu","value":"2"}]' >/dev/null || return 1

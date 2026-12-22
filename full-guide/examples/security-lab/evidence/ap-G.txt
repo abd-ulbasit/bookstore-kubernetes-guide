@@ -2168,8 +2168,8 @@ check: the state directory is gone: ok
 # ======== pack gpu-a ========
 # Runner recording for appendix/G-mastery-path.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50976851764 (attempt 1)
-# Commit: 4b432fdfbb124612a7c27dd1c57d00c525f49859
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51153577501 (attempt 1)
+# Commit: 13b25c2903ccccf8e37035603c4155d7d51ab3e8
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -2209,11 +2209,11 @@ g-gauntlet: preparing scenario 28
 known-good: ok
 
 g-gauntlet: ready. In the shell where you work, run:
-  export KUBECONFIG=<home>/.g-gauntlet-rec.0kDald/kubeconfig
-  export PATH=<home>/.g-gauntlet-rec.0kDald/bin:$PATH
+  export KUBECONFIG=<home>/.g-gauntlet-rec.tp6Joa/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.tp6Joa/bin:$PATH
 (exit 0)
 
-time: setup after 155s
+time: setup after 160s
 ## step 3: the tools that are in use, and the cluster
 $ kind version
 kind v0.33.0 go1.26.7 linux/amd64
@@ -2229,8 +2229,8 @@ kind-pg-gauntlet
 
 $ kubectl get nodes
 NAME                        STATUS   ROLES           AGE     VERSION
-pg-gauntlet-control-plane   Ready    control-plane   2m15s   v1.37.0
-pg-gauntlet-worker          Ready    <none>          2m      v1.37.0
+pg-gauntlet-control-plane   Ready    control-plane   2m14s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          119s    v1.37.0
 
 $ g-gauntlet.sh list
 25   15 min  A queued JobSet creates no Pods
@@ -2278,6 +2278,8 @@ $ g-gauntlet.sh list all
 36  delivery   20 min  A Terraform plan that reports a change nobody wrote
 37  delivery   20 min  An Argo CD Application that does not sync
 38  delivery   15 min  A cert-manager Certificate that never becomes Ready
+39  training   25 min  A training job stops advancing (CPU stand-in)
+40  training   20 min  A training job gets slower (CPU stand-in)
 (exit 0)
 
 ## scenario 25: inject (the fault is deliberate)
@@ -2286,14 +2288,14 @@ g-gauntlet: injecting scenario 25
 A JobSet submitted to the queue in g-s25 does not start, and the nodes have room.
 $ kubectl get jobset -n g-s25
 NAME    TERMINALSTATE   RESTARTS   COMPLETED   SUSPENDED   AGE
-train                   0                      true        8s
+train                   0                      true        7s
 
 $ kubectl get pods -n g-s25
 No resources found in g-s25 namespace.
 
 $ kubectl get workloads.kueue.x-k8s.io -n g-s25
 NAME                 QUEUE      RESERVED IN   ADMITTED   FINISHED   AGE
-jobset-train-2e89d   g-s25-lq                                       7s
+jobset-train-b0651   g-s25-lq                                       7s
 
 time box: 15 minutes
 (exit 0)
@@ -2323,7 +2325,7 @@ jobset.jobset.x-k8s.io/train condition met
 
 $ kubectl get workloads.kueue.x-k8s.io -n g-s25
 NAME                 QUEUE      RESERVED IN   ADMITTED   FINISHED   AGE
-jobset-train-2e89d   g-s25-lq   g-s25-cq      True       True       32s
+jobset-train-b0651   g-s25-lq   g-s25-cq      True       True       33s
 
 ## scenario 25: check
 $ g-gauntlet.sh check 25
@@ -2333,14 +2335,14 @@ check: the JobSet completed: ok
 scenario 25: fixed
 (exit 0)
 
-time: scenario 25 fixed after 25s
+time: scenario 25 fixed after 26s
 ## scenario 25: reset
 $ g-gauntlet.sh reset
 g-gauntlet: resetting scenario 25
 known-good: ok
 (exit 0)
 
-time: scenario 25 reset after 3s
+time: scenario 25 reset after 2s
 ## scenario 26: inject (the fault is deliberate)
 $ g-gauntlet.sh inject 26
 g-gauntlet: injecting scenario 26
@@ -2355,7 +2357,7 @@ FailedScheduling   0/2 nodes are available: 1 cannot allocate all claims, 1 node
 
 $ kubectl get resourceclaim -n g-s26
 NAME                STATE     AGE
-dra-pod-gpu-mcjdl   pending   3s
+dra-pod-gpu-n45sx   pending   3s
 
 time box: 20 minutes
 (exit 0)
@@ -2374,7 +2376,7 @@ $ kubectl get events -n g-s26 --field-selector reason=FailedScheduling -o custom
 0/2 nodes are available: 1 cannot allocate all claims, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
 
 $ kubectl get resourceclaim -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" holds "}{.status.allocation.devices.results[*].device}{"\n"}{end}'
-g-s26/dra-pod-gpu-mcjdl holds 
+g-s26/dra-pod-gpu-n45sx holds 
 
 $ kubectl get resourceslices -o jsonpath='{range .items[*].spec.devices[*]}{.name}{" memory "}{.capacity.memory.value}{"\n"}{end}'
 gpu-0 memory 80Gi
@@ -2409,7 +2411,7 @@ pod/dra-pod condition met
 
 $ kubectl get resourceclaim -n g-s26
 NAME                STATE                AGE
-dra-pod-gpu-bcpcz   allocated,reserved   0s
+dra-pod-gpu-h9kdv   allocated,reserved   1s
 
 ## scenario 26: check
 $ g-gauntlet.sh check 26
@@ -2426,7 +2428,7 @@ g-gauntlet: resetting scenario 26
 known-good: ok
 (exit 0)
 
-time: scenario 26 reset after 4s
+time: scenario 26 reset after 3s
 ## scenario 27: inject (the fault is deliberate)
 $ g-gauntlet.sh inject 27
 g-gauntlet: injecting scenario 27
@@ -2445,7 +2447,7 @@ example.com/gpu capacity 4, allocatable 0
 time box: 20 minutes
 (exit 0)
 
-time: scenario 27 fault and symptom after 5s
+time: scenario 27 fault and symptom after 9s
 ## scenario 27: check before the fix (expected: not fixed)
 $ g-gauntlet.sh check 27
 check: the worker's allocatable example.com/gpu is back to the plugin's device count: FAILED
@@ -2472,7 +2474,7 @@ node/pg-gauntlet-worker condition met
 
 $ kubectl get pod gpu-pod -n g-s27
 NAME      READY   STATUS                     RESTARTS   AGE
-gpu-pod   0/1     UnexpectedAdmissionError   0          10s
+gpu-pod   0/1     UnexpectedAdmissionError   0          8s
 
 $ kubectl get pod gpu-pod -n g-s27 -o json | jq 'del(.metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, .status)' | kubectl replace --force -f -
 pod "gpu-pod" deleted from g-s27 namespace
@@ -2493,35 +2495,35 @@ check: no Failed Pod is left in g-s27: ok
 scenario 27: fixed
 (exit 0)
 
-time: scenario 27 fixed after 11s
+time: scenario 27 fixed after 10s
 ## scenario 27: reset
 $ g-gauntlet.sh reset
 g-gauntlet: resetting scenario 27
 known-good: ok
 (exit 0)
 
-time: scenario 27 reset after 3s
+time: scenario 27 reset after 4s
 ## scenario 28: inject (the fault is deliberate)
 $ g-gauntlet.sh inject 28
 g-gauntlet: injecting scenario 28
 The GPU trainer Pods in g-s28 are Pending, and the GPU node reads Ready.
 $ kubectl get pods -n g-s28
 NAME                       READY   STATUS    RESTARTS   AGE
-trainer-6f968fd45b-597cp   0/1     Pending   0          7s
-trainer-6f968fd45b-pqqmb   0/1     Pending   0          7s
+trainer-6f968fd45b-8m6vl   0/1     Pending   0          6s
+trainer-6f968fd45b-vjhxf   0/1     Pending   0          7s
 
 $ kubectl get events -n g-s28 --field-selector reason=FailedScheduling -o custom-columns=MESSAGE:.message --no-headers | sort -u | head -n 1 | cut -c1-230
 0/2 nodes are available: 1 node(s) had untolerated taint(s), 1 node(s) were unschedulable. preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
 
 $ kubectl get nodes
 NAME                        STATUS                     ROLES           AGE     VERSION
-pg-gauntlet-control-plane   Ready                      control-plane   3m54s   v1.37.0
-pg-gauntlet-worker          Ready,SchedulingDisabled   <none>          3m39s   v1.37.0
+pg-gauntlet-control-plane   Ready                      control-plane   3m53s   v1.37.0
+pg-gauntlet-worker          Ready,SchedulingDisabled   <none>          3m38s   v1.37.0
 
 time box: 25 minutes
 (exit 0)
 
-time: scenario 28 fault and symptom after 10s
+time: scenario 28 fault and symptom after 9s
 ## scenario 28: check before the fix (expected: not fixed)
 $ g-gauntlet.sh check 28
 check: the GPUFatalXid condition is False: FAILED
@@ -2536,12 +2538,12 @@ $ kubectl get node pg-gauntlet-worker -o jsonpath='{range .status.conditions[?(@
 GPUFatalXid=True reason=XidGPUOffBus
 
 $ kubectl get node pg-gauntlet-worker -o jsonpath='{.spec.taints}{"\n"}'
-[{"effect":"NoSchedule","key":"gpu.example.com/unhealthy","value":"XidGPUOffBus"},{"effect":"NoSchedule","key":"node.kubernetes.io/unschedulable","timeAdded":"2026-12-22T05:16:55Z"}]
+[{"effect":"NoSchedule","key":"gpu.example.com/unhealthy","value":"XidGPUOffBus"},{"effect":"NoSchedule","key":"node.kubernetes.io/unschedulable","timeAdded":"2026-12-22T19:53:34Z"}]
 
 $ docker exec pg-gauntlet-worker sh -c ': > /var/log/gpu-fake/kern.log'
 
 $ kubectl -n g-s28-npd delete pod -l app=node-problem-detector --wait=true
-pod "node-problem-detector-qqbf2" deleted from g-s28-npd namespace
+pod "node-problem-detector-j7zxd" deleted from g-s28-npd namespace
 
 $ kubectl wait node/pg-gauntlet-worker --for=condition=GPUFatalXid=False --timeout=120s
 node/pg-gauntlet-worker condition met
@@ -2559,8 +2561,8 @@ deployment "trainer" successfully rolled out
 
 $ kubectl get pods -n g-s28
 NAME                       READY   STATUS    RESTARTS   AGE
-trainer-6f968fd45b-597cp   1/1     Running   0          41s
-trainer-6f968fd45b-pqqmb   1/1     Running   0          41s
+trainer-6f968fd45b-8m6vl   1/1     Running   0          40s
+trainer-6f968fd45b-vjhxf   1/1     Running   0          41s
 
 ## scenario 28: check
 $ g-gauntlet.sh check 28
@@ -2586,14 +2588,14 @@ g-gauntlet: injecting scenario 25
 A JobSet submitted to the queue in g-s25 does not start, and the nodes have room.
 $ kubectl get jobset -n g-s25
 NAME    TERMINALSTATE   RESTARTS   COMPLETED   SUSPENDED   AGE
-train                   0                      true        7s
+train                   0                      true        8s
 
 $ kubectl get pods -n g-s25
 No resources found in g-s25 namespace.
 
 $ kubectl get workloads.kueue.x-k8s.io -n g-s25
 NAME                 QUEUE      RESERVED IN   ADMITTED   FINISHED   AGE
-jobset-train-f8952   g-s25-lq                                       7s
+jobset-train-00085   g-s25-lq                                       8s
 
 time box: 15 minutes
 (exit 0)
@@ -2617,7 +2619,7 @@ FailedScheduling   0/2 nodes are available: 1 cannot allocate all claims, 1 node
 
 $ kubectl get resourceclaim -n g-s26
 NAME                STATE     AGE
-dra-pod-gpu-ztb5n   pending   3s
+dra-pod-gpu-xljsq   pending   3s
 
 time box: 20 minutes
 (exit 0)
@@ -2656,16 +2658,16 @@ g-gauntlet: injecting scenario 28
 The GPU trainer Pods in g-s28 are Pending, and the GPU node reads Ready.
 $ kubectl get pods -n g-s28
 NAME                       READY   STATUS    RESTARTS   AGE
-trainer-6f968fd45b-l5nz5   0/1     Pending   0          7s
-trainer-6f968fd45b-z6wm9   0/1     Pending   0          7s
+trainer-6f968fd45b-4tzdl   0/1     Pending   0          6s
+trainer-6f968fd45b-kq7hg   0/1     Pending   0          6s
 
 $ kubectl get events -n g-s28 --field-selector reason=FailedScheduling -o custom-columns=MESSAGE:.message --no-headers | sort -u | head -n 1 | cut -c1-230
 0/2 nodes are available: 1 node(s) had untolerated taint(s), 1 node(s) were unschedulable. preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
 
 $ kubectl get nodes
 NAME                        STATUS                     ROLES           AGE     VERSION
-pg-gauntlet-control-plane   Ready                      control-plane   5m24s   v1.37.0
-pg-gauntlet-worker          Ready,SchedulingDisabled   <none>          5m9s    v1.37.0
+pg-gauntlet-control-plane   Ready                      control-plane   5m23s   v1.37.0
+pg-gauntlet-worker          Ready,SchedulingDisabled   <none>          5m8s    v1.37.0
 
 time box: 25 minutes
 (exit 0)
@@ -2678,12 +2680,12 @@ known-good: ok
 ## the footprint, then cleanup
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
 NAME                        MEM USAGE / LIMIT     CPU %
-pg-gauntlet-control-plane   867.2MiB / 15.61GiB   11.34%
-pg-gauntlet-worker          312.7MiB / 15.61GiB   3.34%
+pg-gauntlet-control-plane   867.7MiB / 15.61GiB   10.66%
+pg-gauntlet-worker          311.4MiB / 15.61GiB   2.76%
 
 $ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
-some avg10=0.00 avg60=0.00 avg300=0.00 total=86
-full avg10=0.00 avg60=0.00 avg300=0.00 total=61
+some avg10=0.00 avg60=0.00 avg300=0.00 total=231
+full avg10=0.00 avg60=0.00 avg300=0.00 total=117
 
 checks failed: 0
 the lab ran for 6 minutes
@@ -3442,8 +3444,8 @@ check: the state directory is gone: ok
 # ======== pack delivery-a ========
 # Runner recording for appendix/G-mastery-path.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50970828136 (attempt 1)
-# Commit: 1a9719e614dd2a1a799b303fc9e643ed83bccf73
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51153538939 (attempt 1)
+# Commit: dc2973a0c84fefa511805dbcdffde663ab9ec191
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -3483,11 +3485,11 @@ g-gauntlet: preparing scenario 36
 known-good: ok
 
 g-gauntlet: ready. In the shell where you work, run:
-  export KUBECONFIG=<home>/.g-gauntlet-rec.yDzxmx/kubeconfig
-  export PATH=<home>/.g-gauntlet-rec.yDzxmx/bin:$PATH
+  export KUBECONFIG=<home>/.g-gauntlet-rec.v3EglZ/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.v3EglZ/bin:$PATH
 (exit 0)
 
-time: setup after 79s
+time: setup after 78s
 ## step 3: the tools that are in use, and the checks the set-up made on Helm and Terraform
 $ kind version
 kind v0.33.0 go1.26.7 linux/amd64
@@ -3526,14 +3528,14 @@ g-gauntlet: injecting scenario 33
 The new Pods of the release ci-app in g-s33 never become ready.
 $ helm history ci-app -n g-s33
 REVISION    UPDATED                     STATUS      CHART           APP VERSION DESCRIPTION                                       
-1           Tue Dec 22 04:43:51 2026    deployed    ci-app-0.1.0    1.0         Install complete                                  
-2           Tue Dec 22 04:44:00 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
+1           Tue Dec 22 19:50:18 2026    deployed    ci-app-0.1.0    1.0         Install complete                                  
+2           Tue Dec 22 19:50:26 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
 
 $ kubectl -n g-s33 get pods
-NAME                      READY   STATUS         RESTARTS   AGE
-ci-app-7d545f4558-rt4zh   0/1     ErrImagePull   0          41s
-ci-app-f54b88c7b-25rw2    1/1     Running        0          50s
-ci-app-f54b88c7b-tzl7w    1/1     Running        0          50s
+NAME                      READY   STATUS             RESTARTS   AGE
+ci-app-7d545f4558-cm9kn   0/1     ImagePullBackOff   0          40s
+ci-app-f54b88c7b-8bcsw    1/1     Running            0          48s
+ci-app-f54b88c7b-ttcq4    1/1     Running            0          48s
 
 time box: 15 minutes
 (exit 0)
@@ -3550,29 +3552,29 @@ scenario 33: not fixed
 ## scenario 33: the fix
 $ helm history ci-app -n g-s33
 REVISION    UPDATED                     STATUS      CHART           APP VERSION DESCRIPTION                                       
-1           Tue Dec 22 04:43:51 2026    deployed    ci-app-0.1.0    1.0         Install complete                                  
-2           Tue Dec 22 04:44:00 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
+1           Tue Dec 22 19:50:18 2026    deployed    ci-app-0.1.0    1.0         Install complete                                  
+2           Tue Dec 22 19:50:26 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
 
 $ kubectl -n g-s33 get pods
-NAME                      READY   STATUS         RESTARTS   AGE
-ci-app-7d545f4558-rt4zh   0/1     ErrImagePull   0          41s
-ci-app-f54b88c7b-25rw2    1/1     Running        0          50s
-ci-app-f54b88c7b-tzl7w    1/1     Running        0          50s
+NAME                      READY   STATUS             RESTARTS   AGE
+ci-app-7d545f4558-cm9kn   0/1     ImagePullBackOff   0          41s
+ci-app-f54b88c7b-8bcsw    1/1     Running            0          49s
+ci-app-f54b88c7b-ttcq4    1/1     Running            0          49s
 
 $ helm rollback ci-app 1 -n g-s33 --wait
 Rollback was a success! Happy Helming!
 
 $ helm history ci-app -n g-s33
 REVISION    UPDATED                     STATUS      CHART           APP VERSION DESCRIPTION                                       
-1           Tue Dec 22 04:43:51 2026    superseded  ci-app-0.1.0    1.0         Install complete                                  
-2           Tue Dec 22 04:44:00 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
-3           Tue Dec 22 04:44:41 2026    deployed    ci-app-0.1.0    1.0         Rollback to 1                                     
+1           Tue Dec 22 19:50:18 2026    superseded  ci-app-0.1.0    1.0         Install complete                                  
+2           Tue Dec 22 19:50:26 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
+3           Tue Dec 22 19:51:07 2026    deployed    ci-app-0.1.0    1.0         Rollback to 1                                     
 
 The chart carries the good tag in its own values, so the upgrade without --set returns to them. --atomic rolls the upgrade back by itself if it fails.
 $ helm upgrade ci-app "$(dirname "$KUBECONFIG")/work/33/ci-app" -n g-s33 --atomic --timeout 60s
 Release "ci-app" has been upgraded. Happy Helming!
 NAME: ci-app
-LAST DEPLOYED: Tue Dec 22 04:44:43 2026
+LAST DEPLOYED: Tue Dec 22 19:51:09 2026
 NAMESPACE: g-s33
 STATUS: deployed
 REVISION: 4
@@ -3580,10 +3582,10 @@ TEST SUITE: None
 
 $ helm history ci-app -n g-s33
 REVISION    UPDATED                     STATUS      CHART           APP VERSION DESCRIPTION                                       
-1           Tue Dec 22 04:43:51 2026    superseded  ci-app-0.1.0    1.0         Install complete                                  
-2           Tue Dec 22 04:44:00 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
-3           Tue Dec 22 04:44:41 2026    superseded  ci-app-0.1.0    1.0         Rollback to 1                                     
-4           Tue Dec 22 04:44:43 2026    deployed    ci-app-0.1.0    1.0         Upgrade complete                                  
+1           Tue Dec 22 19:50:18 2026    superseded  ci-app-0.1.0    1.0         Install complete                                  
+2           Tue Dec 22 19:50:26 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
+3           Tue Dec 22 19:51:07 2026    superseded  ci-app-0.1.0    1.0         Rollback to 1                                     
+4           Tue Dec 22 19:51:09 2026    deployed    ci-app-0.1.0    1.0         Upgrade complete                                  
 
 $ kubectl -n g-s33 rollout status deploy/ci-app --timeout=60s
 deployment "ci-app" successfully rolled out
@@ -3603,15 +3605,15 @@ g-gauntlet: resetting scenario 33
 known-good: ok
 (exit 0)
 
-time: scenario 33 reset after 6s
+time: scenario 33 reset after 4s
 ## scenario 34: inject
 $ g-gauntlet.sh inject 34
 g-gauntlet: injecting scenario 34
 A new CI runner Pod in g-s34 does not start, and the rollout has stalled.
 $ kubectl -n g-s34 get pods
 NAME                         READY   STATUS         RESTARTS   AGE
-ci-runner-555659699-6hrbx    0/1     ErrImagePull   0          3s
-ci-runner-6b6c8d58cb-6wl7w   1/1     Running        0          59s
+ci-runner-555659699-hfdx4    0/1     ErrImagePull   0          2s
+ci-runner-6b6c8d58cb-rk558   1/1     Running        0          57s
 
 $ kubectl -n g-s34 rollout status deploy/ci-runner --timeout=15s; echo "exit code: $?"
 Waiting for deployment "ci-runner" rollout to finish: 1 old replicas are pending termination...
@@ -3622,12 +3624,12 @@ $ kubectl -n g-s34 describe $(kubectl -n g-s34 get pods --field-selector status.
 Events:
   Type     Reason     Age               From               Message
   ----     ------     ----              ----               -------
-  Normal   Scheduled  18s               default-scheduler  Successfully assigned g-s34/ci-runner-555659699-6hrbx to pg-gauntlet-worker
+  Normal   Scheduled  17s               default-scheduler  Successfully assigned g-s34/ci-runner-555659699-hfdx4 to pg-gauntlet-worker
   Normal   BackOff    16s               kubelet            spec.containers{runner}: Back-off pulling image "registry.k8s.io/pause:9.99-missing"
   Warning  Failed     16s               kubelet            spec.containers{runner}: Error: ImagePullBackOff
-  Normal   Pulling    3s (x2 over 17s)  kubelet            spec.containers{runner}: Pulling image "registry.k8s.io/pause:9.99-missing"
-  Warning  Failed     3s (x2 over 17s)  kubelet            spec.containers{runner}: Failed to pull image "registry.k8s.io/pause:9.99-missing": rpc error: code = NotFound desc = failed to pull and unpack image "registry.k8s.io/pause:9.99-missing": failed to resolve reference "registry.k8s.io/pause:9.99-missing": registry.k8s.io/pause:9.99-missing: not found
-  Warning  Failed     3s (x2 over 17s)  kubelet            spec.containers{runner}: Error: ErrImagePull
+  Normal   Pulling    6s (x2 over 17s)  kubelet            spec.containers{runner}: Pulling image "registry.k8s.io/pause:9.99-missing"
+  Warning  Failed     5s (x2 over 17s)  kubelet            spec.containers{runner}: Failed to pull image "registry.k8s.io/pause:9.99-missing": rpc error: code = NotFound desc = failed to pull and unpack image "registry.k8s.io/pause:9.99-missing": failed to resolve reference "registry.k8s.io/pause:9.99-missing": registry.k8s.io/pause:9.99-missing: not found
+  Warning  Failed     5s (x2 over 17s)  kubelet            spec.containers{runner}: Error: ErrImagePull
 
 time box: 10 minutes
 (exit 0)
@@ -3666,14 +3668,14 @@ check: no ci-runner container is waiting on a pull or a start: ok
 scenario 34: fixed
 (exit 0)
 
-time: scenario 34 fixed after 1s
+time: scenario 34 fixed after 0s
 ## scenario 34: reset
 $ g-gauntlet.sh reset
 g-gauntlet: resetting scenario 34
 known-good: ok
 (exit 0)
 
-time: scenario 34 reset after 3s
+time: scenario 34 reset after 2s
 ## scenario 35: inject
 $ g-gauntlet.sh inject 35
 g-gauntlet: injecting scenario 35
@@ -3689,7 +3691,7 @@ exit code: 0
 time box: 15 minutes
 (exit 0)
 
-time: scenario 35 fault and symptom after 1s
+time: scenario 35 fault and symptom after 2s
 ## scenario 35: check before the fix (expected: not fixed)
 $ g-gauntlet.sh check 35
 check: the overlay renders replicas: 3 once: FAILED
@@ -3749,7 +3751,7 @@ g-gauntlet: resetting scenario 35
 known-good: ok
 (exit 0)
 
-time: scenario 35 reset after 3s
+time: scenario 35 reset after 4s
 ## scenario 36: inject
 $ g-gauntlet.sh inject 36
 g-gauntlet: injecting scenario 36
@@ -3771,11 +3773,11 @@ Terraform will perform the following actions:
       ~ metadata {
           ~ generation       = 0 -> (known after apply)
           ~ labels           = {
-              ~ "pod-security.kubernetes.io/enforce" = "privileged" -> "restricted"
-                # (4 unchanged elements hidden)
+              ~ "pod-security.kubernetes.io/enforce-version" = "v1.25" -> "latest"
+                # (5 unchanged elements hidden)
             }
             name             = "g-s36-managed"
-          ~ resource_version = "1075" -> (known after apply)
+          ~ resource_version = "1038" -> (known after apply)
             # (1 unchanged attribute hidden)
         }
     }
@@ -3796,7 +3798,7 @@ time: scenario 36 fault and symptom after 1s
 $ g-gauntlet.sh check 36
 check: terraform plan finds no change: FAILED
 check: the label in the cluster is the label the code names: FAILED
-check: the namespace still enforces restricted, in the code and in the cluster: FAILED
+check: the namespace still enforces the latest policy version, in the code and in the cluster: FAILED
 scenario 36: not fixed
 (exit 1)
 
@@ -3804,7 +3806,7 @@ scenario 36: not fixed
 The code says restricted and the cluster says something else. The code is right, so the apply puts the label back.
 $ kubectl get ns g-s36-managed --show-labels
 NAME            STATUS   AGE   LABELS
-g-s36-managed   Active   83s   gauntlet.example/prep=true,gauntlet.example/scenario=36,kubernetes.io/metadata.name=g-s36-managed,pod-security.kubernetes.io/audit=restricted,pod-security.kubernetes.io/enforce=privileged,pod-security.kubernetes.io/warn=restricted
+g-s36-managed   Active   81s   gauntlet.example/prep=true,gauntlet.example/scenario=36,kubernetes.io/metadata.name=g-s36-managed,pod-security.kubernetes.io/audit=restricted,pod-security.kubernetes.io/enforce-version=v1.25,pod-security.kubernetes.io/enforce=restricted,pod-security.kubernetes.io/warn=restricted
 
 $ terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" apply -auto-approve -input=false -no-color
 kubernetes_namespace_v1.managed: Refreshing state... [id=g-s36-managed]
@@ -3823,11 +3825,11 @@ Terraform will perform the following actions:
       ~ metadata {
           ~ generation       = 0 -> (known after apply)
           ~ labels           = {
-              ~ "pod-security.kubernetes.io/enforce" = "privileged" -> "restricted"
-                # (4 unchanged elements hidden)
+              ~ "pod-security.kubernetes.io/enforce-version" = "v1.25" -> "latest"
+                # (5 unchanged elements hidden)
             }
             name             = "g-s36-managed"
-          ~ resource_version = "1075" -> (known after apply)
+          ~ resource_version = "1038" -> (known after apply)
             # (1 unchanged attribute hidden)
         }
     }
@@ -3849,17 +3851,17 @@ exit code: 0
 
 $ kubectl get ns g-s36-managed --show-labels
 NAME            STATUS   AGE   LABELS
-g-s36-managed   Active   84s   gauntlet.example/prep=true,gauntlet.example/scenario=36,kubernetes.io/metadata.name=g-s36-managed,pod-security.kubernetes.io/audit=restricted,pod-security.kubernetes.io/enforce=restricted,pod-security.kubernetes.io/warn=restricted
+g-s36-managed   Active   82s   gauntlet.example/prep=true,gauntlet.example/scenario=36,kubernetes.io/metadata.name=g-s36-managed,pod-security.kubernetes.io/audit=restricted,pod-security.kubernetes.io/enforce-version=latest,pod-security.kubernetes.io/enforce=restricted,pod-security.kubernetes.io/warn=restricted
 
 ## scenario 36: check
 $ g-gauntlet.sh check 36
 check: terraform plan finds no change: ok
 check: the label in the cluster is the label the code names: ok
-check: the namespace still enforces restricted, in the code and in the cluster: ok
+check: the namespace still enforces the latest policy version, in the code and in the cluster: ok
 scenario 36: fixed
 (exit 0)
 
-time: scenario 36 fixed after 2s
+time: scenario 36 fixed after 1s
 ## scenario 36: reset
 $ g-gauntlet.sh reset
 g-gauntlet: resetting scenario 36
@@ -3873,8 +3875,8 @@ g-gauntlet: injecting scenario 34
 A new CI runner Pod in g-s34 does not start, and the rollout has stalled.
 $ kubectl -n g-s34 get pods
 NAME                         READY   STATUS         RESTARTS   AGE
-ci-runner-555659699-cdhv9    0/1     ErrImagePull   0          2s
-ci-runner-6b6c8d58cb-6wl7w   1/1     Running        0          94s
+ci-runner-555659699-nv8l9    0/1     ErrImagePull   0          2s
+ci-runner-6b6c8d58cb-rk558   1/1     Running        0          91s
 
 $ kubectl -n g-s34 rollout status deploy/ci-runner --timeout=15s; echo "exit code: $?"
 Waiting for deployment "ci-runner" rollout to finish: 1 old replicas are pending termination...
@@ -3885,10 +3887,10 @@ $ kubectl -n g-s34 describe $(kubectl -n g-s34 get pods --field-selector status.
 Events:
   Type     Reason     Age               From               Message
   ----     ------     ----              ----               -------
-  Normal   Scheduled  17s               default-scheduler  Successfully assigned g-s34/ci-runner-555659699-cdhv9 to pg-gauntlet-worker
+  Normal   Scheduled  17s               default-scheduler  Successfully assigned g-s34/ci-runner-555659699-nv8l9 to pg-gauntlet-worker
   Normal   BackOff    16s               kubelet            spec.containers{runner}: Back-off pulling image "registry.k8s.io/pause:9.99-missing"
   Warning  Failed     16s               kubelet            spec.containers{runner}: Error: ImagePullBackOff
-  Normal   Pulling    1s (x2 over 17s)  kubelet            spec.containers{runner}: Pulling image "registry.k8s.io/pause:9.99-missing"
+  Normal   Pulling    2s (x2 over 17s)  kubelet            spec.containers{runner}: Pulling image "registry.k8s.io/pause:9.99-missing"
   Warning  Failed     1s (x2 over 17s)  kubelet            spec.containers{runner}: Failed to pull image "registry.k8s.io/pause:9.99-missing": rpc error: code = NotFound desc = failed to pull and unpack image "registry.k8s.io/pause:9.99-missing": failed to resolve reference "registry.k8s.io/pause:9.99-missing": registry.k8s.io/pause:9.99-missing: not found
   Warning  Failed     1s (x2 over 17s)  kubelet            spec.containers{runner}: Error: ErrImagePull
 
@@ -3911,7 +3913,7 @@ g-gauntlet: resetting scenario 34
 known-good: ok
 (exit 0)
 
-## scenario 36 again: the code is changed to privileged to match the cluster (expected: not fixed, because the drift is silenced by weakening the namespace)
+## scenario 36 again: the code is changed to the old policy version to match the cluster (expected: not fixed, because the drift is silenced by weakening the namespace)
 $ g-gauntlet.sh inject 36
 g-gauntlet: injecting scenario 36
 A scheduled Terraform plan reports a change that nobody wrote. The root is work/36/tf in the directory that holds the kubeconfig.
@@ -3932,11 +3934,11 @@ Terraform will perform the following actions:
       ~ metadata {
           ~ generation       = 0 -> (known after apply)
           ~ labels           = {
-              ~ "pod-security.kubernetes.io/enforce" = "privileged" -> "restricted"
-                # (4 unchanged elements hidden)
+              ~ "pod-security.kubernetes.io/enforce-version" = "v1.25" -> "latest"
+                # (5 unchanged elements hidden)
             }
             name             = "g-s36-managed"
-          ~ resource_version = "1164" -> (known after apply)
+          ~ resource_version = "1121" -> (known after apply)
             # (1 unchanged attribute hidden)
         }
     }
@@ -3952,14 +3954,14 @@ exit code: 2
 time box: 20 minutes
 (exit 0)
 
-$ (cd "$(dirname "$KUBECONFIG")/work/36/tf" && sed -i.bak 's|"pod-security.kubernetes.io/enforce" = "restricted"|"pod-security.kubernetes.io/enforce" = "privileged"|' main.tf && rm main.tf.bak && terraform apply -auto-approve -input=false -no-color | tail -n 2)
+$ (cd "$(dirname "$KUBECONFIG")/work/36/tf" && sed -i.bak 's|"pod-security.kubernetes.io/enforce-version" = "latest"|"pod-security.kubernetes.io/enforce-version" = "v1.25"|' main.tf && rm main.tf.bak && terraform apply -auto-approve -input=false -no-color | tail -n 2)
 
 Apply complete! Resources: 0 added, 0 changed, 0 destroyed.
 
 $ g-gauntlet.sh check 36
 check: terraform plan finds no change: ok
 check: the label in the cluster is the label the code names: ok
-check: the namespace still enforces restricted, in the code and in the cluster: FAILED
+check: the namespace still enforces the latest policy version, in the code and in the cluster: FAILED
 scenario 36: not fixed
 (exit 1)
 
@@ -3990,12 +3992,12 @@ known-good: ok
 ## the footprint, then cleanup
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
 NAME                        MEM USAGE / LIMIT     CPU %
-pg-gauntlet-control-plane   586.6MiB / 15.61GiB   8.21%
-pg-gauntlet-worker          149.3MiB / 15.61GiB   1.65%
+pg-gauntlet-control-plane   583.3MiB / 15.61GiB   6.78%
+pg-gauntlet-worker          147.5MiB / 15.61GiB   1.24%
 
 $ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
-some avg10=0.00 avg60=0.00 avg300=0.00 total=190
-full avg10=0.00 avg60=0.00 avg300=0.00 total=179
+some avg10=0.00 avg60=0.00 avg300=0.00 total=194
+full avg10=0.00 avg60=0.00 avg300=0.00 total=172
 
 checks failed: 0
 the lab ran for 4 minutes

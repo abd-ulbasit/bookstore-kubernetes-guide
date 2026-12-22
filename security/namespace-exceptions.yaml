@@ -721,6 +721,55 @@ exceptions:
     chapter: 12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md
     expires: 2027-11-30
 
+  - namespace: g-s26-driver
+    level: privileged
+    reason: >-
+      Scenario 26 of the troubleshooting gauntlet (appendix G) installs the
+      Kubernetes example DRA driver, as 12.11 does (see p12-11-dra-driver). Its
+      kubelet plugin runs as root and mounts hostPath volumes from the kubelet's
+      directories, which baseline forbids and restricted forbids with root, so
+      only privileged admits it. The harness sets the chart's privileged
+      container setting off, turns allowPrivilegeEscalation off, drops every
+      capability and uses the RuntimeDefault seccomp profile. The namespace
+      holds only that DaemonSet, audit and warn stay at restricted, and the
+      Pod that asks for a device runs in the restricted namespace g-s26. The
+      gauntlet runs on its own kind cluster, which its teardown deletes.
+    upstream: https://github.com/kubernetes-sigs/dra-example-driver/blob/v0.5.0/deployments/helm/dra-example-driver/values.yaml
+    chapter: 12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md
+    expires: 2027-11-30
+
+  - namespace: g-s27-plugin
+    level: privileged
+    reason: >-
+      Scenario 27 of the troubleshooting gauntlet (appendix G) runs the 12.11
+      fake device plugin (see p12-11-plugin). It runs as root and mounts the
+      kubelet's device-plugins directory from the host, because the device plugin
+      API fixes that path for its socket and for kubelet.sock. Baseline forbids
+      hostPath volumes and restricted forbids them and root, so only privileged
+      admits it. The container drops every capability and has a read-only root
+      filesystem. The namespace holds only that DaemonSet, audit and warn stay at
+      restricted, and the Pod that asks for a device runs in the restricted
+      namespace g-s27. The gauntlet runs on its own kind cluster, which its
+      teardown deletes.
+    upstream: https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/
+    chapter: 12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md
+    expires: 2027-11-30
+
+  - namespace: g-s28-npd
+    level: privileged
+    reason: >-
+      Scenario 28 of the troubleshooting gauntlet (appendix G) runs
+      node-problem-detector with the 12.12 monitor that reads a log file on the
+      node (see p12-12-npd). The file's directory is mounted as one read-only
+      hostPath volume, which baseline and restricted both forbid. The container
+      is not privileged: it runs as a numeric non-root user with every
+      capability dropped and a read-only root filesystem. The namespace holds
+      only that DaemonSet and keeps audit and warn at restricted. The gauntlet
+      runs on its own kind cluster, which its teardown deletes.
+    upstream: https://github.com/kubernetes/node-problem-detector/tree/v1.37.0/config
+    chapter: 12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md
+    expires: 2027-11-30
+
   - namespace: p12-12-multus
     level: privileged
     reason: >-

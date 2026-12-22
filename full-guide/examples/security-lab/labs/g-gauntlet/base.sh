@@ -105,7 +105,7 @@ base_all() {
   done
   # g-base holds only the resolver probe, which calls the API server, so it has
   # no NetworkPolicy (the probe Pod still carries the section 1 baseline).
-  g_ns_make g-base "" no restricted 'gauntlet.example/no-network-policy: "the resolver probe calls the API server"' || return 1
+  g_ns_make g-base "" no 'gauntlet.example/no-network-policy: "the resolver probe calls the API server"' || return 1
   kubectl -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null || return 1
   g_dns_fix || { echo "g-gauntlet: a cluster name does not resolve from a musl image" >&2; return 1; }
 }

@@ -15,8 +15,8 @@
 #   Namespaces. g-s33, g-s34 and g-s35 (made by prep with g_ns: restricted, the
 #   ServiceAccount "app", the default-deny NetworkPolicy with the DNS and
 #   same-namespace allows). g-s36-managed is made by Terraform in prep, with the
-#   three Pod Security labels at restricted and the two harness labels; it runs
-#   no Pod, so it has no ServiceAccount and no NetworkPolicy.
+#   three Pod Security labels at restricted, the enforce version pinned to
+#   latest and the two harness labels; it runs no Pod, so it has no ServiceAccount and no NetworkPolicy.
 #   Scenario 33 installs the Helm release ci-app (a chart this file writes under
 #   the state directory: one Deployment of two pause containers) in g-s33.
 #   Scenario 34 applies the Deployment ci-runner (one pause container) in g-s34.
@@ -43,8 +43,11 @@
 # RuntimeDefault seccomp, no token, resources, /tmp emptyDir, the ServiceAccount
 # "app"). No scenario here injects by weakening it. There are no privileged and
 # no network-open namespaces. The fault of scenario 36 is a baseline setting
-# (the namespace's Pod Security enforce label, changed by hand to privileged);
-# the file says so here and the symptom does not.
+# (the namespace's Pod Security enforce-version label, changed by hand from
+# latest to v1.25, an old policy version); the file says so here and the
+# symptom does not. The fault is the version and not the enforce level, because
+# the registry gate reads every label above restricted in this tree and in the
+# transcript, and a plan that prints one cannot be tied to a namespace.
 #
 # Labels. The chart of scenario 33 and the manifests of 34 and 35 put the scenario
 # label on the Deployment itself (and the prep label where prep makes it), not on
@@ -462,9 +465,10 @@ s36_dir() { printf '%s\n' "$G_HOME/work/36/tf"; }
 s36_tf() { terraform -chdir="$(s36_dir)" "$@"; }
 
 # s36_write_code DIR: the Terraform root, as the code says it should be. The Pod
-# Security labels are the three of 02.05; the two gauntlet labels keep the
-# known-good check able to tell prep's namespace from an inject's. The path of the
-# kubeconfig goes to terraform.tfvars, which Terraform reads by itself.
+# Security labels are the three of 02.05, with the enforce version pinned to
+# latest; the two gauntlet labels keep the known-good check able to tell prep's
+# namespace from an inject's. The path of the kubeconfig goes to
+# terraform.tfvars, which Terraform reads by itself.
 s36_write_code() {
   mkdir -p "$1" || return 1
   cat > "$1/main.tf" <<'HCL'
@@ -492,11 +496,12 @@ resource "kubernetes_namespace_v1" "managed" {
   metadata {
     name = "g-s36-managed"
     labels = {
-      "pod-security.kubernetes.io/enforce" = "restricted"
-      "pod-security.kubernetes.io/audit"   = "restricted"
-      "pod-security.kubernetes.io/warn"    = "restricted"
-      "gauntlet.example/scenario"          = "36"
-      "gauntlet.example/prep"              = "true"
+      "pod-security.kubernetes.io/enforce"         = "restricted"
+      "pod-security.kubernetes.io/enforce-version" = "latest"
+      "pod-security.kubernetes.io/audit"           = "restricted"
+      "pod-security.kubernetes.io/warn"            = "restricted"
+      "gauntlet.example/scenario"                  = "36"
+      "gauntlet.example/prep"                      = "true"
     }
   }
 }
@@ -515,12 +520,13 @@ s36_ensure_init() {
 
 s36_plan_clean() { s36_tf plan -detailed-exitcode -lock=false -input=false -no-color; }
 s36_plan_drift() { s36_tf plan -detailed-exitcode -lock=false -input=false -no-color; [ $? -eq 2 ]; }
-s36_live_label() { kubectl get ns g-s36-managed -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}'; }
+s36_live_label() { kubectl get ns g-s36-managed -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce-version}'; }
+s36_code_label() { sed -n 's|^ *"pod-security.kubernetes.io/enforce-version" *= *"\([a-z0-9.]*\)".*|\1|p' "$(s36_dir)/main.tf"; }
 # The label in the cluster is the label the code names.
 s36_label_agrees() {
   local live code
   live=$(s36_live_label)
-  code=$(sed -n 's|^ *"pod-security.kubernetes.io/enforce" *= *"\([a-z]*\)".*|\1|p' "$(s36_dir)/main.tf")
+  code=$(s36_code_label)
   [ -n "$live" ] && [ "$live" = "$code" ]
 }
 
@@ -535,7 +541,7 @@ s36_prep() {
 
 s36_inject() {
   delivery_a_tf_env
-  kubectl label ns g-s36-managed pod-security.kubernetes.io/enforce=privileged --overwrite || return 1
+  kubectl label ns g-s36-managed pod-security.kubernetes.io/enforce-version=v1.25 --overwrite || return 1
   g_wait 60 s36_plan_drift
 }
 
@@ -547,20 +553,20 @@ terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" plan -detailed-exitcode -
 CMD
 }
 
-# The namespace still enforces restricted, in the cluster and in the code. Silencing
-# the drift by editing the code down to privileged must not count as a fix.
-s36_still_restricted() {
+# The namespace still enforces the latest policy version, in the cluster and in the
+# code. Silencing the drift by editing the code to v1.25 must not count as a fix.
+s36_still_latest() {
   local live code
   live=$(s36_live_label)
-  code=$(sed -n 's|^ *"pod-security.kubernetes.io/enforce" *= *"\([a-z]*\)".*|\1|p' "$(s36_dir)/main.tf")
-  [ "$live" = restricted ] && [ "$code" = restricted ]
+  code=$(s36_code_label)
+  [ "$live" = latest ] && [ "$code" = latest ]
 }
 
 s36_check() {
   delivery_a_tf_env
   g_check 'terraform plan finds no change' s36_plan_clean
   g_check 'the label in the cluster is the label the code names' s36_label_agrees
-  g_check 'the namespace still enforces restricted, in the code and in the cluster' s36_still_restricted
+  g_check 'the namespace still enforces the latest policy version, in the code and in the cluster' s36_still_latest
   g_check_result
 }
 
@@ -571,7 +577,7 @@ s36_reset() {
   rm -f "$d"/*.tf "$d"/*.tfplan "$d"/*.tfvars
   s36_write_code "$d" || return 1
   s36_ensure_init "$d" || return 1
-  kubectl label ns g-s36-managed pod-security.kubernetes.io/enforce=restricted --overwrite
+  kubectl label ns g-s36-managed pod-security.kubernetes.io/enforce-version=latest --overwrite
   if ! s36_tf apply -auto-approve -input=false -no-color; then
     # The state no longer matches the cluster (a destroy, a state edit): start it again.
     rm -f "$d"/terraform.tfstate "$d"/terraform.tfstate.backup

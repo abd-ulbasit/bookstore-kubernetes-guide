@@ -14,9 +14,9 @@
 # the hand edit of scenario 36 are the deliberate faults, and every check before
 # a fix is expected to say "not fixed". After the four scenarios it plays the
 # other accepted fix for 34 (a rollout undo), shows that check refuses the
-# wrong way to silence scenario 36 (the code edited down to privileged to match
-# the cluster) and gives up on 33, 35 and 36 with a reset and no fix, to show
-# that each reset works from a broken or a fixed state.
+# wrong way to silence scenario 36 (the code edited to the old policy version
+# to match the cluster) and gives up on 33, 35 and 36 with a reset and no fix,
+# to show that each reset works from a broken or a fixed state.
 #
 # What it creates. Its own kind cluster, pg-gauntlet (one control plane and one
 # worker, the Pod Security default of examples/security-lab/kind/), in a state
@@ -199,10 +199,10 @@ CMD
 h check 34 || FAILS=$((FAILS+1))
 h reset || FAILS=$((FAILS+1))
 
-echo '## scenario 36 again: the code is changed to privileged to match the cluster (expected: not fixed, because the drift is silenced by weakening the namespace)'
+echo '## scenario 36 again: the code is changed to the old policy version to match the cluster (expected: not fixed, because the drift is silenced by weakening the namespace)'
 h inject 36 || FAILS=$((FAILS+1))
 g_run <<'CMD'
-(cd "$(dirname "$KUBECONFIG")/work/36/tf" && sed -i.bak 's|"pod-security.kubernetes.io/enforce" = "restricted"|"pod-security.kubernetes.io/enforce" = "privileged"|' main.tf && rm main.tf.bak && terraform apply -auto-approve -input=false -no-color | tail -n 2)
+(cd "$(dirname "$KUBECONFIG")/work/36/tf" && sed -i.bak 's|"pod-security.kubernetes.io/enforce-version" = "latest"|"pod-security.kubernetes.io/enforce-version" = "v1.25"|' main.tf && rm main.tf.bak && terraform apply -auto-approve -input=false -no-color | tail -n 2)
 CMD
 h check 36; [ $? -eq 1 ] || { echo "FAILED: a check passed after the namespace was weakened"; FAILS=$((FAILS+1)); }
 h reset || FAILS=$((FAILS+1))
