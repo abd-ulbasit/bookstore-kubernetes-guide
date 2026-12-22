@@ -1660,15 +1660,16 @@ manifest with a literal `enforce: privileged` label, which the registry gate
 can read, and an entry in
 [`security/namespace-exceptions.yaml`][r9]. The entry says that the namespace
 exists only for the probes, holds no Pods, and is deleted when the lab ends.
-An earlier version of this lab built `p07-09-old` with a helper whose level
-was an argument, so that the gate saw no label and the registry listed only
-`p07-09-builds`. That kept a privileged namespace out of the control, and the
-lab no longer does it. `p07-09-other` has no level above `restricted` and needs
-no entry. The lab's `ns_json` function builds it, with an empty level. The same
-function is also given `privileged` for dry-run requests that the policy must
-refuse, which create nothing. The exit trap deletes both namespaces.
+A helper that takes the level as an argument would hide this namespace from
+the gate, which reads only literal labels, so the lab writes the manifest out
+in full to `old-ns.yaml`. `p07-09-other` has no level above `restricted` and
+needs no entry. The lab's `ns_json` function builds it, with an empty level.
+The same function is also given `privileged` for dry-run requests that the
+policy must refuse, which create nothing. The exit trap deletes both
+namespaces.
 
 ```yaml
+# old-ns.yaml
 apiVersion: v1
 kind: Namespace
 metadata:
