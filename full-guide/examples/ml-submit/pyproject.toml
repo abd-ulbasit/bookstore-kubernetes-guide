@@ -1,0 +1,38 @@
+# submit and why: a researcher's path to a Kueue-queued JobSet (guide 12.03).
+# Not built or installed as a package: uv syncs the locked dependencies only
+# (package = false), so no build backend is downloaded and the lock covers
+# every wheel the commands load. The commands run as `python -m bksubmit`.
+#
+#   PYTHONPATH=src:../ops-scripts/python uv run --frozen python -m bksubmit submit SPEC
+#
+# kube_ops.py is 08.08's helper file. It is imported from examples/ops-scripts
+# and not copied, so a fix there reaches this tool.
+[project]
+name = "bksubmit"
+version = "0.1.0"
+description = "submit and why: stamp a queued JobSet, and say why a job is pending"
+requires-python = ">=3.12"
+dependencies = [
+    "kubernetes==37.0.3",
+    "pyyaml==6.0.5",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "../ops-scripts/python"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "UP"]
