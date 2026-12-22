@@ -13,6 +13,10 @@
 > [Bookstore Platform v2 grand capstone](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)
 > after Parts 10 - 12).
 
+These are the short paths. For the long, ordered route through every chapter,
+with checkpoints, hours and a troubleshooting gauntlet, read
+[Appendix G: the mastery path](G-mastery-path.md).
+
 Reference material: no nine-section anatomy. Keep [Appendix A:
 cheatsheet](A-kubectl-cheatsheet.md) and [Appendix B: glossary](B-glossary.md)
 open while you work through any path.
@@ -106,7 +110,7 @@ for the hash-pinned client install and the Go 409 retry. This path reaches
 
 ---
 
-## Path 3 - Platform / SRE / Ops track (Parts 04–08, then 19 and 12.11 to 12.20)
+## Path 3 - Platform / SRE / Ops track (Parts 04 to 08, 19, 12.11 to 12.25)
 
 For engineers who already run apps and need the *operate-at-scale* skills:
 scheduling, security posture, observability, delivery automation, and day-2.
@@ -115,9 +119,10 @@ Assumes Parts 00–03 fluency (skim them; do not skip
 hangs off it). The three chapters from Parts 02 and 03 that the table lists,
 02.07, 02.08 and 03.06, are the operate-side ones: how a Service reaches a
 Pod, what a gateway does to streams and retries, and the storage failures.
-The last ten chapters before the finish, 12.11 to 12.20, are for a platform
-team that runs GPU nodes and inference. They are operate-side too, and they
-assume six chapters of Part 12 that this track does not list:
+The last fifteen chapters before the finish, 12.11 to 12.25, are for a
+platform team that runs GPU nodes, inference and training. They are
+operate-side too, and they assume six chapters of Part 12 that this track
+does not list:
 [12.02](../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md),
 [12.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md),
 [12.04](../12-kubernetes-for-machine-learning/04-distributed-training.md),
@@ -125,7 +130,7 @@ assume six chapters of Part 12 that this track does not list:
 [12.08](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md)
 and
 [12.09](../12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md).
-Read those first, or skip the ten.
+Read those first, or skip the fifteen.
 
 | # | Chapter | Why here |
 |---|---|---|
@@ -187,19 +192,25 @@ Read those first, or skip the ten.
 | 56 | [12.18: Releasing and metering an LLM service](../12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md) | A gated rollout, adapters pinned by digest, and a token budget per tenant |
 | 57 | [12.19: Planning an LLM serving fleet](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) | From a knee, an SLO and a forecast to replicas, GPUs, regions and a bill |
 | 58 | [12.20: Bringing a GPU node into service](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md) | A node takes no work until a gate passes it, and shared GPUs are accounted |
-| 59 | [09-end-to-end-bookstore/01 - Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | The whole platform exercised: GitOps + observe + scale + harden + DR |
+| 59 | [12.21: Training that survives failure](../12-kubernetes-for-machine-learning/21-training-that-survives-failure.md) | What a failure restarts and what it costs, a checkpoint a torn save cannot corrupt, and the Young and Daly interval |
+| 60 | [12.22: Collectives, parallelism and the GPU fabric](../12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md) | The bytes a collective sends, memory by ZeRO stage and MFU, and the Pod Security level a fabric Pod needs |
+| 61 | [12.23: Ray on Kubernetes](../12-kubernetes-for-machine-learning/23-ray-on-kubernetes.md) | The Ray autoscaler inside a Kueue quota, a RayJob preempted, and a job API closed with a NetworkPolicy |
+| 62 | [12.24: Observing training and GPU efficiency](../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md) | Step time per rank, a slow node told from a hang, and what a GPU utilisation figure measures |
+| 63 | [12.25: Placing and feeding large training jobs](../12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md) | A gang placed by topology, hot swap after a lost node, and a data path that keeps the GPUs fed |
+| 64 | [09-end-to-end-bookstore/01 - Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | The whole platform exercised: GitOps + observe + scale + harden + DR |
 
 **Why this order:** internals and the Service path → storage failures →
 placement → security floor → observability, SLOs and alerting →
 scale/reliability/cost → delivery automation, with image builds and CI
 engines → day-2, restores and safe scripts → the layer under the API →
-clusters as objects → GPU nodes and inference → compose it all.
+clusters as objects → GPU nodes and inference → training on the fleet →
+compose it all.
 **Skips (be honest):** application-author depth (multi-container patterns,
 Jobs/CronJobs detail, app config ergonomics). That is Path 1; this track
 assumes you can already write a workload and focuses on running fleets of them.
-It also skips most of the model side of Part 12 (training, notebooks,
+It also skips most of the model side of Part 12 (training basics, notebooks,
 pipelines and MLOps) apart from the six chapters named above, which the last
-ten assume. 07.07 assumes
+fifteen assume. 07.07 assumes
 [11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md)'s
 cluster registration, which this track does not list. Read 11.06 first or skip
 07.07. 08.08 assumes
@@ -240,6 +251,14 @@ Read them after Part 19, the layer under the API, because 12.11 is about what
 the kubelet does with a device registration. Read 12.17 before 12.19, which
 uses its tensor-parallel rule and its calculator. Their labs use no GPU, and
 each chapter says what it only cites. Take them if your platform runs GPUs.
+
+**Training on the fleet.** Items 59 to 63 are chapters 21 to 25 of Part 12.
+Read them in this order, after 12.20: 12.22 uses the all-reduce gate of 12.20,
+12.24 uses the goodput of 12.21 and the MFU of 12.22, and 12.25 uses the
+checkpoint sizes of 12.21 and the parallelism strategies of 12.22. Their labs
+use no GPU either, and each chapter says what it only cites. 12.23 also lists
+[02.06](../02-networking/06-network-policies.md), which this track assumes you
+have read in Part 02.
 
 ---
 
