@@ -287,6 +287,19 @@ Namespace manifest, a `kubectl label` command or a Terraform namespace. A
 `ns/a ns/b`); one by selector, `--all` or `-f FILE` names none the gate
 can read, so its label is reported as one that cannot be attached.
 
+**What the Security tab shows.** `security-scan.yml` is report-only. Its
+SARIF, and so the Security tab, holds CRITICAL and HIGH findings. The
+filesystem scan reads `.trivyignore.yaml`, so an accepted finding raises no
+alert, and the open one closes on the next run on `main`. The image scans also
+leave out vulnerabilities with no fixed version, and do not read the registry.
+Each run keeps the complete results (every severity, unfixed included, nothing
+ignored) as `trivy-full-*` JSON artifacts, with counts in the job summary.
+Trivy, unlike the gates, does not treat a directory in `paths` as covering the
+files below it, so name the file (or use `**`) when you want the alert to
+close. G5 is what keeps the file honest, because Trivy applies an entry with no
+statement and no paths as readily as a sound one. All of this decides what is
+reported. It changes no gate. `SECURITY-SCAN.md` section 1 says why.
+
 **A level must be a literal.** G5 reports "level is not a literal" for a
 Pod Security label whose value is not exactly `restricted`, `baseline` or
 `privileged` (`$2`, `${LEVEL}`, `{{ }}`, `var.level`, `<OLD-LEVEL>`), for a

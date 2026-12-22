@@ -9,9 +9,10 @@ This document is the **hand-written triage** of what the security scanners
 say about the repo: which findings are real, which are accepted, and why. It
 is not generated and it carries no live counts. The
 [Security tab](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/security/code-scanning)
-is the live source of truth, and each workflow run writes a coverage summary
-listing what was scanned. Every number below is a point-in-time measurement
-with its date. Read it for shape, not as a tally.
+is the live list of what needs action, and each run of `security-scan.yml`
+keeps the complete Trivy results as artifacts (section 1, "What is shown
+where"). Every number below is a point-in-time measurement with its date. Read
+it for shape, not as a tally.
 
 **The list of what is accepted lives in two files, not here.** Section 0 says
 which, and what CI checks about them. This page keeps the reasoning.
@@ -86,9 +87,10 @@ alone, and an exception that is not in a file is not an exception.
 Trivy v0.76.1 does not load `.trivyignore.yaml` on its own and marks the
 feature experimental. So `make gates-static` reads the file itself, drops a
 finding only for a sound and unexpired entry, and an unsound entry grants
-nothing. The `trivy` job in `security-scan.yml` runs Trivy directly and does
-not read it, which is why the accepted findings below still appear in the
-Security tab (section 1.3).
+nothing. The `trivy` job in `security-scan.yml` hands the file to Trivy, so an
+accepted finding leaves the Security tab (section 1, "What is shown where").
+Trivy applies the dates and the globs but does not judge whether an entry is
+sound; the registry gate does that.
 
 **To accept a finding or a namespace:** add the entry with its reason and
 citation, put the explanation in the chapter that owns it, and give it a date
@@ -114,19 +116,17 @@ covers every namespace the guide creates.
 The list is [`.trivyignore.yaml`](.trivyignore.yaml). Each entry names the
 check, the files it covers, the reason and an expiry. The reason also sits in
 the chapter that owns the file. The same gate reads it, and it drops a finding
-only for a sound, unexpired entry. Section 1.3 explains the entries that
-remain visible in the Security tab.
+only for a sound, unexpired entry. Section 1.3 gives the reasoning behind the
+misconfiguration entries.
 
 ---
 
 ## 1) Filesystem scan: Trivy
 
-Scanner: `trivy fs --severity HIGH,CRITICAL --scanners vuln,secret,misconfig`,
-run by the `trivy` job of `security-scan.yml`. It never fails the build, and
-`trivy-action` drops the severity filter when it writes SARIF, so the Security
-tab also lists LOW and MEDIUM. The pull request check named `Trivy` (GitHub's
-code scanning, not this job) does fail on a new HIGH alert in code the pull
-request changes.
+Scanner: `trivy fs --scanners vuln,secret,misconfig`, run by the `trivy` job
+of `security-scan.yml`. It never fails the build. The pull request check named
+`Trivy` (GitHub's code scanning, not this job) does fail on a new HIGH alert
+in code the pull request changes.
 
 Two paths are skipped: `full-guide/examples/bookstore/ci/fixtures`, the
 pipeline's deliberately vulnerable fixture, and `.github/scripts/gates/fixtures`,
@@ -136,7 +136,41 @@ requires it to flag the planted issue, and `static_gate.py` scans the second
 before it trusts any result and exits 2 unless Trivy flags each violating
 fixture and passes the hardened one. Before the second path was skipped, PR 7's
 Trivy check failed on three new HIGH alerts (KSV-0014, KSV-0118 twice) that were
-the whole point of those files.
+the whole point of those files. The workflow also skips the capstone's
+vulnerable overlay, `examples/bookstore/security-lab/vulnerable` (05.10), and
+the `node_modules`, `site` and `.terraform` directories.
+
+### What is shown where
+
+| Where | Filesystem scan | Image scans |
+|---|---|---|
+| Security tab (SARIF) | CRITICAL and HIGH, minus what `.trivyignore.yaml` accepts | CRITICAL and HIGH with a fixed version |
+| Run artifact (JSON, 30 days) and job summary (counts) | every severity, nothing ignored: `trivy-full-filesystem` | every severity, unfixed included: one `trivy-full-image-*` per image |
+
+* **Why the tab is filtered.** It is the list of things to act on. Hundreds of
+  LOW findings, and vulnerabilities that no release fixes yet, hide the ones a
+  reader or maintainer can do something about. For an image, the action is a
+  rebuild, which needs a fixed version to exist.
+* **What that costs.** A MEDIUM or LOW finding, or an unfixed one in an image,
+  raises no alert and does not fail the code-scanning check. Read the artifacts
+  to see them. An artifact expires after 30 days, and the weekly run makes a
+  new one. The directories listed above are skipped in both.
+* **Severity is Trivy's.** The filter uses the severity Trivy assigns. GitHub
+  labels a vulnerability alert from its score, so the two can differ by a level.
+* **How an accepted finding closes.** Add the entry to `.trivyignore.yaml`. On
+  the next run on `main` the finding is missing from the SARIF, and GitHub
+  closes the alert as fixed, not dismissed. When the entry expires, or is
+  removed, the scan reports the finding again. A `paths` glob must match the
+  file Trivy reports: the gates let a directory name cover the files below it,
+  and Trivy does not (checked with v0.76.1).
+* **Images do not read the registry.** Its paths name files in the repository,
+  and `make gates-registry` checks each vulnerability, secret and license entry
+  against the filesystem scan only, so it cannot keep an image entry honest.
+* **What keeps the file honest** is the registry gate (section 0): an entry
+  that is unsound, expired, more than 12 months out or matching nothing fails
+  the pull request.
+* **This changes reporting, not a gate.** `security-gates.yml`, govulncheck,
+  gitleaks and the pipeline's own scans run as before.
 
 ### 1.0) What the Security tab showed on `main`, 2026-10-31
 
@@ -369,7 +403,8 @@ On 2026-10-31 the Security tab showed, for Terraform, 12 critical (`AWS-0040`,
 > this repo's own `.tf` files. What this repo controls is the input variables it
 > passes, and that is what the acceptances below are about. `AWS-0342` is
 > inside the vendored Karpenter submodule, upstream code this repo does not
-> configure; it is listed only so the table matches the Security tab.
+> configure. It is MEDIUM, like `AWS-0178` in section 2.2, so both are in the
+> run artifact and not in the Security tab.
 
 *Changed 2026-12-23.* The counts above are history. Since this date
 `AWS-0040`, `AWS-0041`, `AWS-0104`, `AWS-0178` and `AWS-0342` each have a
@@ -445,14 +480,17 @@ govulncheck passes on all 11 modules.
 
 **Images.** The `image-scan` job builds every Dockerfile under
 `full-guide/examples` on the runner, scans it with `trivy image` and keeps a
-CycloneDX SBOM. It is report-only. The 567 image alerts in section 1.0 are
+CycloneDX SBOM. It is report-only, and the Security tab gets only its CRITICAL
+and HIGH findings that have a fixed version. The 567 image alerts in section
+1.0 are
 operating-system packages in base images, and almost all sit in three: the
 storefront's nginx base, and the two Python ML images. The storefront moved
 from nginx 1.27 to 1.30 on the rewrite branch after the pipeline's first real
 run flagged the old base (chapter 07.03). The ML images are the next place to
 look. The 12 `DLA-*` alerts on the Platform v2 images are Debian advisories on
 the distroless static base; the one opened, `DLA-4867-1`, is a `tzdata` data
-update with severity UNKNOWN, fixed by a newer base image. The pipeline's own
+update with severity UNKNOWN, fixed by a newer base image. The tab no longer
+lists UNKNOWN, so look for these in the artifacts. The pipeline's own
 `image-scan` stage, which gates, applies `ignore-unfixed`, because a rebuild
 cannot fix a CVE nobody has patched.
 
@@ -515,8 +553,8 @@ spot, and the blind spots are where this repo has actually been wrong.
 
 | Control | Gates? | Does not see |
 |---|---|---|
-| **Trivy `fs`** (vuln + secret + misconfig) | No (`exit-code: 0`, report-only) | Anything inside a built image: base-image OS packages, and the Go toolchain compiled into a binary. It reads `go.mod`, not the builder image, so it could not have caught the `golang:1.22` builders (section 1.1). It also omits npm/yarn/pnpm devDependencies unless run with `--include-dev-deps`. It reports any vulnerable module, reachable or not, which is why it does not gate. It does not read `.trivyignore.yaml`, so accepted findings still show in the Security tab. |
-| **Trivy `image`** + CycloneDX SBOM (`security-scan.yml`) | No (report-only) | Only what the example Dockerfiles build. Images readers pull from elsewhere (Helm chart dependencies, operators, the `kubectl` image the ML pipeline's register and promote steps run) are not scanned. On 2026-10-29 those steps moved from `bitnami/kubectl:1.31.1`, which Docker Hub no longer serves, to a digest-pinned `cgr.dev/chainguard/kubectl:latest-dev`; the new image is not scanned either. |
+| **Trivy `fs`** (vuln + secret + misconfig) | No (`exit-code: 0`, report-only) | Anything inside a built image: base-image OS packages, and the Go toolchain compiled into a binary. It reads `go.mod`, not the builder image, so it could not have caught the `golang:1.22` builders (section 1.1). It also omits npm/yarn/pnpm devDependencies unless run with `--include-dev-deps`. It reports any vulnerable module, reachable or not, which is why it does not gate. The Security tab shows only its CRITICAL and HIGH findings that the registry does not accept. |
+| **Trivy `image`** + CycloneDX SBOM (`security-scan.yml`) | No (report-only) | The Security tab omits anything below HIGH or without a fixed version; the run artifacts keep it. The scan covers only what the example Dockerfiles build. Images readers pull from elsewhere (Helm chart dependencies, operators, the `kubectl` image the ML pipeline's register and promote steps run) are not scanned. On 2026-10-29 those steps moved from `bitnami/kubectl:1.31.1`, which Docker Hub no longer serves, to a digest-pinned `cgr.dev/chainguard/kubectl:latest-dev`; the new image is not scanned either. |
 | **Trivy misconfig on Terraform** | No | Your `*.tfvars` (never committed), so it judges the defaults. That is why the DEV defaults in section 2.1 fire. The EKS and VPC findings are raised against upstream `terraform-aws-modules` source, not this repo's files. It cannot tell whether a control is correctly scoped: it does not know whether an IAM statement is too broad for its purpose. |
 | **govulncheck** | **Yes** (the only vulnerability gate for dependencies) | Non-Go code (Python ML images, nginx, npm). Its standard-library verdict is about `GO_VERSION` only; `go-toolchain-matches-scan` ties that to the shipped images. |
 | **gitleaks** (`secret-scan.yml`) | **Yes** | Credentials that match no rule (a plain-word demo password is invisible to it), and anything outside git: issues, PR comments, Actions logs, artifacts. It reads history but cannot unpublish it. A file deleted in a later commit, such as the generation specs removed in `d21571d`, is still in history and still public ([ADR 0002](docs/adr/0002-multi-agent-fix-loop.md)). |
