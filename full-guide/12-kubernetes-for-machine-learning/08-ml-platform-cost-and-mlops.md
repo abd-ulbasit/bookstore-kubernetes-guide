@@ -1778,8 +1778,9 @@ The lab did not run these. Each rests on the source named.
   (`FailurePolicyRule` is in the API in *Further reading*, and this too was not
   run).
 
-  KubeRay and PyTorchJob restart from a checkpoint. A spot node
-  going away mid-train is then a retry, not a lost run, *provided* the
+  KubeRay and PyTorchJob restart from a checkpoint
+  ([12.21](21-training-that-survives-failure.md) runs the failure drills). A
+  spot node going away mid-train is then a retry, not a lost run, *provided* the
   training code checkpoints and the retry budget is not spent. Karpenter
   NodePool `disruption.budgets`, `consolidationPolicy: WhenEmpty` and a
   `karpenter.sh/do-not-disrupt: "true"` annotation on the serving Pods (which

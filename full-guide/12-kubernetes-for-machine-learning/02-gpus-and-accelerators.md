@@ -600,7 +600,8 @@ Utilisation is the **cost lever** (idle GPUs burn money: [ch.01](01-why-ml-on-ku
 and [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md)). The
 GPU Operator's **DCGM exporter** publishes Prometheus metrics; scrape them with
 the exact [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)
-pipeline (a `ServiceMonitor`/scrape config), then alert/dashboard on idle:
+pipeline (a `ServiceMonitor`/scrape config), then alert/dashboard on idle.
+[12.24][c1224] writes the idle-GPU rule and tests it:
 
 ```sh
 # Metric names from the exporter's default counters file (etc/default-counters.csv
@@ -1993,12 +1994,13 @@ limit. Check both before a DRA pool goes to production.
 
 > **In production: utilisation is the GPU cost metric.** Scrape DCGM into
 > Prometheus ([Part 06 ch.01](../06-production-readiness/01-observability-metrics.md))
-> and alert on **allocated-but-idle** GPUs. Choose sharing deliberately: MIG
-> for isolated multi-tenant or inference work on big GPUs, time-slicing only
-> for dev and bursty non-critical work (no memory or fault isolation), MPS for
-> cooperating concurrent small kernels. "We bought GPUs running at 15%" is the
-> dominant ML cost failure. Fix it with sharing and scheduling
-> ([ch.03](03-batch-and-gang-scheduling.md)), not with more GPUs.
+> and alert on **allocated-but-idle** GPUs ([12.24][c1224] has the rule).
+> Choose sharing deliberately: MIG for isolated multi-tenant or inference work
+> on big GPUs, time-slicing only for dev and bursty non-critical work (no
+> memory or fault isolation), MPS for cooperating concurrent small kernels.
+> "We bought GPUs running at 15%" is the dominant ML cost failure. Fix it with
+> sharing and scheduling ([ch.03](03-batch-and-gang-scheduling.md)), not with
+> more GPUs.
 
 > **In production (managed clusters):** GPU node pools on managed Kubernetes
 > use the same API, so the rules above carry over: a pinned operator, a tainted
@@ -2112,7 +2114,8 @@ Checklist:
       that claim a device stay `restricted`; a Pending claim is read against
       the slices' attributes and capacity and against the devices other
       claims already hold
-- [ ] DCGM → Prometheus; alert on allocated-but-idle GPUs (the cost lever)
+- [ ] DCGM → Prometheus; alert on allocated-but-idle GPUs (the cost lever; the
+      rule is in [12.24][c1224])
 - [ ] GPU-needing steps honestly marked; a CPU path exists (the recommender)
 
 ## Test your understanding
@@ -2254,3 +2257,5 @@ Checklist:
   <https://github.com/containerd/containerd/blob/main/docs/cri/config.md>,
   and containerd's release notes on CDI
   <https://github.com/containerd/containerd/blob/main/RELEASES.md>.
+
+[c1224]: 24-observing-training-and-gpu-efficiency.md#allocated-but-idle
