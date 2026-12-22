@@ -1260,9 +1260,9 @@ throttled call. For Karpenter, see the code path above.
    step 1.
 
 Chapter 10.10 <!-- link-later: 10.10 --> covers accounts, addresses and
-private paths. Chapter 10.11 <!-- link-later: 10.11 --> covers GKE operations.
-[Chapter 10.12](12-aks-for-eks-engineers.md) covers AKS. Chapters 10.10 and
-10.11 are not in this tree yet.
+private paths. [Chapter 10.11](11-gke-for-eks-engineers.md) covers GKE
+operations. [Chapter 10.12](12-aks-for-eks-engineers.md) covers AKS. Chapter
+10.10 is not in this tree yet.
 
 **Cited, not run.** This section did not check:
 
