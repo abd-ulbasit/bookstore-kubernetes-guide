@@ -58,8 +58,8 @@ If you want to flip this off post-apply: delete the EKS access entry the module 
 regions = ["us-east-1", "eu-west-1", "ap-southeast-1"]
 
 # Required while the endpoint is public: your own egress address. There is no
-# default, and 0.0.0.0/0 and ::/0 are refused. 203.0.113.7 is a documentation
-# address; replace it.
+# default, and a prefix shorter than /8 (0.0.0.0/0, ::/0) is refused.
+# 203.0.113.7 is a documentation address; replace it.
 cluster_endpoint_public_access_cidrs = ["203.0.113.7/32"]
 
 cluster_name       = "bookstore-platform"

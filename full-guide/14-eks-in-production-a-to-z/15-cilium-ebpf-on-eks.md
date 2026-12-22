@@ -368,6 +368,12 @@ install Cilium from boot. The hands-on below documents both paths.
   from <https://github.com/cilium/cilium-cli/releases>).
 - A Velero backup of the cluster taken in the last hour (for the
   migration path).
+- Your own egress address in `cluster_endpoint_public_access_cidrs` for
+  every `terraform plan`, `apply` and `destroy` on this tree. It has no
+  default. Put the line in a `terraform.tfvars` in the tree, which git
+  ignores and Terraform loads by itself, or export
+  `TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'`
+  (a documentation address; use yours).
 
 The Terraform shipping the Cilium config skeleton is in
 [`../examples/bookstore-platform/terraform/cilium-installation.tf.example`](../examples/bookstore-platform/terraform/cilium-installation.tf.example).

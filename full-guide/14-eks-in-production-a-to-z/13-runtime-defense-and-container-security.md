@@ -262,6 +262,12 @@ for; this chapter's run did not capture them. The commands match chart
 - `kubectl` configured for the cluster.
 - (Optional, but recommended) `falco_alert_email` set so SNS has a
   subscriber once you add the output in step 7.
+- Your own egress address in `cluster_endpoint_public_access_cidrs` for
+  every `terraform plan`, `apply` and `destroy` on this tree. It has no
+  default. Put the line in a `terraform.tfvars` in the tree, which git
+  ignores and Terraform loads by itself, or export
+  `TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'`
+  (a documentation address; use yours).
 
 The Terraform shipping this is in
 [`../examples/bookstore-platform/terraform/falco.tf`](../examples/bookstore-platform/terraform/falco.tf).

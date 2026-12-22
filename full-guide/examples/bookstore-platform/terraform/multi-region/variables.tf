@@ -79,7 +79,7 @@ variable "cluster_endpoint_public_access" {
 }
 
 variable "cluster_endpoint_public_access_cidrs" {
-  description = "CIDRs allowed to reach the public EKS API endpoint in every region. There is no default: give your own egress range, for example [\"203.0.113.7/32\"]. A range that covers every address (0.0.0.0/0, ::/0) is refused unless allow_public_endpoint_from_any_address is true."
+  description = "CIDRs allowed to reach the public EKS API endpoint in every region. There is no default: give your own egress range, for example [\"203.0.113.7/32\"]. A prefix shorter than /8 (0.0.0.0/0, ::/0, or two /1 halves) is refused unless allow_public_endpoint_from_any_address is true."
   type        = list(string)
   default     = []
 
@@ -96,25 +96,26 @@ variable "cluster_endpoint_public_access_cidrs" {
   validation {
     condition = (
       var.allow_public_endpoint_from_any_address ||
-      alltrue([for c in var.cluster_endpoint_public_access_cidrs : !endswith(c, "/0")])
+      alltrue([for c in var.cluster_endpoint_public_access_cidrs : try(tonumber(split("/", c)[1]) >= 8, false)])
     )
-    error_message = "0.0.0.0/0 and ::/0 open the API server to every address. Give a narrower range, or set allow_public_endpoint_from_any_address = true and accept that."
+    error_message = "A prefix shorter than /8 (such as 0.0.0.0/0 or ::/0) opens the API server to much or all of the internet. Give a narrower range, or set allow_public_endpoint_from_any_address = true and accept that."
   }
 
-  # A stack tagged prod or production refuses the open range even with the
-  # override above set.
+  # A stack tagged prod or production refuses a prefix shorter than /8 even
+  # with the override above set. The length is compared as a number, because
+  # cidrhost also accepts spellings such as /00.
   validation {
     condition = !(
       var.cluster_endpoint_public_access &&
-      anytrue([for c in var.cluster_endpoint_public_access_cidrs : endswith(c, "/0")]) &&
+      anytrue([for c in var.cluster_endpoint_public_access_cidrs : try(tonumber(split("/", c)[1]) < 8, false)]) &&
       contains(["prod", "production"], lower(lookup(var.tags, "Environment", "")))
     )
-    error_message = "tags.Environment is prod/production but the public EKS endpoint is open to every address. Set cluster_endpoint_public_access = false, or narrow cluster_endpoint_public_access_cidrs to your VPN/office egress ranges."
+    error_message = "tags.Environment is prod/production but the public EKS endpoint allows a prefix shorter than /8. Set cluster_endpoint_public_access = false, or narrow cluster_endpoint_public_access_cidrs to your VPN/office egress ranges."
   }
 }
 
 variable "allow_public_endpoint_from_any_address" {
-  description = "Lets cluster_endpoint_public_access_cidrs hold 0.0.0.0/0 or ::/0, which puts the API server in front of the whole internet. Leave it false. It has no effect on a stack tagged prod or production."
+  description = "Lets cluster_endpoint_public_access_cidrs hold a prefix shorter than /8, such as 0.0.0.0/0 or ::/0, which puts the API server in front of the whole internet. Leave it false. It has no effect on a stack tagged prod or production."
   type        = bool
   default     = false
 }

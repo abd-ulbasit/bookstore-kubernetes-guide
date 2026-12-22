@@ -114,8 +114,9 @@ CI runs `terraform init -lockfile=readonly`, so a constraint change that is not 
 #    own address in cluster_endpoint_public_access_cidrs: it has no default).
 cp example.tfvars my.tfvars
 $EDITOR my.tfvars
-# `make up` and `make down` read no my.tfvars. For them, and for any
-# terraform command without -var-file, export the range too:
+# `make up`, `make down` and a bare terraform command read no my.tfvars.
+# Every plan, apply and destroy needs the range, so export it too, or put
+# the line in a terraform.tfvars here (gitignored, loaded by itself):
 export TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'
 
 # 2) Initialize providers + modules (~1 min).
@@ -221,6 +222,11 @@ Always teardown via `make full-cleanup`. It runs:
 make full-cleanup
 ```
 
+Teardown also needs `cluster_endpoint_public_access_cidrs`. Export
+`TF_VAR_cluster_endpoint_public_access_cidrs`, or keep the line in
+`terraform.tfvars`, before `make full-cleanup` or `make down`. Without it,
+the destroy stops at variable validation after the drain has run.
+
 Why this order matters: `terraform destroy` knows about VPCs and node groups but not about the EC2 instances Karpenter created, the EBS volumes the CSI driver created, or the ALBs the LB controller created. Without the pre-destroy drain, the VPC delete will hang on dependent ENIs, you'll get half-destroyed state, and you'll be left chasing orphans manually.
 
 If you really do want to skip the drain (because the cluster is already partially gone, say), `make down` works on its own; `cleanup-pre-destroy.sh` exits 0 gracefully if it can't reach the API server.
@@ -251,8 +257,9 @@ This deploy is dev-grade. To move it to production, walk this list:
 - **NAT gateway**: `single_nat_gateway = false`. Multi-AZ NAT removes a single-zone failure mode (and costs ~$66/month extra).
 - **API endpoint**: `cluster_endpoint_public_access = false`, or keep
   `cluster_endpoint_public_access_cidrs` to your office/VPN egress range. The
-  variable has no default, and the plan refuses `0.0.0.0/0` and `::/0` unless
-  you set `allow_public_endpoint_from_any_address = true`. A stack tagged
+  variable has no default, and the plan refuses a prefix shorter than `/8`
+  (`0.0.0.0/0`, `::/0`) unless you set
+  `allow_public_endpoint_from_any_address = true`. A stack tagged
   `Environment = "prod"` refuses them even then. If your address changes,
   `kubectl` and the Helm and Kubernetes providers stop connecting: apply the
   new range first with `terraform apply -target=module.eks` (not run for this

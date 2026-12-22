@@ -258,7 +258,7 @@ The cheapest path for AWS service traffic is, in order:
 
 - The bookstore-platform tree applied; cluster reachable via `kubectl`.
 - Your own egress address in `cluster_endpoint_public_access_cidrs`. It has
-  no default and the plan refuses `0.0.0.0/0`. `example.tfvars` leaves the
+  no default and the plan refuses a prefix shorter than `/8`. `example.tfvars` leaves the
   line commented out, so export it before the commands below:
   `export TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'`
   (a documentation address; use yours).
@@ -327,18 +327,20 @@ VPC_ID="$(aws ec2 describe-vpcs --region "$REGION" \
 # (One-time setup. The example tree enables Flow Logs only for a stack
 # tagged prod or production, because CloudWatch Logs bills ingestion per
 # GB. On a dev stack, enable them for this measurement, then disable them.
-# If the tree already enabled them, skip the create command.)
+# If the tree already enabled them, skip the create command and set
+# LOG_GROUP="/aws/vpc-flow-log/$VPC_ID" instead.)
+LOG_GROUP="/aws/vpc/$CLUSTER/flow-logs"
 aws ec2 create-flow-logs --region "$REGION" \
   --resource-type VPC --resource-ids "$VPC_ID" \
   --traffic-type ACCEPT \
   --log-destination-type cloud-watch-logs \
-  --log-group-name "/aws/vpc/$CLUSTER/flow-logs" \
+  --log-group-name "$LOG_GROUP" \
   --deliver-logs-permission-arn "<FLOW_LOGS_IAM_ROLE_ARN>"
 
 # Wait 30 minutes to accumulate Flow Logs, then query CloudWatch
 # Logs Insights for top-N destinations.
 aws logs start-query --region "$REGION" \
-  --log-group-name "/aws/vpc/$CLUSTER/flow-logs" \
+  --log-group-name "$LOG_GROUP" \
   --start-time "$(date -u -d '30 minutes ago' +%s)" \
   --end-time "$(date -u +%s)" \
   --query-string 'fields dstaddr, bytes | filter action="ACCEPT" | stats sum(bytes) as total_bytes by dstaddr | sort total_bytes desc | limit 20'

@@ -292,6 +292,12 @@ SELF-MANAGED (NOT EKS ADDONS):
 - The bookstore-platform tree applied (so the four addons exist).
 - `kubectl` configured for the cluster.
 - `aws` CLI with describe-addon permissions.
+- Your own egress address in `cluster_endpoint_public_access_cidrs` for
+  every `terraform plan`, `apply` and `destroy` on this tree. It has no
+  default. Put the line in a `terraform.tfvars` in the tree, which git
+  ignores and Terraform loads by itself, or export
+  `TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'`
+  (a documentation address; use yours).
 
 The Terraform that ships these is in three files; read them in this
 order:
