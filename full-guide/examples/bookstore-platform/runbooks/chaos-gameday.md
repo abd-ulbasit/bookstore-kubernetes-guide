@@ -86,9 +86,9 @@ Workflow). Each has:
   Chapter 02.08 measured a backend that answered 503 to everything:
   three retries turned 400 client requests into 1600 backend requests
   (step 16), and a retry budget of 20 percent brought that to 488
-  (step 17). It did not measure a delay, so "no 5xx spike" is a
-  prediction. Give the catalog→orders route a retry budget before this
-  experiment.
+  (step 17). It did not inject network latency on a healthy path or test
+  a timeout against one, so "no 5xx spike" is a prediction. Give the
+  catalog→orders route a retry budget before this experiment.
 - **Why it matters:** cross-region calls + noisy neighbours look like
   this.
 
