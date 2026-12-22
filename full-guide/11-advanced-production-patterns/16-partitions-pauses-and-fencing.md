@@ -79,7 +79,7 @@ reads that belongs to the API server is in
 [00.04](../00-foundations/04-control-plane-deep-dive.md), and this chapter
 says nothing of it. This chapter owns two things: checking claims against a
 recorded history, and fencing. The same failures return in controllers for
-external systems (11.17 <!-- link-later: 11.17 -->) and in a stateful operator
+external systems ([11.17](17-controllers-for-external-systems.md)) and in a stateful operator
 (11.18 <!-- link-later: 11.18 -->), which build on this chapter.
 
 ## Mental model

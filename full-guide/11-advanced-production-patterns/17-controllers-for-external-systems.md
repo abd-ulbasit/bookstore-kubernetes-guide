@@ -84,8 +84,8 @@ is the sibling topic in [11.15][c15], and it is read on its own. Here the
 question is narrower: what the controller must do when the thing it manages
 cannot be trusted to answer at once.
 
-Two later chapters pick up what this one leaves out. Chapter 11.16
-<!-- link-later: 11.16 --> covers fencing, which two controllers that act at
+Two later chapters pick up what this one leaves out. Chapter [11.16](16-partitions-pauses-and-fencing.md)
+covers fencing, which two controllers that act at
 once need, and chapter 11.18 <!-- link-later: 11.18 --> writes an operator
 for a quorum-based store.
 
@@ -2647,7 +2647,7 @@ not a result the lab measured.
 - **Two controller replicas with leader election while side effects are in
   flight.** Leader election is off in the lab, with one replica. The
   mechanism is in [11.14][c14-leader],
-  and fencing is the subject of 11.16 <!-- link-later: 11.16 -->.
+  and fencing is the subject of [11.16](16-partitions-pauses-and-fencing.md).
 - **A CloudBucket deleted before its external ID is written.** With the
   finalizer on, the create accepted, the process killed and the object
   deleted, the bucket is stranded. Only the owner tag can find it, and the lab
