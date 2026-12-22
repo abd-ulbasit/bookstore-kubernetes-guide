@@ -8,8 +8,10 @@
 **You'll know after this:** • author the transactional outbox pattern in
 Postgres, publishing to Kafka · • give each payments workload its own Kafka
 identity and topic ACLs · • build an idempotent payments-worker that survives
-a crash mid-charge and a replay · • verify Stripe webhook signatures before
-the body is parsed · • name what must never reach a log or an event
+a crash mid-charge and a replay · • say what `acks=1`, `acks=all` and
+`min.insync.replicas` each promise, and what a replayed consumer group does ·
+• verify Stripe webhook signatures before the body is parsed · • name what must
+never reach a log or an event
 
 <!-- tags: bookstore-v2, stateful, kafka, debezium, security -->
 
@@ -106,6 +108,20 @@ simpler at-least-once pattern with dedupe, because the end-to-end
 contract still gives "Stripe charged exactly once": Stripe's own
 idempotency key, backed by the worker's table.
 
+The lab in step 8 below measures the trap in the paragraph above. It runs a
+producer with acks=1 and one with acks=all, stops and kills brokers, and
+counts what a replayed consumer group writes.
+
+One correction to that paragraph. Kafka's design page limits its exactly-once
+claim to Kafka itself. Exactly-once holds between Kafka topics: a Kafka
+Streams job, or a transactional producer whose consumers read with
+read_committed. For any other destination, such as Stripe or Postgres, the
+destination has to cooperate. The producer-side transaction the paragraph
+describes is right for Kafka to Kafka. It does not reach the payment flow.
+
+The conclusion does not change. Use at-least-once delivery and an idempotent
+consumer. The consumer's own table is the cooperation this chapter relies on.
+
 ## Threats and controls
 
 | Threat | Control taught here | Goes deeper |
@@ -181,6 +197,22 @@ image; the events image was checked with `go vet`.
 
 The example's orders-service is v1 and writes no outbox row, and the example
 has no consumer for `payments.completed`. Step 5 sets those rows by hand.
+
+Step 8 is a lab of its own, and it is heavy. It is tier A: one kind cluster, no
+cloud account, and about 3.3 GiB of memory for the kind node while it runs, so
+run it alone. The script is
+[`labs/13-06-kafka.sh`](../examples/security-lab/labs/13-06-kafka.sh), and its
+Go client is in
+[`labs/13-06-kafka/`](../examples/security-lab/labs/13-06-kafka/). Its output
+is a separate recording, appended to the end of the chapter's transcript.
+That recording is a local run on a laptop, not a run on a GitHub-hosted runner.
+Runs on a runner used earlier versions of the script, and none recorded this
+one. The lab runs Strimzi 1.4.0 and Kafka 4.3.2, not the example's 0.40.0 and
+3.7.0, because 0.40.0 does not start on Kubernetes 1.33 or later and Strimzi
+1.x serves only the v1 API. Steps 8c and 8d show both refusals. In step 8l the
+seven containers used 1992 MiB, above the 1.8 GiB the lab aimed for. The
+script deletes its namespace, the Strimzi CRDs (which are cluster-wide) and its
+client image.
 
 ### 1. Apply the outbox schema
 
@@ -550,6 +582,940 @@ Delete the probe when you are done:
 kubectl -n bookstore-platform-payments delete pod webhook-probe
 ```
 
+### 8. Run the delivery semantics on three brokers
+
+This step runs the lab script's delivery checks on a three-broker Kafka
+cluster. It is the run that the "What each acknowledgement promises" and "The
+consumer side" sections below quote. The script runs the steps in order: it
+checks the tools, creates the namespace, installs the operators, makes the
+Kafka cluster, the topics and Postgres, and then runs the checks. The commands
+below are the script's. `$K` is the script's kubectl variable, `$NS` is the
+lab namespace, and `$PSQL` runs `psql` against the lab's Postgres. Steps 8c,
+8d, 8h and 8j are deliberate failures or stops.
+
+**8a. Tools.** The lab starts from a cluster with no Strimzi CRDs, and the
+count of them is 0.
+
+```sh
+kubectl config current-context
+kubectl get crd | grep -c strimzi
+```
+
+**8b. The namespace and the client image.** The script moves the example's
+`kafka-system` namespace to `p13-06-kafka` in every manifest it applies. It
+labels the namespace `restricted` for enforce, audit and warn, then builds the
+Go client and loads it into the kind node.
+
+```sh
+kubectl create namespace $NS
+kubectl label namespace $NS pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+kubectl get namespace $NS --show-labels
+docker build -q -t $IMG $LABD
+kind load docker-image $IMG --name $KIND_CLUSTER
+```
+
+<!-- gate: output -->
+
+```text
+NAME           STATUS   AGE   LABELS
+p13-06-kafka   Active   0s    kubernetes.io/metadata.name=p13-06-kafka,pod-security.kubernetes.io/audit=restricted,pod-security.kubernetes.io/enforce=restricted,pod-security.kubernetes.io/warn=restricted
+```
+
+**8c. The example's pinned operator (deliberate).** The example pins Strimzi
+0.40.0. The script downloads that chart, checks its SHA-256 digest against the
+chart index and against the script's own pin, and installs it. On this cluster,
+Kubernetes 1.37.0, the operator never becomes ready. Its Kubernetes client
+reads the server version from `/version`. The server now sends a field,
+`emulationMajor`, that this client does not know, so the operator stops at
+start-up. The full stack trace, which the cut lines below do not show, names
+fabric8 client 6.10.0. The parser is fixed in fabric8 7.2.0, in
+[issue 7037](https://github.com/fabric8io/kubernetes-client/issues/7037). The
+lab does not patch around the failure. It moves to a release that starts.
+
+```sh
+fetch_chart $OLD $OLD_SHA "$work/strimzi-$OLD.tgz"
+helm install strimzi-old "$work/strimzi-$OLD.tgz" --namespace $NS -f $KDIR/strimzi-values.yaml --post-renderer "$work/pin-old.sh" | head -3
+sleep 75
+$K get pods
+$K logs deploy/strimzi-cluster-operator | grep -E 'Detection of Kubernetes version failed|Unrecognized field|Unable to start operator' | cut -c1-210
+helm -n $NS uninstall strimzi-old
+kubectl delete crd -l app=strimzi --timeout=120s | wc -l
+```
+
+<!-- gate: output -->
+
+```text
+published by the index: a005735c8b397f92ef6c599023a7ee1f2354eabbd8f0282b192f331f02592cc1
+pinned in this script:  a005735c8b397f92ef6c599023a7ee1f2354eabbd8f0282b192f331f02592cc1
+downloaded file:        a005735c8b397f92ef6c599023a7ee1f2354eabbd8f0282b192f331f02592cc1
+chart 0.40.0: the three digests agree
+```
+
+<!-- gate: output -->
+
+```text
+NAME: strimzi-old
+LAST DEPLOYED: Tue Dec 22 02:08:58 2026
+NAMESPACE: p13-06-kafka
+```
+
+<!-- gate: output -->
+
+```text
+NAME                                        READY   STATUS             RESTARTS      AGE
+strimzi-cluster-operator-545db59c4c-tkk89   0/1     CrashLoopBackOff   2 (20s ago)   76s
+```
+
+<!-- gate: output -->
+
+```text
+2026-12-21 21:09:43 ERROR PlatformFeaturesAvailability:138 - Detection of Kubernetes version failed.
+Caused by: com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException: Unrecognized field "emulationMajor" (class io.fabric8.kubernetes.client.VersionInfo), not marked as ignorable (9 known properties: "g
+Caused by: com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException: Unrecognized field "emulationMajor" (class io.fabric8.kubernetes.client.VersionInfo), not marked as ignorable (9 known properties: "g
+2026-12-21 21:09:43 ERROR Main:104 - Unable to start operator for 1 or more namespace
+Caused by: com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException: Unrecognized field "emulationMajor" (class io.fabric8.kubernetes.client.VersionInfo), not marked as ignorable (9 known properties: "g
+```
+
+<!-- gate: output -->
+
+```text
+release "strimzi-old" uninstalled
+```
+
+<!-- gate: output -->
+
+```text
+      11
+```
+
+The last number is how many Strimzi CRDs the script deleted. They are
+cluster-wide, so the script removes them itself before the next release.
+
+**8d. The release the lab runs (deliberate).** Strimzi 1.4.0 was published on
+2026-12-14. The script checks its digests the same way, and a post-renderer
+pins the operator image by digest. The operator starts. Its CRDs serve only
+`v1`, so the example's manifests, which say `kafka.strimzi.io/v1beta2`, are
+refused. The lab changes only the apiVersion string, and the same file then
+passes a server dry run. Strimzi 1.0.0 removed `v1beta2` from the CRDs, as its
+[CHANGELOG](https://raw.githubusercontent.com/strimzi/strimzi-kafka-operator/1.4.0/CHANGELOG.md)
+records.
+
+```sh
+fetch_chart $NEW $NEW_SHA "$work/strimzi-$NEW.tgz"
+helm install strimzi-operator "$work/strimzi-$NEW.tgz" --namespace $NS -f $KDIR/strimzi-values.yaml -f "$work/lab-values.yaml" --post-renderer "$work/pin-new.sh" --wait --timeout 5m | head -3
+$K get deploy strimzi-cluster-operator -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+$K get deploy strimzi-cluster-operator -o jsonpath='{range .spec.template.spec.containers[0].env[?(@.name=="STRIMZI_POD_SECURITY_PROVIDER_CLASS")]}{.name}={.value}{"\n"}{end}'
+$K get pods
+kubectl get crd kafkas.kafka.strimzi.io -o jsonpath='{range .spec.versions[*]}{.name}{" served="}{.served}{" storage="}{.storage}{"\n"}{end}'
+sed "s/kafka-system/$NS/g" $KDIR/cluster.yaml | kubectl apply --dry-run=server -f -
+sed -e "s/kafka-system/$NS/g" -e 's#kafka.strimzi.io/v1beta2#kafka.strimzi.io/v1#' $KDIR/cluster.yaml | kubectl apply --dry-run=server -f -
+```
+
+<!-- gate: output -->
+
+```text
+published by the index: 945a43e45448aa345fdc9046630df6a320204923df756d1bee4af7502f073c25
+pinned in this script:  945a43e45448aa345fdc9046630df6a320204923df756d1bee4af7502f073c25
+downloaded file:        945a43e45448aa345fdc9046630df6a320204923df756d1bee4af7502f073c25
+chart 1.4.0: the three digests agree
+```
+
+<!-- gate: output -->
+
+```text
+NAME: strimzi-operator
+LAST DEPLOYED: Tue Dec 22 02:10:18 2026
+NAMESPACE: p13-06-kafka
+```
+
+<!-- gate: output -->
+
+```text
+quay.io/strimzi/operator:1.4.0@sha256:e06a6319f408b919d357e3dda90c1d675171b984afae485c9c6688295c05e0d9
+```
+
+<!-- gate: output -->
+
+```text
+STRIMZI_POD_SECURITY_PROVIDER_CLASS=restricted
+```
+
+<!-- gate: output -->
+
+```text
+NAME                                        READY   STATUS    RESTARTS   AGE
+strimzi-cluster-operator-58d774d47d-l95gf   1/1     Running   0          32s
+```
+
+<!-- gate: output -->
+
+```text
+v1 served=true storage=true
+```
+
+The example's own apiVersion is refused by the server:
+
+<!-- gate: output -->
+
+```text
+error: resource mapping not found for name: "bookstore-platform-kafka" namespace: "p13-06-kafka" from "STDIN": no matches for kind "Kafka" in version "kafka.strimzi.io/v1beta2"
+ensure CRDs are installed first
+```
+
+With only the apiVersion changed, the same file passes:
+
+<!-- gate: output -->
+
+```text
+kafka.kafka.strimzi.io/bookstore-platform-kafka created (server dry run)
+```
+
+**8e. The Kafka cluster and the node pool (lab override).** The example's
+cluster asks for Kafka 3.7.0. The lab sets the version to 4.3.2 with `jq` on
+the way in. It also lowers the memory and JVM heap of the node pool and the
+entity operators, so that three brokers and the operators fit on the one kind
+node (step 8l). The override does not edit the example files. The read-backs
+show the settings the brokers run with. The node pool runs its nodes as both
+broker and controller, the combined shape the example uses.
+
+```sh
+sed -e "s/kafka-system/$NS/g" -e 's#kafka.strimzi.io/v1beta2#kafka.strimzi.io/v1#' $KDIR/cluster.yaml | \
+  kubectl create --dry-run=client -o json -f - | \
+  jq --arg v $KAFKA_VERSION '.spec.kafka.version = $v | .spec.entityOperator.topicOperator = {resources: {requests: {cpu: "50m", memory: "192Mi"}, limits: {memory: "256Mi"}}, jvmOptions: {"-Xms": "96m", "-Xmx": "128m"}} | .spec.entityOperator.userOperator = .spec.entityOperator.topicOperator' | \
+  kubectl apply -f -
+sed -e "s/kafka-system/$NS/g" -e 's#kafka.strimzi.io/v1beta2#kafka.strimzi.io/v1#' $KDIR/nodepool.yaml | \
+  kubectl create --dry-run=client -o json -f - | \
+  jq '.spec.resources = {requests: {cpu: "100m", memory: "512Mi"}, limits: {memory: "768Mi"}} | .spec.jvmOptions = {"-Xms": "256m", "-Xmx": "256m"} | .spec.storage.volumes[0].size = "1Gi" | .spec.storage.volumes[0].deleteClaim = true' | \
+  kubectl apply -f -
+$K wait kafka/$CL --for=condition=Ready --timeout=900s
+$K get kafkanodepool,pods
+$K get kafka $CL -o jsonpath='{"kafka "}{.status.kafkaVersion}{" listeners="}{.status.listeners[*].name}{"\n"}'
+$K get kafkanodepool bookstore-platform-kafka-pool -o jsonpath='{.spec.roles}{" replicas="}{.spec.replicas}{" "}{.spec.resources}{" "}{.spec.jvmOptions}{"\n"}'
+$K get pod $BR-0 -o jsonpath='{.spec.containers[0].image}{"\n"}'
+$K exec $BR-0 -- sh -c 'grep -hE "^(min.insync.replicas|default.replication.factor|auto.create.topics.enable|process.roles)=" /tmp/strimzi.properties'
+```
+
+<!-- gate: output -->
+
+```text
+kafka.kafka.strimzi.io/bookstore-platform-kafka created
+```
+
+<!-- gate: output -->
+
+```text
+kafkanodepool.kafka.strimzi.io/bookstore-platform-kafka-pool created
+```
+
+<!-- gate: output -->
+
+```text
+kafka.kafka.strimzi.io/bookstore-platform-kafka condition met
+```
+
+<!-- gate: output -->
+
+```text
+NAME                                                           DESIRED REPLICAS   ROLES                     NODEIDS
+kafkanodepool.kafka.strimzi.io/bookstore-platform-kafka-pool   3                  ["controller","broker"]   [0,1,2]
+
+NAME                                                           READY   STATUS    RESTARTS   AGE
+# ...
+```
+
+<!-- gate: output -->
+
+```text
+kafka 4.3.2 listeners=tls
+```
+
+<!-- gate: output -->
+
+```text
+["broker","controller"] replicas=3 {"limits":{"memory":"768Mi"},"requests":{"cpu":"100m","memory":"512Mi"}} {"-Xms":"256m","-Xmx":"256m"}
+```
+
+<!-- gate: output -->
+
+```text
+quay.io/strimzi/kafka:1.4.0-kafka-4.3.2@sha256:a6510260e8b84b20c240a6bf5c3f0c16649b1234623aa7b7b7d14a1e0b3f97c3
+```
+
+<!-- gate: output -->
+
+```text
+process.roles=broker,controller
+min.insync.replicas=2
+auto.create.topics.enable=false
+default.replication.factor=3
+```
+
+**8f. Topics, a user and Postgres.** The example's topics file creates six
+topics. The script then adds three topics of its own, `lab.acks`, `lab.strict`
+and `lab.orders`, and waits for the lab user `lab-client`. The Postgres tables
+are `acked` (the records each run acknowledged), `deliveries` (step 8k) and the
+two ledgers. The Postgres readiness probe is a TCP check on the loopback
+address. The Postgres image starts a temporary server on the Unix socket only
+while it initializes. A probe over the socket passes too early, and
+`CREATE TABLE` fails. An earlier run of this lab failed that way.
+
+`lab.strict` asks for three in-sync replicas (`min.insync.replicas: "3"`), and
+`lab.acks` and `lab.orders` ask for two. The lab's one Kafka user may use only
+the topics and groups with the lab's prefixes, and the cluster-level
+`IdempotentWrite` the idempotent producer needs:
+
+```yaml
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: lab-client
+  namespace: p13-06-kafka
+  labels: {strimzi.io/cluster: bookstore-platform-kafka}
+spec:
+  authentication: {type: tls}
+  authorization:
+    type: simple
+    acls:
+      - {resource: {type: topic, name: lab., patternType: prefix}, operations: [Read, Write, Describe, DescribeConfigs]}
+      - {resource: {type: group, name: lab-, patternType: prefix}, operations: [Read, Describe]}
+      - {resource: {type: cluster}, operations: [Describe, IdempotentWrite]}
+```
+
+
+```sh
+sed -e "s/kafka-system/$NS/g" -e 's#kafka.strimzi.io/v1beta2#kafka.strimzi.io/v1#' $KDIR/topics.yaml | kubectl apply -f -
+$K wait kafkatopic --all --for=condition=Ready --timeout=300s | wc -l
+$K wait kafkauser/lab-client --for=condition=Ready --timeout=300s
+$K get kafkatopic lab.acks lab.strict lab.orders
+$K rollout status deploy/pg --timeout=300s
+$PSQL -c "CREATE TABLE acked (run text, id int, part int, off bigint, PRIMARY KEY (run, id)); CREATE TABLE deliveries (grp text, id text, consumer text); CREATE TABLE ledger_plain (id text, consumer text); CREATE TABLE ledger_dedup (id text PRIMARY KEY, consumer text);"
+$K get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[*].ready,RESTARTS:.status.containerStatuses[0].restartCount
+```
+
+<!-- gate: output -->
+
+```text
+kafkatopic.kafka.strimzi.io/books.cdc created
+kafkatopic.kafka.strimzi.io/orders.placed created
+kafkatopic.kafka.strimzi.io/payments.completed created
+kafkatopic.kafka.strimzi.io/payments.failed created
+kafkatopic.kafka.strimzi.io/ml.predictions created
+kafkatopic.kafka.strimzi.io/ml.drift created
+```
+
+<!-- gate: output -->
+
+```text
+       9
+```
+
+<!-- gate: output -->
+
+```text
+kafkauser.kafka.strimzi.io/lab-client condition met
+```
+
+<!-- gate: output -->
+
+```text
+NAME         CLUSTER                    PARTITIONS   REPLICATION FACTOR   READY
+lab.acks     bookstore-platform-kafka   1            3                    True
+lab.strict   bookstore-platform-kafka   1            3                    True
+lab.orders   bookstore-platform-kafka   3            3                    True
+```
+
+<!-- gate: output -->
+
+```text
+Waiting for deployment "pg" rollout to finish: 0 of 1 updated replicas are available...
+deployment "pg" successfully rolled out
+```
+
+<!-- gate: output -->
+
+```text
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+```
+
+<!-- gate: output -->
+
+```text
+NAME                                                       READY       RESTARTS
+bookstore-platform-kafka-bookstore-platform-kafka-pool-0   true        0
+bookstore-platform-kafka-bookstore-platform-kafka-pool-1   true        0
+bookstore-platform-kafka-bookstore-platform-kafka-pool-2   true        0
+bookstore-platform-kafka-entity-operator-dddf588c8-jltjp   true,true   0
+pg-5ccdf88749-rfxnp                                        true        0
+strimzi-cluster-operator-58d774d47d-l95gf                  true        0
+```
+
+**8g. A healthy cluster.** Before any fault, the baseline: 1000 records at
+acks=all, read back by the verifier, and the in-sync set of the lab topic. None
+should be lost, and all three replicas should be in the ISR.
+
+```sh
+kpod p-base produce -topic lab.acks -run base -acks all -n 1000 -rate 500
+kwait p-base 180
+$K logs p-base
+kpod v-base verify -topic lab.acks -run base
+kwait v-base 120
+$K logs v-base
+kpod i-base isr -topic lab.acks -isr 3
+kwait i-base 120
+$K logs i-base
+```
+
+<!-- gate: output -->
+
+```text
+21:12:03.436 producing run=base topic=lab.acks acks=all n=1000 rate=500/s
+21:12:05.478 all 1000 records handed to the client in 2.0s, waiting for the answers
+21:12:05.852 run=base acks=all sent=1000 acked=1000 failed=0 elapsed=2.4s
+```
+
+<!-- gate: output -->
+
+```text
+run=base topic=lab.acks log_records=1000 distinct_ids=1000 acked=1000 lost_acked=0 duplicates_in_log=0
+out_of_order inside_one_partition=0 across_the_topic=0
+```
+
+<!-- gate: output -->
+
+```text
+lab.acks partition 0 leader=0 replicas=[0 1 2] isr=[0 1 2]
+```
+
+<!-- gate: output -->
+
+```text
+check: healthy cluster, acks=all: no acknowledged record lost: ok
+```
+
+**8h. acks=1 with the followers stopped and the leader killed (deliberate).**
+Two designs failed before this one. A replication throttle on the followers'
+fetches, at 100000 and then at 10000 bytes per second, did not hold back the
+in-sync followers. Kafka applies a follower throttle only to replicas that are
+out of the ISR. Over three tries the loss was 0 to 128 records, and it was not
+steady. A SIGSTOP sent with `kubectl exec` had no effect either, because a
+signal sent from inside a PID namespace does not stop that namespace's init
+process. The lab freezes the followers' container cgroups from the kind node
+instead. The operator is scaled to zero first, so the killed leader stays down
+until the followers have thawed and the producer has finished. A leader
+restarted at once keeps its whole log, so the loss needs a follower to take
+over first. In an earlier run a restarted leader lost nothing.
+
+The stop is a pause: the two followers keep their logs and stop fetching. The
+leader is then killed with no grace period.
+
+```sh
+$K scale deploy/strimzi-cluster-operator --replicas=0
+LEAD=$(leader_of lab.acks); F1=$(( (LEAD+1)%3 )); F2=$(( (LEAD+2)%3 )); echo "lab.acks is led by broker $LEAD, followers are brokers $F1 and $F2"
+kpod p-acks1 produce -topic lab.acks -run acks1 -acks 1 -n 2000 -rate 500 -timeout 180s
+klogwait p-acks1 producing 60; sleep 1
+jfreeze $BR-$F1 1
+jfreeze $BR-$F2 1
+sleep 2
+$K delete pod $BR-$LEAD --grace-period=0 --force --wait=false
+wait_gone $BR-$LEAD
+jfreeze $BR-$F1 0
+jfreeze $BR-$F2 0
+kwait p-acks1 600
+$K logs p-acks1
+kpod i-acks1a isr -topic lab.acks -isr 2 -wait 120s; kwait i-acks1a 150; $K logs i-acks1a
+$K scale deploy/strimzi-cluster-operator --replicas=1
+wait_brokers 600
+kpod i-acks1b isr -topic lab.acks -isr 3 -wait 300s; kwait i-acks1b 330; $K logs i-acks1b
+kpod v-acks1 verify -topic lab.acks -run acks1
+kwait v-acks1 120
+$K logs v-acks1
+```
+
+<!-- gate: output -->
+
+```text
+lab.acks is led by broker 0, followers are brokers 1 and 2
+```
+
+<!-- gate: output -->
+
+```text
+bookstore-platform-kafka-bookstore-platform-kafka-pool-1: frozen 1
+```
+
+<!-- gate: output -->
+
+```text
+bookstore-platform-kafka-bookstore-platform-kafka-pool-2: frozen 1
+```
+
+<!-- gate: output -->
+
+```text
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "bookstore-platform-kafka-bookstore-platform-kafka-pool-0" force deleted from p13-06-kafka namespace
+```
+
+<!-- gate: output -->
+
+```text
+bookstore-platform-kafka-bookstore-platform-kafka-pool-0: the broker container has stopped
+```
+
+<!-- gate: output -->
+
+```text
+21:12:24.627 producing run=acks1 topic=lab.acks acks=1 n=2000 rate=500/s
+21:12:28.648 all 2000 records handed to the client in 4.0s, waiting for the answers
+21:12:28.674 run=acks1 acks=1 sent=2000 acked=2000 failed=0 elapsed=4.0s
+```
+
+<!-- gate: output -->
+
+```text
+pod/i-acks1a created
+pod/i-acks1a Succeeded
+lab.acks partition 0 leader=1 replicas=[0 1 2] isr=[1 2]
+```
+
+<!-- gate: output -->
+
+```text
+run=acks1 topic=lab.acks log_records=1005 distinct_ids=1005 acked=2000 lost_acked=995 duplicates_in_log=0
+lost ids: first=1006 last=2000 (995 of the 2000 acknowledged records are not in the log)
+out_of_order inside_one_partition=0 across_the_topic=0
+```
+
+<!-- gate: output -->
+
+```text
+check: acks=1: acknowledged records are gone after the leader is killed: ok
+```
+
+The producer saw 2000 acknowledgements. The log kept 1005 records, and the
+ids 1006 to 2000 are the ones written while the followers were stopped.
+
+The size of the loss is not a constant. This local run lost 995. Earlier
+versions of the step, run on a CI runner, lost between 0 and 10 records, and
+three tries with a replication throttle lost between 0 and 128. This version
+of the step, with the freeze, has no runner recording that shows a loss. What
+does not change is that acks=1 allows the loss, as the producer docs say.
+
+**8i. acks=all with the same stop and the same kill.** The same freeze, kill
+and restart, with acks=all. The producer waits for the in-sync replicas, so it
+could not be acknowledged while the followers were stopped. The run took 24.9 s
+to answer 2000 records, against 4.0 s for acks=1 in step 8h. The verifier finds
+nothing lost.
+
+```sh
+$K scale deploy/strimzi-cluster-operator --replicas=0
+LEAD=$(leader_of lab.acks); F1=$(( (LEAD+1)%3 )); F2=$(( (LEAD+2)%3 )); echo "lab.acks is led by broker $LEAD, followers are brokers $F1 and $F2"
+kpod p-all produce -topic lab.acks -run acksall -acks all -n 2000 -rate 500 -timeout 180s
+klogwait p-all producing 60; sleep 1
+jfreeze $BR-$F1 1
+jfreeze $BR-$F2 1
+sleep 2
+$K delete pod $BR-$LEAD --grace-period=0 --force --wait=false
+wait_gone $BR-$LEAD
+jfreeze $BR-$F1 0
+jfreeze $BR-$F2 0
+kwait p-all 600
+$K logs p-all
+kpod i-alla isr -topic lab.acks -isr 2 -wait 120s; kwait i-alla 150; $K logs i-alla
+$K scale deploy/strimzi-cluster-operator --replicas=1
+wait_brokers 600
+kpod i-allb isr -topic lab.acks -isr 3 -wait 300s; kwait i-allb 330; $K logs i-allb
+kpod v-all verify -topic lab.acks -run acksall
+kwait v-all 120
+$K logs v-all
+```
+
+<!-- gate: output -->
+
+```text
+lab.acks is led by broker 1, followers are brokers 2 and 0
+```
+
+<!-- gate: output -->
+
+```text
+bookstore-platform-kafka-bookstore-platform-kafka-pool-2: frozen 1
+```
+
+<!-- gate: output -->
+
+```text
+bookstore-platform-kafka-bookstore-platform-kafka-pool-0: frozen 1
+```
+
+<!-- gate: output -->
+
+```text
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "bookstore-platform-kafka-bookstore-platform-kafka-pool-1" force deleted from p13-06-kafka namespace
+```
+
+<!-- gate: output -->
+
+```text
+bookstore-platform-kafka-bookstore-platform-kafka-pool-1: the broker container has stopped
+```
+
+<!-- gate: output -->
+
+```text
+21:13:37.448 producing run=acksall topic=lab.acks acks=all n=2000 rate=500/s
+21:13:41.449 all 2000 records handed to the client in 4.0s, waiting for the answers
+21:14:02.334 run=acksall acks=all sent=2000 acked=2000 failed=0 elapsed=24.9s
+```
+
+<!-- gate: output -->
+
+```text
+pod/i-alla created
+pod/i-alla Succeeded
+lab.acks partition 0 leader=0 replicas=[0 1 2] isr=[0 2]
+```
+
+<!-- gate: output -->
+
+```text
+run=acksall topic=lab.acks log_records=2000 distinct_ids=2000 acked=2000 lost_acked=0 duplicates_in_log=0
+out_of_order inside_one_partition=0 across_the_topic=0
+```
+
+<!-- gate: output -->
+
+```text
+check: acks=all, min.insync.replicas 2: no acknowledged record lost: ok
+```
+
+**8j. Writes refused (deliberate).** The operator stays down. First broker 2
+is deleted with the default grace period, so it shuts down cleanly and leaves
+the ISR at once. The ISR of `lab.strict` is then `[0 1]`. Its writes need three
+in-sync replicas, so the 20 acks=all writes fail with NOT_ENOUGH_REPLICAS. The
+topic `lab.acks` needs two, and two are in sync, so its writes are
+acknowledged. Then broker 1 is deleted too. Broker 0 is alone in the ISR of
+`lab.acks`, and the writes to it are refused. Broker 0 also logs transitions to
+UnattachedState and ProspectiveState, so it has lost the controller quorum.
+Both stops were graceful. Brokers killed with no grace period were not tried,
+so this step does not show the killed case that step 8h does.
+
+```sh
+$K scale deploy/strimzi-cluster-operator --replicas=0
+$K delete pod $BR-2 --wait=true
+kpod i-one isr -topic lab.strict -isr 2 -wait 90s; kwait i-one 120; $K logs i-one
+kpod p-strict produce -topic lab.strict -run strict -acks all -n 20 -rate 20 -retries 0 -timeout 20s
+kwait p-strict 90
+$K logs p-strict
+kpod p-two produce -topic lab.acks -run two -acks all -n 20 -rate 20 -retries 0 -timeout 20s
+kwait p-two 90
+$K logs p-two
+# A second broker, in a pool whose nodes are also the controllers.
+$K delete pod $BR-1 --wait=true
+kpod p-three produce -topic lab.acks -run three -acks all -n 20 -rate 20 -retries 0 -timeout 20s
+kwait p-three 90
+$K logs p-three
+kpod i-three isr -topic lab.acks -isr 1 -wait 30s; kwait i-three 60; $K logs i-three
+$K logs $BR-0 --tail=300 | grep -E 'Completed transition to (Unattached|Prospective)State' | tail -2 | cut -c1-175
+$K scale deploy/strimzi-cluster-operator --replicas=1
+wait_brokers 600
+kpod i-back isr -topic lab.acks -isr 3 -wait 300s; kwait i-back 330; $K logs i-back
+kpod i-back2 isr -topic lab.strict -isr 3 -wait 300s; kwait i-back2 330; $K logs i-back2
+```
+
+<!-- gate: output -->
+
+```text
+pod "bookstore-platform-kafka-bookstore-platform-kafka-pool-2" deleted from p13-06-kafka namespace
+```
+
+<!-- gate: output -->
+
+```text
+pod/i-one created
+pod/i-one Succeeded
+lab.strict partition 0 leader=0 replicas=[2 0 1] isr=[0 1]
+```
+
+<!-- gate: output -->
+
+```text
+21:14:56.602 producing run=strict topic=lab.strict acks=all n=20 rate=20/s
+21:14:56.802 all 20 records handed to the client in 0.2s, waiting for the answers
+21:14:57.524 run=strict acks=all sent=20 acked=0 failed=20 elapsed=0.9s
+  failed 20 x NOT_ENOUGH_REPLICAS: Messages are rejected since there are fewer in-sync replicas than required.
+```
+
+<!-- gate: output -->
+
+```text
+21:15:01.040 producing run=two topic=lab.acks acks=all n=20 rate=20/s
+21:15:01.252 all 20 records handed to the client in 0.2s, waiting for the answers
+21:15:01.302 run=two acks=all sent=20 acked=20 failed=0 elapsed=0.3s
+```
+
+<!-- gate: output -->
+
+```text
+check: min.insync.replicas 3 with two in sync: the write is refused with NOT_ENOUGH_REPLICAS: ok
+check: min.insync.replicas 2 with two in sync: the writes are acknowledged: ok
+```
+
+<!-- gate: output -->
+
+```text
+pod "bookstore-platform-kafka-bookstore-platform-kafka-pool-1" deleted from p13-06-kafka namespace
+```
+
+<!-- gate: output -->
+
+```text
+21:15:09.214 producing run=three topic=lab.acks acks=all n=20 rate=20/s
+21:15:09.415 all 20 records handed to the client in 0.2s, waiting for the answers
+21:15:09.418 run=three acks=all sent=20 acked=0 failed=20 elapsed=0.2s
+  failed 20 x NOT_ENOUGH_REPLICAS: Messages are rejected since there are fewer in-sync replicas than required.
+```
+
+<!-- gate: output -->
+
+```text
+pod/i-three created
+pod/i-three Succeeded
+lab.acks partition 0 leader=0 replicas=[0 1 2] isr=[0]
+```
+
+<!-- gate: output -->
+
+```text
+2026-12-21 21:15:13 INFO  [kafka-0-raft-io-thread] QuorumState:742 - [RaftManager id=0] Completed transition to UnattachedState(epoch=6, leaderId=OptionalInt.empty, votedKey=O
+2026-12-21 21:15:13 INFO  [kafka-0-raft-io-thread] QuorumState:742 - [RaftManager id=0] Completed transition to ProspectiveState(epoch=6, leaderId=OptionalInt.empty, votedKey=
+```
+
+<!-- gate: output -->
+
+```text
+three brokers Ready
+```
+
+<!-- gate: output -->
+
+```text
+pod/i-back created
+pod/i-back Succeeded
+lab.acks partition 0 leader=0 replicas=[0 1 2] isr=[0 1 2]
+```
+
+**8k. A consumer group, one consumer killed.** Two groups read the same 2000
+orders: `lab-plain`, which charges every delivery, and `lab-dedup`, which
+inserts the event id into a primary key in the same transaction as its
+ledger row. Each group has two consumers. The lab kills one consumer in each
+group partway through, so its partitions move to the other consumer, and the
+batch it had not committed is delivered again. The `assigned` lines below
+show the survivors gaining partitions: `plain-b` gains partition 0, and
+`dedup-b` gains partitions 1 and 2.
+
+```sh
+kpod p-orders produce -topic lab.orders -run orders -acks all -n 2000 -rate 1000
+kwait p-orders 180
+$K logs p-orders | tail -2
+kpod v-orders verify -topic lab.orders -run orders
+kwait v-orders 120
+$K logs v-orders
+kpod plain-a consume -group lab-plain -topic lab.orders -name plain-a -delay 5ms
+kpod plain-b consume -group lab-plain -topic lab.orders -name plain-b -delay 5ms
+kpod dedup-a consume -group lab-dedup -topic lab.orders -name dedup-a -delay 5ms -dedupe=true
+kpod dedup-b consume -group lab-dedup -topic lab.orders -name dedup-b -delay 5ms -dedupe=true
+$K wait --for=condition=Ready pod/plain-a pod/plain-b pod/dedup-a pod/dedup-b --timeout=120s
+wait_ge "SELECT count(*) FROM deliveries WHERE grp = 'lab-plain'" 500 120
+$K delete pod plain-a dedup-a --grace-period=0 --force --wait=false
+wait_ge "SELECT count(DISTINCT id) FROM deliveries WHERE grp = 'lab-plain'" 2000 240
+wait_ge "SELECT count(DISTINCT id) FROM deliveries WHERE grp = 'lab-dedup'" 2000 240
+$K logs plain-b | grep -E 'assigned|revoked|lost' | cut -c1-120
+$K logs dedup-b | grep -E 'assigned|revoked|lost' | cut -c1-120
+$PSQL -c "SELECT grp, count(*) AS deliveries, count(DISTINCT id) AS events, count(*) - count(DISTINCT id) AS delivered_again FROM deliveries GROUP BY grp ORDER BY grp"
+$PSQL -c "SELECT 'ledger_plain' AS ledger, count(*) AS rows, count(DISTINCT id) AS events FROM ledger_plain UNION ALL SELECT 'ledger_dedup', count(*), count(DISTINCT id) FROM ledger_dedup"
+```
+
+<!-- gate: output -->
+
+```text
+21:15:53.495 all 2000 records handed to the client in 2.0s, waiting for the answers
+21:15:53.527 run=orders acks=all sent=2000 acked=2000 failed=0 elapsed=2.0s
+```
+
+<!-- gate: output -->
+
+```text
+run=orders topic=lab.orders log_records=2000 distinct_ids=2000 acked=2000 lost_acked=0 duplicates_in_log=0
+out_of_order inside_one_partition=0 across_the_topic=2
+```
+
+<!-- gate: output -->
+
+```text
+21:16:09.299 plain-b assigned map[lab.orders:[1 2]]
+21:16:19.854 plain-b revoked map[]
+21:16:19.869 plain-b assigned map[lab.orders:[0]]
+```
+
+<!-- gate: output -->
+
+```text
+21:16:08.441 dedup-b assigned map[lab.orders:[0]]
+21:16:19.028 dedup-b revoked map[]
+21:16:19.045 dedup-b assigned map[lab.orders:[1 2]]
+```
+
+The first query counts what each group was handed, and the second counts what
+each group's ledger holds. The topic's own order check was in the earlier
+block: zero inversions inside a partition, and two across the topic.
+
+<!-- gate: output -->
+
+```text
+    grp    | deliveries | events | delivered_again 
+-----------+------------+--------+-----------------
+ lab-dedup |       2317 |   2000 |             317
+ lab-plain |       2277 |   2000 |             277
+(2 rows)
+```
+
+<!-- gate: output -->
+
+```text
+    ledger    | rows | events 
+--------------+------+--------
+ ledger_plain | 2277 |   2000
+ ledger_dedup | 2000 |   2000
+(2 rows)
+```
+
+<!-- gate: output -->
+
+```text
+check: without the key, a killed consumer's batch is charged twice: ok
+check: with the primary key, every event is charged exactly once: ok
+```
+
+[The consumer side](#the-consumer-side-commit-after-the-work-and-a-table-that-makes-the-replay-harmless)
+explains why the two ledgers differ.
+
+**8l. Footprint and clean-up.** The footprint is each container's
+`memory.current` from its cgroup, for the brokers, the operators and Postgres.
+In this run they used 1992 MiB in total, and the kind node used 3.28 GiB of
+its 5.77 GiB limit. An earlier run on a runner measured 2032 MiB for the same
+seven containers and 2.91 GiB for the node. Both are above the lab's aim of
+1.8 GiB for the Pods. The JVM heaps were not trimmed further, to avoid an
+out-of-memory kill. Clean-up deletes the lab's objects, then the cluster-wide
+CRDs.
+
+```sh
+for p in $($K get pods -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -E "^($BR-[0-9]|strimzi-cluster-operator|$CL-entity-operator|pg-)"); do \
+  for c in $($K get pod $p -o jsonpath='{.spec.containers[*].name}'); do \
+    echo "$p/$c $($K exec $p -c $c -- cat /sys/fs/cgroup/memory.current | awk '{printf "%.0f", $1/1048576}') MiB"; \
+  done; \
+done | awk '{print; s += $2} END {print "total, these containers: " s " MiB"}'
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $KIND_CLUSTER-control-plane
+$K delete pod -l app.kubernetes.io/name=kclient --wait=false | wc -l
+$K delete kafkatopic,kafkauser --all --timeout=240s | wc -l
+$K delete kafka,kafkanodepool --all --timeout=240s
+helm -n $NS uninstall strimzi-operator
+kubectl delete namespace $NS --timeout=240s
+kubectl delete crd -l app=strimzi --timeout=120s | wc -l
+docker rmi $IMG
+```
+
+<!-- gate: output -->
+
+```text
+bookstore-platform-kafka-bookstore-platform-kafka-pool-0/kafka 471 MiB
+bookstore-platform-kafka-bookstore-platform-kafka-pool-1/kafka 440 MiB
+bookstore-platform-kafka-bookstore-platform-kafka-pool-2/kafka 440 MiB
+bookstore-platform-kafka-entity-operator-dddf588c8-jltjp/topic-operator 168 MiB
+bookstore-platform-kafka-entity-operator-dddf588c8-jltjp/user-operator 172 MiB
+pg-5ccdf88749-rfxnp/pg 78 MiB
+strimzi-cluster-operator-58d774d47d-m7vd4/strimzi-cluster-operator 223 MiB
+total, these containers: 1992 MiB
+```
+
+<!-- gate: output -->
+
+```text
+NAME                      MEM USAGE / LIMIT     CPU %
+bookstore-control-plane   3.283GiB / 5.773GiB   45.63%
+```
+
+<!-- gate: output -->
+
+```text
+      22
+```
+
+<!-- gate: output -->
+
+```text
+kafka.kafka.strimzi.io "bookstore-platform-kafka" deleted from p13-06-kafka namespace
+kafkanodepool.kafka.strimzi.io "bookstore-platform-kafka-pool" deleted from p13-06-kafka namespace
+```
+
+<!-- gate: output -->
+
+```text
+release "strimzi-operator" uninstalled
+```
+
+<!-- gate: output -->
+
+```text
+namespace "p13-06-kafka" deleted
+```
+
+<!-- gate: output -->
+
+```text
+      10
+```
+
+<!-- gate: output -->
+
+```text
+Untagged: p13-06-kclient:lab
+Deleted: sha256:311ad3e6d950195290f620b614a364185beef639343cb1c301029e4a420ef5d4
+```
+
+### Cited, not run
+
+Step 8 ran on one local kind cluster. These items rest on a source, or on a
+run that is not in the transcript:
+
+- **A runner recording of this script.** The transcript's step 8 is a local
+  run on an arm64 laptop. The runs of earlier versions on a GitHub-hosted
+  runner lost between 0 and 10 acknowledged records under acks=1, and the last
+  run failed at the database. So the 995 lost records are from one local run.
+  The basis for the loss is the `acks=1` text in the producer docs
+  (ProducerConfig.java at 4.3.2) and `replica.lag.time.max.ms` in
+  ReplicationConfigs.java.
+- **Two killed brokers in the combined pool.** Step 8j stops two brokers
+  gracefully, so the in-sync list shrinks before the controller quorum goes.
+  Kafka's KRaft page says a majority of the controllers must stay alive to
+  keep the metadata quorum, and the Eligible Leader Replicas page describes
+  what happens to leadership. A crash was not tried.
+- **Transactions and `read_committed`.** Not run. The basis is the "Message
+  Delivery Semantics" section of Kafka's design page: exactly-once between
+  Kafka topics, and cooperation from the destination for anything else.
+- **The Debezium outbox event router.** Not run. The Quick Reference fragment
+  was not applied. The basis is Debezium's outbox event router page and the
+  transactional outbox page on microservices.io.
+- **A saga with a failure injected.** Not run. The example has no
+  compensation consumer, as the mental model says, so there is nothing to
+  inject a failure into.
+- **A smaller footprint.** The aim was under 1.8 GiB of Pods. The lab measured
+  1992 MiB, and 2032 MiB on a runner.
+
 
 
 ## How it works under the hood
@@ -642,6 +1608,146 @@ in that region fans out to that region's Kafka. On a writer-region failover
 new writer's outbox continues. Stripe webhooks point at the platform's edge
 DNS, which the ch.13.03 DR drill flips to the new writer.
 
+### What each acknowledgement promises
+
+The producer setting `acks` decides how many replicas must hold a record
+before the broker answers. The producer config documentation for Kafka 4.3.2
+gives these two values in its own words (ProducerConfig.java, ACKS_DOC). For
+`acks=1`:
+
+> the leader will write the record to its local log but will respond
+> without awaiting full acknowledgement from all followers. In this case
+> should the leader fail immediately after acknowledging the record but before
+> the followers have replicated it then the record will be lost.
+
+For `acks=all`:
+
+> the leader will wait for the full set of in-sync replicas to
+> acknowledge the record. This guarantees that the record will not be lost as
+> long as at least one in-sync replica remains alive.
+
+`acks=0` does not wait for the broker at all. The producer default is
+`acks=all`. `enable.idempotence` defaults to true since Kafka 3.0, and it
+needs `acks=all`. If the settings conflict and idempotence is not set
+explicitly, Kafka turns idempotence off. Idempotence stops a retried send from
+writing a duplicate. Transactions are a Kafka-to-Kafka feature: the
+transactional producer and read_committed consumers give exactly-once between
+topics, and they do not cover Stripe or Postgres.
+
+Each partition has an in-sync replica set (ISR). With acks=all the leader
+waits only for the ISR. Four settings decide what the ISR does to a write:
+
+- `min.insync.replicas` (default 1; the example's cluster sets 2). With
+  acks=all, a write fails with NOT_ENOUGH_REPLICAS when the ISR is smaller
+  than this. Step 8j shows it.
+- `replica.lag.time.max.ms` (default 30000). The leader removes a follower
+  from the ISR when the follower has not fetched, or has not caught up, for
+  this long. A broker that stops gracefully leaves the ISR at once. A broker
+  that is killed stays in it until this time passes or the controller fences
+  it.
+- `unclean.leader.election.enable` (default false). With it false, the
+  controller does not pick a replica outside the ISR as leader, except an
+  eligible leader replica (below). That stops a stale replica from taking
+  over. It does not stop acks=1 from losing records, because the new leader
+  can be an ISR member that never received the acknowledged tail.
+- Eligible leader replicas (ELR). New clusters enable ELR by default from
+  Kafka 4.1, so the lab's cluster has it on. The Kafka docs call an ELR
+  safe to become leader even though it is outside the ISR. Read that page
+  before you rely on failover behaviour.
+
+Kafka keeps order only within a partition. The outbox publisher in "The
+outbox publisher loop" keys each record by `event_id`, so two events of one
+order can land in different partitions, and a consumer can see them out of
+order. Key by the order's `aggregate_id` when the order of events matters.
+Step 8k's verifier reports the two counts separately, for a topic with three
+partitions:
+
+<!-- gate: output -->
+
+```text
+out_of_order inside_one_partition=0 across_the_topic=2
+```
+
+Zero inside a partition is the guarantee Kafka makes. The count across the
+topic is not a guarantee, and here it is not zero.
+
+The outbox pattern stays as it is. Its publisher writes the same records. A
+Debezium connector with the outbox event router can replace the Go publisher
+and read the write-ahead log instead of polling. The Quick Reference has the
+connector fragment, and
+[13.05](../13-grand-capstone-bookstore-platform/05-search-and-product-discovery.md)
+is where the Kafka cluster and its listener come from. The router was not run
+here (see "Cited, not run" in the hands-on part).
+
+Step 8h and step 8i run the same kill with two settings. Their verifier lines
+are these:
+
+<!-- gate: output -->
+
+```text
+run=acks1 topic=lab.acks log_records=1005 distinct_ids=1005 acked=2000 lost_acked=995 duplicates_in_log=0
+```
+
+<!-- gate: output -->
+
+```text
+run=acksall topic=lab.acks log_records=2000 distinct_ids=2000 acked=2000 lost_acked=0 duplicates_in_log=0
+```
+
+Step 8h stops the two followers with the cgroup freezer. From Kafka's side
+they are paused: they stop fetching and keep their logs. Chapter 11.16
+(partitions, pauses and fencing) <!-- link-later: 11.16 --> covers that case
+in full. The 995 lost records are one local run. The loss is not a constant,
+and step 8h says what earlier runs gave.
+
+The refusal in step 8j looks like this on the producer, with
+`min.insync.replicas` unmet:
+
+<!-- gate: output -->
+
+```text
+  failed 20 x NOT_ENOUGH_REPLICAS: Messages are rejected since there are fewer in-sync replicas than required.
+```
+
+### The consumer side: commit after the work, and a table that makes the replay harmless
+
+A consumer group does not give exactly-once on its own. It gives you the
+choice of when the offset is committed. The worker in the loop above commits
+last, after the charge, the `payments` row and the publish. A crash before
+that commit replays the message. For money that is the safe side, so the
+replay has to be harmless, and the worker's table is what makes it harmless.
+
+The worker's `payments` row, inserted with `ON CONFLICT DO NOTHING` (step 3
+of the worker loop), is its dedup key. Postgres's INSERT page says `ON CONFLICT
+DO NOTHING` "simply avoids inserting a row as its alternative action". The
+effect and the key must commit in one transaction. In the lab the effect
+is a ledger row, and the key goes into the same transaction, so the row exists
+exactly when the key does. The offset commit is another system, the group
+coordinator in Kafka, and it cannot join the Postgres transaction. Take the
+two orders of failure:
+
+- The effect commits, then the process crashes before a separate key write.
+  The replay finds no key and repeats the effect. This is the gap the single
+  transaction closes.
+- The offset commits before the effect. A crash then loses the message
+  altogether, because nothing replays it.
+
+Stripe is outside any Postgres transaction, so for the charge itself the
+`Idempotency-Key` does the job of the key, and the `payments` row records the
+outcome.
+
+The table never expires. A replay weeks later still finds the row.
+[Production notes](#production-notes) explains why Stripe's 24-hour key window
+is not enough on its own.
+
+Step 8k ran two groups over the same 2000 orders and killed one consumer in
+each. Both groups saw the replay: 277 deliveries of an order already seen in
+the plain group, 317 in the dedup group. The plain ledger wrote a row for every
+delivery and holds 2277 rows for 2000 events. The dedup ledger holds 2000
+rows, because each replayed insert hit the primary key and did nothing. The
+count of repeated deliveries changes from run to run, since it depends on what
+the killed consumer had not yet committed. The 2000 does not change.
+
 ## Production notes
 
 > **In production:** **Replay is the catastrophic-recovery path, and it
@@ -653,6 +1759,25 @@ DNS, which the ch.13.03 DR drill flips to the new writer.
 > Kafka keeps `orders.placed` for 7 days (`kafka/topics.yaml`). An older
 > replay starts from the outbox table, so drill that path in staging before
 > you need it.
+
+> **In production:** **Run dedicated controllers.** The example's
+> `nodepool.yaml` says three combined nodes are the smallest production shape.
+> [Strimzi's deployment guide](https://strimzi.io/docs/operators/1.4.0/deploying.html)
+> disagrees. In a typical production environment, use dedicated broker and
+> controller nodes, and keep the dual-role configuration for development or
+> testing. Step 8j shows the cost of the combined shape. With two of three
+> nodes stopped, the survivor lost the controller quorum as well as its
+> in-sync peers.
+> Give the controllers their own nodes, three of them, and scale the brokers
+> apart from them. The example stays as a lab shape.
+
+> **In production:** **Strimzi 1.x serves only the v1 API.** Strimzi 1.0.0
+> removed `v1beta2` from its CRDs, so the example's manifests need the
+> apiVersion changed first (step 8d). Before an upgrade from a Strimzi older
+> than 1.0.0, convert the custom resources to v1, as the deployment guide's
+> upgrade section describes. Strimzi 1.3.0 and later support Kubernetes 1.32
+> and newer. Strimzi 0.40.0 does not start on Kubernetes 1.33 or later (step
+> 8c). The failure comes at start-up, after the Helm install has succeeded.
 
 > **In production:** **Dedupe the webhook receiver too.** Stripe redelivers
 > a webhook when the receiver is down or slow. This chapter's receiver does
@@ -757,6 +1882,41 @@ Checklist (payments wired correctly when all seven are yes):
       offset charges no order twice. Drill it in staging. The Stripe key
       alone does not cover it after 24 hours.
 
+Run the Kafka lab (step 8; heavy, run it alone) from the `full-guide/`
+directory:
+
+```sh
+bash examples/security-lab/labs/13-06-kafka.sh
+```
+
+| Producer setting | Default | Use it | Why |
+|---|---|---|---|
+| `acks` | `all` | `all` | `acks=1` acknowledges before the followers copy the record (step 8h) |
+| `enable.idempotence` | `true` since 3.0 | leave it on | a retried send cannot write a duplicate; it needs `acks=all` |
+
+| Broker or topic setting | Default | This chapter | Effect |
+|---|---|---|---|
+| `min.insync.replicas` | 1 | 2 in the cluster, 3 on `lab.strict` (step 8j) | acks=all fails with NOT_ENOUGH_REPLICAS below it |
+| `replica.lag.time.max.ms` | 30000 | default | removes a silent follower from the ISR after this time |
+| `unclean.leader.election.enable` | false | false | a replica outside the ISR cannot lead, unless it is an ELR |
+
+Node pool override (a fragment, not a complete manifest; the example's
+`nodepool.yaml` supplies the rest, and step 8e shows the `jq` that also sets
+the volume size and `deleteClaim`):
+
+```yaml
+spec:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 768Mi
+  jvmOptions:
+    "-Xms": 256m
+    "-Xmx": 256m
+```
+
 ## Test your understanding
 
 > Try each before opening the answer drawer. The act of trying is the
@@ -847,6 +2007,51 @@ Checklist (payments wired correctly when all seven are yes):
 
    </details>
 
+6. **A producer runs with `acks=1`. Every send returns success, and after the
+   leader is killed the topic is missing some of those records. What
+   happened, and what do you change?**
+   <details><summary>Show answer</summary>
+
+   The leader acknowledged each record after its own write, before any
+   follower had copied it. When the leader died, the new leader came from a
+   replica that never held the tail. Step 8h shows 995 of the 2000
+   acknowledged records gone in the recorded run. Change the producer to
+   `acks=all`, keep idempotence on, and keep `min.insync.replicas` at 2 or
+   more. Step 8i shows the same kill with nothing lost. The cost is latency:
+   the producer waits for the followers. In step 8i the 2000 records took
+   24.9 s, against 4.0 s.
+
+   </details>
+
+7. **Three combined nodes, and two of them stop. What refuses writes, and what
+   else is lost?**
+   <details><summary>Show answer</summary>
+
+   With `min.insync.replicas` at 2 or 3, the one broker left in the ISR refuses
+   `acks=all` writes with NOT_ENOUGH_REPLICAS (step 8j). The stop also costs
+   the controller quorum. The survivor logs transitions to UnattachedState and
+   ProspectiveState, so no metadata change, such as a leader election, can
+   commit until a second node returns. The two stops in step 8j were graceful.
+   A crash with no grace period would leave the dead brokers in the ISR until
+   `replica.lag.time.max.ms` passes or the controller fences them.
+
+   </details>
+
+8. **Why does the `ON CONFLICT DO NOTHING` insert belong in the same
+   transaction as the effect, and not after the offset commit?**
+   <details><summary>Show answer</summary>
+
+   The offset commit is a separate system, so it cannot make the key and the
+   effect atomic with each other. Put them in one transaction, and the row
+   exists exactly when the effect does. A replay then sees the key and writes
+   nothing. Step 8k shows the cost of the other order. The plain ledger writes
+   a row for every delivery, so it holds 2277 rows for 2000 events. The dedup
+   ledger holds 2000. If the key is written in a separate step after the
+   effect, a crash between the two leaves a replayable message with no key,
+   and the replay charges again.
+
+   </details>
+
 ## Further reading
 
 - **Stripe: Webhooks docs (signature verification + best practices)**
@@ -862,3 +2067,22 @@ Checklist (payments wired correctly when all seven are yes):
   the durable-event-log pattern this chapter applies to payments.
 - **Microsoft Docs: Saga design pattern**
   <https://learn.microsoft.com/en-us/azure/architecture/reference-architectures/saga/saga>.
+
+- **Apache Kafka: design, message delivery semantics (4.3.2)**
+  <https://raw.githubusercontent.com/apache/kafka/4.3.2/docs/design/design.md>.
+- **Apache Kafka: producer configs (ProducerConfig.java, 4.3.2)**
+  <https://raw.githubusercontent.com/apache/kafka/4.3.2/clients/src/main/java/org/apache/kafka/clients/producer/ProducerConfig.java>.
+- **Apache Kafka: Eligible Leader Replicas**
+  <https://raw.githubusercontent.com/apache/kafka/4.3.2/docs/operations/eligible-leader-replicas.md>.
+- **Strimzi CHANGELOG (v1 API, from 1.0.0)**
+  <https://raw.githubusercontent.com/strimzi/strimzi-kafka-operator/1.4.0/CHANGELOG.md>.
+- **fabric8 issue 7037: Kubernetes version detection**
+  <https://github.com/fabric8io/kubernetes-client/issues/7037>.
+- **PostgreSQL: INSERT, and ON CONFLICT**
+  <https://www.postgresql.org/docs/17/sql-insert.html>.
+- **microservices.io: the transactional outbox**
+  <https://microservices.io/patterns/data/transactional-outbox.html>.
+- **Apache Kafka: KRaft (controllers and the metadata quorum)**
+  <https://raw.githubusercontent.com/apache/kafka/4.3.2/docs/operations/kraft.md>.
+- **Strimzi deployment guide (node roles, upgrading to 1.x)**
+  <https://strimzi.io/docs/operators/1.4.0/deploying.html>.
