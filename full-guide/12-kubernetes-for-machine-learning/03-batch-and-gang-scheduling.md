@@ -682,10 +682,11 @@ Four decisions shape this section.
 - **Serving.** `submit` is not for model servers. A server is not queued. It is
   requested from the platform as an `InferenceEndpoint`
   ([11.15](../11-advanced-production-patterns/15-platform-api-compositions-and-kro.md)).
-- **Topology.** Topology-aware placement of a gang belongs to chapter 12.25
-  <!-- link-later: 12.25 -->, which is written in parallel, so it is named
-  here and not linked. `why` prints `TopologyPlacementFailed` from the reason
-  alone, and no placement failure was run.
+- **Topology.** Topology-aware placement of a gang belongs to
+  [12.25](25-placing-and-feeding-large-training-jobs.md), whose step 9 leaves a
+  gang waiting with `TopologyPlacementFailed`. `why` prints
+  `TopologyPlacementFailed` from the reason alone, and no placement failure was
+  run in this chapter's lab.
 
 What ran: transcript steps 8a to 8m, on one GitHub-hosted runner, as
 [`labs/12-03-submit.sh`](../examples/security-lab/labs/12-03-submit.sh). The
@@ -1290,8 +1291,8 @@ one that suits a tool that must reconcile at scale, is in 11.14's
   from the reason constant
   `WorkloadQuotaReservedReasonTopologyPlacementFailed` in Kueue's
   [`workload_types.go`](https://github.com/kubernetes-sigs/kueue/blob/v0.21.1/apis/kueue/v1beta2/workload_types.go)
-  (line 1067), and a constructed unit test covers its wording. Chapter 12.25
-  <!-- link-later: 12.25 --> owns the live case.
+  (line 1067), and a constructed unit test covers its wording. Chapter
+  [12.25](25-placing-and-feeding-large-training-jobs.md) owns the live case.
 - **The other pending reasons.** `NoMatchingFlavor`, `Misconfigured`,
   `Suspended`, `WaitingForPreemptedWorkloads`, `WaitingForPodsReady` and
   `PendingEvaluation` come from the same file (lines 1040 to 1100). Constructed
