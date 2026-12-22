@@ -34,8 +34,10 @@
 #
 # Tools. The Envoy Gateway install manifest is checked against the SHA-256 pin
 # and the digest GitHub publishes for the asset, before it is used. kubectl and
-# docker are taken from the machine. Every image is pinned by digest. The
-# request counts come from a stdlib Python client, so nothing else is installed.
+# docker are taken from the machine. Every image the script names is pinned by
+# digest, and the data plane image is Envoy Gateway's default, which v1.10.1 pins
+# by digest. The request counts come from a stdlib Python client, so nothing else
+# is installed.
 #
 # The steps that induce a failure are labelled "deliberate".
 set +e
@@ -89,6 +91,10 @@ if kubectl get crd -o name 2>/dev/null | grep -q '\.gateway\.networking\.k8s\.io
 for n in envoy-gateway-system $NS $RNS; do
   if kubectl get ns "$n" >/dev/null 2>&1; then fail "refusing to run: namespace $n already exists; use a fresh kind cluster"; fi
 done
+# The counters are windows aligned to the clock hour, and the lab reads exact counts. A run
+# that crossed the top of an hour would see its counters reset half way, so wait for the
+# next hour when fewer than 5 minutes of this one are left (the lab takes about 2 minutes).
+r=$(( $(date +%s) % 3600 )); if [ "$r" -gt 3300 ]; then echo "waiting $((3600-r)) s for the next clock hour"; sleep $((3600-r+2)); fi
 k() { kubectl -n $NS "$@"; }
 lg() { kubectl -n $NS exec deploy/lg -c app -- python -u /code/lg.py "$@"; }
 
