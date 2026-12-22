@@ -1,0 +1,295 @@
+# Runner recording for 12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51075166761 (attempt 1)
+# Commit: ec630ec305381993cb0b45337b5d206c9fdfeaaa
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/12-25.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
+Kueue chart 0.21.1: sha256 10041fa9d285d08f... matches the pin only
+JobSet chart 0.13.1: sha256 976eeb2963e32f99... matches the pin only
+$ kind version; kubectl version --client | head -1; helm version --short
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+
+## step 2: kind create, one control-plane node, Pod Security restricted by default, etcd with fsync off (lab only)
+kubectl context: kind-p12-25-tas
+the cluster was ready after 42 seconds
+
+## step 3: KWOK and eight fake nodes in two blocks of two racks, four fake GPUs each
+kwok.yaml v0.8.0: sha256 a4c16e6431e382dc... matches the pin only
+stage-fast.yaml v0.8.0: sha256 2f28d95564ec4305... matches the pin only
+deployment "kwok-controller" successfully rolled out
+stage.kwok.x-k8s.io "pod-complete" deleted
+$ kubectl get nodes -l type=kwok -L topology.example.com/block,topology.example.com/rack
+kubectl get nodes -l type=kwok -o custom-columns=NAME:.metadata.name,GPUS:.status.allocatable.nvidia\\.com/gpu
+NAME            STATUS   ROLES    AGE   VERSION        BLOCK   RACK
+kwok-b1-r1-n1   Ready    <none>   0s    fake-v1.37.0   b1      r1
+kwok-b1-r1-n2   Ready    <none>   0s    fake-v1.37.0   b1      r1
+kwok-b1-r2-n1   Ready    <none>   0s    fake-v1.37.0   b1      r2
+kwok-b1-r2-n2   Ready    <none>   0s    fake-v1.37.0   b1      r2
+kwok-b2-r1-n1   Ready    <none>   0s    fake-v1.37.0   b2      r1
+kwok-b2-r1-n2   Ready    <none>   0s    fake-v1.37.0   b2      r1
+kwok-b2-r2-n1   Ready    <none>   0s    fake-v1.37.0   b2      r2
+kwok-b2-r2-n2   Ready    <none>   0s    fake-v1.37.0   b2      r2
+NAME            GPUS
+kwok-b1-r1-n1   4
+kwok-b1-r1-n2   4
+kwok-b1-r2-n1   4
+kwok-b1-r2-n2   4
+kwok-b2-r1-n1   4
+kwok-b2-r1-n2   4
+kwok-b2-r2-n1   4
+kwok-b2-r2-n2   4
+
+## step 4: JobSet and Kueue, each in a restricted namespace, images by digest
+$ kubectl -n p12-25-jobset get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image
+kubectl -n p12-25-kueue get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image
+kubectl get crd topologies.kueue.x-k8s.io -o jsonpath='{.spec.versions[*].name}{"\n"}'
+NAME                                 READY   IMAGE
+jobset-controller-5d884d8cbb-5p2rq   true    registry.k8s.io/jobset/jobset:v0.13.1@sha256:f4cb85f3261bb141b94535e42a070f370459c6cd8ec07924705708bf7ca552aa
+NAME                                        READY   IMAGE
+kueue-controller-manager-699665775c-r66k2   true    registry.k8s.io/kueue/kueue:v0.21.1@sha256:2e8b74146b0fc77b12135413f6e7f081cf525c02cf72966bdb74d8b712cb21cb
+v1beta2
+
+## step 5: a Topology of three levels, a flavor that points at it, one queue with more quota than the fleet has GPUs
+$ kubectl apply -f queues.yaml
+topology.kueue.x-k8s.io/p12-25-fabric created
+resourceflavor.kueue.x-k8s.io/p12-25-gpu created
+clusterqueue.kueue.x-k8s.io/p12-25-fleet created
+localqueue.kueue.x-k8s.io/gpu created
+localqueue.kueue.x-k8s.io/gpu created
+
+$ kubectl get clusterqueue p12-25-fleet -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Active=True Ready
+
+check: the ClusterQueue is active: ok
+## step 6: a ValidatingAdmissionPolicy: only a namespace labelled topology-gangs=allowed may ask for a required topology
+$ kubectl apply -f policy.yaml
+validatingadmissionpolicy.admissionregistration.k8s.io/p12-25-required-topology created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/p12-25-required-topology created
+
+## part A: placement
+## step 7: a gang of four ranks (16 GPUs) that must sit in one block
+$ kubectl apply -f g-block.yaml
+jobset.jobset.x-k8s.io/g-block created
+
+$ placement p12-25-team g-block
+assignment p12-25-team g-block
+wl_state p12-25-team g-block
+kubectl -n p12-25-team get pods -l jobset.sigs.k8s.io/jobset-name=g-block -o jsonpath='{range .items[*]}{.metadata.name}{" nodeSelector="}{.spec.nodeSelector}{"\n"}{end}'
+g-block-ranks-0-0-zgpht  kwok-b1-r1-n1  b1  r1  Running
+g-block-ranks-0-1-8xlwt  kwok-b1-r1-n2  b1  r1  Running
+g-block-ranks-0-2-cntpm  kwok-b1-r2-n1  b1  r2  Running
+g-block-ranks-0-3-dbwhk  kwok-b1-r2-n2  b1  r2  Running
+{"levels":["kubernetes.io/hostname"],"slices":[{"domainCount":4,"podCounts":{"universal":1},"valuesPerLevel":[{"individual":{"prefix":"kwok-b1-r","roots":["1-n1","1-n2","2-n1","2-n2"]}}]}]}
+{"admitted":"True","quotaReserved":"True/QuotaReserved","evicted":null,"unhealthyNodes":[],"evictions":[]}
+g-block-ranks-0-0-zgpht nodeSelector={"group":"gpu","kubernetes.io/hostname":"kwok-b1-r1-n1","type":"kwok"}
+g-block-ranks-0-1-8xlwt nodeSelector={"group":"gpu","kubernetes.io/hostname":"kwok-b1-r1-n2","type":"kwok"}
+g-block-ranks-0-2-cntpm nodeSelector={"group":"gpu","kubernetes.io/hostname":"kwok-b1-r2-n1","type":"kwok"}
+g-block-ranks-0-3-dbwhk nodeSelector={"group":"gpu","kubernetes.io/hostname":"kwok-b1-r2-n2","type":"kwok"}
+
+check: four ranks in one block: ok
+## step 8: a gang of two ranks that must sit in one rack, then a gang of four that prefers one rack but cannot have it
+$ kubectl apply -f g-rack.yaml
+jobset.jobset.x-k8s.io/g-rack created
+
+$ placement p12-25-team g-rack
+g-rack-ranks-0-0-h86ws  kwok-b1-r1-n1  b1  r1  Running
+g-rack-ranks-0-1-fdgk6  kwok-b1-r1-n2  b1  r1  Running
+
+check: two ranks in one rack: ok
+$ kubectl apply -f g-pref.yaml
+jobset.jobset.x-k8s.io/g-pref created
+
+$ placement p12-25-team g-pref
+g-pref-ranks-0-0-8zsj7  kwok-b2-r1-n1  b2  r1  Running
+g-pref-ranks-0-1-vcdbw  kwok-b2-r1-n2  b2  r1  Running
+g-pref-ranks-0-2-svsrt  kwok-b2-r2-n1  b2  r2  Running
+g-pref-ranks-0-3-4f8z7  kwok-b2-r2-n2  b2  r2  Running
+
+## step 9 (deliberate): cordon one node in each block; 24 GPUs are free but no block holds 16, so the required gang waits although the queue has quota
+$ kubectl get nodes -l type=kwok --no-headers -o custom-columns=NAME:.metadata.name,UNSCHEDULABLE:.spec.unschedulable | grep true
+kubectl apply -f g-block.yaml
+kwok-b1-r2-n2   true
+kwok-b2-r2-n2   true
+jobset.jobset.x-k8s.io/g-block created
+
+$ wl_state p12-25-team g-block
+wl_msg p12-25-team g-block
+kubectl get clusterqueue p12-25-fleet -o jsonpath='{.status.flavorsReservation[0].resources[0].total}{" GPUs reserved of "}{.spec.resourceGroups[0].flavors[0].resources[0].nominalQuota}{"\n"}'
+{"admitted":"False","quotaReserved":"False/TopologyPlacementFailed","evicted":null,"unhealthyNodes":[],"evictions":[]}
+couldn't assign flavors to pod set ranks: topology "p12-25-fabric" allows to fit only 3 out of 4 pod(s); all pods must fit in a single "topology.example.com/block" topology domain
+0 GPUs reserved of 64
+
+check: the required gang is not admitted: ok
+## step 10: the same four ranks with a preferred block: admitted, across both blocks
+$ kubectl apply -f g-spread.yaml
+jobset.jobset.x-k8s.io/g-spread created
+
+$ placement p12-25-team g-spread
+g-spread-ranks-0-0-djr9c  kwok-b1-r1-n1  b1  r1  Running
+g-spread-ranks-0-1-wc8g5  kwok-b1-r1-n2  b1  r1  Running
+g-spread-ranks-0-2-mtpx6  kwok-b2-r1-n1  b2  r1  Running
+g-spread-ranks-0-3-xpsxq  kwok-b2-r1-n2  b2  r1  Running
+
+check: the preferred gang spans two blocks: ok
+## step 11 (deliberate): a namespace that is not labelled asks for a required topology and is refused
+$ kubectl apply -f probe-vap.yaml
+Error from server (Forbidden): error when creating "probe-vap.yaml": jobsets.jobset.x-k8s.io "probe-vap" is forbidden: ValidatingAdmissionPolicy 'p12-25-required-topology' with binding 'p12-25-required-topology' denied request: a required topology fixes where a gang may run; ask the platform team to label the namespace ml.bookstore/topology-gangs=allowed
+
+## step 12: a node is lost under a gang of three ranks in a block of four nodes: the workload keeps its place and one rank moves to the spare
+$ placement p12-25-team g-swap
+g-swap-ranks-0-0-zhtwc  kwok-b1-r1-n1  b1  r1  Running
+g-swap-ranks-0-1-fqnl2  kwok-b1-r1-n2  b1  r1  Running
+g-swap-ranks-0-2-cs6hv  kwok-b1-r2-n1  b1  r2  Running
+
+$ kubectl delete node kwok-b1-r1-n1   # a lost node, as Kueue sees it: the Node object is gone
+node "kwok-b1-r1-n1" deleted
+$ placement p12-25-team g-swap
+wl_state p12-25-team g-swap
+assignment p12-25-team g-swap
+g-swap-ranks-0-0-lzx6p  kwok-b1-r2-n2  b1  r2  Running
+g-swap-ranks-0-1-fqnl2  kwok-b1-r1-n2  b1  r1  Running
+g-swap-ranks-0-2-cs6hv  kwok-b1-r2-n1  b1  r2  Running
+{"admitted":"True","quotaReserved":"True/QuotaReserved","evicted":null,"unhealthyNodes":[],"evictions":[]}
+{"levels":["kubernetes.io/hostname"],"slices":[{"domainCount":3,"podCounts":{"universal":1},"valuesPerLevel":[{"individual":{"prefix":"kwok-b1-r","roots":["1-n2","2-n1","2-n2"]}}]}]}
+
+check: the gang runs on three live nodes of one block: ok
+## step 13: two more nodes are lost: hot swap handles one node at a time, so the workload is evicted and the whole gang is admitted again in the other block
+$ kubectl delete node kwok-b1-r2-n2 kwok-b1-r1-n2
+node "kwok-b1-r2-n2" deleted
+node "kwok-b1-r1-n2" deleted
+$ placement p12-25-team g-swap
+wl_state p12-25-team g-swap
+g-swap-ranks-0-0-kcfk8  kwok-b2-r1-n1  b2  r1  Running
+g-swap-ranks-0-1-zr9mg  kwok-b2-r1-n2  b2  r1  Running
+g-swap-ranks-0-2-866ch  kwok-b2-r2-n1  b2  r2  Running
+{"admitted":"True","quotaReserved":"True/QuotaReserved","evicted":null,"unhealthyNodes":[],"evictions":[{"reason":"NodeFailures","count":1}]}
+
+## part B: the data path
+## step 14: the training image, built here from 12.12's digest-pinned base and hash-pinned wheels, plus numpy and boto3, and the loader
+$ docker build --progress=plain -t "$IMG" img 2>&1 | grep -E 'torch 2\.|ERROR' | sed 's/^#[0-9]* [0-9.]* //'
+docker image inspect "$IMG" --format '{{.Size}} bytes'
+kind load docker-image "$IMG" --name "$CLUSTER" >/dev/null 2>&1; echo "kind load exit=$?"
+torch 2.15.0+cpu numpy 2.5.5 boto3 1.45.6
+342745541 bytes
+kind load exit=0
+
+the image was built and loaded in 68 seconds
+
+## step 15: Garage v2.6.0 as a Pod in its own namespace, a default-deny NetworkPolicy, and one allow rule for the loaders
+$ kubectl apply -f garage.yaml
+configmap/garage-config created
+deployment.apps/garage created
+service/garage created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/loaders-to-garage created
+networkpolicy.networking.k8s.io/garage-from-loaders created
+persistentvolumeclaim/p12-25-cache created
+
+$ kubectl -n p12-25-data get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image
+kubectl -n p12-25-data logs deploy/garage 2>&1 | tail -4 | cut -c1-160
+NAME                      READY   IMAGE
+garage-84786f8d75-95nn7   true    dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+2026-12-22T14:03:55.580823Z  INFO garage::server: Initializing S3 API server...
+2026-12-22T14:03:55.580894Z  INFO garage_net::netapp: Listening on 0.0.0.0:3901
+2026-12-22T14:03:55.581052Z  INFO garage_api_common::generic_server: S3 API server listening on http://0.0.0.0:3900
+2026-12-22T14:03:55.582831Z  INFO garage_model::s3::lifecycle_worker: Lifecycle worker finished for 2026-12-22, objects expired
+
+check: Garage is ready: ok
+## step 16 (deliberate): a Pod in another namespace tries to reach Garage and is refused by the NetworkPolicy
+$ kubectl -n p12-25-tenant logs probe
+nc-exit=1
+
+check: the other namespace cannot reach Garage: ok
+## step 17: 48 shards of 8 MiB (384 MiB) written to the bucket, and the manifest digest the loaders will be pinned to
+$ kubectl apply -f job-gen.yaml   # python /app/data.py gen --shards 48
+job.batch/gen created
+wrote 48 shards of 8 MiB
+manifest sha256 8b82173b4d073332e3c616d887c0e8de03c664a9d77648a89ee8ee6230b7b7aa
+
+## step 18: a loader with no worker processes: every shard is fetched, then trained on, one after the other (the GPU step is a 5 ms sleep per batch of 64)
+$ kubectl apply -f job-starved.yaml   # python /app/data.py bench --manifest-sha256 8b82173b4d073332e3c616d887c0e8de03c664a9d77648a89ee8ee6230b7b7aa --workers 0 --step-ms 5
+job.batch/starved created
+epoch=1 workers=0 cache=no wall_s=4.0 samples_per_s=6184 read_mib_s=97 from_s3_mib=384 from_cache_mib=0 first_batch_s=0.0 data_wait_s=2.0 gpu_idle_share=0.50 cache_hash_failures=0 peak_rss_mib=278
+
+## step 19: the same epoch with two worker processes and a prefetch of 4 batches each
+$ kubectl apply -f job-workers.yaml   # python /app/data.py bench --manifest-sha256 8b82173b4d073332e3c616d887c0e8de03c664a9d77648a89ee8ee6230b7b7aa --workers 2 --prefetch 4 --step-ms 5
+job.batch/workers created
+epoch=1 workers=2 cache=no wall_s=2.5 samples_per_s=9979 read_mib_s=156 from_s3_mib=384 from_cache_mib=0 first_batch_s=0.1 data_wait_s=0.4 gpu_idle_share=0.17 cache_hash_failures=0 peak_rss_mib=250
+
+## step 20: two epochs against a node-local volume (a PersistentVolumeClaim on the node): cold, then warm
+$ kubectl apply -f job-cache.yaml   # python /app/data.py bench --manifest-sha256 8b82173b4d073332e3c616d887c0e8de03c664a9d77648a89ee8ee6230b7b7aa --workers 2 --prefetch 4 --step-ms 5 --epochs 2 --cache /cache
+job.batch/cache created
+epoch=1 workers=2 cache=yes wall_s=4.1 samples_per_s=5972 read_mib_s=93 from_s3_mib=384 from_cache_mib=0 first_batch_s=0.1 data_wait_s=2.1 gpu_idle_share=0.51 cache_hash_failures=0 peak_rss_mib=251
+epoch=2 workers=2 cache=yes wall_s=2.2 samples_per_s=11183 read_mib_s=175 from_s3_mib=0 from_cache_mib=384 first_batch_s=0.0 data_wait_s=0.2 gpu_idle_share=0.10 cache_hash_failures=0 peak_rss_mib=251
+
+## step 21 (deliberate): one byte of one cached shard is flipped from another Pod; the next run catches it by its hash
+$ kubectl -n p12-25-data logs tamper | tail -2
+1 bytes (1B) copied, 0.000029 seconds, 33.7KB/s
+48
+
+$ kubectl apply -f job-verify.yaml   # python /app/data.py bench --manifest-sha256 8b82173b4d073332e3c616d887c0e8de03c664a9d77648a89ee8ee6230b7b7aa --workers 2 --prefetch 4 --step-ms 5 --epochs 1 --cache /cache
+job.batch/verify created
+cache shard train_shard-0003.bin FAILED its hash: fetching it again
+epoch=1 workers=2 cache=yes wall_s=2.2 samples_per_s=11040 read_mib_s=172 from_s3_mib=8 from_cache_mib=376 first_batch_s=0.0 data_wait_s=0.2 gpu_idle_share=0.10 cache_hash_failures=1 peak_rss_mib=250
+
+check: the bad cache shard was caught: ok
+## step 22 (deliberate): a Job pinned to the wrong manifest digest refuses to train
+$ kubectl apply -f job-wrongmanifest.yaml   # python /app/data.py bench --manifest-sha256 0000000000000000000000000000000000000000000000000000000000000000 --step-ms 5
+job.batch/wrongmanifest created
+the manifest does not match the digest in the Job: refusing to train
+
+## step 23: a checkpoint-sized object (128 MiB) written and read back with one part in flight, then four
+$ kubectl apply -f job-ckpt.yaml   # python /app/data.py ckpt --mib 128 --concurrency 1 4
+job.batch/ckpt created
+checkpoint 128 MiB parts_in_flight=1 write_mib_s=172 read_mib_s=313 restored_hash_matches=True
+checkpoint 128 MiB parts_in_flight=4 write_mib_s=93 read_mib_s=437 restored_hash_matches=True
+
+## step 24: sizing, from the measured rates and the checkpoint calculator of chapter 12.21
+measured here: cold epoch 93 MiB/s, warm epoch 175 MiB/s, checkpoint write with four parts in flight 93 MiB/s (one reader, one small machine)
+$ python3 -I sizing.py --gpus 64 --samples-per-s-per-gpu 2000 --sample-kib 16 --tier-mib-s 93
+python3 -I sizing.py --gpus 64 --samples-per-s-per-gpu 2000 --sample-kib 16 --tier-mib-s 175
+python3 -I "<repo>/full-guide/examples/checkpoint-calc/checkpoint_calc.py" write --size-gb 980 --mibs 93 --writers 1
+python3 -I "<repo>/full-guide/examples/checkpoint-calc/checkpoint_calc.py" write --size-gb 980 --mibs 93 --writers 64
+one GPU consumes 2000 samples/s x 16 KiB = 31.2 MiB/s
+64 GPUs consume 2000 MiB/s (1.95 GiB/s)
+a tier that serves 93 MiB/s feeds 2 such GPUs; 22 such readers are needed for 64
+one GPU consumes 2000 samples/s x 16 KiB = 31.2 MiB/s
+64 GPUs consume 2000 MiB/s (1.95 GiB/s)
+a tier that serves 175 MiB/s feeds 5 such GPUs; 12 such readers are needed for 64
+980 GB at 93 MiB/s x 1 writer(s): 10,049 s (167.5 min)
+980 GB at 93 MiB/s x 64 writer(s): 157 s (2.6 min)
+
+## step 25: the footprint of the whole lab
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' p12-25-tas-control-plane
+cat /proc/pressure/memory
+docker exec p12-25-tas-control-plane crictl stats 2>/dev/null | sort -k4 -h | tail -8
+p12-25-tas-control-plane 1.041GiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=24241
+full avg10=0.00 avg60=0.00 avg300=0.00 total=23580
+96d599bdfd839       garage                    0.15                14.99MB             36.86kB             12                  0B
+a579e5215c547       kwok-controller           0.03                19.55MB             36.86kB             10                  0B
+6cb35a25fe0bd       controller                0.09                23.25MB             53.25kB             16                  0B
+fe258df23f818       kube-scheduler            0.34                24.89MB             20.48kB             9                   0B
+ae08f3b05cd96       manager                   0.40                58.09MB             61.44kB             18                  0B
+faaa24ce55ed4       etcd                      0.97                65.83MB             28.67kB             10                  0B
+a56c80df3e5f1       kube-controller-manager   0.57                67.37MB             77.82kB             22                  0B
+99fc623540924       kube-apiserver            2.06                430.1MB             61.44kB             17                  0B
+
+the node container's memory peaked at 1336 MiB across 108 samples taken every 4 seconds
+
+checks failed: 0
