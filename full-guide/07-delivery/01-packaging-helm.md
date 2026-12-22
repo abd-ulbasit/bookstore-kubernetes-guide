@@ -1822,12 +1822,13 @@ finish. Start a second upgrade while the first is still running. Then kill
 the first one with SIGKILL. A killed CI runner or an out-of-memory kill does
 the same to helm (transcript step 14b). Before it goes on, the script waits
 until `web-flags` exists and the new Pod is there, so that the kill lands
-after the apply. Each later kill of an upgrade waits the same way.
+after the apply. Each later kill waits for its objects the same way.
 
 ```sh
 # deliberate: the probe points at a closed port, so --wait cannot finish
 ./bin/helm3 upgrade web charts/web -n $N3 --set probePort=9999 --set flags.enabled=true --wait --timeout 10m > upgrade3.log 2>&1 &
 HPID=$!
+# wait until web-flags exists and the new Pod is Running, then:
 pgrep -f 'bin/helm3 upgrade' | wc -l | tr -d ' '
 ./bin/helm3 status web -n $N3 | grep -E '^(STATUS|REVISION|DESCRIPTION):'
 # deliberate: a second upgrade while the first is still running
@@ -2030,7 +2031,7 @@ commands are the same. What you see differs:
 |---|---|---|
 | Refused upgrade | `another operation (install/upgrade/rollback) is in progress` | Same text |
 | `helm list`, no flags | Hides the pending release (14c) | Shows it (14e) |
-| `helm status` | No `DESCRIPTION` line (14c) | `DESCRIPTION: Preparing upgrade` (14e) |
+| `helm status` | No `DESCRIPTION` line without `--show-desc` (14c) | `DESCRIPTION: Preparing upgrade` (14e) |
 | Pending releases in `list` | `--pending` or `-a` | No `-a` flag; all statuses shown by default |
 | Recovery | `rollback web 1 --wait`, then upgrade | Same commands, same result (14e) |
 | SIGTERM | `Release web has been cancelled.` | Adds `level=WARN msg="upgrade failed" name=web error="context canceled"` (14f) |
@@ -2046,6 +2047,7 @@ here is Helm 3's, where `v` is 3 and `ns` is `p07-01-stuck3`:
 # deliberate: the same broken upgrade, to be cancelled politely
 ./bin/helm$v upgrade web charts/web -n $ns --set probePort=9999 --set flags.enabled=true --wait --timeout 10m > term$v.log 2>&1 &
 HPID=$!
+# wait until web-flags exists and the new Pod is Running, then:
 kill -TERM $HPID
 wait $HPID 2>/dev/null
 echo "exit status $?"
@@ -2096,6 +2098,12 @@ web-flags   1      6s
 configmap "web-flags" deleted from p07-01-stuck3 namespace
 ```
 
+`--cleanup-on-fail` does not help here: on a cancel, Helm passes it an empty
+list of created objects (`upgrade.go`, `handleContext`). Rolling back to the
+last deployed revision before the next upgrade removes the object, because
+rollback compares against the failed revision (`rollback.go`). The lab ran
+neither.
+
 SIGKILL cannot be caught, blocked or ignored (`signal(7)`, further reading).
 A killed process cannot run its own cleanup. That includes `--atomic`
 (`--rollback-on-failure` on Helm 4), which is a rollback that the helm process
@@ -2103,11 +2111,14 @@ runs itself after a failure. After SIGKILL it cannot run. This is an inference
 from the signal rules. The lab did not test `--atomic` against a kill.
 
 A cancelled CI job can end either way. GitHub Actions sends SIGINT to the
-step's entry process. If that process has not exited after 7.5 seconds, it
-sends SIGTERM and waits 2.5 seconds more. Then the runner kills the process
-tree. The workflow cancellation page does not name the signal for that kill
-(further reading). If helm is still running at that point, the release can
-stay `pending-upgrade`. The lab did not run the CI path.
+step's entry process. For a `run` step the entry process is the shell (`bash`),
+not helm, so helm is not signalled unless it is the entry process, for example
+when the step ends with `exec helm upgrade ...` (same page; the lab did not run
+it). If the entry process has not exited after 7.5 seconds, it sends SIGTERM
+and waits 2.5 seconds more. Then the runner kills the process tree. The
+workflow cancellation page does not name the signal for that kill (further
+reading). If helm is still running at that point, the release can stay
+`pending-upgrade`. The lab did not run the CI path.
 
 #### A first install that is killed
 
@@ -2118,6 +2129,7 @@ SIGKILL (transcript step 14g). Helm 3 only was run for this case:
 # deliberate: kill the first install of a release
 ./bin/helm3 install first charts/web -n $N3 --set probePort=9999 --wait --timeout 10m > first.log 2>&1 &
 HPID=$!
+# wait until both Pods of "first" are Running, then:
 kill -9 $HPID
 wait $HPID 2>/dev/null
 ./bin/helm3 status first -n $N3 | grep -E '^(STATUS|REVISION):'
@@ -2165,6 +2177,7 @@ number from `helm status`, which reports the newest revision (transcript step
 # deliberate: stick the release again
 ./bin/helm3 upgrade web charts/web -n $N3 --set probePort=9999 --set flags.enabled=true --wait --timeout 10m > upgrade3.log 2>&1 &
 HPID=$!
+# wait until web-flags exists and the new Pod is Running, then:
 kill -9 $HPID
 wait $HPID 2>/dev/null
 # the label alone also matches the older dead revision, so take the newest one
@@ -2227,6 +2240,10 @@ The lab did not run the items below. Each one names what the text relies on.
 - **SIGINT, and a cancelled CI job.** Helm's upgrade command catches SIGINT as
   it does SIGTERM. The CI steps come from [GitHub, workflow
   cancellation](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation).
+- **`--cleanup-on-fail` on a cancelled upgrade.** `upgrade.go`,
+  `handleContext`, passes an empty list of created objects.
+- **A rollback after a cancelled upgrade.** `rollback.go` compares the target
+  with the newest revision, here the `failed` one.
 - **A release stuck in `pending-rollback`.** Helm counts it as a pending
   status, like the other two
   ([`status.go`](https://github.com/helm/helm/blob/v3.22.2/pkg/release/status.go)).
@@ -3539,8 +3556,8 @@ upgrade's three-way diff before applying; named here, not run).
 > release then stays `pending-upgrade`. See
 > [4a](#4a-a-release-stuck-in-pending-upgrade).
 > `--wait`/`--timeout` gate on readiness. Add
-> `--cleanup-on-fail` to remove objects a failed upgrade created. Preview with
-> `helm diff upgrade` first.
+> `--cleanup-on-fail` to remove objects an upgrade created when it fails on its
+> own (not when it is cancelled). Preview with `helm diff upgrade` first.
 
 > **In production: umbrella charts compose a system; libraries share
 > invariants.** A parent ("umbrella") chart with this app + its operators as
