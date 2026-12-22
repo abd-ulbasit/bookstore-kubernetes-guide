@@ -1266,8 +1266,8 @@ node's architecture against the image's. On a real cluster that is
 `kubectl get node NAME -o jsonpath='{.status.nodeInfo.architecture}'` and
 `docker buildx imagetools inspect IMAGE`. The lab ran both, the node check in
 step 1b and the digest check in step 13c. With `--raw`, a single-platform
-digest shows `platform: null`, so read its architecture from the config with
-`--format '{{json .Image}}'`. The fix is a multi-arch image pinned by its
+manifest has no `platform` field, so read its architecture from the config
+with `--format '{{json .Image}}'`. The fix is a multi-arch image pinned by its
 index digest, which lets each node pick its own manifest. Steps 13c and 13d
 show the check and the fix, in the subsection below. The
 [containers and images chapter][p00-02] covers manifests and digests.
@@ -1292,8 +1292,8 @@ exec /bin/sleep: exec format error
 ```
 
 Reading the architecture comes first. A single-platform manifest does not name
-its platform. Its `platform` field is `null`, and the architecture is in the
-config blob, so the lab asked for the config:
+its platform. It has no `platform` field, so `jq` prints `null` for it below.
+The architecture is in the config blob, so the lab asked for the config:
 
 ```bash
 docker buildx imagetools inspect --raw $WRONG | jq -c '{mediaType, platform, config: .config.mediaType}'
