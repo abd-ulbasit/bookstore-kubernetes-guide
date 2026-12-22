@@ -899,6 +899,30 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   times. Path 7 now points to 10.09 for OpenTofu and the AWS CDK.
 - 15.12 and the Part 17 outline now say 167 chapters in Parts 00 to 15 and
   397,615 words in Part 12, counted again after these edits.
+- Appendix G, the mastery path (PR 223), in
+  `full-guide/appendix/G-mastery-path.md`. It places all 187 chapters in
+  stages S0 to S10: S0 to S9 are the main route (110 chapters) and S10 the
+  electives (77). Each of S0 to S9 has a checkpoint and drills, and three role
+  routes (Kubernetes DevOps, Kubernetes cloud, and distributed systems on
+  Kubernetes) take the same chapters with a different selection. Hours come
+  from one formula, `hours = lines / 350 + labs`, with its assumptions
+  printed: 792.8 for the main route, 413.0 for the electives and 1,205.9 for
+  the whole guide, and about 13.9 more for the gauntlet's time boxes. The
+  troubleshooting gauntlet is 40 scenarios in five packs (core, gpu, data,
+  delivery and training). Its harness is `labs/g-gauntlet.sh` with
+  `labs/g-gauntlet/`, and each answer names the chapter and section that
+  teaches the fix. Ten recording scripts ran on GitHub-hosted runners and
+  their output is joined, in pack order, in `evidence/ap-G.txt`. The
+  appendix also holds ten public postmortems with what the guide teaches
+  against each, eight design reviews with a rubric, and a reading map for
+  the distributed-systems material beyond the guide.
+- Integration pass for appendix G. The guide contents lists G in the appendix
+  list and points to it from "How to use this guide", and the root README
+  says the appendix is A to G. Appendix E points to G for the long route, and
+  its Path 3 now ends with 12.21 to 12.25 before the end-to-end Bookstore
+  (Path 3 is now 64 items), in an order those chapters' Prerequisites lines
+  allow. Appendix F and the about page list no appendices, so they are
+  unchanged.
 
 ### Changed
 - Seven claims the role-fit review found unsupported are corrected (PR 98): a
