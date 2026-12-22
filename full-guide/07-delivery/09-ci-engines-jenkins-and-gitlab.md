@@ -5,8 +5,8 @@
 > same care as any other workload, because a Jenkinsfile or a
 > `.gitlab-ci.yml` can ask for things that the cluster should refuse.
 
-**Estimated time:** about 75 min read (an estimate from the length) · about 10
-min hands-on for Parts A and B (the recorded run took 433 s) · Part C is
+**Estimated time:** about 95 min read (an estimate from the length) · about 10
+min hands-on for Parts A and B (the recorded run took 466 s) · Part C is
 runner evidence only (502 s on a 4 vCPU runner with about 16 GiB)
 
 **Tier:** A, kind on your machine for Parts A and B. Part C needs more memory
@@ -312,8 +312,8 @@ size, and set `runners.jobNamespace` to a namespace of its own.
 ### An agent Pod for one build (Mermaid)
 
 Jenkins' Kubernetes plugin creates one Pod for each agent and deletes it after
-the build. In the lab, one build ran that way. The agent Pod was Pending at 4
-seconds and Running at 13 seconds. The build reported SUCCESS after 90
+the build. In the lab, one build ran that way. The agent Pod was Pending at 5
+seconds and Running at 13 seconds. The build reported SUCCESS after 92
 seconds. The Pod was gone afterwards.
 
 The diagram shows the lifecycle. The `jnlp` container is the agent. Its name
@@ -430,12 +430,12 @@ script runs a command inside a helper function, from the script.
 - **A kind node is a container.** Each kind node is a Docker container that
   shares the host's kernel. The memory figures below are for those containers,
   not for virtual machines.
-- **Memory, Part A.** After two builds, the controller had 575 MiB of
-  anonymous memory and 867 MiB in `memory.current`. Its `memory.peak` was 873
+- **Memory, Part A.** After two builds, the controller had 564 MiB of
+  anonymous memory and 856 MiB in `memory.current`. Its `memory.peak` was 862
   MiB, which counts page cache. The agent containers' anonymous peaks are
-  those of build 1 only: 78 MiB for `jnlp`, 458 MiB for `go` and 759 MiB for
-  `buildkit`. The node container's highest sample was 2168 MiB and it stood at
-  1.42 GiB at the end. The whole script took 433 seconds.
+  those of build 1 only: 81 MiB for `jnlp`, 538 MiB for `go` and 629 MiB for
+  `buildkit`. The node container's highest sample was 2373 MiB and it stood at
+  1.405 GiB at the end. The whole script took 466 seconds.
 - **Memory, Part C.** The GitLab CE container held 2.53 GiB when it became
   ready. After the pipeline ran, it used 2396 MiB of anonymous memory, with a
   `memory.peak` of 3912 MiB that includes page cache. This
@@ -561,7 +561,11 @@ namespace the guide lowers below `restricted`. The entry for `p07-09-builds`
 says that the policy of step 11 holds every container in the namespace to
 `baseline`, that only the container named `buildkit` with the pinned image
 digest is excepted, that the policy does not limit what that container runs,
-and that a second policy keeps other namespaces from becoming `privileged`.
+and that a second policy refuses an `enforce=privileged` label on other
+namespaces. The entry also says what the policy does not check: the command,
+the node name, the ServiceAccount name, the image of the other containers and
+volume types other than `hostPath`. It acts on new and updated Pods only, and
+it is a CEL copy of baseline that can drift.
 [Chapter 05.09][r10] explains how that registry is kept honest.
 
 ```yaml
@@ -874,8 +878,8 @@ pod/probe-noesc created
 <!-- gate: output -->
 ```
 NAME          READY   STATUS      RESTARTS   AGE
-probe-esc     0/1     Completed   0          7s
-probe-noesc   0/1     Error       0          7s
+probe-esc     0/1     Completed   0          6s
+probe-noesc   0/1     Error       0          6s
 ```
 
 <!-- gate: output -->
@@ -1007,7 +1011,7 @@ Four points about it:
   memory limit. The footprint section measures the controller under that limit.
 - The startup probe allows 60 attempts ten seconds apart, which is ten
   minutes, against the chart's two. This is a precaution. On the runner the
-  install returned 47 seconds after it started, so the raise was not needed
+  install returned 45 seconds after it started, so the raise was not needed
   in the recorded run.
 - `agent.namespace` tells the chart where agent Pods run. The chart then
   creates a Role named `schedule-agents` in that namespace and binds it to the
@@ -1058,10 +1062,10 @@ The `helm` command returned 47 seconds after the install started.
 <!-- gate: output -->
 ```
 NAME              READY   STATUS    RESTARTS   AGE
-pod/j-jenkins-0   2/2     Running   0          49s
+pod/j-jenkins-0   2/2     Running   0          47s
 
 NAME                              STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
-persistentvolumeclaim/j-jenkins   Bound    pvc-9dd5a80b-871a-4919-b91e-68fba6076813   2Gi        RWO            standard       <unset>                 49s
+persistentvolumeclaim/j-jenkins   Bound    pvc-592be9ad-ade7-4351-a92d-7183af3b43a4   2Gi        RWO            standard       <unset>                 47s
 ```
 
 <!-- gate: output -->
@@ -1155,7 +1159,7 @@ The controller is up and configured. The build, the image it pushes and the
 digest check come next. The builder itself is covered in chapter
 [07.08](08-image-builds-and-registry-operations.md).
 
-[r1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51008737936
+[r1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51020317498
 [r2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50898273244
 [r3]: ../examples/security-lab/labs/07-09.sh
 [r4]: ../examples/security-lab/evidence/07-09.txt
@@ -1507,15 +1511,15 @@ captured output.
 ```text
 trigger: HTTP 201
 
-t=4s agent Pods in p07-09-builds: catalog-ci-1-vwd9w-89tkt-x7bs8 Pending
-t=13s agent Pods in p07-09-builds: catalog-ci-1-vwd9w-89tkt-x7bs8 Running
-build 1 finished: SUCCESS after 90 seconds
-memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp 78 MiB, go 458 MiB, buildkit 759 MiB
-the kind node container (docker stats working set), highest sample while the agent Pod ran: 2168 MiB
+t=5s agent Pods in p07-09-builds: catalog-ci-1-gbv66-xvjlf-n9shc Pending
+t=13s agent Pods in p07-09-builds: catalog-ci-1-gbv66-xvjlf-n9shc Running
+build 1 finished: SUCCESS after 92 seconds
+memory held by the agent Pod's containers (anonymous memory, highest of the samples taken every few seconds): jnlp 81 MiB, go 538 MiB, buildkit 629 MiB
+the kind node container (docker stats working set), highest sample while the agent Pod ran: 2373 MiB
 ```
 
-The Pod was Pending at 4 seconds and Running at 13 seconds. The build finished
-with SUCCESS after 90 seconds. The agent Pod was gone afterwards. The builds
+The Pod was Pending at 5 seconds and Running at 13 seconds. The build finished
+with SUCCESS after 92 seconds. The agent Pod was gone afterwards. The builds
 namespace held no Pods at the next check:
 
 ```bash
@@ -1542,10 +1546,10 @@ checked out 9785fb0
 [Pipeline] { (test)
 ok      github.com/bookstore/catalog    0.005s  coverage: 6.2% of statements
 [Pipeline] { (build and push)
-+ echo 'built: sha256:561f6322c377a2abca98e06d088e97341a8ca346823ef9f3f716acba548ee099'
-built: sha256:561f6322c377a2abca98e06d088e97341a8ca346823ef9f3f716acba548ee099
++ echo 'built: sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fdd6bf5bdcf9cd'
+built: sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fdd6bf5bdcf9cd
 [Pipeline] { (record the digest)
-registry says: sha256:561f6322c377a2abca98e06d088e97341a8ca346823ef9f3f716acba548ee099
+registry says: sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fdd6bf5bdcf9cd
 Finished: SUCCESS
 ```
 
@@ -1557,11 +1561,11 @@ the pipeline.
 The memory figures come from a sampling method, and they are not a measurement
 of the whole node. For each container of the agent Pod, the lab read anonymous
 memory every few seconds and kept the highest sample. The three highs are jnlp
-78 MiB, go 458 MiB and buildkit 759 MiB. Their sum is 1295 MiB. Each high can
+81 MiB, go 538 MiB and buildkit 629 MiB. Their sum is 1248 MiB. Each high can
 come from a different sample, so the sum is an upper bound on the Pod's
 anonymous memory at any one moment. It is not a peak that was measured at
-once. The bound is 1295 MiB, about 1.3 GiB. The node container's working set
-peaked at 2168 MiB, and that number covers the whole kind node, with the
+once. The bound is 1248 MiB, about 1.2 GiB. The node container's working set
+peaked at 2373 MiB, and that number covers the whole kind node, with the
 control plane, the controller and the registry in it, so it says nothing about
 the agent alone.
 
@@ -1579,9 +1583,9 @@ curl -s -u "ci-pusher:$(cat password.txt)" http://127.0.0.1:15000/v2/bookstore/c
 
 <!-- gate: output -->
 ```text
-artifact digest.txt: sha256:561f6322c377a2abca98e06d088e97341a8ca346823ef9f3f716acba548ee099
+artifact digest.txt: sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fdd6bf5bdcf9cd
 # ...
-registry manifest:   sha256:561f6322c377a2abca98e06d088e97341a8ca346823ef9f3f716acba548ee099
+registry manifest:   sha256:452b509d7dac9c5eb99df698f6b9394a5659190393b380d2f6fdd6bf5bdcf9cd
 # ...
 {"repositories":["bookstore/catalog"]}
 # ...
@@ -1668,7 +1672,7 @@ namespace/p07-09-old created
 
 The lab then applies two ValidatingAdmissionPolicy objects, each with a
 binding. The manifest is the whole file, `vap.yaml`, which the lab writes from
-its own script. It has 225 lines, so it is shown here in pieces, in the order
+its own script. It has 236 lines, so it is shown here in pieces, in the order
 of the file. Put together, the pieces are the file. The first piece is the
 header comment, the head of the Pod policy and its first group of rules, which
 the next paragraph describes. The comment says what the policy does and what
@@ -1706,27 +1710,38 @@ standard is in [05.02](../05-security/02-pod-security.md), and CEL is in
 #
 # What the builder is: a container in spec.containers named buildkit whose
 # image carries the pinned digest below. Only the digest is compared, so a
-# registry mirror that rewrites the host or the tag still matches, and a
-# reference that carries a digest cannot change the image's content. The
+# registry mirror that rewrites the host or the tag still matches. The test is
+# a suffix match on a string, not a parse of the reference: an image with two
+# digests passes it, and the kubelet then refuses to start the container. The
 # digest must equal the one in BUILDKIT in 07-09.sh. An init container or an
 # ephemeral container is never the builder.
 #
 # What pinning does not do: it pins the image, not what the container runs.
 # Anyone who may create a Pod in this namespace can give the pinned image any
 # command and args and get a shell with Unconfined seccomp and AppArmor, the
-# two capabilities and allowPrivilegeEscalation true. Command, args, env,
-# volumes, serviceAccountName, nodeName and priorityClassName are not
-# checked. The boundary is who may create Pods here (the controller's
-# ServiceAccount only), and one namespace per level of trust.
+# two capabilities and allowPrivilegeEscalation true. The rules below are all
+# it checks, and anything they do not name is open. Examples: the command,
+# args and env, the image of every container except the builder, volumes other
+# than hostPath, serviceAccountName, nodeName, priorityClassName, runAsGroup,
+# shareProcessNamespace, automountServiceAccountToken, hostAliases, fsGroup and
+# supplementalGroups. The boundary is who may create Pods here (the lab grants
+# that only to the controller's ServiceAccount, and the policy does not
+# enforce it), and one namespace per level of trust.
 #
 # Where it differs from Pod Security: it does not relax runAsNonRoot, runAsUser
 # or procMount for a Pod with hostUsers false, and it has no volume-type allow
-# list. The container field hostCgroupNamespace exists from Kubernetes 1.38, so
-# that rule does nothing on 1.37. The policy acts on new and updated Pods only:
+# list. The container field hostCgroupNamespace is behind the feature gate
+# CgroupNamespacesSupport in Kubernetes 1.38 and absent from 1.37, so that rule
+# does nothing on 1.37. The policy acts on new and updated Pods only:
 # a Pod that predates it stays, and cannot be updated while it breaks a rule.
 #
 # The second policy, at the end, keeps the privileged level from spreading: no
-# other namespace may be created or labelled enforce=privileged.
+# other namespace may be created or labelled enforce=privileged. It does not
+# look at a namespace with no enforce label. That namespace takes the cluster's
+# Pod Security default, so the policy keeps the level from spreading only where
+# that default is baseline or restricted, as on the lab cluster. A stock
+# cluster has no default, which means privileged. Read the PodSecurity entry
+# in the API server's AdmissionConfiguration to see which one you have.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: p07-09-agent-pods}
@@ -1755,7 +1770,7 @@ spec:
     - name: all
       expression: "variables.builders + variables.others"
   validations:
-    # Baseline: HostProcess, host namespaces, host paths, host ports, privileged.
+    # Baseline: HostProcess, host namespaces, host paths and ports, privileged.
     - expression: >-
         !object.spec.?securityContext.windowsOptions.hostProcess.orValue(false)
         && variables.all.all(c, !c.?securityContext.windowsOptions.hostProcess.orValue(false))
@@ -1905,8 +1920,9 @@ and no container runs as user 0.
 
 The binding limits the policy to the builds namespace, selected by the
 `kubernetes.io/metadata.name` label. `Deny` makes the policy refuse requests,
-and `Audit` adds the failure to the audit event of the request, so a refusal
-leaves a trace for whoever reads the audit log.
+and `Audit` adds the failure to the audit event of the request. That leaves a
+trace for whoever reads the audit log, but only on a cluster that has an audit
+policy. The lab's kind cluster has none, so no event was recorded.
 
 ```yaml
 ---
@@ -1927,6 +1943,20 @@ carries `enforce=privileged` unless the namespace is `p07-09-builds`. A
 namespace that is already privileged may still be updated, so the policy does
 not lock out a namespace that existed before it. Its binding has no namespace
 selector, because the objects it matches are the namespaces themselves.
+
+The policy looks only at an explicit `enforce=privileged` label. A namespace
+with no `enforce` label takes the cluster's Pod Security default, and the
+policy admits it (the probe `ns-create-unlabelled` below). So the policy keeps
+`privileged` from spreading only where that default is `baseline` or
+`restricted`. The lab cluster sets `restricted`. A stock cluster sets nothing,
+and the default is then `privileged`: in a trial on a stock kind cluster of
+Kubernetes 1.37.0, which is not part of the recorded lab, a namespace with no
+label admitted a privileged Pod that used the host PID namespace. Before you
+rely on the policy, read the `PodSecurity` entry in the API server's
+`AdmissionConfiguration` and check its `defaults.enforce`
+([the configuration page][u-psacfg]). Where the default is `privileged`,
+change the expression so that a namespace must carry an `enforce` label of
+`baseline` or `restricted`, and probe the change.
 
 ```yaml
 ---
@@ -1963,7 +1993,14 @@ What counts as the builder? A container in `spec.containers` that is named
 `buildkit` and whose image ends in the pinned digest. An init container or an
 ephemeral container is never the builder, even with that name and that image.
 Only the digest is compared, so a registry mirror that rewrites the host or
-the tag still matches. What does the builder do that the others may not? It
+the tag still matches. The test is a suffix match on a string, and it does not
+parse the reference. In a dry run on Kubernetes 1.37.0, which is not part of
+the recorded lab, the API server admitted a Pod named `buildkit` with two
+digests in its image (`name@sha256:...@sha256:<pinned>`). The kubelet then
+refuses to start such a container with `InvalidImageName`, so this is not a
+bypass, but the safety rests on the kubelet's parser and not on the policy. To
+allow exactly one `@`, match the image with a regular expression. What does
+the builder do that the others may not? It
 sets seccomp to `Unconfined`, it sets the AppArmor field to `Unconfined`, it
 sets `allowPrivilegeEscalation` to true, and it adds SETUID and SETGID, and
 nothing else. Every other rule applies to it as it does to the rest.
@@ -1976,7 +2013,8 @@ same rules. The `pods/dynamic` entry matches nothing before Kubernetes 1.38:
 the subresource exists only with the alpha `DynamicContainers` gate, and the
 API server of 1.37 does not list it, although it accepts the entry. The rule
 for `hostCgroupNamespace` is in the same position, because that container
-field exists from 1.38, so on 1.37 the rule does nothing.
+field is behind the `CgroupNamespacesSupport` feature gate in 1.38 and
+absent from 1.37, so on 1.37 the rule does nothing.
 
 The digest in the policy must be the one that the lab pins for the builder
 image. The lab stops before it applies the policy if the digest in `vap.yaml`
@@ -2245,7 +2283,10 @@ delete-of-old-violator          admitted  admitted
 ```
 
 The namespace policy is probed as well. A namespace with no level, and a
-relabel of the builds namespace, are admitted. A namespace that is already
+relabel of the builds namespace, are admitted. A namespace with no level is
+admitted because the policy reads only an explicit `privileged` label, and
+what such a namespace is held to depends on the cluster's Pod Security
+default, as the paragraph before the policy says. A namespace that is already
 `privileged` may still be updated. Creating a namespace as `privileged`, or
 labelling another namespace so, is refused.
 
@@ -2308,11 +2349,11 @@ pod "target2" deleted from p07-09-builds namespace
 ```text
 trigger: HTTP 201
 # ...
-t=0s agent Pods in p07-09-builds: catalog-ci-2-77dtp-rrp6s-765dw Running
-build 2 finished: SUCCESS after 72 seconds
+t=0s agent Pods in p07-09-builds: catalog-ci-2-hrnsf-0p51h-nskmj Running
+build 2 finished: SUCCESS after 85 seconds
 ```
 
-The build ran with the policy in force and finished with SUCCESS after 72
+The build ran with the policy in force and finished with SUCCESS after 85
 seconds. The console shows the same stages as build 1, and the registry agrees
 with the build on build 2's own digest:
 
@@ -2325,9 +2366,9 @@ grep -E 'checked out|ok[[:space:]]+github|built: sha256|registry says|Finished:'
 + git log -1 --format=checked out %h
 checked out 9785fb0
 ok      github.com/bookstore/catalog    0.005s  coverage: 6.2% of statements
-+ echo 'built: sha256:9b90d6efd224aa0587a2fcd56f619f6f093cb7fde593bd56265c5ecf5e96ccee'
-built: sha256:9b90d6efd224aa0587a2fcd56f619f6f093cb7fde593bd56265c5ecf5e96ccee
-registry says: sha256:9b90d6efd224aa0587a2fcd56f619f6f093cb7fde593bd56265c5ecf5e96ccee
++ echo 'built: sha256:32f51fc5a8045e25dc9c78657ddda3c6898ed0f013e439da857984238992c2dd'
+built: sha256:32f51fc5a8045e25dc9c78657ddda3c6898ed0f013e439da857984238992c2dd
+registry says: sha256:32f51fc5a8045e25dc9c78657ddda3c6898ed0f013e439da857984238992c2dd
 Finished: SUCCESS
 ```
 
@@ -2356,7 +2397,7 @@ that the policy was in force when it was created, and that build 2 succeeded:
 
 <!-- gate: output -->
 ```text
-agent Pod of build 2 created: 2026-12-22T08:33:09Z; policy binding created: 2026-12-22T08:32:45Z
+agent Pod of build 2 created: 2026-12-22T09:33:24Z; policy binding created: 2026-12-22T09:32:59Z
 check: build 2 succeeded: ok
 check: the agent Pod of build 2 was created after the policy: ok
 ```
@@ -2391,11 +2432,17 @@ container, with `Unconfined` seccomp and AppArmor, SETUID, SETGID and
 `sleep 86400` and runs its shell steps inside it with exec. Exec is not Pod
 admission, so no admission policy sees it.
 
-**Some fields are not checked at all:** the command, the args, the
-environment, volumes other than `hostPath`, `serviceAccountName`, `nodeName`,
-`priorityClassName`, a `runAsGroup` of 0, and the audience of a projected
-ServiceAccount token. The five `limit-` probes record that each is admitted,
-and the lab keeps them as a list of what is open.
+**Some fields are not checked at all.** The five `limit-` probes record that
+a command, a node name, a priority class, a `runAsGroup` of 0 and the audience
+of a projected ServiceAccount token are admitted. The args, the environment
+and the name of the ServiceAccount are unchecked as well, because no rule
+reads them. That comes from reading the policy and is not a probe. The list is
+a set of examples, and not the whole of what is open: anything the rules above
+do not name is unchecked. That includes the image of every container other
+than the builder, which may come from any registry, with any tag or none,
+volumes other than `hostPath`, `shareProcessNamespace`,
+`automountServiceAccountToken`, `hostAliases`, `fsGroup` and
+`supplementalGroups`. The lab keeps the five probes as a list of what is open.
 
 <!-- gate: output -->
 ```text
@@ -2413,7 +2460,8 @@ Security still prints what it thinks of each Pod, and a difference between
 that and the policy is how drift shows. Some differences are known. The sysctl
 list carries two entries that were added in Kubernetes 1.37, so an older
 cluster would admit two sysctls that its own Pod Security refuses. The
-`hostCgroupNamespace` field exists from 1.38. The policy does not relax
+`hostCgroupNamespace` field is behind a feature gate in 1.38 and absent from
+1.37. The policy does not relax
 `runAsNonRoot`, `runAsUser` or `procMount` for a Pod with `hostUsers: false`,
 as Pod Security does, so it is stricter there. It has no list of allowed
 volume types beyond the refusal of `hostPath`, so it admits volume types that
@@ -2436,10 +2484,16 @@ so an empty status is no proof that the expressions are right.
 
 **Who can leave the guard.** Anyone who can create or patch namespaces could
 label one `privileged` outside the reach of the first binding, and anyone who
-can delete a policy or a binding removes the guard. Those verbs are
-cluster-admin only, and they never go to the controller's ServiceAccount. The
-namespace policy refuses that label on every namespace but the builds one, and
-the relabel probe above shows that the name label the first binding relies on
+can delete a policy or a binding removes the guard. Keep those verbs with
+cluster-admin, and do not give them to the controller's ServiceAccount. The
+Role that step 7 showed for the controller is the namespaced
+`j-jenkins-schedule-agents`, which cannot grant a cluster-scoped verb, but the
+lab did not run `can-i` for namespaces, policies or bindings, so it does not
+show that the controller lacks them. The namespace policy refuses the
+`privileged` label on every namespace but the builds one. It does not cover a
+namespace with no `enforce` label, which takes the cluster's Pod Security
+default, as explained where the policy is introduced. The relabel probe above
+shows that the name label the first binding relies on
 cannot be forged. Before you adopt the namespace policy on a cluster, look for
 namespaces that are already `privileged`, such as `kube-system` or a
 distribution's own. The policy still lets those be updated, but a new
@@ -2447,11 +2501,13 @@ namespace that needs the level has to be added to the policy's expression
 first.
 
 **The real boundary is outside the policy.** Keep one namespace for each level
-of trust, let only the controller's ServiceAccount create Pods in it, and give
-the Pods user namespaces. `hostUsers: false` is stable since Kubernetes 1.36.
-It needs Linux 6.3 or later, runc 1.2 or crun 1.9, and containerd 2.0 or CRI-O
-1.25 ([user namespaces page][u-userns]). The lab did not set it for the agent
-Pods. Step 4 already showed the rootless builder mapping its own user
+of trust, and let only the controller's ServiceAccount create Pods in it. The
+lab grants that right to the controller and the policy does not enforce it.
+User namespaces (`hostUsers: false`) are a further layer to evaluate, and not a
+settled part of the boundary here. [05.02][ch0502un]
+lists what they need and records a `hostUsers: false` Pod that failed to start
+on kind, with a `sysfs` mount error. This chapter did not try the field on the
+agent Pods. Step 4 already showed the rootless builder mapping its own user
 namespace. The policy states the limit and does not claim to close it.
 
 The step is deliberate because it shows a gap that the pipeline does not close
@@ -2480,7 +2536,7 @@ The second is the backup. Jenkins keeps its state in `$JENKINS_HOME`: the
 jobs, the configuration and the secrets. The lab archived `config.xml`, `jobs`
 and `secrets` from the controller's home, and then listed the archive. It
 holds the job's `config.xml`, the job's first build record, and the two files
-that decrypt the credentials. The archive is 47861 bytes.
+that decrypt the credentials. The archive is 47812 bytes.
 
 ```bash
 kubectl -n p07-09-jenkins exec j-jenkins-0 -c jenkins -- tar -czf - -C /var/jenkins_home config.xml jobs secrets > jenkins-home.tgz
@@ -2489,7 +2545,7 @@ ls -l jenkins-home.tgz | awk '{print "backup bytes: " $5}'
 
 <!-- gate: output -->
 ```text
-backup bytes: 47861
+backup bytes: 47812
 ```
 
 ```bash
@@ -2772,8 +2828,8 @@ gitlab-ci-local --version
 
 <!-- gate: output -->
 ```
-parsing and downloads finished in 58 ms.
-json schema validated in 203 ms
+parsing and downloads finished in 64 ms.
+json schema validated in 252 ms
 name             description  stage   when        allow_failure  environment  needs
 dockerfile-lint               verify  on_success  false                       []
 secrets                       verify  on_success  false                       []
@@ -2803,37 +2859,37 @@ grep -E 'starting|finished|PASS|FAIL|coverage:|catalog: OK|no leaks' gcl-run.txt
 
 <!-- gate: output -->
 ```
-gitlab-ci-local exit code 0 after 93 seconds
+gitlab-ci-local exit code 0 after 106 seconds
 ```
 
 <!-- gate: output -->
 ```
-parsing and downloads finished in 51 ms.
+parsing and downloads finished in 63 ms.
 dockerfile-lint starting ghcr.io/hadolint/hadolint@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 (verify)
 secrets         starting ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f (verify)
-secrets         > 8:35AM INF no leaks found
-dockerfile-lint finished in 5.95 s
-secrets         finished in 5.95 s
+secrets         > 9:35AM INF no leaks found
+dockerfile-lint finished in 5.8 s
+secrets         finished in 5.84 s
 vet             starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (verify)
-vet             finished in 30 s
+vet             finished in 34 s
 unit            starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (test)
-unit            > ok    github.com/bookstore/catalog    0.013s  coverage: 6.2% of statements
-unit            finished in 26 s
+unit            > ok    github.com/bookstore/catalog    0.017s  coverage: 6.2% of statements
+unit            finished in 31 s
 build           starting golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 (build)
-build           finished in 23 s
+build           finished in 27 s
 smoke           starting alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 (build)
 smoke           > dist/catalog: OK
-smoke           finished in 4.42 s
+smoke           finished in 5.51 s
  PASS  dockerfile-lint
  PASS  secrets        
  PASS  vet            
  PASS  unit            6.2% coverage
  PASS  build          
  PASS  smoke          
-pipeline finished in 1.56 min
+pipeline finished in 1.77 min
 ```
 
-The exit code was 0 after 93 seconds, and the tool reported 1.56 minutes.
+The exit code was 0 after 106 seconds, and the tool reported 1.77 minutes.
 Six jobs ran and passed. The two scanners started together and finished
 within a second of each other. `vet` also has `needs: []`, so it was ready at
 the start, and it waited for a free slot, not for another job, because the
@@ -2872,7 +2928,7 @@ coverage.txt
 <!-- gate: output -->
 ```
 deploy-staging $ echo "would roll $CI_COMMIT_SHORT_SHA out to $CI_ENVIRONMENT_NAME"
-deploy-staging > would roll 622eac99 out to staging
+deploy-staging > would roll b21fc036 out to staging
  PASS  deploy-staging
 ```
 
@@ -2901,8 +2957,8 @@ downstream:
 <!-- gate: output -->
 ```
  WARN  The job: `downstream` will be no-op. Multi-project pipeline is not supported by gitlab-ci-local
-parsing and downloads finished in 32 ms.
-json schema validated in 199 ms
+parsing and downloads finished in 43 ms.
+json schema validated in 244 ms
 name        description  stage   when        allow_failure  environment  needs
 downstream               deploy  on_success  false                     
 ```
@@ -3934,13 +3990,13 @@ against, so that is where the boundary has to sit.
 > more. A single controller is simpler to back up
 > and to upgrade, and the lab's measurements apply to one. The controller's
 > memory on the lab run was set with `-Xms256m -Xmx768m` and a 1536 Mi limit.
-> The peak was 873 MiB with page cache counted, after two builds. Measure
+> The peak was 862 MiB with page cache counted, after two builds. Measure
 > yours before you size it.
 
 > **In production:** size runner concurrency from measured memory, not from
 > the number of cores. In the lab the anonymous memory peaks of the agent
-> containers were 78 MiB for `jnlp`, 458 MiB for `go` and 759 MiB for
-> `buildkit`. The kind node container's highest sample was 2168 MiB. Set the
+> containers were 81 MiB for `jnlp`, 538 MiB for `go` and 629 MiB for
+> `buildkit`. The kind node container's highest sample was 2373 MiB. Set the
 > namespace's ResourceQuota and the job limits to hold the peak of every job
 > that can run at once, so one job cannot take the node.
 
@@ -4027,13 +4083,26 @@ Each has its source.
   subresource with the `DynamicContainers` gate (alpha).** The policy's
   manifest lists both. Kubernetes 1.37, which the lab ran, has neither, so the
   rule for the field does nothing there and the `pods/dynamic` entry matches
-  nothing, although the API server accepted the entry. Sources, read on
-  2026-12-22: the [Pod Security Standards page][u5] and the [dynamic
-  containers page][u-dyn].
+  nothing, although the API server accepted the entry. The version of the
+  field comes from the Kubernetes API types: the `release-1.37` branch of
+  [`core/v1/types.go`][u-types137] has no `hostCgroupNamespace`, and the
+  `release-1.38` branch has it, behind the `CgroupNamespacesSupport` gate
+  ([`types.go` at 1.38][u-types138]). The Pod Security Standards page lists
+  the field without a version. Sources, read on 2026-12-22: those two files,
+  the [Pod Security Standards page][u5] and the [dynamic containers
+  page][u-dyn], which gives alpha since 1.38 for `pods/dynamic`.
 - **User namespaces for the agent Pods (`hostUsers: false`).** The lab did not
   set it, and the policy does not relax `runAsNonRoot`, `runAsUser` or
-  `procMount` for such a Pod as Pod Security does. Source, read on 2026-12-22:
-  the [user namespaces page][u-userns].
+  `procMount` for such a Pod as Pod Security does. The failure to start such a
+  Pod on kind is recorded in [05.02][ch0502un],
+  and this chapter did not repeat it. Source, read on 2026-12-22: the
+  [user namespaces page][u-userns].
+- **The default level of a namespace with no `enforce` label.** The
+  `PodSecurity` admission plugin applies the `defaults` of its configuration,
+  and the page lists `privileged` as the default level. Source, read on
+  2026-12-22: the [page on enforcing standards with the admission
+  controller][u-psacfg]. The stock-cluster trial is not part of the recorded
+  lab.
 - **A registry mirror that rewrites image names in front of the policy.** The
   lab ran only a server dry run with a made-up registry host (the probe
   `builder-mirrored-host`), and no Pod pulled an image through a mirror.
@@ -4193,11 +4262,13 @@ Checklist before a Jenkins or GitLab change reaches a cluster:
    admitted, and a Jenkinsfile runs its shell steps inside the builder with
    exec, which no admission policy sees. It checks none of the command, args,
    environment, ServiceAccount name, node name, priority class, `runAsGroup` 0
-   or token audience. It acts only on new and updated Pods, and it is a CEL
-   copy of baseline that drifts when the standard changes. The real boundary
-   is one namespace for each level of trust, RBAC that lets only the
-   controller's ServiceAccount create Pods there, and user namespaces for the
-   Pods (`hostUsers: false`).
+   or token audience, and not the image of the other containers. It acts only
+   on new and updated Pods, and it is a CEL copy of baseline that drifts when
+   the standard changes. The real boundary is one namespace for each level of
+   trust and RBAC that lets only the controller's ServiceAccount create Pods
+   there. User namespaces (`hostUsers: false`) are a further layer to
+   evaluate: 05.02 recorded such a Pod failing to start on kind, and this
+   chapter did not try it.
 
 3. The lab's rootless builder drops ALL capabilities and adds two back. Which
    two, and what did the lab show about them?
@@ -4312,6 +4383,10 @@ Checklist before a Jenkins or GitLab change reaches a cluster:
 [u-eph]: https://kubernetes.io/docs/concepts/workloads/pods/ephemeral-containers/
 [u-userns]: https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/
 [u-dyn]: https://kubernetes.io/docs/concepts/workloads/pods/dynamic-containers/
+[ch0502un]: ../05-security/02-pod-security.md#user-namespaces
+[u-psacfg]: https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-admission-controller/
+[u-types137]: https://github.com/kubernetes/api/blob/release-1.37/core/v1/types.go
+[u-types138]: https://github.com/kubernetes/api/blob/release-1.38/core/v1/types.go
 [u10]: https://man7.org/linux/man-pages/man7/user_namespaces.7.html
 [u11]: https://docs.kernel.org/userspace-api/no_new_privs.html
 [u6]: https://www.jenkins.io/doc/book/system-administration/backing-up/

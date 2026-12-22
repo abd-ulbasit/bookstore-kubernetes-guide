@@ -843,9 +843,15 @@ exceptions:
       image carries the pinned digest: Unconfined seccomp and AppArmor,
       allowPrivilegeEscalation true, and the capabilities SETUID and SETGID.
       The policy does not limit what that container runs, so anyone who may
-      create Pods here can run any command in it; only the controller's
-      ServiceAccount may. A second policy keeps any other namespace from being
-      labelled privileged. The lab deletes the namespace at the end.
+      create Pods here can run any command in it; the lab grants that right
+      only to the controller's ServiceAccount, and the policy does not enforce
+      it. It does not check the command, nodeName, the ServiceAccount name, the
+      image of the other containers or volume types other than hostPath, it
+      acts on new and updated Pods only, and it is a CEL copy of baseline that
+      can drift. A second policy refuses an enforce=privileged label on any
+      other namespace; a namespace with no label takes the cluster's Pod
+      Security default, which is restricted in the lab. The lab deletes the
+      namespace at the end.
     upstream: https://github.com/moby/buildkit/blob/v0.35.2/examples/kubernetes/pod.rootless.yaml
     chapter: 07-delivery/09-ci-engines-jenkins-and-gitlab.md
     expires: 2027-11-30
