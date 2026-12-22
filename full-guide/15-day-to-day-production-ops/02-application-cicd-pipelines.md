@@ -29,13 +29,8 @@ is [`labs/15-02-actions.sh`](../examples/security-lab/labs/15-02-actions.sh)
 and the recording is
 [`evidence/15-02.txt`](../examples/security-lab/evidence/15-02.txt). It ran on
 a GitHub Actions runner (4 vCPU) in about 2.5 minutes: [run
-50900495839](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50900495839).
-The recording is the third run: two earlier runs
-([50845895544](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50845895544)
-and
-[50846526252](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50846526252))
-passed as well, before the script moved the Go caches under its work
-directory. "Lab step N" in this chapter means step N of the script, not a
+51010749029](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51010749029).
+"Lab step N" in this chapter means step N of the script, not a
 section of the chapter. The tools are act 0.2.99 in host mode (`-P
 ubuntu-latest=-self-hosted`, so no container), zizmor 1.31.1 and git-cliff
 2.14.2. The script checks each download against the checksum its release
@@ -53,16 +48,12 @@ caches: the script sets `GOPATH`, `GOCACHE` and `GOMODCACHE` there, because
 system. The footprint, from lab step 8: 61 MB of tools, 285 MB in act's
 cache directory (the Go toolchain `actions/setup-go` downloads, and its
 clone of that action), 251 MB of downloaded Go modules, 478 MB of Go build
-cache and 26 MB for the rest of the work directory, 1.1 GB in all (`du`
-counts each directory once, so the last figure leaves out the other four).
-Before the script moved the Go caches, the same step reported 763 MB for
-act's cache directory, which is 285 MB plus 478 MB: on the runner that
-number was the toolchain and the build cache, and the modules sat outside
-it. Memory pressure was 0.00 and the runner used 1.4 GiB of its 15.6 GiB.
-That fits the 4.4 GiB a reader's machine has to spare. A separate pass of
-the script on an arm64 Mac, outside the recording, left the file counts of
-`~/Library/Caches/go-build` and `~/go/pkg/mod` unchanged and exited 0 with
-no failed check.
+cache and 26 MB for the rest of the work directory, 1.1 GB in all (GNU `du`
+on Linux counts each directory once, so the last figure leaves out the other
+four; macOS `du` prints the full 1.1 GB on the last line). At the end of the
+run 1.4 GiB of the runner's 15.6 GiB was in use, and the pressure stall
+totals since boot were 3 and 3 microseconds, so memory did not stall. Peak
+use was not sampled.
 
 Not run: the runner-side workflow of section 5, the `--debug` re-run,
 release-please, `gh release` and the `$/` form of a local action. Each is
@@ -714,14 +705,14 @@ grep -E '^\[ci/go\] +(⭐|✅|❌|🏁)|^\[ci/go\] +\| (ok|FAIL|--- FAIL)' "$wor
 ```
 act exit code: 0
 [ci/go] ⭐ Run Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [15.443593ms]
+[ci/go]   ✅  Success - Main actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 [14.957841ms]
 [ci/go] ⭐ Run Main The steps every Go service shares, as one step
 [ci/go] ⭐ Run Main Set up Go from the module's go.mod
-[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [8.788202899s]
+[ci/go]   ✅  Success - Main Set up Go from the module's go.mod [7.631635091s]
 [ci/go] ⭐ Run Main go mod download, go vet, go test
-[ci/go]   | ok      github.com/bookstore-platform/catalog   1.083s
-[ci/go]   ✅  Success - Main go mod download, go vet, go test [1m7.577479973s]
-[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m38.064809432s]
+[ci/go]   | ok      github.com/bookstore-platform/catalog   1.088s
+[ci/go]   ✅  Success - Main go mod download, go vet, go test [1m9.573454251s]
+[ci/go]   ✅  Success - Main The steps every Go service shares, as one step [1m37.207400564s]
 [ci/go] 🏁  Job succeeded
 ```
 
@@ -807,6 +798,20 @@ first one that is still waiting. The waiting deploy is dropped, while nothing
 that is running is cancelled. If every deploy must run, in order, the group
 needs `queue: max`; the docs' own deploy example uses it. The production notes
 repeat that.
+
+The two CI examples named at the top of this section do not follow that
+design on `main`. The catalog template's group is `catalog-ci-${{
+github.ref }}` with `cancel-in-progress: true`
+(`ci/.github-workflows-catalog.yml`, lines 105 to 108), and the Quick
+Reference skeleton has the same key. On a branch that is the CI case above.
+On `main` the same workflow also runs `build-sign-push` and
+`update-gitops-pr`, so a second push to `main` can cancel a run between the
+image push and the promotion PR. Two ways out. One is to cancel only off
+`main`: `cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}`. The
+other is to tolerate it, on the reasoning that the push is addressed by
+digest, the next push repeats the work, and an image with no promotion PR is
+an orphan that does no harm. This guide does not edit the templates; which
+one to take is the owner's call.
 
 Lab step 5 shows what act does with the same key. The lab's test workflow,
 `hold.yml`, has this key:
@@ -929,7 +934,7 @@ git-cliff --config cliff.toml --unreleased --tag v0.2.0 2>&1 | grep -v -E '^$|IN
 <!-- gate: output -->
 ```
 # Changelog
-## v0.2.0 (2026-12-21)
+## v0.2.0 (2026-12-22)
 ### Added
 - **catalog:** Add the author filter
 ### Documentation
@@ -969,12 +974,12 @@ echo "next version it proposes: $(git-cliff --config full-guide/examples/booksto
 
 <!-- gate: output -->
 ```
-commits since v1.0.0: 1063
+commits since v1.0.0: 1064
 lines in the notes it writes: 16
 next version it proposes: v1.0.1
 ```
 
-At the recording, 1063 commits sat between v1.0.0 and HEAD. Only 16 of them
+At the recording, 1064 commits sat between v1.0.0 and HEAD. Only 16 of them
 became lines in the notes, and the next version it proposed was v1.0.1. A
 changelog tool needs the convention before it can say anything useful. This
 config keeps conventional commits only, so the notes are short and true
@@ -1104,8 +1109,10 @@ under `[bump]`; git-cliff's [bump
 configuration](https://git-cliff.org/docs/configuration/bump) says a breaking
 change then bumps the minor version while the major is 0, and
 `features_always_bump_minor = false` makes a feature bump the patch. Run
-outside the lab on this fixture, the two settings gave v0.3.0 and v0.2.1, so
-they are not in the recording. `ci/cliff.toml` carries the table as a comment.
+outside the lab, with `breaking_always_bump_major = false` the fixture's
+breaking commit gives v0.3.0. With `features_always_bump_minor = false`, a
+plain `feat:` commit after v0.2.0 (the fixture has none) gives v0.2.1. Neither
+result is in the recording. `ci/cliff.toml` carries the table as a comment.
 All of the tags above live in the throwaway repository. The lab's own check
 shows that the guide repository has no `v0.2.0` tag, and it never ran `gh
 release`.
@@ -1318,9 +1325,10 @@ The lab did not run these. Each claim here is cited and not shown.
   The runner version, 2.336.0 or newer, comes from the [changelog
   post](https://github.blog/changelog/2026-07-01-reference-same-repository-actions-with-self-repository-syntax/).
 - **act in Docker-container mode, and `harden-runner` under act.** The lab
-  uses host mode because the medium image act pulls by default, the
-  `catthehacker/ubuntu` `act-24.04` image, is 560 MiB compressed (2.32 GB
-  unpacked), and the chapter claims nothing about either mode beyond that.
+  uses host mode because the medium image act pulls by default,
+  `catthehacker/ubuntu:act-latest` (the same image as `act-26.04` when
+  checked on 2026-12-22), is about 560 MiB compressed for amd64 on Docker
+  Hub, and the chapter claims nothing about either mode beyond that.
   The act default is on its [runners
   page](https://nektosact.com/usage/runners.html). act's limits are on its [not
   supported](https://nektosact.com/not_supported.html) page.

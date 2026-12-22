@@ -19,7 +19,7 @@ name: lab-15-02-runner-side
 #     --json databaseId,status,conclusion,createdAt
 #
 # Re-running a finished run with step debug logging turned on prints the
-# ::debug:: line of the last step, which a plain run does not:
+# ::debug:: line of the `Which run is this` step, which a plain run does not:
 #
 #   gh run rerun RUN_ID --debug
 #

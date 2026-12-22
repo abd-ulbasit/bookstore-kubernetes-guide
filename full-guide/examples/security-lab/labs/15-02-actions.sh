@@ -289,6 +289,7 @@ expect "git-cliff proposes v0.2.0 for a feat since v0.1.0" test "$(git-cliff --c
 
 # What the same tool says about the guide repository's own history.
 cd "$REPO" || exit 1
+expect "the guide repository has the v1.0.0 tag the next block counts from" git rev-parse -q --verify refs/tags/v1.0.0
 echo '# This repository, since its v1.0.0 tag: the subjects are chapter-prefixed, not conventional.'
 runblock <<'CMD'
 echo "commits since v1.0.0: $(git rev-list --count v1.0.0..HEAD)"
