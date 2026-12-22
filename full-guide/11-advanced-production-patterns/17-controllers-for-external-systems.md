@@ -86,7 +86,7 @@ cannot be trusted to answer at once.
 
 Two later chapters pick up what this one leaves out. Chapter [11.16](16-partitions-pauses-and-fencing.md)
 covers fencing, which two controllers that act at
-once need, and chapter 11.18 <!-- link-later: 11.18 --> writes an operator
+once need, and chapter [11.18](18-a-stateful-operator.md) writes an operator
 for a quorum-based store.
 
 Security sits in the same place. A controller for an external system holds a

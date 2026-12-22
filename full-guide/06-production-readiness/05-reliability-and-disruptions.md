@@ -1403,7 +1403,7 @@ for five. Upstream offers
 the quorum size, which "allows more disruptions at once" ([PDB
 task][k8s-pdb-task]). A Deployment habit of `minAvailable: 1` is wrong for a
 quorum: with one of three members etcd cannot take writes, and that budget
-lets a drain leave it there. An etcd operator <!-- link-later: 11.18 --> keeps
+lets a drain leave it there. An [etcd operator](../11-advanced-production-patterns/18-a-stateful-operator.md) keeps
 the number right when members are added or removed.
 
 The set is a three-member etcd 3.7.0 StatefulSet on the two workers of a kind
@@ -1763,8 +1763,7 @@ lab used `/health`, and step 5ad shows what it did without a quorum: Ready
 recovery window. Here the member stays down after the first drain because its
 claim is bound to a cordoned node. With network-attached volumes the evicted
 member reschedules at once, and the budget recovers when it is Ready again.
-Membership changes and backups belong to an etcd operator
-<!-- link-later: 11.18 --> and to
+Membership changes and backups belong to an [etcd operator](../11-advanced-production-patterns/18-a-stateful-operator.md) and to
 [19.06](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md).
 
 ### Cited, not run
@@ -1830,7 +1829,7 @@ relies on instead.
 - **etcd membership changes, learner promotion and backups.** Step 12 never
   changes the membership. See
   [19.06](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md)
-  and an etcd operator <!-- link-later: 11.18 -->.
+  and an [etcd operator](../11-advanced-production-patterns/18-a-stateful-operator.md).
 
 ## How it works under the hood
 
