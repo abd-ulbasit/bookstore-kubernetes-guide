@@ -271,6 +271,7 @@ steps leave out.
   first and exits with status 2 when one is missing. It also exits with status
   2 when `DOCKER_HOST` or the Docker context points at a remote engine,
   because a bind mount or a published port would resolve on the other machine.
+  Steps 16c to 16i are in `labs/08-07-teach.sh`, on a cluster of their own.
 - **Cost.** The run took 882 s on the lab host, a 4-core laptop with 7 GiB of
   memory. The node container peaked at 1914 MiB.
 - **Namespaces.** The script creates `cert-manager`, `cnpg-system`,
@@ -280,8 +281,8 @@ steps leave out.
   was created for this run". Both are true of steps 1 to 18. The lab host ran
   the script with a local harness, not on a GitHub Actions runner, and the
   harness made no cluster because the script makes its own. Steps 13b to 13k
-  have their own header in the transcript, and the next bullet describes
-  them.
+  and 16c to 16i have their own headers in the transcript, and the next two
+  bullets describe them.
 - **Cleanup.** The script's exit trap deletes the kind cluster, the object
   store container and the scratch directory, so a rerun starts from nothing.
 - **Later recording.** Steps 13b to 13k ran from
@@ -299,6 +300,14 @@ steps leave out.
   peaked at 983 MiB. The exit code is 0, but the script runs with `set +e`,
   so that says nothing about its steps. The transcript header has the run URL
   and the runner details.
+- **A third recording.** Steps 16c to 16i ran from
+  [`labs/08-07-teach.sh`][link-13], 401 lines, on a GitHub Actions runner, in
+  [run 51180249580][run-teach], with kind v0.33.0 on Kubernetes 1.37.0 and
+  etcd's fsync off. The script exited 0 and took 218 seconds. Its node
+  container used 1.004GiB and the object store 22.16MiB when the script
+  checked. The script makes its own cluster, `p08-07-teach`, creates
+  `cert-manager`, `cnpg-system` and `p08-07-teach`, all labelled
+  `restricted`, and deletes the cluster and the store on exit.
 
 What did not work the first time:
 
@@ -343,6 +352,12 @@ What did not work the first time:
   cause was not found, so a rerun can stop early. The transcript header has
   the details. Those revisions are not committed, and none of their numbers
   is used here.
+- The first base backup failed at a 192Mi sidecar limit in two of the three
+  runs of the step 16c script that tried it. In [run 51177588012][run-192a]
+  the sidecar restarted once. In [run 51178731481][run-192b] the backup failed
+  with `rpc error: code = Unavailable desc = error reading from server: EOF`.
+  No OOMKilled reason was captured. [Run 51176620307][run-192c] passed at
+  192Mi. The recorded run uses 384Mi (step 16i).
 
 ### Step 1: pinned tools and a kind cluster
 
@@ -886,6 +901,12 @@ above. `retentionPolicy: "7d"` sets a seven-day retention window. The
 [plugin usage docs][plugin-usage] describe it.
 `instanceSidecarConfiguration.resources` sets the sidecar's requests and
 memory limit, so the sidecar fits the baseline's `resources` rule too.
+
+In the runner runs of [`labs/08-07-teach.sh`][link-13], with one instance,
+the first base backup failed at 192Mi in two of the three runs that tried it,
+and the cause was not captured. At 384Mi the sidecar's cgroup peaked at
+216920064 bytes (207 MiB, page cache included) and the kernel killed nothing
+(step 16i).
 
 ```yaml
 apiVersion: barmancloud.cnpg.io/v1
@@ -2840,6 +2861,207 @@ itself. A rule that compares the last failure with the last archive, as the
 upstream sample does, clears once archiving works again. Choose the comparison
 on purpose when you write the rule.
 
+### Steps 16c to 16i: a wrong key in the backup Secret
+
+This fault is deliberate, and it runs on a lab cluster only. Steps 16c to 16i
+are in [`labs/08-07-teach.sh`][link-13]. The script makes its own kind
+cluster, `p08-07-teach`, with the pins of the lab header. This part shows
+commands and output, and the script holds its manifests. They follow steps 1
+to 7, with one instance, the namespace `p08-07-teach` (`$NS`) and a 384Mi
+sidecar memory limit. The Cluster is `db`, and its one Pod is `db-1`.
+
+Step 16c is the healthy start. The base backup `base-1` is `completed`, the
+`ContinuousArchiving` condition is `True`, and the Secret has no labels. Both
+Pods have zero restarts.
+
+Step 16d sets the access key to a value the store does not accept. The script
+waits 15 s, longer than the sidecar's 10 s Secret cache, then creates a
+table and switches WAL so that a segment is ready to archive. `sql` is the
+lab's `psql` helper.
+
+```bash
+kubectl -n "$NS" patch secret garage-credentials -p '{"stringData":{"ACCESS_SECRET_KEY":"wrong-on-purpose"}}'
+sql "CREATE TABLE after_change (id int)"
+sql "SELECT pg_switch_wal() IS NOT NULL AS switched"
+```
+
+```bash
+kubectl -n "$NS" get cluster db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.type}={.status} {.reason}{"\n"}{.message}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+```
+ContinuousArchiving=False ContinuousArchivingFailing
+rpc error: code = Unknown desc = unexpected failure invoking barman-cloud-wal-archive: exit status 4
+```
+
+The message gives an exit status and no cause. The Pod does not change. It is
+still `2/2 Running`:
+
+```bash
+kubectl -n "$NS" get pods
+```
+
+<!-- gate: output -->
+```
+NAME   READY   STATUS    RESTARTS   AGE
+db-1   2/2     Running   0          55s
+```
+
+Step 16e reads the reason from the plugin sidecar. The `sidecar_log` helper
+runs `kubectl logs db-1 -c plugin-barman-cloud` from a given time, keeps the
+error lines and prints their fields with `|` between them. `$SINCE` is the
+time just before the patch.
+
+```bash
+sidecar_log "$SINCE" | tail -n 4 | cut -c1-400
+```
+
+<!-- gate: output -->
+```
+error | - | Error while handling GRPC request | unexpected failure invoking barman-cloud-wal-archive: exit status 4
+info | barman-cloud-wal-archive | 2026-12-22 21:59:44,865 [104] ERROR: Barman cloud WAL archiver exception: An error occurred (AccessDenied) when calling the PutObject operation: Forbidden: Invalid signature | 
+error | - | Error invoking barman-cloud-wal-archive | exit status 4
+error | - | Error while handling GRPC request | unexpected failure invoking barman-cloud-wal-archive: exit status 4
+```
+
+The object store's log has the same refusal, one line of which is:
+
+```bash
+docker logs --since "$SINCE" "$GARAGE" 2>&1 | grep -iE '403|forbidden|signature' | tail -n 3 | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-300
+```
+
+<!-- gate: output -->
+```
+2026-12-22T21:59:43.495864Z  INFO garage_api_common::generic_server: error 403 Forbidden, Forbidden: Invalid signature in response to <ip>:38262 (key GK<key-id>) PUT /backups/db/wals/0000000100000000/000000010000000000000005.gz
+# ...
+```
+
+A real store may word a refusal differently. This lab changed only the secret
+key, not the key ID, the bucket or its permissions, so the refusal is a
+signature mismatch and nothing else.
+
+Step 16f asks for a base backup while the key is still wrong. The lab's
+`backup_yaml` helper prints this manifest, with the name you pass it:
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata: {name: wrong-key, namespace: p08-07-teach}
+spec:
+  cluster: {name: db}
+  method: plugin
+  pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
+```
+
+`$SINCE_B` is the time just before the apply.
+
+```bash
+backup_yaml wrong-key | kubectl apply -f -
+kubectl -n "$NS" get backup wrong-key -o jsonpath='phase={.status.phase}{"\n"}error={.status.error}{"\n"}' | cut -c1-400
+```
+
+<!-- gate: output -->
+```
+phase=failed
+error=rpc error: code = Unknown desc = exit status 1
+```
+
+```bash
+sidecar_log "$SINCE_B" | grep -i 'barman-cloud-backup' | grep -E 'ERROR|AccessDenied|403' | tail -n 3 | cut -c1-400
+```
+
+<!-- gate: output -->
+```
+info | barman-cloud-backup | 2026-12-22 21:59:52,385 [108] ERROR: Backup failed uploading data (An error occurred (AccessDenied) when calling the PutObject operation: Forbidden: Invalid signature) | 
+info | barman-cloud-backup | 2026-12-22 21:59:52,390 [108] ERROR: Backup failed uploading backup.info file (An error occurred (AccessDenied) when calling the PutObject operation: Forbidden: Invalid signature) | 
+```
+
+The Backup says `exit status 1` and nothing more. The sidecar log names the
+uploads that failed. Read the sidecar, not the Backup status, for the reason.
+
+Step 16g puts the right key back. Use the value you stored when you created
+the Secret. The lab keeps it in `$GSECRET`.
+
+```bash
+kubectl -n "$NS" patch secret garage-credentials -p "{\"stringData\":{\"ACCESS_SECRET_KEY\":\"$GSECRET\"}}"
+```
+
+The script then reports `archiving had resumed by itself 56.6 seconds after
+the Secret was corrected`. The condition is back to `True`:
+
+```bash
+kubectl -n "$NS" get cluster db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.type}={.status} {.reason}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+```
+ContinuousArchiving=True ContinuousArchivingSuccess
+```
+
+No restart, reload or forced WAL switch was needed. The sidecar caches Secrets
+for 10 s and then reads the new value ([client.go][pl-cache]). PostgreSQL's
+archiver tries a failed segment 3 times, then waits for its next wake-up, at
+most 60 s later ([pgarch.c][pgarch]). The lab did not record which attempt
+succeeded, or how the 56.6 s divides between these waits.
+
+Step 16h takes a new base backup with the right key and checks the Pods.
+
+```bash
+backup_yaml fixed-1 | kubectl apply -f -
+kubectl -n "$NS" get backup -o custom-columns=NAME:.metadata.name,PHASE:.status.phase
+```
+
+<!-- gate: output -->
+```
+NAME        PHASE
+base-1      completed
+fixed-1     completed
+wrong-key   failed
+```
+
+```bash
+pods
+```
+
+<!-- gate: output -->
+```
+db-1 uid=8442bd8c-f77d-4edc-84be-8fa13d278aed restarts=0 sidecar_restarts=0
+plugin uid=4dfa152b-df18-4e97-b0f7-50017e153278 restarts=0
+```
+
+The `wrong-key` Backup is still `failed`, and the lab did not retry it. The
+script compares the two `pods` lines with those it saved in step 16c, and
+prints:
+
+<!-- gate: output -->
+```
+Pod UIDs and restart counts are unchanged
+```
+
+Step 16i reads the sidecar's memory from its container's cgroup on the kind
+node.
+
+```bash
+CID=$(kubectl -n "$NS" get pod db-1 -o jsonpath='{.status.initContainerStatuses[?(@.name=="plugin-barman-cloud")].containerID}' | sed 's|.*//||')
+docker exec "$NODE" sh -c 'cd "$(find /sys/fs/cgroup -type d -name "*$1*" | head -n 1)" && echo "sidecar memory.peak $(cat memory.peak) memory.max $(cat memory.max)" && grep oom_kill memory.events' sh "$CID"
+```
+
+<!-- gate: output -->
+```
+sidecar memory.peak 216920064 memory.max 402653184
+oom_kill 0
+```
+
+The peak is 216920064 bytes, about 207 MiB, and it includes page cache. The
+limit is 384 MiB. `oom_kill 0` says the kernel killed nothing.
+
+Not tested here: a new key pair, and `kubectl cnpg reload`. The plugin's
+object store page says the `cnpg.io/reload` label, and the reload command,
+reload a Secret for the instances. A TODO in that source asks whether this
+also applies to the plugin ([object stores][pl-objstore]). This lab added no
+label and ran no reload.
+
 ### Step 17: an offline major upgrade from PostgreSQL 16 to 18
 
 This is how the pinned release, CloudNativePG 1.31.0, does a major upgrade
@@ -3114,6 +3336,16 @@ the evidence is.
   latency, a `preferred` Cluster whose primary fails, and a network partition
   between nodes. See the [replication page][cnpg-repl] and the
   [failover page][failover].
+- **Other wrong-Secret cases.** Steps 16c to 16i tried only a wrong secret
+  access key, on one instance. A wrong access key ID and a key without
+  permission were not tried, so their error wording is not recorded. A
+  rotation to a new key pair was not tried: the lab put the original key back.
+  Neither `kubectl cnpg reload` nor the `cnpg.io/reload` label was needed or
+  tried, and the plugin's [object stores page][pl-objstore] carries an open
+  TODO on whether they apply to the plugin. No backup was requested within the
+  10 s cache window after the fix. A two-instance Cluster with this fault was
+  not run.
+- **Why the 192Mi backups failed.** No OOMKilled reason was captured.
 
 ## How it works under the hood
 
@@ -3389,6 +3621,8 @@ kubectl cnpg destroy CLUSTER INSTANCE
 kubectl -n cnpg-system rollout status deploy/barman-cloud
 # Check that the cert-manager API is ready
 cmctl check api
+# Why archiving or a backup fails: read the plugin sidecar
+kubectl -n NS logs PRIMARY -c plugin-barman-cloud
 ```
 
 The synchronous replication commands of steps 13b to 13k follow. `NS`,
@@ -3570,6 +3804,17 @@ going through. An insert that errored for the client can still be on the new
 primary, as the extra row in step 13h shows, so give each write a key and let
 the client retry safely.
 
+**11. Archiving fails after you change the backup Secret, and the condition
+says `exit status 4`. Where is the reason, and what must you restart?**
+
+The reason is in the plugin sidecar's log, which `kubectl -n NS logs PRIMARY
+-c plugin-barman-cloud` prints. In the lab it read `Forbidden: Invalid
+signature`. Correct the Secret. Nothing needs a restart: the sidecar caches
+Secrets for 10 s, and PostgreSQL's archiver retries and then waits. Archiving
+came back 56.6 s after the fix in the lab. The failed Backup stayed `failed`,
+so take a new backup. While the key is wrong nothing reaches the archive, so
+the recovery point stops moving.
+
 ## Further reading
 
 - [Backup][native], the plugin and ScheduledBackup options.
@@ -3600,6 +3845,10 @@ the client retry safely.
 - [06.07 SLOs and error budgets][c0607], objectives for backup age and
   recovery time.
 - [06.08 Platform alerting and Prometheus at scale][c0608], the alert path and its cost.
+- [Plugin troubleshooting][pl-trouble], the sidecar log and what a 403 means.
+- [PostgreSQL archiver][pgarch], `pgarch.c` at REL_16_6: the retries and the
+  wake-up interval.
+- [Plugin Secret cache][pl-cache], `client.go` at v0.16.0: the 10 s TTL.
 
 [rel-notes]: https://cloudnative-pg.io/docs/1.31/release_notes/v1.31/
 [plugin]: https://github.com/cloudnative-pg/plugin-barman-cloud
@@ -3656,3 +3905,12 @@ the client retry safely.
 [c0206]: ../02-networking/06-network-policies.md
 [c0503]: ../05-security/03-supply-chain.md
 [c0507]: ../05-security/07-admission-control-and-policy-as-code.md
+[pl-trouble]: https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/web/docs/troubleshooting.md
+[pl-objstore]: https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/web/docs/object_stores.md
+[pl-cache]: https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/internal/cnpgi/instance/internal/client/client.go
+[pgarch]: https://github.com/postgres/postgres/blob/REL_16_6/src/backend/postmaster/pgarch.c
+[link-13]: ../examples/security-lab/labs/08-07-teach.sh
+[run-teach]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51180249580
+[run-192a]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51177588012
+[run-192b]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51178731481
+[run-192c]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51176620307
