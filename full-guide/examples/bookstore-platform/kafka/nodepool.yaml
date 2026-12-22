@@ -27,11 +27,13 @@ metadata:
     app.kubernetes.io/part-of: bookstore-platform
     bookstore-platform.example.com/component: event-bus
 spec:
-  # Combined node — both broker and controller roles in the same Pod.
-  # KRaft supports this; production with >3 brokers often splits them
-  # (separate controller-only pool + broker-only pool) for blast-radius
-  # isolation. 3 combined nodes is the smallest production-shape that
-  # survives one node loss without data loss.
+  # Combined node: both broker and controller roles in the same Pod.
+  # KRaft supports this, and it keeps the lab small. Strimzi's deployment
+  # guide says a typical production environment uses dedicated broker and
+  # controller nodes (a controller-only pool and a broker-only pool), and
+  # keeps dual-role nodes for development or testing. With three combined
+  # nodes, two stopped nodes take the controller quorum with them (ch.13.06
+  # step 8j).
   roles:
     - broker
     - controller

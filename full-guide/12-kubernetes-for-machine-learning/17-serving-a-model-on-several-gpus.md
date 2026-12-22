@@ -2113,10 +2113,12 @@ None of the following was run. No output from them appears above.
   page][x-nccl-perf].
 - **Training parallelism and its arithmetic.** FSDP and ZeRO sharding,
   sequence and expert parallelism, bytes on the wire per training step, and
-  training memory and MFU sizing were not run and are not taught here. The
-  upstream sources are the [ZeRO paper][x-zero], the [PyTorch FSDP
-  paper][x-fsdp], the [sequence-parallelism paper][x-seqpar] and the
-  [GShard paper][x-gshard] for expert parallelism.
+  training memory and MFU sizing were not run here and are not taught here;
+  [12.22][c1222] teaches the
+  arithmetic and checks it with calculators. The upstream sources are the
+  [ZeRO paper][x-zero], the [PyTorch FSDP paper][x-fsdp], the
+  [sequence-parallelism paper][x-seqpar] and the [GShard paper][x-gshard] for
+  expert parallelism.
 - **The RDMA device plugins and network operators.** The SR-IOV and RDMA
   device plugins, the NVIDIA Network Operator and the AWS Elastic Fabric
   Adapter were neither run nor taught here. No `rdma/hca` resource was
@@ -2125,11 +2127,13 @@ None of the following was run. No output from them appears above.
   [Network Operator docs][x-netop] and the [EFA page for EKS][x-efa].
 - **`hostNetwork` and locked memory.** Admission of a Pod that uses
   `hostNetwork` or raises the locked-memory limit for RDMA was not run here.
-  The `IPC_LOCK` capability is cited above and nothing more.
+  The `IPC_LOCK` capability is cited above and nothing more. [12.22][c1222-rdma]
+  runs that admission, against a resource it advertises by hand.
 - **NCCL environment variables and the topology dump.** The variables that
   steer NCCL, and `nvidia-smi topo -m` to read how the cards connect, were
   not run. The upstream source is the [NCCL environment variables
-  page][x-nccl-env].
+  page][x-nccl-env]. [12.22][c1222-nccl] tabulates the variables from that page,
+  and it does not run them either.
 - **RoCE prerequisites.** What a RoCE fabric needs before RDMA works, such as
   the GID index NCCL uses, was neither run nor taught here. The
   `NCCL_IB_GID_INDEX` entry on the [NCCL environment variables
@@ -2526,3 +2530,7 @@ Checklist before a multi-GPU replica is applied:
 [x-arxiv-2411-02355]: https://arxiv.org/abs/2411.02355
 [x-platforms-cpu-py-lines-3]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/platforms/cpu.py#L357-L361
 [x-assign-memory-resources-]: https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/
+
+[c1222]: 22-collectives-parallelism-and-the-gpu-fabric.md
+[c1222-rdma]: 22-collectives-parallelism-and-the-gpu-fabric.md#the-pod-side-of-rdma
+[c1222-nccl]: 22-collectives-parallelism-and-the-gpu-fabric.md#nccl-variables-that-matter

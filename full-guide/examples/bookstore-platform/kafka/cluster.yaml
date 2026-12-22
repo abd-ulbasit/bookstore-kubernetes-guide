@@ -25,7 +25,12 @@
 #   WITHOUT Strimzi installed a client dry-run prints:
 #     no matches for kind "Kafka" in version "kafka.strimzi.io/v1beta2"
 #   EXPECTED. Install Strimzi first (ch.13.05 Hands-on §1 — pinned-Helm
-#   `strimzi/strimzi-kafka-operator --version 0.40.0` into `kafka-system` ns).
+#   `strimzi/strimzi-kafka-operator --version 1.4.0` into `kafka-system` ns).
+#
+# !!! WRITTEN FOR STRIMZI 0.40.0 (v1beta2, Kafka 3.7.0)
+#   Strimzi 1.x serves only `kafka.strimzi.io/v1`, and 1.4.0 runs Kafka 4.3.2.
+#   Change those two strings as ch.13.05 step 2 shows. The file is left as
+#   written because the ch.13.06 lab dry-runs it unchanged to show the refusal.
 #
 # PSA — the broker Pods land in `kafka-system`, which is labelled `baseline`
 # (ch.13.05 step 1) because the Connect build runs as root. The broker

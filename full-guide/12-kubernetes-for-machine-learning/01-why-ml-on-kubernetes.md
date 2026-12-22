@@ -474,7 +474,8 @@ adds its own tree.
   an umbrella of CRDs/operators for ML on Kubernetes (training operators,
   pipelines, notebooks, KServe); you adopt *pieces*, not the monolith.
   **Ray** is a distributed-compute framework with a Kubernetes operator
-  (KubeRay) for training/tuning/serving as Ray clusters. **KServe** is the
+  (KubeRay) for training/tuning/serving as Ray clusters ([12.23][c1223] runs
+  one). **KServe** is the
   CRD-based model-serving layer (scale-to-zero, canary, multi-framework): the
   ML-specialised version of the Deployment+HPA serving you already know.
   **Kueue** and **Volcano** are the batch/gang schedulers that make training
@@ -639,3 +640,5 @@ Checklist (before any ML workload lands):
   project overview <https://www.kubeflow.org/docs/started/introduction/>, and
   the cloud-native MLOps framing in the CNCF/cloud-native ML landscape
   <https://landscape.cncf.io/> (the "machine learning" category).
+
+[c1223]: 23-ray-on-kubernetes.md
