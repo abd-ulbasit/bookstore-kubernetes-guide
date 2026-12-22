@@ -855,3 +855,20 @@ exceptions:
     upstream: https://github.com/moby/buildkit/blob/v0.35.2/examples/kubernetes/pod.rootless.yaml
     chapter: 07-delivery/09-ci-engines-jenkins-and-gitlab.md
     expires: 2027-11-30
+  - namespace: p07-09-old
+    level: privileged
+    reason: >-
+      A probe namespace of the 07.09 lab, not a place for workloads. Step 11
+      creates it already labelled enforce=privileged, before the admission
+      policy exists, so that the lab can show that the namespaces policy still
+      admits an update to a namespace that was privileged beforehand (the probe
+      ns-update-old-privileged). A new namespace with that label is refused. It
+      holds no Pods, it exists only during step 11, and the lab deletes it when
+      it ends. It carries no audit or warn label, so it takes the cluster's
+      default for those, which is restricted in the lab. The namespace is
+      registered like every other one above restricted, because a lab that
+      kept a privileged namespace out of the registry would teach readers to
+      do the same.
+    upstream: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+    chapter: 07-delivery/09-ci-engines-jenkins-and-gitlab.md
+    expires: 2027-11-30
