@@ -1214,6 +1214,21 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A server dry run on Kubernetes 1.37 accepts the field and refuses other
   values, and with the field set all three replicas schedule on the two
   workers. The renders still hold: Helm 49, Kustomize 45, 49 and 48.
+- Code-scanning triage of the 2,160 alerts open on 2026-12-22. Vulnerable Go,
+  npm and `mkdocs-material` versions are bumped, the Python bases move to
+  current digests, the job cleaner drops pip, and the platform `orders` and
+  `payments-worker` images move to `distroless/static-debian13`. Some platform
+  roles are narrower, the Karpenter smoke test has its own restricted
+  namespace, and the single-region and multi-region EKS trees have no default
+  public range (you give your own; `0.0.0.0/0` needs an explicit opt-in that
+  production refuses) and turn VPC flow logs on for production. Findings kept
+  by design or with no fix are in `.trivyignore.yaml`. The Security tab now
+  gets CRITICAL and HIGH only, without the accepted findings and without
+  unfixed image findings; the complete results are run artifacts. Local scans
+  predict 10 open alerts after the next run on `main`: six for `mlflow`
+  3.17.2, which waits for new recordings of the 18.04 and 12.08 labs, and four
+  from the retired tfsec job. `SECURITY-SCAN.md` has the numbers and what is
+  still open.
 
 ## [1.0.0] — 2026-05-23
 
