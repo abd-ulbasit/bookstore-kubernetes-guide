@@ -72,9 +72,21 @@ variable "cluster_endpoint_public_access" {
 }
 
 variable "cluster_endpoint_public_access_cidrs" {
-  description = "CIDRs allowed to reach the public EKS API endpoint for this region. 0.0.0.0/0 is wide-open and only acceptable for dev. Lock down to your office/VPN egress range for production."
+  description = "CIDRs allowed to reach the public EKS API endpoint for this region. No open default: the root module validates what it passes."
   type        = list(string)
-  default     = ["0.0.0.0/0"]
+  default     = []
+}
+
+variable "enable_vpc_flow_logs" {
+  description = "Send VPC Flow Logs to CloudWatch Logs. null turns them on when common_tags.Environment is prod or production."
+  type        = bool
+  default     = null
+}
+
+variable "vpc_flow_log_retention_in_days" {
+  description = "Days to keep VPC Flow Logs in CloudWatch Logs."
+  type        = number
+  default     = 30
 }
 
 data "aws_availability_zones" "available" {
@@ -97,6 +109,10 @@ locals {
 ################################################################################
 # VPC
 ################################################################################
+locals {
+  enable_vpc_flow_logs = coalesce(var.enable_vpc_flow_logs, contains(["prod", "production"], lower(lookup(var.common_tags, "Environment", ""))))
+}
+
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
   version = "~> 5.19"
@@ -114,6 +130,13 @@ module "vpc" {
 
   enable_dns_hostnames = true
   enable_dns_support   = true
+
+  # Flow logs record the addresses, ports and accept/reject verdict of the
+  # traffic in the VPC. On by default for a region tagged prod or production.
+  enable_flow_log                                 = local.enable_vpc_flow_logs
+  create_flow_log_cloudwatch_log_group            = local.enable_vpc_flow_logs
+  create_flow_log_cloudwatch_iam_role             = local.enable_vpc_flow_logs
+  flow_log_cloudwatch_log_group_retention_in_days = var.vpc_flow_log_retention_in_days
 
   public_subnet_tags = {
     "kubernetes.io/role/elb"                    = "1"

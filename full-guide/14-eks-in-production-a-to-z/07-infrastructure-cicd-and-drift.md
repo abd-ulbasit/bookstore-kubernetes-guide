@@ -212,7 +212,7 @@ apply prevents three hours of incident recovery.
 | An unreviewed change is applied | Apply the saved plan from `plan-main`, behind `production` reviewers | |
 | Plan output or artifacts expose account data | Plan text goes to a file; private repository; one-day artifact retention | |
 | A console or out-of-band change goes unnoticed | Nightly `plan -refresh-only`, then CloudTrail | |
-| Misconfigured Terraform is merged | Not enforced by this pipeline. It runs no IaC scanner. A blocking scanner fails on the tree's CRITICAL `trivy config` findings (for example a public API CIDR and unrestricted egress), so accept those with reasons before you add one | A by-hand `trivy config` run, with the same flags a pipeline step would use: [10.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md). [05.03](../05-security/03-supply-chain.md) lints Kubernetes manifests only. [10.07][p10-07] runs Trivy and Checkov on a weak fixture, in a lab, not on a pull request |
+| Misconfigured Terraform is merged | Not enforced by this pipeline. It runs no IaC scanner. A blocking scanner fails on the tree's CRITICAL `trivy config` findings (for example a public API endpoint and unrestricted egress), so accept those with reasons before you add one | A by-hand `trivy config` run, with the same flags a pipeline step would use: [10.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md). [05.03](../05-security/03-supply-chain.md) lints Kubernetes manifests only. [10.07][p10-07] runs Trivy and Checkov on a weak fixture, in a lab, not on a pull request |
 | A pipeline action is swapped for another version | Actions pinned by full commit SHA | [14.12](./12-supply-chain-security.md) |
 | A plan that breaks policy is applied | Not enforced by this pipeline. It runs no policy check on the saved plan. [05.07](../05-security/07-admission-control-and-policy-as-code.md) runs Conftest on a committed example plan file, and the Bookstore pipeline runs that file in CI ([07.03](../07-delivery/03-cicd-pipeline.md)); neither is a plan of this tree | [05.07](../05-security/07-admission-control-and-policy-as-code.md). [10.07][p10-07] writes a jq guardrail over a saved plan's JSON, run by the lab, not on a pull request |
 
@@ -508,8 +508,8 @@ deployment branch rule to admit that form, then confirm with a PR from a fork
 that the fork cannot obtain the plan role. Until both checks pass, do not
 let outside contributors open PRs that reach the plan job.
 
-Then two repository variables. Each is the role a job assumes *and* a
-Terraform input: the workflow's `env:` block passes both ARNs to
+Then two repository variables for the roles. Each is the role a job assumes
+*and* a Terraform input: the workflow's `env:` block passes both ARNs to
 `eks.tf` (as `terraform_plan_role_arn` and `terraform_apply_role_arn`)
 together with `enable_cluster_creator_admin_permissions = false`.
 
@@ -523,7 +523,16 @@ gh variable set TF_PLAN_ROLE_ARN \
 gh variable set TF_APPLY_ROLE_ARN \
   -b "arn:aws:iam::<AWS_ACCOUNT_ID>:role/github-actions-terraform-apply"
 gh variable set AWS_REGION -b "<REGION>"
+# The addresses that may reach the public EKS API endpoint, as a JSON list.
+# There is no default: unset, the plan stops with a validation error.
+gh variable set TF_ENDPOINT_CIDRS -b '["203.0.113.7/32"]'
 ```
+
+The plan and apply jobs call the cluster API through the Helm and Kubernetes
+providers, so the runner's egress address must be inside that list.
+GitHub-hosted runners have no fixed address. Use a self-hosted runner inside
+the VPC, which lets you turn the public endpoint off, or a runner with a
+static address. None of this was run against a real account.
 
 If the cluster already exists and was applied in laptop mode *by the
 apply role*, rename its creator access entry in state before the first
@@ -1027,6 +1036,7 @@ env:                                 # eks.tf CI mode, same for every job
   TF_VAR_terraform_apply_role_arn: ${{ vars.TF_APPLY_ROLE_ARN }}
   TF_VAR_terraform_plan_role_arn: ${{ vars.TF_PLAN_ROLE_ARN }}
   TF_VAR_write_kubeconfig: 'false'
+  TF_VAR_cluster_endpoint_public_access_cidrs: ${{ vars.TF_ENDPOINT_CIDRS || '[]' }}
 
 jobs:
   plan-main:                         # read-only role, saved plan

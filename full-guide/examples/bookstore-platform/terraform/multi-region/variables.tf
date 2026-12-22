@@ -73,13 +73,60 @@ variable "tags" {
 }
 
 variable "cluster_endpoint_public_access" {
-  description = "Whether each region's EKS API server is reachable from the public internet. Defaults to true so kubeconfig works from operator laptops; flip to false for production and rely on a bastion/VPN."
+  description = "Whether each region's EKS API server is reachable from the public internet. Defaults to true so kubeconfig works from operator laptops, limited to cluster_endpoint_public_access_cidrs; flip to false for production and rely on a bastion/VPN."
   type        = bool
   default     = true
 }
 
 variable "cluster_endpoint_public_access_cidrs" {
-  description = "CIDRs allowed to reach the public EKS API endpoint in every region. 0.0.0.0/0 is wide-open and only acceptable for dev. Lock down to your office/VPN egress range for production."
+  description = "CIDRs allowed to reach the public EKS API endpoint in every region. There is no default: give your own egress range, for example [\"203.0.113.7/32\"]. A range that covers every address (0.0.0.0/0, ::/0) is refused unless allow_public_endpoint_from_any_address is true."
   type        = list(string)
-  default     = ["0.0.0.0/0"]
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.cluster_endpoint_public_access_cidrs : can(cidrhost(c, 0))])
+    error_message = "Every entry must be a valid CIDR block, such as 203.0.113.7/32."
+  }
+
+  validation {
+    condition     = !var.cluster_endpoint_public_access || length(var.cluster_endpoint_public_access_cidrs) > 0
+    error_message = "The public EKS endpoint needs your own range. Set cluster_endpoint_public_access_cidrs, for example [\"203.0.113.7/32\"], or set cluster_endpoint_public_access = false."
+  }
+
+  validation {
+    condition = (
+      var.allow_public_endpoint_from_any_address ||
+      alltrue([for c in var.cluster_endpoint_public_access_cidrs : !endswith(c, "/0")])
+    )
+    error_message = "0.0.0.0/0 and ::/0 open the API server to every address. Give a narrower range, or set allow_public_endpoint_from_any_address = true and accept that."
+  }
+
+  # A stack tagged prod or production refuses the open range even with the
+  # override above set.
+  validation {
+    condition = !(
+      var.cluster_endpoint_public_access &&
+      anytrue([for c in var.cluster_endpoint_public_access_cidrs : endswith(c, "/0")]) &&
+      contains(["prod", "production"], lower(lookup(var.tags, "Environment", "")))
+    )
+    error_message = "tags.Environment is prod/production but the public EKS endpoint is open to every address. Set cluster_endpoint_public_access = false, or narrow cluster_endpoint_public_access_cidrs to your VPN/office egress ranges."
+  }
+}
+
+variable "allow_public_endpoint_from_any_address" {
+  description = "Lets cluster_endpoint_public_access_cidrs hold 0.0.0.0/0 or ::/0, which puts the API server in front of the whole internet. Leave it false. It has no effect on a stack tagged prod or production."
+  type        = bool
+  default     = false
+}
+
+variable "enable_vpc_flow_logs" {
+  description = "Send VPC Flow Logs to CloudWatch Logs in every region. null (the default) turns them on when tags.Environment is prod or production. They cost money per gigabyte of log data: $0.67/GB in ap-south-1 for the first 10 TB a month (AWS price list published 2026-12-17), plus storage."
+  type        = bool
+  default     = null
+}
+
+variable "vpc_flow_log_retention_in_days" {
+  description = "Days to keep VPC Flow Logs in CloudWatch Logs. Must be a retention value CloudWatch accepts, such as 30, 90 or 365."
+  type        = number
+  default     = 30
 }

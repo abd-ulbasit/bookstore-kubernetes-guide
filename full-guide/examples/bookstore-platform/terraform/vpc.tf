@@ -13,6 +13,10 @@
 # errors. Keep these in lockstep with eks.tf + karpenter-pools.tf.
 ################################################################################
 
+locals {
+  enable_vpc_flow_logs = coalesce(var.enable_vpc_flow_logs, contains(["prod", "production"], lower(lookup(var.tags, "Environment", ""))))
+}
+
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
   version = "~> 5.19"
@@ -31,6 +35,13 @@ module "vpc" {
 
   enable_dns_hostnames = true
   enable_dns_support   = true
+
+  # Flow logs record the addresses, ports and accept/reject verdict of the
+  # traffic in the VPC. On by default for a stack tagged prod or production.
+  enable_flow_log                                 = local.enable_vpc_flow_logs
+  create_flow_log_cloudwatch_log_group            = local.enable_vpc_flow_logs
+  create_flow_log_cloudwatch_iam_role             = local.enable_vpc_flow_logs
+  flow_log_cloudwatch_log_group_retention_in_days = var.vpc_flow_log_retention_in_days
 
   # LB controller subnet discovery. Both 0/1 and "true"/"false" tag values are
   # honored by the controller; the integer form is the documented canonical.

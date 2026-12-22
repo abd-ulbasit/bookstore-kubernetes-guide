@@ -56,28 +56,50 @@ variable "single_nat_gateway" {
 }
 
 variable "cluster_endpoint_public_access" {
-  description = "Allow the EKS API server to be reached from the public internet. True for dev so the operator's laptop can `kubectl`; in production, set to false (or scope cluster_endpoint_public_access_cidrs) and use a bastion or VPN."
+  description = "Give the EKS API server a public endpoint, limited to cluster_endpoint_public_access_cidrs. True for dev so the operator's laptop can `kubectl`; in production, set to false and use a bastion or VPN."
   type        = bool
   default     = true
 }
 
 variable "cluster_endpoint_public_access_cidrs" {
-  description = "CIDRs allowed to reach the public EKS API endpoint. 0.0.0.0/0 is wide-open and only acceptable for dev. Lock down to your office/VPN egress range for production. A validation refuses 0.0.0.0/0 on a public endpoint when tags.Environment is prod or production."
+  description = "CIDRs allowed to reach the public EKS API endpoint. There is no default: give your own egress range, for example [\"203.0.113.7/32\"]. A range that covers every address (0.0.0.0/0, ::/0) is refused unless allow_public_endpoint_from_any_address is true."
   type        = list(string)
-  default     = ["0.0.0.0/0"]
+  default     = []
 
-  # The open default is a DEV convenience (SECURITY-SCAN.md 2.1 accepts it
-  # as such). This turns "the chapter teaches the production override" into
-  # something the plan enforces: tag the stack as prod and the open
-  # endpoint stops planning.
+  validation {
+    condition     = alltrue([for c in var.cluster_endpoint_public_access_cidrs : can(cidrhost(c, 0))])
+    error_message = "Every entry must be a valid CIDR block, such as 203.0.113.7/32."
+  }
+
+  validation {
+    condition     = !var.cluster_endpoint_public_access || length(var.cluster_endpoint_public_access_cidrs) > 0
+    error_message = "The public EKS endpoint needs your own range. Set cluster_endpoint_public_access_cidrs, for example [\"203.0.113.7/32\"], or set cluster_endpoint_public_access = false."
+  }
+
+  validation {
+    condition = (
+      var.allow_public_endpoint_from_any_address ||
+      alltrue([for c in var.cluster_endpoint_public_access_cidrs : !endswith(c, "/0")])
+    )
+    error_message = "0.0.0.0/0 and ::/0 open the API server to every address. Give a narrower range, or set allow_public_endpoint_from_any_address = true and accept that."
+  }
+
+  # A stack tagged prod or production refuses the open range even with the
+  # override above set.
   validation {
     condition = !(
       var.cluster_endpoint_public_access &&
-      contains(var.cluster_endpoint_public_access_cidrs, "0.0.0.0/0") &&
+      anytrue([for c in var.cluster_endpoint_public_access_cidrs : endswith(c, "/0")]) &&
       contains(["prod", "production"], lower(lookup(var.tags, "Environment", "")))
     )
-    error_message = "tags.Environment is prod/production but the public EKS endpoint is open to 0.0.0.0/0. Set cluster_endpoint_public_access = false, or narrow cluster_endpoint_public_access_cidrs to your VPN/office egress ranges."
+    error_message = "tags.Environment is prod/production but the public EKS endpoint is open to every address. Set cluster_endpoint_public_access = false, or narrow cluster_endpoint_public_access_cidrs to your VPN/office egress ranges."
   }
+}
+
+variable "allow_public_endpoint_from_any_address" {
+  description = "Lets cluster_endpoint_public_access_cidrs hold 0.0.0.0/0 or ::/0, which puts the API server in front of the whole internet. Leave it false. It has no effect on a stack tagged prod or production."
+  type        = bool
+  default     = false
 }
 
 variable "enable_cluster_creator_admin_permissions" {
@@ -504,4 +526,20 @@ variable "eso_chart_version" {
   description = "External Secrets Operator Helm chart version (external-secrets/external-secrets). Pinned to 0.10.7, with ESO controller image v0.10.7. The platform manifests use external-secrets.io/v1beta1. The 11.05 lab installs chart 2.12.0 and uses external-secrets.io/v1, so the two trees are on different versions and have not been reconciled."
   type        = string
   default     = "0.10.7"
+}
+
+################################################################################
+# VPC Flow Logs
+################################################################################
+
+variable "enable_vpc_flow_logs" {
+  description = "Send VPC Flow Logs to CloudWatch Logs. null (the default) turns them on when tags.Environment is prod or production. They cost money per gigabyte of log data: $0.67/GB in ap-south-1 for the first 10 TB a month (AWS price list published 2026-12-17), plus storage."
+  type        = bool
+  default     = null
+}
+
+variable "vpc_flow_log_retention_in_days" {
+  description = "Days to keep VPC Flow Logs in CloudWatch Logs. Must be a retention value CloudWatch accepts, such as 30, 90 or 365."
+  type        = number
+  default     = 30
 }

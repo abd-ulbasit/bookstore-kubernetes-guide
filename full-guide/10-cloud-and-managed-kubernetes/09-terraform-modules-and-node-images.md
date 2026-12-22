@@ -344,11 +344,13 @@ example. These are the changes that matter to a caller:
   }
 ```
 
-- **A private endpoint by default.** The multi-region copy defaulted
-  `cluster_endpoint_public_access` to `true` and the CIDR list to
-  `["0.0.0.0/0"]`, so a caller who took the defaults got an API server open to
-  the internet. Here the endpoint is private by default, and a caller who
-  turns the public endpoint on must also list the CIDRs that may reach it.
+- **A private endpoint by default.** The multi-region copy defaults
+  `cluster_endpoint_public_access` to `true`. When this module was copied
+  from it, the CIDR list also defaulted to `["0.0.0.0/0"]`, so a caller who
+  took the defaults got an API server open to the internet. (The multi-region
+  copy has no open default now: it asks the caller for a range.) Here the
+  endpoint is private by default, and a caller who turns the public endpoint
+  on must also list the CIDRs that may reach it.
   Flipping a default changes what every existing caller gets, so this copy
   starts a new line at `v1.0.0` instead of continuing the old one;
   [10.02][version-modules] says what a tag promises. These two validations sit
@@ -2710,8 +2712,8 @@ The checklist for a module before a tag is cut:
    <details><summary>Show answer</summary>
 
    A test that plans the module on a mock provider with the default in place.
-   The multi-region copy of the module had exactly this default, and the lab's
-   module turns it into a refusal: a `validation` block on the CIDR variable
+   The multi-region copy of the module once had exactly this default, and the
+   lab's module turns it into a refusal: a `validation` block on the CIDR variable
    rejects `0.0.0.0/0`, and the `open_world_cidr_is_refused` run uses
    `expect_failures` to prove it still does (step 4). The fix goes in
    `variables.tf`, so every caller gets the safe value and the refusal, not

@@ -33,9 +33,14 @@ vpc_cidr = "10.0.0.0/16"
 # production so a single-AZ NAT failure doesn't take down the cluster.
 single_nat_gateway = true
 
-# Endpoint exposure. Leave public + 0.0.0.0/0 for dev; lock down for prod.
-cluster_endpoint_public_access       = true
-cluster_endpoint_public_access_cidrs = ["0.0.0.0/0"]
+# REQUIRED: the addresses that may reach the public EKS API endpoint. There is
+# no default. Uncomment the line and put your own egress address in it (find it
+# with `curl https://checkip.amazonaws.com`), or export
+# TF_VAR_cluster_endpoint_public_access_cidrs instead. 203.0.113.7 is a
+# documentation address and reaches nothing. For production, set
+# cluster_endpoint_public_access = false.
+cluster_endpoint_public_access = true
+# cluster_endpoint_public_access_cidrs = ["203.0.113.7/32"]
 
 # System node group — tiny, hosts Karpenter / LB controller / CoreDNS / etc.
 # Application pods land on Karpenter-provisioned nodes.
