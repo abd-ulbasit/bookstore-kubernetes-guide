@@ -827,27 +827,30 @@ defers security depth, delivery, and day-2.
 
 **You'll be ready to:** deploy a multi-pod web app with persistent storage, expose it over HTTPS, and reason about why it's healthy or broken.
 
-### Path 2: GitOps end-to-end (~15 hours)
+### Path 2: GitOps end-to-end (~18 hours)
 
-How code reaches production via Git. Covers packaging, the GitOps loop, Flux as
-the second engine, previews and fleet upgrade waves, multi-environment
-promotion, progressive delivery, and the cloud-bootstrap variant.
+How code reaches production via Git. Covers packaging, the build side (image
+builds and CI engines), the GitOps loop, Flux as the second engine, previews
+and fleet upgrade waves, multi-environment promotion, progressive delivery, and
+the cloud-bootstrap variant.
 
 | # | Chapter | Why here |
 |---|---|---|
 | 1 | [07.01: Packaging with Helm](../07-delivery/01-packaging-helm.md) | Templated charts, the most common packaging |
 | 2 | [07.02: Packaging with Kustomize](../07-delivery/02-packaging-kustomize.md) | Overlay-based packaging; pairs naturally with GitOps |
 | 3 | [07.03: CI/CD pipeline](../07-delivery/03-cicd-pipeline.md) | The build/test/push side of the pipeline |
-| 4 | [07.04: GitOps with Argo CD](../07-delivery/04-gitops-argocd.md) | Argo CD pulls from Git, reconciles against cluster |
-| 5 | [07.05: Progressive delivery](../07-delivery/05-progressive-delivery.md) | Argo Rollouts: canary, blue-green, analysis |
-| 6 | [07.06: Flux in practice](../07-delivery/06-flux-in-practice.md) | The second pull engine: signed OCI artifacts, a HelmRelease that rolls back, tenant lockdown |
-| 7 | [07.07: Preview environments and fleet upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) | One ApplicationSet gives each pull request a fenced preview, then rolls a change through waves (the second part uses 11.06's cluster registration) |
-| 8 | [14.10: GitOps bootstrap on a fresh EKS cluster](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md) | The chicken-and-egg of bootstrapping Argo itself |
-| 9 | [15.01: The PR-to-production lifecycle](../15-day-to-day-production-ops/01-pr-to-production-lifecycle.md) | Where the GitOps loop fits in the daily PR cycle |
-| 10 | [15.04: Multi-environment promotion](../15-day-to-day-production-ops/04-multi-environment-promotion.md) | Promoting one artifact across dev/staging/prod |
-| 11 | [15.06: Progressive delivery in production](../15-day-to-day-production-ops/06-progressive-delivery-in-production.md) | Production-grade canaries with SLO-driven analysis |
-| 12 | [15.07: Rollback playbook](../15-day-to-day-production-ops/07-rollback-playbook.md) | When the canary fails: undo via Git |
-| 13 | [13.11: Backstage developer portal](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md) | Self-service GitOps for an internal team |
+| 4 | [07.08: Image builds and registry operations inside the cluster](../07-delivery/08-image-builds-and-registry-operations.md) | The build side of the pipeline with no Docker daemon: rootless builders, the registry cache and digests that survive a mirror
+| 5 | [07.09: CI engines on Kubernetes: Jenkins and GitLab CI](../07-delivery/09-ci-engines-jenkins-and-gitlab.md) | The same pipeline in two other engines, with agents as Pods held by the namespace and the ServiceAccount
+| 6 | [07.04: GitOps with Argo CD](../07-delivery/04-gitops-argocd.md) | Argo CD pulls from Git, reconciles against cluster |
+| 7 | [07.05: Progressive delivery](../07-delivery/05-progressive-delivery.md) | Argo Rollouts: canary, blue-green, analysis |
+| 8 | [07.06: Flux in practice](../07-delivery/06-flux-in-practice.md) | The second pull engine: signed OCI artifacts, a HelmRelease that rolls back, tenant lockdown |
+| 9 | [07.07: Preview environments and fleet upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) | One ApplicationSet gives each pull request a fenced preview, then rolls a change through waves (the second part uses 11.06's cluster registration) |
+| 10 | [14.10: GitOps bootstrap on a fresh EKS cluster](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md) | The chicken-and-egg of bootstrapping Argo itself |
+| 11 | [15.01: The PR-to-production lifecycle](../15-day-to-day-production-ops/01-pr-to-production-lifecycle.md) | Where the GitOps loop fits in the daily PR cycle |
+| 12 | [15.04: Multi-environment promotion](../15-day-to-day-production-ops/04-multi-environment-promotion.md) | Promoting one artifact across dev/staging/prod |
+| 13 | [15.06: Progressive delivery in production](../15-day-to-day-production-ops/06-progressive-delivery-in-production.md) | Production-grade canaries with SLO-driven analysis |
+| 14 | [15.07: Rollback playbook](../15-day-to-day-production-ops/07-rollback-playbook.md) | When the canary fails: undo via Git |
+| 15 | [13.11: Backstage developer portal](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md) | Self-service GitOps for an internal team |
 
 **You'll be ready to:** wire an app from `git push` to production with progressive rollout, automatic SLO-based rollback, and zero kubectl on the human side.
 
@@ -902,7 +905,7 @@ production.
 
 **You'll be ready to:** explain how identity, pod isolation, supply chain, kernel confinement, admission policy and detection compose, and show each control working on a lab cluster.
 
-### Path 5: Machine learning on Kubernetes (~45 hours)
+### Path 5: Machine learning on Kubernetes (~51 hours)
 
 The full ML-on-K8s arc. Read in order; later chapters assume the earlier ones.
 
@@ -929,12 +932,17 @@ The full ML-on-K8s arc. Read in order; later chapters assume the earlier ones.
 | 19 | [12.18: Releasing and metering an LLM service: gated rollouts, adapters and token budgets](../12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md) | Gated rollouts, LoRA adapters and per-tenant token budgets at the gateway |
 | 20 | [12.19: Planning an LLM serving fleet: capacity, cost, start-up, engines and disaggregation](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) | From knee, SLO and forecast to replicas, GPUs, nodes and a bill |
 | 21 | [12.20: Bringing a GPU node into service: drivers, toolkit, acceptance and sharing](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md) | A gate a new or repaired GPU node must pass before it takes work |
-| 22 | [14.09: ARM/Graviton on EKS](../14-eks-in-production-a-to-z/09-arm-graviton-on-eks.md) | Cost lever specific to large inference fleets |
-| 23 | [13.08: Real ML loop on bookstore-v2](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md) | The end-to-end capstone: train→registry→serve→drift→retrain |
+| 22 | [12.21: Training that survives failure: restarts, checkpoints and training goodput](../12-kubernetes-for-machine-learning/21-training-that-survives-failure.md) | JobSet restarts, a checkpoint that commits by rename, the Young and Daly interval, and training goodput
+| 23 | [12.22: Collectives, parallelism and the GPU fabric](../12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md) | The all-reduce arithmetic, what each parallelism shards and sends, MFU, and the Pod that asks for an RDMA device
+| 24 | [12.23: Ray on Kubernetes: KubeRay, RayJob, RayService and Kueue](../12-kubernetes-for-machine-learning/23-ray-on-kubernetes.md) | Ray inside a Kueue quota, a preempted RayJob, and a Serve application that survives a head kill
+| 25 | [12.24: Observing training and GPU efficiency](../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md) | Step time per rank tells a slow node, a slow network, a starved loader and a hang apart; alert on idle GPUs
+| 26 | [12.25: Placing and feeding large training jobs](../12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md) | Topology-aware gangs in Kueue, and a data path that keeps the GPUs fed
+| 27 | [14.09: ARM/Graviton on EKS](../14-eks-in-production-a-to-z/09-arm-graviton-on-eks.md) | Cost lever specific to large inference fleets |
+| 28 | [13.08: Real ML loop on bookstore-v2](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md) | The end-to-end capstone: train→registry→serve→drift→retrain |
 
-**You'll be ready to:** stand up a Kubeflow-style ML platform on K8s (train, serve, monitor drift, and re-train) and explain to a finance team where the money goes. You'll also be able to secure and run an LLM inference service (engine metrics, autoscaling, routing, gated rollouts, token budgets), plan its fleet and bring a GPU node into service.
+**You'll be ready to:** stand up a Kubeflow-style ML platform on K8s (train, serve, monitor drift, and re-train) and explain to a finance team where the money goes. You'll also be able to secure and run an LLM inference service (engine metrics, autoscaling, routing, gated rollouts, token budgets), plan its fleet and bring a GPU node into service. You'll also be able to keep a training run alive through failures, read its step time and idle GPUs, and place its gangs by topology.
 
-### Path 6: Day-2 operations (~14 hours)
+### Path 6: Day-2 operations (~16 hours)
 
 What an SRE or on-call engineer does once the platform is built. Reading is
 chronological: from "cluster exists" through "it caught fire at 3am."
@@ -946,18 +954,20 @@ chronological: from "cluster exists" through "it caught fire at 3am."
 | 3 | [08.03: Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) | The structured debugging approach |
 | 4 | [08.04: Multi-tenancy and namespaces](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) | Quota, isolation, the noisy-neighbor problem |
 | 5 | [08.05: Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) | Operating *operators*, not just writing them |
-| 6 | [11.07: Chaos engineering](../11-advanced-production-patterns/07-chaos-engineering.md) | Practiced failure beats unpracticed |
-| 7 | [13.12: Day-2 runbook + on-call + DR drill](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md) | The bookstore-v2 runbook (concrete worked example) |
-| 8 | [14.14: Backup and restore with Velero](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md) | Cloud-specific Velero (S3 + EBS snapshots) |
-| 9 | [14.17: Cross-region DR + 90-day runbook](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md) | The big-picture DR + production-readiness checklist |
-| 10 | [15.09: Hotfix workflow and breakglass](../15-day-to-day-production-ops/09-hotfix-workflow-and-breakglass.md) | When normal GitOps is too slow |
-| 11 | [15.10: Incident response & on-call](../15-day-to-day-production-ops/10-incident-response-and-on-call.md) | PagerDuty, severity, the IC role |
-| 12 | [15.11: Day-to-day production operations](../15-day-to-day-production-ops/11-day-to-day-production-ops.md) | The non-incident steady-state |
-| 13 | [15.12: Capstone: the first 90 days](../15-day-to-day-production-ops/12-capstone-first-90-days.md) | The 90-day plan to inherit a running platform |
+| 6 | [08.08: Automation scripts that are safe to run](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md) | The scripts you write for yourself on call: a dry run, a retry that respects rate limits, a Role with two verbs
+| 7 | [11.07: Chaos engineering](../11-advanced-production-patterns/07-chaos-engineering.md) | Practiced failure beats unpracticed |
+| 8 | [11.16: Partitions, pauses and fencing](../11-advanced-production-patterns/16-partitions-pauses-and-fencing.md) | Cut a quorum member off, pause a lease holder, and fence the stale write
+| 9 | [13.12: Day-2 runbook + on-call + DR drill](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md) | The bookstore-v2 runbook (concrete worked example) |
+| 10 | [14.14: Backup and restore with Velero](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md) | Cloud-specific Velero (S3 + EBS snapshots) |
+| 11 | [14.17: Cross-region DR + 90-day runbook](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md) | The big-picture DR + production-readiness checklist |
+| 12 | [15.09: Hotfix workflow and breakglass](../15-day-to-day-production-ops/09-hotfix-workflow-and-breakglass.md) | When normal GitOps is too slow |
+| 13 | [15.10: Incident response & on-call](../15-day-to-day-production-ops/10-incident-response-and-on-call.md) | PagerDuty, severity, the IC role |
+| 14 | [15.11: Day-to-day production operations](../15-day-to-day-production-ops/11-day-to-day-production-ops.md) | The non-incident steady-state |
+| 15 | [15.12: Capstone: the first 90 days](../15-day-to-day-production-ops/12-capstone-first-90-days.md) | The 90-day plan to inherit a running platform |
 
 **You'll be ready to:** be on-call for a production K8s platform, run a DR drill quarterly, and write postmortems that nobody hates.
 
-### Path 7: Cloud (AWS) specifically (~18 hours)
+### Path 7: Cloud (AWS) specifically (~22 hours)
 
 The full EKS-and-AWS arc. Skip Part 10 if you only care about AWS; Part 14 is
 AWS-specific top to bottom.
@@ -966,26 +976,30 @@ AWS-specific top to bottom.
 |---|---|---|
 | 1 | [10.01: The managed Kubernetes model](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md) | What "managed" actually means; cross-cloud baseline |
 | 2 | [10.02: Provisioning and infrastructure-as-code](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md) | Provider CLIs vs Terraform vs Cluster API trade-offs; remote state; node-group upgrades; teardown; state split, module pins and plan cost at scale |
-| 3 | [10.03: Cloud identity for workloads](../10-cloud-and-managed-kubernetes/03-cloud-identity.md) | IRSA / Workload Identity / AAD-pod-identity |
-| 4 | [10.04: Cloud networking and load balancing](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md) | NLB vs ALB; VPC-CNI; Cilium on cloud |
-| 5 | [10.05: Cloud storage and data](../10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md) | EBS vs EFS vs S3 + CSI drivers |
-| 6 | [10.06: Node autoscaling, cost & multi-cloud](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) | Karpenter on EKS specifically |
-| 7 | [14.01: Production-grade Terraform state](../14-eks-in-production-a-to-z/01-terraform-state-in-production.md) | The state-management story for IaC at scale |
-| 8 | [14.02: EKS cluster lifecycle](../14-eks-in-production-a-to-z/02-eks-cluster-lifecycle.md) | EKS upgrade choreography (control plane + nodes) |
-| 9 | [14.03: EKS add-on management discipline](../14-eks-in-production-a-to-z/03-eks-addon-management.md) | The matrix of EKS add-ons and how to version them |
-| 10 | [14.04: Storage classes & EBS in production](../14-eks-in-production-a-to-z/04-storage-classes-and-ebs.md) | Per-AZ EBS gotchas, gp3 sizing |
-| 11 | [14.07: Infrastructure CI/CD + drift detection](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) | Atlantis-style TF + drift alerts |
-| 12 | [14.08: VPC endpoints & egress economics](../14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md) | NAT is expensive; private endpoints aren't free |
-| 13 | [14.10: GitOps bootstrap on a fresh EKS cluster](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md) | Argo bootstrap pattern |
-| 14 | [14.11: Multi-region active-active: cloud reality](../14-eks-in-production-a-to-z/11-multi-region-active-active-cloud.md) | What multi-region actually costs and breaks |
-| 15 | [14.13: Runtime defense & container security](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md) | Falco + GuardDuty + the runtime story |
-| 16 | [14.15: Cilium / eBPF on EKS](../14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md) | Cilium chaining or replacing VPC-CNI |
-| 17 | [14.16: Developer experience for K8s teams](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md) | What "good DX" on EKS looks like |
-| 18 | [14.17: Cross-region DR + 90-day runbook](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md) | The full AWS production-readiness checklist |
+| 3 | [10.09: Terraform modules, the alternatives and node images, offline](../10-cloud-and-managed-kubernetes/09-terraform-modules-and-node-images.md) | Publish and test a module with no cloud account; the same tests under OpenTofu, and the same bucket and role in AWS CDK and Pulumi; the node image under it
+| 4 | [10.03: Cloud identity for workloads](../10-cloud-and-managed-kubernetes/03-cloud-identity.md) | IRSA / Workload Identity / AAD-pod-identity |
+| 5 | [10.04: Cloud networking and load balancing](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md) | NLB vs ALB; VPC-CNI; Cilium on cloud |
+| 6 | [10.05: Cloud storage and data](../10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md) | EBS vs EFS vs S3 + CSI drivers |
+| 7 | [10.06: Node autoscaling, cost & multi-cloud](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) | Karpenter on EKS specifically |
+| 8 | [14.01: Production-grade Terraform state](../14-eks-in-production-a-to-z/01-terraform-state-in-production.md) | The state-management story for IaC at scale |
+| 9 | [14.02: EKS cluster lifecycle](../14-eks-in-production-a-to-z/02-eks-cluster-lifecycle.md) | EKS upgrade choreography (control plane + nodes) |
+| 10 | [14.03: EKS add-on management discipline](../14-eks-in-production-a-to-z/03-eks-addon-management.md) | The matrix of EKS add-ons and how to version them |
+| 11 | [14.04: Storage classes & EBS in production](../14-eks-in-production-a-to-z/04-storage-classes-and-ebs.md) | Per-AZ EBS gotchas, gp3 sizing |
+| 12 | [14.07: Infrastructure CI/CD + drift detection](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) | Atlantis-style TF + drift alerts |
+| 13 | [14.08: VPC endpoints & egress economics](../14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md) | NAT is expensive; private endpoints aren't free |
+| 14 | [14.10: GitOps bootstrap on a fresh EKS cluster](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md) | Argo bootstrap pattern |
+| 15 | [14.11: Multi-region active-active: cloud reality](../14-eks-in-production-a-to-z/11-multi-region-active-active-cloud.md) | What multi-region actually costs and breaks |
+| 16 | [14.13: Runtime defense & container security](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md) | Falco + GuardDuty + the runtime story |
+| 17 | [14.15: Cilium / eBPF on EKS](../14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md) | Cilium chaining or replacing VPC-CNI |
+| 18 | [14.16: Developer experience for K8s teams](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md) | What "good DX" on EKS looks like |
+| 19 | [14.17: Cross-region DR + 90-day runbook](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md) | The full AWS production-readiness checklist |
+| 20 | [10.10: Cloud foundations under the cluster](../10-cloud-and-managed-kubernetes/10-cloud-foundations-accounts-access-and-addresses.md) | The account layout, cross-account roles, address plans and private paths that sit under the clusters; builds on 14.17's account baseline
+| 21 | [10.11: GKE operations for engineers who know EKS](../10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md) | Optional, for a second cloud: Autopilot, release channels and Gateway on GKE, mapped from EKS
+| 22 | [10.12: AKS for engineers who know EKS](../10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md) | Optional, for a second cloud: Azure CNI Overlay, Entra ID with Azure RBAC and node pools on AKS, mapped from EKS
 
 **You'll be ready to:** run a multi-region EKS platform end-to-end (Terraform → cluster → workloads → cost guardrails → DR) and explain every AWS line item on the bill.
 
-### Path 8: Platform engineering for an internal team (~14 hours)
+### Path 8: Platform engineering for an internal team (~21 hours)
 
 What "the platform team" actually builds for application teams. The
 golden-path / IDP story.
@@ -999,12 +1013,17 @@ golden-path / IDP story.
 | 5 | [11.14: Controller engineering and testing](../11-advanced-production-patterns/14-controller-engineering-and-testing.md) | Keep the controller behind that API correct, tested and upgradable |
 | 6 | [11.10: Platform engineering](../11-advanced-production-patterns/10-platform-engineering.md) | The framing chapter for the platform API chapters that follow: golden paths, paved roads |
 | 7 | [11.15: The platform API: compositions, kro and self-service inference](../11-advanced-production-patterns/15-platform-api-compositions-and-kro.md) | One request that expands to seven objects, built as a Crossplane composition and as a kro graph (its LocalQueue comes from 12.16) |
-| 8 | [13.02: Tenancy and Crossplane onboarding](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md) | Self-service tenant provisioning via Crossplane |
-| 9 | [13.11: Backstage developer portal](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md) | The UI on top of the platform |
-| 10 | [14.06: Cost guardrails](../14-eks-in-production-a-to-z/06-cost-guardrails.md) | Quotas and budget alerts are platform features |
-| 11 | [14.16: Developer experience for K8s teams](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md) | What "good DX" looks like; Skaffold/Tilt/Telepresence |
-| 12 | [15.01: The PR-to-production lifecycle](../15-day-to-day-production-ops/01-pr-to-production-lifecycle.md) | The user-visible interface of the platform |
-| 13 | [15.12: Capstone: the first 90 days](../15-day-to-day-production-ops/12-capstone-first-90-days.md) | What "platform success" looks like 90 days in |
+| 8 | [11.17: Controllers for external systems](../11-advanced-production-patterns/17-controllers-for-external-systems.md) | When the platform API fronts a cloud resource: the ID in status first, an idempotency key, adoption and drift
+| 9 | [11.18: A stateful operator: membership, quorum and upgrades](../11-advanced-production-patterns/18-a-stateful-operator.md) | When the platform runs a database for teams: one safe membership step at a time
+| 10 | [13.02: Tenancy and Crossplane onboarding](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md) | Self-service tenant provisioning via Crossplane |
+| 11 | [10.09: Terraform modules, the alternatives and node images, offline](../10-cloud-and-managed-kubernetes/09-terraform-modules-and-node-images.md) | A module other teams consume: versioned by tag, tested without a cloud, and what a consumer sees when an output changes
+| 12 | [13.11: Backstage developer portal](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md) | The UI on top of the platform |
+| 13 | [14.06: Cost guardrails](../14-eks-in-production-a-to-z/06-cost-guardrails.md) | Quotas and budget alerts are platform features |
+| 14 | [14.16: Developer experience for K8s teams](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md) | What "good DX" looks like; Skaffold/Tilt/Telepresence |
+| 15 | [07.08: Image builds and registry operations inside the cluster](../07-delivery/08-image-builds-and-registry-operations.md) | The build service a platform offers: in-cluster builders, each in a namespace at the Pod Security level it needs
+| 16 | [07.09: CI engines on Kubernetes: Jenkins and GitLab CI](../07-delivery/09-ci-engines-jenkins-and-gitlab.md) | The CI engine as a workload to run: agents as Pods, and the controller as a target
+| 17 | [15.01: The PR-to-production lifecycle](../15-day-to-day-production-ops/01-pr-to-production-lifecycle.md) | The user-visible interface of the platform |
+| 18 | [15.12: Capstone: the first 90 days](../15-day-to-day-production-ops/12-capstone-first-90-days.md) | What "platform success" looks like 90 days in |
 
 **You'll be ready to:** define a golden path for an internal application team (onboarding, paved-road deploy, observability defaults, cost visibility) and ship it as a product, not a side-project.
 
