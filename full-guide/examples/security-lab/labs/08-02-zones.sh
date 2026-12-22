@@ -317,7 +317,7 @@ CMD
 ALLOC1=$(kubectl get node "$W1" -o json | jq -r '.status.allocatable.cpu | if endswith("m") then (rtrimstr("m")|tonumber) else (tonumber*1000) end')
 REQ1=$((ALLOC1 - $(free_cpu "$W1"))); REQ2=$((ALLOC1 - $(free_cpu "$W2")))
 export ALLOC1 REQ1 REQ2
-# The two workers have the same allocatable CPU on this machine (both see the
+# The two workers have the same allocatable CPU in this setup (both see the
 # runner's CPUs), so one figure stands for both.
 run <<'CMD'
 awk -v alloc="$ALLOC1" -v a="$REQ1" -v b="$REQ2" -v z=2 -v cpu="$CPU" 'BEGIN {

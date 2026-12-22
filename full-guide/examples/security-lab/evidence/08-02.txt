@@ -379,8 +379,9 @@ no velero cluster objects left
 # temporary lab-tmp commit on top of the branch head before the second review's
 # fixes). It is the third run of the script. Its executable lines are those of
 # the second run (run 50848290342); the third run followed a rewrap of the
-# script's header comment, which now says why no NetworkPolicy is applied. The
-# first run also exited 0. In it the rollout restart
+# script's header comment, which now says why no NetworkPolicy is applied. One
+# comment line of the script was reworded after this run (line 320); the
+# executable lines are unchanged. The first run also exited 0. In it the rollout restart
 # ended with three Pods in one zone and one in the other, and the probe sent
 # requests only to the Service with PreferSameZone, whose client sits in the
 # surviving zone, so it could not show a failure. The script then gained the
