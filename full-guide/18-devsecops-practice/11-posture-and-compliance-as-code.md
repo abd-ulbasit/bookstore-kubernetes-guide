@@ -2733,9 +2733,7 @@ with `out-of-scope`. Each Service selects its Pod by the `app` label and
 exposes ports 8080 (`web`) and 9090 (`admin`).
 
 ```yaml
-# workloads.yaml, the pay Pod. A fragment: the baseline is not repeated.
-apiVersion: v1
-kind: Pod
+# workloads.yaml, the pay Pod. A fragment, not a manifest: the baseline is not repeated.
 metadata:
   name: pay
   namespace: p18-11-cde
