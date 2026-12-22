@@ -10,14 +10,25 @@
 # COST: ~1 small Karpenter worker (e.g. c5.large spot, ~$0.04/hr in ap-south-1)
 #   for the ~5 minutes between apply and delete = under $0.01.
 #
-# CLEANUP: `kubectl delete -f karpenter-smoke-test.yaml`
+# CLEANUP: `kubectl delete -f karpenter-smoke-test.yaml` (removes the
+#   karpenter-smoke namespace too)
 #   → Pods evicted → nodes empty → Karpenter consolidates after 30s.
+---
+# Its own namespace, never default, at the restricted Pod Security level.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: karpenter-smoke
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: karpenter-scale-test
-  namespace: default
+  namespace: karpenter-smoke
   labels:
     app.kubernetes.io/name: karpenter-scale-test
     bookstore-platform.example.com/test: karpenter-scale
@@ -40,6 +51,8 @@ spec:
           labelSelector:
             matchLabels:
               app: karpenter-scale-test
+      # The pause binary calls no API, so it gets no token.
+      automountServiceAccountToken: false
       # Restricted PSA — these Pods are guaranteed to never land on a system
       # node because they don't tolerate CriticalAddonsOnly:NoSchedule.
       securityContext:
@@ -50,7 +63,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: pause
-          image: registry.k8s.io/pause:3.10
+          image: registry.k8s.io/pause:3.10@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a
           resources:
             requests:
               cpu: 500m
