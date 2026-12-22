@@ -344,8 +344,7 @@ _MANAGED_VALUE = re.compile(r"\{\s*managed\s*:\s*[\"']?(?:restricted|baseline|pr
 _LEVEL_WORD = re.compile(r"(?<![\w.-])(restricted|baseline|privileged)(?![\w-]|\.\w)")
 _ANNOTATION = re.compile(r"^\s*(?:#|//)\s*registry:(?P<body>.*)$")
 _ANNOTATION_ANYWHERE = re.compile(r"^[ \t]*(?:#|//)[ \t]*registry:", re.MULTILINE)
-# extract_blocks reads the second `<` of a here-string (`<<<"$x"`) as a heredoc.
-_HEREDOC_START = re.compile(r"(?<!<)" + eb._HEREDOC.pattern)
+_HEREDOC_START = eb._HEREDOC  # a `<<<` here-string starts none
 _FUNCTION = re.compile(
     r"^(?P<indent>[ \t]*)(?:function[ \t]+(?P<kw>[A-Za-z_][\w:.-]*)[ \t]*(?:\(\))?|(?P<name>[A-Za-z_][\w:.-]*)[ \t]*\(\))"
     r"[ \t]*\{(?P<rest>.*)$"

@@ -62,8 +62,10 @@ YAML_FENCE, HEREDOC, WHOLE_FENCE, UNEXTRACTED = "yaml", "heredoc", "fence", "une
 
 _FENCE = re.compile(r"^(?P<indent>[ \t]*)(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
 _TOP_KIND = re.compile(r"^kind:[ \t]*(?P<kind>[^\s#][^\s#]*)", re.MULTILINE)
+# Neither `<` of a `<<<` here-string may start one: (?<!<) keeps the second
+# `<` from reading as `<<` with the here-string's word as the delimiter.
 _HEREDOC = re.compile(
-    r"<<(?!<)(?P<dash>-?)[ \t]*"
+    r"(?<!<)<<(?!<)(?P<dash>-?)[ \t]*"
     r"(?:\\?(?P<bare>[A-Za-z_][A-Za-z0-9_]*)|'(?P<sq>[^'\n]+)'|\"(?P<dq>[^\"\n]+)\")"
 )
 _TEMPLATE = re.compile(r"\{\{|\{%")

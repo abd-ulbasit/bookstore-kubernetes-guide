@@ -260,6 +260,27 @@ class ManifestSourceTests(unittest.TestCase):
         self.assertEqual((block.source, block.klass, block.note), ("unextracted", "unparseable", "unextracted-manifest"))
         self.assertEqual(block.kinds, ["Pod"])
 
+    def test_a_here_string_does_not_open_a_heredoc(self):
+        # `<<<` is a here-string: its second `<` must not start a `<<` heredoc
+        # that runs on to a delimiter line that never comes.
+        for name, line in {
+            "double-quoted": 'bash -n <<<"$acc"',
+            "single-quoted": "grep -q ok <<<'all ok'",
+            "bare word": "tr a-z A-Z <<<EOF",
+            "spaced": 'read -r x <<< "$line"',
+            "after a pipe": 'echo hi | cat - <<<"$x" >/dev/null',
+        }.items():
+            with self.subTest(name):
+                text = line + "\nkubectl apply -f - <<EOF\n" + POD + "EOF\n"
+                self.assertEqual(eb.heredocs(text), ([POD], line + "\nkubectl apply -f - <<EOF\n"))
+                (block,) = self.extract_text(fenced(text, lang="bash"))
+                self.assertEqual((block.source, block.kinds), ("heredoc", ["Pod"]))
+                self.assertEqual(Path(block.path).read_text(encoding="utf-8"), POD)
+
+    def test_a_heredoc_after_a_here_string_on_its_line_is_read(self):
+        text = 'cat <<<"$a" - <<EOF | kubectl apply -f -\n' + POD + "EOF\n"
+        self.assertEqual(eb.heredocs(text)[0], [POD])
+
     def test_bare_kind_in_a_text_fence_fails_unless_captured_output_or_markdown(self):
         (block,) = self.extract_text(fenced("kind: Pod\nmetadata: {}\n", lang="text"))
         self.assertEqual(block.klass, "unparseable")
