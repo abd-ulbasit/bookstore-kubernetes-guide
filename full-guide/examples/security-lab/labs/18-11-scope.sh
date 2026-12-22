@@ -80,6 +80,9 @@ BUSYBOX='docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc
 
 work=$(mktemp -d) && cd "$work" || exit 1
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
+# Step 33i reads a Pod that stays Pending as proof of the taint; on a cluster
+# with a second node it would schedule there, so the script wants exactly one.
+[ "$(kubectl get nodes -o name 2>/dev/null | wc -l | tr -d ' ')" = 1 ] || fail "the lab needs a cluster of exactly one node"
 export work
 
 # Pull a chart from its repository and check the packaged chart against the
@@ -391,6 +394,8 @@ CMD
 run <<'CMD'
 kubectl get pods -A -l scope.example/pci
 CMD
+# The three refusals must have created nothing.
+[ "$(kubectl get pods -A -l scope.example/pci --no-headers 2>/dev/null | wc -l | tr -d ' ')" = 0 ] || BAD=$((BAD + 1))
 
 echo '## step 33e: four workloads that carry the label, admitted, each with a Service'
 {
@@ -667,6 +672,9 @@ kubectl get pod late-pay -n p18-11-cde --no-headers | awk '{print $1, $2, $3}'
 kubectl get events -n p18-11-out --field-selector reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}'
 kubectl get pods -A -l scope.example/pci --no-headers | wc -l
 CMD
+# With the taint still on: the Pod without a toleration waits, the one with it runs.
+[ "$(kubectl get pod late-shop -n p18-11-out -o jsonpath='{.status.phase}' 2>/dev/null)" = Pending ] || BAD=$((BAD + 1))
+[ "$(kubectl get pod late-pay -n p18-11-cde -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] || BAD=$((BAD + 1))
 run <<'CMD'
 kubectl taint node "$NODE" scope.example/pci=cde:NoSchedule-
 kubectl wait --for=condition=Ready pod/late-shop -n p18-11-out --timeout=120s
@@ -682,8 +690,8 @@ CMD
 tick
 
 echo '## lab complete'
-[ "$FLAT" -gt 0 ] || BAD=$((BAD + 1))
-[ "$DRIFT" -gt 0 ] || BAD=$((BAD + 1))
+[ "$FLAT" = 8 ] || BAD=$((BAD + 1))    # the chapter says 8 of 11 flows were open on a flat network
+[ "$DRIFT" = 2 ] || BAD=$((BAD + 1))   # and 2 of 11 once both debug halves were applied
 note "scope label policy, flat matrix ($FLAT rows open), segmented matrix, drift ($DRIFT rows open) and the node taint ran; see the transcript"
 [ "$BAD" = 0 ] || { echo "lab: $BAD step(s) did not do what the chapter claims" >&2; exit 1; }
 exit 0
