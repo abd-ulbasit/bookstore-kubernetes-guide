@@ -177,8 +177,9 @@ blocks against its transcript, so a block that does not match fails the build.
   - kubernetes 37.0.3, boto3 and botocore 1.45.5, moto 5.2.7, pytest 9.2.0
   - kind v0.33.0
   - Kubernetes v1.37.0 for the node image, kubectl v1.37.2
-  - `python:3.12-slim` and `busybox:1.36`, each pinned by its index digest,
-    which steps 15 and 16 show in full
+  - `python:3.12-slim` and `busybox:1.36`, each pinned by its index digest.
+    Step 16 shows the second in full, and step 15 says which Python digest the
+    run used
 - **Where it ran.** A GitHub-hosted runner with Ubuntu 26.04.1 LTS, 4 vCPU,
   about 16 GiB of memory and Docker 29.4.2. The recorded run is
   GitHub Actions run 50894016467, and its transcript header says
@@ -1908,12 +1909,14 @@ requirements, a copy of the file that chapter [11.14][ref-03] uses, kept in
 # hash-pinned kubernetes client requirements are a copy of the ones 11.14 uses:
 #   docker build -t p08-08-job-cleaner:1 ops-scripts/python
 # python:3.12-slim, pinned by index digest (3.12.16 on Debian trixie when checked).
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY cleaner-requirements.txt /tmp/requirements.txt
 # --require-hashes: pip installs only files whose SHA-256 is in the file.
+# pip then removes itself: the cleaner installs nothing when it runs.
 RUN pip install --no-cache-dir --disable-pip-version-check --require-hashes -r /tmp/requirements.txt \
-    && rm /tmp/requirements.txt
+    && rm /tmp/requirements.txt \
+    && python -m pip uninstall --yes --disable-pip-version-check pip
 COPY kube_ops.py clean_jobs.py /app/
 USER 65532:65532
 WORKDIR /app
@@ -1921,9 +1924,13 @@ ENTRYPOINT ["python", "/app/clean_jobs.py"]
 ```
 
 The base image is pinned by digest, the rule for every third-party image in
-the guide. The tag `python:3.12-slim` has moved since the pin was checked, so
-keep the digest and do not re-pin to the tag. `USER 65532:65532` is a numeric
-user, as the baseline asks, and the last output line of this step confirms it.
+the guide. A tag such as `python:3.12-slim` moves, so keep the digest and do
+not re-pin to the tag. The digest above was read from the registry on
+2026-12-23. The recorded run of this step built on the earlier pin, whose
+digest begins `5b5fe805`, and kept pip in the image. The newer base carries
+Debian's security fixes, and removing pip drops its findings. `USER
+65532:65532` is a numeric user, as the baseline asks, and the last output line
+of this step confirms it.
 
 `--require-hashes` makes pip install only the files whose SHA-256 is listed
 in the requirements file. A file that changed upstream fails the build rather
@@ -3149,9 +3156,9 @@ an upgrade.
 > call arguments, and `ApiException.body` now holds decoded text. Pin the client
 > version, and read the [changelog][ref-02] before each bump.
 
-> **In production:** the Dockerfile's base pin ages. The guide pins
-> `python:3.12-slim` by digest, and on 2026-12-21 that tag already pointed at a
-> newer index. Schedule a bump on a timer, and read what changed before merging.
+> **In production:** the Dockerfile's base pin ages. An image built on an old
+> digest keeps the old operating system packages, fixed or not. Schedule a bump
+> on a timer, scan the result, and read what changed before merging.
 
 ## Quick Reference
 

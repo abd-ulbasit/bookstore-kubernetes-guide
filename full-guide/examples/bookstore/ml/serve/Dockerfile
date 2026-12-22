@@ -20,7 +20,7 @@
 #     -e MODEL_DIR=/workspace/model bookstore/recommender-serve:dev
 
 # ---- Stage 1: builder ----------------------------------------------------
-FROM python:3.12-slim AS builder
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -45,7 +45,7 @@ RUN pip install --upgrade pip \
 RUN pip uninstall --yes pip
 
 # ---- Stage 2: runtime ----------------------------------------------------
-FROM python:3.12-slim AS runtime
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
