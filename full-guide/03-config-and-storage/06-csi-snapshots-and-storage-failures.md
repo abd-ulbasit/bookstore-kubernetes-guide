@@ -2256,9 +2256,11 @@ This subsection was recorded later, on a separate one-node cluster,
 `p03-06-teach`, from
 [`labs/03-06-teach.sh`](../examples/security-lab/labs/03-06-teach.sh),
 with the same pins as the rest of the chapter. It deletes the claim `data`,
-which later steps of this chapter use. Do not run it on the chapter's
-cluster before you have finished the chapter. In this run the writer's
-marker file reads `keep-me`, and `data` is still 1Gi.
+which later steps of this chapter use, so to repeat it by hand use a cluster
+of its own, set up as in steps 1 to 5. There, first create the claim
+`no-class` with the class `does-not-exist`: it is the first document of
+`pending.yaml` above. In this run the writer's marker file reads `keep-me`
+(after step 5 yours reads `before-snapshot`), and `data` is still 1Gi.
 
 The lab has two claims whose class it tries to change: the Pending claim
 `no-class`, which names the class `does-not-exist`, and the Bound claim
