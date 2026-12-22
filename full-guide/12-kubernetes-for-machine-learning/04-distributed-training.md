@@ -1510,8 +1510,9 @@ Checklist:
    see it as free, and PyTorch's docs say it does not increase the memory
    available to PyTorch. It does not lower the host memory that the cgroup
    limit counts, and a CUDA out-of-memory error is a different failure from
-   `OOMKilled`. Then **checkpoint every epoch to durable storage** so an OOM
-   costs you 30 min, not 6 hours. The checkpoint is the difference between
+   `OOMKilled`. [12.17][c1217] tells host memory, GPU memory and the KV cache
+   apart. Then **checkpoint every epoch to durable storage** so an OOM costs
+   you 30 min, not 6 hours. The checkpoint is the difference between
    "incident" and "minor annoyance."
 
    </details>
@@ -1631,3 +1632,5 @@ Checklist:
   <https://developer.nvidia.com/blog/running-large-scale-gpu-workloads-on-kubernetes-with-slurm/>
   and the Crusoe blog post
   <https://crusoe.ai/blog/slurm-on-crusoe-managed-kubernetes-how-we-built-managed-gpu-training-infrastructure>.
+
+[c1217]: 17-serving-a-model-on-several-gpus.md#three-failures-that-all-say-out-of-memory
