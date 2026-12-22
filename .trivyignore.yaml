@@ -425,3 +425,17 @@ misconfigurations:
       - full-guide/examples/aks/terraform/main.tf
     statement: "The AKS root creates no disk encryption set, so node disks use Azure's platform-managed keys and not a customer-managed key, which needs a Key Vault and a disk encryption set the lab does not build. Chapter 10.12 states the gap."
     expired_at: 2027-06-30
+
+vulnerabilities:
+  # Kept as the guide's worked example of a finding (chapters 00.02, 05.03 and
+  # 18.04 record it). The other two Bookstore services carry the fixed version.
+  - id: CVE-2026-39824
+    paths:
+      - full-guide/examples/bookstore/app/catalog/go.mod
+    statement: "Kept on purpose: chapters 00.02, 05.03 and 18.04 record this finding and teach how to triage it. The flaw is in golang.org/x/sys/windows, which the Linux build of the catalog does not compile, and govulncheck v1.9.0 reports GO-2026-5024 at module level only."
+    expired_at: 2027-06-30
+  - id: CVE-2026-137940
+    paths:
+      - full-guide/examples/bookstore/ml/tracking/requirements.txt
+    statement: "No fixed release: on 2026-12-23 Pillow 13.0.0 was the newest version on PyPI, and GHSA-rr9w-vmjp-9cg9 (ImageMath integer division and modulo can trigger a hardware exception) listed no patched version."
+    expired_at: 2027-03-31
