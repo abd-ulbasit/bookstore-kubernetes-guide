@@ -643,3 +643,149 @@ podcertificaterequests 3
 ## done: cleanup runs on exit
 ## cleanup: remove what this run installed
 requested; namespace removal finishes in the background
+
+
+# Step 5a to 5g, recorded later by running
+# examples/security-lab/labs/11-12-teach.sh. It ran on a GitHub-hosted
+# runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51176615555 (attempt 1)
+# Commit: ceaa9869577b6656fb92f1ae5f63efcd2aa4cbc3 (the harness's temporary
+# commit of the working tree on 94d859ab).
+# A kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0, node image
+# pinned by digest in examples/security-lab/kind). etcd fsync was left on
+# (the generic runner job's cluster config), and no registry cache was used.
+# Tools: kubectl v1.37.2, Helm v3.22.1, cmctl v2.6.2, Docker 29.4.2,
+# cert-manager v1.21.3 and Pebble 2.10.3. The script exited 0.
+## step 5a: cert-manager and Pebble, with default-deny in the namespace that asks for certificates
+$ kubectl apply -f namespaces.yaml
+namespace/p11-12-cert-manager created
+namespace/p11-12-acme created
+
+$ helm install cert-manager "charts/cert-manager-$CM_CHART_VERSION.tgz" -n "$NS_CM" -f cm-values.yaml --wait --timeout 5m 2>&1 | grep -E '^(NAME|STATUS):'
+NAME: cert-manager
+STATUS: deployed
+
+$ cmctl check api --wait=2m
+The cert-manager API is ready
+
+$ kubectl apply -f netpol.yaml
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/pebble created
+
+$ kubectl apply -f pebble.yaml
+kubectl rollout status deployment/pebble -n "$NS" --timeout=180s | tail -1
+serviceaccount/pebble created
+configmap/pebble-config created
+deployment.apps/pebble created
+service/pebble created
+deployment "pebble" successfully rolled out
+
+$ kubectl apply -f acme-issuer.yaml
+kubectl wait --for=condition=Ready clusterissuer/p11-12-pebble --timeout=120s
+clusterissuer.cert-manager.io/p11-12-pebble created
+clusterissuer.cert-manager.io/p11-12-pebble condition met
+
+$ kubectl get clusterissuers,issuers -A -o json | jq -r '.items[] | .spec.acme.server // empty'
+https://pebble.p11-12-acme.svc:14000/dir
+
+## step 5b: deliberate: nothing may reach the solver, so the self check fails and the Challenge stays pending
+$ kubectl apply -f shop.yaml
+service/shop created
+certificate.cert-manager.io/shop created
+
+$ kubectl get certificate shop -n "$NS" -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
+Ready=False DoesNotExist: Issuing certificate as Secret does not exist
+Issuing=True DoesNotExist: Issuing certificate as Secret does not exist
+
+$ kubectl get certificaterequest -n "$NS" -o json | jq -r '.items[].status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
+Approved=True cert-manager.io: Certificate request has been approved by cert-manager.io
+Ready=False Pending: Waiting on certificate issuance from order p11-12-acme/shop-<n>: "pending"
+
+$ kubectl get order -n "$NS" -o json | jq -r '.items[] | "\(.metadata.name) state=\(.status.state) reason=\(.status.reason // "-")"' | scrub
+shop-<n> state=pending reason=-
+
+$ kubectl get challenge -n "$NS" -o json | jq -r '.items[].status | "state=\(.state) presented=\(.presented) processing=\(.processing)\nreason: \(.reason)"' | scrub
+state=pending presented=true processing=true
+reason: Waiting for HTTP-01 challenge propagation: failed to perform self check GET request 'http://shop.p11-12-acme.svc.cluster.local/.well-known/acme-challenge/<token>': Get "http://shop.p11-12-acme.svc.cluster.local/.well-known/acme-challenge/<token>": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+
+## step 5c: deliberate: admit cert-manager only. The self check passes, Pebble cannot validate, the Order goes invalid
+$ kubectl apply -f solver-netpol.yaml
+networkpolicy.networking.k8s.io/acme-solver created
+
+$ kubectl get certificate shop -n "$NS" -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
+Ready=False DoesNotExist: Issuing certificate as Secret does not exist
+Issuing=False Failed: The certificate request has failed to complete and will be retried: Failed to wait for order resource "shop-<n>" to become ready: order is in "invalid" state: 
+
+$ kubectl get certificaterequest -n "$NS" -o json | jq -r '.items[].status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
+Approved=True cert-manager.io: Certificate request has been approved by cert-manager.io
+Ready=False Failed: Failed to wait for order resource "shop-<n>" to become ready: order is in "invalid" state: 
+
+$ kubectl get order -n "$NS" -o json | jq -r '.items[] | "\(.metadata.name) state=\(.status.state) reason=\(.status.reason // "-")"' | scrub
+shop-<n> state=invalid reason=-
+
+$ kubectl get challenge -n "$NS" -o json | jq -r '.items[].status | "state=\(.state) presented=\(.presented) processing=\(.processing)\nreason: \(.reason)"' | scrub
+state=invalid presented=true processing=true
+reason: Error accepting authorization: acme: authorization error for shop.p11-12-acme.svc.cluster.local: 400 urn:ietf:params:acme:error:connection: Get "http://shop.p11-12-acme.svc.cluster.local:80/.well-known/acme-challenge/<token>": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+
+$ kubectl get events -n "$NS" --field-selector involvedObject.kind=Challenge -o json | jq -r '.items[] | "\(.type) \(.reason): \(.message)"' | scrub
+Normal Started: Challenge scheduled for processing
+Normal Presented: Presented challenge using HTTP-01 challenge mechanism
+Warning Failed: Accepting challenge authorization failed: acme: authorization error for shop.p11-12-acme.svc.cluster.local: 400 urn:ietf:params:acme:error:connection: Get "http://shop.p11-12-acme.svc.cluster.local:80/.well-known/acme-challenge/<token>": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+
+## step 5d: what the ACME server saw, and when cert-manager will try again
+$ kubectl logs -n "$NS" deployment/pebble | grep -E 'Attempting to validate|set INVALID' | sed -E 's/^Pebble [0-9\/]+ [0-9:]+ //; s/(authz|order|challenge) [A-Za-z0-9_-]{16,}/\1 <id>/g' | scrub | sort | uniq -c
+      3 Attempting to validate w/ HTTP: http://shop.p11-12-acme.svc.cluster.local:80/.well-known/acme-challenge/<token>
+      1 authz <id> set INVALID by completed challenge <id>
+      1 order <id> set INVALID by invalid authz <id>
+
+$ kubectl get certificate shop -n "$NS" -o json | jq -c '.status | {failedIssuanceAttempts, lastFailureTime}'
+{"failedIssuanceAttempts":1,"lastFailureTime":"2026-12-22T21:44:13Z"}
+
+## step 5e: the fix: admit the ACME server too. The failed Order stays failed until a new one is made
+$ kubectl patch networkpolicy acme-solver -n "$NS" --type=merge --patch-file solver-fix.yaml
+networkpolicy.networking.k8s.io/acme-solver patched
+
+$ sleep 60
+kubectl get certificate shop -n "$NS" --no-headers | awk '{print $1, $2}'
+kubectl get order -n "$NS" -o json | jq -r '.items[] | "\(.metadata.name) state=\(.status.state)"' | scrub
+shop False
+shop-<n> state=invalid
+
+$ cmctl renew shop -n "$NS"
+kubectl wait --for=condition=Ready certificate/shop -n "$NS" --timeout=180s
+Manually triggered issuance of Certificate p11-12-acme/shop
+certificate.cert-manager.io/shop condition met
+
+## step 5f: the chain after the fix, and the certificate
+$ kubectl get certificate shop -n "$NS" -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
+Ready=True Ready: Certificate is up to date and has not expired
+
+$ kubectl get certificaterequest -n "$NS" -o json | jq -r '.items[].status.conditions[] | "\(.type)=\(.status) \(.reason): \(.message)"' | scrub
+Approved=True cert-manager.io: Certificate request has been approved by cert-manager.io
+Ready=True Issued: Certificate fetched from issuer successfully
+
+$ kubectl get order -n "$NS" -o json | jq -r '.items[] | "\(.metadata.name) state=\(.status.state) reason=\(.status.reason // "-")"' | scrub
+shop-<n> state=valid reason=-
+
+$ kubectl get challenge -n "$NS" -o json | jq -r '.items[].status | "state=\(.state) presented=\(.presented) processing=\(.processing)\nreason: \(.reason)"' | scrub
+
+$ openssl x509 -in shop.pem -noout -issuer -ext subjectAltName | sed -E 's/(Pebble Intermediate CA) [0-9a-f]+/\1 <id>/'
+issuer=CN=Pebble Intermediate CA <id>
+X509v3 Subject Alternative Name: critical
+    DNS:shop.p11-12-acme.svc.cluster.local
+
+$ kubectl get certificate shop -n "$NS" -o json | jq -c '.status | {revision, failedIssuanceAttempts, lastFailureTime}'
+{"revision":1,"failedIssuanceAttempts":null,"lastFailureTime":null}
+
+## step 5g: the footprint
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}' $nodes
+cat /proc/pressure/memory
+bookstore-control-plane 739.1MiB / 15.61GiB 17.69%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=12567
+full avg10=0.00 avg60=0.00 avg300=0.00 total=2562
+
+## cleanup: remove what this run installed
+namespace "p11-12-acme" deleted
+clusterissuer.cert-manager.io "p11-12-pebble" deleted
+release "cert-manager" uninstalled
+namespace "p11-12-cert-manager" deleted
