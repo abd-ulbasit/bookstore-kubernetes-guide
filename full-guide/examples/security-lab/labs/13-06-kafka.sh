@@ -33,7 +33,9 @@
 # the chapter's step 14.
 #
 # Tools: kubectl, helm, kind and docker are the ones on the PATH (the runner
-# job installs kubectl v1.37.2, helm v3.22.1 and kind v0.33.0). The Strimzi
+# job installs kubectl v1.37.2, helm v3.22.1 and kind v0.33.0). Step 8a prints
+# their versions, and the script stops when kubectl, helm or kind is older than
+# those. It checks no checksum of these tools. The Strimzi
 # chart is downloaded from its release page and checked against the SHA-256
 # the chart repository index publishes and against the one pinned here. Images
 # are pinned by digest: the Strimzi operator and Kafka images, Postgres and the
@@ -232,8 +234,9 @@ leader_of() {
 # jfreeze POD 1|0: freeze (1) or thaw (0) the broker container of a Pod, from
 # the kind node, with the cgroup freezer. A frozen broker keeps its connections
 # and its place in the in-sync replica lists and fetches nothing: a long GC
-# pause, or a node that stops answering, looks the same from outside. (A signal
-# sent from inside the container does not reach its first process.)
+# pause, or a node that stops answering, looks the same from outside. (A SIGSTOP
+# sent with kubectl exec gave no loss in two runs. Those runs also lacked
+# wait_gone, so this freezer stops every process of the container instead.)
 jfreeze() {
   local node=$KIND_CLUSTER-control-plane cid st
   cid=$(docker exec $node crictl ps --name kafka --label io.kubernetes.pod.name="$1" -q | head -1)
@@ -283,6 +286,15 @@ kind version
 docker version --format 'docker {{.Server.Version}}'
 kubectl get crd | grep -c strimzi
 CMD
+# Silent guard: the versions the lab was written and recorded with are the
+# floor. (The run block above only echoes and runs what it is given.)
+ver_ge() { [ "$(printf '%s\n%s\n' "${1#v}" "${2#v}" | sort -V | head -1)" = "${2#v}" ]; }
+v_kubectl=$(kubectl version --client -o json 2>/dev/null | jq -r '.clientVersion.gitVersion' 2>/dev/null)
+v_helm=$(helm version --template '{{.Version}}' 2>/dev/null | sed 's/+.*//')
+v_kind=$(kind version 2>/dev/null | awk '{print $2; exit}')
+ver_ge "${v_kubectl:-v0}" v1.37.2 || fail "kubectl ${v_kubectl:-?} is older than v1.37.2; stopping"
+ver_ge "${v_helm:-v0}" v3.22.1 || fail "helm ${v_helm:-?} is older than v3.22.1; stopping"
+ver_ge "${v_kind:-v0}" v0.33.0 || fail "kind ${v_kind:-?} is older than v0.33.0; stopping"
 
 echo "## step 8b: the namespace and the client image"
 run <<'CMD'
@@ -672,7 +684,6 @@ done | awk '{print; s += $2} END {print "total, these containers: " s " MiB"}'
 CMD
 run <<'CMD'
 docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $KIND_CLUSTER-control-plane
-cat /proc/pressure/memory
 CMD
 run <<'CMD'
 $K delete pod -l app.kubernetes.io/name=kclient --wait=false | wc -l
