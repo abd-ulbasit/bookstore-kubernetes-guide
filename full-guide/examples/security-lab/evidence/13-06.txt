@@ -286,6 +286,9 @@ namespace "p13-finish-pay" deleted
 # Tools of the run: Strimzi chart 1.4.0 (SHA-256 checked against the chart index
 # and the pin), Kafka 4.3.2, Postgres 17.12, the Go client built with Go 1.26.2
 # (franz-go v1.22.4, pgx v5.13.0, modules checked by go.sum). The script exited 0.
+# After this run the client's Dockerfile moved from golang:1.26.2 to
+# golang:1.26.12-alpine (the repo's pinned Go builder, which a CI check enforces).
+# That image was built locally to check it compiles; the lab was not rerun on it.
 # Paths of the runner's checkout and temporary directory are written as <repo>
 # and <tmp> by the harness; nothing else in the steps below was edited.
 ## step 8a: tools and a cluster that has no Strimzi
