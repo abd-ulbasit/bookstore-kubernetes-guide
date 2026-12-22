@@ -102,7 +102,7 @@ The objects that hold the CSI state are these:
 - **StorageClass** names a provisioner and its parameters. A claim asks for a
   class by name.
 - **VolumeSnapshotClass** names the snapshot driver and the deletion policy the
-  content it creates inherits.
+  content it creates inherits. One class per driver can be marked default.
 - **VolumeSnapshot** is a namespaced request for a snapshot of one claim.
 - **VolumeSnapshotContent** is the record of the snapshot itself, one to one
   with its VolumeSnapshot.
@@ -251,6 +251,18 @@ copied from the same transcript, line for line.
   own kubeconfig, and touches no other.
 - **Run it.** From the repository root:
   `bash full-guide/examples/security-lab/labs/03-06.sh`.
+- **Second script, one node.** The script
+  [`labs/03-06-teach.sh`](../examples/security-lab/labs/03-06-teach.sh) was
+  recorded later, on its own one-node cluster, `p03-06-teach`, with the same
+  pins. It covers "A snapshot with no class" in step 6 and "A claim's class
+  cannot be changed" in step 12. Its run is
+  [Actions run 51178325144](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51178325144).
+  The driver and a claim with data were ready after 61 seconds, the run took
+  82 seconds, the node container held 691 MiB, the memory pressure averages
+  read zero, and it ended with `checks failed: 0`. Its transcript is the
+  second part of
+  [`evidence/03-06.txt`](../examples/security-lab/evidence/03-06.txt),
+  numbered steps 10a to 10d and 16a to 16c.
 - **Where it ran.** The lab host was full, so all seven harness runs went to a
   GitHub-hosted runner with 4 vCPU and about 16 GiB of memory. The final one
   is [Actions run 48932167509][run]. It ended with `checks failed: 0` and
@@ -339,13 +351,13 @@ copied from the same transcript, line for line.
   | 3 driver refused, then admitted | 5, 6 |
   | 4 read what CSI added | 7 |
   | 5 claim, Pod, attachment | 8, 9 |
-  | 6 snapshot | 10 |
+  | 6 snapshot | 10; 10a to 10d |
   | 7 restore | 11 |
   | 8 restore too small | 12 |
   | 9 clone | 13 |
   | 10 expand online | 14 |
   | 11 a resize the driver cannot do | 15 and the first footprint block |
-  | 12 Pending claims | 16 |
+  | 12 Pending claims | 16; 16a to 16c |
   | 13 pvc-protection | 17 |
   | 14 deleting a snapshot | 18 |
   | 15 static local volume | 19 |
@@ -1197,6 +1209,8 @@ The table lists the changes, so that each later step can name its Pod:
 | `restored-small` | 8 | `restored-small` | `true` |
 | `cloned` | 9 | `cloned` | `echo cloned-pod-read:; cat /data/marker; ls /data` |
 | `nowhere` | 12 | `nowhere` | `true` |
+| `no-class` | 12 | `no-class` | `true` |
+| `moved` | 12 | `data-moved` | `true` |
 | `holder` | 13 | `held` | `echo held > /data/marker` |
 | `filler` | 15 | `small` | `dd if=/dev/zero of=/data/fill bs=64k count=250 2>&1 \| tail -1` |
 
@@ -1431,6 +1445,242 @@ changed
 
 The claim now holds `changed` and `after-snapshot`. Whatever the restore
 reads in the next step has to come from the snapshot, not from this claim.
+
+#### A snapshot with no class
+
+This subsection was recorded later, on a separate one-node cluster,
+`p03-06-teach`, from
+[`labs/03-06-teach.sh`](../examples/security-lab/labs/03-06-teach.sh),
+with the same pins as the rest of the chapter. To repeat it by hand, use a
+cluster of its own, set up as in steps 1 to 5. The extra snapshots would
+otherwise show up in the output of later steps (step 14), and the commands
+change the default snapshot class of the whole cluster.
+
+A `VolumeSnapshot` does not have to name its class. The snapshot controller
+then looks for the default `VolumeSnapshotClass` of the driver that serves
+the claim. On the lab cluster the class `csi-hostpath-snapclass` is not
+default, so the driver has none:
+
+```bash
+kubectl get volumesnapshotclass -o 'custom-columns=NAME:.metadata.name,DRIVER:.driver,DEFAULT:.metadata.annotations.snapshot\.storage\.kubernetes\.io/is-default-class'
+```
+
+<!-- gate: output -->
+```text
+NAME                     DRIVER                DEFAULT
+csi-hostpath-snapclass   hostpath.csi.k8s.io   <none>
+```
+
+The snapshot has no `volumeSnapshotClassName`. Save it as `snap-noclass.yaml`:
+
+```yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: noclass
+  namespace: p03-06-app
+spec:
+  source:
+    persistentVolumeClaimName: data
+```
+
+```bash
+kubectl apply -f snap-noclass.yaml
+```
+
+<!-- gate: output -->
+```text
+volumesnapshot.snapshot.storage.k8s.io/noclass created
+```
+
+```bash
+kubectl get volumesnapshot noclass
+```
+
+<!-- gate: output -->
+```text
+NAME      READYTOUSE   SOURCEPVC   SOURCESNAPSHOTCONTENT   RESTORESIZE   SNAPSHOTCLASS   SNAPSHOTCONTENT   CREATIONTIME   AGE
+noclass                data                                                                                               0s
+```
+
+`READYTOUSE` is empty, and no content object exists. The object keeps
+waiting. Its status and its event say why:
+
+```bash
+kubectl get volumesnapshot noclass -o jsonpath='readyToUse={.status.readyToUse}{"\n"}error={.status.error.message}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+readyToUse=
+error=Failed to set default snapshot class with error cannot find default snapshot class
+```
+
+```bash
+kubectl get events --field-selector involvedObject.name=noclass -o custom-columns=TYPE:.type,REASON:.reason,FROM:.source.component,MESSAGE:.message
+```
+
+<!-- gate: output -->
+```text
+TYPE      REASON                          FROM                  MESSAGE
+Warning   SetDefaultSnapshotClassFailed   snapshot-controller   Failed to set default snapshot class with error cannot find default snapshot class
+```
+
+```bash
+kubectl get volumesnapshotcontent
+```
+
+<!-- gate: output -->
+```text
+No resources found
+```
+
+The controller keeps the object and retries it. The retry delay starts at 1
+second, doubles, and stops growing at 5 minutes (the controller's
+[`main.go`](https://github.com/kubernetes-csi/external-snapshotter/blob/v8.7.1/cmd/snapshot-controller/main.go)).
+So the wait depends on where the retries have got to, and it has no fixed
+length.
+
+The first fix is a default class. Mark the class with the annotation
+`snapshot.storage.kubernetes.io/is-default-class: "true"`:
+
+```bash
+kubectl annotate volumesnapshotclass csi-hostpath-snapclass snapshot.storage.kubernetes.io/is-default-class=true
+```
+
+<!-- gate: output -->
+```text
+volumesnapshotclass.snapshot.storage.k8s.io/csi-hostpath-snapclass annotated
+```
+
+```bash
+kubectl wait volumesnapshot/noclass --for=jsonpath='{.status.readyToUse}'=true --timeout=420s
+```
+
+<!-- gate: output -->
+```text
+volumesnapshot.snapshot.storage.k8s.io/noclass condition met
+```
+
+The object became ready on a retry, and the controller wrote the default
+class into `spec.volumeSnapshotClassName`:
+
+```bash
+kubectl get volumesnapshot noclass -o jsonpath='class={.spec.volumeSnapshotClassName} readyToUse={.status.readyToUse} error={.status.error.message}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+class=csi-hostpath-snapclass readyToUse=true error=
+```
+
+In the lab the snapshot was ready one second after the annotation. That is
+one run, not a promise: the wait depends on the retry that finds the class.
+
+The second way to get it wrong is a second default. The controller cannot
+choose between two defaults for one driver, so the snapshot still fails. The
+lab adds a second default class, `second-snapclass`, and saves it as
+`second-class.yaml`:
+
+```yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: second-snapclass
+  annotations:
+    snapshot.storage.kubernetes.io/is-default-class: "true"
+driver: hostpath.csi.k8s.io
+deletionPolicy: Delete
+```
+
+The second snapshot, `twodefaults`, is the same manifest as `noclass` with
+another name. Save it as `snap-two.yaml`:
+
+```yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: twodefaults
+  namespace: p03-06-app
+spec:
+  source:
+    persistentVolumeClaimName: data
+```
+
+```bash
+kubectl apply -f second-class.yaml
+```
+
+<!-- gate: output -->
+```text
+volumesnapshotclass.snapshot.storage.k8s.io/second-snapclass created
+```
+
+```bash
+kubectl apply -f snap-two.yaml
+```
+
+<!-- gate: output -->
+```text
+volumesnapshot.snapshot.storage.k8s.io/twodefaults created
+```
+
+```bash
+kubectl get volumesnapshot twodefaults -o jsonpath='readyToUse={.status.readyToUse}{"\n"}error={.status.error.message}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+readyToUse=
+error=Failed to set default snapshot class with error 2 default snapshot classes were found
+```
+
+Naming the class on the object fixes it. The controller then has no default
+to choose. The lab patches the name in, waits, deletes the second class and
+reads the result:
+
+```bash
+kubectl patch volumesnapshot twodefaults --type merge -p '{"spec":{"volumeSnapshotClassName":"csi-hostpath-snapclass"}}'
+```
+
+<!-- gate: output -->
+```text
+volumesnapshot.snapshot.storage.k8s.io/twodefaults patched
+```
+
+```bash
+kubectl wait volumesnapshot/twodefaults --for=jsonpath='{.status.readyToUse}'=true --timeout=420s
+```
+
+<!-- gate: output -->
+```text
+volumesnapshot.snapshot.storage.k8s.io/twodefaults condition met
+```
+
+```bash
+kubectl get volumesnapshot twodefaults
+```
+
+<!-- gate: output -->
+```text
+NAME          READYTOUSE   SOURCEPVC   SOURCESNAPSHOTCONTENT   RESTORESIZE   SNAPSHOTCLASS            SNAPSHOTCONTENT                                    CREATIONTIME   AGE
+twodefaults   true         data                                1Gi           csi-hostpath-snapclass   snapcontent-56ad503d-4c8c-425e-a69c-6b804f87b02a   1s             2s
+```
+
+```bash
+kubectl delete volumesnapshotclass second-snapclass
+```
+
+<!-- gate: output -->
+```text
+volumesnapshotclass.snapshot.storage.k8s.io "second-snapclass" deleted
+```
+
+Name the class in every `VolumeSnapshot`, and keep one default class for each
+driver. The class also sets the deletion policy that the content inherits
+([mental model](#mental-model)), so the choice of default is a choice about
+retention. The [threats and controls](#threats-and-controls) table covers
+the copy that a snapshot makes.
 
 ### 7. Restore: the data at snapshot time
 
@@ -1996,8 +2246,290 @@ Events:
 ```
 
 The event comes from `persistentvolume-controller`. It cannot find the
-class by name, so nothing is provisioned. The fix is to create the class or
-point the claim at one that exists. The claim is otherwise fine.
+class by name, so nothing is provisioned. The fix is to create a class with
+that name, or to delete the claim and create it again with one that exists:
+the class of an existing claim cannot be changed.
+
+#### A claim's class cannot be changed
+
+This subsection was recorded later, on a separate one-node cluster,
+`p03-06-teach`, from
+[`labs/03-06-teach.sh`](../examples/security-lab/labs/03-06-teach.sh),
+with the same pins as the rest of the chapter. It deletes the claim `data`,
+which later steps of this chapter use. Do not run it on the chapter's
+cluster before you have finished the chapter. In this run the writer's
+marker file reads `keep-me`, and `data` is still 1Gi.
+
+The lab has two claims whose class it tries to change: the Pending claim
+`no-class`, which names the class `does-not-exist`, and the Bound claim
+`data`. The API server refuses both with the same first line:
+
+```bash
+kubectl patch pvc no-class --type merge -p '{"spec":{"storageClassName":"csi-hostpath-sc"}}' 2>&1 | head -8 | cut -c1-200
+```
+
+<!-- gate: output -->
+```text
+The PersistentVolumeClaim "no-class" is invalid: spec: Forbidden: spec is immutable after creation except resources.requests and volumeAttributesClassName for bound claims
+# ...
+```
+
+```bash
+kubectl patch pvc data --type merge -p '{"spec":{"storageClassName":"standard"}}' 2>&1 | head -1 | cut -c1-200
+```
+
+<!-- gate: output -->
+```text
+The PersistentVolumeClaim "data" is invalid: spec: Forbidden: spec is immutable after creation except resources.requests and volumeAttributesClassName for bound claims
+```
+
+An unset `storageClassName` is the exception: it can be set once, and a
+default class that appears later fills it in
+([retroactive default StorageClass assignment][retro]).
+The lab did not run that case.
+
+A Pending claim holds no data. Delete it, and create it again with a class
+that exists. The lab saves the claim as `pvc-no-class.yaml`:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: no-class
+  namespace: p03-06-app
+spec:
+  storageClassName: csi-hostpath-sc
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+```
+
+The Pod that uses it is `no-class` in the table of step 5. Save it as
+`pod-no-class.yaml`, then delete the claim, apply both files and wait:
+
+```bash
+kubectl delete pvc no-class
+```
+
+<!-- gate: output -->
+```text
+persistentvolumeclaim "no-class" deleted from p03-06-app namespace
+```
+
+```bash
+kubectl apply -f pvc-no-class.yaml -f pod-no-class.yaml
+```
+
+<!-- gate: output -->
+```text
+persistentvolumeclaim/no-class created
+pod/no-class created
+```
+
+```bash
+kubectl wait --for=condition=Ready pod/no-class --timeout=180s
+```
+
+<!-- gate: output -->
+```text
+pod/no-class condition met
+```
+
+```bash
+kubectl get pvc no-class
+```
+
+<!-- gate: output -->
+```text
+NAME       STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
+no-class   Bound    pvc-0932733a-6dbe-4cb5-9078-5a5aa7ce11d7   1Gi        RWO            csi-hostpath-sc   <unset>                 4s
+```
+
+The claim is bound. The lab then removes the Pod and the claim:
+
+```bash
+kubectl delete pod no-class
+```
+
+<!-- gate: output -->
+```text
+pod "no-class" deleted from p03-06-app namespace
+```
+
+```bash
+kubectl delete pvc no-class
+```
+
+<!-- gate: output -->
+```text
+persistentvolumeclaim "no-class" deleted from p03-06-app namespace
+```
+
+A Bound claim holds data, so the data moves first. Stop the writer, snapshot
+the claim, and restore the snapshot into a new claim of the other class. Read
+the data back, and only then delete the old claim. The new claim has a new
+name, so the workload has to name it too. The lab saves the new class as
+`moved-class.yaml`:
+
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: csi-hostpath-retain
+provisioner: hostpath.csi.k8s.io
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+```
+
+```bash
+kubectl apply -f moved-class.yaml
+```
+
+<!-- gate: output -->
+```text
+storageclass.storage.k8s.io/csi-hostpath-retain created
+```
+
+```bash
+kubectl delete pod writer
+```
+
+<!-- gate: output -->
+```text
+pod "writer" deleted from p03-06-app namespace
+```
+
+The snapshot names its class, `csi-hostpath-snapclass`. Save it as
+`snap-move.yaml`:
+
+```yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: data-move
+  namespace: p03-06-app
+spec:
+  volumeSnapshotClassName: csi-hostpath-snapclass
+  source:
+    persistentVolumeClaimName: data
+```
+
+```bash
+kubectl apply -f snap-move.yaml
+```
+
+<!-- gate: output -->
+```text
+volumesnapshot.snapshot.storage.k8s.io/data-move created
+```
+
+```bash
+kubectl wait volumesnapshot/data-move --for=jsonpath='{.status.readyToUse}'=true --timeout=420s
+```
+
+<!-- gate: output -->
+```text
+volumesnapshot.snapshot.storage.k8s.io/data-move condition met
+```
+
+The new claim names the other class and takes the snapshot as its source.
+Save it as `pvc-moved.yaml`:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-moved
+  namespace: p03-06-app
+spec:
+  storageClassName: csi-hostpath-retain
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+  dataSource:
+    apiGroup: snapshot.storage.k8s.io
+    kind: VolumeSnapshot
+    name: data-move
+```
+
+A restore claim must be at least the snapshot's restore size (step 8), so
+on a claim that you have expanded, ask for that size. The Pod is `moved` in
+the table of step 5. Save it as `pod-moved.yaml`. It writes nothing, so the
+marker it reads comes from the snapshot:
+
+```bash
+kubectl apply -f pvc-moved.yaml -f pod-moved.yaml
+```
+
+<!-- gate: output -->
+```text
+persistentvolumeclaim/data-moved created
+pod/moved created
+```
+
+```bash
+kubectl wait --for=condition=Ready pod/moved --timeout=180s
+```
+
+<!-- gate: output -->
+```text
+pod/moved condition met
+```
+
+```bash
+kubectl exec moved -- cat /data/marker
+```
+
+<!-- gate: output -->
+```text
+keep-me
+```
+
+```bash
+kubectl get pvc data data-moved
+```
+
+<!-- gate: output -->
+```text
+NAME         STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS          VOLUMEATTRIBUTESCLASS   AGE
+data         Bound    pvc-56aadf4d-d91f-4d50-924b-c0381247457c   1Gi        RWO            csi-hostpath-sc       <unset>                 31s
+data-moved   Bound    pvc-3d67a499-498a-4fd6-877a-4c5da1367f96   1Gi        RWO            csi-hostpath-retain   <unset>                 2s
+```
+
+The new claim holds the old claim's data. Only now is the old claim deleted:
+
+```bash
+kubectl delete pvc data
+```
+
+<!-- gate: output -->
+```text
+persistentvolumeclaim "data" deleted from p03-06-app namespace
+```
+
+```bash
+kubectl get pvc
+```
+
+<!-- gate: output -->
+```text
+NAME         STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS          VOLUMEATTRIBUTESCLASS   AGE
+data-moved   Bound    pvc-3d67a499-498a-4fd6-877a-4c5da1367f96   1Gi        RWO            csi-hostpath-retain   <unset>                 2s
+```
+
+The old class, `csi-hostpath-sc`, has `reclaimPolicy: Delete`, so deleting
+`data` deletes its volume. The new class has `Retain`, so its volume outlives
+the claim. Point the workload that mounted `data` at `data-moved` by changing
+its `claimName`.
+
+The restore above stays with one driver: it moves the data into another
+class of the same driver. The external-provisioner refuses to restore a
+snapshot into a class of a different driver
+([`controller.go`][prov-ctrl]). Such a move needs a copy of the files
+instead. That was not run.
 
 #### Wrong topology
 
@@ -2202,14 +2734,15 @@ deleted, the copy is gone too.
 ### Reading a stuck claim: a triage table
 
 Each row starts from something you can see with `kubectl get pvc`,
-`kubectl describe` or a Pod's events. The second column says which object to
-read first. The third column is what you see, and the rows that came from this
-lab quote its output. The step number says where the lab produced it.
+`kubectl describe`, a Pod's events or a VolumeSnapshot. The second column
+says which object to read first. The third column is what you see, and the
+rows that came from this lab quote its output. The step number says where
+the lab produced it.
 
 | Symptom | Object to read | What you see | Cause | Fix |
 |---|---|---|---|---|
 | Pending, event WaitForFirstConsumer | PVC events | Reason `WaitForFirstConsumer`, type Normal (step 5) | No Pod uses the claim yet | Create the Pod. Not an error. |
-| Pending, no class | PVC events | `ProvisioningFailed`: class `does-not-exist` not found (step 12) | The claim names a class that does not exist | Create the class, or point the claim at one that exists |
+| Pending, no class | PVC events | `ProvisioningFailed`: class `does-not-exist` not found (step 12) | The claim names a class that does not exist | Create the class, or delete the claim and create it again with one that exists (the field cannot be changed) |
 | Pending, wrong topology | Pod events, then the class's `allowedTopologies` | `FailedScheduling`: "didn't find available persistent volumes to bind" (step 12) | The topology values match no node | Use a key and value a node carries, or remove the restriction |
 | ProvisioningFailed, too small | PVC events | `requested volume size 536870912 is less than the size 1073741824 for the source snapshot snap1` (step 8) | A restore claim below the snapshot's size | Request at least the snapshot's restore size |
 | Terminating claim | `kubectl describe pvc`: Status, Finalizers, Used By | `Terminating`, `[kubernetes.io/pvc-protection]`, `Used By: holder` (step 13) | A Pod still uses the claim | Delete the Pod. The claim goes after it. Do not remove the finalizer. |
@@ -2217,6 +2750,7 @@ lab quote its output. The step number says where the lab produced it.
 | FileSystemResizePending that never ends (not run: from the docs) | PVC conditions, and the Pods that mount the claim | `FileSystemResizePending` stays in the conditions | No Pod uses the volume, and the file system step waits for one ([docs][resize-inuse]) | Start a Pod that uses the claim |
 | Pod stuck after its node is lost | Pod events, VolumeAttachment, node Ready state | The replacement Pod Pending on `didn't match PersistentVolume's node affinity`; the attachments still list the lost node. In this lab they are trivial-handler records, not a stuck attach (step 17) | A local volume is pinned to a node that is gone | Bring the node back, or move the data to a new volume on a live node (step 18) |
 | Full volume | Pod write errors, kubelet volume metrics | `No space left on device`; `free_ratio=0.023` (step 16) | The claim has no free space | Free space or grow the claim |
+| VolumeSnapshot never ready | `status.error` on the snapshot, then its events | `SetDefaultSnapshotClassFailed`: `cannot find default snapshot class`, or `2 default snapshot classes were found` (step 6) | No class is named, and the driver has no default or two | Name the class in the snapshot, or keep exactly one default class for the driver |
 
 The table covers what this chapter's lab produced, plus one row from the
 docs. Three more events come up with volumes: `FailedAttachVolume`,
@@ -2964,6 +3498,18 @@ nothing here was checked on a cluster in this chapter.
   comes ([pv_controller.go at v1.37.0][pvc-src]). Read the class's
   `provisioner` field against the CSIDriver names in `kubectl get csidriver`
   ([storage classes page][storage-classes]). Not induced.
+- **Filling an unset `storageClassName`.** A claim created without the field
+  can have it set once, and a default class that appears later fills it in
+  ([retroactive assignment][retro],
+  [`validateStorageClassUpgradeFromNil`][validation]). The lab's claims all
+  name a class.
+- **Moving data to a class of a different driver.** The lab moved data between
+  two classes of one driver (step 12). The external-provisioner refuses a
+  restore across drivers ([`controller.go`][prov-ctrl]), so the files have to
+  be copied.
+- **A long retry wait on a stuck snapshot.** The retry delay grows to 5
+  minutes by default (`--retry-interval-max`, [`main.go`][snapctl-main]). In
+  the run the snapshot was ready 1 second after the annotation (step 6).
 - **A resize that stalls.** A claim can sit in `FileSystemResizePending`
   because no Pod uses it, or keep retrying a controller resize the driver
   cannot finish. The lab ran the second case only in the form the driver
@@ -3323,6 +3869,18 @@ spec:
     persistentVolumeClaimName: data
 ```
 
+The class list shows the default class of each driver. The second command reads
+the class, readiness and error of one snapshot. Replace `noclass` with the
+snapshot's name.
+
+```bash
+kubectl get volumesnapshotclass -o 'custom-columns=NAME:.metadata.name,DRIVER:.driver,DEFAULT:.metadata.annotations.snapshot\.storage\.kubernetes\.io/is-default-class'
+```
+
+```bash
+kubectl get volumesnapshot noclass -o jsonpath='class={.spec.volumeSnapshotClassName} readyToUse={.status.readyToUse} error={.status.error.message}{"\n"}'
+```
+
 ### A local volume with no provisioner
 
 Nothing creates volumes for this class. An administrator creates each
@@ -3373,6 +3931,10 @@ spec:
 - [ ] A local PersistentVolume is pinned to one node. Decide how its data is
   restored before that node is lost.
 - [ ] The `KubePersistentVolumeFillingUp` alert goes to someone who reads it.
+- [ ] Every `VolumeSnapshot` names its class, or each driver has exactly one
+  default `VolumeSnapshotClass`.
+- [ ] Choose a claim's `storageClassName` before you create the claim.
+  Changing it later means a new claim.
 
 ## Test your understanding
 
@@ -3512,8 +4074,37 @@ check the names against your release.
 
 </details>
 
+**7. A VolumeSnapshot without a class never becomes ready. Where do you look,
+and what are two fixes?**
+
+<details>
+<summary>Answer</summary>
+
+Read the snapshot's `status.error` and its events. The event
+`SetDefaultSnapshotClassFailed` says either `cannot find default snapshot
+class`, which means the driver has no default class, or `2 default snapshot
+classes were found`. Fix the first by marking one class default, or by naming
+a class in the snapshot. Fix the second by naming a class in the snapshot,
+and by removing the extra default.
+
+</details>
+
+**8. How do you move a bound claim to another StorageClass?**
+
+<details>
+<summary>Answer</summary>
+
+You cannot change `storageClassName` on an existing claim. Snapshot the claim,
+create a new claim with the new class and a `dataSource` that names the
+snapshot, point the workload at the new claim, read the data, and then delete
+the old claim. The new claim has a new name.
+
+</details>
+
 ## Further reading
 
+- [Volume snapshot classes](https://kubernetes.io/docs/concepts/storage/volume-snapshot-classes/)
+- [Retroactive default StorageClass assignment][retro]
 - [Volume snapshots][vs]
 - [Persistent volumes: restore, expansion, protection][pv]
 - [Volume PVC datasource (clones)][clone]
@@ -3596,3 +4187,7 @@ check the names against your release.
 [prov-rbac]: https://github.com/kubernetes-csi/external-provisioner/blob/v6.4.1/deploy/kubernetes/rbac.yaml
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48932167509
 [c12-14]: ../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md
+[retro]: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#retroactive-default-storageclass-assignment
+[validation]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/apis/core/validation/validation.go
+[prov-ctrl]: https://github.com/kubernetes-csi/external-provisioner/blob/v6.4.1/pkg/controller/controller.go
+[snapctl-main]: https://github.com/kubernetes-csi/external-snapshotter/blob/v8.7.1/cmd/snapshot-controller/main.go
