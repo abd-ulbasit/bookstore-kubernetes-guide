@@ -260,12 +260,13 @@ g_labels_flow() {  # NN: the scenario labels as the inside of a YAML flow mappin
   return 0
 }
 
-# g_ns_make NAME NN NETPOL [ENFORCE] [ANNOTATION]: the namespace, its Pod
-# Security labels, the ServiceAccount "app" (no token mounted) and, if NETPOL is
-# yes, a default-deny NetworkPolicy with two allows: DNS to kube-dns, and all
-# traffic inside the namespace. NN may be empty (the g-base namespace).
+# g_ns_make NAME NN NETPOL [ANNOTATION]: the namespace, its Pod Security
+# labels (all three restricted, written out here), the ServiceAccount "app" (no
+# token mounted) and, if NETPOL is yes, a default-deny NetworkPolicy with two
+# allows: DNS to kube-dns, and all traffic inside the namespace. NN may be
+# empty (the g-base namespace).
 g_ns_make() {
-  local name=$1 nn=$2 netpol=$3 enforce=${4:-restricted} note=${5:-} lbl="" ann=""
+  local name=$1 nn=$2 netpol=$3 note=${4:-} lbl="" ann=""
   [ -n "$nn" ] && lbl=", $(g_labels_flow "$nn")"
   [ -n "$note" ] && ann="annotations: {$note}"
   {
@@ -274,7 +275,7 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: $name
-  labels: {pod-security.kubernetes.io/enforce: $enforce, pod-security.kubernetes.io/enforce-version: latest, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/audit-version: latest, pod-security.kubernetes.io/warn: restricted, pod-security.kubernetes.io/warn-version: latest$lbl}
+  labels: {pod-security.kubernetes.io/enforce: restricted, pod-security.kubernetes.io/enforce-version: latest, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/audit-version: latest, pod-security.kubernetes.io/warn: restricted, pod-security.kubernetes.io/warn-version: latest$lbl}
   $ann
 ---
 apiVersion: v1
@@ -340,17 +341,20 @@ g_ns_open() {
   local nn name
   nn=$(g_pad "$1") || { echo "g_ns_open: bad scenario number '$1'" >&2; return 1; }
   name=g-s$nn-$2
-  g_ns_make "$name" "$nn" no restricted "gauntlet.example/no-network-policy: \"$3\"" && printf '%s\n' "$name"
+  g_ns_make "$name" "$nn" no "gauntlet.example/no-network-policy: \"$3\"" && printf '%s\n' "$name"
 }
 
-# g_ns_privileged NAME CHAPTER: a namespace that enforces privileged (audit and
-# warn stay restricted) for a workload that needs it. CHAPTER names the chapter
-# that makes the same choice. The scenario number is G_SCEN, which the
-# harness sets while it runs a scenario function. No NetworkPolicy.
-g_ns_privileged() {
+# g_ns_hostpath NAME CHAPTER: a namespace for a workload that needs a host path
+# or root, made at restricted like every other. The caller then labels it
+# privileged with a literal `kubectl label` of its own and registers the name
+# in security/namespace-exceptions.yaml, so that the registry gate can see the
+# label. CHAPTER names the chapter that makes the same choice. The scenario
+# number is G_SCEN, which the harness sets while it runs a scenario function.
+# No NetworkPolicy.
+g_ns_hostpath() {
   local nn
-  nn=$(g_pad "$G_SCEN") || { echo "g_ns_privileged: only a scenario function may call it" >&2; return 1; }
-  g_ns_make "$1" "$nn" no privileged "gauntlet.example/privileged-because: \"same choice as chapter $2\"" && printf '%s\n' "$1"
+  nn=$(g_pad "$G_SCEN") || { echo "g_ns_hostpath: only a scenario function may call it" >&2; return 1; }
+  g_ns_make "$1" "$nn" no "gauntlet.example/privileged-because: \"same choice as chapter $2\"" && printf '%s\n' "$1"
 }
 
 # g_apply NN [KUBECTL APPLY ARGS...]: read YAML or JSON on stdin, add the

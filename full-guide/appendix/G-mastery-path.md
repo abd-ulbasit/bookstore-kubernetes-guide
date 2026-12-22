@@ -1626,14 +1626,14 @@ room for it. It has no Pods, and its Kueue Workload shows no reservation.
 A JobSet submitted to the queue in g-s25 does not start, and the nodes have room.
 $ kubectl get jobset -n g-s25
 NAME    TERMINALSTATE   RESTARTS   COMPLETED   SUSPENDED   AGE
-train                   0                      true        8s
+train                   0                      true        7s
 
 $ kubectl get pods -n g-s25
 No resources found in g-s25 namespace.
 
 $ kubectl get workloads.kueue.x-k8s.io -n g-s25
 NAME                 QUEUE      RESERVED IN   ADMITTED   FINISHED   AGE
-jobset-train-2e89d   g-s25-lq                                       7s
+jobset-train-b0651   g-s25-lq                                       7s
 ```
 
 Run `bash g-gauntlet.sh check 25` when you think it is fixed.
@@ -1659,7 +1659,7 @@ FailedScheduling   0/2 nodes are available: 1 cannot allocate all claims, 1 node
 
 $ kubectl get resourceclaim -n g-s26
 NAME                STATE     AGE
-dra-pod-gpu-mcjdl   pending   3s
+dra-pod-gpu-n45sx   pending   3s
 ```
 
 Run `bash g-gauntlet.sh check 26` when you think it is fixed.
@@ -1701,16 +1701,16 @@ at the node list does not explain the problem.
 The GPU trainer Pods in g-s28 are Pending, and the GPU node reads Ready.
 $ kubectl get pods -n g-s28
 NAME                       READY   STATUS    RESTARTS   AGE
-trainer-6f968fd45b-597cp   0/1     Pending   0          7s
-trainer-6f968fd45b-pqqmb   0/1     Pending   0          7s
+trainer-6f968fd45b-8m6vl   0/1     Pending   0          6s
+trainer-6f968fd45b-vjhxf   0/1     Pending   0          7s
 
 $ kubectl get events -n g-s28 --field-selector reason=FailedScheduling -o custom-columns=MESSAGE:.message --no-headers | sort -u | head -n 1 | cut -c1-230
 0/2 nodes are available: 1 node(s) had untolerated taint(s), 1 node(s) were unschedulable. preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
 
 $ kubectl get nodes
 NAME                        STATUS                     ROLES           AGE     VERSION
-pg-gauntlet-control-plane   Ready                      control-plane   3m54s   v1.37.0
-pg-gauntlet-worker          Ready,SchedulingDisabled   <none>          3m39s   v1.37.0
+pg-gauntlet-control-plane   Ready                      control-plane   3m53s   v1.37.0
+pg-gauntlet-worker          Ready,SchedulingDisabled   <none>          3m38s   v1.37.0
 ```
 
 Run `bash g-gauntlet.sh check 28` when you think it is fixed.
@@ -1820,14 +1820,14 @@ newest revision is `failed`.
 The new Pods of the release ci-app in g-s33 never become ready.
 $ helm history ci-app -n g-s33
 REVISION    UPDATED                     STATUS      CHART           APP VERSION DESCRIPTION
-1           Tue Dec 22 04:43:51 2026    deployed    ci-app-0.1.0    1.0         Install complete
-2           Tue Dec 22 04:44:00 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
+1           Tue Dec 22 19:50:18 2026    deployed    ci-app-0.1.0    1.0         Install complete
+2           Tue Dec 22 19:50:26 2026    failed      ci-app-0.1.0    1.0         Upgrade "ci-app" failed: context deadline exceeded
 
 $ kubectl -n g-s33 get pods
-NAME                      READY   STATUS         RESTARTS   AGE
-ci-app-7d545f4558-rt4zh   0/1     ErrImagePull   0          41s
-ci-app-f54b88c7b-25rw2    1/1     Running        0          50s
-ci-app-f54b88c7b-tzl7w    1/1     Running        0          50s
+NAME                      READY   STATUS             RESTARTS   AGE
+ci-app-7d545f4558-cm9kn   0/1     ImagePullBackOff   0          40s
+ci-app-f54b88c7b-8bcsw    1/1     Running            0          48s
+ci-app-f54b88c7b-ttcq4    1/1     Running            0          48s
 ```
 
 
@@ -1845,8 +1845,8 @@ A CI runner does not start after a change. The rollout of `ci-runner` in
 A new CI runner Pod in g-s34 does not start, and the rollout has stalled.
 $ kubectl -n g-s34 get pods
 NAME                         READY   STATUS         RESTARTS   AGE
-ci-runner-555659699-6hrbx    0/1     ErrImagePull   0          3s
-ci-runner-6b6c8d58cb-6wl7w   1/1     Running        0          59s
+ci-runner-555659699-hfdx4    0/1     ErrImagePull   0          2s
+ci-runner-6b6c8d58cb-rk558   1/1     Running        0          57s
 
 $ kubectl -n g-s34 rollout status deploy/ci-runner --timeout=15s; echo "exit code: $?"
 Waiting for deployment "ci-runner" rollout to finish: 1 old replicas are pending termination...
@@ -1863,12 +1863,12 @@ $ kubectl -n g-s34 describe $(kubectl -n g-s34 get pods --field-selector status.
 Events:
   Type     Reason     Age               From               Message
   ----     ------     ----              ----               -------
-  Normal   Scheduled  18s               default-scheduler  Successfully assigned g-s34/ci-runner-555659699-6hrbx to pg-gauntlet-worker
+  Normal   Scheduled  17s               default-scheduler  Successfully assigned g-s34/ci-runner-555659699-hfdx4 to pg-gauntlet-worker
   Normal   BackOff    16s               kubelet            spec.containers{runner}: Back-off pulling image "registry.k8s.io/pause:9.99-missing"
   Warning  Failed     16s               kubelet            spec.containers{runner}: Error: ImagePullBackOff
-  Normal   Pulling    3s (x2 over 17s)  kubelet            spec.containers{runner}: Pulling image "registry.k8s.io/pause:9.99-missing"
-  Warning  Failed     3s (x2 over 17s)  kubelet            spec.containers{runner}: Failed to pull image "registry.k8s.io/pause:9.99-missing": rpc error: code = NotFound desc = failed to pull and unpack image "registry.k8s.io/pause:9.99-missing": failed to resolve reference "registry.k8s.io/pause:9.99-missing": registry.k8s.io/pause:9.99-missing: not found
-  Warning  Failed     3s (x2 over 17s)  kubelet            spec.containers{runner}: Error: ErrImagePull
+  Normal   Pulling    6s (x2 over 17s)  kubelet            spec.containers{runner}: Pulling image "registry.k8s.io/pause:9.99-missing"
+  Warning  Failed     5s (x2 over 17s)  kubelet            spec.containers{runner}: Failed to pull image "registry.k8s.io/pause:9.99-missing": rpc error: code = NotFound desc = failed to pull and unpack image "registry.k8s.io/pause:9.99-missing": failed to resolve reference "registry.k8s.io/pause:9.99-missing": registry.k8s.io/pause:9.99-missing: not found
+  Warning  Failed     5s (x2 over 17s)  kubelet            spec.containers{runner}: Error: ErrImagePull
 ```
 
 
@@ -1923,11 +1923,11 @@ Terraform will perform the following actions:
       ~ metadata {
           ~ generation       = 0 -> (known after apply)
           ~ labels           = {
-              ~ "pod-security.kubernetes.io/enforce" = "privileged" -> "restricted"
-                # (4 unchanged elements hidden)
+              ~ "pod-security.kubernetes.io/enforce-version" = "v1.25" -> "latest"
+                # (5 unchanged elements hidden)
             }
             name             = "g-s36-managed"
-          ~ resource_version = "1075" -> (known after apply)
+          ~ resource_version = "1038" -> (known after apply)
             # (1 unchanged attribute hidden)
         }
     }
@@ -3833,8 +3833,10 @@ Deployment `catalog-api` in `g-s35` has three replicas.
 
 <details markdown="1">
 <summary>Scenario 36</summary>
-**What was wrong.** Someone ran `kubectl label` to set the enforce label to
-`privileged` on a namespace the code manages as `restricted`. The live object
+**What was wrong.** Someone ran `kubectl label` to pin the enforce version
+label to `v1.25` on a namespace the code manages as `latest`. The namespace
+still enforces `restricted`, but against the rules of an old Kubernetes
+version, so later tightening of that level would not apply. The live object
 and the code now disagree.
 
 **How to find it.** The plan exits 2 and shows the label change. The namespace
@@ -3846,7 +3848,7 @@ terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" plan \
 kubectl get ns g-s36-managed --show-labels
 ```
 
-**The fix.** Decide who is right. The code says `restricted` and is right
+**The fix.** Decide who is right. The code says `latest` and is right
 here, so apply puts the label back. If the hand edit was right, write it into
 the code first, then apply:
 
@@ -3856,9 +3858,9 @@ terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" plan \
   -detailed-exitcode -input=false
 ```
 
-The second plan exits 0. Do not edit the code down to `privileged` to match
-the cluster. That silences the plan and weakens the namespace, and `check`
-refuses it.
+The second plan exits 0. Do not edit the code to `v1.25` to match the
+cluster. That silences the plan and pins the namespace to an old policy
+version, and `check` refuses it.
 
 **Taught in.** Only partly. [10.07, step 9b][c10.07] shows a plan that exits 2,
 an apply, and a plan that exits 0, but there the code changed first.
@@ -3868,7 +3870,7 @@ example is illustrative and was not run. The guide does not show a live hand
 edit being reverted on kind. That step is this answer's addition.
 
 **What check tests.** The plan exits 0, the live label equals the code, and
-both say `restricted`.
+both say `latest`.
 
 </details>
 
