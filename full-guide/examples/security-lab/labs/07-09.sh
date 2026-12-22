@@ -21,9 +21,8 @@
 # a Jenkins release named j, a registry:3 Deployment with htpasswd, NetworkPolicies,
 # two ValidatingAdmissionPolicies with their bindings (one for the Pods of
 # p07-09-builds, one that refuses an enforce=privileged label on any other
-# namespace), two
-# more namespaces for the policy's probes, and a few short-lived probe Pods. It
-# deletes all of it. Part B starts containers on the
+# namespace), two more namespaces for the policy's probes, and a few
+# short-lived probe Pods. It deletes all of it. Part B starts containers on the
 # machine's Docker engine and removes them. Nothing here reaches a cloud: the
 # downloads are the tools (GitHub, the chart repositories), images (Docker Hub,
 # ghcr.io, gcr.io) and the Jenkins plugins (updates.jenkins.io). On a runner VM
@@ -557,7 +556,8 @@ cat >vap.yaml <<'YAML'
 #
 # What the builder is: a container in spec.containers named buildkit whose
 # image carries the pinned digest below. Only the digest is compared, so a
-# registry mirror that rewrites the host or the tag still matches. The test is
+# registry mirror that rewrites the host or the repository path still matches.
+# The test is
 # a suffix match on a string, not a parse of the reference: an image with two
 # digests passes it, and the kubelet then refuses to start the container. The
 # digest must equal the one in BUILDKIT in 07-09.sh. An init container or an
