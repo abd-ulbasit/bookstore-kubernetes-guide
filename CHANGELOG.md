@@ -869,15 +869,33 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Part 18 and Part 19 overviews say what their extensions added. The counts in
   the README, the about page, Appendix B, Appendix F and 15.12 are 187
   chapters, 167 of them in Parts 00 to 15; the Part 17 outline says Part 12 is
-  25 chapters and 397,531 words, counted with `cat` and `wc -w`. The Part 16
+  25 chapters and 397,615 words, counted with `cat` and `wc -w`. The Part 16
   and 17 outlines and the contents say plainly that both Parts are parked
   under their own rule, point to 10.11 and 10.12 and to Part 12 (12.11 to
   12.25) as the counterparts that run offline, and the Part 17 lab table says,
   for G1, G2, G4, G5, G6 and G8, what is now shown on CPU and what a GPU run
   would add.
-- INTEGRATION-A-CORRECTIONS (placeholder): the combine step replaces this
-  line with the corrections this integration pass made to chapters and
-  appendices.
+- Corrections in the integration pass for round 7. 13.05 pins Strimzi 1.4.0,
+  applies the Kafka example through `sed` as the 13.06 lab does (`v1beta2` to
+  `v1`, Kafka 3.7.0 to 4.3.2), says the 1.4.0 Connect build uses Buildah and
+  that the lab ran no Connect build on it, and calls the combined Kafka nodes
+  a lab shape (13.06 step 8j). The `cluster.yaml` and `nodepool.yaml` edits
+  are comments only.
+- 02.05 links the Traefik v3.7 documentation, which names Gateway API v1.6.3,
+  says the lab ran v1.7.0 with Traefik v3.7.16, and says the v3.8
+  documentation names v1.7.0; no output block changed.
+- Pointers from the older ML chapters to the new ones: 12.01 to 12.23, 12.02
+  to 12.24 (`#allocated-but-idle`), 12.04 to 12.17, 12.08 to 12.21, and three
+  "cited, not run" bullets in 12.17 to 12.22.
+- Appendices B, D, E and F cover the 15 new chapters and the larger
+  extensions: 57 glossary rows, rows and sources in D for 15 new and 14
+  extended chapters, and 07.08, 07.09 and 08.08 in learning Paths 2 and 3
+  (Path 3 is now 59 items). In F, the tags section is regenerated (166 tags in
+  two or more chapters, 458 in one) and Paths 2 and 5 to 8 place the new
+  chapters by their prerequisites, with hour totals raised by their estimated
+  times. Path 7 now points to 10.09 for OpenTofu and the AWS CDK.
+- 15.12 and the Part 17 outline now say 167 chapters in Parts 00 to 15 and
+  397,615 words in Part 12, counted again after these edits.
 
 ### Changed
 - Seven claims the role-fit review found unsupported are corrected (PR 98): a
