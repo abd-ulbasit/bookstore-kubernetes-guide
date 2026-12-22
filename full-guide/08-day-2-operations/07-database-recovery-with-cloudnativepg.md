@@ -902,11 +902,12 @@ above. `retentionPolicy: "7d"` sets a seven-day retention window. The
 `instanceSidecarConfiguration.resources` sets the sidecar's requests and
 memory limit, so the sidecar fits the baseline's `resources` rule too.
 
-In the runner runs of [`labs/08-07-teach.sh`][link-13], with one instance,
-the first base backup failed at 192Mi in two of the three runs that tried it,
-and the cause was not captured. At 384Mi the sidecar's cgroup peaked at
-216920064 bytes (207 MiB, page cache included) and the kernel killed nothing
-(step 16i).
+In the runner runs of [`labs/08-07-teach.sh`][link-13], with one instance, the
+first base backup failed at 192Mi in two of the three runs that tried it, and
+the cause was not captured. At 384Mi the sidecar's cgroup peaked at 216920064
+bytes (207 MiB, page cache included) and the kernel killed nothing (step 16i).
+The YAML below is what steps 1 to 18 recorded; for your own cluster, start at
+384Mi and measure.
 
 ```yaml
 apiVersion: barmancloud.cnpg.io/v1
@@ -2868,7 +2869,9 @@ are in [`labs/08-07-teach.sh`][link-13]. The script makes its own kind
 cluster, `p08-07-teach`, with the pins of the lab header. This part shows
 commands and output, and the script holds its manifests. They follow steps 1
 to 7, with one instance, the namespace `p08-07-teach` (`$NS`) and a 384Mi
-sidecar memory limit. The Cluster is `db`, and its one Pod is `db-1`.
+sidecar memory limit. The Cluster is `db`, and its one Pod is `db-1`. The
+object store container, `$GARAGE`, is `p08-07-teach-garage` and the node,
+`$NODE`, is `p08-07-teach-control-plane`.
 
 Step 16c is the healthy start. The base backup `base-1` is `completed`, the
 `ContinuousArchiving` condition is `True`, and the Secret has no labels. Both
@@ -3006,6 +3009,8 @@ most 60 s later ([pgarch.c][pgarch]). The lab did not record which attempt
 succeeded, or how the 56.6 s divides between these waits.
 
 Step 16h takes a new base backup with the right key and checks the Pods.
+`pods` is the script's helper that prints the UID and restart counts of `db-1`
+and the plugin Pod.
 
 ```bash
 backup_yaml fixed-1 | kubectl apply -f -
@@ -3846,7 +3851,7 @@ the recovery point stops moving.
   recovery time.
 - [06.08 Platform alerting and Prometheus at scale][c0608], the alert path and its cost.
 - [Plugin troubleshooting][pl-trouble], the sidecar log and what a 403 means.
-- [PostgreSQL archiver][pgarch], `pgarch.c` at REL_16_6: the retries and the
+- [PostgreSQL archiver][pgarch], `pgarch.c` at REL_16_16: the retries and the
   wake-up interval.
 - [Plugin Secret cache][pl-cache], `client.go` at v0.16.0: the 10 s TTL.
 
@@ -3908,7 +3913,7 @@ the recovery point stops moving.
 [pl-trouble]: https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/web/docs/troubleshooting.md
 [pl-objstore]: https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/web/docs/object_stores.md
 [pl-cache]: https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/internal/cnpgi/instance/internal/client/client.go
-[pgarch]: https://github.com/postgres/postgres/blob/REL_16_6/src/backend/postmaster/pgarch.c
+[pgarch]: https://github.com/postgres/postgres/blob/REL_16_16/src/backend/postmaster/pgarch.c
 [link-13]: ../examples/security-lab/labs/08-07-teach.sh
 [run-teach]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51180249580
 [run-192a]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51177588012
