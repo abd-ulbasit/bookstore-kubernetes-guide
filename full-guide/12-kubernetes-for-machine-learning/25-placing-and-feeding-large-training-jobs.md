@@ -1,4 +1,4 @@
-# Placing and feeding large training jobs: topology-aware gangs and the data path
+# Placing and feeding large training jobs: topology-aware gangs and data
 
 > A gang can be admitted by quota and still run on a slow link, or not run at
 > all. This chapter places a training job by topology, feeds it from an object
@@ -35,7 +35,7 @@ the runner job took 10 min 10 s)
 - say what a required topology costs, and what a preferred one gives up
 - read a Workload's topology assignment and the reason a gang is left waiting
 - say what Kueue's hot swap does when one node is lost, and what happens when
-  more than one is
+  no replacement fits
 - read the time a GPU spends waiting for data, and say what a loader with no
   worker processes does to that number
 - explain why a first epoch with a cache can be slower than one without, and
@@ -199,8 +199,9 @@ The lab's fleet has no NVLink and no InfiniBand, so nothing here measures link
 speed. On real hardware the labels should follow the physical domains. Two
 numbers set the size of the bottom domain:
 
-- Before GB200 NVL72, an NVLink domain was one HGX baseboard: eight GPUs at
-  900 GB/s per GPU ([NVIDIA multi-node NVLink tuning guide][nvl-guide]).
+- Before GB200 NVL72, an NVLink domain was one baseboard: on an HGX H200
+  baseboard, eight GPUs at 900 GB/s per GPU ([NVIDIA multi-node NVLink
+  tuning guide][nvl-guide]).
 - GB200 NVL72 puts 72 GPUs in one NVLink domain ([NVIDIA GB200 NVL72][nvl72]).
 
 The DGX SuperPOD compute fabric is rail-optimized and built as a fat-tree
@@ -298,8 +299,8 @@ placement and topology spreading are not run.
 The required form is the strict one. Use it when a split would hurt the
 gang. The preferred form is the fallback. JobSet has its own annotation for
 one-to-one placement of Jobs, `alpha.jobset.sigs.k8s.io/exclusive-topology`.
-It is alpha, and the JobSet concepts page does not mention Kueue TAS
-([JobSet concepts][jobset-concepts]).
+The key carries an `alpha.` prefix, and the JobSet concepts page does not
+mention Kueue TAS ([JobSet concepts][jobset-concepts]).
 
 **Reading the result.** Kueue records the placement on the Workload, at
 `.status.admission.podSetAssignments[0].topologyAssignment`, which lists
@@ -364,11 +365,12 @@ A required topology is also a request that the cluster should control. A
 tenant who can ask for any placement can fragment a shared fleet, and quota
 alone does not stop that, as step 9 shows. Step 6 installs a
 ValidatingAdmissionPolicy that allows the required annotation only in a
-namespace labelled `ml.bookstore/topology-gangs=allowed`. The label is the
-platform team's to grant. Step 11 is deliberate: a probe JobSet from a
-namespace without the label asks for a required rack and is refused, and the
-message names the label. A team that accepts a preferred level is not refused
-by this policy.
+namespace labelled `ml.bookstore/topology-gangs=allowed`. It checks that one
+annotation key, and step 6 names the slice annotations as a gap it leaves
+open. The label is the platform team's to grant. Step 11 is deliberate: a
+probe JobSet from a namespace without the label asks for a required rack and
+is refused, and the message names the label. A team that accepts a preferred
+level is not refused by this policy.
 
 ## A lost node: hot swap and eviction
 
@@ -394,8 +396,12 @@ been NotReady ([TAS concepts][tas-docs]). The docs state the limit plainly:
 of multiple failures, the workload gets evicted." They add that a replacement
 may be impossible when a workload covers a whole rack or block, and they
 recommend the fail-fast mode or `waitForPodsReady.recoveryTimeout` so that a
-workload does not wait for a replacement indefinitely. This chapter runs
-neither of those two settings.
+workload does not wait for a replacement indefinitely. Fail-fast is on by
+default in v0.21.1, so it was active in steps 12 and 13. With it on, a failed
+replacement attempt evicts and requeues the workload. With it off, Kueue keeps
+trying to find a replacement until one fits or the workload is evicted
+([TAS concepts][tas-docs]). Only `waitForPodsReady.recoveryTimeout` was not
+configured in this chapter.
 
 Step 12 deletes one node under a gang of three ranks in a block of four. The
 Node object is gone, which counts as failed. Rank 0 moves to the spare in the
@@ -404,14 +410,19 @@ stays admitted and its `evictions` list is empty. That is the case hot swap is
 built for: one failure and one spare in the same domain.
 
 Step 13 deletes two more nodes, one of them the spare that now holds rank 0.
-That is more than one failure, so the Workload is evicted. Its `evictions`
-list records the reason `NodeFailures` with a count of 1, and the whole gang is
-admitted again in the other block, under new Pod names. The two ranks on
-healthy nodes were stopped as well. On a real run that costs more than the
-lost node: the job restarts from its last checkpoint, and the steps since that
-checkpoint are lost. Without a checkpoint, the lost work is the whole run so
-far. [12.21](21-training-that-survives-failure.md) covers the restart path and
-the checkpoints, and its calculator is the one step 24 uses.
+That leaves one live node in the block, and the gang of three needs three, so
+no replacement fits there. With fail-fast on, the first failed replacement
+attempt evicts the Workload. Its `evictions` list records the reason
+`NodeFailures` with a count of 1, and the whole gang is admitted again in the
+other block, under new Pod names. This step cannot separate its two causes.
+The block had no spare node left, so the eviction would happen with or without
+support for several failed nodes at once. The limit of one failure at a time
+comes from the docs quoted above, and the lab did not isolate it. The two
+ranks on healthy nodes were stopped as well. On a real run that costs more
+than the lost node: the job restarts from its last checkpoint, and the steps
+since that checkpoint are lost. Without a checkpoint, the lost work is the
+whole run so far. [12.21](21-training-that-survives-failure.md) covers the
+restart path and the checkpoints, and its calculator is the one step 24 uses.
 
 The `evictions` field is the record to read. A count of one with the reason
 `NodeFailures` says the gang was moved as a whole, not that one rank failed.
@@ -498,6 +509,12 @@ Pod, as long as the replacement lands on the same node. That caveat matters
 for placement, and question 6 below returns to it.
 
 The warm epoch reads nothing from the bucket and its idle share falls to 0.10.
+Its 175 MiB/s is not the rate the cache can serve. The simulated GPU step paces
+the epoch: 384 batches of 5 ms are 1.92 s of the 2.2 s wall time, so the
+loader had little left to give. The 175 MiB/s shows that the cache keeps up
+with that step. It is a floor on the cache's read rate, capped near 200 MiB/s
+by the sleep. Only the cold epoch, with an idle share of 0.51, and the
+checkpoint write rates are limited by the store.
 The cold epoch is the surprise. It is slower than the same two-worker run with
 no cache: 0.51 against 0.17 here. This is not a fluke of one recording. In the
 three recordings that reached Part B, the cold epoch with the cache was slower
@@ -546,28 +563,37 @@ examples that the lab picks: 64 GPUs, 2,000 samples per second per GPU and
 16 KiB per sample. Replace them with your own before you use the result. One
 GPU reads 2,000 x 16 KiB = 31.2 MiB/s, and 64 of them read 2,000 MiB/s, which
 is 1.95 GiB/s. At the cold rate of 93 MiB/s one reader covers 2 GPUs, and 22
-readers cover all 64. At the warm rate of 175 MiB/s one reader covers 5, and
-12 readers cover all 64. Each reader is one client reading at the rate the lab
-measured, so the reader count is the number of clients the tier must serve.
+readers cover all 64. The cold epoch is limited by the store, so that is a
+measured rate. The warm figure of 175 MiB/s is not a tier rate. The 5 ms step
+paces that epoch (384 x 5 ms is 1.92 s of the 2.2 s wall time), so 175 MiB/s is
+a lower bound on what the cache can serve. At that rate one reader covers 5
+GPUs and 12 readers cover all 64, which makes 12 an upper bound on the
+readers a cache needs and not a measurement. Each reader is one client, so the
+reader count is the number of clients the tier must serve.
 
 ### The checkpoint burst
 
 Training writes checkpoints as well as reading shards. Step 23 writes a 128 MiB
 object, reads it back, and checks the restored hash, first with one part in
-flight and then with four. Reads rose from 313 to 437 MiB/s with four parts,
-and writes fell from 172 to 93 MiB/s. The store is one small Garage, so this is
-one machine's behaviour and not a rule for any other store. Garage itself is
+flight and then with four. Reads rose from 313 to 437 MiB/s with four parts.
+The write direction did not hold: in the recordings that reached this step,
+going from one part to four changed writes from 203 to 176, from 133 to 212
+and from 172 to 93 MiB/s, down in two and up in one. Only the read gain held,
+in all three. The store is one small Garage, so this is one machine's
+behaviour and not a rule for any other store. Garage itself is
 covered in [08.06][c0806].
 
 The write rate is the one that sets how long a checkpoint blocks training.
 [12.21](21-training-that-survives-failure.md) owns the checkpoint sizes and
 the calculator, and the Young and Daly interval for how often to write. Step
-24 feeds the measured 93 MiB/s into that calculator for a 980 GB training
-state. One writer takes 10,049 s, which is 167.5 minutes. Sixty-four writers
-take 157 s, which is 2.6 minutes. The 980 GB state is the lab's example size,
-and the 64-writer figure assumes that each writer gets the whole 93 MiB/s,
-which one small Garage would not give. It shows what parallel writers buy when
-the tier can serve them, and it does not show that this one can.
+24 feeds 93 MiB/s into that calculator for a 980 GB training state. That is
+the four-part write rate of the last recording, and the lowest of the three,
+so the times below are a pessimistic case. One writer takes 10,049 s, which is
+167.5 minutes. Sixty-four writers take 157 s, which is 2.6 minutes. The 980 GB
+state is the lab's example size, and the 64-writer figure assumes that each
+writer gets the whole 93 MiB/s, which one small Garage would not give. It
+shows what parallel writers buy when the tier can serve them, and it does not
+show that this one can.
 
 ## Choosing a tier
 
@@ -575,8 +601,14 @@ Pick the tier from the rate equation. For each candidate, write down its
 per-client rate, the number of clients it needs, and whether the rate is one
 you measured or one a document states. The table says what each option is. The
 source column is where its facts come from. None of these options was run in
-this lab, and no FUSE driver was installed, so every row is from the
-documentation linked.
+this lab, so every row is from the documentation linked. No FUSE driver was
+installed. Mounting a FUSE file system needs `CAP_SYS_ADMIN`
+([meta-fuse-csi-plugin README][fuse-cap]), and the Pod Security Standards do
+not allow that capability even at the Baseline level, which the `restricted`
+level of every namespace here includes ([Pod Security Standards][pss]). A CSI
+driver can do the privileged mount on the node instead, but that driver would
+have to be installed on the node, so the lab uses a PersistentVolumeClaim as
+its node-local cache.
 
 | Tier | What the documentation says | Source |
 |---|---|---|
@@ -600,12 +632,13 @@ component on every node, such as the WEKA client or a FUSE sidecar, count it as
 part of the cost: you have to install it and keep it patched.
 
 For the benchmark to read, use MLPerf Storage. It counts samples per second
-only while the accelerators keep a minimum utilisation, 90 percent for UNet3D,
-and it measures only the storage path ([NVIDIA's MLPerf Storage
-write-up][nvidia-mlperf] and [Azure's results page][azure-mlperf]). That rule
-is the test: a tier that starves the GPUs below the bar fails, however high its
-headline number is. The results on those pages are self-reported by the
-vendors, so read the rule and the configuration, not just the figure.
+only while the accelerators keep a required utilisation (AU), and the pages
+give "Required AU" as 90 percent for UNet3D. It measures only the storage path
+([NVIDIA's MLPerf Storage write-up][nvidia-mlperf] and [Azure's results
+page][azure-mlperf]). That rule is the test: a tier that starves the GPUs
+below the bar fails, however high its headline number is. The results on those
+pages are vendor submissions to the Closed division, so read the rule and the
+configuration, not just the figure.
 
 Two other paths are separate choices. Serving weights are read on a different
 schedule and have their own storage question, covered under
@@ -1089,6 +1122,18 @@ carries the annotation would not be checked by it, and the lab's Kueue
 integrates `batch/job` as well, so a real fleet adds a rule for each framework
 it enables.
 
+The policy checks one annotation key, `podset-required-topology`, and
+that leaves a known gap. Kueue v0.21.1 has slice annotations as well
+(`kueue.x-k8s.io/podset-slice-required-topology` with
+`kueue.x-k8s.io/podset-slice-size`), and its validation accepts them without
+a required or preferred annotation
+([Kueue validation code at v0.21.1][tas-validation]). A slice size equal to
+the Pod count would then ask for a required placement in one domain, and the
+policy above would not refuse it. That bypass was not run here. It is read
+from the Kueue source and the TAS concepts page ([TAS concepts][tas-docs]).
+To close it, add a check to the unlabelled-namespace branch that rejects every
+annotation key that starts with `kueue.x-k8s.io/podset-slice-`.
+
 ```bash
 kubectl apply -f policy.yaml
 ```
@@ -1183,14 +1228,18 @@ kubectl apply -f g-block.yaml
 jobset.jobset.x-k8s.io/g-block created
 ```
 
-Four small helpers of the script read the result. `placement` lists each Pod
-with its node, block and rack. `assignment` prints the topology assignment that
-Kueue wrote to the Workload, and `wl_state` prints the Workload's state in one
-line of JSON: whether it is admitted, the quota reservation and its reason, the
-eviction reason, the unhealthy nodes and the eviction counts. `wl_of` finds the
-Workload that a JobSet owns:
+Five small helpers of the script read the result, and two variables hold the
+node labels they use. `placement` lists each Pod with its node, block and
+rack. `assignment` prints the topology assignment that Kueue wrote to the
+Workload, and `wl_state` prints the Workload's state in one line of JSON:
+whether it is admitted, the quota reservation and its reason, the eviction
+reason, the unhealthy nodes and the eviction counts. `wl_msg` prints the
+message of a `QuotaReserved` condition that is False, which step 9 reads.
+`wl_of` finds the Workload that a JobSet owns. If you type the steps by hand,
+paste this block first, because the later steps call these helpers:
 
 ```bash
+BLK=topology.example.com/block RACK=topology.example.com/rack
 wl_of() { kubectl -n "$1" get workload -o json | jq -r --arg n "$2" '[.items[] | select(any(.metadata.ownerReferences[]?; .name == $n))] | .[0].metadata.name // empty'; }
 placement() {
   kubectl get nodes -o json >nodes.json
@@ -1199,6 +1248,7 @@ placement() {
 }
 assignment() { kubectl -n "$1" get workload "$(wl_of "$1" "$2")" -o jsonpath='{.status.admission.podSetAssignments[0].topologyAssignment}'; echo; }
 wl_state() { kubectl -n "$1" get workload "$(wl_of "$1" "$2")" -o json | jq -c '{admitted: ([.status.conditions[]? | select(.type == "Admitted") | .status] | first), quotaReserved: ([.status.conditions[]? | select(.type == "QuotaReserved") | .status + "/" + .reason] | first), evicted: ([.status.conditions[]? | select(.type == "Evicted" and .status == "True") | .reason] | first), unhealthyNodes: [.status.unhealthyNodes[]?.name], evictions: [.status.schedulingStats.evictions[]? | {reason, count}]}'; }
+wl_msg() { kubectl -n "$1" get workload "$(wl_of "$1" "$2")" -o json | jq -r '.status.conditions[]? | select(.type == "QuotaReserved" and .status == "False") | .message' | cut -c1-260; }
 ```
 
 The script's step 7 runs the three helpers and one more query, which prints
@@ -1239,6 +1289,13 @@ quota reserved.
 ```text
 check: four ranks in one block: ok
 ```
+
+The script then deletes `g-block` and waits until its Pods and its Workload are
+gone (`kubectl -n p12-25-team delete jobset g-block`, then check that no Pod
+or Workload is left), so the nodes are free again. Step 8 relies on that.
+Rack `r1` of `b1` is taken by `g-rack` only because `g-block` no longer holds
+it, and step 9 applies `g-block.yaml` a second time. If you leave `g-block` in
+place, the placements below will differ.
 
 For the rules behind these fields, read the [Kueue topology page][tas-docs].
 [12.03](03-batch-and-gang-scheduling.md) covers why a gang is admitted all at
@@ -1486,15 +1543,15 @@ check: the gang runs on three live nodes of one block: ok
 Rank 0 moved to the spare node, `kwok-b1-r2-n2`, under a new Pod name. Ranks 1
 and 2 kept their Pods and their nodes, and the gang stayed in block `b1`. The
 Workload stayed admitted, its `evictions` list is empty, and the assignment
-now names three nodes without `kwok-b1-r1-n1`. Hot swap replaces one failed
-node at a time, and step 13 tests that limit.
+now names three nodes without `kwok-b1-r1-n1`. Step 13 shows what happens when
+the block has no node left to give.
 
 #### Step 13: two more nodes are lost
 
 This step loses two more nodes at once: the spare that now holds rank 0, and the
-node under rank 1. Hot swap handles one node at a time. With two failures in
-one block, the gang is evicted, and Kueue admits the whole gang again in the
-other block.
+node under rank 1. That leaves one live node in block `b1`, which holds rank 2,
+and the gang needs three, so `b1` has no replacement capacity. The gang is
+evicted, and Kueue admits the whole gang again in the other block.
 
 ```bash
 kubectl delete node kwok-b1-r2-n2 kwok-b1-r1-n2
@@ -1523,12 +1580,15 @@ g-swap-ranks-0-2-866ch  kwok-b2-r2-n1  b2  r2  Running
 
 The gang moved from block `b1` to block `b2` in one piece. All three ranks now
 run in `b2`, under new names. The Workload records one eviction with the reason
-`NodeFailures`. The Kueue docs state the limit this step shows: "Currently this
-works only for a single node failure at the time and in case of multiple
-failures, the workload gets evicted" ([TAS concepts][tas-docs]). This proves
-the eviction and the fresh admission in the other block. It does not show the
-alpha gate `TASReplaceMultipleFailedNodes`, which is off by default and was not
-turned on, or the recovery timeout the docs recommend.
+`NodeFailures`. The Kueue docs state a limit: "Currently this works only for a
+single node failure at the time and in case of multiple failures, the workload
+gets evicted" ([TAS concepts][tas-docs]). This step cannot test that limit.
+Block `b1` had no spare node left, so the gang would have been evicted even
+with a single failure and no spare, and even with the alpha gate
+`TASReplaceMultipleFailedNodes` on, which was off and was not turned on. It
+proves the eviction when no replacement fits, and the fresh admission in the
+other block. The single-failure limit rests on the quoted docs. Fail-fast ran
+at its default, and the recovery timeout the docs recommend was not set.
 
 ### Part B: the data path
 
@@ -1553,7 +1613,8 @@ last file pins boto3 1.45.6, botocore 1.45.6, s3transfer 0.19.5, jmespath
 user 65532, the same as the Pods that use it:
 
 ```dockerfile
-FROM python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 # 3.12-slim
+# the index digest of python:3.12-slim
+FROM python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --require-hashes --no-deps --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple -r /tmp/requirements.txt \
  && python -c "import torch, numpy, boto3; print('torch', torch.__version__, 'numpy', numpy.__version__, 'boto3', boto3.__version__)"
@@ -1938,12 +1999,17 @@ nc-exit=1
 check: the other namespace cannot reach Garage: ok
 ```
 
-The connection timed out after three seconds and `nc` exited 1. The refusal
-comes from the ingress side: `garage-from-loaders` selects Pods of its own
-namespace that carry the loader label, and a Pod in another namespace matches
-none of them. This proves a Pod in another namespace cannot reach Garage. It
-does not test a Pod in `p12-25-data` that lacks the loader label, which the
-lab does not run.
+`nc` exited 1, which is a failed connection. Exit 1 alone does not say why it
+failed, because the same code would come from a name error as well as from a
+dropped connection, and the lab ran no labelled positive-control Pod. Two
+things point at the policy. The probe's namespace has no NetworkPolicy, so
+nothing there blocks its DNS lookup or its egress. And the loader Jobs of step
+17 reach Garage by the same name and port from the labelled namespace, so the
+name resolves and the store is up. The refusal comes from the ingress side:
+`garage-from-loaders` selects Pods of its own namespace that carry the loader
+label, and a Pod in another namespace matches none of them. This proves a Pod
+in another namespace cannot reach Garage. It does not test a Pod in
+`p12-25-data` that lacks the loader label, which the lab does not run.
 
 #### Step 17: write 48 shards and pin the manifest
 
@@ -2127,9 +2193,11 @@ The cold epoch ran at 93 MiB/s with an idle share of 0.51, against 156 MiB/s
 and 0.17 for the same two-worker run with no cache in step 19. The first epoch
 pays for the fill. The warm epoch read 0 MiB from the bucket and 384 MiB from
 the cache, at 175 MiB/s, with an idle share of 0.10. This proves the cache
-serves the second epoch. It does not show a real node disk, because this is
-one kind node on one machine. Across the loader runs of steps 18 to 21, the
-loader's peak resident memory was 250 to 278 MiB.
+keeps up with the simulated step in the second epoch. It does not measure the
+cache's own rate, because the 5 ms step bounds the epoch, and it does not show
+a real node disk, because this is one kind node on one machine. Across the
+loader runs of steps 18 to 21, the loader's peak resident memory was 250 to
+278 MiB.
 
 #### Step 21 (deliberate): a flipped byte in the cache
 
@@ -2257,9 +2325,12 @@ checkpoint 128 MiB parts_in_flight=1 write_mib_s=172 read_mib_s=313 restored_has
 checkpoint 128 MiB parts_in_flight=4 write_mib_s=93 read_mib_s=437 restored_hash_matches=True
 ```
 
-Four parts in flight raise reads from 313 to 437 MiB/s and cut writes from 172
-to 93 MiB/s. This proves the restored object matches its hash in both runs. It
-does not measure a real checkpoint tier, since one reader and one small machine
+Four parts in flight raised reads from 313 to 437 MiB/s and lowered writes from
+172 to 93 MiB/s in this recording. The write direction is not stable: in the
+three recordings that reached this step, one part against four gave writes of
+203 and 176, 133 and 212, and 172 and 93 MiB/s, so only the read gain held.
+This proves the restored object matches its hash in both runs. It does not
+measure a real checkpoint tier, since one reader and one small machine
 produced these rates.
 
 #### Step 24: sizing from the measured rates
@@ -2285,7 +2356,10 @@ print(f"a tier that serves {a.tier_mib_s:g} MiB/s feeds {int(a.tier_mib_s // per
 
 The inputs are the lab's examples, 64 GPUs at 2,000 samples per second and
 16 KiB per sample, and the state size of 980 GB is its example too. Replace
-them with your own:
+them with your own. The line below is the script's own wording, which calls all
+three figures measured. The cold rate is a store limit, the warm rate is a
+lower bound because the 5 ms step paces that epoch, and the write rate is the
+lowest of three recordings:
 
 <!-- gate: output -->
 
@@ -2317,8 +2391,11 @@ a tier that serves 175 MiB/s feeds 5 such GPUs; 12 such readers are needed for 6
 ```
 
 This proves the arithmetic: a 93 MiB/s tier feeds two of these GPUs and needs
-22 readers for 64. It does not prove that a real fleet behaves this way,
-because the GPUs in the sizing are numbers, not running steps.
+22 readers for 64. The 175 MiB/s line is a lower bound on the cache rate, since
+the 5 ms step paces the warm epoch, so its 12 readers are an upper bound. The
+93 MiB/s write rate is the lowest of three recordings. This does not prove that
+a real fleet behaves this way, because the GPUs in the sizing are numbers, not
+running steps.
 
 #### Step 25: the footprint of the lab
 
@@ -2377,14 +2454,17 @@ The lab ran all 25 steps. Five of them are deliberate failures (steps 9, 11,
 16, 21 and 22), and each heading says so. Everything below is cited from an
 upstream source and was not run here. Each item names its source.
 
-- **More than one failed node.** Hot swap handles one failed node at a time,
-  and more evicts the workload ([TAS concepts][tas-docs]). The alpha gate
-  `TASReplaceMultipleFailedNodes` allows up to eight unhealthy nodes per
-  Workload and is off by default ([v0.21.1 feature gates][tas-gates]). The lab
-  did not turn it on.
+- **More than one failed node.** The docs say hot swap handles one failed node
+  at a time, and more evicts the workload ([TAS concepts][tas-docs]). The
+  alpha gate `TASReplaceMultipleFailedNodes` allows up to eight unhealthy
+  nodes per Workload and is off by default ([v0.21.1 feature
+  gates][tas-gates]). The lab did not turn it on.
 - **Waiting for a replacement.** The docs recommend fail-fast mode or
   `waitForPodsReady.recoveryTimeout` so that a workload does not wait for a
-  replacement forever ([TAS concepts][tas-docs]). Neither was run.
+  replacement forever ([TAS concepts][tas-docs]). Fail-fast ran at its default,
+  which is on, and `recoveryTimeout` was not set. With fail-fast off, Kueue
+  retries the replacement until one fits or the workload is evicted, and that
+  mode was not run.
 - **Other Kueue placement features.** Slice placement, unconstrained
   topology, balanced placement (alpha) and topology spreading (alpha). Sources:
   [TAS concepts][tas-docs] and the [v0.21.1 feature gates][tas-gates].
@@ -2400,9 +2480,9 @@ upstream source and was not run here. Each item names its source.
   per clique ([EKS NVIDIA UltraServer][eks-ultra], [DRA driver compute
   domains][compute-domains]). None of these labels was written to a node here.
 - **NVLink domain sizes.** GB200 NVL72 puts 72 Blackwell GPUs in one NVLink
-  domain, at 1.8 TB/s per GPU. Before it, the limit was eight GPUs per HGX
-  baseboard at 900 GB/s per GPU ([GB200 NVL72][nvl72], [multi-node tuning
-  guide][nvl-guide]).
+  domain, at 1.8 TB/s per GPU. Before it, the limit was eight GPUs per
+  baseboard: on an HGX H200 baseboard, 900 GB/s per GPU ([GB200
+  NVL72][nvl72], [multi-node tuning guide][nvl-guide]).
 - **DGX SuperPOD fabric.** The compute fabric is rail-optimized, non-blocking
   and a full fat-tree InfiniBand network. This chapter does not state the
   rail-to-leaf wiring, because the source was read only in summary
@@ -2411,9 +2491,9 @@ upstream source and was not run here. Each item names its source.
   ([Slurm topology][slurm-topo]). Volcano has the `HyperNode` CRD and a
   `networkTopology` job field ([Volcano][volcano-topo]). NVIDIA KAI Scheduler
   has its own `Topology` CRD ([KAI][kai-topo]). The lab used Kueue only.
-- **JobSet exclusive topology.** JobSet has an alpha annotation,
-  `alpha.jobset.sigs.k8s.io/exclusive-topology`, for one Job per topology
-  domain. Its page does not mention Kueue TAS
+- **JobSet exclusive topology.** JobSet has an annotation,
+  `alpha.jobset.sigs.k8s.io/exclusive-topology` (the key carries an `alpha.`
+  prefix), for one Job per topology domain. Its page does not mention Kueue TAS
   ([JobSet concepts][jobset-concepts]).
 - **Storage in front of the bucket.** Mountpoint for Amazon S3 is optimised for
   high read throughput on large objects, and it writes only new files,
@@ -2431,8 +2511,9 @@ upstream source and was not run here. Each item names its source.
   `torch-distributed-with-cache`. The page states no maturity
   ([guide][kft-cache]).
 - **GPUDirect Storage, vendor throughput and MLPerf Storage results.** MLPerf
-  Storage counts samples per second at a minimum accelerator utilisation, 90
-  percent for UNet3D, and vendor numbers are self-reported
+  Storage counts samples per second at an accelerator utilisation (AU)
+  threshold: the pages give "Required AU" as 90 percent for UNet3D, and the
+  results shown are vendor submissions to the Closed division
   ([NVIDIA][nvidia-mlperf], [Azure][azure-mlperf]).
 
 ## How it works under the hood
@@ -2461,8 +2542,9 @@ rank moves to a spare node. A node counts as failed when it is missing, or when
 its `Ready` condition is not True and its workload Pods on it are terminated or
 terminating. Hot swap applies when the lowest level is the node, and
 replacement can be impossible when a workload spans a whole rack or block.
-Step 12 shows one node replaced. Step 13 loses two more nodes, and the gang is
-evicted and then admitted again in the other block.
+Step 12 shows one node replaced. Step 13 loses two more nodes, leaving the
+block no spare, and the gang is evicted and then admitted again in the other
+block. The docs' limit of one failure at a time was not isolated by that step.
 
 **DataLoader workers and prefetch.** `num_workers=0` is the default, and the
 PyTorch docs say single-process loading "may block computing". With
@@ -2494,8 +2576,10 @@ library is [boto3][boto3-pypi].
 
 > **In production:** gate the required annotation, as step 6 does, and gate
 > every framework that Kueue integrates. The policy of the lab covers JobSets
-> and not plain Jobs. Keep patch rights on Node objects out of tenant roles,
-> because the fabric labels are placement input.
+> and not plain Jobs, and one annotation key: it does not cover the slice
+> annotations, so extend it to every `kueue.x-k8s.io/podset-slice-` key. Keep
+> patch rights on Node objects out of tenant roles, because the fabric labels
+> are placement input.
 
 > **In production:** a gang needs checkpoints. Eviction restarts the whole
 > gang, as step 13 shows, so anything not saved is lost. Take the checkpoint
@@ -2631,11 +2715,15 @@ cannot have it, and step 10 admits the four-rank gang across both blocks.
 **4. What can hot swap not do?**
 
 By default it cannot replace more than one failed node. The docs say that with
-multiple failures the workload is evicted, and the multi-node gate is alpha and
-off by default. It also may not find a replacement for a gang that covers a
-whole rack or block, because there may be no spare capacity in that domain.
-Step 13 shows the eviction: two more nodes fail, and the gang is admitted again
-in the other block. On a real run it restarts from its last checkpoint.
+multiple failures the workload is evicted, and the multi-node gate is alpha
+and off by default. That limit is from the docs, and the lab did not test it.
+Hot swap also may not find a replacement for a gang that covers a whole rack
+or block, because there may be no spare capacity in that domain. Step 13 shows
+that case: after two more nodes fail, block `b1` has one live node for a gang
+of three, so the gang is evicted and admitted again in the other block. It
+would have been evicted with or without multi-node replacement, because
+fail-fast is on by default. On a real run it restarts from its last
+checkpoint.
 
 **5. Why is the cold cache epoch slower than the warm one, and why can it be
 slower than no cache at all?**
@@ -2666,12 +2754,16 @@ epoch takes about 171 seconds, and the storage tier is the bottleneck.
 **8. Who may set the required topology annotation, and which control enforces
 it?**
 
-Only a JobSet in a namespace labelled `ml.bookstore/topology-gangs=allowed`
-may ask for a required topology. The lab enforces that with a
-ValidatingAdmissionPolicy (step 6), and step 11 shows an unlabelled namespace
-refused. The policy reads the label from the namespace, so adding the
-annotation alone is not enough. It covers JobSets only, so a fleet that also
-runs plain Jobs through Kueue needs a rule for them too.
+The lab's policy lets only a JobSet in a namespace labelled
+`ml.bookstore/topology-gangs=allowed` carry the `podset-required-topology`
+annotation. It is a ValidatingAdmissionPolicy (step 6), and step 11 shows an
+unlabelled namespace refused. The policy reads the label from the namespace,
+so adding the annotation alone is not enough. It covers one annotation key and
+JobSets only. A fleet that also runs plain Jobs through Kueue needs a rule for
+them too. Kueue's slice annotations can also ask for a required placement, and
+the policy does not check them. That gap is read from Kueue's validation code
+and was not run, so a policy that is meant to be a guardrail must reject the
+`kueue.x-k8s.io/podset-slice-` keys as well.
 
 **9. What does the pinned manifest digest protect against?**
 
@@ -2688,8 +2780,11 @@ of `p12-25-data` without the loader label meet?**
 
 The refusal came from `garage-from-loaders`, which admits Garage's port 3900
 only from loader Pods of its own namespace, on top of the `default-deny`
-policy. A Pod of `p12-25-data` without the loader label would meet the same
-two policies and be refused as well, and the lab does not run that case.
+policy. The evidence is an `nc` exit of 1 plus the fact that the loader Jobs
+of step 17 reach the same name and port, not a timing or a labelled
+positive-control Pod. A Pod of `p12-25-data` without the loader label would
+meet the same two policies and be refused as well, and the lab does not run
+that case.
 
 ## Further reading
 
@@ -2707,10 +2802,13 @@ two policies and be refused as well, and the lab does not run that case.
 [tas-setup]: https://kueue.sigs.k8s.io/docs/tasks/manage/setup_topology_aware_scheduling/
 [tas-jobset]: https://kueue.sigs.k8s.io/docs/tasks/run/jobsets/
 [tas-gates]: https://github.com/kubernetes-sigs/kueue/blob/v0.21.1/pkg/features/kube_features.go
+[tas-validation]: https://github.com/kubernetes-sigs/kueue/blob/v0.21.1/pkg/controller/jobframework/tas/tas_validation.go
 [topology-api]: https://github.com/kubernetes-sigs/kueue/blob/v0.21.1/site/content/en/docs/concepts/topology.md
 [topo-types]: https://github.com/kubernetes-sigs/kueue/blob/v0.21.1/apis/kueue/v1beta2/topology_types.go
 [kep2724]: https://github.com/kubernetes-sigs/kueue/tree/v0.21.1/keps/2724-topology-aware-scheduling
 [jobset-concepts]: https://jobset.sigs.k8s.io/docs/concepts/
+[fuse-cap]: https://github.com/pfnet-research/meta-fuse-csi-plugin
+[pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
 [slurm-topo]: https://slurm.schedmd.com/topology.html
 [volcano-topo]: https://volcano.sh/en/docs/network_topology_aware_scheduling/
 [kai-topo]: https://github.com/NVIDIA/KAI-Scheduler/blob/main/docs/topology/README.md
