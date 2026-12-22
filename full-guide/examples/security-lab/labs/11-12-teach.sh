@@ -99,8 +99,6 @@ grep -q "Digest: $CM_CHART_DIGEST" pull.log && [ -s "$chart" ] || { rm -f "$char
 
 echo '## step 5a: cert-manager and Pebble, with default-deny in the namespace that asks for certificates'
 {
-  # registry: p11-12-cert-manager restricted
-  # registry: p11-12-acme restricted
   for n in "$NS_CM" "$NS"; do
     cat <<YAML
 ---
