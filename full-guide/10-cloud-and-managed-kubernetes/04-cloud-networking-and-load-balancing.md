@@ -1289,8 +1289,8 @@ checks][aws-nlb-hc]). For zone design in a managed cluster, see
 Not checked: whether AGC spreads across zones by default (its overview lists
 only "availability zone resiliency"), and whether a GKE zone-redundant
 external passthrough load balancer charges for inter-zone traffic beyond the
-VM-to-VM row. The GKE health check and backend policy objects are planned for
-10.11. <!-- link-later: 10.11 -->
+VM-to-VM row. The GKE health check and backend policy objects are in
+[10.11](11-gke-for-eks-engineers.md).
 
 ## Production notes
 
