@@ -691,8 +691,11 @@ its longest gap was 1839 ms. The server log names the wait too.
 #### 5d and 5e: CONCURRENTLY, and what it cannot do
 
 `CREATE INDEX CONCURRENTLY` builds without a lock that stops inserts,
-updates or deletes. It scans the table twice and waits for transactions that
-were open when it started ([`CREATE INDEX`][pg-createindex]). Here the build
+updates or deletes. It scans the table twice. Before each scan it waits for
+transactions that have modified the table, and after the second scan it
+waits for any transaction whose snapshot is older than that scan, so a long
+transaction can hold the build open without blocking writers
+([`CREATE INDEX`][pg-createindex]). Here the build
 took 2.73 s, and the writer kept going: 53 writes, with a longest gap of 128
 ms.
 
@@ -827,7 +830,8 @@ The `ALTER TABLE` waited for the reader, and the writer waited behind the
 **measured here, not documented**: the explicit-locking page lists which
 modes conflict, and it does not say that a waiting request holds back the
 ones that arrive after it. The same change with `lock_timeout` set to one
-second gives up while the reader is still running:
+second gives up while the reader is still running. The failure is deliberate:
+the timeout cancels the `ALTER TABLE` on purpose.
 
 ```sh
 kubectl exec -i -n p15-07-db deploy/postgres -- psql -U postgres -d shop -X <<'SQL'
@@ -1558,14 +1562,29 @@ its locks and can hold the queue open. Set the first two on the migration's
 session or in `PGOPTIONS`, not in `postgresql.conf`: the docs do not
 recommend a server-wide value for either ([client settings][pg-timeouts]).
 
+`lock_timeout` is not safe for every statement, though. `CREATE INDEX
+CONCURRENTLY` also waits for older transactions (5d), and `lock_timeout`
+cancels it during that wait, which leaves an `INVALID` index. Reproduced on
+the lab's `postgres:16.16-alpine` image outside the lab transcript: one
+session held an open transaction that had inserted into the table, and
+`SET lock_timeout = '1s'; CREATE INDEX CONCURRENTLY ...` failed with
+"canceling statement due to lock timeout", after which `pg_index` showed
+`indisvalid = f`. The lab's Job runs no concurrent build, so its
+`PGOPTIONS` do not meet this. For a concurrent build, run `SET lock_timeout
+= 0` before it and let `statement_timeout` bound it, and check `indisvalid`
+after any timeout.
+
 **Where the migration runs.** Run it once, before the rollout, as a Job and
 not as an init container: N replicas would each run the change and race
 ([Part 01 ch.07](../01-core-workloads/07-jobs-and-cronjobs.md) covers the
 Job, including Indexed Jobs and `backoffLimitPerIndex`). A hook runs it in
 the release: the Argo CD `PreSync` hook ([Part 07
 ch.04](../07-delivery/04-gitops-argocd.md), [hooks][argo-hooks]) or a Helm
-`pre-upgrade` hook ([Part 07 ch.01](../07-delivery/01-packaging-helm.md),
-[hooks][helm-hooks]). Neither was run here. What this lab adds is the
+`pre-upgrade` hook ([hooks][helm-hooks]). The Bookstore chart in [Part 07
+ch.01](../07-delivery/01-packaging-helm.md) runs its `db-migrate` Job as a
+`post-install` and `post-upgrade` hook, so it runs after the new objects
+are applied. The `PreSync` and `pre-upgrade` forms give the
+before-the-rollout order this page asks for. Neither was run here. What this lab adds is the
 measured result of the unguarded Job against the guarded one (two of three
 Pods failed), the owner credential that only the Job carries, because the
 application's role cannot run DDL (5j), and the two timeouts in `PGOPTIONS`.
@@ -1657,7 +1676,11 @@ abort doesn't scale up stable; stable is already at 100%.
 > vacuum afterwards. The lab's
 > batches had no pause between them, and a pause is the first thing to add.
 > Expect the table not to shrink: it went from 323 MB to 615 MB and stayed
-> there after the vacuum.
+> there after the vacuum. A rewrite or a backfill also writes that volume to
+> the WAL and ships it to every replica, so on a cluster with replicas watch
+> replica lag (`pg_stat_replication`) and WAL volume, and pause between
+> batches on lag, not only on writer latency. The lab has no replica and did
+> not measure either; this is from the PostgreSQL documentation, not the run.
 
 > **In production we did not build:** automated rollback-decision
 > support (a controller that reads symptoms and recommends a layer):
@@ -1748,10 +1771,14 @@ psql -X <<'SQL'
 SET lock_timeout = '1s';                  -- fail fast, then retry
 ALTER TABLE orders ADD COLUMN note text;  -- catalog only, no rewrite
 ALTER TABLE orders ADD COLUMN channel text DEFAULT 'web';  -- constant default
+SET lock_timeout = 0;                     -- not for CONCURRENTLY: it waits for
+SET statement_timeout = '10min';          -- older transactions; bound it here
 CREATE INDEX CONCURRENTLY orders_customer_idx ON orders (customer_id);
 SELECT indexrelid::regclass, indisvalid FROM pg_index
   WHERE indrelid = 'orders'::regclass;    -- every row must be t
 DROP INDEX CONCURRENTLY orders_customer_idx;  -- if INVALID: drop, rebuild
+RESET statement_timeout;
+SET lock_timeout = '1s';
 ALTER TABLE orders ADD CONSTRAINT c CHECK (col IS NOT NULL) NOT VALID;
 ALTER TABLE orders VALIDATE CONSTRAINT c;
 ALTER TABLE orders ALTER COLUMN col SET NOT NULL;   -- skips the scan
@@ -1830,8 +1857,11 @@ Drill them monthly.
    `CONCURRENTLY` takes `SHARE UPDATE EXCLUSIVE` where a plain build takes
    `SHARE`, so writes keep going. In the lab the writer made 53 writes during
    a 2.73 s build, and its longest gap was 128 ms. The cost: the build scans
-   the table twice, it waits for transactions that were open when it started,
-   and it takes longer than the plain build (2.73 s against 1.80 s here). If
+   the table twice, it waits before each scan for transactions that have
+   modified the table and after the second scan for any transaction whose
+   snapshot is older than that scan (a long reader or an idle-in-transaction
+   session can stall the end of the build while writers go on), and it takes
+   longer than the plain build (2.73 s against 1.80 s here). If
    it fails, it leaves an `INVALID` index. Queries ignore that index, but
    writes still pay for it, so check `indisvalid`, then drop the index and
    build it again. A tool that wraps the file in `BEGIN` and `COMMIT` breaks

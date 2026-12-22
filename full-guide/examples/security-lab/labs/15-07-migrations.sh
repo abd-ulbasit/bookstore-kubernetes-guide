@@ -5,8 +5,8 @@
 # Run this ONLY against a kind cluster you own, or one the harness gave you:
 # the script refuses to run unless the current kubectl context starts with
 # kind-, and it refuses when the Docker engine is remote. It makes no cluster
-# of its own. It needs kubectl, openssl and docker (docker only for the
-# footprint step); the node image, the image below and the Pod Security
+# of its own. It needs kubectl, openssl and docker (docker for the guards
+# and the footprint step); the node image, the image below and the Pod Security
 # `restricted` default come from the cluster the guide builds in 00.07
 # (examples/security-lab/kind/cluster-restricted-default.yaml). It downloads
 # no tool, so there is nothing to checksum; the one image is pinned by digest.
