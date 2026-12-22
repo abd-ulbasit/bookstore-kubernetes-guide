@@ -268,3 +268,571 @@ wget: download timed out
 blocked
 $ kubectl delete namespace p13-finish-pay
 namespace "p13-finish-pay" deleted
+
+
+# Steps 8a to 8l, recorded later by running examples/security-lab/labs/13-06-kafka.sh
+# from full-guide/ on a laptop, NOT on a GitHub-hosted runner. Tier A: one kind
+# cluster, Kubernetes v1.37.0 (kind v0.33.0, Docker engine in a Linux VM on
+# arm64), kubectl client v1.35.4, Helm v3.22.1. The script exited 0 and all
+# eight of its checks printed ok. Tools of the run: Strimzi chart 1.4.0
+# (SHA-256 checked against the chart index and the pin), Kafka 4.3.2,
+# Postgres 17.12, the Go client built with Go 1.26.2 (franz-go v1.22.4,
+# pgx v5.13.0, modules checked by go.sum).
+# Why local: the runs of this script on a runner used earlier versions. They
+# lost between 0 and 10 acknowledged records under acks=1, and the last one
+# failed at the database, so none is a recording of this script. Nothing below
+# was edited after the run.
+## step 8a: tools and a cluster that has no Strimzi
+$ kubectl config current-context
+kind-bookstore
+
+$ kubectl version | grep -E 'Client Version|Server Version'
+Warning: version difference between client (1.35) and server (1.37) exceeds the supported minor version skew of +/-1
+Client Version: v1.35.4
+Server Version: v1.37.0
+
+$ helm version --short
+v3.22.1+gd6c1a0e
+
+$ kind version
+kind v0.33.0 go1.27.1 darwin/arm64
+
+$ docker version --format 'docker {{.Server.Version}}'
+docker 29.5.2
+
+$ kubectl get crd | grep -c strimzi
+No resources found
+0
+
+## step 8b: the namespace and the client image
+$ kubectl create namespace $NS
+namespace/p13-06-kafka created
+
+$ kubectl label namespace $NS pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+namespace/p13-06-kafka labeled
+
+$ kubectl get namespace $NS --show-labels
+NAME           STATUS   AGE   LABELS
+p13-06-kafka   Active   0s    kubernetes.io/metadata.name=p13-06-kafka,pod-security.kubernetes.io/audit=restricted,pod-security.kubernetes.io/enforce=restricted,pod-security.kubernetes.io/warn=restricted
+
+$ docker build -q -t $IMG $LABD
+sha256:311ad3e6d950195290f620b614a364185beef639343cb1c301029e4a420ef5d4
+
+$ kind load docker-image $IMG --name $KIND_CLUSTER
+Image: "p13-06-kclient:lab" with ID "sha256:311ad3e6d950195290f620b614a364185beef639343cb1c301029e4a420ef5d4" not yet present on node "bookstore-control-plane", loading...
+
+## step 8c: the example's pinned Strimzi release on this Kubernetes (deliberate)
+$ fetch_chart $OLD $OLD_SHA "$work/strimzi-$OLD.tgz"
+published by the index: a005735c8b397f92ef6c599023a7ee1f2354eabbd8f0282b192f331f02592cc1
+pinned in this script:  a005735c8b397f92ef6c599023a7ee1f2354eabbd8f0282b192f331f02592cc1
+downloaded file:        a005735c8b397f92ef6c599023a7ee1f2354eabbd8f0282b192f331f02592cc1
+chart 0.40.0: the three digests agree
+
+$ helm install strimzi-old "$work/strimzi-$OLD.tgz" --namespace $NS -f $KDIR/strimzi-values.yaml --post-renderer "$work/pin-old.sh" | head -3
+NAME: strimzi-old
+LAST DEPLOYED: Tue Dec 22 02:08:58 2026
+NAMESPACE: p13-06-kafka
+
+$ sleep 75
+
+$ $K get pods
+NAME                                        READY   STATUS             RESTARTS      AGE
+strimzi-cluster-operator-545db59c4c-tkk89   0/1     CrashLoopBackOff   2 (20s ago)   76s
+
+$ $K logs deploy/strimzi-cluster-operator | grep -E 'Detection of Kubernetes version failed|Unrecognized field|Unable to start operator' | cut -c1-210
+2026-12-21 21:09:43 ERROR PlatformFeaturesAvailability:138 - Detection of Kubernetes version failed.
+Caused by: com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException: Unrecognized field "emulationMajor" (class io.fabric8.kubernetes.client.VersionInfo), not marked as ignorable (9 known properties: "g
+Caused by: com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException: Unrecognized field "emulationMajor" (class io.fabric8.kubernetes.client.VersionInfo), not marked as ignorable (9 known properties: "g
+2026-12-21 21:09:43 ERROR Main:104 - Unable to start operator for 1 or more namespace
+Caused by: com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException: Unrecognized field "emulationMajor" (class io.fabric8.kubernetes.client.VersionInfo), not marked as ignorable (9 known properties: "g
+
+$ helm -n $NS uninstall strimzi-old
+release "strimzi-old" uninstalled
+
+$ kubectl delete crd -l app=strimzi --timeout=120s | wc -l
+      11
+
+## step 8d: the release the lab runs, and the example's manifests against it (deliberate)
+$ fetch_chart $NEW $NEW_SHA "$work/strimzi-$NEW.tgz"
+published by the index: 945a43e45448aa345fdc9046630df6a320204923df756d1bee4af7502f073c25
+pinned in this script:  945a43e45448aa345fdc9046630df6a320204923df756d1bee4af7502f073c25
+downloaded file:        945a43e45448aa345fdc9046630df6a320204923df756d1bee4af7502f073c25
+chart 1.4.0: the three digests agree
+
+$ helm install strimzi-operator "$work/strimzi-$NEW.tgz" --namespace $NS -f $KDIR/strimzi-values.yaml -f "$work/lab-values.yaml" --post-renderer "$work/pin-new.sh" --wait --timeout 5m | head -3
+NAME: strimzi-operator
+LAST DEPLOYED: Tue Dec 22 02:10:18 2026
+NAMESPACE: p13-06-kafka
+
+$ $K get deploy strimzi-cluster-operator -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+quay.io/strimzi/operator:1.4.0@sha256:e06a6319f408b919d357e3dda90c1d675171b984afae485c9c6688295c05e0d9
+
+$ $K get deploy strimzi-cluster-operator -o jsonpath='{range .spec.template.spec.containers[0].env[?(@.name=="STRIMZI_POD_SECURITY_PROVIDER_CLASS")]}{.name}={.value}{"\n"}{end}'
+STRIMZI_POD_SECURITY_PROVIDER_CLASS=restricted
+
+$ $K get pods
+NAME                                        READY   STATUS    RESTARTS   AGE
+strimzi-cluster-operator-58d774d47d-l95gf   1/1     Running   0          32s
+
+$ kubectl get crd kafkas.kafka.strimzi.io -o jsonpath='{range .spec.versions[*]}{.name}{" served="}{.served}{" storage="}{.storage}{"\n"}{end}'
+v1 served=true storage=true
+
+$ sed "s/kafka-system/$NS/g" $KDIR/cluster.yaml | kubectl apply --dry-run=server -f -
+error: resource mapping not found for name: "bookstore-platform-kafka" namespace: "p13-06-kafka" from "STDIN": no matches for kind "Kafka" in version "kafka.strimzi.io/v1beta2"
+ensure CRDs are installed first
+
+$ sed -e "s/kafka-system/$NS/g" -e 's#kafka.strimzi.io/v1beta2#kafka.strimzi.io/v1#' $KDIR/cluster.yaml | kubectl apply --dry-run=server -f -
+kafka.kafka.strimzi.io/bookstore-platform-kafka created (server dry run)
+
+## step 8e: the Kafka cluster of the example, three brokers, with a lab override
+$ sed -e "s/kafka-system/$NS/g" -e 's#kafka.strimzi.io/v1beta2#kafka.strimzi.io/v1#' $KDIR/cluster.yaml | \
+  kubectl create --dry-run=client -o json -f - | \
+  jq --arg v $KAFKA_VERSION '.spec.kafka.version = $v | .spec.entityOperator.topicOperator = {resources: {requests: {cpu: "50m", memory: "192Mi"}, limits: {memory: "256Mi"}}, jvmOptions: {"-Xms": "96m", "-Xmx": "128m"}} | .spec.entityOperator.userOperator = .spec.entityOperator.topicOperator' | \
+  kubectl apply -f -
+kafka.kafka.strimzi.io/bookstore-platform-kafka created
+
+$ sed -e "s/kafka-system/$NS/g" -e 's#kafka.strimzi.io/v1beta2#kafka.strimzi.io/v1#' $KDIR/nodepool.yaml | \
+  kubectl create --dry-run=client -o json -f - | \
+  jq '.spec.resources = {requests: {cpu: "100m", memory: "512Mi"}, limits: {memory: "768Mi"}} | .spec.jvmOptions = {"-Xms": "256m", "-Xmx": "256m"} | .spec.storage.volumes[0].size = "1Gi" | .spec.storage.volumes[0].deleteClaim = true' | \
+  kubectl apply -f -
+kafkanodepool.kafka.strimzi.io/bookstore-platform-kafka-pool created
+
+$ $K wait kafka/$CL --for=condition=Ready --timeout=900s
+kafka.kafka.strimzi.io/bookstore-platform-kafka condition met
+
+$ $K get kafkanodepool,pods
+NAME                                                           DESIRED REPLICAS   ROLES                     NODEIDS
+kafkanodepool.kafka.strimzi.io/bookstore-platform-kafka-pool   3                  ["controller","broker"]   [0,1,2]
+
+NAME                                                           READY   STATUS    RESTARTS   AGE
+pod/bookstore-platform-kafka-bookstore-platform-kafka-pool-0   1/1     Running   0          56s
+pod/bookstore-platform-kafka-bookstore-platform-kafka-pool-1   1/1     Running   0          56s
+pod/bookstore-platform-kafka-bookstore-platform-kafka-pool-2   1/1     Running   0          56s
+pod/bookstore-platform-kafka-entity-operator-dddf588c8-jltjp   2/2     Running   0          22s
+pod/strimzi-cluster-operator-58d774d47d-l95gf                  1/1     Running   0          94s
+
+check: the Kafka cluster became Ready: ok
+$ $K get kafka $CL -o jsonpath='{"kafka "}{.status.kafkaVersion}{" listeners="}{.status.listeners[*].name}{"\n"}'
+kafka 4.3.2 listeners=tls
+
+$ $K get kafkanodepool bookstore-platform-kafka-pool -o jsonpath='{.spec.roles}{" replicas="}{.spec.replicas}{" "}{.spec.resources}{" "}{.spec.jvmOptions}{"\n"}'
+["broker","controller"] replicas=3 {"limits":{"memory":"768Mi"},"requests":{"cpu":"100m","memory":"512Mi"}} {"-Xms":"256m","-Xmx":"256m"}
+
+$ $K get pod $BR-0 -o jsonpath='{.spec.containers[0].image}{"\n"}'
+quay.io/strimzi/kafka:1.4.0-kafka-4.3.2@sha256:a6510260e8b84b20c240a6bf5c3f0c16649b1234623aa7b7b7d14a1e0b3f97c3
+
+$ $K exec $BR-0 -- sh -c 'grep -hE "^(min.insync.replicas|default.replication.factor|auto.create.topics.enable|process.roles)=" /tmp/strimzi.properties'
+process.roles=broker,controller
+min.insync.replicas=2
+auto.create.topics.enable=false
+default.replication.factor=3
+
+## step 8f: topics, a Kafka user, and a Postgres for the lab's ledgers
+$ sed -e "s/kafka-system/$NS/g" -e 's#kafka.strimzi.io/v1beta2#kafka.strimzi.io/v1#' $KDIR/topics.yaml | kubectl apply -f -
+kafkatopic.kafka.strimzi.io/books.cdc created
+kafkatopic.kafka.strimzi.io/orders.placed created
+kafkatopic.kafka.strimzi.io/payments.completed created
+kafkatopic.kafka.strimzi.io/payments.failed created
+kafkatopic.kafka.strimzi.io/ml.predictions created
+kafkatopic.kafka.strimzi.io/ml.drift created
+
+$ $K wait kafkatopic --all --for=condition=Ready --timeout=300s | wc -l
+       9
+
+$ $K wait kafkauser/lab-client --for=condition=Ready --timeout=300s
+kafkauser.kafka.strimzi.io/lab-client condition met
+
+$ $K get kafkatopic lab.acks lab.strict lab.orders
+NAME         CLUSTER                    PARTITIONS   REPLICATION FACTOR   READY
+lab.acks     bookstore-platform-kafka   1            3                    True
+lab.strict   bookstore-platform-kafka   1            3                    True
+lab.orders   bookstore-platform-kafka   3            3                    True
+
+$ $K rollout status deploy/pg --timeout=300s
+Waiting for deployment "pg" rollout to finish: 0 of 1 updated replicas are available...
+deployment "pg" successfully rolled out
+
+$ $PSQL -c "CREATE TABLE acked (run text, id int, part int, off bigint, PRIMARY KEY (run, id)); CREATE TABLE deliveries (grp text, id text, consumer text); CREATE TABLE ledger_plain (id text, consumer text); CREATE TABLE ledger_dedup (id text PRIMARY KEY, consumer text);"
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+
+$ $K get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[*].ready,RESTARTS:.status.containerStatuses[0].restartCount
+NAME                                                       READY       RESTARTS
+bookstore-platform-kafka-bookstore-platform-kafka-pool-0   true        0
+bookstore-platform-kafka-bookstore-platform-kafka-pool-1   true        0
+bookstore-platform-kafka-bookstore-platform-kafka-pool-2   true        0
+bookstore-platform-kafka-entity-operator-dddf588c8-jltjp   true,true   0
+pg-5ccdf88749-rfxnp                                        true        0
+strimzi-cluster-operator-58d774d47d-l95gf                  true        0
+
+## step 8g: a healthy cluster: acks=all, nothing lost, all three replicas in sync
+$ kpod p-base produce -topic lab.acks -run base -acks all -n 1000 -rate 500
+pod/p-base created
+
+$ kwait p-base 180
+pod/p-base Succeeded
+
+$ $K logs p-base
+21:12:03.436 producing run=base topic=lab.acks acks=all n=1000 rate=500/s
+21:12:05.478 all 1000 records handed to the client in 2.0s, waiting for the answers
+21:12:05.852 run=base acks=all sent=1000 acked=1000 failed=0 elapsed=2.4s
+
+$ kpod v-base verify -topic lab.acks -run base
+pod/v-base created
+
+$ kwait v-base 120
+pod/v-base Succeeded
+
+$ $K logs v-base
+run=base topic=lab.acks log_records=1000 distinct_ids=1000 acked=1000 lost_acked=0 duplicates_in_log=0
+out_of_order inside_one_partition=0 across_the_topic=0
+
+$ kpod i-base isr -topic lab.acks -isr 3
+pod/i-base created
+
+$ kwait i-base 120
+pod/i-base Succeeded
+
+$ $K logs i-base
+lab.acks partition 0 leader=0 replicas=[0 1 2] isr=[0 1 2]
+
+check: healthy cluster, acks=all: no acknowledged record lost: ok
+## step 8h: acks=1, the leader killed while the followers are stopped (deliberate)
+$ $K scale deploy/strimzi-cluster-operator --replicas=0
+deployment.apps/strimzi-cluster-operator scaled
+
+$ LEAD=$(leader_of lab.acks); F1=$(( (LEAD+1)%3 )); F2=$(( (LEAD+2)%3 )); echo "lab.acks is led by broker $LEAD, followers are brokers $F1 and $F2"
+lab.acks is led by broker 0, followers are brokers 1 and 2
+
+$ kpod p-acks1 produce -topic lab.acks -run acks1 -acks 1 -n 2000 -rate 500 -timeout 180s
+pod/p-acks1 created
+
+$ klogwait p-acks1 producing 60; sleep 1
+
+$ jfreeze $BR-$F1 1
+bookstore-platform-kafka-bookstore-platform-kafka-pool-1: frozen 1
+
+$ jfreeze $BR-$F2 1
+bookstore-platform-kafka-bookstore-platform-kafka-pool-2: frozen 1
+
+$ sleep 2
+
+$ $K delete pod $BR-$LEAD --grace-period=0 --force --wait=false
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "bookstore-platform-kafka-bookstore-platform-kafka-pool-0" force deleted from p13-06-kafka namespace
+
+$ wait_gone $BR-$LEAD
+bookstore-platform-kafka-bookstore-platform-kafka-pool-0: the broker container has stopped
+
+$ jfreeze $BR-$F1 0
+bookstore-platform-kafka-bookstore-platform-kafka-pool-1: frozen 0
+
+$ jfreeze $BR-$F2 0
+bookstore-platform-kafka-bookstore-platform-kafka-pool-2: frozen 0
+
+$ kwait p-acks1 600
+pod/p-acks1 Succeeded
+
+$ $K logs p-acks1
+21:12:24.627 producing run=acks1 topic=lab.acks acks=1 n=2000 rate=500/s
+21:12:28.648 all 2000 records handed to the client in 4.0s, waiting for the answers
+21:12:28.674 run=acks1 acks=1 sent=2000 acked=2000 failed=0 elapsed=4.0s
+
+$ kpod i-acks1a isr -topic lab.acks -isr 2 -wait 120s; kwait i-acks1a 150; $K logs i-acks1a
+pod/i-acks1a created
+pod/i-acks1a Succeeded
+lab.acks partition 0 leader=1 replicas=[0 1 2] isr=[1 2]
+
+$ $K scale deploy/strimzi-cluster-operator --replicas=1
+deployment.apps/strimzi-cluster-operator scaled
+
+$ wait_brokers 600
+three brokers Ready
+
+$ kpod i-acks1b isr -topic lab.acks -isr 3 -wait 300s; kwait i-acks1b 330; $K logs i-acks1b
+pod/i-acks1b created
+pod/i-acks1b Succeeded
+lab.acks partition 0 leader=1 replicas=[0 1 2] isr=[0 1 2]
+
+$ kpod v-acks1 verify -topic lab.acks -run acks1
+pod/v-acks1 created
+
+$ kwait v-acks1 120
+pod/v-acks1 Succeeded
+
+$ $K logs v-acks1
+run=acks1 topic=lab.acks log_records=1005 distinct_ids=1005 acked=2000 lost_acked=995 duplicates_in_log=0
+lost ids: first=1006 last=2000 (995 of the 2000 acknowledged records are not in the log)
+out_of_order inside_one_partition=0 across_the_topic=0
+
+check: acks=1: acknowledged records are gone after the leader is killed: ok
+## step 8i: acks=all with min.insync.replicas 2, the same stop and the same kill
+$ $K scale deploy/strimzi-cluster-operator --replicas=0
+deployment.apps/strimzi-cluster-operator scaled
+
+$ LEAD=$(leader_of lab.acks); F1=$(( (LEAD+1)%3 )); F2=$(( (LEAD+2)%3 )); echo "lab.acks is led by broker $LEAD, followers are brokers $F1 and $F2"
+lab.acks is led by broker 1, followers are brokers 2 and 0
+
+$ kpod p-all produce -topic lab.acks -run acksall -acks all -n 2000 -rate 500 -timeout 180s
+pod/p-all created
+
+$ klogwait p-all producing 60; sleep 1
+
+$ jfreeze $BR-$F1 1
+bookstore-platform-kafka-bookstore-platform-kafka-pool-2: frozen 1
+
+$ jfreeze $BR-$F2 1
+bookstore-platform-kafka-bookstore-platform-kafka-pool-0: frozen 1
+
+$ sleep 2
+
+$ $K delete pod $BR-$LEAD --grace-period=0 --force --wait=false
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "bookstore-platform-kafka-bookstore-platform-kafka-pool-1" force deleted from p13-06-kafka namespace
+
+$ wait_gone $BR-$LEAD
+bookstore-platform-kafka-bookstore-platform-kafka-pool-1: the broker container has stopped
+
+$ jfreeze $BR-$F1 0
+bookstore-platform-kafka-bookstore-platform-kafka-pool-2: frozen 0
+
+$ jfreeze $BR-$F2 0
+bookstore-platform-kafka-bookstore-platform-kafka-pool-0: frozen 0
+
+$ kwait p-all 600
+pod/p-all Succeeded
+
+$ $K logs p-all
+21:13:37.448 producing run=acksall topic=lab.acks acks=all n=2000 rate=500/s
+21:13:41.449 all 2000 records handed to the client in 4.0s, waiting for the answers
+21:14:02.334 run=acksall acks=all sent=2000 acked=2000 failed=0 elapsed=24.9s
+
+$ kpod i-alla isr -topic lab.acks -isr 2 -wait 120s; kwait i-alla 150; $K logs i-alla
+pod/i-alla created
+pod/i-alla Succeeded
+lab.acks partition 0 leader=0 replicas=[0 1 2] isr=[0 2]
+
+$ $K scale deploy/strimzi-cluster-operator --replicas=1
+deployment.apps/strimzi-cluster-operator scaled
+
+$ wait_brokers 600
+three brokers Ready
+
+$ kpod i-allb isr -topic lab.acks -isr 3 -wait 300s; kwait i-allb 330; $K logs i-allb
+pod/i-allb created
+pod/i-allb Succeeded
+lab.acks partition 0 leader=0 replicas=[0 1 2] isr=[0 1 2]
+
+$ kpod v-all verify -topic lab.acks -run acksall
+pod/v-all created
+
+$ kwait v-all 120
+pod/v-all Succeeded
+
+$ $K logs v-all
+run=acksall topic=lab.acks log_records=2000 distinct_ids=2000 acked=2000 lost_acked=0 duplicates_in_log=0
+out_of_order inside_one_partition=0 across_the_topic=0
+
+check: acks=all, min.insync.replicas 2: no acknowledged record lost: ok
+## step 8j: brokers stopped, writes refused (deliberate)
+$ $K scale deploy/strimzi-cluster-operator --replicas=0
+deployment.apps/strimzi-cluster-operator scaled
+
+$ $K delete pod $BR-2 --wait=true
+pod "bookstore-platform-kafka-bookstore-platform-kafka-pool-2" deleted from p13-06-kafka namespace
+
+$ kpod i-one isr -topic lab.strict -isr 2 -wait 90s; kwait i-one 120; $K logs i-one
+pod/i-one created
+pod/i-one Succeeded
+lab.strict partition 0 leader=0 replicas=[2 0 1] isr=[0 1]
+
+$ kpod p-strict produce -topic lab.strict -run strict -acks all -n 20 -rate 20 -retries 0 -timeout 20s
+pod/p-strict created
+
+$ kwait p-strict 90
+pod/p-strict Succeeded
+
+$ $K logs p-strict
+21:14:56.602 producing run=strict topic=lab.strict acks=all n=20 rate=20/s
+21:14:56.802 all 20 records handed to the client in 0.2s, waiting for the answers
+21:14:57.524 run=strict acks=all sent=20 acked=0 failed=20 elapsed=0.9s
+  failed 20 x NOT_ENOUGH_REPLICAS: Messages are rejected since there are fewer in-sync replicas than required.
+
+$ kpod p-two produce -topic lab.acks -run two -acks all -n 20 -rate 20 -retries 0 -timeout 20s
+pod/p-two created
+
+$ kwait p-two 90
+pod/p-two Succeeded
+
+$ $K logs p-two
+21:15:01.040 producing run=two topic=lab.acks acks=all n=20 rate=20/s
+21:15:01.252 all 20 records handed to the client in 0.2s, waiting for the answers
+21:15:01.302 run=two acks=all sent=20 acked=20 failed=0 elapsed=0.3s
+
+check: min.insync.replicas 3 with two in sync: the write is refused with NOT_ENOUGH_REPLICAS: ok
+check: min.insync.replicas 2 with two in sync: the writes are acknowledged: ok
+# A second broker, in a pool whose nodes are also the controllers.
+$ $K delete pod $BR-1 --wait=true
+pod "bookstore-platform-kafka-bookstore-platform-kafka-pool-1" deleted from p13-06-kafka namespace
+
+$ kpod p-three produce -topic lab.acks -run three -acks all -n 20 -rate 20 -retries 0 -timeout 20s
+pod/p-three created
+
+$ kwait p-three 90
+pod/p-three Succeeded
+
+$ $K logs p-three
+21:15:09.214 producing run=three topic=lab.acks acks=all n=20 rate=20/s
+21:15:09.415 all 20 records handed to the client in 0.2s, waiting for the answers
+21:15:09.418 run=three acks=all sent=20 acked=0 failed=20 elapsed=0.2s
+  failed 20 x NOT_ENOUGH_REPLICAS: Messages are rejected since there are fewer in-sync replicas than required.
+
+$ kpod i-three isr -topic lab.acks -isr 1 -wait 30s; kwait i-three 60; $K logs i-three
+pod/i-three created
+pod/i-three Succeeded
+lab.acks partition 0 leader=0 replicas=[0 1 2] isr=[0]
+
+$ $K logs $BR-0 --tail=300 | grep -E 'Completed transition to (Unattached|Prospective)State' | tail -2 | cut -c1-175
+2026-12-21 21:15:13 INFO  [kafka-0-raft-io-thread] QuorumState:742 - [RaftManager id=0] Completed transition to UnattachedState(epoch=6, leaderId=OptionalInt.empty, votedKey=O
+2026-12-21 21:15:13 INFO  [kafka-0-raft-io-thread] QuorumState:742 - [RaftManager id=0] Completed transition to ProspectiveState(epoch=6, leaderId=OptionalInt.empty, votedKey=
+
+$ $K scale deploy/strimzi-cluster-operator --replicas=1
+deployment.apps/strimzi-cluster-operator scaled
+
+$ wait_brokers 600
+three brokers Ready
+
+$ kpod i-back isr -topic lab.acks -isr 3 -wait 300s; kwait i-back 330; $K logs i-back
+pod/i-back created
+pod/i-back Succeeded
+lab.acks partition 0 leader=0 replicas=[0 1 2] isr=[0 1 2]
+
+$ kpod i-back2 isr -topic lab.strict -isr 3 -wait 300s; kwait i-back2 330; $K logs i-back2
+pod/i-back2 created
+pod/i-back2 Succeeded
+lab.strict partition 0 leader=0 replicas=[2 0 1] isr=[0 1 2]
+
+## step 8k: a consumer group of two, one consumer killed
+$ kpod p-orders produce -topic lab.orders -run orders -acks all -n 2000 -rate 1000
+pod/p-orders created
+
+$ kwait p-orders 180
+pod/p-orders Succeeded
+
+$ $K logs p-orders | tail -2
+21:15:53.495 all 2000 records handed to the client in 2.0s, waiting for the answers
+21:15:53.527 run=orders acks=all sent=2000 acked=2000 failed=0 elapsed=2.0s
+
+$ kpod v-orders verify -topic lab.orders -run orders
+pod/v-orders created
+
+$ kwait v-orders 120
+pod/v-orders Succeeded
+
+$ $K logs v-orders
+run=orders topic=lab.orders log_records=2000 distinct_ids=2000 acked=2000 lost_acked=0 duplicates_in_log=0
+out_of_order inside_one_partition=0 across_the_topic=2
+
+$ kpod plain-a consume -group lab-plain -topic lab.orders -name plain-a -delay 5ms
+pod/plain-a created
+
+$ kpod plain-b consume -group lab-plain -topic lab.orders -name plain-b -delay 5ms
+pod/plain-b created
+
+$ kpod dedup-a consume -group lab-dedup -topic lab.orders -name dedup-a -delay 5ms -dedupe=true
+pod/dedup-a created
+
+$ kpod dedup-b consume -group lab-dedup -topic lab.orders -name dedup-b -delay 5ms -dedupe=true
+pod/dedup-b created
+
+$ $K wait --for=condition=Ready pod/plain-a pod/plain-b pod/dedup-a pod/dedup-b --timeout=120s
+pod/plain-a condition met
+pod/plain-b condition met
+pod/dedup-a condition met
+pod/dedup-b condition met
+
+$ wait_ge "SELECT count(*) FROM deliveries WHERE grp = 'lab-plain'" 500 120
+
+$ $K delete pod plain-a dedup-a --grace-period=0 --force --wait=false
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "plain-a" force deleted from p13-06-kafka namespace
+pod "dedup-a" force deleted from p13-06-kafka namespace
+
+$ wait_ge "SELECT count(DISTINCT id) FROM deliveries WHERE grp = 'lab-plain'" 2000 240
+
+$ wait_ge "SELECT count(DISTINCT id) FROM deliveries WHERE grp = 'lab-dedup'" 2000 240
+
+$ $K logs plain-b | grep -E 'assigned|revoked|lost' | cut -c1-120
+21:16:09.299 plain-b assigned map[lab.orders:[1 2]]
+21:16:19.854 plain-b revoked map[]
+21:16:19.869 plain-b assigned map[lab.orders:[0]]
+
+$ $K logs dedup-b | grep -E 'assigned|revoked|lost' | cut -c1-120
+21:16:08.441 dedup-b assigned map[lab.orders:[0]]
+21:16:19.028 dedup-b revoked map[]
+21:16:19.045 dedup-b assigned map[lab.orders:[1 2]]
+
+$ $PSQL -c "SELECT grp, count(*) AS deliveries, count(DISTINCT id) AS events, count(*) - count(DISTINCT id) AS delivered_again FROM deliveries GROUP BY grp ORDER BY grp"
+    grp    | deliveries | events | delivered_again 
+-----------+------------+--------+-----------------
+ lab-dedup |       2317 |   2000 |             317
+ lab-plain |       2277 |   2000 |             277
+(2 rows)
+
+
+$ $PSQL -c "SELECT 'ledger_plain' AS ledger, count(*) AS rows, count(DISTINCT id) AS events FROM ledger_plain UNION ALL SELECT 'ledger_dedup', count(*), count(DISTINCT id) FROM ledger_dedup"
+    ledger    | rows | events 
+--------------+------+--------
+ ledger_plain | 2277 |   2000
+ ledger_dedup | 2000 |   2000
+(2 rows)
+
+
+check: without the key, a killed consumer's batch is charged twice: ok
+check: with the primary key, every event is charged exactly once: ok
+## step 8l: the footprint, then clean up
+$ for p in $($K get pods -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -E "^($BR-[0-9]|strimzi-cluster-operator|$CL-entity-operator|pg-)"); do \
+  for c in $($K get pod $p -o jsonpath='{.spec.containers[*].name}'); do \
+    echo "$p/$c $($K exec $p -c $c -- cat /sys/fs/cgroup/memory.current | awk '{printf "%.0f", $1/1048576}') MiB"; \
+  done; \
+done | awk '{print; s += $2} END {print "total, these containers: " s " MiB"}'
+bookstore-platform-kafka-bookstore-platform-kafka-pool-0/kafka 471 MiB
+bookstore-platform-kafka-bookstore-platform-kafka-pool-1/kafka 440 MiB
+bookstore-platform-kafka-bookstore-platform-kafka-pool-2/kafka 440 MiB
+bookstore-platform-kafka-entity-operator-dddf588c8-jltjp/topic-operator 168 MiB
+bookstore-platform-kafka-entity-operator-dddf588c8-jltjp/user-operator 172 MiB
+pg-5ccdf88749-rfxnp/pg 78 MiB
+strimzi-cluster-operator-58d774d47d-m7vd4/strimzi-cluster-operator 223 MiB
+total, these containers: 1992 MiB
+
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $KIND_CLUSTER-control-plane
+NAME                      MEM USAGE / LIMIT     CPU %
+bookstore-control-plane   3.283GiB / 5.773GiB   45.63%
+
+$ cat /proc/pressure/memory
+cat: /proc/pressure/memory: No such file or directory
+
+$ $K delete pod -l app.kubernetes.io/name=kclient --wait=false | wc -l
+      22
+
+$ $K delete kafkatopic,kafkauser --all --timeout=240s | wc -l
+      10
+
+$ $K delete kafka,kafkanodepool --all --timeout=240s
+kafka.kafka.strimzi.io "bookstore-platform-kafka" deleted from p13-06-kafka namespace
+kafkanodepool.kafka.strimzi.io "bookstore-platform-kafka-pool" deleted from p13-06-kafka namespace
+
+$ helm -n $NS uninstall strimzi-operator
+release "strimzi-operator" uninstalled
+
+$ kubectl delete namespace $NS --timeout=240s
+namespace "p13-06-kafka" deleted
+
+$ kubectl delete crd -l app=strimzi --timeout=120s | wc -l
+      10
+
+$ docker rmi $IMG
+Untagged: p13-06-kclient:lab
+Deleted: sha256:311ad3e6d950195290f620b614a364185beef639343cb1c301029e4a420ef5d4
