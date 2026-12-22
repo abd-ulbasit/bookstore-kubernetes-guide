@@ -26,7 +26,7 @@
 #   state file beside it, and applies it in prep.
 #   Tools, downloaded at a pinned release and checked against the SHA-256 the
 #   project publishes before they are used (a mismatch fails the prep, so setup
-#   stops): Helm v3.22.1 (g_helm, in lib.sh) and Terraform 1.14.8 (the pin of
+#   stops): Helm v3.22.2 (g_helm, in lib.sh) and Terraform 1.14.8 (the pin of
 #   10.02). The Terraform kubernetes provider 3.6.0 (the pin of 10.07) is pinned
 #   by the SHA-256 of its release archive in a lock file this file writes, and
 #   the pin is compared with the SHA256SUMS file HashiCorp publishes, so
@@ -547,10 +547,20 @@ terraform -chdir="$(dirname "$KUBECONFIG")/work/36/tf" plan -detailed-exitcode -
 CMD
 }
 
+# The namespace still enforces restricted, in the cluster and in the code. Silencing
+# the drift by editing the code down to privileged must not count as a fix.
+s36_still_restricted() {
+  local live code
+  live=$(s36_live_label)
+  code=$(sed -n 's|^ *"pod-security.kubernetes.io/enforce" *= *"\([a-z]*\)".*|\1|p' "$(s36_dir)/main.tf")
+  [ "$live" = restricted ] && [ "$code" = restricted ]
+}
+
 s36_check() {
   delivery_a_tf_env
   g_check 'terraform plan finds no change' s36_plan_clean
   g_check 'the label in the cluster is the label the code names' s36_label_agrees
+  g_check 'the namespace still enforces restricted, in the code and in the cluster' s36_still_restricted
   g_check_result
 }
 

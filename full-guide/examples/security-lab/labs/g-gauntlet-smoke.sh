@@ -9,7 +9,8 @@
 # check that must say "fixed", and a reset that must end in "known-good: ok".
 # It then injects scenario 2 and resets without fixing it, and plays one blind
 # round: it reads the injected number from the harness's state directory (the
-# harness itself does not print it), applies that scenario's fix, and checks.
+# harness itself does not print it, though the namespace in the symptom carries
+# it), applies that scenario's fix, and checks.
 # It also shows the refusals (a second inject, an unknown number, a scenario of
 # another pack) and the full cleanup. The fixes in this file are the answers an
 # appendix would print; g-gauntlet.sh, lib.sh, base.sh and the scenario file
@@ -31,7 +32,7 @@
 # cluster is disposable and a runner's disk is slow, so the fsync is skipped.
 # Never set it on a cluster whose data you need.
 #
-# Tools. kind v0.33.0, kubectl v1.37.2 and Helm v3.22.1 are downloaded at a
+# Tools. kind v0.33.0, kubectl v1.37.2 and Helm v3.22.2 are downloaded at a
 # pinned release and checked against the SHA-256 their projects publish before
 # they are used; a mismatch stops this script. Third-party images are pinned by
 # digest. Docker, curl and python3 are taken from the machine. No command here
@@ -80,7 +81,7 @@ CMD
 # scenario N: inject, check before the fix (must say not fixed), the fix, check, reset.
 scenario() {
   local n=$1
-  if [ "$SECONDS" -gt 3000 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
+  if [ "$SECONDS" -gt 2100 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
   echo "## scenario $n: inject"
   g_timer_start
   h inject "$n" || { FAILS=$((FAILS+1)); return; }
@@ -156,7 +157,10 @@ blind_round() {
   G_SEED=$1 h blind || FAILS=$((FAILS+1))
   n=$(g_state_get injected); BLIND_N=$n
   g_timer_lap "blind fault and symptom"
-  echo "(the recording script reads the number from the harness's state directory; the harness does not print it)"
+  echo "(the recording script reads the number from the harness's state directory. The harness does not print it, but the namespace in the symptom, g-sNN, carries it: blind play is on your honour)"
+  echo '## blind: an inject and a check with a number are refused, so they cannot say which scenario it is'
+  h inject "$BLIND_N"; [ $? -eq 2 ] || { echo "FAILED: inject was not refused while a blind scenario was injected"; FAILS=$((FAILS+1)); }
+  h check "$BLIND_N"; [ $? -eq 2 ] || { echo "FAILED: check with a number was not refused while a blind scenario was injected"; FAILS=$((FAILS+1)); }
   echo "## blind: check before the fix (expected: not fixed, and no description of a condition)"
   h check; [ $? -eq 1 ] || { echo "FAILED: a check passed before any fix"; FAILS=$((FAILS+1)); }
   echo "## blind: the fix"

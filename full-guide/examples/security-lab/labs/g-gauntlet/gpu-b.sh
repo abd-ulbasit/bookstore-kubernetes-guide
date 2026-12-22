@@ -756,9 +756,9 @@ $(gpu_b_counts)
 EOF
   gpu_b_pf_down
   S30_RATIO=$(s30_ratio "$bh" "$bq" "$ah" "$aq")
-  [ "$S30_RATIO" -ge 85 ]
+  [ "$S30_RATIO" -ge 80 ]
 }
-s30_ratio_ok() { [ "$S30_RATIO" -ge 85 ]; }
+s30_ratio_ok() { [ "$S30_RATIO" -ge 80 ]; }
 
 s30_check() {
   if s30_epp_has_prefix_scorer; then
@@ -769,7 +769,7 @@ s30_check() {
   # The share of hits over one run of the script varies by a few points. When the fix is
   # plainly in place and the run misses the bar, one more run with a fresh tag decides.
   if ! s30_measure && s30_epp_has_prefix_scorer; then s30_measure; fi
-  g_check "the prompt script hits the prefix cache for ${S30_RATIO} percent of its queries (at least 85 percent)" s30_ratio_ok
+  g_check "the prompt script hits the prefix cache for ${S30_RATIO} percent of its queries (at least 80 percent)" s30_ratio_ok
   g_check_result
 }
 

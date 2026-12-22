@@ -39,7 +39,7 @@
 # purpose are labelled "deliberate"; the checks that must fail before the fix
 # are labelled "expected: not fixed".
 #
-# Tools. kind v0.33.0, kubectl v1.37.2 and Helm v3.22.1 are downloaded at a
+# Tools. kind v0.33.0, kubectl v1.37.2 and Helm v3.22.2 are downloaded at a
 # pinned release by g-gauntlet.sh setup and checked against the SHA-256 their
 # projects publish before they are used; a mismatch stops this script (the
 # guard after setup, outside any heredoc, is what stops it). The metrics-server
@@ -185,7 +185,7 @@ CMD
 # scenario N: inject, check before the fix (must say not fixed), the fix, check, reset.
 scenario() {
   local num=$1
-  if [ "$SECONDS" -gt 3000 ]; then echo "skipped: scenario $num (time budget)"; FAILS=$((FAILS+1)); return; fi
+  if [ "$SECONDS" -gt 2100 ]; then echo "skipped: scenario $num (time budget)"; FAILS=$((FAILS+1)); return; fi
   echo "## scenario $num: inject"
   g_timer_start
   h inject "$num" || { FAILS=$((FAILS+1)); return; }

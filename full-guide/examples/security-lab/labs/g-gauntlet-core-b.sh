@@ -38,7 +38,7 @@
 # cluster is disposable and a runner's disk is slow, so the fsync is skipped.
 # Never set it on a cluster whose data you need.
 #
-# Tools. kind v0.33.0, kubectl v1.37.2 and Helm v3.22.1 are downloaded at a
+# Tools. kind v0.33.0, kubectl v1.37.2 and Helm v3.22.2 are downloaded at a
 # pinned release and checked against the SHA-256 their projects publish before
 # they are used; a mismatch stops this script (the check is in set-up and again
 # here, outside any printed command). Third-party images are pinned by digest.
@@ -84,6 +84,7 @@ CMD
 
 fix_09() {
   g_each <<'CMD'
+echo "the same service with no CPU limit, measured at set-up: median $(cat "$(dirname "$KUBECONFIG")/work/09/baseline") ms"
 kubectl -n g-s09 get pods -l app=web -o jsonpath='{.items[0].spec.containers[0].resources}{"\n"}'
 docker exec pg-gauntlet-worker sh -c "cat \$(find /sys/fs/cgroup -type d -name cri-containerd-$(kubectl -n g-s09 get pods -l app=web -o jsonpath='{.items[0].status.containerStatuses[0].containerID}' | sed 's#.*://##').scope)/cpu.stat"
 CMD
@@ -115,10 +116,12 @@ CMD
 
 fix_11() {
   g_each <<'CMD'
+kubectl -n kube-system logs -l k8s-app=kube-dns --tail=4
 kubectl -n kube-system get deploy coredns -o jsonpath='{.spec.template.spec.dnsPolicy} {.spec.template.spec.dnsConfig}{"\n"}'
 kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}'
 CMD
-  echo '# the Corefile forwards to /etc/resolv.conf, and the Pods now get a resolv.conf that names a loopback address: give them the node'"'"'s own'
+  echo '# the Corefile forwards to /etc/resolv.conf, and the Pods now get a resolv.conf that names a loopback address'
+  echo '# 02.03 step 6d breaks such a loop in the Corefile (forward to an explicit upstream) or at the kubelet (its resolvConf). This fault sits in the Deployment, so the fix adds a third route: put dnsPolicy back to Default, which gives CoreDNS the node'"'"'s own resolv.conf'
   g_each <<'CMD'
 kubectl -n kube-system patch deploy coredns --type=merge -p '{"spec":{"template":{"spec":{"dnsPolicy":"Default","dnsConfig":null}}}}'
 kubectl -n kube-system rollout status deploy/coredns --timeout=120s
@@ -183,7 +186,7 @@ CMD
 # scenario N: inject, check before the fix (must say not fixed), the fix, check, reset.
 scenario() {
   local n=$1
-  if [ "$SECONDS" -gt 3000 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
+  if [ "$SECONDS" -gt 2100 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
   echo "## scenario $n: inject (deliberate: the fault is made here)${VARIANT:+ (variant $VARIANT, pinned by this script)}"
   g_timer_start
   h inject "$n" || { FAILS=$((FAILS+1)); h reset || FAILS=$((FAILS+1)); return; }

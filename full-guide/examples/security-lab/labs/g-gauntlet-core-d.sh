@@ -40,7 +40,7 @@
 # cluster is disposable and a runner's disk is slow, so the fsync is skipped.
 # Never set it on a cluster whose data you need.
 #
-# Tools. kind v0.33.0, kubectl v1.37.2 and Helm v3.22.1 are downloaded at a
+# Tools. kind v0.33.0, kubectl v1.37.2 and Helm v3.22.2 are downloaded at a
 # pinned release and checked against the SHA-256 their projects publish before
 # they are used; the Traefik chart is checked against the digest in the chart
 # repository's index. A mismatch stops this script. Third-party images are
@@ -113,7 +113,7 @@ CMD
 # scenario N: inject, check before the fix (must say not fixed), the fix, check, reset.
 scenario() {
   local n=$1
-  if [ "$SECONDS" -gt 3000 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
+  if [ "$SECONDS" -gt 2100 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
   echo "## scenario $n: inject"
   g_timer_start
   h inject "$n" || { FAILS=$((FAILS+1)); return; }

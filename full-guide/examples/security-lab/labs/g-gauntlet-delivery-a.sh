@@ -13,8 +13,9 @@
 # that does not exist), the image of scenario 34, the patch of scenario 35 and
 # the hand edit of scenario 36 are the deliberate faults, and every check before
 # a fix is expected to say "not fixed". After the four scenarios it plays the
-# other accepted fixes (a rollout undo for 34, the code changed to match the
-# cluster for 36) and gives up on 33, 35 and 36 with a reset and no fix, to show
+# other accepted fix for 34 (a rollout undo), shows that check refuses the
+# wrong way to silence scenario 36 (the code edited down to privileged to match
+# the cluster) and gives up on 33, 35 and 36 with a reset and no fix, to show
 # that each reset works from a broken or a fixed state.
 #
 # What it creates. Its own kind cluster, pg-gauntlet (one control plane and one
@@ -33,7 +34,7 @@
 # a runner's disk is slow, so the fsync is skipped. Never set it on a cluster
 # whose data you need.
 #
-# Tools. kind v0.33.0, kubectl v1.37.2, Helm v3.22.1 and Terraform 1.14.8 are
+# Tools. kind v0.33.0, kubectl v1.37.2, Helm v3.22.2 and Terraform 1.14.8 are
 # downloaded at a pinned release and checked against the SHA-256 their projects
 # publish before they are used; a mismatch stops this script. The Terraform
 # kubernetes provider 3.6.0 is held to the SHA-256 of its release archive by a
@@ -136,7 +137,7 @@ CMD
 # scenario N: inject, check before the fix (must say not fixed), the fix, check, reset.
 scenario() {
   local n=$1
-  if [ "$SECONDS" -gt 3000 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
+  if [ "$SECONDS" -gt 2100 ]; then echo "skipped: scenario $n (time budget)"; FAILS=$((FAILS+1)); return; fi
   echo "## scenario $n: inject"
   g_timer_start
   h inject "$n" || { FAILS=$((FAILS+1)); return; }
@@ -198,12 +199,12 @@ CMD
 h check 34 || FAILS=$((FAILS+1))
 h reset || FAILS=$((FAILS+1))
 
-echo '## scenario 36 again: the other direction, the code is changed to match the cluster'
+echo '## scenario 36 again: the code is changed to privileged to match the cluster (expected: not fixed, because the drift is silenced by weakening the namespace)'
 h inject 36 || FAILS=$((FAILS+1))
 g_run <<'CMD'
 (cd "$(dirname "$KUBECONFIG")/work/36/tf" && sed -i.bak 's|"pod-security.kubernetes.io/enforce" = "restricted"|"pod-security.kubernetes.io/enforce" = "privileged"|' main.tf && rm main.tf.bak && terraform apply -auto-approve -input=false -no-color | tail -n 2)
 CMD
-h check 36 || FAILS=$((FAILS+1))
+h check 36; [ $? -eq 1 ] || { echo "FAILED: a check passed after the namespace was weakened"; FAILS=$((FAILS+1)); }
 h reset || FAILS=$((FAILS+1))
 
 echo '## give up: inject each scenario and reset it without a fix'

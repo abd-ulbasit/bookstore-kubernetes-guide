@@ -385,5 +385,5 @@ s32_reset() {
   g_wait 240 data_archived_ok
 }
 
-s32_teardown() { docker rm -f "$DATA_GARAGE" >/dev/null 2>&1; return 0; }
+s32_teardown() { docker rm -f "$DATA_GARAGE" >/dev/null 2>&1; docker rmi "$DATA_GARAGE_IMAGE" >/dev/null 2>&1; return 0; }
 teardown_data() { s32_teardown; }

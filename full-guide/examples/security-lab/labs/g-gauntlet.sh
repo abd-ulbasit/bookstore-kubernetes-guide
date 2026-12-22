@@ -17,7 +17,15 @@
 # fixed; "reset" puts the cluster back to a known-good state and verifies that.
 # "blind" picks a scenario for you and shows only its symptom and a time box.
 # Print nothing about a fault, a fix or a chapter before you ask: "help",
-# "list", "inject" and "blind" show symptoms and titles only.
+# "list", "inject" and "blind" show symptoms and titles only. "blind" hides the
+# scenario's number from the harness's own output, but not from the cluster: the
+# namespace name (g-sNN) and the label gauntlet.example/scenario carry it, as they
+# are part of what a person on call sees. Blind play is on your honour: do not
+# look up the number. While a blind scenario is injected, "inject" and "check"
+# refuse a number, so they cannot be used to find out which one it is.
+# "check" never changes the fault or its fix, but it can act on the cluster to
+# test it: checks 9, 23, 29, 30 and 31 send load, and check 23 restarts the web
+# Deployment (it asks the Pods to roll, to see whether requests are dropped).
 #
 # What it creates. Only the cluster pg-gauntlet and a state directory (G_HOME,
 # by default under your home directory, because VM-based Docker engines share
@@ -58,7 +66,9 @@ usage: g-gauntlet.sh COMMAND
                       and prepare the listed scenarios (default: all of the pack)
   list [all]          the prepared scenarios: number, time box, title
   inject N            break the cluster as scenario N and show the symptom
-  check [N]           test whether the injected scenario is fixed
+  check [N]           test whether the injected scenario is fixed (it never changes
+                      the fault or its fix; checks 9, 23, 29, 30 and 31 send load,
+                      and 23 restarts the web Deployment)
   reset               return to the known-good state, and verify it
   blind               inject a random prepared scenario; show only its symptom
   teardown            delete the cluster and everything the harness made
@@ -127,7 +137,9 @@ cmd_setup() {
   [ -n "$pack" ] || { usage >&2; exit 2; }
   g_pack_valid "$pack" || refuse "unknown pack '$pack' (core, gpu, data or delivery)"
   shift
-  for t in docker curl tar awk sed grep; do command -v "$t" >/dev/null 2>&1 || refuse "$t is not installed"; done
+  # Every host tool a pack or a fix needs is checked here, before the cluster is built.
+  for t in docker curl tar awk sed grep python3 openssl; do command -v "$t" >/dev/null 2>&1 || refuse "$t is not installed"; done
+  case "$pack" in core|gpu) command -v jq >/dev/null 2>&1 || refuse "jq is not installed (the $pack pack and its fixes use it)" ;; esac
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || refuse "neither sha256sum nor shasum is installed"
   docker info >/dev/null 2>&1 || refuse "docker is not reachable"
   [ -f "$PSA_SRC" ] || refuse "not in the repository: $PSA_SRC is missing"
@@ -142,7 +154,8 @@ cmd_setup() {
   fi
   # One cluster at a time, named pg-gauntlet. Never touch one that is there.
   if docker ps -a --filter "label=io.x-k8s.kind.cluster=$G_CLUSTER" --format '{{.Names}}' | grep -q .; then
-    refuse "a kind cluster named $G_CLUSTER exists; run teardown first"
+    if [ -f "$G_HOME/made-cluster" ]; then refuse "a kind cluster named $G_CLUSTER exists, made from this state directory; run teardown first"; fi
+    refuse "a kind cluster named $G_CLUSTER exists and this state directory did not make it; nothing was touched. Remove it yourself if it is not needed: kind delete cluster --name $G_CLUSTER"
   fi
   [ -z "$(g_state_get pack)" ] || refuse "this state directory still holds a $(g_state_get pack) pack; run teardown first"
 
@@ -156,6 +169,7 @@ cmd_setup() {
   echo "g-gauntlet: creating the kind cluster $G_CLUSTER (one control plane, one worker) for the $pack pack"
   # Tear down on an interrupt too: the cluster must not outlive a failed setup.
   trap 'setup_fail "interrupted"' INT TERM
+  g_state_set made-cluster yes   # from here on, teardown may remove a cluster of this name
   kind create cluster --config "$G_HOME/work/kind.yaml" --kubeconfig "$G_HOME/kubeconfig" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context|ERROR'
   [ "${PIPESTATUS[0]}" = 0 ] && [ -f "$G_HOME/kubeconfig" ] || setup_fail "kind could not create the cluster"
   g_ctx_check || setup_fail "the kubectl context is not $G_CTX"
@@ -218,7 +232,10 @@ cmd_inject() {
   local nn
   nn=$(g_pad "${1:-}") || { usage >&2; exit 2; }
   need_cluster
-  [ -z "$(g_state_get injected)" ] || refuse "scenario $((10#$(g_state_get injected))) is already injected; run reset first"
+  if [ -n "$(g_state_get injected)" ]; then
+    if [ "$(g_state_get blind)" = yes ]; then refuse "a scenario is already injected; run reset first"; fi
+    refuse "scenario $((10#$(g_state_get injected))) is already injected; run reset first"
+  fi
   g_reg_has "$nn" || refuse "scenario $((10#$nn)) is not registered"
   [ "$(g_reg_get "$nn" 2)" = "$G_PACK" ] || refuse "scenario $((10#$nn)) is not in the $G_PACK pack"
   in_prepped "$nn" || refuse "scenario $((10#$nn)) was not prepared; run setup with it"
@@ -253,6 +270,8 @@ cmd_blind() {
 cmd_check() {
   local nn out rc blind total bad
   need_cluster
+  # While a blind scenario is injected, a number would say which scenario it is (or is not).
+  if [ -n "${1:-}" ] && [ "$(g_state_get blind)" = yes ]; then refuse "a blind scenario is injected; run check without a number"; fi
   if [ -n "${1:-}" ]; then nn=$(g_pad "$1") || { usage >&2; exit 2; }; else nn=$(g_state_get injected); fi
   [ -n "$nn" ] || refuse "no scenario is injected; give a number or inject one"
   g_reg_has "$nn" || refuse "scenario $((10#$nn)) is not registered"
@@ -305,6 +324,17 @@ cmd_reset() {
 cmd_teardown() {
   local nn
   g_env
+  # Remove a cluster only if this state directory made it. Without the marker a cluster
+  # named pg-gauntlet is somebody else's (a lab in progress, for example): leave it alone.
+  if [ ! -f "$G_HOME/made-cluster" ]; then
+    if docker ps -a --filter "label=io.x-k8s.kind.cluster=$G_CLUSTER" --format '{{.Names}}' | grep -q .; then
+      echo "g-gauntlet: a cluster named $G_CLUSTER exists, but this state directory did not make it; nothing was removed. Remove it yourself if it is not needed: kind delete cluster --name $G_CLUSTER" >&2
+      return 1
+    fi
+    [ -d "$G_HOME" ] && rm -rf "$G_HOME"
+    echo "g-gauntlet: torn down: no cluster of this state directory is left, and the state directory is gone"
+    return 0
+  fi
   if [ -f "$G_HOME/prepped" ] && [ -f "$G_HOME/kubeconfig" ]; then
     for nn in $(cat "$G_HOME/prepped"); do type "s${nn}_teardown" >/dev/null 2>&1 && "s${nn}_teardown" >/dev/null 2>&1; done
   fi
