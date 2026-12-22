@@ -1264,12 +1264,12 @@ Do not expect the text `exec format error` in `crictl` or in the events: it is
 only in `kubectl logs`, and the exit code is 255. So the first check is the
 node's architecture against the image's. On a real cluster that is
 `kubectl get node NAME -o jsonpath='{.status.nodeInfo.architecture}'` and
-`docker buildx imagetools inspect IMAGE`. The lab ran both, the node check in
-step 1b and the digest check in step 13c. With `--raw`, a single-platform
-manifest has no `platform` field, so read its architecture from the config
-with `--format '{{json .Image}}'`. The fix is a multi-arch image pinned by its
-index digest, which lets each node pick its own manifest. Steps 13c and 13d
-show the check and the fix, in the subsection below. The
+`docker buildx imagetools inspect IMAGE --format '{{json .Image}}'`. The lab
+ran the node check in step 1b and the digest check in step 13c. A
+single-platform manifest has no `platform` field, so the plain `inspect` output
+does not name its architecture, and the config does. The fix is a multi-arch
+image pinned by its index digest, which lets each node pick its own manifest.
+Steps 13c and 13d show the check and the fix, in the subsection below. The
 [containers and images chapter][p00-02] covers manifests and digests.
 
 #### Reading a digest's architecture, and the fix (steps 13b to 13d)
@@ -3656,8 +3656,10 @@ containerd resolves a registry through a directory named after the host. A
   fails, containerd moves to the next entry. Step 23 showed the `trying next
   host` line for the mirror.
 - If `server` names the mirror, nothing is left to fall back to, and steps 23b
-  to 23f show the pull failing. If `server` is left out, containerd uses the
-  image's own registry namespace.
+  to 23f show the pull failing. That setup is deliberate where the upstream
+  must not be consulted ([hosts.md][cd-hosts]), and then the mirror's
+  availability is the pull path's availability. If `server` is left out,
+  containerd uses the image's own registry namespace.
 - `ctr` reads `hosts.toml` only with `--hosts-dir`. Without it, `ctr` skips
   the file (step 23d).
 - A change under the directory takes effect without a restart of containerd.
@@ -3908,7 +3910,7 @@ Checklist before you debug a node:
 - [ ] You read the Pod events for the failing step, not only the status.
 - [ ] Images for a mixed-architecture pool are pinned by index digest.
 - [ ] In `hosts.toml`, `server` names the real registry (or is left out),
-      not the mirror.
+      unless pulls must use only the mirror.
 - [ ] You delete the debug Pod when you are done, and any capture with it.
 - [ ] You read `pids.events` and `/proc/PID/limits` before you raise a limit,
       and for "too many open files" you also check `fs.inotify.max_user_instances`.
