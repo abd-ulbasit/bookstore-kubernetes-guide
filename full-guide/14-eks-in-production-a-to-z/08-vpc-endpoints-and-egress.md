@@ -257,6 +257,11 @@ The cheapest path for AWS service traffic is, in order:
 ### 0. Prerequisites
 
 - The bookstore-platform tree applied; cluster reachable via `kubectl`.
+- Your own egress address in `cluster_endpoint_public_access_cidrs`. It has
+  no default and the plan refuses `0.0.0.0/0`. `example.tfvars` leaves the
+  line commented out, so export it before the commands below:
+  `export TF_VAR_cluster_endpoint_public_access_cidrs='["203.0.113.7/32"]'`
+  (a documentation address; use yours).
 - AWS CLI v2 configured with permissions on EC2 / VPC + CloudWatch.
 - A baseline: at least 7 days of cluster activity so NAT volume is
   measurable.
@@ -319,9 +324,10 @@ VPC_ID="$(aws ec2 describe-vpcs --region "$REGION" \
   --filters "Name=tag:Cluster,Values=$CLUSTER" \
   --query 'Vpcs[0].VpcId' --output text)"
 
-# (One-time setup. The example tree does not enable Flow Logs, because
-# CloudWatch Logs bills ingestion per GB. Enable them for this
-# measurement, then disable them.)
+# (One-time setup. The example tree enables Flow Logs only for a stack
+# tagged prod or production, because CloudWatch Logs bills ingestion per
+# GB. On a dev stack, enable them for this measurement, then disable them.
+# If the tree already enabled them, skip the create command.)
 aws ec2 create-flow-logs --region "$REGION" \
   --resource-type VPC --resource-ids "$VPC_ID" \
   --traffic-type ACCEPT \

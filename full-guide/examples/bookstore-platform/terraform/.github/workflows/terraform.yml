@@ -143,6 +143,9 @@
 #        terraform_apply_role_arn = TF_APPLY_ROLE_ARN  (cluster-admin access
 #                                                      entry; KMS key admin)
 #        terraform_plan_role_arn  = TF_PLAN_ROLE_ARN   (view-only entry)
+#        cluster_endpoint_public_access_cidrs = TF_ENDPOINT_CIDRS (JSON list;
+#                                     no default, and the runner's egress
+#                                     address must be inside it)
 #        write_kubeconfig = false    (no runner-local kubeconfig.yaml, which
 #                                     every later run would see as deleted;
 #                                     kubeconfig.tf)
@@ -217,6 +220,14 @@ env:
   # No kubeconfig.yaml on a runner: it would be missing on every later run
   # and show up as a change in every plan (kubeconfig.tf).
   TF_VAR_write_kubeconfig: 'false'
+  # Who may reach the public EKS endpoint: a JSON list from the repository
+  # variable TF_ENDPOINT_CIDRS, such as ["203.0.113.7/32"]. The helm and
+  # kubernetes providers call the cluster API during plan and apply, so the
+  # runner's egress address must be in the list. GitHub-hosted runners have no
+  # fixed address: use a self-hosted runner inside the VPC (then you can turn
+  # the public endpoint off) or a runner with a static address. Unset, the
+  # list is empty and the plan stops with a validation error.
+  TF_VAR_cluster_endpoint_public_access_cidrs: ${{ vars.TF_ENDPOINT_CIDRS || '[]' }}
 
 jobs:
   ##############################################################################

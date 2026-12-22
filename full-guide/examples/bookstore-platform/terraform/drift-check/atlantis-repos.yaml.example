@@ -20,6 +20,9 @@
 # mode" creator entry is stable under Atlantis. Naming the server's role
 # explicitly is still clearer: set enable_cluster_creator_admin_permissions
 # = false and terraform_apply_role_arn = <server role ARN> in a tfvars file.
+# The same file (or TF_VAR_cluster_endpoint_public_access_cidrs on the server)
+# must give cluster_endpoint_public_access_cidrs, which has no default, and the
+# server's egress address must be inside it.
 
 repos:
   - id: github.com/GITHUB_ORG/GITHUB_REPO

@@ -12,10 +12,11 @@ module "eks" {
   cluster_name    = var.cluster_name
   cluster_version = var.kubernetes_version
 
-  # DEV: API endpoint is reachable from the public internet so the operator
-  # can `kubectl` from their laptop. For production, set
-  # cluster_endpoint_public_access = false and rely on a bastion/VPN, or
-  # scope cluster_endpoint_public_access_cidrs to your egress range.
+  # DEV: the API server has a public endpoint so the operator can `kubectl`
+  # from a laptop, limited to the ranges in
+  # cluster_endpoint_public_access_cidrs (no default; variables.tf refuses
+  # 0.0.0.0/0 and ::/0). For production, set
+  # cluster_endpoint_public_access = false and rely on a bastion or VPN.
   cluster_endpoint_public_access       = var.cluster_endpoint_public_access
   cluster_endpoint_public_access_cidrs = var.cluster_endpoint_public_access_cidrs
   cluster_endpoint_private_access      = true

@@ -96,6 +96,8 @@ module "cluster_us_east_1" {
   common_tags                          = var.tags
   cluster_endpoint_public_access       = var.cluster_endpoint_public_access
   cluster_endpoint_public_access_cidrs = var.cluster_endpoint_public_access_cidrs
+  enable_vpc_flow_logs                 = var.enable_vpc_flow_logs
+  vpc_flow_log_retention_in_days       = var.vpc_flow_log_retention_in_days
 }
 
 module "cluster_eu_west_1" {
@@ -113,6 +115,8 @@ module "cluster_eu_west_1" {
   common_tags                          = var.tags
   cluster_endpoint_public_access       = var.cluster_endpoint_public_access
   cluster_endpoint_public_access_cidrs = var.cluster_endpoint_public_access_cidrs
+  enable_vpc_flow_logs                 = var.enable_vpc_flow_logs
+  vpc_flow_log_retention_in_days       = var.vpc_flow_log_retention_in_days
 }
 
 module "cluster_ap_southeast_1" {
@@ -130,6 +134,8 @@ module "cluster_ap_southeast_1" {
   common_tags                          = var.tags
   cluster_endpoint_public_access       = var.cluster_endpoint_public_access
   cluster_endpoint_public_access_cidrs = var.cluster_endpoint_public_access_cidrs
+  enable_vpc_flow_logs                 = var.enable_vpc_flow_logs
+  vpc_flow_log_retention_in_days       = var.vpc_flow_log_retention_in_days
 }
 
 module "cluster_us_west_2" {
@@ -147,6 +153,8 @@ module "cluster_us_west_2" {
   common_tags                          = var.tags
   cluster_endpoint_public_access       = var.cluster_endpoint_public_access
   cluster_endpoint_public_access_cidrs = var.cluster_endpoint_public_access_cidrs
+  enable_vpc_flow_logs                 = var.enable_vpc_flow_logs
+  vpc_flow_log_retention_in_days       = var.vpc_flow_log_retention_in_days
 }
 
 module "cluster_ap_south_1" {
@@ -164,6 +172,8 @@ module "cluster_ap_south_1" {
   common_tags                          = var.tags
   cluster_endpoint_public_access       = var.cluster_endpoint_public_access
   cluster_endpoint_public_access_cidrs = var.cluster_endpoint_public_access_cidrs
+  enable_vpc_flow_logs                 = var.enable_vpc_flow_logs
+  vpc_flow_log_retention_in_days       = var.vpc_flow_log_retention_in_days
 }
 
 ################################################################################

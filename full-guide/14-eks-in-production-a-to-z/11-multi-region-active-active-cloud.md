@@ -383,6 +383,8 @@ DECISION FRAMEWORK:
 - The bookstore-platform `multi-region/` tree applied with at least 2
   regions:
   [`../examples/bookstore-platform/terraform/multi-region/`](../examples/bookstore-platform/terraform/multi-region/).
+  Its `regions.tfvars` must give your own egress address in
+  `cluster_endpoint_public_access_cidrs`, which has no default.
 - Argo CD installed on the **control region** (the one you'll
   designate as the writer); the bootstrap from
   [14.10](./10-gitops-bootstrap-fresh-cluster.md) covers this.
