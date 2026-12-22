@@ -2523,13 +2523,22 @@ data-moved   Bound    pvc-3d67a499-498a-4fd6-877a-4c5da1367f96   1Gi        RWO 
 The old class, `csi-hostpath-sc`, has `reclaimPolicy: Delete`, so deleting
 `data` deletes its volume. The new class has `Retain`, so its volume outlives
 the claim. Point the workload that mounted `data` at `data-moved` by changing
-its `claimName`.
+its `claimName`. For a Deployment that is an edit of the Pod template; a bare
+Pod has to be deleted and created again. A StatefulSet takes its claim names
+from `volumeClaimTemplates`, which cannot be changed, so it needs a claim
+with the old name;
+[08.06 step 10](../08-day-2-operations/06-restore-drills-and-cluster-migration.md#10-move-a-volume-to-another-class-by-rebinding-the-claim)
+rebinds the volume and shows what the template then does.
 
 The restore above stays with one driver: it moves the data into another
 class of the same driver. The external-provisioner refuses to restore a
 snapshot into a class of a different driver
-([`controller.go`][prov-ctrl]). Such a move needs a copy of the files
-instead. That was not run.
+([`controller.go`][prov-ctrl]). Such a move needs a copy of the files.
+[08.06 step 11](../08-day-2-operations/06-restore-drills-and-cluster-migration.md#11-copy-a-volume-with-pv-migrate)
+runs one with pv-migrate, between two classes of one driver; neither lab ran a
+move across drivers. Inside one driver,
+[08.06 step 10](../08-day-2-operations/06-restore-drills-and-cluster-migration.md#10-move-a-volume-to-another-class-by-rebinding-the-claim)
+moves the same volume to another class with no copy.
 
 #### Wrong topology
 
@@ -3506,7 +3515,9 @@ nothing here was checked on a cluster in this chapter.
 - **Moving data to a class of a different driver.** The lab moved data between
   two classes of one driver (step 12). The external-provisioner refuses a
   restore across drivers ([`controller.go`][prov-ctrl]), so the files have to
-  be copied.
+  be copied
+  ([08.06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md#11-copy-a-volume-with-pv-migrate),
+  step 11).
 - **A long retry wait on a stuck snapshot.** The retry delay grows to 5
   minutes by default (`--retry-interval-max`, [`main.go`][snapctl-main]). In
   the run the snapshot was ready 1 second after the annotation (step 6).
@@ -4094,10 +4105,13 @@ and by removing the extra default.
 <details>
 <summary>Answer</summary>
 
-You cannot change `storageClassName` on an existing claim. Snapshot the claim,
-create a new claim with the new class and a `dataSource` that names the
-snapshot, point the workload at the new claim, read the data, and then delete
-the old claim. The new claim has a new name.
+You cannot change `storageClassName` on an existing claim. Stop the writer,
+snapshot the claim, and create a new claim with the new class and a
+`dataSource` that names the snapshot. Read the data back from the new claim,
+point the workload at it, and only then delete the old claim. The new claim
+has a new name.
+[08.06 step 10](../08-day-2-operations/06-restore-drills-and-cluster-migration.md#10-move-a-volume-to-another-class-by-rebinding-the-claim)
+rebinds the same volume instead.
 
 </details>
 
