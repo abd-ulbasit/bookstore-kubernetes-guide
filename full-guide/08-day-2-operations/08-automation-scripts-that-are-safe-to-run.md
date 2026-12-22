@@ -1970,8 +1970,9 @@ transcript. The finding is DS-0026, LOW, for the missing `HEALTHCHECK`. The
 existing
 `controller-engineering` Dockerfile gets the same finding. A run-to-completion
 Job has nothing to health-check, so the Dockerfile does not add one.
-Pushing and signing the image to a registry is covered in chapter
-07.08 <!-- link-later: 07.08 -->.
+Building and pushing the image to a registry is covered in chapter
+[07.08](../07-delivery/08-image-builds-and-registry-operations.md), and signing
+it in [05.03](../05-security/03-supply-chain.md).
 
 #### Step 16: Jobs to clean and Jobs to keep
 
@@ -3123,8 +3124,10 @@ an upgrade.
 > the first live run. Check each would-delete line against what you expected to
 > be there. A dry run nobody reads protects nothing.
 
-> **In production:** pin the image by digest and sign it. Chapter 07.08 covers
-> signing and provenance. <!-- link-later: 07.08 -->
+> **In production:** pin the image by digest and sign it. Chapter
+> [07.08](../07-delivery/08-image-builds-and-registry-operations.md) pins and
+> moves images by digest, and [05.03](../05-security/03-supply-chain.md) covers
+> signing and provenance.
 
 > **In production:** change the namespace label and the Role in the same change.
 > The label opts a namespace in, and the Role sets what the cleaner may do
