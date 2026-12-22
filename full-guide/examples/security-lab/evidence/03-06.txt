@@ -675,3 +675,219 @@ total run time: 477 seconds
 $ kind delete cluster --name p03-06-csi 2>&1 | head -n 1
 Deleting cluster "p03-06-csi" ...
 
+
+
+# Steps 10a to 10d and 16a to 16c, recorded later by running
+# examples/security-lab/labs/03-06-teach.sh on a GitHub-hosted runner (4 vCPU,
+# about 15 GiB of memory, Ubuntu 26.04.1 LTS, Docker 29.4.2), from the workflow
+# lab-on-runner.yml. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51176556560 (attempt 1)
+# Commit: ec611d98bd554063c2c6780a828754123d5b2741, a temporary branch commit
+# holding the script. A kind cluster of one node, p03-06-teach, made by the
+# script: kind v0.33.0, node image for Kubernetes v1.37.0 pinned by digest,
+# kubectl v1.37.2, etcd with unsafe-no-fsync, no registry cache. The script
+# exited 0. Paths and terminal codes are treated as in the header at the top.
+## step 10a: the setup of chapter steps 1 to 5 again, on a one-node cluster: pinned tools, snapshot controller, driver
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+external-snapshotter v8.7.1 VolumeSnapshotClass CRD: sha256 75e6565aac2c0f29... matches the pin
+external-snapshotter v8.7.1 VolumeSnapshotContent CRD: sha256 895a3c1e73b60f06... matches the pin
+external-snapshotter v8.7.1 VolumeSnapshot CRD: sha256 b032116e987fb1d7... matches the pin
+snapshot-controller v8.7.1 RBAC: sha256 99c4ac480b6c9563... matches the pin
+csi-snapshotter v8.7.1 RBAC: sha256 de67f66412f17fab... matches the pin
+csi-provisioner v6.4.1 RBAC: sha256 0ee8427b746a1d3b... matches the pin
+csi-attacher v4.13.1 RBAC: sha256 3a38b5198b049692... matches the pin
+csi-resizer v2.3.1 RBAC: sha256 3615af0d007d51e0... matches the pin
+
+$ kind version; kubectl version --client | head -1
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+
+kubectl context: kind-p03-06-teach
+the snapshot controller, the driver and a claim with data were ready after 62 seconds
+
+## step 10b: a snapshot with no class, and no default VolumeSnapshotClass (deliberate)
+$ kubectl get volumesnapshotclass -o 'custom-columns=NAME:.metadata.name,DRIVER:.driver,DEFAULT:.metadata.annotations.snapshot\.storage\.kubernetes\.io/is-default-class'
+NAME                     DRIVER                DEFAULT
+csi-hostpath-snapclass   hostpath.csi.k8s.io   <none>
+
+$ cat snap-noclass.yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: noclass
+  namespace: p03-06-app
+spec:
+  source:
+    persistentVolumeClaimName: data
+
+$ kubectl apply -f snap-noclass.yaml
+volumesnapshot.snapshot.storage.k8s.io/noclass created
+
+$ kubectl get volumesnapshot noclass
+NAME      READYTOUSE   SOURCEPVC   SOURCESNAPSHOTCONTENT   RESTORESIZE   SNAPSHOTCLASS   SNAPSHOTCONTENT   CREATIONTIME   AGE
+noclass                data                                                                                               1s
+
+$ kubectl get volumesnapshot noclass -o jsonpath='readyToUse={.status.readyToUse}{"\n"}error={.status.error.message}{"\n"}'
+readyToUse=
+error=Failed to set default snapshot class with error cannot find default snapshot class
+
+$ kubectl get events --field-selector involvedObject.name=noclass -o custom-columns=TYPE:.type,REASON:.reason,FROM:.source.component,MESSAGE:.message
+TYPE      REASON                          FROM                  MESSAGE
+Warning   SetDefaultSnapshotClassFailed   snapshot-controller   Failed to set default snapshot class with error cannot find default snapshot class
+
+$ kubectl -n p03-06-snapshot logs deploy/snapshot-controller | grep -E 'failed to setDefaultClass' | tail -1 | cut -c1-200
+E1222 21:41:06.982857       1 snapshot_controller_base.go:520] checkAndUpdateSnapshotClass failed to setDefaultClass cannot find default snapshot class
+
+$ kubectl get volumesnapshotcontent
+No resources found
+
+check: the snapshot with no class is not ready: ok
+## step 10c: mark the class default: the waiting snapshot is picked up on a retry
+$ kubectl annotate volumesnapshotclass csi-hostpath-snapclass snapshot.storage.kubernetes.io/is-default-class=true
+volumesnapshotclass.snapshot.storage.k8s.io/csi-hostpath-snapclass annotated
+
+$ kubectl wait volumesnapshot/noclass --for=jsonpath='{.status.readyToUse}'=true --timeout=420s
+volumesnapshot.snapshot.storage.k8s.io/noclass condition met
+
+ready 1 seconds after the annotation
+
+$ kubectl get volumesnapshot noclass
+NAME      READYTOUSE   SOURCEPVC   SOURCESNAPSHOTCONTENT   RESTORESIZE   SNAPSHOTCLASS            SNAPSHOTCONTENT                                    CREATIONTIME   AGE
+noclass   true         data                                1Gi           csi-hostpath-snapclass   snapcontent-6f9bf854-bab2-4d90-9b1e-8c5b2a2b96ae   0s             2s
+
+$ kubectl get volumesnapshot noclass -o jsonpath='class={.spec.volumeSnapshotClassName} readyToUse={.status.readyToUse} error={.status.error.message}{"\n"}'
+class=csi-hostpath-snapclass readyToUse=true error=
+
+check: the default class was written into the snapshot: ok
+check: the waiting snapshot is ready: ok
+## step 10d: two default classes for one driver (deliberate), then the fix by naming the class
+$ kubectl apply -f second-class.yaml
+volumesnapshotclass.snapshot.storage.k8s.io/second-snapclass created
+
+$ kubectl apply -f snap-two.yaml
+volumesnapshot.snapshot.storage.k8s.io/twodefaults created
+
+$ kubectl get volumesnapshot twodefaults -o jsonpath='readyToUse={.status.readyToUse}{"\n"}error={.status.error.message}{"\n"}'
+readyToUse=
+error=Failed to set default snapshot class with error 2 default snapshot classes were found
+
+$ kubectl patch volumesnapshot twodefaults --type merge -p '{"spec":{"volumeSnapshotClassName":"csi-hostpath-snapclass"}}'
+volumesnapshot.snapshot.storage.k8s.io/twodefaults patched
+
+$ kubectl wait volumesnapshot/twodefaults --for=jsonpath='{.status.readyToUse}'=true --timeout=420s
+volumesnapshot.snapshot.storage.k8s.io/twodefaults condition met
+
+$ kubectl get volumesnapshot twodefaults
+NAME          READYTOUSE   SOURCEPVC   SOURCESNAPSHOTCONTENT   RESTORESIZE   SNAPSHOTCLASS            SNAPSHOTCONTENT                                    CREATIONTIME   AGE
+twodefaults   true         data                                1Gi           csi-hostpath-snapclass   snapcontent-53e8d5c6-fdf1-4de0-98b1-27c27919e585   1s             1s
+
+$ kubectl delete volumesnapshotclass second-snapclass
+volumesnapshotclass.snapshot.storage.k8s.io "second-snapclass" deleted
+
+check: naming the class made the snapshot ready: ok
+## step 16a: spec.storageClassName of an existing claim cannot be changed (deliberate)
+$ kubectl apply -f pvc-no-class.yaml
+persistentvolumeclaim/no-class created
+
+$ kubectl get pvc data no-class
+NAME       STATUS    VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
+data       Bound     pvc-6e88de3d-0774-48ae-80d9-23e7758a9a67   1Gi        RWO            csi-hostpath-sc   <unset>                 15s
+no-class   Pending                                                                        does-not-exist    <unset>                 0s
+
+$ kubectl patch pvc no-class --type merge -p '{"spec":{"storageClassName":"csi-hostpath-sc"}}' 2>&1 | head -8 | cut -c1-200
+The PersistentVolumeClaim "no-class" is invalid: spec: Forbidden: spec is immutable after creation except resources.requests and volumeAttributesClassName for bound claims
+@@ -10,7 +10,7 @@
+   }
+  },
+  "VolumeName": "",
+- "StorageClassName": "does-not-exist",
++ "StorageClassName": "csi-hostpath-sc",
+  "VolumeMode": "Filesystem",
+
+$ kubectl patch pvc data --type merge -p '{"spec":{"storageClassName":"standard"}}' 2>&1 | head -1 | cut -c1-200
+The PersistentVolumeClaim "data" is invalid: spec: Forbidden: spec is immutable after creation except resources.requests and volumeAttributesClassName for bound claims
+
+check: both claims kept their class: ok
+## step 16b: a Pending claim holds no data: delete it and create it again with a class that exists
+$ kubectl delete pvc no-class
+persistentvolumeclaim "no-class" deleted from p03-06-app namespace
+
+$ kubectl apply -f pvc-no-class.yaml -f pod-no-class.yaml
+persistentvolumeclaim/no-class created
+pod/no-class created
+
+$ kubectl wait --for=condition=Ready pod/no-class --timeout=180s
+pod/no-class condition met
+
+$ kubectl get pvc no-class
+NAME       STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
+no-class   Bound    pvc-a4da15de-9de2-449a-8101-ae8f78bf1e93   1Gi        RWO            csi-hostpath-sc   <unset>                 4s
+
+$ kubectl delete pod no-class
+pod "no-class" deleted from p03-06-app namespace
+
+$ kubectl delete pvc no-class
+persistentvolumeclaim "no-class" deleted from p03-06-app namespace
+
+## step 16c: a bound claim with data: stop the writer, snapshot, restore into a new claim of the other class, check, then delete the old claim
+$ kubectl apply -f moved-class.yaml
+storageclass.storage.k8s.io/csi-hostpath-retain created
+
+$ kubectl delete pod writer
+pod "writer" deleted from p03-06-app namespace
+
+$ cat snap-move.yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: data-move
+  namespace: p03-06-app
+spec:
+  volumeSnapshotClassName: csi-hostpath-snapclass
+  source:
+    persistentVolumeClaimName: data
+
+$ kubectl apply -f snap-move.yaml
+volumesnapshot.snapshot.storage.k8s.io/data-move created
+
+$ kubectl wait volumesnapshot/data-move --for=jsonpath='{.status.readyToUse}'=true --timeout=420s
+volumesnapshot.snapshot.storage.k8s.io/data-move condition met
+
+$ kubectl apply -f pvc-moved.yaml -f pod-moved.yaml
+persistentvolumeclaim/data-moved created
+pod/moved created
+
+$ kubectl wait --for=condition=Ready pod/moved --timeout=180s
+pod/moved condition met
+
+$ kubectl exec moved -- cat /data/marker
+keep-me
+
+$ kubectl get pvc data data-moved
+NAME         STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS          VOLUMEATTRIBUTESCLASS   AGE
+data         Bound    pvc-6e88de3d-0774-48ae-80d9-23e7758a9a67   1Gi        RWO            csi-hostpath-sc       <unset>                 31s
+data-moved   Bound    pvc-f4189af7-4446-4b01-bb87-a789e090b5a7   1Gi        RWO            csi-hostpath-retain   <unset>                 3s
+
+check: the new claim holds the old claim's data: ok
+$ kubectl delete pvc data
+persistentvolumeclaim "data" deleted from p03-06-app namespace
+
+$ kubectl get pvc
+NAME         STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS          VOLUMEATTRIBUTESCLASS   AGE
+data-moved   Bound    pvc-f4189af7-4446-4b01-bb87-a789e090b5a7   1Gi        RWO            csi-hostpath-retain   <unset>                 3s
+
+## the footprint with the driver, three snapshots and a moved claim
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p03-06-teach-control-plane
+NAME                         MEM USAGE / LIMIT     CPU %
+p03-06-teach-control-plane   698.8MiB / 15.33GiB   7.90%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=3
+full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+
+checks failed: 0
+total run time: 83 seconds
+$ kind delete cluster --name p03-06-teach 2>&1 | head -n 1
+Deleting cluster "p03-06-teach" ...
+
