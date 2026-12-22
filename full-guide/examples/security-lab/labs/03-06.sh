@@ -225,6 +225,8 @@ roles_only() {
   done | sed -e "s/^\( *namespace:\) \(default\|kube-system\).*/\1 $2/"
 }
 # ns NAME LEVEL: a namespace with Pod Security enforce at LEVEL, audit and warn at restricted.
+# Each call below says what it labels in a registry comment, which the
+# registry gate reads, because the level here is a parameter.
 ns() {
   cat <<YAML
 apiVersion: v1
@@ -242,6 +244,7 @@ YAML
 }
 
 echo '## step 4: the snapshot controller, in its own restricted namespace'
+# registry: p03-06-snapshot restricted
 ns p03-06-snapshot restricted >snapshot-ns.yaml
 cat >snapshot-controller.yaml <<YAML
 apiVersion: apps/v1
@@ -296,6 +299,9 @@ CMD
 check "the snapshot controller is available" kubectl -n p03-06-snapshot wait --for=condition=Available deploy/snapshot-controller --timeout=60s
 
 echo '## step 5: the driver in a restricted namespace is refused (deliberate): its node container needs more'
+# p03-06-csi starts restricted. Step 6 relabels it privileged with a literal
+# kubectl label, which is what keeps its registry entry in use.
+# registry: p03-06-csi restricted
 ns p03-06-csi restricted >csi-ns.yaml
 for f in provisioner attacher resizer snapshotter; do roles_only up/rbac-$f.yaml p03-06-csi; done >csi-roles.yaml
 {
@@ -451,6 +457,7 @@ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c node-driver-registrar | grep 
 CMD
 
 echo '## step 8: a StorageClass and a VolumeSnapshotClass, then a claim that waits for its first consumer'
+# registry: p03-06-app restricted
 ns p03-06-app restricted | kubectl apply -f - >/dev/null
 kubectl config set-context --current --namespace p03-06-app >/dev/null
 cat >classes.yaml <<'YAML'

@@ -807,6 +807,7 @@ YAML
 ns_json() { jq -nc --arg n "$1" --arg l "$2" --arg k "pod-security.kubernetes.io/enforce" '{apiVersion:"v1", kind:"Namespace", metadata:({name:$n} + (if $l == "" then {} else {labels:{($k):$l}} end))}'; }
 ns_dry() { ns_json "$1" "$2" | kubectl apply --dry-run=server -f -; }
 echo "# also before it: a Pod that breaks a rule, a namespace with no level and one that is already privileged"
+# registry: p07-09-other none
 each <<'CMD'
 kubectl apply -f legacy.yaml 2>&1 | grep -v '^Warning'
 ns_json p07-09-other "" | kubectl create -f -
@@ -820,6 +821,8 @@ kubectl apply -f vap.yaml
 CMD
 denied() { kubectl apply --dry-run=server --as=system:serviceaccount:p07-09-jenkins:j-jenkins -f evil.yaml 2>&1 | grep -q 'denied request'; }
 ns_denied() { ns_dry p07-09-new privileged 2>&1 | grep -q 'denied request'; }
+# ns_denied waits until the policy refuses a privileged p07-09-new; it is a dry run.
+# registry: p07-09-new privileged dry-run
 wait_until 60 denied; wait_until 60 ns_denied
 echo "# the cluster's copy of the builder digest the policy compares"
 each <<'CMD'
@@ -944,6 +947,7 @@ probe_eph ephemeral-restricted     admitted target  '.'
 probe_eph ephemeral-inherits-pod   admitted target  'del(.securityContext.runAsNonRoot, .securityContext.runAsUser, .securityContext.seccompProfile)'
 probe_eph ephemeral-container-only admitted target2 '.'
 probe_cmd update-label-on-running-pod admitted kubectl -n $NSB label pod target probe=update --dry-run=server
+# registry: p07-09-new none dry-run
 probe_cmd ns-create-unlabelled     admitted ns_dry p07-09-new ""
 probe_cmd ns-relabel-builds        admitted kubectl label ns $NSB probe=1 --dry-run=server
 probe_cmd ns-update-old-privileged admitted kubectl label ns p07-09-old probe=1 --dry-run=server
@@ -1026,7 +1030,9 @@ echo "# a Pod that predates the policy"
 probe_cmd update-label-on-old-violator "host PID" kubectl -n $NSB label pod legacy probe=update --dry-run=server
 probe_cmd delete-of-old-violator   admitted kubectl -n $NSB delete pod legacy --dry-run=server
 echo "# the namespaces policy"
+# registry: p07-09-new privileged dry-run
 probe_cmd ns-create-privileged     "only p07-09-builds" ns_dry p07-09-new privileged
+# registry: p07-09-other privileged dry-run
 probe_cmd ns-label-other-privileged "only p07-09-builds" ns_dry p07-09-other privileged
 echo "# what the policy does not look at: the pinned image with any command, a node name, a priority class, group 0, any token audience"
 probe limit-builder-command        admitted builder '.spec.containers[0].command=["sh","-c","id; sleep 1"]'

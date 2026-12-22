@@ -181,6 +181,8 @@ YAML
 }
 
 # ns NAME LEVEL [AUDIT]: a namespace labelled at LEVEL; audit and warn stay at restricted.
+# Each call outside a helper says what it labels in a registry comment,
+# which the registry gate reads, because the level here is a parameter.
 ns() {
   kubectl apply -f - >/dev/null <<YAML
 apiVersion: v1
@@ -449,6 +451,9 @@ CMD
 docker ps --format '{{.Names}}' | grep -qx "$GARAGE" || { echo "the object store did not start" >&2; exit 1; }
 
 echo '## step 4: a snapshot-capable CSI driver: snapshot CRDs, controller, csi-driver-host-path'
+# storage makes the snapshot controller's and the CSI driver's namespaces.
+# registry: p08-06-snapshots restricted
+# registry: p08-06-csi privileged
 run <<'CMD'
 storage p08-06-standard
 kubectl get csidriver
@@ -458,6 +463,7 @@ kubectl -n "$CSI_NS" get pods
 CMD
 
 echo '## step 5: Velero with a node agent. Deliberate: the data mover under restricted'
+# registry: p08-06-velero restricted
 run <<'CMD'
 velero_install ReadWrite
 helm install velero "$DL/velero-$VELERO_CHART.tgz" -n "$VNS" --skip-crds -f velero-values.yaml 2>&1 | grep -E '^(NAME|STATUS):'
@@ -469,6 +475,7 @@ kubectl -n "$VNS" get ds node-agent
 kubectl -n "$VNS" get events --field-selector reason=FailedCreate -o jsonpath='{.items[0].message}' | cut -c1-330; echo
 CMD
 echo '## step 5b: the data mover runs as root: baseline, with audit and warn still at restricted'
+# registry: p08-06-velero baseline
 run <<'CMD'
 ns "$VNS" baseline
 kubectl -n "$VNS" rollout status ds/node-agent --timeout=240s
@@ -495,6 +502,7 @@ CMD
 
 echo '## step 6: the workload: a Postgres StatefulSet with a marker row'
 POSTGRES_PASSWORD=$(openssl rand -hex 16)
+# registry: p08-06-app restricted
 ns "$NS" restricted
 kubectl -n "$NS" create secret generic db --from-literal=POSTGRES_PASSWORD="$POSTGRES_PASSWORD" --from-literal=POSTGRES_USER=app --from-literal=POSTGRES_DB=app >/dev/null
 cat >app.yaml <<YAML
@@ -641,6 +649,12 @@ new_cluster p08-06-dst
 CMD
 context_check
 echo "rebuild clock: the cluster is ready after $((SECONDS - T1)) seconds"
+# The rebuild repeats steps 4, 5 and 5b: storage, then Velero at restricted,
+# then its namespace at baseline.
+# registry: p08-06-snapshots restricted
+# registry: p08-06-csi privileged
+# registry: p08-06-velero restricted
+# registry: p08-06-velero baseline
 run <<'CMD'
 storage p08-06-fast
 velero_install ReadOnly

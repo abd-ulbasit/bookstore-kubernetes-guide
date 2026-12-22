@@ -354,11 +354,17 @@ t2=$SECONDS
 echo '## part 2: cert-manager on the workload intermediate'
 echo '## step 1: namespaces, labelled before anything runs in them'
 {
+  # registry: p11-12-cert-manager restricted
   ns_yaml "$NS_CM" restricted restricted; echo '---'
+  # registry: p11-12-pki restricted
   ns_yaml "$NS_PKI" restricted restricted "    p11-12-trust: enabled"; echo '---'
+  # registry: p11-12-mesh restricted
   ns_yaml "$NS_MESH" restricted restricted "    istio.io/dataplane-mode: ambient"; echo '---'
+  # registry: p11-12-spire-server restricted
   ns_yaml "$NS_SPS" restricted restricted; echo '---'
+  # registry: p11-12-spire-system privileged
   ns_yaml "$NS_SPY" privileged restricted; echo '---'
+  # registry: istio-system privileged
   ns_yaml "$NS_ISTIO" privileged privileged
 } > namespaces.yaml
 # Istio's node agents and SPIRE's agent need privileges that restricted and

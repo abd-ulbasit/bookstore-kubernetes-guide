@@ -28,7 +28,7 @@ import yaml
 import registry_gate as rg
 import scanner_registry as sr
 from test_gates import HARDENED, HAVE_TRIVY, fenced, fixture, write
-from test_also_trees import HAVE_HELM, make_chart
+from test_also_trees import HAVE_HELM, HAVE_KUBECTL, make_chart
 from test_scanner_registry import entry, registry_text
 
 TODAY = date.today()
@@ -145,11 +145,35 @@ class LabelReaderTests(unittest.TestCase):
             ns.Labels["pod-security.kubernetes.io/enforce"] = "privileged"
             pod-security.kubernetes.io/enforce-version: privileged
             pod-security.kubernetes.io/enforce: restricted
+            pod-security.kubernetes.io/warn: {managed: baseline}
+            pod-security.kubernetes.io/audit: {managed: restricted}
             """
         )
         self.assertEqual(
             rg.hits_above_restricted(text),
-            Counter({("enforce", "privileged"): 2, ("warn", "baseline"): 1, ("audit", "privileged"): 1}),
+            Counter({("enforce", "privileged"): 2, ("warn", "baseline"): 2, ("audit", "privileged"): 1}),
+        )
+
+    def test_a_terraform_name_the_gate_cannot_read_is_not_credited_to_the_namespace_above(self):
+        text = textwrap.dedent(
+            """\
+            resource "kubernetes_namespace" "a" {
+              metadata {
+                name   = "a"
+                labels = { "pod-security.kubernetes.io/enforce" = "restricted" }
+              }
+            }
+            resource "kubernetes_namespace" "b" {
+              metadata {
+                name   = var.name
+                labels = { "pod-security.kubernetes.io/enforce" = "privileged" }
+              }
+            }
+            """
+        )
+        self.assertEqual(
+            self.uses(rg.labels_in_terraform(text, "t.tf")),
+            {("a", "enforce", "restricted"), ("var.name", "enforce", "privileged")},
         )
 
 
@@ -247,7 +271,591 @@ class TreeScanTests(unittest.TestCase):
             sorted(by_where.values()), ["privileged", "restricted"], by_where
         )
         self.assertTrue(any("values-priv.yaml" in where for where in by_where), by_where)
-        self.assertEqual(scan.unattached, [])
+        self.assertEqual((scan.unattached, scan.nonliteral), ([], []))
+
+
+KEY = "pod-security.kubernetes.io"
+ORIGINAL_FIND_OVERLAYS = rg.gr.find_overlays
+
+# A helper whose level is a parameter, as labs/08-06.sh writes it.
+NS_HELPER = f"""ns() {{
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: $1
+  labels:
+    {KEY}/enforce: $2
+    {KEY}/audit: restricted
+YAML
+}}
+"""
+
+
+class LiteralSiteTests(unittest.TestCase):
+    """Which lines hold a key, a level or a name the gate cannot read as a literal."""
+
+    def sites(self, text, language="shell"):
+        lines = text.split("\n")
+        shell = rg.ShellText(lines, shell=language == "shell")
+        return [(s.kind, s.value) for s in rg._find_sites(lines, language, shell)]
+
+    def test_each_level_that_is_not_a_literal_is_a_site(self):
+        cases = {
+            f"kubectl label ns x {KEY}/enforce=$LEVEL": "$LEVEL",
+            f'kubectl label ns x "{KEY}/enforce=${{L}}"': "${L}",
+            f"kubectl label --overwrite ns <NS> {KEY}/enforce=<OLD-LEVEL>": "<OLD-LEVEL>",
+            f"    {KEY}/enforce: $2": "$2",
+            f'    {KEY}/warn: "{{{{ .Values.level }}}}"': "{{",
+            f'      "{KEY}/enforce" = var.level': "var.level",
+            f"    {KEY}/audit: {{managed: $L}}": "{managed:",
+            f'ns.Labels["{KEY}/enforce"] = level': "level",
+            f'.metadata.labels["{KEY}/enforce"] |= $l': "$l",
+            f"    {KEY}/enforce:": "",
+        }  # fmt: skip
+        for line, value in cases.items():
+            with self.subTest(line):
+                self.assertEqual(self.sites(line), [("level", value)])
+
+    def test_a_key_built_from_or_passed_through_a_variable_is_a_site(self):
+        for line in (
+            f"kubectl label ns x {KEY}/$mode=privileged",
+            f'kubectl label ns x "{KEY}/${{m}}=privileged"',
+            f'key := "{KEY}/" + mode',
+            f'jq -nc --arg k "{KEY}/enforce" --arg l "$2" \'{{metadata: {{labels: {{($k): $l}}}}}}\'',
+            f"K={KEY}/enforce",
+            f'local key="{KEY}/warn"',
+        ):
+            with self.subTest(line):
+                self.assertEqual([kind for kind, _ in self.sites(line)], ["key"])
+
+    def test_literals_reads_and_versions_are_not_sites(self):
+        for line in (
+            f"kubectl label ns x {KEY}/enforce=privileged {KEY}/warn=restricted --overwrite",
+            f'    "{KEY}/enforce": "baseline",',
+            f"    {KEY}/enforce: {{managed: restricted}}",
+            f"    {KEY}/enforce-version: $PSA_V",
+            f"kubectl label ns x {KEY}/enforce-",
+            f"kubectl get ns -L {KEY}/enforce,{KEY}/warn",
+            f"object.metadata.labels['{KEY}/enforce'] : ''",
+            f"oldObject.metadata.?labels['{KEY}/enforce'].orValue('') == 'privileged'",
+            f"kubectl get ns -l {KEY}/enforce!=restricted",
+            f'  - "namespaces=[{KEY}/enforce]"',
+            f"  - key: {KEY}/enforce",
+            f"# kubectl label ns x {KEY}/enforce=$LEVEL",
+            f"label_of p08-04-solar-dev {KEY}/enforce",
+            f"see {KEY}/ for the keys",
+        ):
+            with self.subTest(line):
+                self.assertEqual(self.sites(line), [])
+
+    def test_a_namespace_named_by_a_variable_and_labelled_above_restricted_is_a_site(self):
+        heredoc = f"kubectl apply -f - <<EOF\n{namespace_doc('$NS', enforce='privileged')}EOF\n"
+        self.assertEqual(self.sites(heredoc), [("name", "$NS")])
+        self.assertEqual(self.sites(f'kubectl label ns "$NS" {KEY}/enforce=baseline'), [("name", "$NS")])
+        self.assertEqual(self.sites(namespace_doc("${NS}", warn="baseline"), "yaml"), [("name", "${NS}")])
+        terraform = f'name = var.name\nlabels = {{ "{KEY}/enforce" = "privileged" }}\n'
+        self.assertEqual(self.sites(terraform, "terraform"), [("name", "var.name")])
+
+    def test_more_key_and_level_forms_are_sites(self):
+        cases = {
+            f'kubectl label ns x {KEY}/"$MODE"=privileged': "key",
+            f"PSA={KEY}; kubectl label ns x $PSA/enforce=$L": "key",
+            f'PSA="{KEY}/"': "key",
+            f"kubectl label ns x {KEY}/en\"force\"=privileged": "key",
+            f'kubectl patch ns x --type=json -p \'[{{"op":"add","path":"/metadata/labels/{KEY}~1enforce","value":"privileged"}}]\'': "key",
+            f"jq -n --argjson k '\"{KEY}/enforce\"' '{{}}'": "key",
+            f'kubectl patch ns x -p "{{\\"metadata\\":{{\\"labels\\":{{\\"{KEY}/enforce\\":\\"$LVL\\"}}}}}}"': "level",
+        }  # fmt: skip
+        for line, kind in cases.items():
+            with self.subTest(line):
+                self.assertEqual([k for k, _ in self.sites(line)], [kind])
+        for line in (
+            f'kubectl patch ns x -p "{{\\"metadata\\":{{\\"labels\\":{{\\"{KEY}/enforce\\":\\"baseline\\"}}}}}}"',
+            'cp "$WORK/audit-cluster/a.yaml" b',
+            f"X={KEY}/enforce-version",
+        ):
+            with self.subTest(line):
+                self.assertEqual(self.sites(line), [])
+
+    def test_a_terraform_name_written_as_a_call_is_kept_as_written(self):
+        text = f'name = lower("A")\nlabels = {{ "{KEY}/enforce" = "privileged" }}\n'
+        self.assertEqual([u.namespace for u in rg.labels_in_terraform(text, "t.tf")], ['lower("A")'])
+        self.assertEqual(self.sites(text, "terraform"), [("name", 'lower("A")')])
+
+    def test_a_variable_name_at_restricted_is_not_a_site(self):
+        heredoc = f"kubectl apply -f - <<EOF\n{namespace_doc('$NS', enforce='restricted')}EOF\n"
+        self.assertEqual(self.sites(heredoc), [])
+        self.assertEqual(self.sites(f"kubectl label ns <NS> {KEY}/enforce=restricted"), [])
+
+    def test_a_here_string_does_not_open_a_heredoc(self):
+        lines = ['bash -n <<<"$acc" || continue', "cat <<YAML", "a: 1", "YAML", "echo after"]
+        self.assertEqual(rg._heredoc_spans(lines), [(1, 2, 3)])
+
+    def test_a_for_loop_is_counted_only_over_literal_words(self):
+        self.assertEqual(rg.loop_iterations('for s in "$A restricted" "$B privileged"; do'), 2)
+        self.assertEqual(rg.loop_iterations("for n in a b c"), 3)
+        for line in ("for n in $NAMES; do", "for n in $(ls); do", "for n in *.yaml; do", "for n in {1..3}; do",
+                     "while read -r n; do"):  # fmt: skip
+            with self.subTest(line):
+                self.assertIsNone(rg.loop_iterations(line))
+
+
+class LiteralAnnotationTests(unittest.TestCase):
+    """Annotations at the calls of a helper, the heredocs they run in, and loops."""
+
+    def check(self, text, language="shell"):
+        uses, problems, _ = rg.check_literals(text.split("\n"), language, lambda i: f"lab.sh:{i + 1}")
+        return {(u.namespace, u.level, u.where) for u in uses}, problems
+
+    def assertNotLiteral(self, problems, *needles):
+        self.assertTrue(problems, "expected a problem")
+        joined = "\n".join(problems)
+        self.assertIn(rg.NOT_LITERAL, joined)
+        for needle in needles:
+            self.assertIn(needle, joined)
+
+    def test_an_unannotated_call_of_a_helper_is_not_a_literal(self):
+        uses, problems = self.check(NS_HELPER + "ns p-csi privileged\n")
+        self.assertEqual(uses, set())
+        self.assertNotLiteral(problems, "lab.sh:12", "it calls ns")
+
+    def test_an_annotated_call_passes_and_counts_as_a_label_where_the_annotation_is(self):
+        text = NS_HELPER + "# registry: p-csi privileged\nns p-csi privileged\n"
+        self.assertEqual(self.check(text), ({("p-csi", "privileged", "lab.sh:12")}, []))
+
+    def test_an_annotation_is_checked_against_the_call(self):
+        cases = {
+            "# registry: p-csi baseline\nns p-csi privileged\n": "gives it privileged",
+            "# registry: p-other privileged\nns p-csi privileged\n": "does not name",
+            "# registry: p-csi privileged dry-run\nns p-csi privileged\n": "is not a dry run",
+            "# registry: p-csi none\nns p-csi privileged\n": "gives it privileged",
+        }
+        for tail, needle in cases.items():
+            with self.subTest(tail):
+                uses, problems = self.check(NS_HELPER + tail)
+                self.assertEqual(uses, set())
+                self.assertNotLiteral(problems, needle)
+
+    def test_an_annotation_must_be_directly_above(self):
+        uses, problems = self.check(NS_HELPER + "# registry: p-csi privileged\n\nns p-csi privileged\n")
+        self.assertEqual(uses, set())
+        self.assertNotLiteral(problems, "it calls ns")
+        self.assertTrue(any("does not fit" in p for p in problems), problems)
+
+    def test_a_stray_annotation_fits_nothing(self):
+        uses, problems = self.check("# registry: p-gone privileged\necho nothing here\n")
+        self.assertEqual(uses, set())
+        (problem,) = problems
+        self.assertIn("does not fit", problem)
+
+    def test_a_malformed_annotation_is_reported_and_prose_is_not(self):
+        _, problems = self.check("# registry: p-csi privileged dryrun\n")
+        (problem,) = problems
+        self.assertIn("must read", problem)
+        self.assertEqual(self.check("# registry: tracking server, model registry\n"), (set(), []))
+
+    def test_a_variable_set_in_the_file_names_the_namespace(self):
+        text = "CSI_NS=p-csi\n" + NS_HELPER + '# registry: p-csi privileged\nns "$CSI_NS" privileged\n'
+        self.assertEqual(self.check(text)[1], [])
+
+    def test_a_call_inside_a_printed_heredoc_is_annotated_above_its_opener(self):
+        text = NS_HELPER + "# registry: p-csi privileged\nrun <<'CMD'\nns p-csi privileged\nkubectl get ns\nCMD\n"
+        uses, problems = self.check(text)
+        self.assertEqual((problems, {u[0] for u in uses}), ([], {"p-csi"}))
+
+    def test_a_wrapper_makes_its_calls_the_ones_to_annotate(self):
+        wrapper = 'storage() {\n  ns "$SNAP" restricted; ns "$CSI" privileged\n}\nSNAP=p-snap CSI=p-csi\n'
+        one = NS_HELPER + wrapper + "# registry: p-csi privileged\nstorage\n"
+        _, problems = self.check(one)
+        self.assertNotLiteral(problems, "1 of the 2 namespaces")
+        both = NS_HELPER + wrapper + "# registry: p-snap restricted\n# registry: p-csi privileged\nstorage\n"
+        uses, problems = self.check(both)
+        self.assertEqual((problems, {(n, lv) for n, lv, _ in uses}), ([], {("p-snap", "restricted"), ("p-csi", "privileged")}))
+
+    def test_a_dry_run_chain_needs_dry_run_and_grants_no_label(self):
+        text = textwrap.dedent(
+            f"""\
+            ns_json() {{ jq -nc --arg n "$1" --arg l "$2" --arg k "{KEY}/enforce" '{{metadata: {{name: $n, labels: {{($k): $l}}}}}}'; }}
+            ns_dry() {{ ns_json "$1" "$2" | kubectl apply --dry-run=server -f -; }}
+            ns_denied() {{ ns_dry p-new privileged 2>&1 | grep -q denied; }}
+            wait_until() {{ "$@"; }}
+            probe() {{ shift; "$@"; }}
+            # registry: p-other none
+            ns_json p-other "" | kubectl create -f -
+            # registry: p-new privileged dry-run
+            wait_until 60 ns_denied
+            # registry: p-new none dry-run
+            probe unlabelled ns_dry p-new ""
+            """
+        )
+        self.assertEqual(self.check(text), (set(), []))
+        _, problems = self.check(text.replace("p-new privileged dry-run", "p-new privileged"))
+        self.assertNotLiteral(problems, "is a dry run")
+
+    def test_a_dry_run_of_something_else_in_a_helper_does_not_count(self):
+        helper = 'velero_install() {\n  velero install --dry-run -o yaml | kubectl apply -f -\n  ns "$VNS" restricted\n}\nVNS=p-velero\n'
+        text = NS_HELPER + helper + "# registry: p-velero restricted\nvelero_install\n"
+        self.assertEqual(self.check(text)[1], [])
+
+    def test_a_helper_nothing_calls_cannot_be_annotated(self):
+        _, problems = self.check(NS_HELPER)
+        self.assertNotLiteral(problems, "nothing in this text calls")
+
+    def test_a_loop_needs_one_annotation_per_namespace_it_makes(self):
+        loop = textwrap.dedent(
+            f"""\
+            A=p-a B=p-b
+            # registry: p-a restricted
+            # registry: p-b privileged
+            for spec in "$A restricted" "$B privileged"; do
+              set -- $spec
+              cat <<YAML
+            kind: Namespace
+            metadata:
+              name: $1
+              labels:
+                {KEY}/enforce: $2
+            YAML
+            done
+            """
+        )
+        uses, problems = self.check(loop)
+        self.assertEqual((problems, {(n, lv) for n, lv, _ in uses}), ([], {("p-a", "restricted"), ("p-b", "privileged")}))
+        _, problems = self.check(loop.replace("# registry: p-a restricted\n", ""))
+        self.assertNotLiteral(problems, "1 of the 2 namespaces")
+        _, problems = self.check(loop.replace('"$A restricted" "$B privileged"', "$SPECS"))
+        self.assertNotLiteral(problems, "cannot count")
+
+    def test_a_label_outside_any_function_is_annotated_above_its_line_or_heredoc(self):
+        heredoc = f"# registry: p-x privileged\nkubectl apply -f - <<EOF\n{namespace_doc('$NS', enforce='privileged')}EOF\nNS=p-x\n"
+        uses, problems = self.check(heredoc)
+        self.assertEqual((problems, {u[0] for u in uses}), ([], {"p-x"}))
+        self.assertNotLiteral(self.check(heredoc.replace("# registry: p-x privileged\n", ""))[1], "`$NS` is not a literal")
+        tf = f'resource "kubernetes_namespace" "y" {{\n  metadata {{\n    name = "p-y"\n    labels = {{\n'
+        tf += f'      # registry: p-y baseline\n      "{KEY}/enforce" = var.level\n    }}\n  }}\n}}\n'
+        uses, problems = self.check(tf, "terraform")
+        self.assertEqual((problems, {(n, lv) for n, lv, _ in uses}), ([], {("p-y", "baseline")}))
+        self.assertNotLiteral(self.check(tf.replace("# registry: p-y baseline", "# registry: p-z baseline"), "terraform")[1], "does not name")
+        envsubst = namespace_doc("p-e", enforce="${LEVEL}").replace("  labels:", "  labels:\n    # registry: p-e privileged")
+        self.assertEqual(self.check(envsubst, "yaml")[1], [])
+        script = 'LEVEL=baseline\n# registry: p-s privileged\nkubectl label ns p-s "' + KEY + '/enforce=$LEVEL"\n'
+        self.assertNotLiteral(self.check(script)[1], "gives it baseline")
+
+
+class LiteralLoopholeTests(unittest.TestCase):
+    """Ways a label could slip past its annotation: each one fails closed."""
+
+    check = LiteralAnnotationTests.check
+    assertNotLiteral = LiteralAnnotationTests.assertNotLiteral
+
+    def misfit(self, text, needle):
+        uses, problems = self.check(text)
+        self.assertTrue(any("does not fit" in p and needle in p for p in problems), problems)
+        return uses
+
+    def test_a_call_in_a_for_loop_needs_an_annotation_for_each_word(self):
+        loop = 'for s in "a privileged" "b privileged" "c privileged"; do\n  set -- $s; ns $1 $2\ndone\n'
+        uses, problems = self.check(NS_HELPER + "# registry: a privileged\n" + loop)
+        self.assertNotLiteral(problems, "1 of the 3 namespaces")
+        notes = "".join(f"# registry: {n} privileged\n" for n in "abc")
+        self.assertEqual(self.check(NS_HELPER + notes + loop)[1], [])
+
+    def test_a_one_line_loop_counts_and_a_loop_it_cannot_count_fails(self):
+        one_line = "for n in a b; do ns $n privileged; done\n"
+        self.assertNotLiteral(self.check(NS_HELPER + "# registry: a privileged\n" + one_line)[1], "1 of the 2")
+        both = "# registry: a privileged\n# registry: b privileged\n"
+        self.assertEqual(self.check(NS_HELPER + both + one_line)[1], [])
+        reads = "# registry: a privileged\nwhile read -r n; do\n  ns $n privileged\ndone <names\n"
+        self.assertNotLiteral(self.check(NS_HELPER + reads)[1], "cannot count")
+
+    def test_none_is_refused_for_a_level_the_gate_cannot_read(self):
+        self.misfit(NS_HELPER + '# registry: foo none\nns foo "$LEVEL"\n', "must say which it is")
+        self.misfit(f'# registry: foo none\nkubectl label ns foo {KEY}/enforce=$L\n', "must say which it is")
+        uses, problems = self.check(NS_HELPER + '# registry: foo privileged\nns foo "$LEVEL"\n')
+        self.assertEqual((uses, problems), ({("foo", "privileged", "lab.sh:12")}, []))
+
+    def test_a_trusted_level_is_at_least_the_readable_ones(self):
+        both = f'lvl() {{ kubectl label ns "$1" {KEY}/enforce="$2" {KEY}/audit=baseline; }}\n'
+        self.misfit(both + '# registry: foo restricted\nlvl foo "$LEVEL"\n', "at least baseline")
+        self.assertEqual(self.check(both + '# registry: foo privileged\nlvl foo "$LEVEL"\n')[1], [])
+
+    def test_the_level_is_read_where_the_helper_sends_it(self):
+        wrapper = 'mk() { ns foo "$1"; }\n# registry: foo restricted\nmk privileged\n'
+        self.misfit(NS_HELPER + wrapper, "gives it privileged")
+        self.assertEqual(self.check(NS_HELPER + wrapper.replace("foo restricted", "foo privileged"))[1], [])
+        inside = f"mkns() {{\n  kubectl label ns $1 {KEY}/enforce=privileged\n}}\n"
+        self.misfit(inside + "# registry: a none\nmkns a\n", "gives it privileged")
+        self.assertEqual(self.check(inside + "# registry: a privileged\nmkns a\n")[1], [])
+        fixed = 'priv() { ns "$1" privileged; }\n'
+        self.misfit(NS_HELPER + fixed + "# registry: a restricted\npriv a restricted\n", "gives it privileged")
+        default = f'dflt() {{ kubectl label ns "$1" {KEY}/enforce="${{2:-privileged}}"; }}\n'
+        self.misfit(default + "# registry: a restricted\ndflt a\n", "gives it privileged")
+        self.assertEqual(self.check(default + "# registry: a restricted\ndflt a restricted\n")[1], [])
+        self.misfit(default + '# registry: a restricted\ndflt a "$LV"\n', "at least privileged")
+
+    def test_a_helper_that_labels_two_namespaces_needs_two(self):
+        pair = f'pair() {{\n  kubectl label ns "$1" {KEY}/enforce=$2\n  kubectl label ns "$3" {KEY}/enforce=$4\n}}\n'
+        call = "pair a privileged b privileged\n"
+        self.assertNotLiteral(self.check(pair + "# registry: a privileged\n" + call)[1], "1 of the 2")
+        self.assertEqual(self.check(pair + "# registry: a privileged\n# registry: b privileged\n" + call)[1], [])
+        two = f'two() {{ kubectl label ns "$1" "$2" {KEY}/enforce=$3; }}\n# registry: a privileged\ntwo a b privileged\n'
+        self.assertNotLiteral(self.check(two)[1], "1 of the 2")
+
+    def test_one_annotation_does_not_cover_two_labels_in_one_heredoc(self):
+        run = f"run <<'CMD'\nkubectl label ns a {KEY}/enforce=$L\nkubectl label ns b {KEY}/enforce=$M\nCMD\n"
+        problems = self.check("# registry: a privileged\n" + run)[1]
+        self.assertTrue(any("lab.sh:4" in p and rg.NOT_LITERAL in p for p in problems), problems)
+        docs = f"NS=a\nkubectl apply -f - <<EOF\n{namespace_doc('$NS', enforce='privileged')}---\n{namespace_doc('$OTHER', enforce='privileged')}EOF\n"
+        problems = self.check(docs.replace("NS=a\n", "NS=a\n# registry: a privileged\n", 1))[1]
+        self.assertTrue(any("$OTHER" in p for p in problems), problems)
+
+    def test_a_terraform_annotation_must_name_the_namespace_not_a_word(self):
+        text = f'resource "kubernetes_namespace" "x" {{\n  metadata {{\n    name = var.n\n    # registry: metadata privileged\n    labels = {{ "{KEY}/enforce" = "privileged" }}\n  }}\n}}\n'
+        uses, problems, _ = rg.check_literals(text.split("\n"), "terraform", lambda i: f"m.tf:{i + 1}")
+        self.assertEqual(uses, [])
+        self.assertTrue(any("does not fit" in p for p in problems), problems)
+
+    def test_a_call_after_a_definition_on_its_line_is_a_call(self):
+        text = f'ns() {{ kubectl label ns "$1" {KEY}/enforce=$2; }}; ns a privileged\n# registry: b baseline\nns b baseline\n'
+        self.assertNotLiteral(self.check(text)[1], "lab.sh:1")
+
+    def test_label_targets_skip_flags_values_and_redirects(self):
+        for tail in ("-o name", "--context kind-x", "2>&1", "> /dev/null", "--field-manager x --overwrite"):
+            with self.subTest(tail):
+                self.assertEqual(rg._label_targets(f"kubectl label ns a {KEY}/enforce=$L {tail}"), ["a"])
+        self.assertEqual(rg._label_targets(f"kubectl label ns --context kind-x a b {KEY}/enforce=$L"), ["a", "b"])
+
+    def test_a_fixed_call_in_a_retry_loop_needs_one_annotation(self):
+        retry = "for i in 1 2 3; do ns a privileged && break; sleep 1; done\n"
+        self.assertEqual(self.check(NS_HELPER + "# registry: a privileged\n" + retry)[1], [])
+        nested = 'for a in x y; do for b in p q r; do ns "$a-$b" privileged; done; done\n'
+        self.assertNotLiteral(self.check(NS_HELPER + nested)[1], "0 of the 6")
+        continued = "# registry: a privileged\nfor n in a \\\n  b c; do\n  ns $n privileged\ndone\n"
+        self.assertNotLiteral(self.check(NS_HELPER + continued)[1], "1 of the 3")
+
+    def test_an_unknown_sender_on_the_way_is_not_a_dry_run(self):
+        text = f"# registry: a privileged dry-run\nkubectl label --dry-run=server ns a {KEY}/enforce=$L; $K label ns a {KEY}/enforce=$L\n"
+        self.misfit(text, "is not a dry run")
+
+    def test_arguments_move_with_shift_and_set(self):
+        shifted = NS_HELPER + 'w() { local ns=$1; shift; ns "$ns" "$@"; }\n# registry: lab baseline\nw lab privileged\n'
+        self.misfit(shifted, "gives it privileged")
+        self.assertEqual(self.check(shifted.replace("lab baseline", "lab privileged"))[1], [])
+        reset = NS_HELPER + 'w() { set -- "$2" "$1"; ns "$1" "$2"; }\n# registry: lab baseline\nw privileged lab\n'
+        self.misfit(reset, "gives it privileged")
+
+    def test_a_helper_reads_the_variables_it_sets(self):
+        copy = f'w() {{ local ns="$1" lvl="$2"; kubectl label ns "$ns" "{KEY}/enforce=${{lvl}}"; }}\n'
+        self.misfit(copy + "# registry: lab restricted\nw lab privileged\n", "gives it privileged")
+        self.assertEqual(self.check(copy + "# registry: lab privileged\nw lab privileged\n")[1], [])
+        maybe = f'lvl=privileged\nw() {{ [ -n "$2" ] && lvl=restricted; kubectl label ns "$1" {KEY}/enforce="$lvl"; }}\n'
+        self.misfit(maybe + "# registry: lab restricted\nw lab x\n", "gives it privileged")
+        own = maybe.replace("&& lvl=restricted", "&& true; local lvl=restricted")
+        self.assertEqual(self.check(own + "# registry: lab restricted\nw lab x\n")[1], [])
+        default = f'LEVEL="${{LEVEL:-privileged}}"\n# registry: lab restricted\nkubectl label ns lab {KEY}/enforce="$LEVEL"\n'
+        self.misfit(default, "at least privileged")
+        for later in ('LV+=""', 'LV=$(echo "$LV")'):
+            text = f"LV=privileged\n{later}\n# registry: lab restricted\nkubectl label ns lab {KEY}/enforce=$LV\n"
+            self.misfit(text, "at least privileged")
+
+    def test_a_loop_over_a_command_substitution_is_reported(self):
+        for head in ("for ns in $(cat list); do", "for ns in `cat list`; do", 'for ns in "$(cat list)"; do'):
+            with self.subTest(head):
+                text = f'{head}\n  kubectl label ns "$ns" {KEY}/enforce=privileged --overwrite\ndone\n'
+                self.assertNotLiteral(self.check(text)[1], "cannot count")
+
+    def test_a_level_in_single_quotes_is_read(self):
+        patch = (
+            "kubectl patch ns lab --type=json -p "
+            f"'[{{\"op\":\"add\",\"path\":\"/metadata/labels/{KEY}~1enforce\",\"value\":\"privileged\"}}]'\n"
+        )
+        self.misfit("# registry: lab none\n" + patch, "gives it privileged")
+        self.assertEqual(self.check("# registry: lab privileged\n" + patch)[1], [])
+        jq = f"kubectl get ns lab -o json | jq --arg k {KEY}/enforce '.metadata.labels[$k]=\"privileged\"' | kubectl replace -f -\n"
+        self.misfit("# registry: lab none\n" + jq, "gives it privileged")
+        self.assertEqual(self.check("# registry: lab privileged\n" + jq)[1], [])
+        env = f"kubectl get ns lab -o json | jq --arg k {KEY}/enforce '.metadata.labels[$k]=env.LV' | kubectl replace -f -\n"
+        self.misfit("# registry: lab none\n" + env, "cannot read the level")
+
+    def test_a_namespace_labelled_twice_needs_one_annotation(self):
+        two = f'mk() {{\n  kubectl label ns "$1" {KEY}/enforce=$2\n  kubectl label ns "$1" {KEY}/warn=$2\n}}\n'
+        self.assertEqual(self.check(two + "# registry: lab baseline\nmk lab baseline\n")[1], [])
+        modes = f"# registry: lab privileged\nfor m in enforce audit warn; do kubectl label ns lab {KEY}/$m=privileged; done\n"
+        self.assertEqual(self.check(modes)[1], [])
+
+    def test_a_continued_label_is_annotated_above_its_first_line(self):
+        text = f"# registry: lab privileged\nkubectl label ns lab \\\n  {KEY}/enforce=$LV\n"
+        self.assertEqual(self.check(text), ({("lab", "privileged", "lab.sh:1")}, []))
+        helper = f'mk() {{\n  kubectl label ns "$1" \\\n    {KEY}/enforce=$2\n}}\n# registry: lab baseline\nmk lab privileged\n'
+        self.misfit(helper, "gives it privileged")
+
+    def test_a_dry_run_heredoc_and_name_output_are_dry_runs(self):
+        doc = namespace_doc("lab", enforce="$LV")
+        heredoc = f"# registry: lab privileged dry-run\nkubectl apply --dry-run=server -f - <<EOF\n{doc}EOF\n"
+        self.assertEqual(self.check(heredoc), (set(), []))
+        piped = f"# registry: lab privileged dry-run\ncat <<EOF | kubectl apply --dry-run=server -f -\n{doc}EOF\n"
+        self.assertEqual(self.check(piped), (set(), []))
+        named = f"# registry: lab privileged dry-run\nkubectl label ns lab {KEY}/enforce=$LV --dry-run=server -o name\n"
+        self.assertEqual(self.check(named), (set(), []))
+
+    def test_two_labels_on_one_line_are_read_apart(self):
+        text = f"# registry: b restricted\nkubectl label ns a {KEY}/enforce=privileged && kubectl label ns b {KEY}/enforce=$LV\n"
+        self.assertEqual(self.check(text), ({("b", "restricted", "lab.sh:1")}, []))
+
+    def test_a_label_by_selector_names_no_namespace(self):
+        self.misfit(f"# registry: lab privileged\nkubectl label ns -l tier=lab {KEY}/enforce=$LV\n", "does not name")
+
+    def test_an_exported_name_keeps_its_value(self):
+        text = NS_HELPER + 'NS=a\nexport NS\n# registry: a privileged\nns "$NS" privileged\n'
+        self.assertEqual(self.check(text), ({("a", "privileged", "lab.sh:14")}, []))
+        self.misfit(text.replace("export NS", "local NS"), "does not name")
+
+    def test_a_loop_whose_variable_a_call_does_not_use_labels_the_same_namespaces(self):
+        notes = "".join(f"# registry: {n} privileged\n" for n in "pqr")
+        loop = "for a in x y; do for b in p q r; do ns $b privileged; done; done\n"
+        self.assertEqual(self.check(NS_HELPER + notes + loop)[1], [])
+
+    def test_a_name_read_or_appended_later_names_nothing(self):
+        for later in ("read -r NS", "NS+=x", "printf -v NS %s b"):
+            with self.subTest(later):
+                text = NS_HELPER + f'NS=a\n{later}\n# registry: a privileged\nns "$NS" privileged\n'
+                self.misfit(text, "does not name")
+
+    def test_a_loop_over_names_takes_the_level_on_the_call(self):
+        loop = "for n in a b; do\n  ns $n privileged\ndone\n"
+        self.assertEqual(self.check(NS_HELPER + "# registry: a privileged\n# registry: b privileged\n" + loop)[1], [])
+        self.misfit(NS_HELPER + "# registry: a none\n# registry: b none\n" + loop, "gives it privileged")
+
+    def test_a_dry_run_that_prints_a_manifest_or_is_applied_is_not_a_dry_run(self):
+        sent = (
+            f"kubectl create ns foo --dry-run=client -o yaml | kubectl label --local -f - {KEY}/enforce=$L -o yaml "
+            "| kubectl apply -f -\n"
+        )
+        self.misfit("# registry: foo privileged dry-run\n" + sent, "is not a dry run")
+        self.assertEqual(self.check("# registry: foo privileged\n" + sent)[1], [])
+        kept = f"kubectl create ns foo --dry-run=client -o yaml | kubectl label --local -f - {KEY}/enforce=$L -o yaml >ns.yaml\n"
+        self.misfit("# registry: foo privileged dry-run\n" + kept, "is not a dry run")
+        self.misfit(f"# registry: foo privileged dry-run\nkubectl label ns foo {KEY}/enforce=$L --dry-run=none\n", "is not")
+        server = f"kubectl label ns foo {KEY}/enforce=$L --dry-run=server\n"
+        self.assertEqual(self.check("# registry: foo privileged dry-run\n" + server), (set(), []))
+
+    def test_a_helper_run_by_another_command_is_a_call(self):
+        for call in ("sudo ns b privileged", "retry 3 ns b privileged", ">/dev/null ns b privileged",
+                     "2>&1 ns b privileged", "f=ns; $f b privileged"):  # fmt: skip
+            with self.subTest(call):
+                self.assertNotLiteral(self.check(NS_HELPER + call + "\n")[1], "it calls ns")
+                self.assertEqual(self.check(NS_HELPER + "# registry: b privileged\n" + call + "\n")[1], [])
+        uses, problems = self.check(NS_HELPER + "# registry: b privileged\nns b privileged\nkubectl get ns b\n")
+        self.assertEqual(problems, [])
+
+    def test_the_namespace_must_be_the_one_labelled(self):
+        for call in ("ns foo privileged --reason bar", 'ns foo privileged "bar"', "echo bar && ns foo privileged"):
+            with self.subTest(call):
+                self.misfit(NS_HELPER + f"# registry: bar privileged\n{call}\n", "does not name")
+        self.misfit(NS_HELPER + "# registry: foo privileged\nns foo,bar privileged\n", "does not name")
+        other = f"kubectl get ns foo; kubectl label ns bar {KEY}/enforce=$L\n"
+        self.misfit("# registry: foo privileged\n" + other, "does not name")
+        self.misfit(f"# registry: foo privileged\necho foo | kubectl label ns $N {KEY}/enforce=privileged\n", "does not")
+
+    def test_a_variable_set_to_two_names_names_neither(self):
+        text = NS_HELPER + 'N=foo\n# registry: foo privileged\nns "$N" privileged\nN=bar\n# registry: foo privileged\nns "$N" privileged\n'
+        uses, problems = self.check(text)
+        self.assertEqual(uses, set())
+        self.assertNotLiteral(problems, "does not name")
+
+    def test_a_kubectl_label_of_two_namespaces_needs_two(self):
+        label = f"kubectl label ns foo bar {KEY}/enforce=$L\n"
+        self.assertNotLiteral(self.check("# registry: foo privileged\n" + label)[1], "1 of the 2")
+        self.assertEqual(self.check("# registry: foo privileged\n# registry: bar privileged\n" + label)[1], [])
+
+    def test_more_annotations_than_namespaces_fail(self):
+        text = NS_HELPER + '# registry: foo baseline\n# registry: foo privileged\nns foo "$LEVEL"\n'
+        problems = self.check(text)[1]
+        self.assertTrue(any("2 registry annotations fit" in p for p in problems), problems)
+
+    def test_a_label_that_reads_its_object_from_a_pipe_is_named_by_an_earlier_stage(self):
+        piped = f"kubectl create ns foo --dry-run=client -o yaml | kubectl label --local -f - {KEY}/enforce=$L -o yaml | kubectl apply -f -\n"
+        self.assertEqual(self.check("# registry: foo privileged\n" + piped), ({("foo", "privileged", "lab.sh:1")}, []))
+        audit = piped.replace("=$L ", f"=$L {KEY}/audit=privileged ")
+        self.misfit("# registry: foo restricted\n" + audit, "at least privileged")
+
+
+class LiteralTreeTests(unittest.TestCase):
+    """The rule over a tree: what is read, what is exempt, and the backstop."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "guide"
+        self.work = Path(self._tmp.name) / "work"
+        self.work.mkdir()
+        write(self.root, "examples/ns.yaml", namespace_doc("bookstore", enforce="restricted"))
+
+    def scan(self):
+        return rg.scan_labels(self.root, self.work)
+
+    def test_a_lab_script_and_a_chapter_fence_are_read(self):
+        write(self.root, "examples/labs/l.sh", NS_HELPER + "ns p-csi privileged\n")
+        write(self.root, "01-core/01-a.md", "# A\n\n" + fenced(f"kubectl label ns x {KEY}/enforce=$L\n", "bash"))
+        problems = self.scan().nonliteral
+        self.assertTrue(any("l.sh:12" in p for p in problems), problems)
+        self.assertTrue(any("01-a.md:4" in p for p in problems), problems)
+
+    def test_an_annotated_script_labels_its_namespace(self):
+        write(self.root, "examples/labs/l.sh", NS_HELPER + "# registry: p-csi privileged\nns p-csi privileged\n")
+        scan = self.scan()
+        self.assertEqual(scan.nonliteral, [])
+        self.assertIn(("p-csi", "privileged"), {(u.namespace, u.level) for u in scan.uses})
+        self.assertEqual(rg.found_namespaces(scan)["p-csi"][1], [f"{(self.root / 'examples/labs/l.sh').as_posix()}:12"])
+
+    def test_output_evidence_and_rego_are_not_read_for_sites(self):
+        write(self.root, "01-core/01-a.md", "# A\n\n<!-- gate: output -->\n\n" + fenced(f"    {KEY}/enforce: $2\n", "text"))
+        write(self.root, "examples/security-lab/evidence/l.txt", f"    {KEY}/enforce: $2\n")
+        write(self.root, "examples/policy/p_test.rego", f'ns := {{"labels": {{"{KEY}/enforce": level}}}}\n')
+        self.assertEqual(self.scan().nonliteral, [])
+
+    def test_a_name_in_evidence_is_still_reported(self):
+        write(self.root, "examples/security-lab/evidence/l.txt", f'$ kubectl label ns "$NS" {KEY}/enforce=privileged\n')
+        (problem,) = self.scan().nonliteral
+        self.assertIn("`$NS`", problem)
+
+    def test_a_use_no_site_accounts_for_is_reported(self):
+        dropped = [rg.LabelUse("x", "enforce", "$L", "a.yaml"), rg.LabelUse("$NS", "enforce", "privileged", "b.sh")]
+        self.assertEqual(len(rg.unexplained(dropped, [], "f")), 2)
+        sites = [rg.Site(0, "level", "$L", ""), rg.Site(1, "name", "$NS", "")]
+        self.assertEqual(rg.unexplained(dropped, sites, "f"), [])
+
+    def test_a_kustomize_directory_is_read_through_its_render(self):
+        self.assertEqual(rg._literal_exempt(Path("k/base/ns.yaml"), {Path("k")}), "kustomize")
+        self.assertEqual(rg._literal_exempt(Path("x/evidence/a.txt"), set()), "output")
+        self.assertIsNone(rg._literal_exempt(Path("x/labs/a.sh"), {Path("k")}))
+        self.assertIsNone(rg._literal_exempt(Path("k/run.sh"), {Path("k")}))
+
+    def test_a_script_in_a_kustomize_directory_is_read(self):
+        write(self.root, "examples/kust/kustomization.yaml", "resources: []\n")
+        write(self.root, "examples/kust/run.sh", f"kubectl label ns $N {KEY}/enforce=$L\n")
+        rg.gr.find_overlays = lambda root: []  # restored below; the script is what is under test
+        self.addCleanup(setattr, rg.gr, "find_overlays", ORIGINAL_FIND_OVERLAYS)
+        problems = self.scan().nonliteral
+        self.assertTrue(any("run.sh:1" in p for p in problems), problems)
+
+    def test_a_kustomize_manifest_keeps_its_uses_as_written(self):
+        write(self.root, "examples/kust/kustomization.yaml", "resources: []\n")
+        write(self.root, "examples/kust/ns.yaml", namespace_doc("$NS", enforce="privileged"))
+        rg.gr.find_overlays = lambda root: []
+        self.addCleanup(setattr, rg.gr, "find_overlays", ORIGINAL_FIND_OVERLAYS)
+        scan = self.scan()
+        self.assertEqual(scan.nonliteral, [])
+        self.assertIn(("$NS", "privileged"), {(u.namespace, u.level) for u in scan.uses})
+
+    @unittest.skipUnless(HAVE_KUBECTL, "kubectl is not on PATH")
+    def test_a_kustomize_source_is_exempt_but_its_render_is_not(self):
+        write(self.root, "examples/kust/kustomization.yaml", "resources:\n  - ns.yaml\n")
+        write(self.root, "examples/kust/ns.yaml", namespace_doc("k-ns", enforce="$(LEVEL)"))
+        (problem,) = self.scan().nonliteral
+        self.assertIn("[", problem)  # the rendered overlay, not the source file
+        self.assertIn("$(LEVEL)", problem)
 
 
 class NamespaceRegistryTests(unittest.TestCase):
