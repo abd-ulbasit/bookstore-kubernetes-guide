@@ -3,7 +3,7 @@
 > Stripe sandbox + the outbox pattern + Kafka over TLS with one identity per
 > workload + an idempotent payments-worker + signed webhook verification.
 
-**Estimated time:** ~60 min read · half-day hands-on
+**Estimated time:** ~90 min read · half-day hands-on
 **Prerequisites:** [Part 09 ch.01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md): v1 Bookstore (incl. its payment flow) this chapter rebuilds · [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): stateful patterns for Kafka topics · [Part 11 ch.05](../11-advanced-production-patterns/05-secrets-at-scale.md): Vault-issued Stripe API keys
 **You'll know after this:** • author the transactional outbox pattern in
 Postgres, publishing to Kafka · • give each payments workload its own Kafka
@@ -1102,12 +1102,9 @@ check: acks=1: acknowledged records are gone after the leader is killed: ok
 The producer saw 2000 acknowledgements. The log kept 855 records, and the
 ids 856 to 2000 are the ones written while the followers were stopped.
 
-The size of the loss is not a constant. This run lost 1145. An earlier run of
-the same script on a laptop lost 995 (that transcript is not part of this
-chapter's evidence). Earlier versions of the step, run on a CI runner, lost
-between 0 and 10 records, and three tries with a replication throttle lost
-between 0 and 128. What does not change is that acks=1 allows the loss, as the
-producer docs say.
+The size of the loss is not a constant (see "Cited, not run" for the other
+runs). What does not change is that acks=1 allows the loss, as the producer
+docs say.
 
 **8i. acks=all with the same stop and the same kill.** The same freeze, kill
 and restart, with acks=all. The producer waits for the in-sync replicas, so it
@@ -1500,7 +1497,8 @@ on a run that is not in the transcript:
 - **More than one recording.** The transcript's step 8 is one run on a
   GitHub-hosted runner, so the 1145 lost records are from one run. A laptop
   run of the same script lost 995, and runs of earlier versions on a runner
-  lost between 0 and 10, so the size of the loss is not a constant. The basis
+  lost between 0 and 10, and three tries with a replication throttle lost
+  between 0 and 128, so the size of the loss is not a constant. The basis
   for the loss is the `acks=1` text in the producer docs (ProducerConfig.java
   at 4.3.2) and `replica.lag.time.max.ms` in ReplicationConfigs.java.
 - **Two killed brokers in the combined pool.** Step 8j stops two brokers
@@ -1648,14 +1646,18 @@ like this:
 - At most once: a record may be lost and is never delivered twice. On the
   producer side that is `acks=0`, or sends with retries off (the producer
   docs for `acks` and `retries`). On the consumer side the design page gives
-  the case of saving the position before processing. Step 8h shows the
-  producer-side loss: with `acks=1`, 1145 acknowledged records are gone.
+  the case of saving the position before processing. Step 8h shows a
+  producer-side loss, though `acks=1` with retries is not at most once: it is
+  acknowledged loss, a record the producer was told was safe and that is
+  gone. With `acks=1`, 1145 acknowledged records are gone.
 - At least once: a record is not lost and may arrive twice. On the producer
-  side that is `acks=all` with retries, where a resend can write a record
-  again. On the consumer side it is processing first and saving the position
-  after, so a crash replays the batch (the design page gives both). Step 8i
-  shows the producer half with nothing lost. Step 8k shows the consumer half:
-  a killed consumer's batch is delivered twice.
+  side that is `acks=all` with retries and idempotence off, where a resend can
+  write a record again. With idempotence on, the default, a retried send
+  writes the record once per partition (design page, ProducerConfig). Step 8i
+  ran idempotent, so it shows nothing lost, not a duplicate. On the consumer
+  side it is processing first and saving the position after, so a crash
+  replays the batch (the design page gives both). Step 8k shows the consumer
+  half: a killed consumer's batch is delivered twice.
 - Effectively once: at least once, plus an effect that is safe to repeat.
   Kafka does not give it between a topic and Postgres. The ledger with a
   primary key in the consumer section below does, and step 8k charges each
@@ -1725,8 +1727,7 @@ Step 8h stops the two followers with the cgroup freezer. From Kafka's side
 they are paused: they stop fetching and keep their logs. Chapter
 [11.16](../11-advanced-production-patterns/16-partitions-pauses-and-fencing.md)
 shows a paused etcd leader acting after its lease, the same kind of pause.
-The 1145 lost records are one run. The loss is not a constant,
-and step 8h says what earlier runs gave.
+The 1145 lost records are one run; "Cited, not run" says what other runs gave.
 
 The refusal in step 8j looks like this on the producer, with
 `min.insync.replicas` unmet:
@@ -1775,6 +1776,11 @@ delivery and holds 2380 rows for 2000 events. The dedup ledger holds 2000
 rows, because each replayed insert hit the primary key and did nothing. The
 count of repeated deliveries changes from run to run, since it depends on what
 the killed consumer had not yet committed. The 2000 does not change.
+
+The lab settings decide the duplicate count. The client commits once per
+fetched batch, after it has processed every record in it, at 5 ms per record.
+A force-deleted consumer's uncommitted batch is redelivered once its 6 s
+session expires, and a larger batch means more duplicates.
 
 ## Production notes
 
@@ -2067,17 +2073,17 @@ spec:
    </details>
 
 8. **Why does the `ON CONFLICT DO NOTHING` insert belong in the same
-   transaction as the effect, and not after the offset commit?**
+   transaction as the effect, and not in a separate step after it?**
    <details><summary>Show answer</summary>
 
    The offset commit is a separate system, so it cannot make the key and the
    effect atomic with each other. Put them in one transaction, and the row
    exists exactly when the effect does. A replay then sees the key and writes
-   nothing. Step 8k shows the cost of the other order. The plain ledger writes
-   a row for every delivery, so it holds 2380 rows for 2000 events. The dedup
-   ledger holds 2000. If the key is written in a separate step after the
-   effect, a crash between the two leaves a replayable message with no key,
-   and the replay charges again.
+   nothing. Step 8k shows the cost of having no key: the plain ledger holds
+   2380 rows for 2000 events and the keyed ledger holds 2000. The lab did not
+   run the separate-step order. The argument that a crash between the effect
+   and a later key write replays and charges again is reasoning, not a
+   recorded result.
 
    </details>
 

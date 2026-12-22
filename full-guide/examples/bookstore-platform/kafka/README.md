@@ -25,6 +25,7 @@ default on the 3.7.0 broker the cluster pins.
 
 ```sh
 # 1. Install Strimzi operator (pinned-Helm; cross-ref ch.13.05 Hands-on §1)
+# On Kubernetes 1.37 this release does not start; see ch.13.06 steps 8c and 8d.
 STRIMZI_VERSION="0.40.0"
 helm repo add strimzi https://strimzi.io/charts/
 kubectl create namespace kafka-system
