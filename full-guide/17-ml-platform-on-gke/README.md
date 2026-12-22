@@ -2,10 +2,30 @@
 
 [Part 12](../12-kubernetes-for-machine-learning/) teaches the ML platform on
 Kubernetes: the device-plugin model, Kueue and JobSet, the Kubeflow Training
-Operator, KServe, Argo Workflows, and the MLOps maturity ladder. It is 20
-chapters and 304,110 words, and it is thorough.
+Operator, KServe, Argo Workflows, and the MLOps maturity ladder. It is 25
+chapters and 397,531 words, and it is thorough.
 
 **None of it has been run on a GPU.** Part 17 is where it gets run.
+
+> **This Part is parked.** It holds a plan and no chapters. The rule below
+> allows no chapter before its lab has run on a GPU on GKE, and no lab here
+> has. A chapter written from documentation instead would be the unexecuted
+> text that rule exists to prevent, so none is written here.
+>
+> The same subjects are taught elsewhere, and each chapter says what ran and
+> what it only cites:
+>
+> - **On CPU and simulators:** Part 12, [12.11][c1211] to [12.25][c1225], is
+>   the counterpart. Its labs run on kind and on CPU runners, with simulated
+>   engines and stub exporters, and every GPU path in it is cited from
+>   upstream and marked not run. The notes under the table below say which
+>   chapter stands in for which lab.
+> - **On the cloud side, from documentation:**
+>   [10.11 GKE operations for engineers who know EKS][c1011] and
+>   [10.12 AKS for engineers who know EKS][c1012] teach the managed cluster
+>   under the GPUs, with offline labs. They are not GPU chapters. 10.11 does
+>   check the GPU node pool in `gpu.tf` under `terraform test`: it scales to
+>   zero and carries the `nvidia.com/gpu` taint.
 
 Same rule as [Part 16](../16-gke-in-production-a-to-z/):
 
@@ -110,6 +130,49 @@ install before it has anything to measure.
 | **G7** | [ch.07 pipelines](../12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md) | **Argo Workflows** DAG: train, register the artefact, deploy to KServe | An artefact flowing between steps, and what a failed step does to the DAG |
 | **G8** | [ch.08 cost and MLOps](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) | DCGM metrics into Prometheus. Then **delete a spot GPU node under a running job** | GPU utilisation as a number rather than a feeling, and what preemption does to a training job with and without checkpointing |
 
+What Part 12 now shows on CPU for six of the labs, and what a GPU run would
+add. G3 and G7 are unchanged.
+
+- **G1**, drivers, `nvidia-smi` and DCGM: [12.20][c1220-gate] runs a kind
+  worker that advertises three stood-in A100s through the fake device plugin
+  and joins tainted as unvalidated. A plain Pod stays Pending until the
+  untaint, and a gate on an all-reduce threshold passes one run and fails
+  another. [Driver delivery][c1220-driver] and the CUDA version matrix are
+  read as data. A GPU run adds the driver and toolkit install, `nvidia-smi`
+  in a Pod, a device plugin on a real card, and the DCGM exporter reading it.
+- **G2**, time-slicing: [12.20's sharing part][c1220-share] shows the plugin
+  config (`replicas: 4`), the names a node advertises for time-slicing and MIG,
+  Kueue quotas over those names, and what a partition is charged. The
+  advertisements are faked. A GPU run adds how many replicas fit, and what
+  latency does when they contend. An L4 has no MIG.
+- **G4**, the Training Operator and a two-worker job: [12.21][c1221-lab] runs
+  a two-rank `TrainJob` under Kubeflow Trainer 2.4.0 with JobSet and Kueue on
+  kind, torch on gloo and CPU: a group restart and its budget, a restore on
+  one rank, a hung rank and a SIGTERM flush. The Training Operator's
+  `PyTorchJob`, which G4 names, is mapped field by field there and not run.
+  A GPU run adds NCCL, a collective timeout on a real fabric, and ranks on
+  separate nodes.
+- **G5**, the KServe canary: [12.18's canary][c1218-canary] shifts 10 then 50
+  percent of traffic between two `InferencePool`s of a simulated engine, gated
+  on time to first token and 5xx rate, and rolls back a slow canary. KServe is
+  not in it. A GPU run adds the `InferenceService`, scale to zero and its
+  cold start, and a real engine behind the split.
+- **G6**, vLLM under load: [12.13][c1213-sweep] sweeps concurrency on a
+  simulated engine to find the queue and the knee, reads the engine's own
+  metrics under load, and runs a real vLLM on CPU on a runner
+  ([part 6][c1213-cpu]). [12.19][c1219-knee] turns a knee into replicas, GPUs
+  and cost per million tokens. A GPU run adds time to first token against
+  throughput on an accelerator, GPU utilisation while it happens, and the
+  three gaps listed below.
+- **G8**, DCGM metrics and spot deletion: [12.24][c1224-gpu] reads GPU
+  utilisation from a stub DCGM exporter into Prometheus, and runs a rule
+  that fires on a GPU a Pod holds and leaves idle
+  ([allocated but idle][c1224-idle]). [12.21][c1221-preempt] preempts a
+  `TrainJob` with Kueue (preempted at step 36, resumed at step 30) and uses an
+  Eviction API call and a plain delete in place of a spot reclaim; the reason
+  a node shutdown leaves on a Pod is cited, not run. A GPU run adds real DCGM
+  values and profiling fields, and a real spot node deleted under a job.
+
 **G6 is the one that matters most**, and if you only do three, do G1, G3 and
 G6. G6 is the lab that converts "I know LLM serving is memory-bandwidth-bound
 on decode" from something you read into something you measured.
@@ -142,10 +205,15 @@ the chapters say which is which:
   ran a simulated engine under a load sweep, and a real vLLM on CPU on a
   runner. No chapter in Part 12 ran vLLM on a GPU.
 
+Later chapters ran more of this on CPU. [12.21][c1221-lab] ran Kubeflow
+Trainer v2 and its `TrainJob`, [12.23][c1223] ran KubeRay with a `RayJob` and
+a `RayService`, and [12.18's canary][c1218-canary] split traffic between two
+`InferencePool`s. None of them used a GPU.
+
 Everything Part 12 ran, it ran without a GPU, and its GPU paths are cited
 from upstream and marked not run. That is the gap Part 17 closes. G4 and G5
-are where the Training Operator and KServe are installed and run, and G6 is
-the first time an engine is measured on an accelerator.
+are where the Training Operator's `PyTorchJob` and KServe are installed and
+run, and G6 is the first time an engine is measured on an accelerator.
 
 Three narrow gaps remain on the serving side, and 12.13 explains each of them
 without measuring it on a GPU:
@@ -170,3 +238,20 @@ tradeoff yourself.
 multi-node GPU cluster. G4 runs two workers on one node pool with a toy model.
 That is a rendezvous demonstration, not distributed training, and describing
 it otherwise is the fastest way to lose an ML platform loop.
+
+[c1011]: ../10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md
+[c1012]: ../10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md
+[c1211]: ../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md
+[c1213-sweep]: ../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md#part-2-a-closed-model-sweep-the-queue-and-the-knee
+[c1213-cpu]: ../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md#part-6-real-vllm-on-cpu-on-a-runner
+[c1218-canary]: ../12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md#the-gate-and-a-canary-that-fails-steps-5-to-7
+[c1219-knee]: ../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md#from-a-knee-to-replicas
+[c1220-driver]: ../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md#driver-delivery-and-what-a-kernel-update-does
+[c1220-gate]: ../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md#acceptance-an-unvalidated-node-takes-no-production-work
+[c1220-share]: ../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md#sharing-configured-and-accounted
+[c1221-lab]: ../12-kubernetes-for-machine-learning/21-training-that-survives-failure.md#hands-on-a-training-run-that-is-killed-on-purpose
+[c1221-preempt]: ../12-kubernetes-for-machine-learning/21-training-that-survives-failure.md#drill-7-kueue-preempts-a-trainjob
+[c1223]: ../12-kubernetes-for-machine-learning/23-ray-on-kubernetes.md
+[c1224-gpu]: ../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md#gpu-efficiency-busy-is-not-useful
+[c1224-idle]: ../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md#allocated-but-idle
+[c1225]: ../12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md
