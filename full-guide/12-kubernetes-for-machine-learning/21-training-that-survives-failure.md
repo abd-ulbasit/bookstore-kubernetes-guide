@@ -2203,8 +2203,9 @@ what was not checked. None of them shows output in this chapter.
   bug-fix patch that the chapter was not run against
   ([releases][kueue-releases]).
 - **Ray Train checkpointing.** Ray Train has its own checkpoint API and
-  failure handling. It is covered in chapter 12.23 <!-- link-later: 12.23 -->,
-  which is not written yet.
+  failure handling. It is covered in
+  [12.23](23-ray-on-kubernetes.md), which resumes a Ray Train run after a killed
+  worker.
 
 ## How it works under the hood
 
