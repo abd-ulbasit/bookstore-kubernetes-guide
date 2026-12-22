@@ -657,10 +657,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   overview gives Part 12's current word count, 304,110.
 - Round 7: fifteen chapters and twenty-eight extensions (PRs 172 to 220).
   Each chapter has a scripted lab and a recorded transcript, and so does each
-  extension except five that are text only: 00.04, 06.06, 10.01, 10.07 and
-  11.14 (PRs 175, 176, 192, 194 and 174). 10.11 and 10.12 are taught from the
-  providers' documentation and their labs run offline. The guide now has 187
-  chapters in 18 Parts that hold chapters, 167 of them in Parts 00 to 15.
+  extension except that five of the extension PRs (174, 175, 176, 192 and 194)
+  are text only and add no new lab or transcript. 10.11 and 10.12 are taught
+  from the providers' documentation and their labs run offline. The guide now
+  has 187 chapters in 18 Parts that hold chapters, 167 of them in Parts 00 to
+  15.
   - 07.08 Image builds and registry operations inside the cluster (PR 193):
     rootless BuildKit, rootless buildah and the maintained Kaniko fork run as
     Jobs that build the catalog service, with what `restricted`, `baseline`
@@ -858,10 +859,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     and `p07-09-old` as `privileged`, 11.16 registers `p11-16-chaos` as
     `privileged` (expires 2027-06-30), and 12.22 registers `p12-22-base` as
     `baseline` and `p12-22-fabric` as `privileged` (both expire 2027-11-30).
-    07.08 and 11.18 add Trivy statements to `.trivyignore.yaml` (07.08: the
-    builder Jobs as run; 11.18: KSV-0056 for the operator's Role that creates
-    two Services), and `.gitleaks.toml` gains allowances for 06.01, 07.09,
-    10.11 and 12.03.
+    07.08, 11.18 and 12.22 add Trivy statements to `.trivyignore.yaml` (07.08:
+    the builder Jobs as run; 11.18: KSV-0056 for the operator's Role that
+    creates two Services; 12.22: KSV-0009 for the hostNetwork Pod), and
+    `.gitleaks.toml` gains allowances for 06.01, 07.09, 10.11 and 12.03.
 - Integration pass for round 7, navigation and counts. The guide contents
   lists 07.08, 07.09, 08.08, 10.09, 10.10, 11.16, 11.18 and 12.21 to 12.25
   (10.11, 10.12 and 11.17 were listed with their chapters), and its lines for
@@ -880,7 +881,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `v1`, Kafka 3.7.0 to 4.3.2), says the 1.4.0 Connect build uses Buildah and
   that the lab ran no Connect build on it, and calls the combined Kafka nodes
   a lab shape (13.06 step 8j). The `cluster.yaml` and `nodepool.yaml` edits
-  are comments only.
+  are comments only. The example's `kafka/README.md` and the comments in
+  `strimzi-values.yaml` now say 1.4.0 too, and 13.05 and 13.06 no longer
+  describe the pin or the nodepool comment as they stood before.
 - 02.05 links the Traefik v3.7 documentation, which names Gateway API v1.6.3,
   says the lab ran v1.7.0 with Traefik v3.7.16, and says the v3.8
   documentation names v1.7.0; no output block changed.

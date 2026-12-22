@@ -169,9 +169,10 @@ add. G3 and G7 are unchanged.
   that fires on a GPU a Pod holds and leaves idle
   ([allocated but idle][c1224-idle]). [12.21][c1221-preempt] preempts a
   `TrainJob` with Kueue (preempted at step 36, resumed at step 30) and uses an
-  Eviction API call and a plain delete in place of a spot reclaim; the reason
-  a node shutdown leaves on a Pod is cited, not run. A GPU run adds real DCGM
-  values and profiling fields, and a real spot node deleted under a job.
+  Eviction API call and a plain delete in place of a spot reclaim
+  ([drill 3][c1221-evict]); the reason a node shutdown leaves on a Pod is
+  cited, not run. A GPU run adds real DCGM values and profiling fields, and a
+  real spot node deleted under a job.
 
 **G6 is the one that matters most**, and if you only do three, do G1, G3 and
 G6. G6 is the lab that converts "I know LLM serving is memory-bandwidth-bound
@@ -251,6 +252,7 @@ it otherwise is the fastest way to lose an ML platform loop.
 [c1220-share]: ../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md#sharing-configured-and-accounted
 [c1221-lab]: ../12-kubernetes-for-machine-learning/21-training-that-survives-failure.md#hands-on-a-training-run-that-is-killed-on-purpose
 [c1221-preempt]: ../12-kubernetes-for-machine-learning/21-training-that-survives-failure.md#drill-7-kueue-preempts-a-trainjob
+[c1221-evict]: ../12-kubernetes-for-machine-learning/21-training-that-survives-failure.md#drill-3-an-eviction-that-does-not-spend-the-budget
 [c1223]: ../12-kubernetes-for-machine-learning/23-ray-on-kubernetes.md
 [c1224-gpu]: ../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md#gpu-efficiency-busy-is-not-useful
 [c1224-idle]: ../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md#allocated-but-idle

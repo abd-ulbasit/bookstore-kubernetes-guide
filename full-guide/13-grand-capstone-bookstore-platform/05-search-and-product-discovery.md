@@ -501,7 +501,8 @@ kubectl -n kafka-system wait kafkaconnect/bookstore-platform-connect \
 
 This file says `v1beta2` as well. The 13.06 lab applied only the Kafka, node
 pool and topic manifests to Strimzi 1.4.0, so this step has not run on it.
-Change the apiVersion the way step 2 does, and check the KafkaConnect fields
+Change the apiVersion and the KafkaConnect `spec.version`, which still says
+3.7.0, the way step 2 does for Kafka. Then check the KafkaConnect fields
 against the [1.4.0 configuring guide][strimzi-config] before you rely on it.
 
 The KafkaConnect spec mounts two Secrets through Strimzi's
@@ -761,7 +762,9 @@ sed -e "$V1" examples/bookstore-platform/kafka/topics.yaml | kubectl apply -f -
 kubectl apply -f examples/bookstore-platform/search/meilisearch.yaml
 kubectl apply -f examples/bookstore-platform/search/external-secrets.yaml
 
-# Debezium + sink
+# Debezium + sink. These are v1beta2 manifests: change the apiVersion and
+# the KafkaConnect spec.version as in step 2, and check the KafkaConnect
+# fields first (step 5, not run on 1.4.0).
 kubectl apply -f examples/bookstore-platform/search/debezium-connector.yaml
 
 # Confirm the pipeline
