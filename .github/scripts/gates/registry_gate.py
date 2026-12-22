@@ -26,12 +26,13 @@ Scanner findings (`.trivyignore.yaml`, see scanner_registry.py):
 
 Labels are found by reading, not by pattern alone: Namespace manifests (also
 inside other objects, such as a Crossplane Composition), `kubectl label`
-commands, Terraform namespace labels, and charts and overlays rendered the way
-the static gate renders them. Capsule's `{managed: LEVEL}` is read as LEVEL. A
-label above restricted that none of these can attach to a namespace is
-reported, never ignored. The gate also aborts (exit 2) if it finds no
-`restricted` label anywhere, because the guide's own namespaces are restricted
-and a reader that sees none has stopped reading.
+commands (each namespace one names), Terraform namespace labels, and charts
+and overlays rendered the way the static gate renders them. Capsule's
+`{managed: LEVEL}` is read as LEVEL. A label above restricted that none of
+these can attach to a namespace is reported, never ignored. The gate also
+aborts (exit 2) if it finds no `restricted` label anywhere, because the
+guide's own namespaces are restricted and a reader that sees none has
+stopped reading.
 
 A level must be a literal: "level is not a literal" is reported for
   * a label whose value is not exactly restricted, baseline or privileged
@@ -187,6 +188,9 @@ class LabelUse:
     mode: str  # enforce, audit or warn
     level: str  # restricted, baseline or privileged
     where: str
+    # A second or later namespace of one `kubectl label`: the label word is
+    # attached already, so it does not count again against the literal hits.
+    also: bool = field(default=False, compare=False, repr=False)
 
 
 @dataclass
@@ -252,31 +256,32 @@ def _tokens(line: str) -> list[str]:
 
 
 def labels_in_shell(text: str, where: str) -> list[LabelUse]:
-    """Return the labels `kubectl label` commands in text put on a namespace."""
+    """Return the labels `kubectl label` commands in text put on a namespace.
+
+    Each command on a line is read apart (`a && b`, `f() { ...; }`), and
+    every namespace a command names gets its labels: `ns a b`, `ns/a ns/b`,
+    with flags, their values and redirections between them. A command that
+    names no namespace the gate can read (a selector, `--all`, `-f FILE`, a
+    resource that is not a namespace) credits none, so its label is
+    reported as one that cannot be attached.
+    """
     uses: list[LabelUse] = []
-    for line in re.sub(r"\\\n", " ", text).splitlines():
+    # `\\` before a newline is a continuation too, in an unquoted heredoc
+    for line in re.sub(r"\\\\?\n", " ", text).splitlines():
         stripped = line.strip().removeprefix("$").strip()
         if stripped.startswith("#"):
             continue
-        found = _KUBECTL_LABEL.search(stripped)
-        if not found:
-            continue
-        words = _tokens(found.group("rest"))
-        namespace = None
-        positional = [w for w in words if not w.startswith("-") and "=" not in w]
-        for index, word in enumerate(positional):
-            if word.lower() in _NS_RESOURCES and index + 1 < len(positional):
-                namespace = positional[index + 1]
-                break
-            if word.lower().startswith(("ns/", "namespace/", "namespaces/")):
-                namespace = word.split("/", 1)[1]
-                break
-        if namespace is None:
-            continue
-        for word in words:
-            label = _PLAIN_LABEL.match(word)
-            if label:
-                uses.append(LabelUse(namespace, label.group("mode"), label.group("level"), where))
+        for command in _shell_parts(stripped)[0]:
+            found = _KUBECTL_LABEL.search(command)
+            if not found:
+                continue
+            targets = _label_targets(command) or []
+            for word in _tokens(found.group("rest")):
+                label = _PLAIN_LABEL.match(word)
+                if not label:
+                    continue
+                for k, namespace in enumerate(targets):
+                    uses.append(LabelUse(namespace, label.group("mode"), label.group("level"), where, also=k > 0))
     return uses
 
 
@@ -1048,7 +1053,10 @@ def _label_targets(command: str) -> list[str] | None:
         return None
     targets, after, skip = [], False, False
     for word in _tokens(found.group("rest")):
-        redirect = _REDIRECT.match(word)
+        placeholder = re.fullmatch(r"<[A-Za-z][\w.-]*>", word)  # `<NS>` in a chapter: a name, not a redirection
+        redirect = None if placeholder else _REDIRECT.match(word)
+        if not word.strip():
+            continue
         if skip:
             skip = False
         elif redirect:
@@ -1907,7 +1915,8 @@ def scan_labels(root: Path, work: Path, helm: str = "helm", kubectl: str = "kube
             kept, dropped = _split_literal(file_uses)
             uses += kept + granted
             nonliteral += problems + unexplained(dropped, sites, where)
-        missing = hits - Counter((u.mode, u.level) for u in file_uses if u.level in ABOVE_RESTRICTED)
+        attached = Counter((u.mode, u.level) for u in file_uses if u.level in ABOVE_RESTRICTED and not u.also)
+        missing = hits - attached
         if +missing:
             listed = ", ".join(f"{mode}={level}" for (mode, level), n in sorted(missing.items()) if n > 0)
             unattached.append(

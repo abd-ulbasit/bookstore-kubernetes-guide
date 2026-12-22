@@ -108,6 +108,44 @@ class LabelReaderTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self.uses(rg.labels_in_shell(text + "\n", "s")), want)
 
+    def test_every_namespace_a_label_command_names_is_credited(self):
+        key = "pod-security.kubernetes.io"
+        priv = f"{key}/enforce=privileged"
+        cases = {
+            f"kubectl label ns a b {priv}": {"a", "b"},
+            f"kubectl label namespaces a b c {priv} --overwrite": {"a", "b", "c"},
+            f"kubectl label namespace a {priv} b": {"a", "b"},
+            f"kubectl label ns --context kind-x a b {priv}": {"a", "b"},
+            f"kubectl label ns a --overwrite b -o name c {priv}": {"a", "b", "c"},
+            f"kubectl label --overwrite ns/a namespace/b namespaces/c {priv}": {"a", "b", "c"},
+            f"kubectl label ns a b \\\n  {priv} 2>&1 >/dev/null": {"a", "b"},
+            f"kubectl -n default label ns a b {priv}": {"a", "b"},
+            f"kubectl label ns a \\\\\n  b {priv}": {"a", "b"},
+            f"kubectl label ns <NS> {priv}": {"<NS>"},
+        }  # fmt: skip
+        for text, want in cases.items():
+            with self.subTest(text):
+                self.assertEqual(self.uses(rg.labels_in_shell(text + "\n", "s")), {(n, "enforce", "privileged") for n in want})
+
+    def test_each_command_on_a_line_is_read_apart(self):
+        key = "pod-security.kubernetes.io"
+        text = f"kubectl label ns a {key}/enforce=restricted && kubectl label ns b {key}/enforce=privileged; echo done\n"
+        self.assertEqual(self.uses(rg.labels_in_shell(text, "s")), {("a", "enforce", "restricted"), ("b", "enforce", "privileged")})
+        one_line = f'mk() {{ kubectl label ns "$1" {key}/enforce=privileged; }}\n'
+        self.assertEqual(self.uses(rg.labels_in_shell(one_line, "s")), {("$1", "enforce", "privileged")})
+
+    def test_a_label_on_namespaces_it_cannot_name_credits_none(self):
+        key = "pod-security.kubernetes.io"
+        for text in (
+            f"kubectl label ns -l team=x {key}/enforce=privileged",
+            f"kubectl label ns --selector team {key}/enforce=privileged",
+            f"kubectl label ns --all {key}/enforce=privileged",
+            f"kubectl label -f ns.yaml {key}/enforce=privileged",
+            f"kubectl label ns {key}/enforce=privileged",
+        ):
+            with self.subTest(text):
+                self.assertEqual(rg.labels_in_shell(text + "\n", "s"), [])
+
     def test_terraform_labels_take_the_nearest_name_above_them(self):
         text = textwrap.dedent(
             """\
@@ -272,6 +310,25 @@ class TreeScanTests(unittest.TestCase):
         )
         self.assertTrue(any("values-priv.yaml" in where for where in by_where), by_where)
         self.assertEqual((scan.unattached, scan.nonliteral), ([], []))
+
+    def test_a_label_on_several_namespaces_credits_each(self):
+        write(self.root, "examples/lab.sh", f"kubectl label ns a b c {self.key}/enforce=privileged\n")
+        scan = self.scan()
+        self.assertEqual(scan.unattached, [])
+        self.assertEqual(self.found(scan), {(n, "enforce", "privileged") for n in "abc"})
+
+    def test_a_label_it_cannot_attach_is_reported_beside_one_on_several_namespaces(self):
+        for unread in ("-l team=x", "--all", "-f ns.yaml", "pod web"):
+            with self.subTest(unread):
+                target = unread if unread.startswith("pod") else f"ns {unread}" if not unread.startswith("-f") else unread
+                write(
+                    self.root, "examples/lab.sh",
+                    f"kubectl label ns a b c {self.key}/enforce=privileged\n"
+                    f"kubectl label {target} {self.key}/enforce=privileged\n",
+                )  # fmt: skip
+                scan = self.scan()
+                self.assertEqual(len(scan.unattached), 1, scan.unattached)
+                self.assertIn("1 label(s) above restricted (enforce=privileged)", scan.unattached[0])
 
 
 KEY = "pod-security.kubernetes.io"
