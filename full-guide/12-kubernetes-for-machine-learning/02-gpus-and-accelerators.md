@@ -1650,10 +1650,11 @@ here, and the quote is the page's.
 ##### Correct the template and recreate the Pod
 
 This fixes the first cause, a selector that matches nothing. It was recorded
-separately, as steps 6i to 6k, on a fresh cluster on a GitHub runner. That
-cluster had no `gpu-pod` or `shared-pod`, so its claim lists show one claim.
-If you continue in place, your state differs. Step 6f deleted `huge-pod`, so
-apply the same two files again:
+separately, as steps 6i to 6k, on a fresh cluster on a GitHub runner. That node
+is named `bookstore-control-plane`, and these captured lines keep that name.
+That cluster had no `gpu-pod` or `shared-pod`, so its claim lists show one
+claim. If you continue in place, your state differs. Step 6f deleted
+`huge-pod`, so apply the same two files again:
 
 ```bash
 kubectl apply -f impossible.yaml -f huge.yaml
