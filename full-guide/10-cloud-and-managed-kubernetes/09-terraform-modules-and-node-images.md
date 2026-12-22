@@ -2713,15 +2713,15 @@ The checklist for a module before a tag is cut:
 
    A test that plans the module on a mock provider with the default in place.
    The multi-region copy of the module once had exactly this default, and the
-   lab's module turns it into a refusal: a `validation` block on the CIDR variable
-   rejects `0.0.0.0/0`, and the `open_world_cidr_is_refused` run uses
+   lab's module turns it into a refusal: a `validation` block on the CIDR
+   variable rejects `0.0.0.0/0`, and the `open_world_cidr_is_refused` run uses
    `expect_failures` to prove it still does (step 4). The fix goes in
    `variables.tf`, so every caller gets the safe value and the refusal, not
    only the callers who read the docs. The check refuses the literal string
    and nothing wider: `::/0` and two half-ranges pass it, so a policy check on
-   the plan (10.07) still has a job. A linter does not catch this on its
-   own: the tflint terraform ruleset checks structure and documentation, and
-   does not know what an open CIDR means.
+   the plan (10.07) still has a job. A linter does not catch this on its own:
+   the tflint terraform ruleset checks structure and documentation, and does
+   not know what an open CIDR means.
 
    </details>
 

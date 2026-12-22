@@ -1036,7 +1036,8 @@ env:                                 # eks.tf CI mode, same for every job
   TF_VAR_terraform_apply_role_arn: ${{ vars.TF_APPLY_ROLE_ARN }}
   TF_VAR_terraform_plan_role_arn: ${{ vars.TF_PLAN_ROLE_ARN }}
   TF_VAR_write_kubeconfig: 'false'
-  TF_VAR_cluster_endpoint_public_access_cidrs: ${{ vars.TF_ENDPOINT_CIDRS || '[]' }}
+  TF_VAR_cluster_endpoint_public_access_cidrs: >-
+    ${{ vars.TF_ENDPOINT_CIDRS || '[]' }}
 
 jobs:
   plan-main:                         # read-only role, saved plan

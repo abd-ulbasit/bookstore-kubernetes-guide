@@ -249,8 +249,19 @@ When in doubt, re-run `make verify-cleanup`. It enumerates every check.
 This deploy is dev-grade. To move it to production, walk this list:
 
 - **NAT gateway**: `single_nat_gateway = false`. Multi-AZ NAT removes a single-zone failure mode (and costs ~$66/month extra).
-- **API endpoint**: `cluster_endpoint_public_access = false`, or keep `cluster_endpoint_public_access_cidrs` to your office/VPN egress range. The variable has no default, and the plan refuses `0.0.0.0/0` and `::/0` unless you set `allow_public_endpoint_from_any_address = true`. A stack tagged `Environment = "prod"` refuses them even then. If your address changes, `kubectl` and the Helm and Kubernetes providers stop connecting: apply the new range first with `terraform apply -target=module.eks` (not run for this guide).
-- **VPC Flow Logs**: on by default when `Environment` is `prod` or `production`; `enable_vpc_flow_logs` overrides that. CloudWatch charges for them per gigabyte ingested ($0.67/GB in `ap-south-1` for the first 10 TB a month, AWS price list published 2026-12-17) and for storage; `vpc_flow_log_retention_in_days` is 30.
+- **API endpoint**: `cluster_endpoint_public_access = false`, or keep
+  `cluster_endpoint_public_access_cidrs` to your office/VPN egress range. The
+  variable has no default, and the plan refuses `0.0.0.0/0` and `::/0` unless
+  you set `allow_public_endpoint_from_any_address = true`. A stack tagged
+  `Environment = "prod"` refuses them even then. If your address changes,
+  `kubectl` and the Helm and Kubernetes providers stop connecting: apply the
+  new range first with `terraform apply -target=module.eks` (not run for this
+  guide).
+- **VPC Flow Logs**: on by default when `Environment` is `prod` or
+  `production`; `enable_vpc_flow_logs` overrides that. CloudWatch charges for
+  them per gigabyte ingested ($0.67/GB in `ap-south-1` for the first 10 TB a
+  month, AWS price list published 2026-12-17) and for storage;
+  `vpc_flow_log_retention_in_days` is 30.
 - **System node group sizing**: `t3.medium` is enough for the controllers we host. If you add more cluster-critical workloads (Prometheus, Fluent Bit, OPA Gatekeeper, …), bump to `m6i.large` or larger.
 - **EKS audit logs**: already on. Set a CloudWatch retention policy: `aws logs put-retention-policy --log-group-name /aws/eks/<CLUSTER>/cluster --retention-in-days 90`.
 - **KMS key rotation**: the EKS module enables automatic rotation on the cluster encryption key by default. Confirm with `aws kms describe-key --key-id <KEY> --query 'KeyMetadata.KeyRotationStatus'`.
