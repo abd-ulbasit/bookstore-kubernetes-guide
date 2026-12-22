@@ -110,7 +110,9 @@ metadata:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: $PSA_V
     pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: $PSA_V
     pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: $PSA_V
 YAML
   done
 } > namespaces.yaml
