@@ -834,3 +834,193 @@ Deleting cluster "p19-03-exhaustion" ...
 $ kind get clusters 2>&1
 No kind clusters found.
 
+
+
+# Step 1b to 23g, recorded later by running
+# examples/security-lab/labs/19-03-teach.sh on a GitHub-hosted runner (not on
+# the lab host). Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51178138583 (attempt 1)
+# Commit: 2fe93a33ac15cee36efbb5c4afc550ab126acfc0 (a temporary branch holding
+# the script as committed here)
+# Tier A: a kind v0.33.0 cluster of its own (one control plane, one worker),
+# node image kindest/node:v1.37.0 pinned by digest, containerd 2.3.4, kubectl
+# v1.37.2. etcd ran with unsafe-no-fsync. No registry cache or mirror was in
+# front of the node: its pulls went to the registries themselves.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Colour codes are removed and tabs become spaces.
+# The script exited 0.
+## step 1b: the tools and a kind cluster of its own, p19-03-teach
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p19-03-teach" ...
+Set kubectl context to "kind-p19-03-teach"
+
+kubectl context: kind-p19-03-teach
+
+$ kubectl apply -f ns.yaml
+namespace/p19-03-teach created
+serviceaccount/p19-03-app created
+networkpolicy.networking.k8s.io/default-deny created
+
+$ kubectl get node $W -o jsonpath='{.status.nodeInfo.architecture}{" "}{.status.nodeInfo.containerRuntimeVersion}{"\n"}'
+amd64 containerd://2.3.4
+
+## step 13b: the failure again (deliberate): the image digest is for the other CPU architecture
+$ kubectl apply -f f-arch.yaml
+pod/f-arch created
+
+$ kubectl -n $NS get pod f-arch
+NAME     READY   STATUS    RESTARTS      AGE
+f-arch   1/1     Running   2 (14s ago)   16s
+
+$ kubectl -n $NS logs f-arch
+exec /bin/sleep: exec format error
+
+## step 13c: read the architecture a digest is for: at the registry, then on the node
+$ docker buildx imagetools inspect --raw $WRONG | jq -c '{mediaType, platform, config: .config.mediaType}'
+{"mediaType":"application/vnd.oci.image.manifest.v1+json","platform":null,"config":"application/vnd.oci.image.config.v1+json"}
+
+$ docker buildx imagetools inspect $WRONG --format '{{json .Image}}' | jq -c '{os, architecture}'
+{"os":"linux","architecture":"arm64"}
+
+$ docker exec $W crictl inspecti $WRONG | jq -c '.info.imageSpec | {os, architecture}'
+{"os":"linux","architecture":"arm64"}
+
+$ docker buildx imagetools inspect --raw $BB_INDEX | jq -r '.mediaType, (.manifests[] | select(.platform.architecture == "amd64" or .platform.architecture == "arm64") | .platform.os + "/" + .platform.architecture + " " + .digest)'
+application/vnd.oci.image.index.v1+json
+linux/amd64 sha256:b7f3d86d6e84fc17718c48bcde1450807faa2d56704205c697b4bd5df7b9e29f
+linux/arm64 sha256:bd44eb136a95dcc8dc58995e43abc40a413f2e8e3d4a2aae6bccbe94686acb05
+
+## step 13d: the fix: set the image to the index digest, and the same Pod starts
+$ kubectl -n $NS set image pod/f-arch app=$BB_INDEX
+pod/f-arch image updated
+
+$ kubectl -n $NS get pod f-arch
+NAME     READY   STATUS    RESTARTS     AGE
+f-arch   1/1     Running   3 (3s ago)   19s
+
+$ kubectl -n $NS get pod f-arch -o json | jq -r '.spec.containers[0].image, .status.containerStatuses[0].imageID'
+docker.io/library/busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+docker.io/library/busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+$ kubectl -n $NS exec f-arch -- uname -m
+x86_64
+
+$ docker exec $W crictl inspecti $BB_INDEX | jq -c '.info.imageSpec | {os, architecture}'
+{"os":"linux","architecture":"amd64"}
+
+Pod UID: unchanged
+
+## step 23b: a hosts.toml whose server line points at a dead mirror (deliberate), and a Pod that pulls from that registry
+curl to http://127.0.0.1:5999 from the node exits 7: connection refused, nothing listens there
+
+$ docker exec $W systemctl show -p MainPID -p ActiveEnterTimestamp containerd
+MainPID=138
+ActiveEnterTimestamp=Tue 2026-12-22 21:47:00 UTC
+
+$ docker exec -i $W sh -c "mkdir -p $HOSTS && cat > $HOSTS/hosts.toml" <<TOML
+server = "$DEAD"
+
+[host."$DEAD"]
+  capabilities = ["pull", "resolve"]
+TOML
+docker exec $W cat $HOSTS/hosts.toml
+server = "http://127.0.0.1:5999"
+
+[host."http://127.0.0.1:5999"]
+  capabilities = ["pull", "resolve"]
+
+$ kubectl apply -f mirror-pull.yaml
+pod/mirror-pull created
+
+$ kubectl -n $NS get pod mirror-pull
+NAME          READY   STATUS             RESTARTS   AGE
+mirror-pull   0/1     ImagePullBackOff   0          17s
+
+$ ev mirror-pull | cut -c1-200
+Normal | Scheduled | default-scheduler | Successfully assigned p19-03-teach/mirror-pull to p19-03-teach-worker
+Normal | BackOff | kubelet | Back-off pulling image "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097"
+Warning | Failed | kubelet | Error: ImagePullBackOff
+Normal | Pulling | kubelet | Pulling image "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097"
+Warning | Failed | kubelet | Failed to pull image "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097": failed to pull and unpack image "registry.k8s.io/paus
+Warning | Failed | kubelet | Error: ErrImagePull
+
+$ kubectl -n $NS get events --field-selector involvedObject.name=mirror-pull -o json | jq -r '[.items[].message | select(startswith("Failed to pull image"))][0]' | sed 's/: failed /:\n  failed /g'
+Failed to pull image "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097":
+  failed to pull and unpack image "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097":
+  failed to resolve reference "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097":
+  failed to do request: Head "http://127.0.0.1:5999/v2/pause/manifests/sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097?ns=%5BREDACTED%5D": dial tcp 127.0.0.1:5999: connect: connection refused
+
+## step 23c: the same pull on the node: crictl fails too, and the containerd journal shows each host tried
+$ docker exec $W crictl pull $PAUSE 2>&1 | tail -n 1 | sed 's/: failed /:\n  failed /g'
+time="2026-12-22T21:48:09Z" level=fatal msg="pulling image:
+  failed to pull and unpack image \"registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097\":
+  failed to resolve reference \"registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097\":
+  failed to do request: Head \"http://127.0.0.1:5999/v2/pause/manifests/sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097?ns=%5BREDACTED%5D\": dial tcp 127.0.0.1:5999: connect: connection refused"
+
+$ docker exec $W journalctl -u containerd --no-pager -o cat | grep 'trying next host' | tail -n 1 | cut -c1-330
+time="2026-12-22T21:48:09.792808656Z" level=info msg="trying next host" error="failed to do request: Head \"http://127.0.0.1:5999/v2/pause/blobs/sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097?ns=registry.k8s.io\": dial tcp 127.0.0.1:5999: connect: connection refused" host="127.0.0.1:5999" method=HEAD url
+
+## step 23d: ctr reads hosts.toml only with --hosts-dir: with it the pull fails, without it the pull works
+$ docker exec $W ctr -n p19-03-scratch images pull --hosts-dir /etc/containerd/certs.d $PAUSE 2>&1 | tail -n 1 | cut -c1-400
+ctr: failed to resolve image: failed to do request: Head "http://127.0.0.1:5999/v2/pause/manifests/sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097?ns=registry.k8s.io": dial tcp 127.0.0.1:5999: connect: connection refused
+
+$ docker exec $W ctr -n p19-03-scratch images pull $PAUSE >/dev/null 2>&1 && echo "ctr without --hosts-dir: pulled"
+ctr without --hosts-dir: pulled
+
+$ docker exec $W ctr -n p19-03-scratch images rm --sync $PAUSE
+registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097
+
+$ docker exec $W crictl pull $PAUSE >/dev/null 2>&1 && echo "crictl pull: works" || echo "crictl pull: still fails"
+crictl pull: still fails
+
+## step 23e: fix the server line only; containerd is not restarted and the next pull works
+$ docker exec $W sed -i 's|^server = .*|server = "https://registry.k8s.io"|' $HOSTS/hosts.toml
+docker exec $W cat $HOSTS/hosts.toml
+docker exec $W crictl pull $PAUSE
+docker exec $W systemctl show -p MainPID -p ActiveEnterTimestamp containerd
+server = "https://registry.k8s.io"
+
+[host."http://127.0.0.1:5999"]
+  capabilities = ["pull", "resolve"]
+Image is up to date for sha256:e6f1816883972d4be47bd48879a08919b96afcd344132622e4d444987919323c
+MainPID=138
+ActiveEnterTimestamp=Tue 2026-12-22 21:47:00 UTC
+
+containerd PID: unchanged (138)
+
+$ docker exec $W journalctl -u containerd --since "@$FIXED" --no-pager -o cat | grep -E 'trying next host|PullImage' | cut -c1-260
+time="2026-12-22T21:48:12.669875136Z" level=info msg="PullImage \"registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097\""
+time="2026-12-22T21:48:12.670987549Z" level=info msg="trying next host" error="failed to do request: Head \"http://127.0.0.1:5999/v2/pause/manifests/sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097?ns=registry.k8s.io\": dial tcp 127.0.0.
+time="2026-12-22T21:48:12.936287226Z" level=info msg="PullImage \"registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097\" returns image reference \"sha256:e6f1816883972d4be47bd48879a08919b96afcd344132622e4d444987919323c\
+
+## step 23f: the Pod recovers by itself at the kubelet's next retry; the mirror is still dead
+the Pod was Ready 10s after the wait began
+
+$ kubectl -n $NS get pod mirror-pull
+NAME          READY   STATUS    RESTARTS   AGE
+mirror-pull   1/1     Running   0          31s
+
+$ ev mirror-pull | tail -n 3 | cut -c1-200
+Normal | Pulled | kubelet | Container image "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097" already present on machine and can be accessed by the pod
+Normal | Created | kubelet | Container created
+Normal | Started | kubelet | Container started
+
+## step 23g: the footprint, and the cleanup
+$ docker exec $W rm -r $HOSTS
+
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' $CLUSTER-control-plane $W
+p19-03-teach-control-plane 527.8MiB / 15.61GiB
+p19-03-teach-worker 138.7MiB / 15.61GiB
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=470
+full avg10=0.00 avg60=0.00 avg300=0.00 total=416
+
+$ kubectl delete namespace $NS --wait=true
+namespace "p19-03-teach" deleted
+
+Deleting cluster "p19-03-teach" ...
+Deleted nodes: ["p19-03-teach-worker" "p19-03-teach-control-plane"]
