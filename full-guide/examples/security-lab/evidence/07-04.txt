@@ -598,3 +598,441 @@ ClusterRoles left from the chart: 0
 # elapsed: 135s
 
 ## lab complete: every check passed
+
+
+# Step 11a to 11j, recorded later by running
+# examples/security-lab/labs/07-04-teach.sh on a GitHub-hosted runner through
+# the workflow lab-on-runner.yml, not on the host of the steps above. Runner
+# commit: 21a8468ed901a1d03a4fa5a03e7487c8a133e7b6.
+# Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51179712676
+# (attempt 1). A kind cluster of 1 node, built from
+# examples/security-lab/kind/cluster-restricted-default.yaml, Kubernetes
+# v1.37.0 (kind v0.33.0), node runtime containerd 2.3.4, etcd fsync left at
+# its default, no registry cache or mirror, kubectl v1.37.2, Helm v3.22.1,
+# Argo CD chart 10.11.6 (Argo CD v3.5.6), on Ubuntu 26.04.1 LTS with 4 vCPU,
+# about 16 GiB of memory and Docker 29.4.2. The lab installs its own Argo CD
+# in namespace p07-04-sync-argocd and serves its own Git repository from
+# namespace p07-04-sync-git, so it does not depend on steps 1 to 10. Paths of
+# the runner are written as <repo> and <tmp>; commit ids differ on every run.
+# The script exited 0, and all 17 of its checks passed.
+## step 11a: a Git server in a Pod, Argo CD 3.5.6, and an Application with automated sync that reaches Synced
+$ git --version
+git version 2.56.1
+
+$ helm version --short
+v3.22.1+gd6c1a0e
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ kubectl apply -f namespaces.yaml
+namespace/p07-04-sync-argocd created
+namespace/p07-04-sync-git created
+namespace/p07-04-sync-app created
+
+$ kubectl apply -f gitd.yaml
+serviceaccount/gitd created
+deployment.apps/gitd created
+service/gitd created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-repo-server created
+
+$ kubectl -n p07-04-sync-git rollout status deploy/gitd --timeout=240s
+Waiting for deployment "gitd" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gitd" successfully rolled out
+
+$ publish
+
+check: PASS the Git server serves the first commit
+
+$ helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version "$ARGO_CHART" -d charts 2>&1 | tee pull.out | tail -2
+Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
+Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+
+$ helm install argocd charts/argo-cd-10.11.6.tgz -n p07-04-sync-argocd -f argo-values.yaml --wait --timeout 8m | head -3
+NAME: argocd
+LAST DEPLOYED: Tue Dec 22 21:55:44 2026
+NAMESPACE: p07-04-sync-argocd
+
+$ kubectl -n p07-04-sync-argocd get pods
+NAME                                  READY   STATUS      RESTARTS   AGE
+argocd-application-controller-0       1/1     Running     0          14s
+argocd-redis-564c45459f-hn6kh         1/1     Running     0          14s
+argocd-redis-secret-init-8gdn6        0/1     Completed   0          19s
+argocd-repo-server-6f8c64d9cf-zsfsc   1/1     Running     0          14s
+
+$ kubectl apply -f argo-app.yaml
+appproject.argoproj.io/p07-04-sync created
+application.argoproj.io/release created
+
+$ wait_app "$(synced_head) and .status.operationState.phase == \"Succeeded\""
+after 3 s
+
+$ show
+{"sync":"Synced","health":"Healthy","wants":"b9d6de7"}
+{"phase":"Succeeded","operationRevision":"b9d6de7","retryCount":null,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: v1
+
+check: PASS automated sync applied v1
+
+# elapsed: 33s
+
+## step 11b: deliberate, a commit the restricted namespace refuses: ConfigMap v2, plus a Pod with no securityContext
+$ git -C repo log --oneline -2
+f473d36 release v2 with a smoke Pod
+b9d6de7 release v1
+
+$ publish
+
+$ wait_app '(.status.operationState.retryCount // 0) >= 1'
+after 2 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","wants":"f473d36"}
+{"phase":"Running","operationRevision":"f473d36","retryCount":1,"message":"one or more synchronization tasks completed unsuccessfully, reason: pods \"smoke\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"smoke\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"smoke\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"smoke\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"smoke\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\"). Retrying attempt #1 at 9:56PM."}
+ConfigMap release version: v2
+
+$ results
+ConfigMap/release Synced: configmap/release configured
+Pod/smoke SyncFailed: pods "smoke" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "smoke" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "smoke" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "smoke" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "smoke" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+
+$ kubectl -n p07-04-sync-app get pods
+No resources found in p07-04-sync-app namespace.
+
+check: PASS the Pod is SyncFailed, the operation is retrying, and the ConfigMap already says v2
+
+# elapsed: 36s
+
+## step 11c: leave the bad commit in place until the retries run out, then git revert
+$ wait_app '.status.operationState.phase == "Failed"' 400
+after 309 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","wants":"f473d36"}
+{"phase":"Failed","operationRevision":"f473d36","retryCount":5,"message":"one or more synchronization tasks completed unsuccessfully, reason: pods \"smoke\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"smoke\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"smoke\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"smoke\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"smoke\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\") (retried 5 times)."}
+ConfigMap release version: v2
+
+$ $APP | jq -r '.status.operationState.message | .[0:60] + " [...] " + .[-60:]'
+one or more synchronization tasks completed unsuccessfully,  [...] .type to "RuntimeDefault" or "Localhost") (retried 5 times).
+
+$ $APP | jq -r '.status.conditions[]? | .type + ": " + .message[0:100]'
+SyncError: Failed last sync attempt to [f473d3633631baf4f68935f768d2c56cffeb3c9c]: one or more synchronization 
+
+check: PASS the operation ended Failed after 5 retries, with a SyncError condition
+
+$ git -C repo log --oneline -3
+b92afaa Revert "release v2 with a smoke Pod"
+f473d36 release v2 with a smoke Pod
+b9d6de7 release v1
+
+$ publish
+
+$ wait_app "$(op_done "$(head_sha)")" 120
+after 2 s
+
+$ show
+{"sync":"Synced","health":"Healthy","wants":"b92afaa"}
+{"phase":"Succeeded","operationRevision":"b92afaa","retryCount":null,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: v1
+
+$ $APP | jq -c '{automated: .spec.syncPolicy.automated, conditions: [.status.conditions[]?.type]}'
+{"automated":{"prune":true},"conditions":[]}
+
+# seconds from the revert to the synced revert: 2
+
+check: PASS the revert was synced by automated sync, without selfHeal and without a manual sync
+
+# elapsed: 348s
+
+## step 11d: deliberate, the bad commit again, and git revert while the operation is still retrying
+$ publish
+
+$ wait_app '(.status.operationState.retryCount // 0) >= 1'
+after 2 s
+
+$ publish
+
+$ compared
+after 2 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","wants":"2edb063"}
+{"phase":"Running","operationRevision":"eedb9e6","retryCount":1,"message":"one or more synchronization tasks completed unsuccessfully, reason: pods \"smoke\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"smoke\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"smoke\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"smoke\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"smoke\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\"). Retrying attempt #1 at 10:01PM."}
+ConfigMap release version: v3
+
+check: PASS right after the revert the operation still runs the bad revision
+
+$ wait_app "$(op_done "$(head_sha)")" 400
+after 308 s
+
+$ show
+{"sync":"Synced","health":"Healthy","wants":"2edb063"}
+{"phase":"Succeeded","operationRevision":"2edb063","retryCount":null,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: v1
+
+$ failed_events
+Sync operation to f473d3633631baf4f68935f768d2c56cffeb3c9c failed: one o [...] ntimeDefault" or "Localhost") (retried 5 times).
+Sync operation to eedb9e6cbd01a6901effbe41d4e5a176ef4a51bd failed: one o [...] ntimeDefault" or "Localhost") (retried 5 times).
+
+# seconds from the revert to the synced revert: 310
+
+check: PASS the revert waited for the old operation to end, then synced
+
+# elapsed: 661s
+
+## step 11e: the same failure with retry.refresh: true, so a retry takes the newest commit
+$ kubectl -n p07-04-sync-argocd patch application release --type merge -p '{"spec":{"syncPolicy":{"retry":{"limit":5,"refresh":true}}}}'
+application.argoproj.io/release patched
+
+$ publish
+
+$ wait_app '(.status.operationState.retryCount // 0) >= 2'
+after 10 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","wants":"57e877d"}
+{"phase":"Running","operationRevision":"57e877d","retryCount":2,"message":"one or more synchronization tasks completed unsuccessfully, reason: pods \"smoke\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"smoke\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"smoke\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"smoke\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"smoke\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\"). Retrying attempt #2 at 10:06PM."}
+ConfigMap release version: v4
+
+$ git -C repo revert --no-edit HEAD | head -1
+[main 3632c2a] Revert "release v4 with a smoke Pod"
+
+$ publish
+
+$ wait_app "$(synced_head) and .status.operationState.phase == \"Succeeded\"" 300
+after 21 s
+
+$ show
+{"sync":"Synced","health":"Healthy","wants":"3632c2a"}
+{"phase":"Succeeded","operationRevision":"3632c2a","retryCount":2,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: v1
+
+# seconds from the revert to Succeeded: 21
+
+check: PASS the retried operation succeeded on the revert
+
+# elapsed: 693s
+
+## step 11f: deliberate, the same bad commit with a manual sync policy, then the revert
+$ kubectl -n p07-04-sync-argocd patch application release --type merge -p '{"spec":{"syncPolicy":null}}'
+application.argoproj.io/release patched
+
+$ publish
+
+$ compared
+after 2 s
+
+$ sync_now
+sync ended: Failed
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","wants":"0ae7cd2"}
+{"phase":"Failed","operationRevision":"0ae7cd2","retryCount":null,"message":"one or more synchronization tasks completed unsuccessfully, reason: pods \"smoke\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"smoke\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"smoke\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"smoke\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"smoke\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"}
+ConfigMap release version: v5
+
+$ results
+ConfigMap/release Synced: configmap/release configured
+Pod/smoke SyncFailed: pods "smoke" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "smoke" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "smoke" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "smoke" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "smoke" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+
+check: PASS the manual sync ended Failed at once, with no retry
+
+$ publish
+
+$ compared
+after 2 s
+
+$ sleep 30
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","wants":"17b8545"}
+{"phase":"Failed","operationRevision":"0ae7cd2","retryCount":null,"message":"one or more synchronization tasks completed unsuccessfully, reason: pods \"smoke\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"smoke\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"smoke\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"smoke\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"smoke\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"}
+ConfigMap release version: v5
+
+check: PASS after the revert the app is OutOfSync and nothing syncs it
+
+$ sync_now
+sync ended: Succeeded
+
+$ show
+{"sync":"Synced","health":"Healthy","wants":"17b8545"}
+{"phase":"Succeeded","operationRevision":"17b8545","retryCount":null,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: v1
+
+check: PASS a manual sync applied the revert
+
+# elapsed: 736s
+
+## step 11g: deliberate, manifests that are invalid rather than refused by policy
+$ variant typo
+after 2 s
+sync ended: Succeeded
+{"sync":"OutOfSync","health":"Healthy","wants":"4526669"}
+{"phase":"Succeeded","operationRevision":"4526669","retryCount":null,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: v1
+ConfigMap/typo Synced: configmap/typo created
+ConfigMap/release Synced: configmap/release unchanged
+after 2 s
+{"sync":"OutOfSync","health":"Healthy","wants":"fed4a8f"}
+{"phase":"Succeeded","operationRevision":"4526669","retryCount":null,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: v1
+
+$ kubectl -n p07-04-sync-app get cm typo -o json | jq -c '{data}'
+{"data":null}
+
+$ sync_now prune
+sync ended: Succeeded
+
+$ show
+{"sync":"Synced","health":"Healthy","wants":"fed4a8f"}
+{"phase":"Succeeded","operationRevision":"fed4a8f","retryCount":null,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: v1
+
+$ results
+ConfigMap/typo Pruned: pruned
+ConfigMap/release Synced: configmap/release unchanged
+
+check: PASS the typo synced with no data, and only a prune removed it after the revert
+
+$ variant badport
+after 2 s
+sync ended: Failed
+{"sync":"OutOfSync","health":"Healthy","wants":"2f2a27a"}
+{"phase":"Failed","operationRevision":"2f2a27a","retryCount":null,"message":"one or more synchronization tasks completed unsuccessfully, reason: Service \"badport\" is invalid: [spec.ports[0].port: Invalid value: 70000: must be between 1 and 65535, inclusive, spec.ports[0].targetPort: Invalid value: 70000: must be between 1 and 65535, inclusive]"}
+ConfigMap release version: v1
+ConfigMap/release Synced: configmap/release unchanged
+Service/badport SyncFailed: Service "badport" is invalid: [spec.ports[0].port: Invalid value: 70000: must be between 1 and 65535, inclusive, spec.ports[0].targetPort: Invalid value: 70000: must be between 1 and 65535, inclusive]
+after 2 s
+{"sync":"Synced","health":"Healthy","wants":"e979a0e"}
+{"phase":"Failed","operationRevision":"2f2a27a","retryCount":null,"message":"one or more synchronization tasks completed unsuccessfully, reason: Service \"badport\" is invalid: [spec.ports[0].port: Invalid value: 70000: must be between 1 and 65535, inclusive, spec.ports[0].targetPort: Invalid value: 70000: must be between 1 and 65535, inclusive]"}
+ConfigMap release version: v1
+
+check: PASS after the revert the app is Synced and the operation state still says Failed
+
+# elapsed: 756s
+
+## step 11h: a Deployment that breaks restricted: the sync succeeds, and only the health shows the refusal
+$ publish
+
+$ compared
+after 3 s
+
+$ sync_now
+sync ended: Succeeded
+
+$ wait_app '.status.health.status == "Degraded"' 150
+after 29 s
+
+$ show
+{"sync":"Synced","health":"Degraded","wants":"178bb70"}
+{"phase":"Succeeded","operationRevision":"178bb70","retryCount":null,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: v1
+
+$ results
+ConfigMap/release Synced: configmap/release unchanged
+Deployment/web Synced: deployment.apps/web created
+
+$ kubectl -n p07-04-sync-app get deploy web -o json | jq -r '.status.conditions[] | select(.type == "ReplicaFailure") | .message' | cut -c1-200
+pods "web-69c9556c7d-wnrvz" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "web" must set securityContext.allowPrivilegeEscalation=false), unrestr
+
+check: PASS the sync Succeeded and the Deployment has no Pod
+
+$ publish
+
+$ compared
+after 3 s
+
+$ sync_now prune
+sync ended: Succeeded
+
+$ show
+{"sync":"Synced","health":"Healthy","wants":"7e8ee15"}
+{"phase":"Succeeded","operationRevision":"7e8ee15","retryCount":null,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: v1
+
+$ kubectl -n p07-04-sync-app get deploy web 2>&1
+Error from server (NotFound): deployments.apps "web" not found
+
+check: PASS the prune removed the Deployment
+
+# elapsed: 797s
+
+## step 11i: drift, with automated sync: selfHeal off, then on
+$ kubectl -n p07-04-sync-argocd patch application release --type merge -p '{"spec":{"syncPolicy":{"automated":{"prune":true}}}}'
+application.argoproj.io/release patched
+
+$ wait_app "$(synced_head)"
+after 0 s
+
+$ kubectl -n p07-04-sync-app patch cm release --type merge -p '{"data":{"version":"hotfix"}}'
+configmap/release patched
+
+$ wait_app '.status.sync.status == "OutOfSync"'
+after 1 s
+
+$ sleep 30
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","wants":"7e8ee15"}
+{"phase":"Succeeded","operationRevision":"7e8ee15","retryCount":null,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: hotfix
+
+check: PASS without selfHeal the hand edit stays
+
+$ kubectl -n p07-04-sync-argocd patch application release --type merge -p '{"spec":{"syncPolicy":{"automated":{"selfHeal":true}}}}'
+application.argoproj.io/release patched
+
+$ wait_app '.status.sync.status == "Synced"'
+after 2 s
+
+$ show
+{"sync":"Synced","health":"Healthy","wants":"7e8ee15"}
+{"phase":"Succeeded","operationRevision":"7e8ee15","retryCount":null,"message":"successfully synced (all tasks run)"}
+ConfigMap release version: v1
+
+check: PASS with selfHeal the hand edit is reverted
+
+# elapsed: 830s
+
+## step 11j: footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
+NAME                      CPU %     MEM USAGE / LIMIT
+bookstore-control-plane   13.39%    1.062GiB / 15.61GiB
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=7231
+full avg10=0.00 avg60=0.00 avg300=0.00 total=7081
+
+$ kubectl -n p07-04-sync-argocd delete application release --wait=false
+application.argoproj.io "release" deleted from p07-04-sync-argocd namespace
+
+$ helm uninstall argocd -n p07-04-sync-argocd --wait --timeout 3m
+These resources were kept due to the resource policy:
+[CustomResourceDefinition] applications.argoproj.io
+[CustomResourceDefinition] applicationsets.argoproj.io
+[CustomResourceDefinition] appprojects.argoproj.io
+
+release "argocd" uninstalled
+
+$ kubectl delete ns p07-04-sync-argocd p07-04-sync-git p07-04-sync-app --wait=false
+namespace "p07-04-sync-argocd" deleted
+namespace "p07-04-sync-git" deleted
+namespace "p07-04-sync-app" deleted
+
+$ kubectl get crd -o name | grep 'argoproj\.io' | xargs kubectl delete --wait=false
+customresourcedefinition.apiextensions.k8s.io "applications.argoproj.io" deleted
+customresourcedefinition.apiextensions.k8s.io "applicationsets.argoproj.io" deleted
+customresourcedefinition.apiextensions.k8s.io "appprojects.argoproj.io" deleted
+
+$ wait_gone
+p07-04-sync namespaces left: 0
+
+$ echo "argoproj CRDs left: $(kubectl get crd -o name | grep -c 'argoproj\.io')"
+argoproj CRDs left: 0
+
+$ echo "ClusterRoles left from the chart: $(kubectl get clusterrole -o name | grep -c argocd)"
+ClusterRoles left from the chart: 0
+
+# elapsed: 846s
+
+## lab complete: every check passed
