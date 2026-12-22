@@ -20,7 +20,8 @@
 # narrowing, and the namespace is registered in security/namespace-exceptions.yaml),
 # a Jenkins release named j, a registry:3 Deployment with htpasswd, NetworkPolicies,
 # two ValidatingAdmissionPolicies with their bindings (one for the Pods of
-# p07-09-builds, one that keeps any other namespace from becoming privileged), two
+# p07-09-builds, one that refuses an enforce=privileged label on any other
+# namespace), two
 # more namespaces for the policy's probes, and a few short-lived probe Pods. It
 # deletes all of it. Part B starts containers on the
 # machine's Docker engine and removes them. Nothing here reaches a cloud: the
@@ -556,27 +557,38 @@ cat >vap.yaml <<'YAML'
 #
 # What the builder is: a container in spec.containers named buildkit whose
 # image carries the pinned digest below. Only the digest is compared, so a
-# registry mirror that rewrites the host or the tag still matches, and a
-# reference that carries a digest cannot change the image's content. The
+# registry mirror that rewrites the host or the tag still matches. The test is
+# a suffix match on a string, not a parse of the reference: an image with two
+# digests passes it, and the kubelet then refuses to start the container. The
 # digest must equal the one in BUILDKIT in 07-09.sh. An init container or an
 # ephemeral container is never the builder.
 #
 # What pinning does not do: it pins the image, not what the container runs.
 # Anyone who may create a Pod in this namespace can give the pinned image any
 # command and args and get a shell with Unconfined seccomp and AppArmor, the
-# two capabilities and allowPrivilegeEscalation true. Command, args, env,
-# volumes, serviceAccountName, nodeName and priorityClassName are not
-# checked. The boundary is who may create Pods here (the controller's
-# ServiceAccount only), and one namespace per level of trust.
+# two capabilities and allowPrivilegeEscalation true. The rules below are all
+# it checks, and anything they do not name is open. Examples: the command,
+# args and env, the image of every container except the builder, volumes other
+# than hostPath, serviceAccountName, nodeName, priorityClassName, runAsGroup,
+# shareProcessNamespace, automountServiceAccountToken, hostAliases, fsGroup and
+# supplementalGroups. The boundary is who may create Pods here (the lab grants
+# that only to the controller's ServiceAccount, and the policy does not
+# enforce it), and one namespace per level of trust.
 #
 # Where it differs from Pod Security: it does not relax runAsNonRoot, runAsUser
 # or procMount for a Pod with hostUsers false, and it has no volume-type allow
-# list. The container field hostCgroupNamespace exists from Kubernetes 1.38, so
-# that rule does nothing on 1.37. The policy acts on new and updated Pods only:
+# list. The container field hostCgroupNamespace is behind the feature gate
+# CgroupNamespacesSupport in Kubernetes 1.38 and absent from 1.37, so that rule
+# does nothing on 1.37. The policy acts on new and updated Pods only:
 # a Pod that predates it stays, and cannot be updated while it breaks a rule.
 #
 # The second policy, at the end, keeps the privileged level from spreading: no
-# other namespace may be created or labelled enforce=privileged.
+# other namespace may be created or labelled enforce=privileged. It does not
+# look at a namespace with no enforce label. That namespace takes the cluster's
+# Pod Security default, so the policy keeps the level from spreading only where
+# that default is baseline or restricted, as on the lab cluster. A stock
+# cluster has no default, which means privileged. Read the PodSecurity entry
+# in the API server's AdmissionConfiguration to see which one you have.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: p07-09-agent-pods}
@@ -605,7 +617,7 @@ spec:
     - name: all
       expression: "variables.builders + variables.others"
   validations:
-    # Baseline: HostProcess, host namespaces, host paths, host ports, privileged.
+    # Baseline: HostProcess, host namespaces, host paths and ports, privileged.
     - expression: >-
         !object.spec.?securityContext.windowsOptions.hostProcess.orValue(false)
         && variables.all.all(c, !c.?securityContext.windowsOptions.hostProcess.orValue(false))
@@ -1017,7 +1029,8 @@ kubectl get ns p07-09-other -o jsonpath='{.metadata.labels.kubernetes\.io/metada
 CMD
 check "the namespace name label is still the namespace's own" [ "$(kubectl get ns p07-09-other -o jsonpath='{.metadata.labels.kubernetes\.io/metadata\.name}')" = p07-09-other ]
 echo "probes: $N; matched, message included: $MET"
-check "every probe matched its expectation (misses:${MISS:- none})" test -z "$MISS"
+probes_ok() { [ -z "$MISS" ] && [ "$N" -ge 100 ] && [ "$N" = "$MET" ]; }
+check "every probe matched its expectation (misses:${MISS:- none})" probes_ok
 
 echo "# the probe Pods are removed, then a second build: its agent Pod is created with the policy in force"
 each <<'CMD'
