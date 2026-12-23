@@ -64,7 +64,7 @@ the versions in `.devcontainer/devcontainer.json` is the manual equivalent.
 
 ## What gets pushed back
 
-* **Restructuring of the Part skeleton** (Parts 00 to 17) without a
+* **Restructuring of the Part skeleton** (Parts 00 to 20) without a
   discussion-issue first. The Part ordering is itself a load-bearing decision; restructuring
   it ripples through every cross-reference.
 * **Single-PR rewrites of multiple chapters.** Even if the rewrite is
