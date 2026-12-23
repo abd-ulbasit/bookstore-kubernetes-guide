@@ -70,7 +70,8 @@ placeholders.
 
 * `full-guide/appendix/B-glossary.md` — the placeholder convention.
 * `.github/workflows/secret-scan.yml` — gitleaks over the full history.
-* `.github/workflows/example-trees-check.yml` — `host-path-scan` job.
+* `.github/workflows/example-trees-check.yml`: `host-path-scan` step of the
+  `hygiene` job.
 
 ## Corrections
 

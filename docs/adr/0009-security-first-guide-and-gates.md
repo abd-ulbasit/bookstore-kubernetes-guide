@@ -83,7 +83,7 @@ run on real GitHub runners.** The shape of the change:
    | G3 | server-side dry run into a `restricted` namespace; a PodSecurity warning fails | `admission` job, on kind |
    | G4 | deploys the Bookstore five ways into `restricted` namespaces and waits for every workload | `runtime` jobs, on kind |
    | G5 | the registry, both ways: every exception is used, every use has an entry, nothing has expired | `registry` job |
-   | G7 | every output block in a chapter appears in its lab transcript | `evidence` job |
+   | G7 | every output block in a chapter appears in its lab transcript | `gates-test` job |
    | G9 | the Bookstore delivery pipeline runs against the example services | `bookstore-pipeline-check.yml` |
 
    The chapter gates (G2, G3) ran in report mode while the rewrite was in
