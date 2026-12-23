@@ -1,0 +1,320 @@
+# Runner recording for 20-services-behind-the-platform/01-a-go-service-that-survives-production.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51417324207 (attempt 1)
+# Commit: 86e138c7e363601979955fea61a31ee41e1b5663
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/20-01.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a published SHA-256
+go1.27.5.linux-amd64.tar.gz: sha256 174b28eaedab04ef... matches the pin
+kind-linux-amd64: sha256 aee6151561422756... matches the pin
+kubectl: sha256 c04487523e7aa7d1... matches the pin
+
+$ go version; kind version; kubectl version --client | head -1; docker version --format 'docker {{.Server.Version}}'; nproc
+go version go1.27.5 linux/amd64
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+docker 29.4.2
+4
+
+## step 2: build the service, start PostgreSQL and RabbitMQ on 127.0.0.1
+$ ls bin | tr '\n' ' '; echo
+kind kubectl load orders orders-original 
+
+## step 3: the gates the code passes: format, vet, staticcheck, tests under the race detector, a fuzz run
+$ gofmt -l . ; go vet ./... && echo "gofmt and vet: clean"
+go run "$STATICCHECK" ./... && echo "staticcheck: clean"
+go test -race -count=1 -v . 2>&1 | grep -E '^(=== RUN   Fuzz|--- |PASS|FAIL|ok)' | sed 's/ ([0-9.]*s)//'
+go test -run '^$' -fuzz FuzzDecodeOrder -fuzztime 20s . 2>&1 | tail -3
+gofmt and vet: clean
+go: downloading honnef.co/go/tools v0.8.2
+go: downloading golang.org/x/tools v0.51.0
+go: downloading golang.org/x/exp/typeparams v0.0.0-20231108232855-2478ac86f678
+go: downloading github.com/BurntSushi/toml v1.4.1-0.20240526193622-a339e1f7089c
+go: downloading golang.org/x/sync v0.23.0
+go: downloading golang.org/x/mod v0.41.0
+go: downloading golang.org/x/exp v0.0.0-20231110203233-9a3e6036ecaa
+staticcheck: clean
+--- PASS: TestLimiter
+--- PASS: TestBookCacheCoalesces
+--- PASS: TestBookCacheFirstCallerGivesUp
+--- PASS: TestStoreRoundTrip
+--- PASS: TestStoreQueryDeadline
+--- PASS: TestStorePoolWaitIsBounded
+--- SKIP: TestLeakOnPurpose
+--- PASS: TestDecodeOrder
+--- PASS: TestConfig
+--- PASS: TestBudget
+--- PASS: TestSlowBodyIsCutOff
+--- PASS: TestReadDeadlineDoesNotCancelTheRequest
+--- PASS: TestOverloadIsRefused
+--- PASS: TestStatusIsRecordedAfterTheCallerLeaves
+--- PASS: TestShutdownFinishesRequestsInFlight
+--- PASS: TestShutdownCancelsStragglers
+=== RUN   FuzzDecodeOrder
+=== RUN   FuzzDecodeOrder/seed#0
+=== RUN   FuzzDecodeOrder/seed#1
+=== RUN   FuzzDecodeOrder/seed#2
+--- PASS: FuzzDecodeOrder
+PASS
+ok      github.com/bookstore/services/orders    2.655s
+fuzz: elapsed: 21s, execs: 100706 (0/sec), new interesting: 198 (total: 201)
+PASS
+ok      github.com/bookstore/services/orders    21.063s
+
+## step 3b: deliberate: a goroutine that can never be woken, and the leak check that reports it
+$ LEAK_ON_PURPOSE=1 go test -count=1 -run TestLeakOnPurpose . 2>&1 | grep -E 'leak|orders\.Test|^FAIL' | sed 's/@ 0x.*//'
+leaked goroutines:
+goroutineleak profile: total 1
+#   0xc5cdfd    github.com/bookstore/services/orders.TestLeakOnPurpose.func1+0x1d   <repo>/full-guide/examples/services/orders/leak_test.go:36
+FAIL    github.com/bookstore/services/orders    0.006s
+FAIL
+
+$ go run "$GOVULNCHECK" ./... 2>&1 | tail -4
+go: downloading golang.org/x/telemetry v0.0.0-20261209163622-71384a4e5764
+go: downloading golang.org/x/mod v0.44.0
+go: downloading golang.org/x/tools v0.54.0
+No vulnerabilities found.
+
+## step 4: 500 callers that send their body one byte a second
+# no-read-limit
+$ BROKEN=no-read-limit orders &
+run 1: after 3s goroutines=510 open_connections=501; slow=500 still_open=500 got_408=0 closed_without_408=0 after=5s
+run 2: after 3s goroutines=510 open_connections=501; slow=500 still_open=500 got_408=0 closed_without_408=0 after=5s
+run 3: after 3s goroutines=510 open_connections=501; slow=500 still_open=500 got_408=0 closed_without_408=0 after=5s
+
+# repaired: a 1s read deadline for each body
+$ BROKEN= orders &
+run 1: after 3s goroutines=10 open_connections=1; slow=500 still_open=0 got_408=500 closed_without_408=0 after=5s
+run 2: after 3s goroutines=10 open_connections=1; slow=500 still_open=0 got_408=500 closed_without_408=0 after=5s
+run 3: after 3s goroutines=10 open_connections=1; slow=500 still_open=0 got_408=500 closed_without_408=0 after=5s
+
+## step 4b: what a refused request is told: a status, and none of the input or the error
+$ curl -s -w ' %{http_code}\n' -d '{"book_id":"; DROP TABLE orders","qty":1}' $U/orders
+head -c 100000 /dev/zero | tr '\0' ' ' | curl -s -w ' %{http_code}\n' --data-binary @- $U/orders
+{"error":"invalid order"}
+ 400
+{"error":"body too large"}
+ 413
+
+## step 5: a streamed answer of 10 lines (5 seconds) and a server-wide WriteTimeout of 3 seconds
+# global-write-timeout
+$ BROKEN=global-write-timeout orders &
+$ curl -sN "$U/orders/stream?n=10" >stream.out; echo "curl exit=$? lines=$(wc -l <stream.out) last: $(tail -1 stream.out)"
+curl exit=18 lines=6 last: line 6 of 10
+
+# repaired: the write deadline moves before each write
+$ BROKEN= orders &
+$ curl -sN "$U/orders/stream?n=10" >stream.out; echo "curl exit=$? lines=$(wc -l <stream.out) last: $(tail -1 stream.out)"
+curl exit=0 lines=10 last: line 10 of 10
+
+## step 6: deliberate: the database is paused for 10 seconds while 200 orders a second arrive
+# BROKEN=no-deadline,no-admission (no deadline anywhere)
+run 1: peak goroutines=3224 peak resident=77MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.258s p99_ok=10.105s p99_all=10.105s
+run 2: peak goroutines=3224 peak resident=78MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.245s p99_ok=10.097s p99_all=10.097s
+run 3: peak goroutines=3225 peak resident=78MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.288s p99_ok=10.133s p99_all=10.133s
+
+# BROKEN=no-admission (deadlines and a bounded pool wait, no limiter)
+run 1: peak goroutines=111 peak resident=26MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=201ms
+run 2: peak goroutines=111 peak resident=26MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=201ms
+run 3: peak goroutines=111 peak resident=26MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=201ms
+
+## step 7: a broker connection for every message, against one confirmed channel (50 orders a second, 5s)
+# dial-per-publish
+run 1: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=8ms p99_all=8ms
+run 2: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=9ms p99_all=9ms
+run 3: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=6ms p99_all=6ms
+
+# repaired: one connection, publisher confirms
+run 1: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=1ms p99_ok=2ms p99_all=2ms
+run 2: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=1ms p99_ok=4ms p99_all=4ms
+run 3: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=1ms p99_ok=2ms p99_all=2ms
+
+## step 7b: deliberate: the broker is stopped, then started again
+$ LOG_LEVEL=warn orders &
+$ curl -s -d '{"book_id":2,"qty":1}' $U/orders
+docker stop p20-01-mq >/dev/null; curl -s -w 'after %{time_total}s\n' -d '{"book_id":2,"qty":1}' $U/orders
+psql_ -c "select id, status from orders where book_id = 2 order by id"
+docker start p20-01-mq >/dev/null; mq_wait; curl -s -d '{"book_id":2,"qty":1}' $U/orders
+echo "broker connections opened since the service started: $(metric amqp_dials_total)"
+grep -c "$PW" server.log
+grep '"publish order event"' server.log | tail -1 | jq -c 'del(.time)'
+{"event":"published","order_id":6302}
+{"event":"publish_failed","order_id":6303}
+after 0.001782s
+6302|published
+6303|publish_failed
+{"event":"published","order_id":6304}
+broker connections opened since the service started: 3
+0
+{"level":"WARN","msg":"publish order event","order_id":6303,"error_class":"network","trace_id":"474fc85cd6511f0caa4fef55cfde4e26"}
+
+## step 8: twice the capacity. 8 connections x 50ms per insert = at most 160 orders a second; 320 arrive, each caller waits 1s
+at 120 a second, repaired: sent=599 201=599 goodput=120/s p50_ok=51ms p99_ok=54ms p99_all=54ms
+
+# no limiter, the pool wait bounded only by the 3s request deadline
+run 1: peak goroutines=666 peak resident=41MiB; sent=3199 201=303 no_answer=2896 goodput=30/s p50_ok=516ms p99_ok=996ms p99_all=1.002s
+run 2: peak goroutines=669 peak resident=41MiB; sent=3199 201=303 no_answer=2896 goodput=30/s p50_ok=515ms p99_ok=996ms p99_all=1.002s
+run 3: peak goroutines=666 peak resident=41MiB; sent=3199 201=248 no_answer=2951 goodput=25/s p50_ok=599ms p99_ok=990ms p99_all=1.002s
+
+# no limiter, at most 200ms waiting for a pool connection
+run 1: peak goroutines=156 peak resident=28MiB; sent=3199 201=1601 503=1598 goodput=160/s p50_ok=242ms p99_ok=251ms p99_all=251ms
+run 2: peak goroutines=156 peak resident=28MiB; sent=3199 201=1610 503=1589 goodput=161/s p50_ok=242ms p99_ok=251ms p99_all=251ms
+run 3: peak goroutines=156 peak resident=28MiB; sent=3199 201=1616 503=1583 goodput=162/s p50_ok=242ms p99_ok=251ms p99_all=250ms
+
+# limiter: 8 in flight, 16 waiting 100ms, the rest refused at once
+run 1: peak goroutines=60 peak resident=25MiB; sent=3199 201=1600 503=1599 goodput=160/s p50_ok=145ms p99_ok=151ms p99_all=151ms
+run 2: peak goroutines=60 peak resident=25MiB; sent=3199 201=1600 503=1599 goodput=160/s p50_ok=143ms p99_ok=151ms p99_all=151ms
+run 3: peak goroutines=60 peak resident=25MiB; sent=3199 201=1598 503=1601 goodput=160/s p50_ok=142ms p99_ok=151ms p99_all=151ms
+
+## step 9: 200 callers at once ask for the same book, and it is not in the cache
+# BROKEN=no-coalesce,no-pool-limit
+run 1: queries=200; sent=200 200=200 p50_ok=1.341s p99_ok=2.546s p99_all=2.546s
+run 2: queries=200; sent=200 200=200 p50_ok=1.327s p99_ok=2.534s p99_all=2.534s
+run 3: queries=200; sent=200 200=200 p50_ok=1.332s p99_ok=2.548s p99_all=2.548s
+
+# BROKEN=no-pool-limit
+run 1: queries=1; sent=200 200=200 p50_ok=105ms p99_ok=113ms p99_all=113ms
+run 2: queries=1; sent=200 200=200 p50_ok=115ms p99_ok=120ms p99_all=120ms
+run 3: queries=1; sent=200 200=200 p50_ok=115ms p99_ok=122ms p99_all=122ms
+
+## step 10: deliberate: shutdown with a request stuck on a locked table. First the unchanged Bookstore service
+the process exited 15.0s after SIGTERM, status 1
+the caller got HTTP 000 after 16.003685s (curl exit 52)
+log: graceful shutdown failed: context deadline exceeded
+## step 10b: the repaired service, the same lock and the same SIGTERM
+the process exited 5.0s after SIGTERM, status 0
+the caller got HTTP 503 after 0.805385s (curl exit 0)
+log: shutdown: readiness is now false 
+log: insert order timeout
+log: shutdown complete 
+
+## step 10c: a request longer than the shutdown timeout: a 30 second stream, SIGTERM after 2 seconds
+# naive-shutdown
+the process exited 10.0s after SIGTERM, status 1
+curl exit=18 lines=25 last: line 25 of 60
+
+# repaired: streams are told to end once the drain delay is over
+the process exited 5.0s after SIGTERM, status 0
+curl exit=0 lines=16 last: server stopping, reconnect
+
+## step 10d: the memory the two containers of steps 2 to 10 used
+$ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' p20-01-pg p20-01-mq
+p20-01-pg: 29.44MiB / 15.61GiB
+p20-01-mq: 125.4MiB / 15.61GiB
+
+## step 11: a kind cluster, restricted by default, and the image
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+kind load docker-image "$IMG" --name "$CLUSTER" >/dev/null && echo "image loaded"
+Creating cluster "p20-01-orders" ...
+Set kubectl context to "kind-p20-01-orders"
+Image: "p20-01/orders:dev" with ID "sha256:0fb5e863c2ea308cd6d212a8fcd496b92dc7a6c1ea783b59801f41ef21e755b6" not yet present on node "p20-01-orders-control-plane", loading...
+image loaded
+
+$ kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion
+NAME                          VERSION   RUNTIME
+p20-01-orders-control-plane   v1.37.0   containerd://2.3.4
+
+$ kubectl apply -f netpol.yaml | wc -l
+kubectl -n p20-01-app rollout status deploy/postgres --timeout=240s | tail -1
+kubectl -n p20-01-app rollout status deploy/rabbitmq --timeout=240s | tail -1
+kubectl -n p20-01-app rollout status deploy/tempo --timeout=240s | tail -1
+kubectl -n p20-01-app rollout status deploy/otel-collector --timeout=240s | tail -1
+kubectl apply -f orders.yaml -f consumer.json
+kubectl -n p20-01-app rollout status deploy/orders --timeout=120s | tail -1
+kubectl -n p20-01-app rollout status deploy/orders-consumer --timeout=120s | tail -1
+16
+deployment "postgres" successfully rolled out
+deployment "rabbitmq" successfully rolled out
+deployment "tempo" successfully rolled out
+deployment "otel-collector" successfully rolled out
+deployment.apps/orders created
+deployment.apps/orders-consumer created
+deployment "orders" successfully rolled out
+deployment "orders-consumer" successfully rolled out
+
+## step 12: a rollout restart while 100 orders a second arrive
+# BROKEN=naive-shutdown: the listener closes the moment SIGTERM arrives
+run 1: sent=3999 201=3815 503=181 no_answer=3 goodput=95/s p50_ok=1ms p99_ok=596ms p99_all=584ms
+  Pod log lines kept: 4005, refusal reasons in them:  181 refused by the limiter/overloaded 
+run 2: sent=3999 201=3993 no_answer=6 goodput=100/s p50_ok=1ms p99_ok=5ms p99_all=5ms
+  Pod log lines kept: 3999, refusal reasons in them: none
+run 3: sent=3999 201=3991 no_answer=8 goodput=100/s p50_ok=1ms p99_ok=5ms p99_all=5ms
+  Pod log lines kept: 3997, refusal reasons in them: none
+
+# repaired: 5s of drain delay, then Shutdown
+run 1: sent=3999 201=3999 goodput=100/s p50_ok=1ms p99_ok=4ms p99_all=4ms
+  Pod log lines kept: 4007, refusal reasons in them: none
+run 2: sent=3999 201=3999 goodput=100/s p50_ok=1ms p99_ok=5ms p99_all=5ms
+  Pod log lines kept: 4005, refusal reasons in them: none
+run 3: sent=3999 201=3999 goodput=100/s p50_ok=1ms p99_ok=4ms p99_all=4ms
+  Pod log lines kept: 4005, refusal reasons in them: none
+
+## step 13: one request through two services. The caller sends its own traceparent
+$ curl -s -H 'traceparent: 00-11111111111111111111111111111111-2222222222222222-01' -d '{"book_id":7,"qty":3}' http://127.0.0.1:8081/orders | tee order.json
+{"event":"published","order_id":23797}
+
+$ kubectl -n p20-01-app logs -l app=orders --tail=-1 | grep "$TID" | jq -c 'del(.time)'
+kubectl -n p20-01-app logs -l app=orders-consumer --tail=-1 | grep "$TID" | jq -c 'del(.time)'
+{"level":"INFO","msg":"order placed","order_id":23797,"event":"published","trace_id":"b1d4a2eb88af63bf7ac020e7016e292f"}
+{"level":"INFO","msg":"order event received","trace_id":"b1d4a2eb88af63bf7ac020e7016e292f"}
+
+the trace from Tempo (service, span, kind, parent span; links show the caller's trace ID):
+orders  POST /orders  SERVER  parent=none  links=1
+orders  INSERT orders  CLIENT  parent=POST /orders
+orders  publish orders  PRODUCER  parent=POST /orders
+orders-consumer  process orders  CONSUMER  parent=publish orders
+orders  UPDATE orders  CLIENT  parent=POST /orders
+trace ID of these spans is the caller's: no
+linked trace ID: 11111111111111111111111111111111
+
+## step 13b: the duration histogram of one Pod: a series for each route and status, never for a path or an ID
+$ curl -s http://127.0.0.1:8081/books/7; curl -s http://127.0.0.1:8081/books/8; curl -s http://127.0.0.1:8081/metrics | grep '^http_request_duration_seconds_count'
+{"id":7,"title":"book 7"}
+{"id":8,"title":"book 8"}
+http_request_duration_seconds_count{code="200",route="GET /books/{id}"} 2
+http_request_duration_seconds_count{code="201",route="POST /orders"} 1
+
+## step 14: deliberate: a Pod labelled like the load generator calls the Collector, which only the two services may reach
+$ kubectl -n p20-01-app logs job/probe
+sent=1 no_answer=1 p50_ok=- p99_ok=- p99_all=3.002s
+
+## step 15: no password in any log, then the footprint and cleanup
+$ kubectl -n p20-01-app logs -l 'app in (orders,orders-consumer)' --tail=-1 --prefix | grep -c "$PW"
+kubectl -n p20-01-app get pods --no-headers | awk '{print $1, $2, $3, $4}'
+docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' $(kind get nodes --name "$CLUSTER")
+docker exec p20-01-orders-control-plane crictl stats -o json | jq -r '[.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"]=="p20-01-app" and .memory.workingSetBytes.value != null) | {n: .attributes.metadata.name, p: .attributes.labels["io.kubernetes.pod.name"], m: (.memory.workingSetBytes.value|tonumber/1048576|floor)}] | (sort_by(.p)[] | "\(.p) \(.m)MiB"), "Pods of the lab: \(map(.m)|add)MiB"'
+cat /proc/pressure/memory
+0
+orders-5f954fd8b-4stqm 1/1 Running 0
+orders-5f954fd8b-g8npp 1/1 Running 0
+orders-consumer-6cd6d44d86-vqjwq 1/1 Running 0
+otel-collector-567c55f9d9-8rfnz 1/1 Running 0
+postgres-64d98cccfd-zjlxh 1/1 Running 0
+probe-nl6jn 0/1 Completed 0
+rabbitmq-56dc5f744c-9bn2f 1/1 Running 0
+tempo-5849474b96-ffb5j 1/1 Running 0
+p20-01-orders-control-plane: 1.073GiB / 15.61GiB
+orders-5f954fd8b-4stqm 8MiB
+orders-5f954fd8b-g8npp 5MiB
+orders-consumer-6cd6d44d86-vqjwq 7MiB
+otel-collector-567c55f9d9-8rfnz 68MiB
+postgres-64d98cccfd-zjlxh 34MiB
+rabbitmq-56dc5f744c-9bn2f 140MiB
+tempo-5849474b96-ffb5j 92MiB
+Pods of the lab: 354MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=214
+full avg10=0.00 avg60=0.00 avg300=0.00 total=29
+
+$ kind delete cluster --name "$CLUSTER" >/dev/null 2>&1; kind get clusters
+No kind clusters found.
+
+lab finished after 917s
