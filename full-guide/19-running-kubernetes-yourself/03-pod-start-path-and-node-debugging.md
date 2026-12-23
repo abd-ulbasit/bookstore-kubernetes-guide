@@ -2757,9 +2757,10 @@ debug image. `perf` (perf_events) is a Linux profiling tool for performance
 counters, tracepoints, kprobes and uprobes ([perf wiki][perf]) and is the
 tool for a CPU profile. `bpftrace` is "a general purpose tracing tool and
 language for Linux" ([bpftrace][bpftrace]) and is the tool for eBPF
-one-liners. They would run from the same kind of privileged debug Pod in a
-registered namespace. The chapter does not say what privileges each needs,
-because it did not run them.
+one-liners. What a debug Pod would need to run either tool was not tested.
+[Chapter 20.05][c2005] runs both on a Linux host with `sudo`, names the
+capabilities that cover them and says why that access belongs to the node's
+operators. Read it before you give either tool to a Pod.
 
 ### The containerd configuration (step 21)
 
@@ -4145,6 +4146,7 @@ Checklist before you debug a node:
 [yama]: https://www.kernel.org/doc/html/latest/admin-guide/LSM/Yama.html
 [nsenter]: https://man7.org/linux/man-pages/man1/nsenter.1.html
 [strace]: https://man7.org/linux/man-pages/man1/strace.1.html
+[c2005]: ../20-services-behind-the-platform/05-make-it-faster-and-prove-it.md
 [perf]: https://perfwiki.github.io/main/
 [bpftrace]: https://github.com/bpftrace/bpftrace
 [cd-registry]: https://raw.githubusercontent.com/containerd/containerd/main/docs/cri/registry.md

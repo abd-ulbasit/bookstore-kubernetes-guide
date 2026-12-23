@@ -46,9 +46,8 @@ request that adds the chapter.
 - **[20.04 A streaming service with gRPC and client certificates][ch2004].** A
   service that streams to its clients and knows from their certificates who
   they are.
-- **20.05 Make it faster and prove it.** <!-- link-later: 20.05 --> Finding
-  where the time goes, and showing with a repeatable measurement that a
-  change helped.
+- **[20.05 Make it faster and prove it][ch2005].** Finding where the time
+  goes, and showing with a repeatable measurement that a change helped.
 - **[20.06 Changing and reviewing code you did not write][ch2006].** Reading
   an unfamiliar program, changing it safely and finding the faults in a
   change, whether a person or an agent wrote it.
@@ -100,5 +99,6 @@ programs they run on purpose.
 [ch2002]: 02-writes-that-stay-correct.md
 [ch2003]: 03-postgresql-for-the-person-who-writes-the-queries.md
 [ch2004]: 04-a-streaming-service-with-grpc-and-client-certificates.md
+[ch2005]: 05-make-it-faster-and-prove-it.md
 [ch2006]: 06-changing-and-reviewing-code-you-did-not-write.md
 [kind-config]: ../examples/security-lab/kind/cluster-restricted-default.yaml
