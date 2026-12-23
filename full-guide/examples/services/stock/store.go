@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,7 +31,12 @@ func (s *server) inTx(ctx context.Context, tenant string, iso pgx.TxIsoLevel, fn
 	}
 	// After a commit this does nothing. It must not use ctx: a request that
 	// ran out of time still has to give its transaction back.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// The limit of its own frees the handler if the connection has stalled.
+	defer func() {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		_ = tx.Rollback(rctx)
+	}()
 
 	// true = until the end of this transaction, so the next request that gets
 	// this pooled connection does not inherit the tenant.

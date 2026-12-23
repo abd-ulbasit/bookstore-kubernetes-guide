@@ -5,7 +5,7 @@
 > copy leave the stock right. It does both with a contract a caller can rely
 > on, and with isolation that the database enforces.
 
-**Estimated time:** the recorded lab run took 419 seconds, plus reading
+**Estimated time:** the recorded lab run took 356 seconds, plus reading
 
 **Tier:** A (containers only, no cluster). Run it only against machines and
 databases you own.
@@ -163,8 +163,8 @@ and watch the proof fail.
   The runtime image is distroless cc, `gcr.io/distroless/cc-debian12:nonroot`,
   pinned by digest.
 - **Host.** A GitHub-hosted runner with 4 vCPU, about 16 GiB of memory and
-  Docker 29.4.2. The run took 419 s: [run
-  51434746105][run].
+  Docker 29.4.2. The run took 356 s: [run
+  51443492910][run].
 - **Needs.** docker, curl, and openssl with Ed25519 support, and about 4 GB of
   disk. The lab uses ports 18080 and 18081, on localhost only.
 - **Containers.** The database, service, proxy, test, load and demo
@@ -208,15 +208,15 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-p20-02-db memory 98.5MiB / 1GiB
-p20-02-stock memory 1.773MiB / 512MiB
-p20-02-proxy memory 1.32MiB / 256MiB
-peak of the database container, page cache included: 363 MiB
+p20-02-db memory 102.6MiB / 1GiB
+p20-02-stock memory 1.91MiB / 512MiB
+p20-02-proxy memory 1.426MiB / 256MiB
+peak of the database container, page cache included: 379 MiB
 p20-02-stock 168MB
 p20-02-build 2.27GB
 postgres 435MB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=5
-full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+some avg10=0.00 avg60=0.00 avg300=0.00 total=282
+full avg10=0.00 avg60=0.00 avg300=0.00 total=9
 ```
 
 The service and proxy had just restarted, so the first three lines are not a
@@ -224,8 +224,8 @@ load measure. The database's peak covers the whole run.
 
 ### The program
 
-The module is [`examples/services/stock`][stock]. It has 1,056 lines of
-service code, 547 lines of tools under `cmd/` and 546 lines of tests.
+The module is [`examples/services/stock`][stock]. It has 1,073 lines of
+service code, 547 lines of tools under `cmd/` and 565 lines of tests.
 
 | File | The one idea in it |
 |---|---|
@@ -275,12 +275,13 @@ that the page leaves out are marked with `# ...`:
     cache_test.go:51: wrong answers: 0 of 120, one read each second
 --- PASS: TestSlowReaderDoesNotStoreAnOldValue (0.00s)
 --- PASS: TestCursorRoundTripAndRefusals (0.00s)
---- PASS: TestRetryAfterALostAnswerStoresOneOrder (0.12s)
---- PASS: TestKeyReusedForAnotherRequestIsRefused (0.11s)
+--- PASS: TestRetryAfterALostAnswerStoresOneOrder (0.11s)
+--- PASS: TestKeyReusedForAnotherRequestIsRefused (0.08s)
+--- PASS: TestKeyReusedByAnotherCustomerIsRefused (0.09s)
 # ...
---- PASS: TestTwoBuyersOneCopy (0.53s)
+--- PASS: TestTwoBuyersOneCopy (0.41s)
 # ...
---- PASS: TestPolicyStopsAnUnfilteredQuery (0.10s)
+--- PASS: TestPolicyStopsAnUnfilteredQuery (0.08s)
 # ...
 PASS
 ```
@@ -327,10 +328,10 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges p
 
 <!-- gate: output -->
 ```
-fuzz: elapsed: 18s, execs: 230580 (12279/sec), new interesting: 39 (total: 42)
-fuzz: elapsed: 20s, execs: 254798 (11526/sec), new interesting: 39 (total: 42)
+fuzz: elapsed: 18s, execs: 414993 (22731/sec), new interesting: 38 (total: 41)
+fuzz: elapsed: 20s, execs: 461653 (22189/sec), new interesting: 38 (total: 41)
 PASS
-ok      github.com/bookstore-platform/stock 20.121s
+ok      github.com/bookstore-platform/stock 20.125s
 ```
 
 ### The contract: what each status tells a caller
@@ -400,13 +401,13 @@ is the same key with a different body, which is the 422. The 409 stores no
 key, because only committed successes are stored. The fourth, sixth and
 seventh are refused before any write.
 
-Errors use `application/problem+json` as RFC 9457 defines it ([RFC
-9457][rfc9457]). The members are `type`,
-`title`, `status` and `detail`. The service adds one extension, `retryable`.
-RFC 9457 says that clients must ignore unknown extensions, and it says that a
-problem must not expose internals. None of the bodies above carries SQL, a
-stack or a path. A 500 or 503 carries `retryable: true` and says that the
-outcome is, or may be, unknown.
+Errors use `application/problem+json` as RFC 9457 defines it
+([RFC 9457][rfc9457]). The members are `type`, `title`, `status` and `detail`.
+The service adds one extension, `retryable`. RFC 9457 says that clients must
+ignore unknown extensions, and it warns against exposing implementation
+details such as a stack dump. None of the bodies above carries SQL, a stack or
+a path. A 500 or 503 carries `retryable: true` and says that the outcome is,
+or may be, unknown.
 
 The IETF draft [draft-ietf-httpapi-idempotency-key-header-09][draft], dated
 2026-11-21, is an active Internet-Draft. It is **not an RFC**, and it may
@@ -430,9 +431,11 @@ A list returns a page and a `next_cursor`. The cursor is base64url of
 `microseconds.id`, taken over the pair `(created_at, id)`. The decoder checks
 the length, the encoding, the range and the canonical form. The cursor carries
 no tenant, because the tenant comes from the token on every request, and the
-list query filters by it. The check matters because the value comes from the
-caller and goes into a query. The decoder accepts only what `encode` would
-have produced. The cursor is not signed, so a caller can build a valid one,
+list query filters by it. The two values are parsed to integers and passed as
+query parameters, so SQL in a cursor cannot run. The check is there so that a
+malformed or out-of-range position gets a 400, and not a database error or a
+page from the wrong place. The decoder accepts only what `encode` would have
+produced. The cursor is not signed, so a caller can build a valid one,
 and it only moves them within their own rows.
 
 **Predict first:** what does the service do with a cursor that has SQL on the
@@ -452,11 +455,11 @@ curl -s "$S/orders?limit=1" -H "Authorization: Bearer $NORTH" | demo strict
 ```
 HTTP/1.1 200 OK
 Content-Type: application/json
-{"orders":[{"id":5,"customer":"ana","created_at":"2026-12-23T20:53:12.83725Z"},{"id":4,"customer":"ana","created_at":"2026-12-23T20:53:12.825256Z"}],"next_cursor":"MTc5ODA1OTE5MjgyNTI1Ni40"}
-1798059192825256.4
+{"orders":[{"id":5,"customer":"ana","created_at":"2026-12-23T21:37:50.793707Z"},{"id":4,"customer":"ana","created_at":"2026-12-23T21:37:50.782466Z"}],"next_cursor":"MTc5ODA2MTg3MDc4MjQ2Ni40"}
+1798061870782466.4
 HTTP/1.1 200 OK
 Content-Type: application/json
-{"orders":[{"id":3,"customer":"ana","created_at":"2026-12-23T20:53:12.813318Z"},{"id":1,"customer":"ana","created_at":"2026-12-23T20:53:12.728672Z"}]}
+{"orders":[{"id":3,"customer":"ana","created_at":"2026-12-23T21:37:50.7717Z"},{"id":1,"customer":"ana","created_at":"2026-12-23T21:37:50.695532Z"}]}
 HTTP/1.1 400 Bad Request
 Content-Type: application/problem+json
 {"type":"https://bookstore.example/problems/bad-cursor","title":"The cursor is not valid","status":400,"detail":"Send next_cursor exactly as it was received.","retryable":false}
@@ -477,7 +480,7 @@ curl -s "$S/orders?limit=1" -H "Authorization: Bearer $NORTH" | tee /dev/stderr 
 
 <!-- gate: output -->
 ```
-{"orders":[{"id":5,"customer":"ana","created_at":"2026-12-23T20:53:12.83725Z","currency":"EUR"}],"next_cursor":"MTc5ODA1OTE5MjgzNzI1MC41"}
+{"orders":[{"id":5,"customer":"ana","created_at":"2026-12-23T21:37:50.793707Z","currency":"EUR"}],"next_cursor":"MTc5ODA2MTg3MDc5MzcwNy41"}
 strict client: json: unknown field "currency"
 ```
 
@@ -527,6 +530,7 @@ the same order twice through the proxy, `$P`:
 
 ```bash
 post $P order-1 "$ONE"
+post $P order-1 "$ONE"
 counts
 ```
 
@@ -550,6 +554,7 @@ double sale the key is meant to prevent.
 With the key honoured, the same two sends:
 
 ```bash
+post $P order-1 "$ONE"
 post $P order-1 "$ONE"
 counts
 ```
@@ -583,9 +588,9 @@ own transaction, and that placement is the whole design. `claim()` in
 - Begin one transaction for the whole request.
 - The first write is the key claim, an `INSERT ... ON CONFLICT DO NOTHING`
   into the key table. The row holds the tenant, the key, a SHA-256 of the
-  decoded request and, once the order is placed, the stored response. `ON
-  CONFLICT DO NOTHING` skips the row when the key already exists, as the
-  [INSERT reference][insert] describes.
+  customer and the decoded request and, once the order is placed, the stored
+  response. `ON CONFLICT DO NOTHING` skips the row when the key already
+  exists, as the [INSERT reference][insert] describes.
 - Place the order and take the stock, in the same transaction.
 - Write the response into the key row.
 - Commit. The key and the order commit together, or neither does.
@@ -600,6 +605,10 @@ checks][uniq] page describes. Then one of two things happens:
 - The first request rolls back. The row never existed, the duplicate's INSERT
   succeeds, and the duplicate becomes the first request. It gets the key and
   does the work itself.
+
+This is the READ COMMITTED case. Under SERIALIZABLE the waiting INSERT gets a
+40001 instead, because the row is newer than its snapshot. The retry of the
+whole transaction then finds the key and replays.
 
 Commit means replay. Rollback means the key is free. A duplicate whose SHA-256
 differs from the stored one is not replayed. It gets 422.
@@ -619,9 +628,9 @@ test for this case passes under both the atomic and the serializable repair:
 
 <!-- gate: output -->
 ```text
---- PASS: TestSameKeyAtTheSameMomentStoresOneOrder (0.27s)
-    --- PASS: TestSameKeyAtTheSameMomentStoresOneOrder/atomic (0.14s)
-    --- PASS: TestSameKeyAtTheSameMomentStoresOneOrder/serializable (0.13s)
+--- PASS: TestSameKeyAtTheSameMomentStoresOneOrder (0.21s)
+    --- PASS: TestSameKeyAtTheSameMomentStoresOneOrder/atomic (0.10s)
+    --- PASS: TestSameKeyAtTheSameMomentStoresOneOrder/serializable (0.10s)
 ```
 
 **Crashes.** The lab kills the service at two points. Predict each count
@@ -743,9 +752,9 @@ Idempotent-Replayed: true
 The order and the key exist after the crash, and the retry gets the replay.
 
 **Retention.** Keys cannot be kept forever. The service has no cleanup job.
-**Predict first:** what does a retry get after its key is deleted? To stand in
-for a day passing, the lab makes the key 25 hours old and runs the `DELETE`
-that a cleanup job would run:
+**Predict first:** what does a retry get after its key is deleted?
+**Deliberate:** to stand in for a day passing, the lab makes the key 25 hours
+old and runs the `DELETE` that a cleanup job would run:
 
 ```bash
 sql postgres "UPDATE idempotency_keys SET created_at = now() - interval '25 hours'" "DELETE FROM idempotency_keys WHERE created_at < now() - interval '24 hours'"
@@ -777,7 +786,10 @@ the lab.
 
 **Keys are per tenant.** The primary key of the key table is `(tenant, key)`.
 The same string sent by two tenants is two requests, so one tenant's retry
-never replays another's answer (`TestEachTenantHasItsOwnKeys`).
+never replays another's answer (`TestEachTenantHasItsOwnKeys`). Inside one
+tenant, the fingerprint covers the customer, so a second customer who reuses a
+key is refused with 422 and is never handed the first one's order
+(`TestKeyReusedByAnotherCustomerIsRefused`).
 
 **Retries from below your code.** A retry can also come from the client's
 transport. Go's [`Transport`][gohttp] retries an idempotent request on a network
@@ -821,9 +833,9 @@ tests STOCK_BREAK=read-then-write -- -test.run 'TwoBuyers/atomic' -test.v | brie
 
 <!-- gate: output -->
 ```text
-    db_test.go:263: sold 2 copies of a book with 1 in stock; answers 201 and 201
---- FAIL: TestTwoBuyersOneCopy (0.14s)
-    --- FAIL: TestTwoBuyersOneCopy/atomic (0.14s)
+    db_test.go:279: sold 2 copies of a book with 1 in stock; answers 201 and 201
+--- FAIL: TestTwoBuyersOneCopy (0.12s)
+    --- FAIL: TestTwoBuyersOneCopy/atomic (0.12s)
 FAIL
 ```
 
@@ -845,11 +857,11 @@ tests -- -test.run 'TwoBuyers' -test.v | brief
 
 <!-- gate: output -->
 ```text
---- PASS: TestTwoBuyersOneCopy (0.53s)
-    --- PASS: TestTwoBuyersOneCopy/atomic (0.13s)
-    --- PASS: TestTwoBuyersOneCopy/forupdate (0.13s)
-    --- PASS: TestTwoBuyersOneCopy/version (0.13s)
-    --- PASS: TestTwoBuyersOneCopy/serializable (0.14s)
+--- PASS: TestTwoBuyersOneCopy (0.46s)
+    --- PASS: TestTwoBuyersOneCopy/atomic (0.11s)
+    --- PASS: TestTwoBuyersOneCopy/forupdate (0.11s)
+    --- PASS: TestTwoBuyersOneCopy/version (0.11s)
+    --- PASS: TestTwoBuyersOneCopy/serializable (0.13s)
 PASS
 ```
 
@@ -892,8 +904,8 @@ T2 updates paperback: ok
 T1 updates paperback: waiting for T2
 T2 updates hardback: ok
 T1 updates paperback: ERROR 40P01: deadlock detected
-DETAIL: Process 325 waits for ShareLock on transaction 953; blocked by process 326.
-Process 326 waits for ShareLock on transaction 952; blocked by process 325.
+DETAIL: Process 328 waits for ShareLock on transaction 960; blocked by process 329.
+Process 329 waits for ShareLock on transaction 959; blocked by process 328.
 T1 rolled back; a caller runs it again from the start
 T2 commit: ok
 ```
@@ -926,10 +938,10 @@ tests -- -test.run OppositeOrders -test.v | brief
 
 <!-- gate: output -->
 ```text
-    db_test.go:279: deadlocks 1, answers 201 and 201; want none, 201, 201
---- FAIL: TestOppositeOrdersDoNotDeadlock (1.14s)
+    db_test.go:295: deadlocks 1, answers 201 and 201; want none, 201, 201
+--- FAIL: TestOppositeOrdersDoNotDeadlock (1.12s)
 FAIL
---- PASS: TestOppositeOrdersDoNotDeadlock (0.14s)
+--- PASS: TestOppositeOrdersDoNotDeadlock (0.11s)
 PASS
 ```
 
@@ -949,7 +961,8 @@ that are each correct on their own can break a rule when they run together.
 The [transaction isolation chapter][iso] of the PostgreSQL 16 manual defines
 the three levels this section compares.
 
-This section runs three small experiments. Each one is a pair of concurrent
+**Deliberate:** this section runs three small experiments that lose an update
+and break a rule. Each one is a pair of concurrent
 transactions, and each runs at three levels. That gives nine outcomes.
 Predict all nine before you run the command.
 
@@ -1048,14 +1061,16 @@ load STRATEGY=serializable BREAK=notify-in-tx | tail -1
 
 <!-- gate: output -->
 ```
-{"committed":2265,"notified":9606,"retried_deadlock":0,"retried_serialization":5057,"retried_version":0}
+{"committed":2268,"notified":9884,"retried_deadlock":0,"retried_serialization":5323,"retried_version":0}
 ```
 
-The run committed 2265 orders and sent 9606 notifications, about four per
-committed order. Each retry sent the confirmation again. The same run
-counted 5057 serialization retries. Send side effects after the commit,
-or write them to an outbox row in the same transaction and send that row
-later, as [Part 13 ch.06][ch1306] does.
+The run committed 2268 orders and sent 9884 notifications. The 5323 retries
+explain at most 5323 of the 7616 extra ones. At least 2293 went out for
+attempts that were not run again, most of them orders then refused as out of
+stock: the confirmation left before the stock was checked, and the rollback
+could not unsend it. Send side effects after the commit, or write them to an
+outbox row in the same transaction and send that row later, as [Part 13
+ch.06][ch1306] does.
 
 **Predict first:** which of the four repairs retries, and how often? The lab
 sends 4000 orders, 32 at a time, through each one. The load drops every 7th
@@ -1068,7 +1083,7 @@ load STRATEGY=$s
 
 <!-- gate: output -->
 ```
-sent 5133 requests for 4000 orders in 6 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
+sent 5133 requests for 4000 orders in 5 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
 orders stored 2259, orders the clients hold 2259, refused as out of stock 1741
 units: stock taken 3000, in order lines 3000, in answers held 3000
 violations: sold beyond the stock 0, lines without stock taken 0, lines no client knows of 0, requests with two answers 0
@@ -1085,29 +1100,29 @@ load STRATEGY=$s
 
 <!-- gate: output -->
 ```
-sent 5379 requests for 4000 orders in 11 s; answers lost on the way: 768; 5xx answers: 211; orders never answered: 0
-orders stored 2267, orders the clients hold 2267, refused as out of stock 1733
+sent 5396 requests for 4000 orders in 9 s; answers lost on the way: 770; 5xx answers: 226; orders never answered: 0
+orders stored 2266, orders the clients hold 2266, refused as out of stock 1734
 units: stock taken 3000, in order lines 3000, in answers held 3000
 violations: sold beyond the stock 0, lines without stock taken 0, lines no client knows of 0, requests with two answers 0
 AUDIT violations=0
-{"committed":2267,"notified":2267,"retried_deadlock":0,"retried_serialization":5156,"retried_version":0}
+{"committed":2266,"notified":2266,"retried_deadlock":0,"retried_serialization":5383,"retried_version":0}
 ```
 
 The four runs, from the same script:
 
 | Repair | Time (one run) | Retries | 5xx answers | Audit |
 |---|---|---|---|---|
-| atomic | about 6 s | 0 | 0 | 0 |
-| forupdate | about 6 s | 0 | 0 | 0 |
-| version | about 8 s | 3024 | 64 | 0 |
-| serializable | about 11 s | 5156 | 211 | 0 |
+| atomic | about 5 s | 0 | 0 | 0 |
+| forupdate | about 5 s | 0 | 0 | 0 |
+| version | about 7 s | 2977 | 50 | 0 |
+| serializable | about 9 s | 5383 | 226 | 0 |
 
 Every repair kept the audit at zero. Every run sold exactly 3000 units and
 never sold beyond the stock. So the difference is cost and visibility, not
 correctness. The atomic and forupdate repairs needed no retries at all. The
-version repair retried 3024 times to commit 2260 orders, and it returned 64
-server errors to clients. The serializable repair retried 5156 times to
-commit 2267 orders, and it returned 211 server errors. A client that sees
+version repair retried 2977 times to commit 2260 orders, and it returned 50
+server errors to clients. The serializable repair retried 5383 times to
+commit 2266 orders, and it returned 226 server errors. A client that sees
 a 5xx must be able to retry the request safely, which needs an idempotency
 key, or the retry can create a second order.
 
@@ -1127,6 +1142,7 @@ explains that a partial unique index enforces uniqueness only among the rows
 that match its predicate.
 
 ```bash
+c -X POST $S/carts -H "Authorization: Bearer $NORTH"
 c -X POST $S/carts -H "Authorization: Bearer $NORTH"
 sql postgres "SELECT indexdef FROM pg_indexes WHERE indexname = 'one_open_cart'"
 ```
@@ -1157,8 +1173,9 @@ The index definition, as PostgreSQL stores it:
 (1 row)
 ```
 
-The second constraint is a `CHECK` on stock. This statement, run directly as
-the superuser with no service in the way, would take stock below zero:
+The second constraint is a `CHECK` on stock. **Deliberate:** this statement,
+run directly as the superuser with no service in the way, would take stock
+below zero:
 
 ```bash
 sql postgres "UPDATE books SET stock = stock - 11 WHERE tenant = 'north' AND id = 1"
@@ -1223,7 +1240,7 @@ c "$S/orders" -H "Authorization: Bearer $NORTH"
 ```
 HTTP/1.1 200 OK
 Content-Type: application/json
-{"orders":[{"id":2,"customer":"bea","created_at":"2026-12-23T20:54:22.481413Z"},{"id":1,"customer":"ana","created_at":"2026-12-23T20:54:22.455892Z"}]}
+{"orders":[{"id":2,"customer":"bea","created_at":"2026-12-23T21:38:49.854461Z"},{"id":1,"customer":"ana","created_at":"2026-12-23T21:38:49.836748Z"}]}
 ```
 
 The response contains order 2, placed by bea, as well as order 1, placed by
@@ -1239,7 +1256,7 @@ c "$S/orders" -H "Authorization: Bearer $NORTH"
 ```
 HTTP/1.1 200 OK
 Content-Type: application/json
-{"orders":[{"id":1,"customer":"ana","created_at":"2026-12-23T20:54:22.455892Z"}]}
+{"orders":[{"id":1,"customer":"ana","created_at":"2026-12-23T21:38:49.836748Z"}]}
 ```
 
 Only order 1 comes back. The policy filters the rows, and the query did not
@@ -1412,14 +1429,11 @@ The version check is the repair. The reader keeps the version it loaded, and
 the cache skips the store when the writer has already committed a newer
 version. A reader that is behind does not put its old value back.
 
-The repair does not make the cache correct everywhere. Three gaps remain.
+The repair does not make the cache correct everywhere. Two gaps remain.
 
 - **Other replicas.** Each process has its own cache. The invalidation reaches
   only the process that committed the order. Every other replica keeps its
   old entry until the 30 s TTL runs out.
-- **Marks lost on restart.** The version marks live in process memory. A
-  restart clears them, so the cache starts with no record of what it has
-  seen.
 - **The window between commit and invalidate.** Between the commit and the
   delete, a reader gets the old value from the cache while the database holds
   the new one. The window is short, but it is not zero.
@@ -1461,35 +1475,35 @@ The broken build, run 1:
 
 <!-- gate: output -->
 ```
-sent 5133 requests for 4000 orders in 7 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
-orders stored 4051, orders the clients hold 3474, refused as out of stock 847
-units: stock taken 2849, in order lines 5294, in answers held 4553
-violations: sold beyond the stock 2294, lines without stock taken 2445, lines no client knows of 741, requests with two answers 321
-AUDIT violations=5801
-{"committed":4051,"notified":4051,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
+sent 5133 requests for 4000 orders in 6 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
+orders stored 4126, orders the clients hold 3544, refused as out of stock 780
+units: stock taken 2837, in order lines 5407, in answers held 4639
+violations: sold beyond the stock 2407, lines without stock taken 2570, lines no client knows of 768, requests with two answers 324
+AUDIT violations=6069
+{"committed":4126,"notified":4126,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
 ```
 
 The repaired build, run 1:
 
 <!-- gate: output -->
 ```
-sent 5133 requests for 4000 orders in 6 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
-orders stored 2260, orders the clients hold 2260, refused as out of stock 1740
+sent 5133 requests for 4000 orders in 5 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
+orders stored 2259, orders the clients hold 2259, refused as out of stock 1741
 units: stock taken 3000, in order lines 3000, in answers held 3000
 violations: sold beyond the stock 0, lines without stock taken 0, lines no client knows of 0, requests with two answers 0
 AUDIT violations=0
-{"committed":2260,"notified":2260,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
+{"committed":2259,"notified":2259,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
 ```
 
 The 5133 requests add up: 4000 orders, 400 sent twice, and 733 retries after
 lost answers. Every order got an answer in both builds, and the broken build
 sent no 5xx.
 
-The three broken runs report an AUDIT count of 5801, 6010 and 5826. The three
+The three broken runs report an AUDIT count of 6069, 6061 and 5944. The three
 repaired runs report 0, 0 and 0. Each AUDIT count is the sum of the four
-violation kinds printed above it. In run 1 that is 2294 + 2445 + 741 + 321,
-which is 5801. The exact broken figure moves between runs because the races
-move. The stored order count went from 4051 to 4118 to 4060. The zero is the
+violation kinds printed above it. In run 1 that is 2407 + 2570 + 768 + 324,
+which is 6069. The exact broken figure moves between runs because the races
+move. The stored order count went from 4126 to 4127 to 4095. The zero is the
 only number that matters.
 
 The four kinds mean this:
@@ -1527,6 +1541,7 @@ echo "without: $f"; tests STOCK_BREAK=$f -- -test.count=3 -test.v | grep -E '^--
 <!-- gate: output -->
 ```
 without: no-key
+      3 --- FAIL: TestKeyReusedByAnotherCustomerIsRefused
       3 --- FAIL: TestKeyReusedForAnotherRequestIsRefused
       3 --- FAIL: TestRetryAfterALostAnswerStoresOneOrder
       3 --- FAIL: TestSameKeyAtTheSameMomentStoresOneOrder
@@ -1591,11 +1606,12 @@ control, so every statement in the transaction sees the same rows
 ([transaction isolation][iso]).
 
 Serializable adds tracking of what each transaction read. It takes predicate
-locks that record those reads and writes. These locks do not block anyone and
-cannot cause a deadlock. When a pattern of reads and writes could not have
-happened in any serial order, PostgreSQL aborts one transaction with
-`40001` ([transaction isolation][iso]). Deadlocks are a separate check: a lock
-that has waited `deadlock_timeout` starts it ([lock settings][locks]).
+locks that record those reads (`SIReadLock` in `pg_locks`), so that a later
+write that would have changed them is noticed. These locks do not block anyone
+and cannot cause a deadlock. When a pattern of reads and writes could not have
+happened in any serial order, PostgreSQL aborts one transaction with `40001`
+([transaction isolation][iso]). Deadlocks are a separate check: a lock that
+has waited `deadlock_timeout` starts it ([lock settings][locks]).
 
 ## Production notes
 
@@ -1643,10 +1659,11 @@ Secure forms only. Fill in the names from your schema.
 
 ```sql
 -- one statement that checks and changes
-UPDATE <table> SET stock = stock - $1 WHERE id = $2 AND stock >= $1;
+UPDATE <table> SET stock = stock - $1
+ WHERE tenant = $2 AND id = $3 AND stock >= $1;
 
 -- when the decision needs a read first: lock, always in one order
-SELECT ... FROM <table> WHERE id = $1 FOR UPDATE;
+SELECT ... FROM <table> WHERE tenant = $1 AND id = $2 FOR UPDATE;
 
 -- claim an idempotency key, first write of the order's transaction
 INSERT INTO <keys> (tenant, key, body_hash) VALUES ($1, $2, $3)
@@ -1657,6 +1674,9 @@ SELECT set_config('app.tenant', $1, true);
 
 ALTER TABLE <table> ENABLE ROW LEVEL SECURITY;
 ALTER TABLE <table> FORCE ROW LEVEL SECURITY;
+CREATE POLICY by_tenant ON <table>
+    USING (tenant = current_setting('app.tenant', true))
+    WITH CHECK (tenant = current_setting('app.tenant', true));
 ```
 
 Checklist:
@@ -1715,6 +1735,8 @@ Write a transfer of copies between two warehouses as one SQL function,
 (nothing moves). The starter is [`rebuild/transfer.sql`][transfer], and it
 fails the check. Acceptance checks, all made by [`check.sh`][check]:
 
+- called one at a time, it answers `done`, `repeat` and `insufficient`, and
+  the first call moves the copy
 - all 1,600 calls, from 16 sessions, succeed within 5 tries each, so no
   deadlock or serialization failure is left unhandled
 - no request is applied twice, so a transfer is safe to repeat
@@ -1726,6 +1748,13 @@ seconds.
 
 ```bash
 bash full-guide/examples/services/stock/rebuild/check.sh
+```
+
+When you are done, remove what `LAB_KEEP=1` kept:
+
+```bash
+docker rm -f p20-02-db; docker volume rm p20-02-data
+docker network rm p20-02-net; docker rmi p20-02-stock p20-02-build
 ```
 
 In the recorded run the starter failed and the sealed answer passed. The
@@ -1740,12 +1769,12 @@ bash "$SRC/rebuild/check.sh" "$work/answer"; echo "exit=$?"
 
 <!-- gate: output -->
 ```text
-number of transactions actually processed: 1325/1600
-number of failed transactions: 275 (17.188%)
+number of transactions actually processed: 1324/1600
+number of failed transactions: 276 (17.250%)
 number of serialization failures: 0 (0.000%)
-number of deadlock failures: 275 (17.188%)
-number of transactions retried: 387 (24.188%)
-calls that ran: 1325 of 1600; calls that failed: 275; requests applied twice: 0; stock rows that do not match the transfers: 5
+number of deadlock failures: 276 (17.250%)
+number of transactions retried: 399 (24.938%)
+calls that ran: 1324 of 1600; calls that failed: 276; requests applied twice: 2; stock rows that do not match the transfers: 6
 FAIL
 exit=1
 number of transactions actually processed: 1600/1600
@@ -1770,7 +1799,7 @@ exit=0
 [transcript]: ../examples/security-lab/evidence/20-02.txt
 [transfer]: ../examples/services/stock/rebuild/transfer.sql
 [check]: ../examples/services/stock/rebuild/check.sh
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51434746105
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51443492910
 [ver]: https://www.postgresql.org/support/versioning/
 [iso]: https://www.postgresql.org/docs/16/transaction-iso.html
 [explicit]: https://www.postgresql.org/docs/16/explicit-locking.html

@@ -95,8 +95,13 @@ type answer struct {
 // send makes one request. It runs in other goroutines too, so it reports a
 // failure instead of stopping the test.
 func (h *harness) send(method, path, tenant, key, body string) answer {
+	return h.sendAs(goodClaims(tenant), method, path, key, body)
+}
+
+// sendAs is send with the claims of the token chosen by the caller.
+func (h *harness) sendAs(claims jwt.MapClaims, method, path, key, body string) answer {
 	req, _ := http.NewRequest(method, h.url+path, strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+h.sign(goodClaims(tenant)))
+	req.Header.Set("Authorization", "Bearer "+h.sign(claims))
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
 	}
@@ -190,6 +195,17 @@ func TestKeyReusedForAnotherRequestIsRefused(t *testing.T) {
 	h := start(t, nil)
 	h.order("north", "k1", oneCopy)
 	got := h.order("north", "k1", `{"lines":[{"book_id":2,"qty":1}]}`)
+	if got.status != 422 || h.orders() != 1 {
+		t.Errorf("got %v with %d orders, want 422 and 1", got, h.orders())
+	}
+}
+
+func TestKeyReusedByAnotherCustomerIsRefused(t *testing.T) {
+	h := start(t, nil)
+	h.order("north", "k1", oneCopy) // as ana
+	ben := goodClaims("north")
+	ben["sub"] = "ben"
+	got := h.sendAs(ben, "POST", "/orders", "k1", oneCopy)
 	if got.status != 422 || h.orders() != 1 {
 		t.Errorf("got %v with %d orders, want 422 and 1", got, h.orders())
 	}
@@ -307,16 +323,19 @@ func TestPagesDoNotRepeatOrSkip(t *testing.T) {
 	for _, k := range []string{"a", "b", "c", "d", "e"} {
 		h.order("north", k, oneCopy)
 	}
+	// One time for all rows, so that only the id can put them in order.
+	h.int(`WITH u AS (UPDATE orders SET created_at = now() RETURNING 1) SELECT count(*) FROM u`)
 	p, err := h.srv.page(context.Background(), "north", cursor{Created: time.UnixMicro(maxMicro), ID: 1<<63 - 1}, 2)
-	seen := map[int64]bool{}
+	seen, rows := map[int64]bool{}, 0
 	for {
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, o := range p.Orders {
 			seen[o.ID] = true
+			rows++
 		}
-		if p.Next == "" {
+		if p.Next == "" || rows > 5 { // a page that repeats rows may not end
 			break
 		}
 		c, derr := decodeCursor(p.Next)
@@ -325,8 +344,8 @@ func TestPagesDoNotRepeatOrSkip(t *testing.T) {
 		}
 		p, err = h.srv.page(context.Background(), "north", c, 2)
 	}
-	if len(seen) != 5 {
-		t.Errorf("saw %d of 5 orders", len(seen))
+	if len(seen) != 5 || rows != 5 {
+		t.Errorf("saw %d of 5 orders in %d rows", len(seen), rows)
 	}
 	if got := h.send("GET", "/orders?cursor=nonsense", "north", "", ""); got.status != 400 {
 		t.Errorf("bad cursor: %v", got)
