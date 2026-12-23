@@ -1216,6 +1216,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Heavy labs in Parts 05 and 06 (05.05, 05.07, 05.08, 06.01, 06.04) run for real on a three-node kind cluster, with captured output in place of the not-run labels, and the catalog, storefront and payments-worker spreads honour node taints (`nodeTaintsPolicy: Honor`).
 
 ### Fixed
+- Chapter 12.08 section 4 no longer says the Part 12 pieces ran as one
+  platform. No run of that sequence is recorded, so the section is now labelled
+  not run.
 - `labs/07-08.sh` runs to the end again. The buildah and skopeo digests it
   pinned are gone from quay.io, because the publisher rebuilds those version
   tags daily. It now pins the publisher's `-immutable` tags by digest, and

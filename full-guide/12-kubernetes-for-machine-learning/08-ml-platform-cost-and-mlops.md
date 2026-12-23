@@ -31,7 +31,7 @@
 > is meant to create a new ML project namespace + Kueue queue + Argo WorkflowTemplate
 > scaffold: cross-ref to [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md)
 > and [`examples/bookstore/platform/`](../examples/bookstore/platform/));
-> the **capstone exercise** end-to-end on kind; an honest **"what we did
+> the **capstone exercise** end-to-end on kind (not run); an honest **"what we did
 > not build"** list (DVC/LakeFS, Feast/Tecton, Alibi-Explain, FedML, mesh
 > for inference, multi-cluster training), closing Part 12 and the through-
 > line of the whole guide.
@@ -75,8 +75,8 @@ three jobs at once:
    *assembles* them into a FinOps story and points at OpenCost/Kubecost
    for the visibility layer.
 3. **It closes the loop honestly.** The Bookstore now has every
-   chapter's slice. The capstone exercise composes them into one
-   end-to-end run on kind, and then names, with deliberate honesty,
+   chapter's slice. The capstone exercise puts them in one
+   end-to-end sequence for kind (not run), and then names, with deliberate honesty,
    the **things this guide did not build** (data versioning, feature
    stores, explainability platforms, federated learning, ML-aware
    service mesh, multi-cluster training topologies). The point is not
@@ -1633,11 +1633,12 @@ change). The chapter calls this out **without** mutating the existing
 `ml/pipeline/recommender-workflow.yaml`: the swap is a deliberate next
 step that the platform team would land as a separate PR.
 
-### 4. The capstone exercise: the Bookstore ML platform end-to-end on kind
+### 4. The capstone exercise: the Bookstore ML platform end-to-end on kind (not run)
 
-Compose every piece the guide built, in one sequence, against a kind
-cluster. Each step has appeared in the chapters individually; this is
-the **first time they run as one platform**.
+**Not run.** There is no recorded run of this sequence, and the lab header
+above covers sections 1 to 3 only. The steps put the pieces from the
+chapters in one order against a kind cluster. Treat them as a plan to try,
+not as a tested result.
 
 ```sh
 # A. Cluster + namespace (the cluster from Part 00 ch.07)
@@ -1699,8 +1700,8 @@ kubectl get configmap -n bookstore-ml \
   -l app.kubernetes.io/component=recommender-model-registry
 ```
 
-That sequence is the **L2 Bookstore ML platform**, running on kind, with
-every layer the guide built. Add **cost visibility** by installing
+That sequence is the design of the **L2 Bookstore ML platform** on kind,
+with a step for each layer the guide built. Add **cost visibility** by installing
 OpenCost (step 1 of this chapter); add **scale-to-zero serving** by
 installing KServe + Knative ([ch.06](06-model-serving-and-inference.md))
 and switching to `recommender-inferenceservice.yaml`; add **GitOps** by
