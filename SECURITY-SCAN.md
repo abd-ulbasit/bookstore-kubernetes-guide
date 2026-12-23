@@ -436,8 +436,8 @@ findings.
 | Severity | Findings | Status |
 |---|---|---|
 | CRITICAL (16) | `AWS-0040` x5, `AWS-0041` x5, `AWS-0104` x6 | Accepted (2.1) |
-| MEDIUM (9) | `AWS-0178` x6, `AWS-0342`, `GCP-0059`, `GCP-0076` | Accepted, except `GCP-0076` (2.2) |
-| LOW (5) | `AWS-0089`, `AZU-0067`, `GCP-0029`, `GCP-0054`, `GCP-0075` | The first two accepted (2.2) |
+| MEDIUM (9) | `AWS-0178` x6, `AWS-0342`, `GCP-0059`, `GCP-0076` | Accepted; `GCP-0076` fixed since (2.2) |
+| LOW (5) | `AWS-0089`, `AZU-0067`, `GCP-0029`, `GCP-0054`, `GCP-0075` | The first two accepted, the three GCP fixed since (2.2) |
 
 The `terraform-account-baseline` tree has none.
 
@@ -470,9 +470,17 @@ Still open, not fixed and not accepted:
 - The 10.09 authoring module has no flow log input, so `AWS-0178` on it has
   no production path. Adding one changes the module the 10.09 lab records.
   The `AWS-0178` registry entry covers the path and says this.
-- `GCP-0029`, `GCP-0054`, `GCP-0075` and `GCP-0076` in `examples/gke`. 10.11
-  prints them as recorded scan output, so changing the tree needs that lab to
-  be run again. `GCP-0029` and `GCP-0076` (subnet flow logs) have a small fix.
+
+Fixed on 2026-12-23:
+
+- `GCP-0029` and `GCP-0076` in `examples/gke`: the subnetwork has a
+  `log_config` block (10 percent sampling, 10-minute aggregation) behind
+  `enable_flow_logs`, on by default and billed per GiB.
+- `GCP-0075`: the subnetwork states `private_ip_google_access = true`.
+- `GCP-0054`: both node pools state `image_type = "COS_CONTAINERD"`.
+
+10.11 keeps the earlier scan as recorded and adds one after step 7, on both
+versions of the root. Nothing was applied to a project.
 
 None of the Terraform is applied: no cluster is created on AWS or GCP (ADR
 0009). The trees are validated (`terraform validate`, `fmt`) and scanned, and

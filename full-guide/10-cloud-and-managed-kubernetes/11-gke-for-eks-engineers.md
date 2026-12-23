@@ -67,7 +67,9 @@ the seventh run of the script:
 - `terraform test` ran nine times against the mock provider. With a planted
   regression, eight passed and one failed.
 - Trivy 0.76.1 reported five findings on the root, and four with
-  `private_nodes = true`.
+  `private_nodes = true`. The root has changed since. A later, shorter run
+  ([after step 7](#after-step-7-four-of-the-findings-fixed)) scans both
+  versions.
 - The `cilium` GatewayClass was Accepted, and Hubble showed a denied client
   as DROPPED and an allowed client as FORWARDED.
 
@@ -156,7 +158,7 @@ to this subject are listed here.
 |---|---|---|
 | A privileged or host-namespace workload is admitted | Autopilot refuses privileged containers and host namespaces by default. It does not enforce non-root or privilege-escalation prevention, so the baseline still applies. The lab approximates five of its rules in a ValidatingAdmissionPolicy and labels that as an approximation | [05.02]; [the approximation](#an-approximation-on-kind-and-what-it-cannot-check) |
 | A node service account holds project-wide rights | A dedicated node service account, with its own IAM members, defined in the root and checked by `terraform test` | [10.03]; [10.07] |
-| The control plane or nodes are reachable from the internet | Authorized networks that leave out Google Cloud public addresses, which a `terraform test` run asserts, and private nodes, switched on with the root's `private_nodes` variable. A private node gets no external IP, and Cloud NAT gives it outbound access. The Trivy run reports four findings with it on, against five without | [10.04]; [private nodes and Cloud NAT](#private-nodes-and-cloud-nat) |
+| The control plane or nodes are reachable from the internet | Authorized networks that leave out Google Cloud public addresses, which a `terraform test` run asserts, and private nodes, switched on with the root's `private_nodes` variable. A private node gets no external IP, and Cloud NAT gives it outbound access. The recorded Trivy run reports four findings with it on, against five without, and [the root has since fixed four](#after-step-7-four-of-the-findings-fixed) | [10.04]; [private nodes and Cloud NAT](#private-nodes-and-cloud-nat) |
 | A forced upgrade removes an API that a workload still uses | A release channel, a recurring maintenance window, and exclusions with a "No minor upgrades" or "No minor or node upgrades" scope. Most control plane repairs and Compute Engine maintenance ignore these settings | [14.02]; [19.07]; [channels and exclusions](#release-channels-maintenance-windows-and-node-upgrades) |
 | An unsigned or unreviewed image is deployed | Binary Authorization with an attestation requirement, tried first in dry-run mode. Break-glass use is logged in Cloud Audit Logs. Cited, not run here | [05.03]; [05.07]; [15.03]; [Binary Authorization](#binary-authorization-against-kyverno) |
 | A policy decision that nobody can see, such as an allowed or denied flow | Network policy logging with Dataplane V2, which writes `policy-action` records to Cloud Logging. Compare them with a Hubble verdict on the same flow | [02.06]; [Hubble beside the policy log](#dataplane-v2-policy-logging-beside-hubble) |
@@ -731,10 +733,12 @@ gateway with `AUTO_ONLY` address allocation exists ([step
 3](#step-3-nine-runs)).
 Trivy reports GCP-0059, "Clusters should be set to private", on the default
 root and not with `private_nodes = true` ([step 6](#step-6-trivy-on-the-root)
-and [step 7](#step-7-the-same-scan-with-private-nodes)). Four findings remain
-with it on, among them GCP-0075 about Private Google Access, which step 7
-discusses. These checks read configuration. They do not show a private
-cluster working, and no node pulled an image through the NAT.
+and [step 7](#step-7-the-same-scan-with-private-nodes)). Four other findings
+remained with it on in that run, among them GCP-0075 about Private Google
+Access, which step 7 discusses, and the root has [since fixed
+them](#after-step-7-four-of-the-findings-fixed). These checks read
+configuration. They do not show a private cluster working, and no node pulled
+an image through the NAT.
 
 Cloud NAT is billed three ways. These are the prices on the
 [NAT pricing][natp] page, which shows no update date:
@@ -1093,6 +1097,12 @@ that step 8 creates goes into that file and not into your default kubeconfig,
 and check that `kubectl config current-context` prints `kind-p10-11-c`. Several of the steps create
 cluster-scoped objects in whatever context is current.
 
+Steps 2 to 7 are recorded on the GKE root as it was at commit `9fd08a7`, and
+the script reads that version from git history, not from your checkout. On a
+shallow checkout it makes a blobless clone of this repository to get it. The
+root has changed since: [after step
+7](#after-step-7-four-of-the-findings-fixed) records the change.
+
 The lab has two parts. Part A, steps 1 to 7, checks the GKE root's settings
 without a Google account: it runs the root's `terraform test` suite against a
 mock provider, plants a regression to see the suite fail, and scans the root
@@ -1126,6 +1136,13 @@ The versions in this run:
 - kubectl v1.37.2, Helm v3.22.1, Cilium 1.20.6, Gateway API CRDs v1.6.3 and
   the Hubble CLI v1.20.6.
 - agnhost 2.56 and curl 8.22.0, both pinned by digest.
+
+Steps 7a to 7f come from a second script,
+[labs/10-11-scan-fix.sh][lab-fix], recorded on 2026-12-23 on a runner with no
+cluster ([run 51210258650][run-fix]). It uses the same Terraform and Trivy
+pins. After `labs/10-11.sh` was changed to read the old root from history, it
+was run again, and its output for steps 1 to 7 was identical to the committed
+transcript ([run 51210289620][run-again]).
 
 The run was recorded on a GitHub-hosted runner with 4 vCPU and about 16 GiB of
 memory. It is the seventh run of this lab: [run 50863842721][run]. It made 26
@@ -1186,12 +1203,12 @@ hubble v1.20.6@HEAD-f88b0fe compiled with go1.27.4 on linux/amd64
 ```
 
 The Terraform binary is the one
-[10.07](07-iac-scanning-and-cloud-iam-guardrails.md) pins. The root you test is
-[the GKE root](../examples/gke/terraform/), and its suite is
-[`tests/gke.tftest.hcl`][suite], added with this chapter. The repository's CI
-runs `fmt` and `validate` on that root with Terraform 1.14.8 and does not run
-`terraform test`; the lab does. The file passes `terraform fmt -check` and uses
-nothing newer than Terraform 1.7.
+[10.07](07-iac-scanning-and-cloud-iam-guardrails.md) pins. The root you test
+is [the GKE root](../examples/gke/terraform/) as it was at commit `9fd08a7`,
+and its suite is [`tests/gke.tftest.hcl`][suite], added with this chapter. The
+repository's CI runs `fmt` and `validate` on that root with Terraform 1.14.8
+and does not run `terraform test`; the lab does. The file passes `terraform
+fmt -check` and uses nothing newer than Terraform 1.7.
 
 ### Step 2: the root and its lock file
 
@@ -1217,8 +1234,8 @@ provider "registry.terraform.io/hashicorp/google" {
 Terraform has been successfully initialized!
 ```
 
-The suite is one file, shown whole below. It is an ordinary `.tftest.hcl`
-file, and each `run` block is one test.
+The suite is one file, shown whole below as it was at commit `9fd08a7`. It is
+an ordinary `.tftest.hcl` file, and each `run` block is one test.
 
 ```hcl
 # Offline tests for the GKE root in this directory. Run them with
@@ -1608,13 +1625,102 @@ the finding the root's variable controls, and the scan confirms it. The
 `private.tfvars` file is read with `--tf-vars`, which Trivy 0.76.1 supports.
 
 GCP-0075 does not go away, and it is worth a second look. The scanner reads
-the subnetwork resource, where the root does not set the option. Google's
+the subnetwork resource, where the root at that commit did not set the
+option. Google's
 [private clusters page][private] (dated 2026-12-18 when first read, and
 2026-12-21 when read again) says Private Google Access
 is enabled automatically when a cluster is created, unless Shared VPC is
 used. So the finding is the scanner reading Terraform, and it may not describe
 the running subnetwork. This run cannot say which is right. Check the real
 setting on a cluster you create before you accept or act on GCP-0075.
+
+### After step 7: four of the findings fixed
+
+Recorded later, by [labs/10-11-scan-fix.sh][lab-fix], on the same Trivy
+0.76.1. In the output, `scan old` and `scan new` are the command of step 6 run
+on a copy of the root from commit `9fd08a7` and on a copy of the current one.
+The old copy gives step 6's five findings:
+
+<!-- gate: output -->
+```
+9fd08a7 2026-12-22
+GCP-0029 LOW google_compute_subnetwork.lab: VPC flow logs should be enabled for all subnetworks
+GCP-0054 LOW google_container_node_pool.primary: Ensure Container-Optimized OS (cos) is used for Kubernetes E
+GCP-0059 MEDIUM google_container_cluster.lab: Clusters should be set to private
+GCP-0075 LOW google_compute_subnetwork.lab: Google Compute Subnetwork with Private Google Access Disable
+GCP-0076 MEDIUM google_compute_subnetwork.lab: Google Compute Subnetwork Logging Disabled
+```
+
+These are the lines the change adds to `main.tf` and `gpu.tf`, comments left
+out, and the variable that controls flow logs:
+
+<!-- gate: output -->
+```
++  private_ip_google_access = true
++  dynamic "log_config" {
++    for_each = var.enable_flow_logs ? [1] : []
++    content {
++      aggregation_interval = "INTERVAL_10_MIN"
++      flow_sampling        = 0.1
++    }
++  }
++    image_type = "COS_CONTAINERD"
++    image_type   = "COS_CONTAINERD" # as in main.tf
+variable "enable_flow_logs" {
+  type        = bool
+  default     = true
+```
+
+- **Private Google Access** (GCP-0075) lets a VM with no external IP reach
+  Google APIs, and has no effect on a VM that has one ([Private Google
+  Access][pga]). The provider argument is optional and computed: left unset,
+  Terraform keeps whatever Google has. Setting it makes the file say what runs.
+- **The node image** (GCP-0054) is also optional and computed. Google calls
+  `cos_containerd` the recommended image ([node images][nodeimg]), and without
+  an image type the server picks one ([gcloud reference][npcreate]). The file
+  now names it.
+- **Flow logs** (GCP-0029 and GCP-0076) keep 10 percent of log entries,
+  aggregated over 10 minutes. The provider's defaults are 50 percent and 5
+  seconds. Trivy passes any `log_config` block and does not read the rate.
+
+The same scan on the current root leaves one accepted finding, public nodes,
+and the run found none with `private_nodes = true`:
+
+<!-- gate: output -->
+```
+GCP-0059 MEDIUM google_container_cluster.lab: Clusters should be set to private
+```
+
+With `enable_flow_logs = false` (deliberate), both logging findings return:
+
+<!-- gate: output -->
+```
+GCP-0029 LOW google_compute_subnetwork.lab: VPC flow logs should be enabled for all subnetworks
+GCP-0059 MEDIUM google_container_cluster.lab: Clusters should be set to private
+GCP-0076 MEDIUM google_compute_subnetwork.lab: Google Compute Subnetwork Logging Disabled
+```
+
+The suite has two new runs for these settings, and the GPU pool run now checks
+its image. All pass against the mock provider:
+
+<!-- gate: output -->
+```
+Success! 11 passed, 0 failed.
+exit=0
+```
+
+Flow logs cost money. Google lists VPC Flow Logs at $0.25 per GiB for the
+first 10,240 GiB a month ([VPC pricing][vpcprice]) and vended network log
+storage at $0.25 per GiB with no free allotment ([Logging pricing][sp]). The
+Logging page says the generation charge is waived when the logs go to Cloud
+Logging. The VPC page says it applies to every destination. Plan for up to
+$0.50 per GiB until your bill shows which: a made-up 10 GiB a month would be
+$2.50 to $5.00. The lab's real volume was not measured.
+
+Decide before the subnet exists. In the 6.50.0 provider source, removing
+`log_config` from a subnet that already logs is ignored as a difference, so
+`enable_flow_logs = false` does not switch the logs off there. That was read,
+not run, as was everything about a real subnet or node.
 
 ### Part B, step 8: a one-node cluster with no CNI
 
@@ -2305,10 +2411,15 @@ this chapter links and does not repeat.
   YAML reference][baypol] (2026-12-10), [break-glass][bagl] (2026-12-10) and
   [creating a cluster][bacl] (2026-12-11). Continuous validation's Sigstore
   check is from [its own page][bacv] (2026-12-11).
+- **The settings added after step 7 on a real project.** Flow log records,
+  volume and charges, turning the logs off on an existing subnet, Private
+  Google Access from a private node, and the node image of a created pool.
+  Nothing was applied.
 - **Applying `examples/gke/terraform`.** The mock provider shows that the
   configuration produces the settings, not that GKE accepts them, and a
   nonsense machine type passed. The root was applied on 2026-09-03 (L1), and
-  [examples/gke/README.md][l1] lists what broke.
+  [examples/gke/README.md][l1] lists what broke. That predates the settings
+  added after step 7.
 - **A private cluster with Cloud NAT on a real cluster.** Only the
   configuration (`private_cluster_config`, the node pool's `network_config`,
   the router and NAT resources) is tested offline, and Trivy's GCP-0059 clears.
@@ -2466,6 +2577,9 @@ Secure forms only. Every GKE row is cited, not run.
 | Logging | `SYSTEM_COMPONENTS`, then filters | [About logs][logs] |
 | Binary Authorization | `DRYRUN_AUDIT_LOG_ONLY` first | [Policy YAML][baypol] |
 | Gateway policy | In the Gateway's IaC, in the target's namespace | [Gateway resources][gwcfg] |
+| Private Google Access | `private_ip_google_access = true` on the subnet | [Private Google Access][pga] |
+| VPC Flow Logs | A `log_config` block, sampled and priced before apply | [Flow logs][flowlogs] |
+| Node image | `image_type = "COS_CONTAINERD"` | [Node images][nodeimg] |
 
 The skeleton of a ValidatingAdmissionPolicy rule, as the lab writes it. The
 whole policy is in [the
@@ -2649,6 +2763,9 @@ Checked 2026-12-21. The Google pages are listed with their dates under
 - [Cilium Gateway API][cilgw], [Hubble setup][hubble] and
   [Cilium ingress and network policy][cilingr].
 - [ValidatingAdmissionPolicy][vap], stable since Kubernetes 1.30.
+- [VPC Flow Logs][flowlogs] (2026-12-21), [Private Google Access][pga]
+  (2026-12-10) and [node images][nodeimg] (2026-12-16), read on 2026-12-23
+  with the two pricing pages above.
 - Part 10, [10.01](01-managed-kubernetes-model.md) to
   [10.07](07-iac-scanning-and-cloud-iam-guardrails.md).
 - Part 05, [05.07](../05-security/07-admission-control-and-policy-as-code.md).
@@ -2739,6 +2856,14 @@ Checked 2026-12-21. The Google pages are listed with their dates under
 [bacv]: https://docs.cloud.google.com/binary-authorization/docs/cv-sigstore-check
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50863842721
 [suite]: ../examples/gke/terraform/tests/gke.tftest.hcl
+[lab-fix]: ../examples/security-lab/labs/10-11-scan-fix.sh
+[run-fix]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51210258650
+[run-again]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51210289620
+[pga]: https://docs.cloud.google.com/vpc/docs/private-google-access
+[flowlogs]: https://docs.cloud.google.com/vpc/docs/flow-logs
+[nodeimg]: https://docs.cloud.google.com/kubernetes-engine/docs/concepts/node-images
+[npcreate]: https://docs.cloud.google.com/sdk/gcloud/reference/container/node-pools/create
+[vpcprice]: https://cloud.google.com/vpc/pricing
 [tftest]: https://developer.hashicorp.com/terraform/language/tests
 [p10-07-p3]: 07-iac-scanning-and-cloud-iam-guardrails.md#part-3-terraform-test-with-a-mock-provider
 [private]: https://docs.cloud.google.com/kubernetes-engine/docs/how-to/private-clusters
