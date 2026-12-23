@@ -60,7 +60,9 @@ BH_IMG=quay.io/buildah/stable:v1.46.1@sha256:c2d5903f5953138b5eb527af05cf15bedc1
 KN_IMG=ghcr.io/kaniko-build/dist/chainguard-forks-kaniko/executor:v1.25.25@sha256:26c094ce6def5cd53714ed0be8bd2d0130288f4ab1fd9fce88fb4703ee8cf32c
 SK_IMG=quay.io/skopeo/stable:v1.25.1@sha256:8c6726c8cf7c793727c2924b3907e9b6c5b05f4ca7305117b5f602cf99e9210e
 QEMU_IMG=tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
-KO_BASE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+# The base the catalog Dockerfile ends on. The recording in evidence/07-08.txt
+# used static-debian12 at sha256:afa5c872...; 07-08-base-bump.sh records the move.
+KO_BASE=gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 BB_DIGEST=sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662     # busybox
 RD_DIGEST=sha256:b6b6e3dc0c0952737748e55d5d885272840c7e42ba41ab1d5489f693419882f5     # redis:7
 CRANE_V=0.22.1 KO_V=0.19.2
