@@ -5,7 +5,7 @@
 > caller it cannot name, and a contract change that reuses a field number is
 > caught before it ships.
 
-**Estimated time:** the recorded lab run took 560 seconds, plus reading
+**Estimated time:** the recorded lab run took 547 seconds, plus reading
 
 **Tier:** A. Steps 1 to 15 need no cluster; step 16 uses kind. Run it only
 against machines and clusters you own.
@@ -80,7 +80,7 @@ cannot tell them apart ([proto3 guide][proto3]).
 | A valid caller asks for more than it may | Identity read from the one URI SAN, mapped to allowed RPCs, denied by default | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) for least-privilege RBAC |
 | A stolen or expired certificate on a long stream | A maximum stream age, so the client reconnects with a fresh certificate | [Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md) for connection age and GOAWAY |
 | A schema change corrupts data for old readers | Field numbers never reused; `reserved` blocks them; `buf breaking` runs first | [proto3 guide][proto3]; [buf breaking](https://buf.build/docs/breaking/) |
-| One slow reader holds memory for every reader | A bounded queue per subscriber, measured with a reader that stops | [Part 19 ch.02](../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md) for memory limits |
+| One slow reader holds memory for every reader | A bounded queue per live subscriber, measured with a reader that stops; a resume backlog is bounded only by `-history` | [Part 19 ch.02](../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md) for memory limits |
 | A shutdown hangs on an open watch | A deadline on the graceful stop, and a client that resumes with its token | [Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md) for lifecycle |
 | A client pings too often | Server keepalive enforcement with a minimum ping interval | [Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md) |
 | Reflection exposes the schema to any dialer | Reflection off unless a flag turns it on | [server reflection](https://github.com/grpc/grpc/blob/master/doc/server-reflection.md) |
@@ -137,7 +137,7 @@ flowchart LR
     P -->|unbounded| U[append, no limit]
     P -->|latest| L[drop the waiting one for this book, append]
     P -->|end| E{under the limit?}
-    E -->|yes| U
+    E -->|yes| A[append]
     E -->|no| X[drop the queue, end the stream]
     P -->|lockstep| K[no queue: send under the lock]
 ```
@@ -162,7 +162,7 @@ and the recorded run is [the transcript][transcript].
   ([run][run]). The transcript's header says "kind cluster of 0 nodes"; that
   is the recorder's wording, and only step 16 makes a cluster.
 - **Footprint in that run:** the server's Go heap stayed under 8 MiB in step
-  11, and the kind node used 571 MiB.
+  11, and the kind node used 572 MiB.
 - **Run it:** from the repository root, run
   `full-guide/examples/security-lab/labs/20-04.sh`. To run some steps, set
   `LAB_ONLY`, for example `LAB_ONLY="3 4"`. It was recorded on linux/amd64.
@@ -222,6 +222,19 @@ package bookstore.stockwatch.v1;
 
 // ...
 
+service StockWatch {
+  // ...
+  rpc GetStock(GetStockRequest) returns (GetStockResponse);
+  // ...
+  rpc WatchStock(WatchStockRequest) returns (stream WatchStockResponse);
+}
+
+// ...
+enum Availability {
+  AVAILABILITY_UNSPECIFIED = 0;
+  // ...
+}
+
 message Stock {
   // ...
   optional int32 quantity = 2;
@@ -229,13 +242,27 @@ message Stock {
   reserved 4;
   reserved "price_cents";
   // ...
+  uint64 revision = 5;
+  // ...
+}
+
+// ...
+
+message WatchStockRequest {
+  // ...
+  string resume_token = 2;
+}
+
+message WatchStockResponse {
+  // ...
+  string resume_token = 2;
 }
 ```
 
 - **Numbers are the contract.** A used number is never used again for a
   different field. `reserved` blocks a number and a name.
-- **`optional` means presence.** Step 4 shows it: an old server prints
-  `quantity=not-counted` for a book with no count.
+- **`optional` means presence.** Step 4 shows it: against the old
+  server the client prints `quantity=not-counted` for a book with no count.
 - **Zero is a name for unset.** `AVAILABILITY_UNSPECIFIED` is the first value
   of the availability enum, so a book with no availability reads as
   `UNSPECIFIED`.
@@ -272,11 +299,11 @@ go: downloading go.uber.org/goleak v1.3.0
 vet ok
 # ...
 staticcheck ok
-ok      github.com/bookstore/services/stockwatch    5.910s
+ok      github.com/bookstore/services/stockwatch    11.428s
 # ...
-fuzz: elapsed: 10s, execs: 148593 (13127/sec), new interesting: 19 (total: 24)
+fuzz: elapsed: 10s, execs: 147993 (13941/sec), new interesting: 16 (total: 21)
 PASS
-ok      github.com/bookstore/services/stockwatch    10.122s
+ok      github.com/bookstore/services/stockwatch    10.111s
 ```
 
 #### Step 2: lint, and generated code that is current
@@ -334,7 +361,6 @@ grpcurl -cacert "$C/ca.crt" -cert "$C/storefront.crt" -key "$C/storefront.key" -
 
 <!-- gate: output -->
 ```text
-# ...
 book-001 quantity=21 IN_STOCK revision=1
 {
   "stock": {
@@ -342,15 +368,17 @@ book-001 quantity=21 IN_STOCK revision=1
     "quantity": 21,
     "availability": "AVAILABILITY_IN_STOCK",
     "revision": "1",
-    "changedAt": "2026-12-23T20:56:43.687151340Z",
+    "changedAt": "2026-12-23T21:58:56.125608437Z",
     "warehouse": "north"
   }
 }
 ```
 
-The client prints the stock line it knows. The JSON the server returns for the
-same book has the new field, which the old client does not print. A client
-that ignores fields it does not know about is safe to ship first.
+The old client prints the fields it knows and ignores `warehouse`. grpcurl has
+the new `.proto`, so it can name the field; the bytes from the server are the
+same kind for both. Adding a field is safe to ship on the server first,
+because old binary clients skip numbers they do not know. A ProtoJSON client
+may reject the unknown field instead (see [Cited, not run](#cited-not-run)).
 
 The second change is the dangerous one. Step 4 is deliberate: `quantity` moves
 to number 7, and number 2 becomes `reorder_level`. Before you run it, write
@@ -416,9 +444,9 @@ reads number 7 and prints 21.
 book-001 quantity=21 IN_STOCK revision=1
 ```
 
-A reused number is worse than a missing field. A missing field prints nothing,
-and the reader notices. A reused number prints a plausible value, and the
-reader trusts it.
+A reused number is worse than a missing field. A missing `optional` field can
+be detected: the client prints `not-counted`. A reused number arrives as a
+plausible value, and nothing can detect it.
 
 ### Step 5: a check that refuses the change
 
@@ -446,7 +474,7 @@ changes, through the lab's `breaking` helper.
 
 ```bash
 for category in WIRE WIRE_JSON; do breaking reuse $category; echo "reused number, $category: exit=$?"; done
-for category in WIRE_JSON FILE; do breaking rename $category; echo "renamed request message, $category: exit=$?"; done
+for category in WIRE WIRE_JSON FILE; do breaking move $category; echo "enum moved to another file, $category: exit=$?"; done
 ```
 
 <!-- gate: output -->
@@ -455,25 +483,29 @@ reused number, WIRE: exit=0
 stockwatch.proto:32:3:Field "2" with name "reorder_level" on message "Stock" changed option "json_name" from "quantity" to "reorderLevel".
 stockwatch.proto:32:18:Field "2" on message "Stock" changed name from "quantity" to "reorder_level".
 reused number, WIRE_JSON: exit=100
-stockwatch.proto:14:16:RPC "GetStock" on service "StockWatch" changed request type from "bookstore.stockwatch.v1.GetStockRequest" to "bookstore.stockwatch.v1.LookupRequest".
-renamed request message, WIRE_JSON: exit=100
-stockwatch.proto:1:1:Previously present message "GetStockRequest" was deleted from file.
-stockwatch.proto:14:16:RPC "GetStock" on service "StockWatch" changed request type from "bookstore.stockwatch.v1.GetStockRequest" to "bookstore.stockwatch.v1.LookupRequest".
-renamed request message, FILE: exit=100
+enum moved to another file, WIRE: exit=0
+enum moved to another file, WIRE_JSON: exit=0
+stockwatch.proto:1:1:Previously present enum "Availability" was deleted from file.
+enum moved to another file, FILE: exit=100
 ```
 
-| Category | Reused number | Renamed request message |
+The second change, `move`, puts `enum Availability` into a second `.proto`
+file of the same package and imports it. No number, name or type changes.
+
+| Category | Reused number | Enum moved to another file |
 |---|---|---|
-| `WIRE` | passes (exit 0) | not run |
-| `WIRE_JSON` | refused (exit 100) | refused (exit 100) |
+| `WIRE` | passes (exit 0) | passes (exit 0) |
+| `WIRE_JSON` | refused (exit 100) | passes (exit 0) |
 | `FILE` (default) | refused (exit 100) | refused (exit 100) |
 
-Each category answers a different question. `WIRE` asks whether old binary
-readers still decode. The reuse passes because the type and the number match.
-`WIRE_JSON` adds the ProtoJSON names, so it refuses a change that alters a
-JSON name. `FILE` also checks generated source, per file, so a renamed request
-message is refused. Keep `FILE` unless a clear reason says otherwise. The [buf
-breaking guide](https://buf.build/docs/breaking/) lists the categories.
+Each category answers a different question. `WIRE` asks whether binary
+messages and calls still work: field numbers, wire-compatible types and RPC
+signatures. The reuse passes because number 2 is still an `int32`.
+`WIRE_JSON` adds the names that ProtoJSON uses, so it refuses the reuse. `FILE`
+also checks generated source, file by file, so it alone refuses the move,
+which can break code in languages that import generated code by file. Keep
+`FILE` unless a clear reason says otherwise. The [buf breaking
+guide](https://buf.build/docs/breaking/) lists the categories.
 
 ### When gRPC is the wrong choice
 
@@ -497,9 +529,9 @@ Step 6 is a deliberate mistake. The server has TLS, so the connection is
 encrypted and the client checks the server's certificate against the lab's CA.
 But the server, started with `-client-auth none`, never asks the client for a
 certificate. Nothing in the handshake says who the caller is, so with
-server-only TLS anyone who reaches the port reads stock. The lab's `ctl`
-client presents a client certificate only when you name one with `-as`. With
-`-as ""` it presents none, and the server accepts the call:
+server-only TLS anyone who reaches the port reads stock. `ctl` presents
+the `storefront` certificate unless `-as` says otherwise. With `-as ""` it
+presents none, and the server accepts the call:
 
 ```bash
 ctl -as "" get book-001
@@ -525,7 +557,7 @@ grpcurl -cacert "$C/ca.crt" -import-path proto -proto bookstore/stockwatch/v1/st
     "quantity": 22,
     "availability": "AVAILABILITY_IN_STOCK",
     "revision": "1",
-    "changedAt": "2026-12-23T20:56:45.937278953Z"
+    "changedAt": "2026-12-23T21:58:58.239891760Z"
   }
 }
 ```
@@ -543,10 +575,10 @@ Two details of Go's side are easy to get wrong
   certificate is refused with a reason instead of being left out. The server's
   verification is the check that counts.
 - gRPC runs over HTTP/2, and grpc-go since 1.67 requires ALPN to negotiate
-  `h2`
+  `h2`. `credentials.NewTLS` adds `h2` to your config and, in 1.86.0, to every
+  config that `GetConfigForClient` returns
   ([credentials/tls.go](https://github.com/grpc/grpc-go/blob/v1.86.0/credentials/tls.go)).
-  A config returned by `GetConfigForClient` replaces the outer one, so it must
-  set `NextProtos` itself.
+  A plain `crypto/tls` server does not do this for you.
 
 The server builds that config in `tls.go`, and swaps it as a whole:
 
@@ -554,9 +586,8 @@ The server builds that config in `tls.go`, and swaps it as a whole:
 	cfg := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{cert},
-		// gRPC adds "h2" to the outer config only. A config returned by
-		// GetConfigForClient replaces that one, and gRPC clients refuse a
-		// server that does not negotiate h2.
+		// Explicit here; grpc-go 1.86 also adds h2 to configs returned by
+		// GetConfigForClient.
 		NextProtos: []string{"h2"},
 	}
 	if c.requireClient {
@@ -649,7 +680,10 @@ book. A method missing from an entry is denied, and so is a book missing from
 its list. Nothing is allowed until an entry says so.
 
 The file is read with unknown keys rejected, so a misspelled key is an error
-at load time and not a quiet empty grant.
+at load time and not a quiet empty grant. A file that holds only `null` is
+refused too: without that check it would load as no policy at all. The server
+also refuses to start when it requires client certificates and has no
+policy.
 
 The checks run in two interceptors, one for unary calls and one for streams.
 Both check the method when the call opens. A stream's book list is in its
@@ -688,8 +722,8 @@ last_refusal
 
 <!-- gate: output -->
 ```text
-error: Unavailable: max retries exhausted: failed after 3 attempts: rpc error: code = Unavailable desc = write tcp 127.0.0.1:44822->127.0.0.1:7443: write: broken pipe
-20:56:46.438512 refused a handshake: tls: client didn't provide a certificate
+error: Unavailable: max retries exhausted: failed after 3 attempts: rpc error: code = Unavailable desc = write tcp 127.0.0.1:47038->127.0.0.1:7443: write: broken pipe
+21:58:58.740678 refused a handshake: tls: client didn't provide a certificate
 ```
 
 **Refusal 2: the right names, signed by another CA.** The client presents a
@@ -704,7 +738,7 @@ last_refusal
 <!-- gate: output -->
 ```text
 error: Unavailable: max retries exhausted: failed after 3 attempts: rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: remote error: tls: unknown certificate authority"
-20:56:46.730674 refused a handshake: tls: failed to verify certificate: x509: certificate signed by unknown authority
+21:58:59.008522 refused a handshake: tls: failed to verify certificate: x509: certificate signed by unknown authority
 ```
 
 **Refusal 3: an expired certificate.** The name and the CA are right. The
@@ -718,7 +752,7 @@ last_refusal
 <!-- gate: output -->
 ```text
 error: Unavailable: max retries exhausted: failed after 3 attempts: rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: remote error: tls: expired certificate"
-20:56:47.082961 refused a handshake: tls: failed to verify certificate: x509: certificate has expired or is not yet valid: current time 2026-12-23T20:56:47Z is after 2026-12-23T20:54:16Z
+21:58:59.300676 refused a handshake: tls: failed to verify certificate: x509: certificate has expired or is not yet valid: current time 2026-12-23T21:58:59Z is after 2026-12-23T21:56:25Z
 ```
 
 **Refusal 4: a valid certificate without the permission.** The handshake
@@ -799,8 +833,9 @@ reflection](https://github.com/grpc/grpc/blob/master/doc/server-reflection.md))
 
 Health checks are a separate problem. Kubernetes can probe a gRPC server
 directly, but the kubelet sends no client certificate. A probe against the TLS
-port, which requires a client certificate, would fail every time. A probe that
-skipped verification would weaken that port for every caller. The lab's answer
+port, which requires a client certificate, would fail every time. Making the
+client certificate optional so that the probe gets through would weaken that
+port for every caller. The lab's answer
 is a second port that carries only the standard health service, in plain text
 and with no client certificate. Nothing else is registered on it, so it gives
 away serving status and no stock data, and the probes point there. ([gRPC
@@ -833,10 +868,10 @@ ctl get book-001
 
 <!-- gate: output -->
 ```text
-serial=51A9527284E93FCD
-server pid 19042
-serial=2010E743248D6003
-server pid 19042, not restarted
+serial=337D22003491D48C
+server pid 18595
+serial=638C24AB20D744CF
+server pid 18595, not restarted
 book-001 quantity=21 IN_STOCK revision=1
 ```
 
@@ -905,9 +940,7 @@ The lab issues a certificate that lives 15 seconds, and the client watches for
 lives 15 s and the client watches for 25 s. When does the stream end?
 
 The answer is the whole 25 seconds, ten seconds past the certificate's
-`notAfter`. The stream was opened while the certificate was valid, and the
-server does not check it again. A new connection is refused, because a new
-handshake checks the certificate:
+`notAfter`. A new connection made after that is refused:
 
 ```bash
 openssl x509 -in "$C/shortlived.crt" -noout -enddate; date -u '+now       %b %e %H:%M:%S %Y GMT'
@@ -918,21 +951,20 @@ ctl -as shortlived get book-001
 
 <!-- gate: output -->
 ```text
-notAfter=Dec 23 20:57:13 2026 GMT
-now       Dec 23 20:56:58 2026 GMT
+notAfter=Dec 23 21:59:25 2026 GMT
+now       Dec 23 21:59:10 2026 GMT
 received=30 skipped_revisions=0 longest_silence=1.0s
-stream ended after 25s; last token AbzCMwzto2g6AAAAAAAAAB4
-now       Dec 23 20:57:23 2026 GMT
+stream ended after 25s; last token Aa99WySXrB1dAAAAAAAAAB4
+now       Dec 23 21:59:35 2026 GMT
 error: Unavailable: max retries exhausted: failed after 3 attempts: rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: remote error: tls: expired certificate"
 ```
 
-The stream ran past the certificate's end, and the next connection was refused.
-A certificate is checked when a connection starts. An open stream is not a new
-connection, so it is not checked again. A maximum stream age closes that gap.
+A certificate is checked when a connection starts, and an open stream is not a
+new connection. A maximum stream age closes that gap.
 
 With `-max-stream-age` set, a stream's deadline is the earlier of the age and
 the certificate's `notAfter`. With one minute and a fresh 15 s certificate, the
-certificate's end comes first, and the stream stops at 14 seconds:
+certificate's end comes first, and the stream stops at 15 seconds:
 
 ```bash
 ctl -as shortlived -for 40s -summary watch
@@ -941,7 +973,7 @@ ctl -as shortlived -for 40s -summary watch
 <!-- gate: output -->
 ```text
 received=19 skipped_revisions=0 longest_silence=1.0s
-stream ended after 14s; last token AWD7CJfTadZ5AAAAAAAAABM
+stream ended after 15s; last token AcVkaSMbgshqAAAAAAAAABM
 error: Unavailable: maximum stream age reached: reconnect and resume
 ```
 
@@ -955,7 +987,7 @@ ctl -as storefront -for 40s -summary watch
 <!-- gate: output -->
 ```text
 received=10 skipped_revisions=0 longest_silence=1.0s
-stream ended after 5s; last token AdqpVZD_XSJRAAAAAAAAAAo
+stream ended after 5s; last token AZT7oHT3F4zGAAAAAAAAAAo
 error: Unavailable: maximum stream age reached: reconnect and resume
 ```
 
@@ -973,7 +1005,9 @@ Two limits, stated plainly:
 
 Between the expiry and the connection's end, a unary call on the open
 connection still succeeds. The module test
-`TestAnOpenConnectionOutlivesItsCertificate` shows it with no maximum age.
+`TestAnOpenConnectionOutlivesItsCertificate` shows it with no maximum age. With
+`-max-stream-age` set, a new watch on that connection ends before it sends
+anything (`TestNoNewWatchAfterTheCertificateExpired`).
 
 No revocation list is checked in this lab. A certificate revoked before it
 expires is still accepted until it expires. This lab ends access early only
@@ -1004,16 +1038,16 @@ Does the publisher slow down? Does the server's memory grow while the second
 reader is stuck? Then compare your answers with the table.
 
 The numbers come from one run. The queue and heap columns are the highest
-queue and the lowest and highest heap on the server's first eleven stats
-lines, which print every 2 s. Together the last two columns are the memory
+queue and the lowest and highest heap on the stats lines shown below, which
+the server prints every 2 s. Together the last two columns are the memory
 with one stopped reader, before the change of policy and after it.
 
 | `-slow` | Healthy reader | Stalled reader | Queued (max) | Heap, KiB |
 |---|---|---|---|---|
-| `lockstep` | 12145 received, 0 skipped, 9.6 s longest silence | 120098 received, ended after 24 s | 0 | 1005 to 1274 |
-| `unbounded` | 60050 received, 0 skipped, 0.0 s longest silence | 120101 received, ended after 24 s | 76849 | 994 to 7867 |
-| `latest` | 47612 received, 12443 skipped, 0.0 s longest silence | 33954 received, 86147 skipped, ended after 24 s | 99 | 975 to 1322 |
-| `end` | 60052 received, 0 skipped, 0.0 s longest silence | 2195 received, ended after 16 s with ResourceExhausted | 0 | 974 to 1287 |
+| `lockstep` | 12140 received, 0 skipped, 9.6 s longest silence | 120100 received, ended after 24 s | 0 | 991 to 1286 |
+| `unbounded` | 60050 received, 0 skipped, 0.0 s longest silence | 120099 received, ended after 24 s | 76901 | 1017 to 7866 |
+| `latest` | 47685 received, 12364 skipped, 0.0 s longest silence | 33792 received, 86309 skipped, ended after 24 s | 99 | 972 to 1331 |
+| `end` | 60048 received, 0 skipped, 0.0 s longest silence | 2199 received, ended after 16 s with ResourceExhausted | 0 | 1034 to 1315 |
 
 #### lockstep
 
@@ -1034,34 +1068,34 @@ error: DeadlineExceeded: context deadline exceeded
 The read timed out: the handler was waiting for the lock. In the other three
 modes the same call answers. The healthy reader lost no changes, but it
 waited. Its longest silence was 9.6 s. The server's stats show the change
-count stuck at 13196 on eight lines, with two subscribers connected:
+count stuck at 13193 on eight lines, with two subscribers connected:
 
 <!-- gate: output -->
 ```text
 the healthy reader, which watched for 12 s:
-received=12145 skipped_revisions=0 longest_silence=9.6s
+received=12140 skipped_revisions=0 longest_silence=9.6s
 stream ended after 12s
 the reader that stopped for 16 s:
 not reading for 16s
-received=120098 skipped_revisions=0 longest_silence=16.0s
+received=120100 skipped_revisions=0 longest_silence=16.0s
 stream ended after 24s; last token ...
 the server, every 2 s:
-stats changes=10100 subscribers=1 queued=0 heap_kib=1023 goroutines=13
-stats changes=13196 subscribers=2 queued=0 heap_kib=1274 goroutines=17
-stats changes=13196 subscribers=2 queued=0 heap_kib=1135 goroutines=17
-stats changes=13196 subscribers=2 queued=0 heap_kib=1259 goroutines=21
-stats changes=13196 subscribers=2 queued=0 heap_kib=1230 goroutines=18
-stats changes=13196 subscribers=2 queued=0 heap_kib=1196 goroutines=18
-stats changes=13196 subscribers=2 queued=0 heap_kib=1227 goroutines=15
-stats changes=13196 subscribers=2 queued=0 heap_kib=1194 goroutines=15
-stats changes=13196 subscribers=2 queued=0 heap_kib=1194 goroutines=15
-stats changes=100103 subscribers=1 queued=0 heap_kib=1010 goroutines=13
-stats changes=110102 subscribers=1 queued=0 heap_kib=1005 goroutines=13
+stats changes=10104 subscribers=1 queued=0 heap_kib=991 goroutines=13
+stats changes=13193 subscribers=2 queued=0 heap_kib=1269 goroutines=17
+stats changes=13193 subscribers=2 queued=0 heap_kib=1130 goroutines=17
+stats changes=13193 subscribers=2 queued=0 heap_kib=1286 goroutines=21
+stats changes=13193 subscribers=2 queued=0 heap_kib=1225 goroutines=18
+stats changes=13193 subscribers=2 queued=0 heap_kib=1190 goroutines=18
+stats changes=13193 subscribers=2 queued=0 heap_kib=1229 goroutines=15
+stats changes=13193 subscribers=2 queued=0 heap_kib=1195 goroutines=15
+stats changes=13193 subscribers=2 queued=0 heap_kib=1195 goroutines=15
+stats changes=100100 subscribers=1 queued=0 heap_kib=1016 goroutines=13
+stats changes=110101 subscribers=1 queued=0 heap_kib=1007 goroutines=13
 ```
 
-The count stayed at 13196 until the stalled reader started reading again. The
+The count stayed at 13193 until the stalled reader started reading again. The
 healthy reader had cancelled by then, but leaving also needs the lock, so the
-stats still showed two subscribers. Then the count rose to 100103 with one
+stats still showed two subscribers. Then the count rose to 100100 with one
 subscriber, the stalled one, left. Lockstep gives every reader the pace
 of the slowest one. A reader that stops reading stops the publisher, and with
 it every other reader on the server.
@@ -1079,26 +1113,26 @@ received=60050 skipped_revisions=0 longest_silence=0.0s
 stream ended after 12s
 the reader that stopped for 16 s:
 not reading for 16s
-received=120101 skipped_revisions=0 longest_silence=16.0s
+received=120099 skipped_revisions=0 longest_silence=16.0s
 stream ended after 24s; last token ...
 the server, every 2 s:
-stats changes=10104 subscribers=1 queued=0 heap_kib=994 goroutines=13
-stats changes=20100 subscribers=2 queued=6847 heap_kib=1894 goroutines=17
-stats changes=30104 subscribers=2 queued=16851 heap_kib=2693 goroutines=17
-stats changes=40102 subscribers=2 queued=26849 heap_kib=3520 goroutines=17
-stats changes=50101 subscribers=2 queued=36848 heap_kib=4681 goroutines=17
-stats changes=60103 subscribers=2 queued=46850 heap_kib=5617 goroutines=17
-stats changes=70103 subscribers=1 queued=56850 heap_kib=6412 goroutines=13
-stats changes=80104 subscribers=1 queued=66851 heap_kib=6583 goroutines=13
-stats changes=90102 subscribers=1 queued=76849 heap_kib=7867 goroutines=13
-stats changes=100100 subscribers=1 queued=0 heap_kib=1057 goroutines=13
-stats changes=110101 subscribers=1 queued=0 heap_kib=1010 goroutines=13
+stats changes=10102 subscribers=1 queued=0 heap_kib=1017 goroutines=13
+stats changes=20102 subscribers=2 queued=6898 heap_kib=1904 goroutines=17
+stats changes=30100 subscribers=2 queued=16896 heap_kib=2607 goroutines=17
+stats changes=40100 subscribers=2 queued=26896 heap_kib=3417 goroutines=17
+stats changes=50100 subscribers=2 queued=36896 heap_kib=4698 goroutines=17
+stats changes=60102 subscribers=2 queued=46898 heap_kib=5567 goroutines=17
+stats changes=70101 subscribers=1 queued=56897 heap_kib=6425 goroutines=13
+stats changes=80105 subscribers=1 queued=66901 heap_kib=6582 goroutines=13
+stats changes=90105 subscribers=1 queued=76901 heap_kib=7866 goroutines=13
+stats changes=100104 subscribers=1 queued=0 heap_kib=1045 goroutines=13
+stats changes=110101 subscribers=1 queued=0 heap_kib=1037 goroutines=13
 ```
 
-The queue reached 76849 changes, and the heap rose from 994 KiB to 7867 KiB.
-The one subscriber left from the line at 70103 is the stalled reader (the
+The queue reached 76901 changes, and the heap rose from 1017 KiB to 7866 KiB.
+The one subscriber left from the line at 70101 is the stalled reader (the
 healthy one has finished), and the queue is its queue. It returned to 0 on the
-line at 100100, after the reader started reading again. Memory is the cost
+line at 100104, after the reader started reading again. Memory is the cost
 of this mode. It grows with how long a reader stays stuck and how fast the
 publisher writes, and nothing bounds it.
 
@@ -1111,28 +1145,28 @@ stays small, one entry for each of at most 100 books, and the heap stays flat:
 <!-- gate: output -->
 ```text
 the healthy reader, which watched for 12 s:
-received=47612 skipped_revisions=12443 longest_silence=0.0s
+received=47685 skipped_revisions=12364 longest_silence=0.0s
 stream ended after 12s
 the reader that stopped for 16 s:
 not reading for 16s
-received=33954 skipped_revisions=86147 longest_silence=16.0s
+received=33792 skipped_revisions=86309 longest_silence=16.0s
 stream ended after 24s; last token ...
 the server, every 2 s:
-stats changes=10100 subscribers=1 queued=0 heap_kib=978 goroutines=13
-stats changes=20104 subscribers=2 queued=99 heap_kib=1283 goroutines=17
-stats changes=30102 subscribers=2 queued=99 heap_kib=1288 goroutines=17
-stats changes=40100 subscribers=2 queued=99 heap_kib=1282 goroutines=17
-stats changes=50101 subscribers=2 queued=99 heap_kib=1294 goroutines=17
-stats changes=60100 subscribers=2 queued=99 heap_kib=1322 goroutines=17
-stats changes=70101 subscribers=1 queued=99 heap_kib=1088 goroutines=13
-stats changes=80105 subscribers=1 queued=99 heap_kib=1088 goroutines=13
-stats changes=90106 subscribers=1 queued=99 heap_kib=1088 goroutines=13
-stats changes=100102 subscribers=1 queued=0 heap_kib=975 goroutines=13
-stats changes=110104 subscribers=1 queued=0 heap_kib=997 goroutines=13
+stats changes=10103 subscribers=1 queued=0 heap_kib=972 goroutines=13
+stats changes=20104 subscribers=2 queued=99 heap_kib=1307 goroutines=17
+stats changes=30102 subscribers=2 queued=99 heap_kib=1313 goroutines=17
+stats changes=40104 subscribers=2 queued=99 heap_kib=1272 goroutines=17
+stats changes=50104 subscribers=2 queued=99 heap_kib=1331 goroutines=17
+stats changes=60103 subscribers=2 queued=99 heap_kib=1329 goroutines=17
+stats changes=70105 subscribers=1 queued=99 heap_kib=1095 goroutines=13
+stats changes=80102 subscribers=1 queued=99 heap_kib=1095 goroutines=13
+stats changes=90104 subscribers=1 queued=99 heap_kib=1094 goroutines=13
+stats changes=100100 subscribers=1 queued=0 heap_kib=1031 goroutines=13
+stats changes=110101 subscribers=1 queued=0 heap_kib=1029 goroutines=13
 ```
 
-The price is on the healthy reader. It skipped 12443 revisions, out of about
-60000 changes it could have seen. The stalled reader skipped 86147. A reader
+The price is on the healthy reader. It skipped 12364 revisions, out of about
+60000 changes it could have seen. The stalled reader skipped 86309. A reader
 that falls behind a burst gets the newest revision of a book and never sees
 the ones in between. Use `latest` only where the newest value is enough, for
 example a dashboard that shows stock levels. Do not use it where every
@@ -1147,33 +1181,33 @@ stream with an error:
 <!-- gate: output -->
 ```text
 the healthy reader, which watched for 12 s:
-received=60052 skipped_revisions=0 longest_silence=0.0s
+received=60048 skipped_revisions=0 longest_silence=0.0s
 stream ended after 12s
 the reader that stopped for 16 s:
 not reading for 16s
-received=2195 skipped_revisions=0 longest_silence=16.0s
+received=2199 skipped_revisions=0 longest_silence=16.0s
 stream ended after 16s; last token ...
 error: ResourceExhausted: subscriber too slow: resume to catch up
   reason=SLOW_CONSUMER map[resume_token:...]
 the server, every 2 s:
-stats changes=10104 subscribers=1 queued=0 heap_kib=974 goroutines=13
-stats changes=20102 subscribers=2 queued=0 heap_kib=1287 goroutines=17
-stats changes=30100 subscribers=2 queued=0 heap_kib=1265 goroutines=17
-stats changes=40104 subscribers=2 queued=0 heap_kib=1280 goroutines=17
-stats changes=50103 subscribers=2 queued=0 heap_kib=1278 goroutines=17
-stats changes=60104 subscribers=2 queued=0 heap_kib=1287 goroutines=17
-stats changes=70105 subscribers=1 queued=0 heap_kib=1075 goroutines=13
-stats changes=80101 subscribers=1 queued=0 heap_kib=1074 goroutines=13
-stats changes=90102 subscribers=1 queued=0 heap_kib=1074 goroutines=13
+stats changes=10102 subscribers=1 queued=0 heap_kib=1034 goroutines=13
+stats changes=20102 subscribers=2 queued=0 heap_kib=1301 goroutines=17
+stats changes=30105 subscribers=2 queued=0 heap_kib=1312 goroutines=17
+stats changes=40105 subscribers=2 queued=0 heap_kib=1301 goroutines=17
+stats changes=50100 subscribers=2 queued=0 heap_kib=1272 goroutines=17
+stats changes=60103 subscribers=2 queued=0 heap_kib=1315 goroutines=17
+stats changes=70101 subscribers=1 queued=0 heap_kib=1081 goroutines=13
+stats changes=80104 subscribers=1 queued=0 heap_kib=1081 goroutines=13
+stats changes=90100 subscribers=1 queued=0 heap_kib=1081 goroutines=13
 ```
 
-The stalled reader got 2195 changes, then a `ResourceExhausted` error. The
+The stalled reader got 2199 changes, then a `ResourceExhausted` error. The
 error's reason is `SLOW_CONSUMER` and it carries a resume token. The healthy
 reader lost nothing, `queued` stayed at 0 on every stats line and the heap
 stayed near 1 MiB.
 
 Read two things with care. First, the one subscriber left from the line at
-70105 is the stalled reader: its queue is gone, but its handler is still
+70101 is the stalled reader: its queue is gone, but its handler is still
 blocked in `Send`, and it can only return the error once the client reads
 again. A blocked stream is bounded here by `MaxConnectionAge`, which this step
 turned off. Second, the token helps only while the server still holds the
@@ -1272,8 +1306,8 @@ grep -E 'shutting down|stopped' "$LOG"
 
 <!-- gate: output -->
 ```text
-20:59:22.364800 shutting down
-20:59:35.363788 stopped
+22:01:35.364858 shutting down
+22:01:48.364986 stopped
 ```
 
 It stopped 13 s after it began shutting down, which is when the client's 15 s
@@ -1293,11 +1327,11 @@ grep -E 'shutting down|stopped' "$LOG"
 <!-- gate: output -->
 ```text
 exit=0
-20:59:37.586663 shutting down
-20:59:37.587767 stopped
+22:01:50.588010 shutting down
+22:01:50.588458 stopped
 ```
 
-The two log lines are 1.1 ms apart. The client's watch ended with an error it
+The two log lines are 0.4 ms apart. The client's watch ended with an error it
 can act on:
 
 <!-- gate: output -->
@@ -1356,7 +1390,7 @@ The first server keeps the default, `-ping-min-time 5m`. The second has
 <!-- gate: output -->
 ```text
 -ping-min-time 5m:
-2026/12/23 21:00:08 ERROR: [transport] Client received GoAway with error code ENHANCE_YOUR_CALM and debug data equal to ASCII "too_many_pings".
+2026/12/23 22:02:21 ERROR: [transport] Client received GoAway with error code ENHANCE_YOUR_CALM and debug data equal to ASCII "too_many_pings".
 received=5 skipped_revisions=0 longest_silence=31.0s
 stream ended after 31s
 error: Unavailable: closing transport due to: connection error: desc = "error reading from server: EOF", received prior goaway: code: ENHANCE_YOUR_CALM, debug data: "too_many_pings"
@@ -1366,10 +1400,10 @@ stream ended after 60s
 ```
 
 The server sent GOAWAY with ENHANCE_YOUR_CALM and the debug text
-`too_many_pings`, and the stream ended after 31 s. The client's error says
-that the connection was closed, and the reason is in the GOAWAY, not in the
-client's error alone. Read the GOAWAY debug data when a stream dies and no
-other error explains it.
+`too_many_pings`. grpc-go copies the GOAWAY into the client's error: read past
+`error reading from server: EOF` to `received prior goaway`. The stream lasted
+about 31 s because the server tolerates two pings that come too soon and closes
+the connection on the third, and the client pings every 10 s.
 
 The second server allows a ping every 5 s, and the stream survives the full
 60 s. The silence on the watch was 60.0 s with no change to report, and the
@@ -1421,12 +1455,11 @@ TOKEN=$(sed -n 's/.*last token //p' "$work/first.out")
 ```text
 book-001 quantity=21 IN_STOCK revision=1 token=
 book-002 quantity=22 IN_STOCK revision=1 token=
-book-003 quantity=23 IN_STOCK revision=1 token=Aet8HpgHk1tbAAAAAAAAAAU
-book-002 quantity=21 IN_STOCK revision=2 token=Aet8HpgHk1tbAAAAAAAAAAY
-book-002 quantity=18 IN_STOCK revision=3 token=Aet8HpgHk1tbAAAAAAAAAAc
-book-002 quantity=46 IN_STOCK revision=4 token=Aet8HpgHk1tbAAAAAAAAAAg
-book-003 quantity=12 IN_STOCK revision=2 token=Aet8HpgHk1tbAAAAAAAAAAk
-stream ended after 2s; last token Aet8HpgHk1tbAAAAAAAAAAk
+book-003 quantity=23 IN_STOCK revision=1 token=AVZNz1ukWjfmAAAAAAAAAAU
+book-003 quantity=8 LOW_STOCK revision=2 token=AVZNz1ukWjfmAAAAAAAAAAY
+book-002 quantity=32 IN_STOCK revision=2 token=AVZNz1ukWjfmAAAAAAAAAAc
+book-002 quantity=23 IN_STOCK revision=3 token=AVZNz1ukWjfmAAAAAAAAAAk
+stream ended after 2s; last token AVZNz1ukWjfmAAAAAAAAAAk
 ```
 
 The lab then restarts the server on the same log, waits 3 s, and resumes. The
@@ -1438,14 +1471,14 @@ ctl -resume "$TOKEN" -for 1s watch book-001 book-002 book-003
 
 <!-- gate: output -->
 ```text
-book-002 quantity=23 IN_STOCK revision=5
-book-001 quantity=38 IN_STOCK revision=2
-book-003 quantity=15 IN_STOCK revision=3
-book-002 quantity=18 IN_STOCK revision=6
-book-003 quantity=27 IN_STOCK revision=4
-book-002 quantity=39 IN_STOCK revision=7
-book-003 quantity=46 IN_STOCK revision=5
-stream ended after 1s; last token Aet8HpgHk1tbAAAAAAAAABE
+book-001 quantity=42 IN_STOCK revision=2
+book-003 quantity=31 IN_STOCK revision=3
+book-002 quantity=25 IN_STOCK revision=4
+book-001 quantity=38 IN_STOCK revision=3
+book-003 quantity=25 IN_STOCK revision=4
+book-001 quantity=11 IN_STOCK revision=4
+book-001 quantity=10 LOW_STOCK revision=5
+stream ended after 1s; last token AVZNz1ukWjfmAAAAAAAAABE
 ```
 
 Each book continues at its next revision, with no gap across the restart.
@@ -1454,15 +1487,19 @@ A token is the log's epoch and a sequence number. It is not a secret, and it
 does not grant anything. The server checks the caller's identity and policy
 again on every resume, so a token alone opens nothing. Two bad tokens show the
 two refusals. The first comes from the old log, sent to a server that started
-with a new one. The second is not a token at all:
+with a new one. That server's feed runs for 2 s first, so the new log is
+already past the token's position and only the epoch tells the two logs apart.
+The second is not a token at all:
 
 ```bash
+grep '^stats' "$LOG" | tail -1
 ctl -resume "$TOKEN" -for 1s watch book-001
 ctl -resume garbage -for 1s watch book-001
 ```
 
 <!-- gate: output -->
 ```text
+stats changes=105 subscribers=0 queued=0 heap_kib=618 goroutines=9
 error: OutOfRange: the server no longer has the changes after this token: watch again without a token
   reason=TOKEN_EXPIRED map[]
 error: InvalidArgument: malformed resume token
@@ -1472,8 +1509,12 @@ After `TOKEN_EXPIRED` the client watches again without a token and takes the
 current state. A malformed token is a bug in the client, not a condition to
 retry.
 
-History is bounded on purpose, so an old token in the end points at changes the
-server has dropped. The log is also written without fsync. Treat it as a cache
+History is bounded on purpose in memory, so an old token in the end points at
+changes the server has dropped. `-history` is 10,000 by default, and the server
+holds at most twice that. A resume copies its whole backlog into memory for
+that one stream, outside `-queue`, so the history is also the bound on a
+resume. The `-log` file is not trimmed here; a real service must compact or
+rotate it. The log is also written without fsync. Treat it as a cache
 of the recent past: a client that needs full history must keep its own.
 
 ### Step 16: on Kubernetes, certificates from a Secret
@@ -1588,10 +1629,6 @@ spec:
           configMap: {name: stockwatch-policy}
 ```
 
-The lab script also sets `appProtocol: kubernetes.io/h2c` on the Service port.
-That value means cleartext HTTP/2, and this port speaks TLS, so it is left out
-here.
-
 This is `watcher.yaml`, applied after the server is ready:
 
 ```yaml
@@ -1677,9 +1714,9 @@ deployment "stockwatch" successfully rolled out
 deployment.apps/storefront created
 Waiting for deployment "storefront" rollout to finish: 0 of 1 updated replicas are available...
 deployment "storefront" successfully rolled out
-book-001 quantity=15 IN_STOCK revision=6
-book-003 quantity=16 IN_STOCK revision=7
-book-002 quantity=12 IN_STOCK revision=5
+book-002 quantity=26 IN_STOCK revision=6
+book-001 quantity=42 IN_STOCK revision=7
+book-004 quantity=17 IN_STOCK revision=6
 ```
 
 Now the hard part. The certificate in the Secret is about to change. Predict
@@ -1701,19 +1738,19 @@ kubectl -n $NS logs deploy/storefront --since=5s | tail -2
 
 <!-- gate: output -->
 ```text
-serial=51A9527284E93FCD
+serial=337D22003491D48C
 secret/stockwatch-tls configured
-serial=2010E743248D6003
-served after 75 s
+serial=638C24AB20D744CF
+served after 61 s
 ```
 
-The new serial was served after 75 s. Neither Pod restarted:
+The new serial was served after 61 s. Neither Pod restarted:
 
 <!-- gate: output -->
 ```text
 NAME                          READY   RESTARTS
-stockwatch-6f5bb998cf-9ltgc   true    0
-storefront-59cbfbddd6-5zxcl   true    0
+stockwatch-6f5bb998cf-lnjvk   true    0
+storefront-59cbfbddd6-66927   true    0
 ```
 
 The watcher has no reconnect loop and did not restart, and its log kept moving
@@ -1721,11 +1758,16 @@ after the change:
 
 <!-- gate: output -->
 ```text
-book-002 quantity=15 IN_STOCK revision=35
-book-001 quantity=19 IN_STOCK revision=35
+book-003 quantity=22 IN_STOCK revision=37
+book-004 quantity=14 IN_STOCK revision=45
 ```
 
-The 75 s fits the delay that the Kubernetes Secret documentation describes: the
+The watcher will restart in time: the server ends the stream after
+`-max-stream-age=10m`, and this client exits when its stream ends. A real
+watcher reconnects with its token, which is the exercise at the end. The lab's
+certificates also expire after one hour.
+
+The 61 s fits the delay that the Kubernetes Secret documentation describes: the
 kubelet's sync period plus propagation through its cache. A mounted Secret
 updates eventually, not at once
 ([Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)). Plan
@@ -1768,13 +1810,11 @@ This is why the proto3 guide says a used field number must not be reused. A
 field you remove should have its number and its name listed in `reserved`.
 ([Protocol Buffers proto3](https://protobuf.dev/programming-guides/proto3/))
 
-The contract check reflects the same split. `buf breaking` has categories of
-different strength. The `WIRE` category compares only what a binary decoder
-can see: the field numbers and the wire types. A rename changes no bytes, so
-the reuse in the lab passed `WIRE`. The `WIRE_JSON` and `FILE` categories also
-compare names and JSON names, so they caught it. Pick the category by what
-your clients depend on. If any client reads JSON, or reads generated code by
-name, `WIRE` is not enough.
+The contract check reflects the same split. The `WIRE` category of
+`buf breaking` checks field numbers, wire-compatible types and RPC signatures.
+It does not ask what a number means. `WIRE` is not enough even when every
+client is binary: it passed the change that gave the binary client a wrong
+value. Use `WIRE_JSON` at least.
 ([buf breaking rules](https://buf.build/docs/breaking/))
 
 ### TLS 1.3 reports a bad client certificate on the first read
@@ -1820,7 +1860,8 @@ long streams on purpose. The lab's server takes `-max-stream-age`, so a client
 has to reconnect, and is checked again, by the time its certificate ends.
 
 **Make the change history durable.** The server's change log has to survive a
-crash, or a resume token can point at history that is gone. Write each change
+crash. Without that, after a power loss the server gives old sequence numbers to
+new changes, and a resume skips them with no error. Write each change
 with fsync before you acknowledge it, or keep the history in a real database.
 A database that you query and index is covered in
 [20.03](03-postgresql-for-the-person-who-writes-the-queries.md).
@@ -1865,7 +1906,7 @@ secure ones. Do not use a looser form to make a check pass.
 | `buf lint` | Checks the contract against the buf lint rules. |
 | `buf breaking --against` | Compares the contract with the released one. |
 | `check-generated.sh` | Checks that `gen/` is what the contract produces. |
-| `-max-stream-age` | Longest life of a stream and a connection. |
+| `-max-stream-age` | Longest life of a stream; a connection gets this long again as grace. |
 | `-drain`, `-stop-timeout` | End open streams, then stop, within a limit. |
 | `labca` | The lab's certificate authority, for lab certificates only. |
 | `stockwatch` | The streaming server. It requires a client certificate. |
@@ -1917,12 +1958,11 @@ certificate's end.
 
 **3. `buf breaking` with the `WIRE` category passed the reused number. Why?**
 
-`WIRE` compares only what a binary decoder sees: the field numbers and the
-wire types. Renaming `quantity` to `reorder_level` at the same number changes
-none of those, so the check passed. The reuse is still a break, because
-clients that read the JSON form, or the generated code by name, get a
-different field.
-`WIRE_JSON` and `FILE` compare names too, and they catch it.
+`WIRE` asks whether the old bytes still parse. Number 2 is still an `int32`, so
+they do. It does not ask whether number 2 still means the same thing. That is
+why the old binary client in step 4 printed the reorder level as the quantity.
+`WIRE_JSON` and `FILE` also compare the field's name, and the changed name
+gives the reuse away.
 
 **4. Why does the `latest` queue delete and append instead of replacing in
 place?**
@@ -1985,9 +2025,11 @@ is no walk-through. Write the watcher yourself, then run the check.
 
 **The brief.** Write a watcher of your own. It takes two flags, `-addr` and
 `-certs`. It watches the books the server publishes, and it reconnects by
-itself when its stream breaks. For each change it prints a line with the
-words `BOOK REVISION`. While the watcher runs, the server is killed with
-SIGKILL and started again.
+itself when its stream breaks. It presents `storefront.crt` and
+`storefront.key` from the `-certs` directory and trusts `ca.crt`. For each
+change it prints one line to standard output with the book id and the revision
+number, for example `book-001 7`, and nothing else. While the watcher runs, the
+server is killed with SIGKILL and started again.
 
 **The acceptance checks.**
 
@@ -1998,8 +2040,9 @@ SIGKILL and started again.
 - Do not change the server or the check. Change only your watcher.
 
 **The starting point.** `rebuild/starter` is a watcher that compiles and runs.
-It reconnects, but it reconnects without the token it last received, so it
-misses the changes made while the server was down. Run the check on it from
+It reconnects, but without the token it last received. The restarted server
+publishes at once, so the changes made between the restart and the moment the
+watcher is back are lost to it. Run the check on it from
 the module directory:
 
 ```bash
@@ -2042,5 +2085,5 @@ misses come from the resume logic, not from the TLS setup.
 [svid]: https://github.com/spiffe/spiffe/blob/main/standards/X509-SVID.md
 [proto3]: https://protobuf.dev/programming-guides/proto3/
 [k138]: https://github.com/kubernetes/kubernetes/releases/tag/v1.38.0
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51435830510
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51447519478
 [transcript]: ../examples/security-lab/evidence/20-04.txt

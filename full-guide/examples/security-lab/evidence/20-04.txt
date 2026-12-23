@@ -1,7 +1,7 @@
 # Runner recording for 20-services-behind-the-platform/04-a-streaming-service-with-grpc-and-client-certificates.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51435830510 (attempt 1)
-# Commit: 443510ed134ce9ae6a08ac17c5fe2fa1a10d0689
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51447519478 (attempt 1)
+# Commit: 4fbf067d9830686022b037d31183ddb96b7c5a3f
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -36,16 +36,16 @@ go: downloading github.com/BurntSushi/toml v1.4.1-0.20240526193622-a339e1f7089c
 go: downloading golang.org/x/sync v0.23.0
 go: downloading golang.org/x/mod v0.41.0
 staticcheck ok
-ok      github.com/bookstore/services/stockwatch    5.910s
+ok      github.com/bookstore/services/stockwatch    11.428s
 ?       github.com/bookstore/services/stockwatch/cmd/labca  [no test files]
 ?       github.com/bookstore/services/stockwatch/cmd/stockctl   [no test files]
 ?       github.com/bookstore/services/stockwatch/cmd/stockwatch [no test files]
 ?       github.com/bookstore/services/stockwatch/gen/bookstore/stockwatch/v1    [no test files]
 ?       github.com/bookstore/services/stockwatch/internal/pki   [no test files]
 ?       github.com/bookstore/services/stockwatch/rebuild/starter    [no test files]
-fuzz: elapsed: 10s, execs: 148593 (13127/sec), new interesting: 19 (total: 24)
+fuzz: elapsed: 10s, execs: 147993 (13941/sec), new interesting: 16 (total: 21)
 PASS
-ok      github.com/bookstore/services/stockwatch    10.122s
+ok      github.com/bookstore/services/stockwatch    10.111s
 
 ## step 2: the contract. Lint it, and check that gen/ is what it produces
 $ buf lint && echo "lint ok"
@@ -76,7 +76,7 @@ book-001 quantity=21 IN_STOCK revision=1
     "quantity": 21,
     "availability": "AVAILABILITY_IN_STOCK",
     "revision": "1",
-    "changedAt": "2026-12-23T20:56:43.687151340Z",
+    "changedAt": "2026-12-23T21:58:56.125608437Z",
     "warehouse": "north"
   }
 }
@@ -117,16 +117,15 @@ proto/bookstore/stockwatch/v1/stockwatch.proto:32:18:Field "2" on message "Stock
 reused number: exit=100
 
 $ for category in WIRE WIRE_JSON; do breaking reuse $category; echo "reused number, $category: exit=$?"; done
-for category in WIRE_JSON FILE; do breaking rename $category; echo "renamed request message, $category: exit=$?"; done
+for category in WIRE WIRE_JSON FILE; do breaking move $category; echo "enum moved to another file, $category: exit=$?"; done
 reused number, WIRE: exit=0
 stockwatch.proto:32:3:Field "2" with name "reorder_level" on message "Stock" changed option "json_name" from "quantity" to "reorderLevel".
 stockwatch.proto:32:18:Field "2" on message "Stock" changed name from "quantity" to "reorder_level".
 reused number, WIRE_JSON: exit=100
-stockwatch.proto:14:16:RPC "GetStock" on service "StockWatch" changed request type from "bookstore.stockwatch.v1.GetStockRequest" to "bookstore.stockwatch.v1.LookupRequest".
-renamed request message, WIRE_JSON: exit=100
-stockwatch.proto:1:1:Previously present message "GetStockRequest" was deleted from file.
-stockwatch.proto:14:16:RPC "GetStock" on service "StockWatch" changed request type from "bookstore.stockwatch.v1.GetStockRequest" to "bookstore.stockwatch.v1.LookupRequest".
-renamed request message, FILE: exit=100
+enum moved to another file, WIRE: exit=0
+enum moved to another file, WIRE_JSON: exit=0
+stockwatch.proto:1:1:Previously present enum "Availability" was deleted from file.
+enum moved to another file, FILE: exit=100
 
 ## step 6: deliberate: TLS that verifies the server only
 $ ctl -as "" get book-001
@@ -138,7 +137,7 @@ book-001 quantity=21 IN_STOCK revision=1
     "quantity": 22,
     "availability": "AVAILABILITY_IN_STOCK",
     "revision": "1",
-    "changedAt": "2026-12-23T20:56:45.937278953Z"
+    "changedAt": "2026-12-23T21:58:58.239891760Z"
   }
 }
 
@@ -174,20 +173,20 @@ book-001 quantity=21 IN_STOCK revision=1
 Refusal 1, deliberate: no certificate.
 $ ctl -as "" get book-001
 last_refusal
-error: Unavailable: max retries exhausted: failed after 3 attempts: rpc error: code = Unavailable desc = write tcp 127.0.0.1:44822->127.0.0.1:7443: write: broken pipe
-20:56:46.438512 refused a handshake: tls: client didn't provide a certificate
+error: Unavailable: max retries exhausted: failed after 3 attempts: rpc error: code = Unavailable desc = write tcp 127.0.0.1:47038->127.0.0.1:7443: write: broken pipe
+21:58:58.740678 refused a handshake: tls: client didn't provide a certificate
 
 Refusal 2, deliberate: the right names, signed by another CA.
 $ ctl -as other-ca-client get book-001
 last_refusal
 error: Unavailable: max retries exhausted: failed after 3 attempts: rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: remote error: tls: unknown certificate authority"
-20:56:46.730674 refused a handshake: tls: failed to verify certificate: x509: certificate signed by unknown authority
+21:58:59.008522 refused a handshake: tls: failed to verify certificate: x509: certificate signed by unknown authority
 
 Refusal 3, deliberate: an expired certificate.
 $ ctl -as expired get book-001
 last_refusal
 error: Unavailable: max retries exhausted: failed after 3 attempts: rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: remote error: tls: expired certificate"
-20:56:47.082961 refused a handshake: tls: failed to verify certificate: x509: certificate has expired or is not yet valid: current time 2026-12-23T20:56:47Z is after 2026-12-23T20:54:16Z
+21:58:59.300676 refused a handshake: tls: failed to verify certificate: x509: certificate has expired or is not yet valid: current time 2026-12-23T21:58:59Z is after 2026-12-23T21:56:25Z
 
 Refusal 4, deliberate: a valid certificate without the permission.
 $ ctl -as reports get book-005
@@ -217,10 +216,10 @@ $ served_serial; echo "server pid $SERVER"
 put "$C/server-next.key" "$C/server.key"; put "$C/server-next.crt" "$C/server.crt"; sleep 3
 served_serial; kill -0 $SERVER && echo "server pid $SERVER, not restarted"
 ctl get book-001
-serial=51A9527284E93FCD
-server pid 19042
-serial=2010E743248D6003
-server pid 19042, not restarted
+serial=337D22003491D48C
+server pid 18595
+serial=638C24AB20D744CF
+server pid 18595, not restarted
 book-001 quantity=21 IN_STOCK revision=1
 
 A new CA for the clients. Deliberate: a certificate from it is refused until the server trusts it.
@@ -244,23 +243,23 @@ $ openssl x509 -in "$C/shortlived.crt" -noout -enddate; date -u '+now       %b %
 ctl -as shortlived -for 25s -summary watch
 date -u '+now       %b %e %H:%M:%S %Y GMT'
 ctl -as shortlived get book-001
-notAfter=Dec 23 20:57:13 2026 GMT
-now       Dec 23 20:56:58 2026 GMT
+notAfter=Dec 23 21:59:25 2026 GMT
+now       Dec 23 21:59:10 2026 GMT
 received=30 skipped_revisions=0 longest_silence=1.0s
-stream ended after 25s; last token AbzCMwzto2g6AAAAAAAAAB4
-now       Dec 23 20:57:23 2026 GMT
+stream ended after 25s; last token Aa99WySXrB1dAAAAAAAAAB4
+now       Dec 23 21:59:35 2026 GMT
 error: Unavailable: max retries exhausted: failed after 3 attempts: rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: remote error: tls: expired certificate"
 
 With a maximum stream age of one minute, cut short by the end of the certificate:
 $ ctl -as shortlived -for 40s -summary watch
 received=19 skipped_revisions=0 longest_silence=1.0s
-stream ended after 14s; last token AWD7CJfTadZ5AAAAAAAAABM
+stream ended after 15s; last token AcVkaSMbgshqAAAAAAAAABM
 error: Unavailable: maximum stream age reached: reconnect and resume
 
 And for a certificate that stays valid, the age alone. -max-stream-age 5s:
 $ ctl -as storefront -for 40s -summary watch
 received=10 skipped_revisions=0 longest_silence=1.0s
-stream ended after 5s; last token AdqpVZD_XSJRAAAAAAAAAAo
+stream ended after 5s; last token AZT7oHT3F4zGAAAAAAAAAAo
 error: Unavailable: maximum stream age reached: reconnect and resume
 
 ## step 11: one reader stops reading. 100 books, 5000 changes a second
@@ -269,96 +268,96 @@ $ ctl -timeout 2s get book-001
 error: DeadlineExceeded: context deadline exceeded
 
 the healthy reader, which watched for 12 s:
-received=12145 skipped_revisions=0 longest_silence=9.6s
+received=12140 skipped_revisions=0 longest_silence=9.6s
 stream ended after 12s
 the reader that stopped for 16 s:
 not reading for 16s
-received=120098 skipped_revisions=0 longest_silence=16.0s
+received=120100 skipped_revisions=0 longest_silence=16.0s
 stream ended after 24s; last token ...
 the server, every 2 s:
-stats changes=10100 subscribers=1 queued=0 heap_kib=1023 goroutines=13
-stats changes=13196 subscribers=2 queued=0 heap_kib=1274 goroutines=17
-stats changes=13196 subscribers=2 queued=0 heap_kib=1135 goroutines=17
-stats changes=13196 subscribers=2 queued=0 heap_kib=1259 goroutines=21
-stats changes=13196 subscribers=2 queued=0 heap_kib=1230 goroutines=18
-stats changes=13196 subscribers=2 queued=0 heap_kib=1196 goroutines=18
-stats changes=13196 subscribers=2 queued=0 heap_kib=1227 goroutines=15
-stats changes=13196 subscribers=2 queued=0 heap_kib=1194 goroutines=15
-stats changes=13196 subscribers=2 queued=0 heap_kib=1194 goroutines=15
-stats changes=100103 subscribers=1 queued=0 heap_kib=1010 goroutines=13
-stats changes=110102 subscribers=1 queued=0 heap_kib=1005 goroutines=13
+stats changes=10104 subscribers=1 queued=0 heap_kib=991 goroutines=13
+stats changes=13193 subscribers=2 queued=0 heap_kib=1269 goroutines=17
+stats changes=13193 subscribers=2 queued=0 heap_kib=1130 goroutines=17
+stats changes=13193 subscribers=2 queued=0 heap_kib=1286 goroutines=21
+stats changes=13193 subscribers=2 queued=0 heap_kib=1225 goroutines=18
+stats changes=13193 subscribers=2 queued=0 heap_kib=1190 goroutines=18
+stats changes=13193 subscribers=2 queued=0 heap_kib=1229 goroutines=15
+stats changes=13193 subscribers=2 queued=0 heap_kib=1195 goroutines=15
+stats changes=13193 subscribers=2 queued=0 heap_kib=1195 goroutines=15
+stats changes=100100 subscribers=1 queued=0 heap_kib=1016 goroutines=13
+stats changes=110101 subscribers=1 queued=0 heap_kib=1007 goroutines=13
 
 Deliberate, -slow unbounded: a queue for each subscriber with no limit.
 $ ctl -timeout 2s get book-001
-book-001 quantity=42 IN_STOCK revision=321
+book-001 quantity=3 LOW_STOCK revision=301
 
 the healthy reader, which watched for 12 s:
 received=60050 skipped_revisions=0 longest_silence=0.0s
 stream ended after 12s
 the reader that stopped for 16 s:
 not reading for 16s
-received=120101 skipped_revisions=0 longest_silence=16.0s
+received=120099 skipped_revisions=0 longest_silence=16.0s
 stream ended after 24s; last token ...
 the server, every 2 s:
-stats changes=10104 subscribers=1 queued=0 heap_kib=994 goroutines=13
-stats changes=20100 subscribers=2 queued=6847 heap_kib=1894 goroutines=17
-stats changes=30104 subscribers=2 queued=16851 heap_kib=2693 goroutines=17
-stats changes=40102 subscribers=2 queued=26849 heap_kib=3520 goroutines=17
-stats changes=50101 subscribers=2 queued=36848 heap_kib=4681 goroutines=17
-stats changes=60103 subscribers=2 queued=46850 heap_kib=5617 goroutines=17
-stats changes=70103 subscribers=1 queued=56850 heap_kib=6412 goroutines=13
-stats changes=80104 subscribers=1 queued=66851 heap_kib=6583 goroutines=13
-stats changes=90102 subscribers=1 queued=76849 heap_kib=7867 goroutines=13
-stats changes=100100 subscribers=1 queued=0 heap_kib=1057 goroutines=13
-stats changes=110101 subscribers=1 queued=0 heap_kib=1010 goroutines=13
+stats changes=10102 subscribers=1 queued=0 heap_kib=1017 goroutines=13
+stats changes=20102 subscribers=2 queued=6898 heap_kib=1904 goroutines=17
+stats changes=30100 subscribers=2 queued=16896 heap_kib=2607 goroutines=17
+stats changes=40100 subscribers=2 queued=26896 heap_kib=3417 goroutines=17
+stats changes=50100 subscribers=2 queued=36896 heap_kib=4698 goroutines=17
+stats changes=60102 subscribers=2 queued=46898 heap_kib=5567 goroutines=17
+stats changes=70101 subscribers=1 queued=56897 heap_kib=6425 goroutines=13
+stats changes=80105 subscribers=1 queued=66901 heap_kib=6582 goroutines=13
+stats changes=90105 subscribers=1 queued=76901 heap_kib=7866 goroutines=13
+stats changes=100104 subscribers=1 queued=0 heap_kib=1045 goroutines=13
+stats changes=110101 subscribers=1 queued=0 heap_kib=1037 goroutines=13
 
 -slow latest: at most one waiting change for each book.
 $ ctl -timeout 2s get book-001
-book-001 quantity=22 IN_STOCK revision=311
+book-001 quantity=19 IN_STOCK revision=321
 
 the healthy reader, which watched for 12 s:
-received=47612 skipped_revisions=12443 longest_silence=0.0s
+received=47685 skipped_revisions=12364 longest_silence=0.0s
 stream ended after 12s
 the reader that stopped for 16 s:
 not reading for 16s
-received=33954 skipped_revisions=86147 longest_silence=16.0s
+received=33792 skipped_revisions=86309 longest_silence=16.0s
 stream ended after 24s; last token ...
 the server, every 2 s:
-stats changes=10100 subscribers=1 queued=0 heap_kib=978 goroutines=13
-stats changes=20104 subscribers=2 queued=99 heap_kib=1283 goroutines=17
-stats changes=30102 subscribers=2 queued=99 heap_kib=1288 goroutines=17
-stats changes=40100 subscribers=2 queued=99 heap_kib=1282 goroutines=17
-stats changes=50101 subscribers=2 queued=99 heap_kib=1294 goroutines=17
-stats changes=60100 subscribers=2 queued=99 heap_kib=1322 goroutines=17
-stats changes=70101 subscribers=1 queued=99 heap_kib=1088 goroutines=13
-stats changes=80105 subscribers=1 queued=99 heap_kib=1088 goroutines=13
-stats changes=90106 subscribers=1 queued=99 heap_kib=1088 goroutines=13
-stats changes=100102 subscribers=1 queued=0 heap_kib=975 goroutines=13
-stats changes=110104 subscribers=1 queued=0 heap_kib=997 goroutines=13
+stats changes=10103 subscribers=1 queued=0 heap_kib=972 goroutines=13
+stats changes=20104 subscribers=2 queued=99 heap_kib=1307 goroutines=17
+stats changes=30102 subscribers=2 queued=99 heap_kib=1313 goroutines=17
+stats changes=40104 subscribers=2 queued=99 heap_kib=1272 goroutines=17
+stats changes=50104 subscribers=2 queued=99 heap_kib=1331 goroutines=17
+stats changes=60103 subscribers=2 queued=99 heap_kib=1329 goroutines=17
+stats changes=70105 subscribers=1 queued=99 heap_kib=1095 goroutines=13
+stats changes=80102 subscribers=1 queued=99 heap_kib=1095 goroutines=13
+stats changes=90104 subscribers=1 queued=99 heap_kib=1094 goroutines=13
+stats changes=100100 subscribers=1 queued=0 heap_kib=1031 goroutines=13
+stats changes=110101 subscribers=1 queued=0 heap_kib=1029 goroutines=13
 
 -slow end: at most 2000 waiting changes, then the stream ends.
 $ ctl -timeout 2s get book-001
-book-001 quantity=12 IN_STOCK revision=325
+book-001 quantity=11 IN_STOCK revision=288
 
 the healthy reader, which watched for 12 s:
-received=60052 skipped_revisions=0 longest_silence=0.0s
+received=60048 skipped_revisions=0 longest_silence=0.0s
 stream ended after 12s
 the reader that stopped for 16 s:
 not reading for 16s
-received=2195 skipped_revisions=0 longest_silence=16.0s
+received=2199 skipped_revisions=0 longest_silence=16.0s
 stream ended after 16s; last token ...
 error: ResourceExhausted: subscriber too slow: resume to catch up
   reason=SLOW_CONSUMER map[resume_token:...]
 the server, every 2 s:
-stats changes=10104 subscribers=1 queued=0 heap_kib=974 goroutines=13
-stats changes=20102 subscribers=2 queued=0 heap_kib=1287 goroutines=17
-stats changes=30100 subscribers=2 queued=0 heap_kib=1265 goroutines=17
-stats changes=40104 subscribers=2 queued=0 heap_kib=1280 goroutines=17
-stats changes=50103 subscribers=2 queued=0 heap_kib=1278 goroutines=17
-stats changes=60104 subscribers=2 queued=0 heap_kib=1287 goroutines=17
-stats changes=70105 subscribers=1 queued=0 heap_kib=1075 goroutines=13
-stats changes=80101 subscribers=1 queued=0 heap_kib=1074 goroutines=13
-stats changes=90102 subscribers=1 queued=0 heap_kib=1074 goroutines=13
+stats changes=10102 subscribers=1 queued=0 heap_kib=1034 goroutines=13
+stats changes=20102 subscribers=2 queued=0 heap_kib=1301 goroutines=17
+stats changes=30105 subscribers=2 queued=0 heap_kib=1312 goroutines=17
+stats changes=40105 subscribers=2 queued=0 heap_kib=1301 goroutines=17
+stats changes=50100 subscribers=2 queued=0 heap_kib=1272 goroutines=17
+stats changes=60103 subscribers=2 queued=0 heap_kib=1315 goroutines=17
+stats changes=70101 subscribers=1 queued=0 heap_kib=1081 goroutines=13
+stats changes=80104 subscribers=1 queued=0 heap_kib=1081 goroutines=13
+stats changes=90100 subscribers=1 queued=0 heap_kib=1081 goroutines=13
 
 ## step 12: SIGTERM with a watch open. Deliberate: GracefulStop alone
 Predict: how long after SIGTERM does the server exit?
@@ -369,15 +368,15 @@ still running 5 s after SIGTERM
 received=9 skipped_revisions=0 longest_silence=13.2s
 stream ended after 15s
 $ grep -E 'shutting down|stopped' "$LOG"
-20:59:22.364800 shutting down
-20:59:35.363788 stopped
+22:01:35.364858 shutting down
+22:01:48.364986 stopped
 
 With -drain, the default: streams are told to end first.
 $ kill -TERM $SERVER; wait $SERVER; echo "exit=$?"
 grep -E 'shutting down|stopped' "$LOG"
 exit=0
-20:59:37.586663 shutting down
-20:59:37.587767 stopped
+22:01:50.588010 shutting down
+22:01:50.588458 stopped
 
 received=9 skipped_revisions=0 longest_silence=0.5s
 stream ended after 2s
@@ -386,7 +385,7 @@ error: Unavailable: server is shutting down: reconnect and resume
 Deliberate: the server keeps gRPC default enforcement, one ping in 5 minutes.
 Predict: does the stream survive 60 s?
 -ping-min-time 5m:
-2026/12/23 21:00:08 ERROR: [transport] Client received GoAway with error code ENHANCE_YOUR_CALM and debug data equal to ASCII "too_many_pings".
+2026/12/23 22:02:21 ERROR: [transport] Client received GoAway with error code ENHANCE_YOUR_CALM and debug data equal to ASCII "too_many_pings".
 received=5 skipped_revisions=0 longest_silence=31.0s
 stream ended after 31s
 error: Unavailable: closing transport due to: connection error: desc = "error reading from server: EOF", received prior goaway: code: ENHANCE_YOUR_CALM, debug data: "too_many_pings"
@@ -398,26 +397,27 @@ $ ctl -for 2s -tokens watch book-001 book-002 book-003 | tee "$work/first.out"
 TOKEN=$(sed -n 's/.*last token //p' "$work/first.out")
 book-001 quantity=21 IN_STOCK revision=1 token=
 book-002 quantity=22 IN_STOCK revision=1 token=
-book-003 quantity=23 IN_STOCK revision=1 token=Aet8HpgHk1tbAAAAAAAAAAU
-book-002 quantity=21 IN_STOCK revision=2 token=Aet8HpgHk1tbAAAAAAAAAAY
-book-002 quantity=18 IN_STOCK revision=3 token=Aet8HpgHk1tbAAAAAAAAAAc
-book-002 quantity=46 IN_STOCK revision=4 token=Aet8HpgHk1tbAAAAAAAAAAg
-book-003 quantity=12 IN_STOCK revision=2 token=Aet8HpgHk1tbAAAAAAAAAAk
-stream ended after 2s; last token Aet8HpgHk1tbAAAAAAAAAAk
+book-003 quantity=23 IN_STOCK revision=1 token=AVZNz1ukWjfmAAAAAAAAAAU
+book-003 quantity=8 LOW_STOCK revision=2 token=AVZNz1ukWjfmAAAAAAAAAAY
+book-002 quantity=32 IN_STOCK revision=2 token=AVZNz1ukWjfmAAAAAAAAAAc
+book-002 quantity=23 IN_STOCK revision=3 token=AVZNz1ukWjfmAAAAAAAAAAk
+stream ended after 2s; last token AVZNz1ukWjfmAAAAAAAAAAk
 
 $ ctl -resume "$TOKEN" -for 1s watch book-001 book-002 book-003
-book-002 quantity=23 IN_STOCK revision=5
-book-001 quantity=38 IN_STOCK revision=2
-book-003 quantity=15 IN_STOCK revision=3
-book-002 quantity=18 IN_STOCK revision=6
-book-003 quantity=27 IN_STOCK revision=4
-book-002 quantity=39 IN_STOCK revision=7
-book-003 quantity=46 IN_STOCK revision=5
-stream ended after 1s; last token Aet8HpgHk1tbAAAAAAAAABE
+book-001 quantity=42 IN_STOCK revision=2
+book-003 quantity=31 IN_STOCK revision=3
+book-002 quantity=25 IN_STOCK revision=4
+book-001 quantity=38 IN_STOCK revision=3
+book-003 quantity=25 IN_STOCK revision=4
+book-001 quantity=11 IN_STOCK revision=4
+book-001 quantity=10 LOW_STOCK revision=5
+stream ended after 1s; last token AVZNz1ukWjfmAAAAAAAAABE
 
-Deliberate: the same token against a server whose log is new.
-$ ctl -resume "$TOKEN" -for 1s watch book-001
+Deliberate: the same token against a server whose log is new, once its feed has passed the token.
+$ grep '^stats' "$LOG" | tail -1
+ctl -resume "$TOKEN" -for 1s watch book-001
 ctl -resume garbage -for 1s watch book-001
+stats changes=105 subscribers=0 queued=0 heap_kib=618 goroutines=9
 error: OutOfRange: the server no longer has the changes after this token: watch again without a token
   reason=TOKEN_EXPIRED map[]
 error: InvalidArgument: malformed resume token
@@ -463,9 +463,9 @@ deployment "stockwatch" successfully rolled out
 deployment.apps/storefront created
 Waiting for deployment "storefront" rollout to finish: 0 of 1 updated replicas are available...
 deployment "storefront" successfully rolled out
-book-001 quantity=15 IN_STOCK revision=6
-book-003 quantity=16 IN_STOCK revision=7
-book-002 quantity=12 IN_STOCK revision=5
+book-002 quantity=26 IN_STOCK revision=6
+book-001 quantity=42 IN_STOCK revision=7
+book-004 quantity=17 IN_STOCK revision=6
 
 Predict: the Secret changes now. How long until the server presents the new certificate?
 $ OLD=$(served_serial 17443); echo "$OLD"
@@ -474,24 +474,24 @@ T=$SECONDS; while [ "$(served_serial 17443)" = "$OLD" ] && [ $((SECONDS-T)) -lt 
 served_serial 17443; echo "served after $((SECONDS-T)) s"
 kubectl -n $NS get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,RESTARTS:.status.containerStatuses[0].restartCount
 kubectl -n $NS logs deploy/storefront --since=5s | tail -2
-serial=51A9527284E93FCD
+serial=337D22003491D48C
 secret/stockwatch-tls configured
-serial=2010E743248D6003
-served after 75 s
+serial=638C24AB20D744CF
+served after 61 s
 NAME                          READY   RESTARTS
-stockwatch-6f5bb998cf-9ltgc   true    0
-storefront-59cbfbddd6-5zxcl   true    0
-book-002 quantity=15 IN_STOCK revision=35
-book-001 quantity=19 IN_STOCK revision=35
+stockwatch-6f5bb998cf-lnjvk   true    0
+storefront-59cbfbddd6-66927   true    0
+book-003 quantity=22 IN_STOCK revision=37
+book-004 quantity=14 IN_STOCK revision=45
 
 ## footprint
 $ docker stats --no-stream --format '{{.Name}} memory {{.MemUsage}}' $CC-control-plane
-p20-04-kind-control-plane memory 571.2MiB / 15.61GiB
+p20-04-kind-control-plane memory 571.9MiB / 15.61GiB
 
 $ cat /proc/pressure/memory
 free -m | head -2
-some avg10=0.00 avg60=0.00 avg300=0.00 total=198
-full avg10=0.00 avg60=0.00 avg300=0.00 total=20
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1360
+full avg10=0.00 avg60=0.00 avg300=0.00 total=25
                total        used        free      shared  buff/cache   available
-Mem:           15983        1793        6465          60        8129       14189
+Mem:           15983        1790        6485          60        8112       14192
 

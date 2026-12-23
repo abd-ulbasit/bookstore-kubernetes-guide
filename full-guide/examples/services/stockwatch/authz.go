@@ -3,6 +3,7 @@ package stockwatch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -61,7 +62,14 @@ func LoadPolicy(path string) (Policy, error) {
 	var p Policy
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields() // a misspelt key must not become an empty grant
-	return p, dec.Decode(&p)
+	if err := dec.Decode(&p); err != nil {
+		return nil, err
+	}
+	// The document "null" decodes without an error and leaves no policy.
+	if p == nil {
+		return nil, errors.New(path + ": no policy")
+	}
+	return p, nil
 }
 
 // authorize returns the caller's Grant if it may call method at all.

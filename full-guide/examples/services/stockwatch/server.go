@@ -71,6 +71,10 @@ var errTooOld = errors.New("maximum stream age reached")
 
 // watch is the stream without gRPC, so that tests can control time and Send.
 func (s *Service) watch(ctx context.Context, req *pb.WatchStockRequest, send func(Message) error) error {
+	// A new stream on an old connection may already be past its deadline.
+	if err := ended(ctx); err != nil {
+		return err
+	}
 	sub, backlog, err := s.Store.Subscribe(req.GetBookIds(), req.GetResumeToken(), send)
 	switch {
 	case errors.Is(err, errBadToken):
@@ -93,6 +97,9 @@ func (s *Service) watch(ctx context.Context, req *pb.WatchStockRequest, send fun
 		return nil
 	}
 	for _, m := range backlog {
+		if err := ended(ctx); err != nil {
+			return err
+		}
 		if err := deliver(m); err != nil {
 			return err
 		}
@@ -100,10 +107,7 @@ func (s *Service) watch(ctx context.Context, req *pb.WatchStockRequest, send fun
 	for {
 		select {
 		case <-ctx.Done():
-			if errors.Is(context.Cause(ctx), errTooOld) {
-				return status.Error(codes.Unavailable, errTooOld.Error()+": reconnect and resume")
-			}
-			return status.FromContextError(ctx.Err()).Err() // cancelled or past its deadline
+			return ended(ctx)
 		case <-s.draining:
 			return status.Error(codes.Unavailable, "server is shutting down: reconnect and resume")
 		case <-sub.Ready():
@@ -121,6 +125,17 @@ func (s *Service) watch(ctx context.Context, req *pb.WatchStockRequest, send fun
 			}
 		}
 	}
+}
+
+// ended returns the status that ends a stream whose context is done, or nil.
+func ended(ctx context.Context) error {
+	switch {
+	case ctx.Err() == nil:
+		return nil
+	case errors.Is(context.Cause(ctx), errTooOld):
+		return status.Error(codes.Unavailable, errTooOld.Error()+": reconnect and resume")
+	}
+	return status.FromContextError(ctx.Err()).Err() // cancelled or past its deadline
 }
 
 // withReason attaches a machine-readable reason, so that no client has to match

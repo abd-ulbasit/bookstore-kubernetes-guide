@@ -664,7 +664,7 @@ what it only cites:
 - [20.01: A Go service that survives production: deadlines, pools, load limits, shutdown and its own traces](20-services-behind-the-platform/01-a-go-service-that-survives-production.md)
 - [20.02: Writes that stay correct: API contracts, idempotency keys, isolation and lost updates](20-services-behind-the-platform/02-writes-that-stay-correct.md)
 - [20.03: PostgreSQL for the person who writes the queries: plans, indexes, statistics and vacuum](20-services-behind-the-platform/03-postgresql-for-the-person-who-writes-the-queries.md)
-- 20.04: A streaming service with gRPC and client certificates <!-- link-later: 20.04 -->
+- [20.04: A streaming service with gRPC and client certificates](20-services-behind-the-platform/04-a-streaming-service-with-grpc-and-client-certificates.md)
 - 20.05: Make it faster and prove it <!-- link-later: 20.05 -->
 - [20.06: Changing and reviewing code you did not write](20-services-behind-the-platform/06-changing-and-reviewing-code-you-did-not-write.md)
 - 20.07: Running a message pipeline from the consumer side <!-- link-later: 20.07 -->

@@ -38,9 +38,8 @@ func (c *ServerCerts) Reload() error {
 	cfg := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{cert},
-		// gRPC adds "h2" to the outer config only. A config returned by
-		// GetConfigForClient replaces that one, and gRPC clients refuse a
-		// server that does not negotiate h2.
+		// Explicit here; grpc-go 1.86 also adds h2 to configs returned by
+		// GetConfigForClient.
 		NextProtos: []string{"h2"},
 	}
 	if c.requireClient {

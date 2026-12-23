@@ -6,7 +6,7 @@
 #
 # Run it on Linux or macOS. Step 16 needs Docker with a local engine; the script
 # refuses a remote one. It needs curl, openssl, tar, ports 7443, 7444, 7453,
-# 7454 and 17443 free and about 4 GB of disk. Go, buf, grpcurl, kind and kubectl
+# 7454, 7543 and 17443 free and about 4 GB of disk. Go, buf, grpcurl, kind and kubectl
 # are downloaded at pinned releases and checked against their SHA-256; Go
 # modules are verified against go.sum. It works on a copy of the module in a
 # temporary directory, makes throwaway certificate authorities there, never
@@ -126,7 +126,7 @@ ctl() { "$BIN/stockctl" -certs "$C" "$@"; }
 # port_open PORT: something listens on it.
 port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 wait_port() { local i; for i in $(seq 1 50); do port_open "$1" && return 0; sleep 0.2; done; return 1; }
-for p in 7443 7444 7453 7454 17443; do port_open $p && fail "port $p is in use"; done
+for p in 7443 7444 7453 7454 7543 17443; do port_open $p && fail "port $p is in use"; done
 stop_server() {
   [ -n "$SERVER" ] || return 0
   kill "$SERVER" 2>/dev/null
@@ -243,14 +243,18 @@ s5() {
   echo '## step 5: buf breaking against the contract as released. Predict which category misses the reuse'
   buf build -o "$work/released.binpb" || fail "buf build"
   local v
-  for v in safe reuse rename; do
+  for v in safe reuse move; do
     rm -rf "$work/br-$v"; mkdir "$work/br-$v"; cp -R proto buf.yaml "$work/br-$v/"
   done
   changed "$work/br-safe/$PROTO" '  google.protobuf.Timestamp changed_at = 6;' $'  google.protobuf.Timestamp changed_at = 6;\n  string warehouse = 7;'
   changed "$work/br-reuse/$PROTO" 'optional int32 quantity = 2;' $'optional int32 reorder_level = 2;\n  optional int32 quantity = 7;'
-  local f="$work/br-rename/$PROTO"
-  changed "$f" 'rpc GetStock(GetStockRequest)' 'rpc GetStock(LookupRequest)'
-  changed "$f" 'message GetStockRequest {' 'message LookupRequest {'
+  # A change to the source only: the enum moves to a second file of the same
+  # package. No number, name or type changes.
+  local f="$work/br-move/$PROTO" to="$work/br-move/${PROTO%/*}/availability.proto"
+  { grep -E '^(syntax|package|option go_package)' "$f"; sed -n '/^enum Availability {$/,/^}$/p' "$f"; } >"$to"
+  grep -q '^enum Availability {$' "$to" || fail "the enum was not copied"
+  sed '/^enum Availability {$/,/^}$/d' "$f" >"$f.new" && mv "$f.new" "$f"
+  changed "$f" 'import "google/protobuf/timestamp.proto";' $'import "bookstore/stockwatch/v1/availability.proto";\nimport "google/protobuf/timestamp.proto";'
   breaking() { # breaking CHANGE CATEGORY
     (cd "$work/br-$1" && buf breaking --against "$work/released.binpb" \
       --config "{\"version\":\"v2\",\"modules\":[{\"path\":\"proto\"}],\"breaking\":{\"use\":[\"$2\"]}}" 2>&1 | sed "s#^proto/bookstore/stockwatch/v1/##"; exit "${PIPESTATUS[0]}")
@@ -262,7 +266,7 @@ s5() {
 CMD
   run <<'CMD'
 for category in WIRE WIRE_JSON; do breaking reuse $category; echo "reused number, $category: exit=$?"; done
-for category in WIRE_JSON FILE; do breaking rename $category; echo "renamed request message, $category: exit=$?"; done
+for category in WIRE WIRE_JSON FILE; do breaking move $category; echo "enum moved to another file, $category: exit=$?"; done
 CMD
 }
 
@@ -498,9 +502,11 @@ CMD
   run <<'CMD'
 ctl -resume "$TOKEN" -for 1s watch book-001 book-002 book-003
 CMD
-  echo 'Deliberate: the same token against a server whose log is new.'
-  serve -feed 0
+  echo 'Deliberate: the same token against a server whose log is new, once its feed has passed the token.'
+  serve -feed 50 -stats 500ms
+  sleep 2
   run <<'CMD'
+grep '^stats' "$LOG" | tail -1
 ctl -resume "$TOKEN" -for 1s watch book-001
 ctl -resume garbage -for 1s watch book-001
 CMD
@@ -600,7 +606,7 @@ kind: Service
 metadata: {name: stockwatch, namespace: $NS}
 spec:
   selector: {app: stockwatch}
-  ports: [{name: grpc, port: 7443, appProtocol: kubernetes.io/h2c}]
+  ports: [{name: grpc, port: 7443}]
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -17,6 +17,7 @@ import (
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
@@ -161,7 +162,9 @@ func watch(client pb.StockWatchClient, books []string) error {
 			if t.messages > 0 {
 				fmt.Printf("stream ended after %.0fs; last token %s\n", time.Since(start).Seconds(), token)
 			}
-			if errors.Is(err, io.EOF) || ctx.Err() != nil {
+			// The server has the same deadline and may end the stream just
+			// before this side's timer fires.
+			if errors.Is(err, io.EOF) || ctx.Err() != nil || status.Code(err) == codes.DeadlineExceeded {
 				return nil // -for has passed
 			}
 			return err

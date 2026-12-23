@@ -81,3 +81,22 @@ func TestSlowReaderSeesRecentValues(t *testing.T) {
 		}
 	})
 }
+
+// A stream that is already past its deadline sends nothing, also under lockstep,
+// where Subscribe itself sends the snapshot.
+func TestAnExpiredStreamSendsNothing(t *testing.T) {
+	for _, policy := range []SlowPolicy{Latest, Lockstep} {
+		store := open(t, Options{Policy: policy})
+		apply(t, store, "a")
+		ctx, cancel := context.WithDeadlineCause(t.Context(), time.Now().Add(-time.Second), errTooOld)
+		sent := 0
+		err := NewService(store, 0).watch(ctx, &pb.WatchStockRequest{}, func(Message) error {
+			sent++
+			return nil
+		})
+		cancel()
+		if status.Code(err) != codes.Unavailable || sent != 0 {
+			t.Errorf("%s: sent %d: %v", policy, sent, err)
+		}
+	}
+}
