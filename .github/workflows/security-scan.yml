@@ -36,6 +36,8 @@ on:
       - 'full-guide/examples/**'
       - '.trivyignore.yaml'
       - '.github/scripts/trivy-counts.py'
+      - '.github/scripts/ci_run.py'
+      - '.github/scripts/ci_shard.py'
       - '.github/workflows/security-scan.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -43,6 +45,8 @@ on:
       - 'full-guide/examples/**'
       - '.trivyignore.yaml'
       - '.github/scripts/trivy-counts.py'
+      - '.github/scripts/ci_run.py'
+      - '.github/scripts/ci_shard.py'
       - '.github/workflows/security-scan.yml'
 
 permissions:
@@ -87,6 +91,9 @@ jobs:
     outputs:
       full: ${{ steps.decide.outputs.full }}
       changed_dirs: ${{ steps.decide.outputs.changed_dirs }}
+      image_shards: ${{ steps.images.outputs.image_shards }}
+      go_shards: ${{ steps.modules.outputs.go_shards }}
+      modules: ${{ steps.modules.outputs.modules }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,6 +106,48 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 .github/scripts/ci_scope.py decide security-scan
+      # Discovery, in the job that already has the changed files: every
+      # Dockerfile and every Go module under full-guide/examples, so a new one
+      # is covered when it lands. An empty discovery fails the run. A draft
+      # keeps the directories that hold a changed file. ci_shard.py then splits
+      # them into shards.
+      - name: Discover Dockerfiles
+        id: images
+        env:
+          CHANGED_DIRS: ${{ steps.decide.outputs.changed_dirs }}
+        run: |
+          set -euo pipefail
+          dirs=$(find full-guide/examples -name Dockerfile -not -path '*/.terraform/*' \
+            -exec dirname {} \; | sort)
+          if [ -z "$dirs" ]; then
+            echo "FAIL: discovered zero Dockerfiles; refusing an empty matrix."
+            exit 1
+          fi
+          printf '%s\n' "$dirs" | python3 .github/scripts/ci_scope.py keep \
+            | python3 .github/scripts/ci_shard.py images
+      # ci/fixtures holds the pipeline's deliberately vulnerable module (07.03);
+      # govulncheck is meant to fail on it, in its own control.
+      - name: Discover Go modules
+        id: modules
+        env:
+          CHANGED_DIRS: ${{ steps.decide.outputs.changed_dirs }}
+        run: |
+          set -euo pipefail
+          dirs=$(find full-guide/examples -name go.mod \
+            -not -path '*/vendor/*' -not -path '*/.terraform/*' \
+            -not -path '*/ci/fixtures/*' \
+            -exec dirname {} \; | sort)
+          count=$(printf '%s\n' "$dirs" | grep -c . || true)
+          if [ "$count" -eq 0 ]; then
+            echo "FAIL: discovered zero Go modules. Either the examples tree moved or"
+            echo "the find expression is wrong. Refusing to report a green scan over"
+            echo "an empty matrix."
+            exit 1
+          fi
+          echo "discovered $count Go module(s):"
+          printf '%s\n' "$dirs" | sed 's/^/  /'
+          printf '%s\n' "$dirs" | python3 .github/scripts/ci_scope.py keep \
+            | python3 .github/scripts/ci_shard.py govulncheck
 
   # ---- Filesystem + Dockerfile + secret scan ----
   trivy:
@@ -201,36 +250,18 @@ jobs:
   # job, which is a real defect worth surfacing. Discovery is the same
   # pattern as the Go modules below, so a new Dockerfile is covered when it
   # lands.
-  discover-images:
-    needs: scope
-    name: discover Dockerfiles
-    runs-on: ubuntu-latest
-    outputs:
-      dirs: ${{ steps.find.outputs.dirs }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: find
-        env:
-          CHANGED_DIRS: ${{ needs.scope.outputs.changed_dirs }}
-        run: |
-          set -euo pipefail
-          dirs=$(find full-guide/examples -name Dockerfile -not -path '*/.terraform/*' \
-            -exec dirname {} \; | sort)
-          if [ -z "$dirs" ]; then
-            echo "FAIL: discovered zero Dockerfiles; refusing an empty matrix."
-            exit 1
-          fi
-          # A draft keeps the directories that hold a changed file.
-          dirs=$(printf '%s\n' "$dirs" | python3 .github/scripts/ci_scope.py keep)
-          printf '%s\n' "$dirs" | sed 's/^/  /'
-          echo "dirs=$(printf '%s\n' "$dirs" | jq -R -s -c 'split("\n") | map(select(length > 0))')" >> "$GITHUB_OUTPUT"
-
+  # A new Dockerfile is found by the scope job and put in a shard. Each image
+  # keeps its own SARIF category, SBOM and complete result. ci_run.py runs
+  # every image of the shard even when one fails, and fails the job at the end.
+  #
+  # One set of upload steps for each of the five places in a shard: ci_shard.py
+  # puts no more than that in one. The job id and each upload's `matrix` input
+  # are what a one-job-per-image matrix sent, so code scanning sees the same
+  # configurations and no alert closes or reopens.
   image-scan:
-    name: image (${{ matrix.dir }})
-    needs: discover-images
-    if: needs.discover-images.outputs.dirs != '[]'
+    name: image-scan (shard ${{ matrix.shard }})
+    needs: scope
+    if: needs.scope.outputs.image_shards != '[]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -239,74 +270,137 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dir: ${{ fromJSON(needs.discover-images.outputs.dirs) }}
+        include: ${{ fromJSON(needs.scope.outputs.image_shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: name
-        env:
-          DIR: ${{ matrix.dir }}
-        run: echo "name=$(printf '%s' "${DIR#full-guide/examples/}" | tr '/' '-')" >> "$GITHUB_OUTPUT"
-      - name: Build (local only, never pushed)
-        id: build
-        env:
-          DIR: ${{ matrix.dir }}
-          NAME: ${{ steps.name.outputs.name }}
-        run: docker build --pull -t "scan/${NAME}:ci" "${DIR}"
-      - name: Trivy image scan
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
         with:
           version: 'v0.76.1'   # same as the fs step above
-          scan-type: 'image'
-          image-ref: scan/${{ steps.name.outputs.name }}:ci
-          format: 'sarif'
-          output: 'image.sarif'
-          severity: 'CRITICAL,HIGH'
-          limit-severities-for-sarif: 'true'
-          # No fixed version means no rebuild helps. Those stay in the
-          # complete result below. The registry is not passed here: its paths
-          # name repository files, and gates-registry checks each entry
-          # against the filesystem scan only.
-          ignore-unfixed: 'true'
-          exit-code: '0'
-      - name: SBOM (CycloneDX)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          version: 'v0.76.1'   # same as the fs step above
-          scan-type: 'image'
-          image-ref: scan/${{ steps.name.outputs.name }}:ci
-          format: 'cyclonedx'
-          output: 'sbom.cdx.json'
-          skip-setup-trivy: true   # installed by the previous step
-      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        if: always()
-        with:
-          sarif_file: 'image.sarif'
-          category: image-${{ steps.name.outputs.name }}
-      - name: Complete result (all severities, unfixed included)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      # Build (local only, never pushed), Trivy image SARIF (CRITICAL and HIGH
+      # with a fixed version; no registry file, whose paths name repository
+      # files), CycloneDX SBOM and the complete result, image by image.
+      - name: Build and scan each image
+        id: scan
         env:
-          NAME: ${{ steps.name.outputs.name }}
-        run: |
-          set -euo pipefail
-          trivy image --cache-dir "${GITHUB_WORKSPACE}/.cache/trivy" \
-            --skip-db-update --ignorefile /dev/null \
-            --format json --output "${RUNNER_TEMP}/trivy-full.json" \
-            "scan/${NAME}:ci"
-          python3 .github/scripts/trivy-counts.py "image ${NAME}" \
-            "${RUNNER_TEMP}/trivy-full.json" >> "${GITHUB_STEP_SUMMARY}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+          ITEMS: ${{ toJSON(matrix.slots) }}
+          OUT: ${{ runner.temp }}/scan
+        run: python3 .github/scripts/ci_run.py images
+      - name: Upload SARIF, image 1
+        if: always() && steps.scan.outputs.sarif_0 == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          name: trivy-full-image-${{ steps.name.outputs.name }}
-          path: ${{ runner.temp }}/trivy-full.json
+          sarif_file: ${{ runner.temp }}/scan/0/image.sarif
+          category: ${{ matrix.slots[0].category }}
+          matrix: ${{ toJSON(matrix.slots[0].env) }}
+      - name: Upload SARIF, image 2
+        if: always() && steps.scan.outputs.sarif_1 == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/scan/1/image.sarif
+          category: ${{ matrix.slots[1].category }}
+          matrix: ${{ toJSON(matrix.slots[1].env) }}
+      - name: Upload SARIF, image 3
+        if: always() && steps.scan.outputs.sarif_2 == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/scan/2/image.sarif
+          category: ${{ matrix.slots[2].category }}
+          matrix: ${{ toJSON(matrix.slots[2].env) }}
+      - name: Upload SARIF, image 4
+        if: always() && steps.scan.outputs.sarif_3 == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/scan/3/image.sarif
+          category: ${{ matrix.slots[3].category }}
+          matrix: ${{ toJSON(matrix.slots[3].env) }}
+      - name: Upload SARIF, image 5
+        if: always() && steps.scan.outputs.sarif_4 == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/scan/4/image.sarif
+          category: ${{ matrix.slots[4].category }}
+          matrix: ${{ toJSON(matrix.slots[4].env) }}
+      - name: Upload the complete result, image 1
+        if: ${{ !cancelled() && steps.scan.outputs.full_0 == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-full-image-${{ matrix.slots[0].name }}
+          path: ${{ runner.temp }}/scan/0/trivy-full.json
           retention-days: 30
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload the complete result, image 2
+        if: ${{ !cancelled() && steps.scan.outputs.full_1 == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sbom-${{ steps.name.outputs.name }}
-          path: sbom.cdx.json
+          name: trivy-full-image-${{ matrix.slots[1].name }}
+          path: ${{ runner.temp }}/scan/1/trivy-full.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload the complete result, image 3
+        if: ${{ !cancelled() && steps.scan.outputs.full_2 == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-full-image-${{ matrix.slots[2].name }}
+          path: ${{ runner.temp }}/scan/2/trivy-full.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload the complete result, image 4
+        if: ${{ !cancelled() && steps.scan.outputs.full_3 == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-full-image-${{ matrix.slots[3].name }}
+          path: ${{ runner.temp }}/scan/3/trivy-full.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload the complete result, image 5
+        if: ${{ !cancelled() && steps.scan.outputs.full_4 == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-full-image-${{ matrix.slots[4].name }}
+          path: ${{ runner.temp }}/scan/4/trivy-full.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload the SBOM, image 1
+        if: ${{ !cancelled() && steps.scan.outputs.sbom_0 == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.slots[0].name }}
+          path: ${{ runner.temp }}/scan/0/sbom.cdx.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload the SBOM, image 2
+        if: ${{ !cancelled() && steps.scan.outputs.sbom_1 == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.slots[1].name }}
+          path: ${{ runner.temp }}/scan/1/sbom.cdx.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload the SBOM, image 3
+        if: ${{ !cancelled() && steps.scan.outputs.sbom_2 == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.slots[2].name }}
+          path: ${{ runner.temp }}/scan/2/sbom.cdx.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload the SBOM, image 4
+        if: ${{ !cancelled() && steps.scan.outputs.sbom_3 == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.slots[3].name }}
+          path: ${{ runner.temp }}/scan/3/sbom.cdx.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload the SBOM, image 5
+        if: ${{ !cancelled() && steps.scan.outputs.sbom_4 == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.slots[4].name }}
+          path: ${{ runner.temp }}/scan/4/sbom.cdx.json
           retention-days: 30
           if-no-files-found: error
 
@@ -333,72 +427,34 @@ jobs:
   # (GO-2026-5004) while the workflow reported green.
   #
   # Discovery means a new service or example module is covered the moment its
-  # go.mod lands, with no list to remember to update.
-  discover-go-modules:
-    needs: scope
-    name: discover Go modules
-    runs-on: ubuntu-latest
-    outputs:
-      modules: ${{ steps.find.outputs.modules }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: find
-        env:
-          CHANGED_DIRS: ${{ needs.scope.outputs.changed_dirs }}
-        run: |
-          set -euo pipefail
-          # ci/fixtures holds the pipeline's deliberately vulnerable module
-          # (07.03); govulncheck is meant to fail on it, in its own control.
-          dirs=$(find full-guide/examples -name go.mod \
-            -not -path '*/vendor/*' -not -path '*/.terraform/*' \
-            -not -path '*/ci/fixtures/*' \
-            -exec dirname {} \; | sort)
-          count=$(printf '%s\n' "$dirs" | grep -c . || true)
-          if [ "$count" -eq 0 ]; then
-            echo "FAIL — discovered zero Go modules. Either the examples tree"
-            echo "moved or the find expression is wrong. Refusing to report a"
-            echo "green scan over an empty matrix."
-            exit 1
-          fi
-          echo "discovered $count Go module(s):"
-          printf '%s\n' "$dirs" | sed 's/^/  /'
-          # A draft keeps the modules that hold a changed file.
-          dirs=$(printf '%s\n' "$dirs" | python3 .github/scripts/ci_scope.py keep)
-          modules=$(printf '%s\n' "$dirs" \
-            | jq -R -s -c 'split("\n") | map(select(length > 0))')
-          echo "modules=$modules" >> "$GITHUB_OUTPUT"
-
+  # go.mod lands, with no list to remember to update. The scope job discovers
+  # the modules and splits them into shards; ci_run.py checks every module of
+  # a shard even when one fails, and fails the job at the end with the list.
   govulncheck:
-    name: govulncheck (${{ matrix.module }})
-    needs: discover-go-modules
-    if: needs.discover-go-modules.outputs.modules != '[]'
+    name: govulncheck (shard ${{ matrix.shard }})
+    needs: scope
+    if: needs.scope.outputs.go_shards != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        module: ${{ fromJSON(needs.discover-go-modules.outputs.modules) }}
+        include: ${{ fromJSON(needs.scope.outputs.go_shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ matrix.module == 'full-guide/examples/services/orders' && env.ORDERS_GO_VERSION || matrix.module == 'full-guide/examples/services/stock' && env.STOCK_GO_VERSION || matrix.module == 'full-guide/examples/services/stockwatch' && env.STOCKWATCH_GO_VERSION || env.GO_VERSION }}
-          cache-dependency-path: ${{ matrix.module }}/go.sum
+          go-version: ${{ matrix.toolchain == 'orders' && env.ORDERS_GO_VERSION || matrix.toolchain == 'stock' && env.STOCK_GO_VERSION || matrix.toolchain == 'stockwatch' && env.STOCKWATCH_GO_VERSION || env.GO_VERSION }}
+          cache-dependency-path: full-guide/examples/**/go.sum
       # Pinned version, not @latest. The Go module proxy plus the checksum
       # database (sum.golang.org) make a version pin a content pin: the same
       # version can never resolve to different source.
       - run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-      # A module that only pins tools has no package of its own, and
-      # govulncheck fails on an empty pattern, so it scans the tools instead.
-      - name: govulncheck
-        working-directory: ${{ matrix.module }}
-        run: |
-          pkgs=$(go list ./...)
-          if [ -n "$pkgs" ]; then pattern=./...; else pattern=tool; fi
-          "$(go env GOPATH)/bin/govulncheck" "$pattern"
+      - name: govulncheck, each module
+        env:
+          ITEMS: ${{ toJSON(matrix.modules) }}
+        run: python3 .github/scripts/ci_run.py govulncheck
 
   # ---- The scanned toolchain IS the shipped toolchain ----
   #
@@ -409,14 +465,21 @@ jobs:
   # job scanned with 1.26.5, so the "stdlib clean" claim in
   # SECURITY-SCAN.md described binaries nobody shipped. This check makes the
   # claim executable, like the runAsNonRoot acceptance below.
-  go-toolchain-matches-scan:
-    name: Dockerfile Go builders match GO_VERSION
+  # Two checks of the source tree that take seconds each, in one job. Both run
+  # even when the first fails.
+  acceptance:
+    name: go-toolchain-matches-scan + runasnonroot-acceptance
     runs-on: ubuntu-latest
+    outputs:
+      toolchain: ${{ steps.go-toolchain-matches-scan.outcome }}
+      nonroot: ${{ steps.runasnonroot-acceptance.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: |
+      - name: Dockerfile Go builders match GO_VERSION
+        id: go-toolchain-matches-scan
+        run: |
           set -euo pipefail
           # The tag must match GO_VERSION. A builder may also pin a digest after
           # the tag (00.02 does, from its first appearance); this check reads the
@@ -464,28 +527,28 @@ jobs:
           fi
           echo "OK: every Go builder stage uses golang:${GO_VERSION}-alpine"
 
-  # ---- Executable form of the SECURITY-SCAN.md acceptance list ----
-  #
-  # SECURITY-SCAN.md §1.3 accepts exactly two `KSV-0012` findings, on the two
-  # frozen Part 00/01 teaching seeds. Written only as prose, that acceptance
-  # rots silently the first time a third unhardened manifest lands. This job
-  # makes the list executable and fails in BOTH directions — a new unhardened
-  # Pod spec, or an allowlist entry that no longer applies.
-  runasnonroot-acceptance:
-    name: runAsNonRoot acceptance list
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      # ---- Executable form of the SECURITY-SCAN.md acceptance list ----
+      #
+      # SECURITY-SCAN.md §1.3 accepts exactly two `KSV-0012` findings, on the two
+      # frozen Part 00/01 teaching seeds. Written only as prose, that acceptance
+      # rots silently the first time a third unhardened manifest lands. This check
+      # makes the list executable and fails in BOTH directions: a new unhardened
+      # Pod spec, or an allowlist entry that no longer applies.
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        if: ${{ !cancelled() }}
         with: { version: 'v3.22.1' }
       - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        if: ${{ !cancelled() }}
         with: { version: 'v1.37.2' }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: ${{ !cancelled() }}
         with: { python-version: '3.12' }
       - run: pip install pyyaml
-      - run: python .github/scripts/check-runasnonroot.py
+        if: ${{ !cancelled() }}
+      - name: runAsNonRoot acceptance list
+        id: runasnonroot-acceptance
+        if: ${{ !cancelled() }}
+        run: python .github/scripts/check-runasnonroot.py
 
   # ---- Coverage summary ----
   #
@@ -497,18 +560,19 @@ jobs:
   # worth being able to eyeball on every run.
   scan-summary:
     name: scan coverage summary
-    needs: [scope, trivy, image-scan, discover-images, govulncheck, discover-go-modules, go-toolchain-matches-scan, runasnonroot-acceptance]
+    needs: [scope, trivy, image-scan, govulncheck, acceptance]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Write summary
         env:
-          MODULES: ${{ needs.discover-go-modules.outputs.modules }}
+          MODULES: ${{ needs.scope.outputs.modules }}
+          SCOPE_RESULT: ${{ needs.scope.result }}
           TRIVY_RESULT: ${{ needs.trivy.result }}
           IMAGE_RESULT: ${{ needs.image-scan.result }}
           GOVULN_RESULT: ${{ needs.govulncheck.result }}
-          TOOLCHAIN_RESULT: ${{ needs.go-toolchain-matches-scan.result }}
-          NONROOT_RESULT: ${{ needs.runasnonroot-acceptance.result }}
+          TOOLCHAIN_RESULT: ${{ needs.acceptance.outputs.toolchain || needs.acceptance.result }}
+          NONROOT_RESULT: ${{ needs.acceptance.outputs.nonroot || needs.acceptance.result }}
           FULL: ${{ needs.scope.outputs.full }}
         run: |
           set -euo pipefail
@@ -540,6 +604,11 @@ jobs:
             echo "\`SECURITY-SCAN.md\` is the hand-written triage of what is"
             echo "accepted and why; it does not carry live counts."
           } >> "$GITHUB_STEP_SUMMARY"
+          # Without discovery nothing below means anything, draft or not.
+          if [ "$SCOPE_RESULT" != success ]; then
+            echo "::error::the scope job did not succeed, so discovery cannot be trusted"
+            exit 1
+          fi
           # Outside a draft every job must have run.
           if [ "$FULL" != false ]; then
             for result in "$TRIVY_RESULT" "$IMAGE_RESULT" "$GOVULN_RESULT" "$TOOLCHAIN_RESULT" "$NONROOT_RESULT"; do
@@ -558,7 +627,7 @@ jobs:
   # example-trees-check.yml; fires on push-to-main as well as on schedule,
   # since a scan can start failing on either.
   rolling-failure-issue:
-    needs: [trivy, discover-images, image-scan, discover-go-modules, govulncheck, go-toolchain-matches-scan, runasnonroot-acceptance]
+    needs: [scope, trivy, image-scan, govulncheck, acceptance]
     if: failure() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -574,8 +643,9 @@ jobs:
             const body = [
               `The \`security-scan\` workflow failed (${context.eventName}) in run ${context.runId}.`,
               ``,
-              `A failing govulncheck matrix job names the affected module in its`,
-              `job title. Triage goes in \`SECURITY-SCAN.md\` — and note that`,
+              `A failing govulncheck or image-scan shard lists the affected`,
+              `modules or images at the end of its log and in the run summary.`,
+              `Triage goes in \`SECURITY-SCAN.md\`, and note that`,
               `"accepted" there requires a written reason, not a deferral.`,
               ``,
               `Run: ${url}`,

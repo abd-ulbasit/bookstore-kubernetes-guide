@@ -9,6 +9,8 @@ on:
       - 'full-guide/examples/**'
       - 'full-guide/**/*.md'
       - 'mkdocs.yml'
+      - '.github/scripts/ci_run.py'
+      - '.github/workflows/example-trees-check.yml'
   workflow_dispatch: {}
 
 permissions:
@@ -48,17 +50,25 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 .github/scripts/ci_scope.py decide example-trees-check
 
-  helm-lint:
+  # The three rendered-manifest checks: one set of tools, one job. Each runs
+  # even when an earlier one fails.
+  rendered-manifests:
+    name: helm-lint + helm-template-count + kustomize-counts
     needs: scope
-    if: needs.scope.outputs.helm == 'true'
+    if: needs.scope.outputs.helm == 'true' || needs.scope.outputs.kustomize == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        if: needs.scope.outputs.helm == 'true'
         with: { version: 'v3.22.1' }
-      - run: |
+      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        with: { version: 'v1.37.2' }
+      - name: helm-lint
+        if: ${{ !cancelled() && needs.scope.outputs.helm == 'true' }}
+        run: |
           helm lint full-guide/examples/bookstore/helm/bookstore
           # Assert 0 chart(s) failed
           if helm lint full-guide/examples/bookstore/helm/bookstore 2>&1 | grep -q "0 chart(s) failed"; then
@@ -66,35 +76,15 @@ jobs:
           else
             echo "FAIL — chart(s) failed" >&2; exit 1
           fi
-
-  helm-template-count:
-    needs: scope
-    if: needs.scope.outputs.helm == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with: { version: 'v3.22.1' }
-      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
-        with: { version: 'v1.37.2' }
-      - run: |
+      - name: helm-template-count
+        if: ${{ !cancelled() && needs.scope.outputs.helm == 'true' }}
+        run: |
           COUNT=$(helm template bookstore full-guide/examples/bookstore/helm/bookstore | grep -c '^kind:')
           echo "rendered kinds = $COUNT"
           [ "$COUNT" -eq 49 ] || { echo "FAIL — expected 49 got $COUNT"; exit 1; }
-
-  kustomize-counts:
-    needs: scope
-    if: needs.scope.outputs.kustomize == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
-        with: { version: 'v1.37.2' }
-      - run: |
+      - name: kustomize-counts
+        if: ${{ !cancelled() && needs.scope.outputs.kustomize == 'true' }}
+        run: |
           set -e
           for entry in dev:45 staging:49 prod:48; do
             OVERLAY="${entry%:*}"
@@ -104,39 +94,31 @@ jobs:
             [ "$COUNT" -eq "$EXPECTED" ] || { echo "FAIL — $OVERLAY"; exit 1; }
           done
 
+  # Every root in one job: fmt, init and validate for each, all of them even
+  # when one fails. The list comes from the scope job.
   terraform-fmt-validate:
     needs: scope
     if: needs.scope.outputs.terraform != '[]'
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        tree: ${{ fromJSON(needs.scope.outputs.terraform) }}
-    env:
-      TREE: ${{ matrix.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with: { terraform_version: '1.14.8' }
-      - run: terraform -chdir="$TREE" fmt -recursive -check
-      # -lockfile=readonly: each root commits its .terraform.lock.hcl, and init
-      # must install exactly those provider versions and hashes. If a provider
-      # constraint changes without the lock being regenerated, this fails
-      # instead of silently resolving something new.
-      - run: terraform -chdir="$TREE" init -backend=false -input=false -lockfile=readonly
-      - run: terraform -chdir="$TREE" validate
+        with: { terraform_version: '1.14.8', terraform_wrapper: false }
+      - name: fmt, init and validate each root
+        env:
+          ITEMS: ${{ needs.scope.outputs.terraform }}
+        run: python3 .github/scripts/ci_run.py terraform
 
+  # go vet and go build for each platform service, all of them even when one
+  # fails. A directory without a go.mod is a placeholder and is skipped:
+  # `auth/` is currently one, a documented stub that the Bookstore Platform v2
+  # spec marks for later.
   go-services:
     needs: scope
     if: needs.scope.outputs.go_services != '[]'
     runs-on: ubuntu-latest
-    strategy:
-      # One placeholder service shouldn't cancel the rest of the matrix — we
-      # want to see every service's result on the same run.
-      fail-fast: false
-      matrix:
-        service: ${{ fromJSON(needs.scope.outputs.go_services) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,23 +136,16 @@ jobs:
       # need is the honest fix; forcing GOTOOLCHAIN=auto would just restore a
       # pin that does not pin.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: { go-version: '1.26.12' }
-      - env:
-          SERVICE: ${{ matrix.service }}
-        run: |
-          DIR="full-guide/examples/bookstore-platform/app/${SERVICE}"
-          # SKIP when the directory doesn't exist OR exists as a placeholder
-          # (no go.mod) — `auth/` is currently the latter, a documented
-          # stub that the Bookstore Platform v2 spec marks for later.
-          if [ ! -d "$DIR" ] || [ ! -f "$DIR/go.mod" ]; then
-            echo "SKIP — $DIR has no go.mod yet (placeholder)"
-            exit 0
-          fi
-          cd "$DIR"
-          go vet ./...
-          go build ./...
+        with:
+          go-version: '1.26.12'
+      - name: go vet and go build, each service
+        env:
+          ITEMS: ${{ needs.scope.outputs.go_services }}
+        run: python3 .github/scripts/ci_run.py go-services
 
-  link-check:
+  # Two checks that only read files, one job. Both run even when one fails.
+  hygiene:
+    name: link-check + host-path-scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,7 +153,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.12' }
-      - run: |
+      - name: link-check
+        run: |
           python3 - <<'PY'
           import os, re, sys
           broken, total = [], 0
@@ -202,21 +178,16 @@ jobs:
   # validation step in docs.yml, which loads the same parser version
   # production renders with (10.9.8) and fails the build on any block that
   # doesn't actually parse. See .github/scripts/validate-mermaid.mjs.
-
-  # Authoring hygiene, NOT secret scanning. Secret scanning is gitleaks, in
-  # secret-scan.yml, over every file and the full history. This job only
-  # catches traces of the author's workstation in published prose: a home
-  # directory path, a local container-runtime path, "on this machine".
-  # It used to be called `leak-scan` and also searched for the author's own
-  # email domain, which put that identifier in a public workflow; generic
-  # patterns only now.
-  host-path-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: |
+      # Authoring hygiene, NOT secret scanning. Secret scanning is gitleaks, in
+      # secret-scan.yml, over every file and the full history. This check only
+      # catches traces of the author's workstation in published prose: a home
+      # directory path, a local container-runtime path, "on this machine".
+      # It used to be called `leak-scan` and also searched for the author's own
+      # email domain, which put that identifier in a public workflow; generic
+      # patterns only now.
+      - name: host-path-scan
+        if: ${{ !cancelled() }}
+        run: |
           set -eu
           PATTERN='/Users/[a-z]|\.colima|on this machine|@anthropic'
           HITS=$(grep -rniE "$PATTERN" full-guide \
@@ -232,7 +203,7 @@ jobs:
           fi
 
   rolling-failure-issue:
-    needs: [helm-lint, helm-template-count, kustomize-counts, terraform-fmt-validate, go-services, link-check, host-path-scan]
+    needs: [rendered-manifests, terraform-fmt-validate, go-services, hygiene]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:

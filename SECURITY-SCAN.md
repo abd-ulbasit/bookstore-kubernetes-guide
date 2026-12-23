@@ -292,7 +292,7 @@ which is at or above every current stdlib fix version") was wrong on both
 counts: 1.26.5 was already behind the fixes in 1.26.6 to 1.26.9, and it was
 not the toolchain that built the shipped binaries. Now CI (`GO_VERSION` in
 `security-scan.yml`) and every Dockerfile builder are `1.26.12`, and the
-`go-toolchain-matches-scan` job fails if they drift apart. Trivy's `fs` scan
+`go-toolchain-matches-scan` check fails if they drift apart. Trivy's `fs` scan
 cannot catch this class: it reads `go.mod`, not the toolchain inside a builder
 image. Only a `trivy image` scan of the built image, which reads the Go
 version embedded in the binary, would have seen it (section 6).
@@ -508,14 +508,13 @@ Scanner: `govulncheck ./...` per module, run in CI from
 [`security-scan.yml`](.github/workflows/security-scan.yml).
 
 The module list is **discovered** (`find full-guide/examples -name go.mod`,
-minus the pipeline's vulnerable fixture), not hardcoded, and a
-`discover-go-modules` job fails outright if it finds zero modules. A green scan
+minus the pipeline's vulnerable fixture), not hardcoded, and the
+`scope` job of `security-scan.yml` fails outright if it finds zero modules. A green scan
 over an empty matrix is the failure mode that hid GO-2026-5004. On 2026-12-23
 it discovers **17 modules**.
 
-Findings surface as a matrix-job failure, one job per module, so the failing
-module is named in the job title. They do not produce a SARIF upload:
-govulncheck's SARIF output is not wired up, and an earlier version of this
+Findings surface as a failed `govulncheck` shard, whose log and run summary
+list the failing modules. They do not produce a SARIF upload: govulncheck's SARIF output is not wired up, and an earlier version of this
 page wrongly claimed it was. Trivy is what populates the Security tab for Go
 modules. Local equivalent: `make scan-go`, which uses the same discovery.
 
@@ -524,8 +523,8 @@ Trivy reports any vulnerable dependency, govulncheck reports the ones whose
 vulnerable symbols are reachable from the service's own code. That
 distinction is what made GO-2026-5004 urgent rather than theoretical.
 
-**Images.** The `image-scan` job builds every Dockerfile under
-`full-guide/examples` on the runner, scans it with `trivy image` and keeps a
+**Images.** The `image-scan` jobs build every Dockerfile under
+`full-guide/examples` on the runner, scan each with `trivy image` and keep a
 CycloneDX SBOM. It is report-only, and the Security tab gets only its CRITICAL
 and HIGH findings that have a fixed version. Section 1.0 has the current
 numbers. The pipeline's own `image-scan` stage, which gates, applies

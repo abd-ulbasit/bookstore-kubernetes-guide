@@ -26,6 +26,7 @@ sys.path.insert(0, str(SCRIPT.parent))
 sys.path.insert(0, str(HERE.parent))
 
 import ci_scope as cs  # noqa: E402
+import ci_shard  # noqa: E402
 import runtime_gate  # noqa: E402
 
 EXAMPLES = "full-guide/examples"
@@ -239,7 +240,8 @@ class Command(unittest.TestCase):
     def test_summary_names_what_a_draft_skipped(self):
         text = cs.summary("example-trees-check", cs.decide(["README.md"]), draft=True)
         self.assertIn("draft: these checks were skipped, the full set runs when the pull request is marked ready", text)
-        for name in ("helm-lint", "kustomize-counts", "terraform-fmt-validate", "go-services"):
+        for name in ("helm-lint", "helm-template-count", "kustomize-counts", "terraform-fmt-validate",
+                     "go-services"):
             self.assertIn(name, text)
 
     def test_keep_prints_the_kept_and_names_the_skipped(self):
@@ -307,18 +309,79 @@ class WorkflowsAreCovered(unittest.TestCase):
                 needs = body.get("needs", [])
                 needs = [needs] if isinstance(needs, str) else needs
                 text = json.dumps(body)
-                direct = "scope" in needs and f"needs.scope.outputs.{output}" in text
+                outputs = output if isinstance(output, tuple) else (output,)
+                # The discovered directories reach a job as its shards.
+                if output == "changed_dirs":
+                    outputs = ({"image-scan": "image_shards", "govulncheck": "go_shards"}[job],)
+                direct = "scope" in needs and all(f"needs.scope.outputs.{o}" in text for o in outputs)
                 # Or it is skipped with a job it needs, or filtered by one.
                 chained = any(cs.SCOPED.get((workflow, n)) == output for n in needs)
                 self.assertTrue(direct or chained)
 
-    def test_list_matrices_come_from_the_scope_and_skip_when_empty(self):
+    def test_lists_come_from_the_scope_and_skip_when_empty(self):
+        # A list is a matrix, or ITEMS for one job that loops over it. The image
+        # list is all four or none, so that job only has to skip.
         for workflow, job, body in self.jobs():
             output = cs.SCOPED.get((workflow, job))
             if output in cs.MATRICES:
                 with self.subTest(job=f"{workflow}/{job}"):
-                    self.assertIn(f"fromJSON(needs.scope.outputs.{output})", json.dumps(body["strategy"]["matrix"]))
+                    if "strategy" in body:
+                        self.assertIn(f"fromJSON(needs.scope.outputs.{output})",
+                                      json.dumps(body["strategy"]["matrix"]))
+                    elif output != "images":
+                        items = [s.get("env", {}).get("ITEMS") for s in body["steps"]]
+                        self.assertIn(f"${{{{ needs.scope.outputs.{output} }}}}", items)
                     self.assertIn(f"needs.scope.outputs.{output} != '[]'", body["if"])
+
+    def test_sharded_jobs_skip_when_empty(self):
+        jobs = self.workflows["security-scan"]["jobs"]
+        for job, output in (("image-scan", "image_shards"), ("govulncheck", "go_shards")):
+            self.assertIn(f"fromJSON(needs.scope.outputs.{output})", jobs[job]["strategy"]["matrix"]["include"])
+            self.assertIn(f"needs.scope.outputs.{output} != '[]'", jobs[job]["if"])
+            self.assertIs(jobs[job]["strategy"]["fail-fast"], False)
+
+    def test_discovery_goes_through_the_draft_filter(self):
+        steps = self.workflows["security-scan"]["jobs"]["scope"]["steps"]
+        for step, kind in (("images", "images"), ("modules", "govulncheck")):
+            run = next(s["run"] for s in steps if s.get("id") == step)
+            self.assertRegex(run, rf"ci_scope\.py keep[\s\\]*\| python3 \.github/scripts/ci_shard\.py {kind}")
+            self.assertIn("exit 1", run)
+
+    def test_every_place_in_a_shard_is_uploaded(self):
+        job = self.workflows["security-scan"]["jobs"]["image-scan"]
+        uploads = [s for s in job["steps"] if "upload-" in s.get("uses", "")]
+        self.assertEqual(len(uploads), 3 * ci_shard.SLOTS)
+        for slot in range(ci_shard.SLOTS):
+            sarif, full, sbom = uploads[slot], uploads[ci_shard.SLOTS + slot], uploads[2 * ci_shard.SLOTS + slot]
+            self.assertEqual(sarif["with"], {
+                "sarif_file": f"${{{{ runner.temp }}}}/scan/{slot}/image.sarif",
+                "category": f"${{{{ matrix.slots[{slot}].category }}}}",
+                "matrix": f"${{{{ toJSON(matrix.slots[{slot}].env) }}}}"})
+            self.assertEqual(sarif["if"], f"always() && steps.scan.outputs.sarif_{slot} == 'true'")
+            for step, prefix, key, name in ((full, "trivy-full-image", "full", "trivy-full.json"),
+                                            (sbom, "sbom", "sbom", "sbom.cdx.json")):
+                self.assertEqual(step["with"]["name"], f"{prefix}-${{{{ matrix.slots[{slot}].name }}}}")
+                self.assertEqual(step["with"]["path"], f"${{{{ runner.temp }}}}/scan/{slot}/{name}")
+                self.assertEqual(step["with"]["if-no-files-found"], "error")
+                self.assertIn(f"steps.scan.outputs.{key}_{slot} == 'true'", step["if"])
+
+    def test_every_bookstore_image_is_uploaded(self):
+        steps = self.workflows["security-gates"]["jobs"]["images"]["steps"]
+        names = [s["with"]["name"] for s in steps if "upload-artifact" in s.get("uses", "")]
+        self.assertEqual(names, [f"runtime-image-{s}" for s in cs.SERVICES])
+        builds = [s for s in steps if "build-push-action" in s.get("uses", "")]
+        self.assertEqual([s["with"]["context"].rsplit("/", 1)[1] for s in builds], list(cs.SERVICES))
+        for service, step in zip(cs.SERVICES, builds):
+            # One failed build does not stop the next.
+            self.assertIn("!cancelled()", step["if"])
+            self.assertEqual(step["id"], f"build-{service}")
+
+    def test_the_summary_waits_for_every_scan_job(self):
+        jobs = self.workflows["security-scan"]["jobs"]
+        everything = set(jobs) - {"scan-summary", "rolling-failure-issue"}
+        for job in ("scan-summary", "rolling-failure-issue"):
+            self.assertEqual(set(jobs[job]["needs"]), everything, job)
+        self.assertEqual(jobs["scan-summary"]["if"], "always()")
 
     def test_always_jobs_do_not_depend_on_the_decision(self):
         for workflow, job, body in self.jobs():
@@ -334,7 +397,10 @@ class WorkflowsAreCovered(unittest.TestCase):
                 scope = data["jobs"]["scope"]
                 self.assertEqual(scope["permissions"], {"contents": "read"})
                 self.assertNotIn("if", scope)
-                outputs = {cs.SCOPED[k] for k in cs.SCOPED if k[0] == workflow}
+                outputs = set()
+                for key, value in cs.SCOPED.items():
+                    if key[0] == workflow:
+                        outputs.update(value if isinstance(value, tuple) else (value,))
                 self.assertLessEqual(outputs, set(scope["outputs"]))
                 run = " ".join(step.get("run", "") for step in scope["steps"])
                 self.assertIn(f"ci_scope.py decide {workflow}", run)

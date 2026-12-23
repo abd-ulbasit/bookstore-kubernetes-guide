@@ -63,6 +63,6 @@ deliberate decision, not an accident.
 ## References
 
 * `.github/workflows/example-trees-check.yml` — `helm-template-count`,
-  `kustomize-counts`, `helm-lint` jobs.
+  `kustomize-counts`, `helm-lint` steps of the `rendered-manifests` job.
 * `full-guide/07-delivery/01-packaging-helm.md` (Helm count cited).
 * `full-guide/07-delivery/02-packaging-kustomize.md` (overlay counts cited).

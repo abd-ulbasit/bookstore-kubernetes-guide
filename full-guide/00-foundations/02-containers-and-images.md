@@ -279,7 +279,7 @@ What each line does and *why it is written this way*:
   stage ships. The tag names an exact patch release, not `1.26`: the Go standard
   library is compiled *into* the binary, so the toolchain patch decides which
   stdlib CVEs ship. The digest pins the same bytes as the tag, so a re-pushed
-  tag cannot change the toolchain. CI's `go-toolchain-matches-scan` job checks
+  tag cannot change the toolchain. CI's `go-toolchain-matches-scan` step checks
   that the tag matches the version `govulncheck` scans with.
 - **`WORKDIR /src`**: sets/creates the working directory for subsequent
   commands in this stage.

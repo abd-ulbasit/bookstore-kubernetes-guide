@@ -90,6 +90,9 @@ UNLISTED = re.compile(_B + r"app/(?!(%s)/)[^/]+/|" % _SVC + _P + r"app/(?!(%s)/)
 
 # --- Every pull request job: scoped by an output, or always run. --------------
 
+# What the step summary calls a group of steps inside a job.
+STEPS = {"helm": "helm-lint, helm-template-count", "kustomize": "kustomize-counts"}
+
 SCOPED = {
     ("security-gates", "static"): "gates",
     ("security-gates", "admission"): "gates",
@@ -103,28 +106,24 @@ SCOPED = {
     ("bookstore-pipeline-check", "fixture-image"): "controls",
     ("bookstore-pipeline-check", "controls-image"): "controls",
     ("bookstore-pipeline-check", "control-zap"): "controls",
-    ("example-trees-check", "helm-lint"): "helm",
-    ("example-trees-check", "helm-template-count"): "helm",
-    ("example-trees-check", "kustomize-counts"): "kustomize",
+    # One job, two groups of steps: each group has its own flag.
+    ("example-trees-check", "rendered-manifests"): ("helm", "kustomize"),
     ("example-trees-check", "terraform-fmt-validate"): "terraform",
     ("example-trees-check", "go-services"): "go_services",
-    ("security-scan", "discover-images"): "changed_dirs",
     ("security-scan", "image-scan"): "changed_dirs",
-    ("security-scan", "discover-go-modules"): "changed_dirs",
     ("security-scan", "govulncheck"): "changed_dirs",
 }
 
 ALWAYS = (
-    ("security-gates", "scope"), ("security-gates", "gates-test"), ("security-gates", "evidence"),
+    # gates-test also runs G7, the lab evidence.
+    ("security-gates", "scope"), ("security-gates", "gates-test"),
     ("bookstore-pipeline-check", "scope"),
     ("docs", "build"),
-    ("example-trees-check", "scope"), ("example-trees-check", "link-check"),
-    ("example-trees-check", "host-path-scan"),
+    ("example-trees-check", "scope"), ("example-trees-check", "hygiene"),  # link and host-path checks
     ("link-check", "lychee"),
     ("secret-scan", "gitleaks"),
-    # trivy reads the whole repository; the next two take seconds.
-    ("security-scan", "scope"), ("security-scan", "trivy"),
-    ("security-scan", "go-toolchain-matches-scan"), ("security-scan", "runasnonroot-acceptance"),
+    # trivy reads the whole repository; the acceptance checks take seconds.
+    ("security-scan", "scope"), ("security-scan", "trivy"), ("security-scan", "acceptance"),
     ("security-scan", "scan-summary"),
 )
 
@@ -209,8 +208,9 @@ def summary(workflow: str, scope: Scope, draft: bool) -> str:
         if name != workflow:
             continue
         if output == "changed_dirs":
-            if not job.startswith("discover-"):
-                skipped.append(f"{job}: every directory with no changed file (listed by the discover job)")
+            skipped.append(f"{job}: every directory with no changed file (listed by the scope job)")
+        elif isinstance(output, tuple):
+            skipped += [f"{job}: {STEPS[flag]}" for flag in output if not scope.values[flag]]
         elif output in FLAGS:
             if not scope.values[output]:
                 skipped.append(job)
