@@ -220,6 +220,16 @@ MiB before any build and 845.4 MiB at the end, with a highest peak of 982 MiB
 during one build (buildah). The registry container used 25.27 MiB at the end,
 and its data volume held 736,888 KiB.
 
+- Steps 23a to 23e were recorded later, on 2026-12-23, by
+  [07-08-base-bump.sh][bump-script] in [run 51213628714][bump-run]: Docker
+  29.4.2, Trivy 0.76.1, no cluster.
+
+**A new run of the main script does not finish today.** On 2026-12-23 quay.io
+answered 404 for the pinned digests of both the buildah and the skopeo image.
+In a run that day the buildah build of step 9 never started, and the steps
+that use skopeo failed: 15, then the mirror of step 18, where the script
+stops ([run 51209787941][quay-run]). The recording below is from before that.
+
 The multi-arch step runs only on an amd64 host that is a runner or has
 `LAB_QEMU=1` set, because it registers QEMU in the kernel of the machine that
 runs Docker. On Apple silicon, `LAB_QEMU=1` still prints `skipped` and does
@@ -252,7 +262,8 @@ the final run a guard was added to the mirror step: if a mirrored digest does
 not match the list, the script now stops (`mirror_bad` and a `fail` line, shown
 in the mirror section). The guard does not fire when the digests match, so the
 transcript stands, but the committed file is not byte for byte the file that
-ran.
+ran. The base image is the other difference: `KO_BASE` in the script and the
+catalog Dockerfile's final stage now name `static-debian13`.
 
 ### Tools, the registry and the namespaces
 
@@ -707,9 +718,12 @@ the registry.
 
 One thing in that table is not a model to copy. The catalog Dockerfile is the
 guide's own, and all three builders pull its bases by tag: `# syntax=` names
-`docker/dockerfile:1`, and the `FROM` lines name `golang:1.26.12-alpine` and
-`gcr.io/distroless/static-debian12:nonroot`. The table shows the digests those
-tags resolved to on that day, which is evidence after the fact, not the
+`docker/dockerfile:1`, and at the recording the `FROM` lines named
+`golang:1.26.12-alpine` and `gcr.io/distroless/static-debian12:nonroot`. The
+final stage has since moved to `static-debian13` ([why, and what
+changed](#the-base-image-moved-to-static-debian13)), so a new run prints that
+name and another digest. The table shows the digests the tags resolved to on
+that day, which is evidence after the fact, not the
 control. A production Dockerfile carries `@sha256:` on each `FROM` and on the
 `# syntax=` line, for example
 `FROM golang:1.26.12-alpine@sha256:<64 hex characters>`. The ko section pins
@@ -1201,17 +1215,23 @@ ko builds a Go program into an OCI image without a Dockerfile, and it "doesn't
 require `docker` to be installed" ([ko][ko-home]). It takes the base image
 from its configuration, builds the binary on your machine, and sets the
 entrypoint. This section builds the same catalog module that the Dockerfile
-builds, on the same base the Dockerfile's final stage uses.
+builds, on the same base the Dockerfile's final stage used at the recording.
 
 Two settings matter. `KO_DEFAULTBASEIMAGE` sets the base. ko's default base is
 a Chainguard image, so the lab points it at the Dockerfile's final stage,
 pinned by digest. `KO_DOCKER_REPO` sets the repository ko pushes to. Both are in
-[ko's configuration reference][ko-config]. The script exports them like this:
+[ko's configuration reference][ko-config]. The recorded run exported them like
+this:
 
 ```bash
 export KO_DOCKER_REPO=localhost:5001/catalog-ko
 export KO_DEFAULTBASEIMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ```
+
+The script now pins `static-debian13:nonroot` at
+`sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5`, the
+base the Dockerfile ends on today, so a new run pushes a different digest from
+the one below.
 
 The build runs on the catalog's source directory (`$CATALOG` is that
 directory in the script, and `$work` is the script's temporary directory).
@@ -1298,6 +1318,87 @@ on the OS base image", with "no cgo, no OS package dependencies"
 A service that needs packages in its image, or a runtime other than Go, is a
 case for a Dockerfile. The lab built only the catalog service, which is a
 static Go binary.
+
+### The base image moved to static-debian13
+
+Steps 5 to 21 built on `static-debian12`. A pinned or cached base does not
+update itself, and here the tag stopped moving too. distroless
+[removed its Debian 12 builds][distroless-drop] on 2026-09-10, and its
+[README][distroless-readme] says that tags it does not list are no longer
+updated. It lists Debian 13 images only. On 2026-12-23
+`static-debian12:nonroot` still resolved to the digest of the recording.
+Debian 12 itself is in [long term support][debian-lts], and the four fixes
+below were all published after the removal. Pulling the old tag again gets
+none of them. Only a change of the `FROM` line does.
+
+Steps 23a to 23e come from [07-08-base-bump.sh][bump-script], which needs
+Docker and no cluster. It builds the catalog twice from the same source, once
+with the final `FROM` line put back to the old base at the recorded digest.
+
+Step 23c scans both images with Trivy 0.76.1. `scan` is a function in the
+script that runs `trivy image --scanners vuln` and prints one line per
+finding:
+
+<!-- gate: output -->
+```text
+p07-08-bump:old: 4 finding(s)
+  DLA-4792-1 tzdata 2026b-0+deb12u1 -> 2026c-0+deb12u1 UNKNOWN
+  DLA-4845-1 ca-certificates 20250419~deb12u1 -> 20250419~deb12u2 UNKNOWN
+  DLA-4854-1 tzdata 2026b-0+deb12u1 -> 2026e-0+deb12u1 UNKNOWN
+  DLA-4867-1 tzdata 2026b-0+deb12u1 -> 2026f-0+deb12u1 UNKNOWN
+# ...
+p07-08-bump:new: 0 finding(s)
+```
+
+All four have a fix and severity `UNKNOWN`, so a gate that fails only on `HIGH`
+and `CRITICAL` passes the old image. The database was dated 2026-12-22.
+
+Step 23d compares layer digests. Each image is its base's layers plus two, one
+for `WORKDIR` and one for `COPY`:
+
+<!-- gate: output -->
+```text
+old: 14 layers, the first 12 are the base's, 2 added by the Dockerfile
+new: 15 layers, the first 13 are the base's, 2 added by the Dockerfile
+base layers the two images share: 6
+```
+
+The two added layers have different digests in the two images, but they hold
+the same entries (mode, owner, size and name; timestamps left out):
+
+<!-- gate: output -->
+```text
+drwxr-xr-x 65532/65532 0 app/
+drwxr-xr-x 65532/65532 0 app/
+-rwxr-xr-x 0/0 10764450 app/service
+the same entries in both images
+```
+
+The binary is byte for byte the same, and so are the user, working directory,
+entrypoint and port:
+
+<!-- gate: output -->
+```text
+p07-08-bump:old /app/service sha256:316a78d901d8bab2
+p07-08-bump:new /app/service sha256:316a78d901d8bab2
+# ...
+65532:65532 /app ["/app/service"] {"8080/tcp":{}}
+65532:65532 /app ["/app/service"] {"8080/tcp":{}}
+```
+
+Step 23e starts the new image with a read-only root filesystem, every
+capability dropped and `no-new-privileges`, and asks `/healthz`:
+
+<!-- gate: output -->
+```text
+{"status":"ok"}
+PID                 UID                 GID                 COMMAND
+5888                65532               65532               /app/service
+catalog listening
+```
+
+These steps built with `docker build` only. The Dockerfile still names the new
+base by tag: pin it by digest for production and schedule the bump.
 
 ### Multi-arch: QEMU against native
 
@@ -2217,6 +2318,8 @@ Checklist for a new builder:
   that with RBAC on who creates Pods and an admission policy, because the
   label no longer does.
 - The builder image is pinned by digest, and you know who builds it.
+- Base images are pinned by digest and bumped on a schedule, and their tag is
+  still on the publisher's list.
 - The builder container has memory and CPU requests and a memory limit.
 - Cache and output go to a registry that you can garbage-collect.
 - Deploys use the digest, and the digest is checked after every copy.
@@ -2333,6 +2436,8 @@ Checklist for a new builder:
   tutorial][buildah-tutorial].
 - The Kaniko fork's [README][fork-readme].
 - ko, the [configuration reference][ko-config] and the [SBOM page][ko-sbom].
+- distroless, the [image list][distroless-readme] and the [support
+  policy][distroless-support].
 - distribution, the [garbage collection guide][registry-gc] and the
   [deployment guide][registry-deploy].
 - skopeo, the [copy manual][skopeo-copy]. crane, the [command
@@ -2345,6 +2450,13 @@ Checklist for a new builder:
 [lab-evidence]: ../examples/security-lab/evidence/07-08.txt
 [lab-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857089796
 [lab-run1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50842104754
+[bump-script]: ../examples/security-lab/labs/07-08-base-bump.sh
+[quay-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51209787941
+[bump-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51213628714
+[distroless-drop]: https://github.com/GoogleContainerTools/distroless/commit/3833bee1afb3a82bd54d4e579ec17e52afb9b65b
+[distroless-readme]: https://github.com/GoogleContainerTools/distroless/blob/main/README.md
+[distroless-support]: https://github.com/GoogleContainerTools/distroless/blob/main/SUPPORT_POLICY.md
+[debian-lts]: https://wiki.debian.org/LTS
 [ch0007]: ../00-foundations/07-local-cluster-setup.md
 [ch0101]: ../01-core-workloads/01-pods.md
 [ch0501]: ../05-security/01-authn-authz-rbac.md
