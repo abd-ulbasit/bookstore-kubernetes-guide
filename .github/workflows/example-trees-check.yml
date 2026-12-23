@@ -161,6 +161,19 @@ jobs:
             ~/.cache/go-build
           key: go-services-1.26.12-${{ hashFiles('full-guide/examples/**/go.sum') }}
 
+  # Chapter 20.07: the tests need no broker and no database. Among them is the
+  # check that adjacent releases of an event stay compatible.
+  event-compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: '1.26.12' }
+      - run: go test -race ./...
+        working-directory: full-guide/examples/services/consumer
+
   # Two checks that only read files, one job. Both run even when one fails.
   hygiene:
     name: link-check + host-path-scan
@@ -221,7 +234,7 @@ jobs:
           fi
 
   rolling-failure-issue:
-    needs: [rendered-manifests, terraform-fmt-validate, go-services, hygiene]
+    needs: [rendered-manifests, terraform-fmt-validate, go-services, event-compatibility, hygiene]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:

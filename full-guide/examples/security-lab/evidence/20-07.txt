@@ -1,0 +1,380 @@
+# Runner recording for 20-services-behind-the-platform/07-running-a-message-pipeline-from-the-consumer-side.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51440903381 (attempt 1)
+# Commit: b1242a15c525865acb83c684de39c1f7207e437d
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/20-07.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: one Kafka broker, PostgreSQL, and the program
+$ kt kafka-topics --version
+val "SELECT version()"
+docker image ls --format '{{.Repository}} {{.Size}}' "$IMG"
+val "SELECT rolname || ' superuser=' || rolsuper FROM pg_roles WHERE rolname = 'app'"
+4.4.0
+PostgreSQL 16.16 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+p20-07-consumer 38.4MB
+app superuser=false
+
+## step 2: four partitions, five consumers, half of all events for one customer
+Predict: after 30 seconds, what does the total lag say, what does each partition say, and what does the fifth consumer do?
+$ kt kafka-consumer-groups --describe --group payments --members | awk '$1=="payments" {print "member " ++n, "partitions=" $(NF)}'
+member 1 partitions=1
+member 2 partitions=1
+member 3 partitions=1
+member 4 partitions=1
+member 5 partitions=0
+
+$ client lag -group payments -topic orders
+partition  committed        end lag_messages  delay_seconds
+0                748        748            0            0.0
+1                706        706            0            0.0
+2               1227       3450         2223           18.2
+3                704        704            0            0.0
+total lag_messages: 2223
+
+partition 0: 795 events
+partition 1: 748 events
+partition 2: 3710 events
+partition 3: 747 events
+$ client lag -group payments -topic orders
+kt kafka-consumer-groups --describe --group payments | awk '$2=="orders" {print "partition=" $3, "committed=" $4, "end=" $5, "lag=" $6}'
+partition  committed        end lag_messages  delay_seconds
+0                795        795            0            0.0
+1                748        748            0            0.0
+2               1327       3710         2383           19.5
+3                747        747            0            0.0
+total lag_messages: 2383
+partition=2 committed=1427 end=3710 lag=2283
+partition=1 committed=748 end=748 lag=0
+partition=0 committed=795 end=795 lag=0
+partition=3 committed=747 end=747 lag=0
+
+## step 3: 1000 events of 20 ms each, waiting in one partition
+Predict the three times: one worker, 16 workers over 200 customers, 16 workers when every event is for one customer.
+$ drain bulkserial 1 -keys 200
+drain bulkpool 16 -keys 200
+drain bulkhot 16 -hot 1
+bulkserial, workers=1: 21.1 s from the first attempt to the last effect
+customers with an event applied out of order: 0
+bulkpool, workers=16: 1.6 s from the first attempt to the last effect
+customers with an event applied out of order: 0
+bulkhot, workers=16: 21.2 s from the first attempt to the last effect
+customers with an event applied out of order: 0
+
+## step 4: deliberate: 40 records per poll, 1 s each, and a rebalance timeout of 10 s
+Member B joins 5 seconds after member A. Predict: how many attempts for 40 events after 105 seconds?
+$ slow_loop slow40 -max-records 40
+after 25 s: attempts=37 distinct_events=26 applied=25
+after 45 s: attempts=71 distinct_events=40 applied=40
+after 65 s: attempts=96 distinct_events=40 applied=40
+after 85 s: attempts=137 distinct_events=40 applied=40
+after 105 s: attempts=165 distinct_events=40 applied=40
+21:24:52 [A] partitions assigned: [0 1 2 3]
+21:24:59 [A] a rebalance is waiting for this batch to finish
+21:25:07 [B] partitions assigned: [0 1 2 3]
+21:25:32 [A] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+21:25:32 [A] fetch partition 0: unable to join group session: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+21:25:32 [A] partitions lost: [0 1 2 3]
+21:25:35 [B] a rebalance is waiting for this batch to finish
+21:25:43 [A] partitions assigned: [0 1 2 3]
+21:25:48 [B] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+21:25:48 [B] fetch partition 0: unable to join group session: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+21:25:48 [B] partitions lost: [0 1 2 3]
+21:25:49 [A] a rebalance is waiting for this batch to finish
+21:25:58 [B] partitions assigned: [0 1 2 3]
+21:26:23 [A] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+21:26:23 [A] fetch partition 0: unable to join group session: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+21:26:23 [A] partitions lost: [0 1 2 3]
+21:26:25 [B] a rebalance is waiting for this batch to finish
+21:26:33 [A] partitions assigned: [0 1 2 3]
+21:26:38 [B] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+21:26:38 [B] fetch partition 0: unable to join group session: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+21:26:38 [B] partitions lost: [0 1 2 3]
+total lag_messages: 40
+
+The fix: a poll can hold the group for at most max-records x the time of one message, so make that less than the timeout.
+$ slow_loop slow5 -max-records 5
+after 25 s: attempts=31 distinct_events=31 applied=30
+after 45 s: attempts=40 distinct_events=40 applied=40
+after 65 s: attempts=40 distinct_events=40 applied=40
+after 85 s: attempts=40 distinct_events=40 applied=40
+after 105 s: attempts=40 distinct_events=40 applied=40
+21:26:44 [A] partitions assigned: [0 1 2 3]
+21:26:49 [A] batch of 5 took 5s
+21:26:51 [A] a rebalance is waiting for this batch to finish
+21:26:54 [A] a rebalance is waiting for this batch to finish
+21:26:54 [A] batch of 5 took 5s
+21:26:59 [A] batch of 5 took 5s
+21:26:59 [A] partitions revoked: [3 2]
+21:27:01 [A] a rebalance is waiting for this batch to finish
+21:27:01 [B] partitions assigned: [2 3]
+21:27:04 [A] batch of 5 took 5s
+21:27:06 [A] batch of 2 took 2s
+21:27:06 [B] batch of 5 took 5s
+21:27:11 [B] batch of 5 took 5s
+21:27:16 [B] batch of 5 took 5s
+21:27:19 [B] batch of 3 took 3s
+total lag_messages: 0
+
+Deliberate: 40 records again, with the KIP-848 group protocol. Predict: does it end the loop?
+$ slow_loop slow848 -max-records 40 -next-gen
+after 25 s: attempts=32 distinct_events=26 applied=25
+after 45 s: attempts=66 distinct_events=40 applied=40
+after 65 s: attempts=91 distinct_events=40 applied=40
+after 85 s: attempts=122 distinct_events=40 applied=40
+after 105 s: attempts=151 distinct_events=40 applied=40
+21:28:32 [A] partitions assigned: [0 1 2 3]
+21:28:42 [A] a rebalance is waiting for this batch to finish
+21:28:53 [B] partitions assigned: [0 1 2 3]
+21:29:12 [A] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+21:29:12 [A] partitions lost: [0 1]
+21:29:12 [A] partitions revoked: [3 2]
+21:29:13 [B] a rebalance is waiting for this batch to finish
+21:29:27 [A] partitions assigned: [0 1 2 3]
+21:29:33 [B] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+21:29:33 [B] partitions lost: [0 1]
+21:29:33 [B] partitions revoked: [2 3]
+21:29:37 [A] a rebalance is waiting for this batch to finish
+21:29:48 [B] partitions assigned: [0 1 2 3]
+21:30:08 [A] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+21:30:08 [A] partitions lost: [0 1]
+21:30:08 [A] partitions revoked: [3 2]
+21:30:08 [B] a rebalance is waiting for this batch to finish
+total lag_messages: 40
+
+## step 5: deliberate: a message that always fails, and a consumer that retries for ever
+One partition: 5 good events, one for a customer that does not exist, 20 good ones. Predict: how many are applied after a minute?
+$ val "SELECT 'applied=' || count(*) FROM applied"
+val "SELECT 'attempts on the bad event=' || count(*) FROM work_log WHERE event_id = 'unknown-0'"
+client lag -group poison -topic poison
+applied=5
+attempts on the bad event=13
+partition  committed        end lag_messages  delay_seconds
+0                  0         26           26           16.0
+total lag_messages: 26
+
+$ val "SELECT 'attempts on the bad event=' || count(*) FROM work_log WHERE event_id = 'unknown-0'"
+client lag -group poison -topic poison
+alerts
+attempts on the bad event=53
+partition  committed        end lag_messages  delay_seconds
+0                  0         26           26           76.3
+total lag_messages: 26
+ALERTS{alertname="ConsumerDelayHigh", alertstate="firing", partition="0"} => 1
+
+## step 6: three attempts with backoff, permanent errors at once, then the dead letter topic
+$ val "SELECT 'applied=' || count(*) FROM applied"
+logs c1 | grep 'sent to'
+letters poison.dlq 3
+prom_get p20-07-c1:9100/metrics | grep -v ' 0$'
+client lag -group poison -topic poison
+applied=26
+[c1] 2026/12/23 21:31:49 partition 0 offset 5: constraint after 1 attempts, sent to poison.dlq
+[c1] 2026/12/23 21:31:50 partition 0 offset 26: malformed after 1 attempts, sent to poison.dlq
+[c1] 2026/12/23 21:31:52 partition 0 offset 27: temporary after 3 attempts, sent to poison.dlq
+origin.topic:poison,origin.partition:0,origin.offset:5,error.class:constraint,attempts:1    cust-unknown    {"schema_version":1,"event_id":"unknown-0","customer":"cust-unknown","amount_cents":100}
+origin.topic:poison,origin.partition:0,origin.offset:26,error.class:malformed,attempts:1    null    {"schema_version":1,
+origin.topic:poison,origin.partition:0,origin.offset:27,error.class:temporary,attempts:3    cust-7  {"schema_version":1,"event_id":"held-0","customer":"cust-7","amount_cents":100}
+# TYPE consumer_dead_letters_total counter
+consumer_dead_letters_total{class="constraint"} 1
+consumer_dead_letters_total{class="malformed"} 1
+consumer_dead_letters_total{class="temporary"} 1
+partition  committed        end lag_messages  delay_seconds
+0                 29         29            0            0.0
+total lag_messages: 0
+
+The alert rules, tested without a broker, then what the running Prometheus says:
+$ docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --entrypoint promtool -w /etc/prometheus "$PIMG" test rules alerts_test.yaml
+alerts
+docker stats --no-stream --format '{{.Name}} memory {{.MemUsage}}' $(docker ps -q --filter name=p20-07-)
+Processing test file: alerts_test.yaml
+  SUCCESS
+
+ALERTS{alertname="DeadLetter", alertstate="firing", class="constraint"} => 1
+ALERTS{alertname="DeadLetter", alertstate="firing", class="malformed"} => 1
+ALERTS{alertname="DeadLetter", alertstate="firing", class="temporary"} => 1
+p20-07-c1 memory 5.926MiB / 128MiB
+p20-07-prometheus memory 37.23MiB / 256MiB
+p20-07-lag memory 7.996MiB / 128MiB
+p20-07-kafka memory 444.7MiB / 1.5GiB
+p20-07-db memory 30.76MiB / 512MiB
+
+## step 7: replay, after the fix
+$ client replay -dlq poison.dlq -group poison
+sql "INSERT INTO customers VALUES ('cust-unknown')"
+consume c1 -topic poison -group poison -dlq poison.dlq
+sleep 3; time client replay -dlq poison.dlq -group poison -rate 1 -dry-run=false
+sleep 5; val "SELECT event_id || ' ' || customer FROM applied WHERE event_id ~ '^(held|later|unknown)-' ORDER BY seq"
+echo "dead letters ever written: $(end poison.dlq)"
+client replay -dlq poison.dlq -group poison
+key=cust-unknown class=constraint from poison[0]@5
+key= class=malformed from poison[0]@26
+key=cust-7 class=temporary from poison[0]@27
+dry run: 3 dead letters would be replayed; add -dry-run=false to do it
+key=cust-unknown class=constraint from poison[0]@5
+key= class=malformed from poison[0]@26
+key=cust-7 class=temporary from poison[0]@27
+replayed 3 dead letters
+
+real    0m3.239s
+user    0m0.009s
+sys 0m0.013s
+later-0 cust-7
+unknown-0 cust-unknown
+held-0 cust-7
+dead letters ever written: 4
+key= class=malformed from poison[0]@30
+dry run: 1 dead letters would be replayed; add -dry-run=false to do it
+
+The same letters a second time: a new replay group starts from the beginning.
+$ val "SELECT 'applied=' || count(*) FROM applied"
+client replay -dlq poison.dlq -group again -rate 5 -dry-run=false
+sleep 8; val "SELECT 'applied=' || count(*) FROM applied"
+redone
+applied=28
+key=cust-unknown class=constraint from poison[0]@5
+key= class=malformed from poison[0]@26
+key=cust-7 class=temporary from poison[0]@27
+key= class=malformed from poison[0]@30
+replayed 4 dead letters
+applied=28
+attempts=95 distinct_events=28
+
+## step 8: deliberate: the database is away for 8 seconds and the consumer blames the messages
+Predict: how many of the 150 good events end up as dead letters?
+$ outage blame -pause-when-down=false
+blame: applied=133 dead_letters=17 of 150
+
+The same outage, and the consumer pauses instead.
+$ outage pause
+pause: applied=150 dead_letters=0 of 150
+[c1] 2026/12/23 21:33:28 paused at map[0:39]
+[c1] 2026/12/23 21:33:43 resumed
+
+## step 9: deliberate: the producer renames amount_cents to total_cents, the consumer has no schema
+Every event is worth 100 cents. Predict what the consumer records for the renamed ones, and what it logs.
+$ change lenient 0
+logs c1
+ producer | events | cents 
+----------+--------+-------
+ r1       |      5 |   500
+ r3       |      5 |     0
+(2 rows)
+
+dead_letters=0
+[c1] 2026/12/23 21:34:00 partitions assigned: [0]
+[c1] 2026/12/23 21:34:00 batch of 10 took 0s
+
+The same two batches against the release 1 schema.
+$ change strict 1
+ producer | events | cents 
+----------+--------+-------
+ r1       |      5 |   500
+(1 row)
+
+dead_letters=5
+
+Expand: release 2 accepts either name. Replaying the refused events now works.
+$ consume c1 -topic strict -group strict -dlq strict.dlq -release 2
+client replay -dlq strict.dlq -group strict -rate 10 -dry-run=false | tail -1
+sleep 5; sql "SELECT split_part(event_id, '-', 1) AS producer, count(*) AS events, sum(amount_cents) AS cents FROM applied GROUP BY 1 ORDER BY 1"
+replayed 5 dead letters
+ producer | events | cents 
+----------+--------+-------
+ r1       |      5 |   500
+ r3       |      5 |   500
+(2 rows)
+
+
+The compatibility test in CI: as committed, then (deliberate) with release 2 requiring the new name at once.
+$ compat "$SRC"
+compat "$work/rename"
+--- PASS: TestProducerStillWritesItsGoldenMessage (0.00s)
+--- PASS: TestAdjacentReleasesAreCompatible (0.00s)
+--- PASS: TestRenameWithoutExpandIsRefused (0.00s)
+PASS
+ok      github.com/bookstore-platform/consumer  0.009s
+--- PASS: TestProducerStillWritesItsGoldenMessage (0.00s)
+    event_test.go:40: consumer 2, producer 1: amount 0, err permanent: schema
+--- FAIL: TestAdjacentReleasesAreCompatible (0.00s)
+--- PASS: TestRenameWithoutExpandIsRefused (0.00s)
+FAIL
+FAIL    github.com/bookstore-platform/consumer  0.009s
+FAIL
+
+## step 10: stopping a consumer. Predict the takeover time and the repeated work for SIGTERM and for SIGKILL
+$ takeover TERM
+logs cS1 | grep -E 'stopped polling'
+redone
+SIGTERM: the other member took over the partitions after about 2 s
+partition  committed        end lag_messages  delay_seconds
+0                410        411            1            0.0
+1                364        365            1            0.1
+2                367        368            1            0.0
+3                373        376            3            0.1
+total lag_messages: 6
+[cS1] 2026/12/23 21:35:44 stopped polling, work in flight is done or given up: leaving the group
+attempts=1530 distinct_events=1530
+
+$ takeover KILL
+SIGKILL: the other member took over the partitions after about 47 s
+partition  committed        end lag_messages  delay_seconds
+0               1906       1998           92            3.3
+1               1749       1835           86            3.4
+2               1026       1904          878           34.9
+3                634       1880         1246           50.6
+total lag_messages: 2302
+
+$ redone
+val "SELECT 'applied=' || count(*) FROM applied"
+attempts=10000 distinct_events=10000
+applied=10000
+
+## step 11: rebuild it. Delayed retry: the check fails as shipped, then passes with the sealed answer
+$ bash "$SRC/rebuild/check.sh"; echo "exit=$?"
+bash "$SRC/rebuild/check.sh" "$work/answer"; echo "exit=$?"
+PASS: 1: the 20 messages behind were applied
+FAIL: 1: and no failing message is a dead letter yet
+FAIL: 2: the held message was applied after the provider came back
+FAIL: 3: exactly one dead letter
+FAIL: 3: not before three delays of 4 s (took 0 s)
+PASS: 3: it names the first topic
+2026/12/23 21:37:27 partition 0 offset 0: temporary after 2 attempts, sent to check-1798061841.dlq
+2026/12/23 21:37:28 partition 0 offset 1: temporary after 2 attempts, sent to check-1798061841.dlq
+FAIL
+exit=1
+PASS: 1: the 20 messages behind were applied
+PASS: 1: and no failing message is a dead letter yet
+PASS: 2: the held message was applied after the provider came back
+PASS: 3: exactly one dead letter
+PASS: 3: not before three delays of 4 s (took 13 s)
+PASS: 3: it names the first topic
+PASS
+exit=0
+
+## step 12: footprint
+$ docker stats --no-stream --format '{{.Name}} memory {{.MemUsage}}' $(docker ps -q --filter name=p20-07-)
+for c in "$BROKER" "$DB"; do echo "peak of $c, page cache included: $(($(docker exec $c cat /sys/fs/cgroup/memory.peak) / 1048576)) MiB"; done
+docker image ls --format '{{.Repository}} {{.Size}}' | grep -E 'kafka|postgres|prom|golang|distroless|p20-07'
+cat /proc/pressure/memory
+p20-07-cF memory 18.26MiB / 128MiB
+p20-07-kafka memory 461.4MiB / 1.5GiB
+p20-07-db memory 31.26MiB / 512MiB
+peak of p20-07-kafka, page cache included: 607 MiB
+peak of p20-07-db, page cache included: 40 MiB
+p20-07-prom 401MB
+p20-07-consumer 38.4MB
+postgres 435MB
+quay.io/prometheus/prometheus 401MB
+apache/kafka 705MB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+
