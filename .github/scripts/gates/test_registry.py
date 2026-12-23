@@ -1199,6 +1199,34 @@ class ScannerEntryUnitTests(unittest.TestCase):
             self.assertEqual(rg.stale_entries([vuln, secret], gate_view=[], scan=["."], trivy="trivy"), [secret])
         self.assertEqual({s for call in run.call_args_list for s in call.args[1]}, {"vuln", "secret"})
 
+    def scanner_problems(self, item, failed):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "i.yaml"
+            path.write_text(registry_text(item), encoding="utf-8")
+            registry = sr.load(path, TODAY)
+        with mock.patch.object(rg, "trivy_fs_findings", return_value=[]):
+            return rg.scanner_problems(registry, lambda: [], ["."], "trivy", failed)
+
+    def test_an_unmatched_entry_is_not_called_stale_while_a_render_failed(self):
+        failed = ["ml/operator [kustomize build]: kustomize-error: cannot reach the base"]
+        problems = self.scanner_problems(entry("KSV-0012", ["ml/operator/**"]), failed)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("ml/operator [kustomize build]", problems[0])
+        self.assertIn("cannot reach the base", problems[0])
+        self.assertIn("KSV-0012", problems[1])
+        self.assertIn("did not render", problems[1])
+        self.assertNotIn("remove the entry", problems[1])
+
+    def test_an_unmatched_entry_is_stale_when_everything_rendered(self):
+        (problem,) = self.scanner_problems(entry("KSV-0012", ["ml/operator/**"]), [])
+        self.assertIn("remove the entry", problem)
+
+    def test_a_vulnerability_entry_does_not_depend_on_a_render(self):
+        (problem,) = self.scanner_problems(
+            entry("CVE-2026-1", ["svc/go.mod"], section="vulnerabilities"), ["x [kustomize build]: kustomize-error: no"]
+        )
+        self.assertIn("remove the entry", problem)
+
 
 @unittest.skipUnless(HAVE_TRIVY, "trivy is not on PATH")
 class ScannerRegistryCliTests(unittest.TestCase):
@@ -1253,6 +1281,18 @@ class ScannerRegistryCliTests(unittest.TestCase):
         dockerfile_ids = sorted({i for target, i in findings if target.endswith("Dockerfile")})
         self.assertTrue(dockerfile_ids, findings)
         self.assertEqual(self.run_gate(entry(dockerfile_ids[0], ["**/examples/Dockerfile"])), 0, self.output)
+
+    def test_an_overlay_that_does_not_build_is_named_and_the_entry_is_kept(self):
+        write(self.root, "examples/base/kustomization.yaml", "resources: [bad.yaml]\n")
+        write(self.root, "examples/base/bad.yaml", fixture("violating-deployment.yaml"))
+        write(self.root, "examples/overlay/kustomization.yaml", "resources: [../base]\n")
+        kept = entry("KSV-0012", ["**/examples/overlay"])
+        self.assertEqual(self.run_gate(kept), 0, self.output)
+        write(self.root, "examples/overlay/kustomization.yaml", "resources: [../base, gone.yaml]\n")
+        self.assertEqual(self.run_gate(kept), 1)
+        self.assertIn("did not render", self.output)
+        self.assertRegex(self.output, r"examples/overlay \[kustomize build\]: .*; its findings could not be read")
+        self.assertNotIn("remove the entry", self.output)
 
     def test_an_expired_entry_fails_even_while_it_matches(self):
         self.assertEqual(
