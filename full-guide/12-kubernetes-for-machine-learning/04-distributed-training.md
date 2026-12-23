@@ -285,6 +285,14 @@ create RoleBindings. Training across namespaces needs some of that, which is
 why the operator belongs in its own namespace and why each release is read
 before it is applied.
 
+As of 2026-12-23: this chapter pins KubeRay 1.7.1. KubeRay 1.8.0 is out, and
+[12.23](23-ray-on-kubernetes.md) covers it. It changes the shape of
+`RayCronJob.spec.jobTemplate`, and it sets `RAY_AUTH_MODE=disabled` on Ray
+containers when `spec.authOptions.mode` is not set, although Ray 2.61 turns
+token authentication on by default
+([1.8.0 release notes](https://github.com/ray-project/kuberay/releases/tag/v1.8.0)).
+Read them before you move this pin.
+
 KubeRay's chart carries the same kind of rule. Its ClusterRole can create and
 delete Secrets and RoleBindings:
 

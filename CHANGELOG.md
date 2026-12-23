@@ -1216,6 +1216,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Heavy labs in Parts 05 and 06 (05.05, 05.07, 05.08, 06.01, 06.04) run for real on a three-node kind cluster, with captured output in place of the not-run labels, and the catalog, storefront and payments-worker spreads honour node taints (`nodeTaintsPolicy: Honor`).
 
 ### Fixed
+- Dated notes in 12.04 (KubeRay 1.8.0 is out; the chapter pins 1.7.1) and in
+  12.19 (SGLang 1.0.1 moved its CPU images and lists an Arm tag).
 - Envoy AI Gateway is now called Agent Router. Chapter 12.18, the guide README
   and Appendix B and D say so. The API group, charts and images are unchanged.
 - Chapters 12.12 and 12.20 name NVIDIA's NVSentinel as an open GPU fault
