@@ -6,6 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+- `examples/gke/terraform`: the lab subnet now sends VPC Flow Logs (10 percent
+  sampling, 10-minute aggregation, `enable_flow_logs`, billed per GiB) and
+  states Private Google Access, and both node pools name `COS_CONTAINERD`.
+  This clears Trivy's GCP-0029, GCP-0054, GCP-0075 and GCP-0076. Chapter 10.11
+  adds a recording of the change after step 7, and `labs/10-11.sh` reads the
+  root its steps 2 to 7 were recorded on from git history. Not applied to a
+  real project.
+
 ### Added
 - `examples/security-lab/kind/cluster-restricted-default.yaml`, with
   `pod-security-admission.yaml`: a kind cluster whose API server makes Pod
