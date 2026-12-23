@@ -5,13 +5,13 @@ name: security-gates
 #
 #   scope       on a draft pull request, picks what the changed files affect
 #               (.github/scripts/ci_scope.py); any other run does everything
-#   gates-test  the gate scripts' own unit tests
+#   gates-test  the gate scripts' own unit tests, and G7: every chapter that
+#               has a lab transcript
 #   static      G1+G2: Trivy's five core checks on every manifest in the guide
 #   admission   G1+G3: a server-side dry run into a `restricted` namespace, on
 #               a kind v0.33.0 cluster
 #   chapters    reads the two reports above and decides the verdict (below)
 #   registry    G5: the exceptions registry, both ways
-#   evidence    G7: every chapter that has a lab transcript
 #   images      builds the four Bookstore images for the runtime gate
 #   runtime     G4: deploys the Bookstore five ways into `restricted`
 #               namespaces on kind and waits for every workload
@@ -50,6 +50,8 @@ on:
       - '.github/security-gates-report-only.txt'
       - '.github/workflows/**'
       - '.github/scripts/ci_scope.py'
+      - '.github/scripts/ci_run.py'
+      - '.github/scripts/ci_shard.py'
       - '.trivyignore.yaml'
       - 'security/**'
       - 'Makefile'
@@ -62,6 +64,8 @@ on:
       - '.github/security-gates-report-only.txt'
       - '.github/workflows/**'
       - '.github/scripts/ci_scope.py'
+      - '.github/scripts/ci_run.py'
+      - '.github/scripts/ci_shard.py'
       - '.trivyignore.yaml'
       - 'security/**'
       - 'Makefile'
@@ -116,7 +120,7 @@ jobs:
         run: python3 .github/scripts/ci_scope.py decide security-gates
 
   gates-test:
-    name: gates-test
+    name: gates-test + G7 lab evidence
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -149,6 +153,34 @@ jobs:
           trivy --version
       - name: Gate unit tests (Trivy, Helm and kubectl present, so none may skip)
         run: make gates-test PY=python
+      # A transcript is named PART-CHAPTER.txt, for example 05-02.txt for
+      # 05-security/02-pod-security.md. A transcript means the chapter's lab
+      # has run, so its output blocks must match it.
+      - name: G7 lab evidence, every chapter that has a transcript
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          checked=0
+          failed=0
+          for transcript in full-guide/examples/security-lab/evidence/*.txt; do
+            base="$(basename "$transcript" .txt)"
+            case "$base" in
+              ap-*) chapters=(full-guide/appendix/"${base#ap-}"-*.md) ;;
+              *) chapters=(full-guide/"${base%%-*}"-*/"${base#*-}"-*.md) ;;
+            esac
+            if [ "${#chapters[@]}" -ne 1 ]; then
+              echo "::error::${transcript} names ${#chapters[@]} chapters (${chapters[*]:-none}); it must name exactly one"
+              failed=$((failed + 1))
+              continue
+            fi
+            echo "== ${chapters[0]}"
+            python .github/scripts/gates/evidence_gate.py --chapter "${chapters[0]}" --transcript "$transcript" || failed=$((failed + 1))
+            checked=$((checked + 1))
+          done
+          echo "chapters checked: ${checked}, failed: ${failed}"
+          [ "$checked" -gt 0 ] || { echo "::error::no transcript found, so nothing was checked"; exit 1; }
+          [ "$failed" -eq 0 ]
 
   static:
     name: G1+G2 static, whole guide
@@ -343,68 +375,21 @@ jobs:
       - name: G5, both registries against the tree
         run: make gates-registry PY=python
 
-  evidence:
-    name: G7 lab evidence
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
-        with:
-          egress-policy: audit
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - run: pip install "pyyaml==${PYYAML_VERSION}"
-      # A transcript is named PART-CHAPTER.txt, for example 05-02.txt for
-      # 05-security/02-pod-security.md. A transcript means the chapter's lab
-      # has run, so its output blocks must match it.
-      - name: Every chapter that has a transcript
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          checked=0
-          failed=0
-          for transcript in full-guide/examples/security-lab/evidence/*.txt; do
-            base="$(basename "$transcript" .txt)"
-            case "$base" in
-              ap-*) chapters=(full-guide/appendix/"${base#ap-}"-*.md) ;;
-              *) chapters=(full-guide/"${base%%-*}"-*/"${base#*-}"-*.md) ;;
-            esac
-            if [ "${#chapters[@]}" -ne 1 ]; then
-              echo "::error::${transcript} names ${#chapters[@]} chapters (${chapters[*]:-none}); it must name exactly one"
-              failed=$((failed + 1))
-              continue
-            fi
-            echo "== ${chapters[0]}"
-            python .github/scripts/gates/evidence_gate.py --chapter "${chapters[0]}" --transcript "$transcript" || failed=$((failed + 1))
-            checked=$((checked + 1))
-          done
-          echo "chapters checked: ${checked}, failed: ${failed}"
-          [ "$checked" -gt 0 ] || { echo "::error::no transcript found, so nothing was checked"; exit 1; }
-          [ "$failed" -eq 0 ]
-
   # ---------------------------------------------------------------------------
   # G4, the runtime gate. The images are built once here and loaded into each
   # kind cluster, so what runs is what the Dockerfiles build. Nothing is
   # pushed anywhere.
   # ---------------------------------------------------------------------------
+  # The four images in one job: every one is built even when one fails. One
+  # upload step for each service, under the artifact name the runtime job reads.
   images:
-    name: image (${{ matrix.service }})
+    name: images (bookstore)
     needs: scope
     if: needs.scope.outputs.images != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        service: ${{ fromJSON(needs.scope.outputs.images) }}
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -414,19 +399,86 @@ jobs:
           persist-credentials: false
       - run: mkdir -p image-out
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build the image as a tar, with the tag the manifests use
+        id: buildx
+      - name: Build catalog as a tar, with the tag the manifests use
+        id: build-catalog
+        if: ${{ !cancelled() && steps.buildx.outcome == 'success' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: ${{ env.BOOKSTORE }}/app/${{ matrix.service }}
+          context: ${{ env.BOOKSTORE }}/app/catalog
           push: false
-          tags: bookstore/${{ matrix.service }}:dev
-          outputs: type=docker,dest=image-out/${{ matrix.service }}.tar
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          tags: bookstore/catalog:dev
+          outputs: type=docker,dest=image-out/catalog.tar
+      - name: Upload the image, catalog
+        if: ${{ !cancelled() && steps.build-catalog.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: runtime-image-${{ matrix.service }}
-          path: image-out/${{ matrix.service }}.tar
+          name: runtime-image-catalog
+          path: image-out/catalog.tar
           retention-days: 1
           if-no-files-found: error
+      - name: Build orders as a tar, with the tag the manifests use
+        id: build-orders
+        if: ${{ !cancelled() && steps.buildx.outcome == 'success' }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ env.BOOKSTORE }}/app/orders
+          push: false
+          tags: bookstore/orders:dev
+          outputs: type=docker,dest=image-out/orders.tar
+      - name: Upload the image, orders
+        if: ${{ !cancelled() && steps.build-orders.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-image-orders
+          path: image-out/orders.tar
+          retention-days: 1
+          if-no-files-found: error
+      - name: Build payments-worker as a tar, with the tag the manifests use
+        id: build-payments-worker
+        if: ${{ !cancelled() && steps.buildx.outcome == 'success' }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ env.BOOKSTORE }}/app/payments-worker
+          push: false
+          tags: bookstore/payments-worker:dev
+          outputs: type=docker,dest=image-out/payments-worker.tar
+      - name: Upload the image, payments-worker
+        if: ${{ !cancelled() && steps.build-payments-worker.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-image-payments-worker
+          path: image-out/payments-worker.tar
+          retention-days: 1
+          if-no-files-found: error
+      - name: Build storefront as a tar, with the tag the manifests use
+        id: build-storefront
+        if: ${{ !cancelled() && steps.buildx.outcome == 'success' }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ env.BOOKSTORE }}/app/storefront
+          push: false
+          tags: bookstore/storefront:dev
+          outputs: type=docker,dest=image-out/storefront.tar
+      - name: Upload the image, storefront
+        if: ${{ !cancelled() && steps.build-storefront.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-image-storefront
+          path: image-out/storefront.tar
+          retention-days: 1
+          if-no-files-found: error
+      - name: List what failed
+        if: failure()
+        env:
+          CATALOG: ${{ steps.build-catalog.outcome }}
+          ORDERS: ${{ steps.build-orders.outcome }}
+          PAYMENTS_WORKER: ${{ steps.build-payments-worker.outcome }}
+          STOREFRONT: ${{ steps.build-storefront.outcome }}
+        run: |
+          for name in CATALOG ORDERS PAYMENTS_WORKER STOREFRONT; do
+            [ "${!name}" = success ] || echo "::error::image not built: ${name} (${!name})"
+          done
 
   runtime:
     name: G4 runtime (${{ matrix.variant }})
