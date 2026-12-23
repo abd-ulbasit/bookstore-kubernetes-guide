@@ -219,7 +219,7 @@ flowchart TB
     c --> cl --> q --> au --> ad --> ser
     ser -->|"reads: cached list/watch"| wc
     wc --> resp
-    ser -->|"writes + non-cached reads (e.g. consistent GET)"| etcd
+    ser -->|"writes + non-cached reads (e.g. consistent GET on 1.37)"| etcd
     etcd --> resp
     note["'list secrets/pods CLUSTER-WIDE unpaginated, repeatedly': served from the<br/>watch cache, but each call re-encodes EVERY object<br/>-> balloons apiserver RAM + eats APF seats: the #1 self-inflicted<br/>scalability incident. Fix: paginate (limit+continue), WATCH not poll-LIST,<br/>scope to a namespace, bound the controller (ch.03)."]
     ser -.-> note
