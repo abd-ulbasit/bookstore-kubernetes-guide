@@ -229,7 +229,12 @@ for each tenant, and that CRD comes from Kueue. Without it the tenant's
 version that steps 1 to 4 of [Part 12 ch.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md)
 pin. Label the namespace `restricted` before the install, as that chapter
 does, because `--create-namespace` cannot set labels and would leave it to the
-cluster's default:
+cluster's default.
+
+This pins Kueue 0.17.0, whose manifests here use `kueue.x-k8s.io/v1beta1`, and
+current Kueue (0.21 and later) no longer serves `v1beta1`
+([0.21.0 release notes](https://github.com/kubernetes-sigs/kueue/releases/tag/v0.21.0),
+checked 2026-12-23).
 
 ```sh
 KUEUE_VERSION="0.17.0"
