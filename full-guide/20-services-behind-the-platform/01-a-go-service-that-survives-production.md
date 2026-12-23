@@ -814,7 +814,7 @@ messages, and the response does not leak the query or the driver's wording.
 after the insert has been sent and before the reply arrives. The row may
 exist even though the caller got a 503. From the caller's side, the two cases
 look the same. A retry without care can write the order twice. Making a retry
-safe is the job of idempotency. Chapter 20.02 <!-- link-later: 20.02 -->
+safe is the job of idempotency. [Chapter 20.02][ch2002]
 covers it.
 
 **Reading the numbers.** Compare the two runs. The server with no limits
@@ -1651,8 +1651,8 @@ The lab does not run these. Each names its source.
   termination][pod-termination], and chapters [01.02][ch-0102] and
   [06.05][ch-0605].
 - An outbox for an order that is stored and not published
-  ([13.06][ch-1306]), and idempotency keys for a retried POST (chapter 20.02
-  <!-- link-later: 20.02 -->). Neither is built here.
+  ([13.06][ch-1306]), and idempotency keys for a retried POST ([chapter
+  20.02][ch2002]). Neither is built here.
 - TLS to PostgreSQL and RabbitMQ. Only OTLP uses TLS in the lab. See
   [PostgreSQL SSL](https://www.postgresql.org/docs/16/libpq-ssl.html) and
   [RabbitMQ TLS](https://www.rabbitmq.com/docs/ssl).
@@ -1702,7 +1702,7 @@ a queue. A closed-loop client waits for each reply and hides it.
   the server is most loaded. Retry only under a budget (chapter
   [02.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md)). A
   retried `POST /orders` makes a second order unless the request is idempotent
-  (chapter 20.02 <!-- link-later: 20.02 -->).
+  ([chapter 20.02][ch2002]).
 - **Readiness and shared dependencies.** This service's `/readyz` pings the
   database, with a 1 s limit. When a shared database blips, every replica turns
   unready at once and the Service has no endpoints. Decide whether you want
@@ -1827,3 +1827,4 @@ order in PostgreSQL and publishes one event. It passes when:
 [r14]: https://www.w3.org/TR/trace-context/
 [r16]: ../13-grand-capstone-bookstore-platform/06-payments-and-event-sourcing.md
 [r17]: https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/
+[ch2002]: 02-writes-that-stay-correct.md

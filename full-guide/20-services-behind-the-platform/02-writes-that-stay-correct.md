@@ -15,8 +15,7 @@ databases you own.
 - [Part 02 ch.08][ch0208]: why callers retry
 - [Part 05 ch.02](../05-security/02-pod-security.md): the hardening fields that
   the lab's containers set as flags
-- Part 20 ch.01, the Go service this chapter starts from
-  <!-- link-later: 20.01 -->
+- [Part 20 ch.01][ch2001], the Go service this chapter starts from
 - a local Docker engine, `curl` and `openssl`
 
 **You'll know after this:**
@@ -39,7 +38,7 @@ databases you own.
 ## Why this exists
 
 A timeout answer can hide a committed insert, so a retried POST can store two
-orders. The service in chapter 20.01 <!-- link-later: 20.01 --> answers 503
+orders. The service in [chapter 20.01][ch2001] answers 503
 when an insert times out, and that insert may still have committed. The same
 happens to any client that sends `POST /orders`. The server inserts the order
 and commits, and then the answer never arrives: a proxy gives up, the
@@ -242,7 +241,7 @@ service code, 547 lines of tools under `cmd/` and 565 lines of tests.
 | `cmd/` | a proxy that loses answers, a load client with an audit, demos |
 | `rebuild/` | the exercise at the end of the chapter |
 
-Three ideas come from chapter 20.01 <!-- link-later: 20.01 --> in short form,
+Three ideas come from [chapter 20.01][ch2001] in short form,
 and that chapter gives the reasons: a deadline for each request (5 s) and each
 statement (3 s), a pool of at most 16 connections, and error text that does
 not leak.
@@ -1830,3 +1829,4 @@ exit=0
 [service-go]: https://github.com/abd-ulbasit/forgepoint/blob/15826b6fa0eb4f1c3b77d1b2e57598a1b77d79ef/services/ai-gateway/internal/prompt/service.go#L181-L208
 [limit]: https://github.com/abd-ulbasit/forgepoint/blob/15826b6fa0eb4f1c3b77d1b2e57598a1b77d79ef/services/ai-gateway/internal/prompt/service.go#L103-L108
 [migration]: https://github.com/abd-ulbasit/forgepoint/blob/15826b6fa0eb4f1c3b77d1b2e57598a1b77d79ef/services/registry/migrations/001_init.up.sql#L148-L157
+[ch2001]: 01-a-go-service-that-survives-production.md
