@@ -2066,7 +2066,8 @@ def trivy_fs_findings(paths, scanners, trivy: str = "trivy") -> list[tuple[str, 
     as the caller wrote it, with Trivy's own relative target joined on.
     """
     findings: list[tuple[str, str]] = []
-    with tempfile.TemporaryDirectory(prefix="registry-gate-") as tmp:
+    # The label scan and the scanner view read the same charts and overlays.
+    with tempfile.TemporaryDirectory(prefix="registry-gate-") as tmp, gr.reuse_renders():
         empty = Path(tmp) / "empty.yaml"
         empty.write_text("", encoding="utf-8")
         for path in paths:
@@ -2234,7 +2235,8 @@ def run(args: argparse.Namespace, today: date) -> int:
     scanner = sr.load(scanner_path, today, missing_ok=args.scanner_registry is None)
     scan_paths = args.scan or ["."]
 
-    with tempfile.TemporaryDirectory(prefix="registry-gate-") as tmp:
+    # The label scan and the scanner view read the same charts and overlays.
+    with tempfile.TemporaryDirectory(prefix="registry-gate-") as tmp, gr.reuse_renders():
         work = Path(tmp)
         scan = scan_labels(args.root, work / "labels", args.helm, args.kubectl)
         if not any(u.level == "restricted" for u in scan.uses):
