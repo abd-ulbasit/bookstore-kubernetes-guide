@@ -2754,8 +2754,10 @@ kind delete cluster --name bookstore-ha
 - **The apiserver's statelessness is what makes the front trivially HA.** Every
   apiserver is an identical, stateless REST front over the *same* etcd ([Part 00
   ch.04](../00-foundations/04-control-plane-deep-dive.md)); an LB/VIP spreads
-  clients across all of them and any can serve any request (linearizable reads
-  go to etcd; cached reads from the apiserver's watch cache). So front-end HA =
+  clients across all of them and any can serve any request (a current list
+  asks etcd for its latest revision and is served from the apiserver's watch
+  cache; a current single read goes to etcd on 1.37, and from 1.38 works like
+  the list by default). So front-end HA =
   "add apiservers behind an LB" with no coordination. The *only* stateful,
   consensus-bound component is etcd, which is precisely why this chapter is
   90% about etcd and 10% about everything else.
@@ -3062,9 +3064,9 @@ Checklist:
    fails. The default `get` is linearizable and goes through Raft, so it
    needs the majority too and fails. A serializable read is answered from
    the member's own data without asking the quorum, so it works and may be
-   stale. `kubectl get namespace` goes through the API server, which reads
-   etcd with a quorum read, and it failed with `etcdserver: request timed
-   out`. The list with `resourceVersion=0` timed out here too (step 9a),
+   stale. `kubectl get namespace` goes through the API server, which needs
+   etcd's current revision, and only a quorum can give it. It failed with
+   `etcdserver: request timed out`. The list with `resourceVersion=0` timed out here too (step 9a),
    most likely because `limit=500` lets the API server delegate it to etcd
    once its watch cache is disconnected, so do not count on it. The API concepts
    page describes this under "Request rejection during cache

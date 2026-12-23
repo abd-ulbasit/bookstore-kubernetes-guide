@@ -986,8 +986,19 @@ get there in 3 s, the list falls back to etcd. The alpha gate
 with a 1 s retry instead. KEP-2340 describes the algorithm, and
 [11.09](../11-advanced-production-patterns/09-performance-and-scalability.md)
 covers its cost. A get with the version unset is served by etcd, because a
-consistent GET is not served from the cache. Step 6c's three cache reads, with
-no version, with `"0"` and with `limit=5`, all went to the cache.
+consistent GET is not served from the cache on 1.37. Step 6c's three cache
+reads, with no version, with `"0"` and with `limit=5`, all went to the cache.
+
+**From 1.38 the get row changes** (checked 2026-12-23, not run here). The
+`ConsistentGetFromCache` gate is Beta and on by default. A get with the version
+unset checks that the watch cache is fresh and is answered from it. Updates,
+patches and deletes read the current object the same way. The API server falls
+back to etcd when the cache for that resource is not initialised, or does not
+catch up within 3 s. The read is still consistent. Sources: the API concepts
+section
+[Consistent reads and write conflict recovery from watch cache](https://kubernetes.io/docs/reference/using-api/api-concepts/#semantics-for-get-and-list)
+and the
+[1.38 release post](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/).
 
 A get or NotOlderThan list at a version the cache has not reached waits up to
 3 s (`blockTimeout` in `cacher/watch_cache.go`). Then it fails with "Too large
