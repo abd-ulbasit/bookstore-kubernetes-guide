@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Mon, 7 Sep 2026 10:00:00 +0000
+Subject: [PATCH 07/12] quota: refuse negative units
+
+---
+ quota/meter.go | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/quota/meter.go b/quota/meter.go
+index 828f33e..fe10043 100644
+--- a/quota/meter.go
++++ b/quota/meter.go
+@@ -55,6 +55,9 @@ func NewMeter(accounts ...Account) (*Meter, error) {
+ // Allow records units against the tenant's current window and reports whether
+ // they fit. A request that does not fit records nothing.
+ func (m *Meter) Allow(tenant string, units int, now time.Time) (bool, error) {
++	if units < 0 {
++		return false, fmt.Errorf("quota: tenant %s: negative units %d", tenant, units)
++	}
+ 	m.mu.Lock()
+ 	defer m.mu.Unlock()
+ 	a, ok := m.accounts[tenant]

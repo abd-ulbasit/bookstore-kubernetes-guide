@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Wed, 9 Sep 2026 10:00:00 +0000
+Subject: [PATCH 09/12] quota: show when the period started
+
+---
+ quota/meter.go | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/quota/meter.go b/quota/meter.go
+index fe10043..671afe5 100644
+--- a/quota/meter.go
++++ b/quota/meter.go
+@@ -90,5 +90,5 @@ func (m *Meter) Usage(tenant string, now time.Time) (Usage, error) {
+ 	}
+ 	start, end := Window(a.SignedUp, now)
+ 	used := m.used[bucket{tenant, start}]
+-	return Usage{Used: used, Remaining: plans[a.Plan] - used, Resets: end}, nil
++	return Usage{Start: start, Used: used, Remaining: plans[a.Plan] - used, Resets: end}, nil
+ }

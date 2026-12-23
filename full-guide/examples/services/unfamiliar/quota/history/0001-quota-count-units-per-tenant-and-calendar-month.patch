@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Tue, 1 Sep 2026 10:00:00 +0000
+Subject: [PATCH 01/12] quota: count units per tenant and calendar month
+
+---
+ quota/meter.go      | 67 +++++++++++++++++++++++++++++++++++++++++++++
+ quota/meter_test.go | 32 ++++++++++++++++++++++
+ 2 files changed, 99 insertions(+)
+ create mode 100644 quota/meter.go
+ create mode 100644 quota/meter_test.go
+
+diff --git a/quota/meter.go b/quota/meter.go
+new file mode 100644
+index 0000000..12e968c
+--- /dev/null
++++ b/quota/meter.go
+@@ -0,0 +1,67 @@
++// Package quota counts API units for each tenant and refuses a request
++// that would pass the plan's limit for the period.
++package quota
++
++import (
++	"errors"
++	"fmt"
++	"sync"
++	"time"
++)
++
++const defaultUnits = 1_000
++
++// Account is one tenant of the API.
++type Account struct {
++	Tenant   string
++	SignedUp time.Time
++}
++
++type bucket struct {
++	tenant string
++	start  time.Time
++}
++
++// Meter holds the counts. It is safe for concurrent use.
++type Meter struct {
++	mu       sync.Mutex
++	accounts map[string]Account
++	used     map[bucket]int
++}
++
++// ErrUnknownTenant is returned for a tenant with no account.
++var ErrUnknownTenant = errors.New("quota: unknown tenant")
++
++// NewMeter returns a meter for the given accounts.
++func NewMeter(accounts ...Account) (*Meter, error) {
++	m := &Meter{accounts: make(map[string]Account), used: make(map[bucket]int)}
++	for _, a := range accounts {
++		m.accounts[a.Tenant] = a
++	}
++	return m, nil
++}
++
++// Allow records units against the tenant's current window and reports whether
++// they fit. A request that does not fit records nothing.
++func (m *Meter) Allow(tenant string, units int, now time.Time) (bool, error) {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	a, ok := m.accounts[tenant]
++	if !ok {
++		return false, fmt.Errorf("%w: %s", ErrUnknownTenant, tenant)
++	}
++	start, _ := Window(a.SignedUp, now)
++	k := bucket{tenant, start}
++	if m.used[k]+units > defaultUnits {
++		return false, nil
++	}
++	m.used[k] += units
++	return true, nil
++}
++
++// Window returns the calendar month that contains now.
++func Window(_, now time.Time) (start, end time.Time) {
++	now = now.UTC()
++	start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
++	return start, start.AddDate(0, 1, 0)
++}
+diff --git a/quota/meter_test.go b/quota/meter_test.go
+new file mode 100644
+index 0000000..73d8df4
+--- /dev/null
++++ b/quota/meter_test.go
+@@ -0,0 +1,32 @@
++package quota
++
++import (
++	"testing"
++	"time"
++)
++
++func at(month time.Month, day int) time.Time {
++	return time.Date(2027, month, day, 12, 0, 0, 0, time.UTC)
++}
++
++func TestLimitAndReset(t *testing.T) {
++	m, err := NewMeter(Account{Tenant: "acme", SignedUp: at(time.January, 1)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, step := range []struct {
++		now   time.Time
++		units int
++		want  bool
++	}{
++		{at(time.January, 2), 900, true},
++		{at(time.January, 3), 101, false},
++		{at(time.January, 3), 100, true},
++		{at(time.February, 2), 1000, true},
++	} {
++		got, err := m.Allow("acme", step.units, step.now)
++		if err != nil || got != step.want {
++			t.Fatalf("Allow(%d at %s) = %v, %v", step.units, step.now, got, err)
++		}
++	}
++}

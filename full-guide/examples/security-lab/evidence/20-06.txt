@@ -1,0 +1,440 @@
+# Runner recording for 20-services-behind-the-platform/06-changing-and-reviewing-code.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51433572552 (attempt 1)
+# Commit: 23fb2602177210d127b9bb96d3ec41d0b7744183
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/20-06.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: build the toolbox, then look at what code inside it can reach
+$ box sh -c 'go version; dlv version | sed -n 1,2p; staticcheck -version; git --version'
+py python -V
+box sh -c 'id; grep -E "^(CapEff|NoNewPrivs)" /proc/self/status; ls /sys/class/net'
+go version go1.27.5 linux/amd64
+Delve Debugger
+Version: 1.28.0
+staticcheck 2026.2.2 (0.8.2)
+git version 2.39.5
+Python 3.14.11
+uid=1001 gid=1001 groups=1001
+CapEff: 0000000000000000
+NoNewPrivs: 1
+lo
+
+Deliberate: a write to the source tree and one to the root filesystem.
+$ box sh -c 'touch quota/written; touch /etc/written'; echo "exit=$?"
+touch: cannot touch 'quota/written': Read-only file system
+touch: cannot touch '/etc/written': Read-only file system
+exit=1
+
+## step 2: the programs as shipped: format, vet, staticcheck and every test are clean
+$ box sh -c 'gofmt -l . && go vet ./... && staticcheck ./... && echo "gofmt, go vet, staticcheck: clean"'
+BOX_PEAK=1 box go test -race -count=1 ./...
+py python -m unittest
+gofmt, go vet, staticcheck: clean
+ok      unfamiliar/billing  1.022s
+ok      unfamiliar/export   1.015s
+ok      unfamiliar/gate 1.021s
+ok      unfamiliar/quota    1.023s
+ok      unfamiliar/readiness    1.012s
+ok      unfamiliar/retention    1.010s
+ok      unfamiliar/routes   1.010s
+peak memory of this container: 259 MiB
+..
+----------------------------------------------------------------------
+Ran 2 tests in 0.009s
+
+OK
+
+## step 3: program 1. Rebuild its history and check it ends where the shipped files are
+$ cat quota/SYMPTOM.md
+rw bash history.sh hist
+box sh -c 'cd hist && git log --oneline'
+box sh -c 'for f in quota/*.go; do cmp "$f" "hist/$f" || exit 1; done; echo "the history ends in the shipped files"'
+# Program 1: quota
+
+"We signed up on 31 January. On 1 March your usage page told us that our
+current period starts on 3 March. It had not started, and the month before
+seemed to last longer than a month."
+
+The tests pass. The program has a history: see `../history.sh`.
+fa41b13 quota: add the enterprise plan
+22ae8a6 quota: rename anchor to signedUp
+e9d0095 quota: add the missing Start field
+56dc325 quota: show when the period started
+8bbe21f quota: simplify the month arithmetic
+0932e22 quota: refuse negative units
+f21f337 quota: document what a window is
+ef0ad4d quota: move the window arithmetic into its own file
+b253a76 quota: add the usage report
+f58da89 quota: start each window on the sign-up day
+550e904 quota: limits come from the tenant's plan
+385c03d quota: count units per tenant and calendar month
+the history ends in the shipped files
+
+## step 4: enter at the report the user read, and follow it down
+$ box go doc ./quota
+box go doc ./quota Window
+box sh -c 'grep -n "Window(" quota/*.go'
+package quota // import "unfamiliar/quota"
+
+Package quota counts API units for each tenant and refuses a request that would
+pass the plan's limit for the billing window.
+
+A window is one month long and starts on the day and time the tenant signed up,
+in UTC. Counts live in memory: a restart forgets them.
+
+var ErrUnknownTenant = errors.New("quota: unknown tenant")
+func Window(signedUp, now time.Time) (start, end time.Time)
+type Account struct{ ... }
+type Meter struct{ ... }
+    func NewMeter(accounts ...Account) (*Meter, error)
+type Usage struct{ ... }
+package quota // import "unfamiliar/quota"
+
+func Window(signedUp, now time.Time) (start, end time.Time)
+    Window returns the billing window that contains now: start is included,
+    end is not. Before sign-up it returns the first window.
+
+quota/meter.go:68:  start, _ := Window(a.SignedUp, now)
+quota/meter.go:93:  start, end := Window(a.SignedUp, now)
+quota/meter_test.go:35: start, end := Window(at(time.January, 15), at(time.March, 14))
+quota/window.go:7:func Window(signedUp, now time.Time) (start, end time.Time) {
+
+## step 5: pin what the code does today, odd behaviour included, before changing it
+$ box sh -c 'cd hist && go test -count=1 -run Characterize -v ./quota'
+=== RUN   TestCharacterize
+--- PASS: TestCharacterize (0.00s)
+PASS
+ok      unfamiliar/quota    0.002s
+
+## step 6: reproduce the report as a test. Deliberate: it fails today
+$ box sh -c 'cd hist && go test -race -count=1 -run WindowHasStarted ./quota'
+--- FAIL: TestWindowHasStarted (0.00s)
+    repro_test.go:13: at 1 Mar the window is 3 Mar to 31 Mar
+FAIL
+FAIL    unfamiliar/quota    0.009s
+FAIL
+
+## step 7: git bisect run finds the commit. Predict: which of the twelve subjects?
+$ cat bisect.sh
+BOX_PEAK=1 rw sh -c 'cd hist && git bisect start HEAD HEAD~9 && git bisect run sh ../bisect.sh; git bisect log | grep "^# "; git bisect reset' | grep -vE "^(Author|Date):"
+#!/bin/sh
+# Exit 0: good. 1 to 124: bad. 125: this commit cannot be tested.
+cp ../repro_test.go.txt quota/zz_repro_test.go
+if go vet ./quota >/dev/null 2>&1; then
+  go test -count=1 -run '^TestWindowHasStarted$' ./quota >/dev/null 2>&1; rc=$?
+else
+  rc=125
+fi
+rm quota/zz_repro_test.go
+exit $rc
+Previous HEAD position was 8bbe21f quota: simplify the month arithmetic
+Switched to branch 'main'
+Bisecting: 4 revisions left to test after this (roughly 2 steps)
+[0932e22d3f73a20af24eb0d5da58051650abb4b0] quota: refuse negative units
+running  'sh' '../bisect.sh'
+Bisecting: 2 revisions left to test after this (roughly 1 step)
+[56dc3250bfd8ad5b5f4fcd4415010f44821e31f0] quota: show when the period started
+running  'sh' '../bisect.sh'
+Bisecting: 2 revisions left to test after this (roughly 1 step)
+[e9d0095cb9a732620266f2055d792e0540c46967] quota: add the missing Start field
+running  'sh' '../bisect.sh'
+Bisecting: 0 revisions left to test after this (roughly 1 step)
+[8bbe21fd3eefa5b8b4c62508550e2edce0c140fd] quota: simplify the month arithmetic
+running  'sh' '../bisect.sh'
+8bbe21fd3eefa5b8b4c62508550e2edce0c140fd is the first bad commit
+commit 8bbe21fd3eefa5b8b4c62508550e2edce0c140fd
+
+    quota: simplify the month arithmetic
+
+ quota/window.go | 8 ++------
+ 1 file changed, 2 insertions(+), 6 deletions(-)
+bisect found first bad commit# bad: [fa41b1310d5c45eebd3cbc16e2d4d278f1b25f37] quota: add the enterprise plan
+# good: [f58da89fc412b4c80e9ee961f86f33150f860086] quota: start each window on the sign-up day
+# good: [0932e22d3f73a20af24eb0d5da58051650abb4b0] quota: refuse negative units
+# skip: [56dc3250bfd8ad5b5f4fcd4415010f44821e31f0] quota: show when the period started
+# bad: [e9d0095cb9a732620266f2055d792e0540c46967] quota: add the missing Start field
+# bad: [8bbe21fd3eefa5b8b4c62508550e2edce0c140fd] quota: simplify the month arithmetic
+# first bad commit: [8bbe21fd3eefa5b8b4c62508550e2edce0c140fd] quota: simplify the month arithmetic
+peak memory of this container: 361 MiB
+
+## step 8: git log -S and git blame say when and why a line is there
+$ box sh -c 'cd hist && git log --oneline -S lastDay -- quota'
+box sh -c 'cd hist && git blame -s -L "/^func Window/,+4" quota/window.go'
+echo "every line points at a rename ($rename). Blame the file as it was just before it:"
+box sh -c "cd hist && git blame -s -w -L '/^func Window/,+4' $rename~1 -- quota/window.go"
+echo 'and follow lines that moved in from another file:'
+box sh -c "cd hist && git blame -s -w -C -L '/^func Window/,+4' $rename~1 -- quota/window.go"
+8bbe21f quota: simplify the month arithmetic
+ef0ad4d quota: move the window arithmetic into its own file
+f58da89 quota: start each window on the sign-up day
+22ae8a69  7) func Window(signedUp, now time.Time) (start, end time.Time) {
+22ae8a69  8)    signedUp, now = signedUp.UTC(), now.UTC()
+22ae8a69  9)    months := (now.Year()-signedUp.Year())*12 + int(now.Month()-signedUp.Month())
+22ae8a69 10)    if boundary(signedUp, months).After(now) {
+every line points at a rename (22ae8a6). Blame the file as it was just before it:
+ef0ad4d8  7) func Window(anchor, now time.Time) (start, end time.Time) {
+ef0ad4d8  8)    anchor, now = anchor.UTC(), now.UTC()
+ef0ad4d8  9)    months := (now.Year()-anchor.Year())*12 + int(now.Month()-anchor.Month())
+ef0ad4d8 10)    if boundary(anchor, months).After(now) {
+and follow lines that moved in from another file:
+f58da89f quota/meter.go  7) func Window(anchor, now time.Time) (start, end time.Time) {
+f58da89f quota/meter.go  8)     anchor, now = anchor.UTC(), now.UTC()
+f58da89f quota/meter.go  9)     months := (now.Year()-anchor.Year())*12 + int(now.Month()-anchor.Month())
+f58da89f quota/meter.go 10)     if boundary(anchor, months).After(now) {
+
+## step 9: stop inside the failing request with delve
+$ cat dlv.cmds
+box sh -c 'cd hist && dlv test ./quota --output /tmp/quota.test --allow-non-terminal-interactive=true -- -test.run "^TestUsageOnFirstMarch\$" < ../dlv.cmds' | sed 's/\x1b\[[0-9;]*m//g'
+break quota/meter.go:94
+continue
+print start
+print end
+print a.SignedUp
+stack 2
+goroutines
+quit
+Type 'help' for list of commands.
+(dlv) Breakpoint 1 set at 0x5d441f for unfamiliar/quota.(*Meter).Usage() ./quota/meter.go:94
+(dlv) > [Breakpoint 1] unfamiliar/quota.(*Meter).Usage() ./quota/meter.go:94 (hits goroutine(19):1 total:1) (PC: 0x5d441f)
+    89:     a, ok := m.accounts[tenant]
+    90:     if !ok {
+    91:         return Usage{}, fmt.Errorf("%w: %s", ErrUnknownTenant, tenant)
+    92:     }
+    93:     start, end := Window(a.SignedUp, now)
+=>  94:     used := m.used[bucket{tenant, start}]
+    95:     return Usage{Start: start, Used: used, Remaining: plans[a.Plan] - used, Resets: end}, nil
+    96: }
+(dlv) time.Time(2027-03-03T12:00:00Z){
+    wall: 0,
+    ext: 63939672000,
+    loc: *time.Location nil,}
+(dlv) time.Time(2027-03-31T12:00:00Z){
+    wall: 0,
+    ext: 63942091200,
+    loc: *time.Location nil,}
+(dlv) time.Time(2027-01-31T12:00:00Z){
+    wall: 0,
+    ext: 63936993600,
+    loc: *time.Location nil,}
+(dlv) 0  0x00000000005d441f in unfamiliar/quota.(*Meter).Usage
+   at ./quota/meter.go:94
+1  0x00000000005d66be in unfamiliar/quota.TestUsageOnFirstMarch
+   at ./quota/zz_usage_test.go:14
+2  0x000000000054764e in testing.tRunner
+   at /usr/local/go/src/testing/testing.go:2195
+(truncated)
+(dlv)   Goroutine 1 - User: /usr/local/go/src/testing/testing.go:2268 testing.(*T).Run (0x5480c7) [chan receive]
+  Goroutine 2 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [force gc (idle)]
+  Goroutine 3 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [GC sweep wait]
+  Goroutine 4 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [GC scavenge wait]
+  Goroutine 17 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [GOMAXPROCS updater (idle)]
+  Goroutine 18 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [finalizer wait]
+* Goroutine 19 - User: ./quota/meter.go:94 unfamiliar/quota.(*Meter).Usage (0x5d441f) (thread 1486)
+[7 goroutines]
+(dlv) 
+## step 10: the smallest fix, then proof
+$ box sh -c 'cd hist && git diff --stat && go test -race -count=1 -v -run "Characterize|MonthEnd|Window|Limit" ./quota'
+box sh -c 'cd hist && go test -count=1 -coverprofile=/tmp/c.out ./quota && go tool cover -func=/tmp/c.out | grep -E "window.go|total"'
+ quota/window.go | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+=== RUN   TestCharacterize
+--- PASS: TestCharacterize (0.00s)
+=== RUN   TestLimitAndReset
+--- PASS: TestLimitAndReset (0.00s)
+=== RUN   TestWindowFollowsTheSignUpDay
+--- PASS: TestWindowFollowsTheSignUpDay (0.00s)
+=== RUN   TestMonthEndSignUp
+--- PASS: TestMonthEndSignUp (0.00s)
+PASS
+ok      unfamiliar/quota    1.010s
+ok      unfamiliar/quota    0.002s  coverage: 69.4% of statements
+unfamiliar/quota/window.go:7:   Window      100.0%
+unfamiliar/quota/window.go:19:  boundary    100.0%
+total:              (statements)    69.4%
+
+Deliberate: take the fix out again and the new test must fail, or it tests nothing.
+$ box sh -c 'cp -r hist /tmp/h && cd /tmp/h && git checkout -q quota/window.go && go test -count=1 -run MonthEnd ./quota'; echo "exit=$?"
+--- FAIL: TestMonthEndSignUp (0.00s)
+    month_end_test.go:12: window 3 Mar to 31 Mar
+FAIL
+FAIL    unfamiliar/quota    0.002s
+FAIL
+exit=1
+
+Mutation by hand: change one comparison and see whether any test notices.
+$ box sh mutate.sh 's/min(signedUp.Day(), lastDay)/min(signedUp.Day(), lastDay-1)/' 'lastDay-1'
+box sh mutate.sh 's/signedUp.Year())\*12/signedUp.Year())*11/' '\*11'
+killed: a test failed
+SURVIVED: no test noticed
+
+The second mutant survived: no test crosses a new year. Add the missing test.
+$ box sh mutate.sh 's/signedUp.Year())\*12/signedUp.Year())*11/' '\*11'
+killed: a test failed
+
+Differential run: the old Window against the new one, over every sign-up day.
+$ box sh -c 'cd hist && go test -count=1 -run Differential -v ./quota'
+=== RUN   TestDifferential
+    zz_differential_test.go:40: 44361 instants compared, 1570 differ, on sign-up days [29 30 31]
+--- PASS: TestDifferential (0.01s)
+PASS
+ok      unfamiliar/quota    0.016s
+
+## step 11: program 2, Python. Pin what a report looks like today
+$ cat batchworker/SYMPTOM.md
+py python -m unittest characterize_test 2>&1 | grep -E "^(Task exception|ValueError|Ran|OK|FAIL)"
+# Program 2: batchworker (Python)
+
+"Last night's run reported every job done. Some of them have no answer in the
+results store, and nothing was run again."
+
+The tests pass.
+Task exception was never retrieved
+ValueError: model refused
+Ran 1 test in 0.004s
+OK
+
+## step 12: reproduce it (deliberate: fails today), then stop in the debugger
+$ py python -m unittest repro_test 2>&1 | grep -E '^(Ran|FAIL|OK|AssertionError)'
+py python -m pdb -c "b worker.py:$line" -c c -c 'p [(j.id, t.done(), t.exception()) for t, j in tasks.items()]' -m unittest repro_test </dev/null 2>&1 | grep -E '^(Breakpoint|\[)'
+FAIL: test_a_failed_job_is_not_done (repro_test.Repro.test_a_failed_job_is_not_done)
+AssertionError: Lists differ: ['a'] != []
+Ran 1 test in 0.004s
+FAILED (failures=1)
+Breakpoint 1 at /src/worker.py:54
+[('a', True, ValueError('model refused'))]
+
+## step 13: fix it; only the characterization lines about the fault may change
+$ diff -u "$SRC/batchworker/worker.py" batchworker/worker.py | tail -n +3
+py python -m unittest repro_test test_worker 2>&1 | tail -3
+py python -m unittest characterize_test 2>&1 | grep -E '^(AssertionError|First diff|Ran|FAIL)'
+sed -i.bak -e 's/\["a", "a", "c"\])  # "c" raised/["a", "a"])/' -e 's/"empty prompt"})/"empty prompt", "c": "ValueError: model refused"})/' batchworker/characterize_test.py
+diff batchworker/characterize_test.py.bak batchworker/characterize_test.py
+py python -m unittest characterize_test 2>&1 | tail -3
+@@ -52,5 +52,8 @@
+     if tasks:
+         await asyncio.wait(tasks)
+     for task, job in tasks.items():
+-        report.done.append(job.id)
++        if error := task.exception():
++            report.failed[job.id] = f"{type(error).__name__}: {error}"
++        else:
++            report.done.append(job.id)
+     return report
+Ran 3 tests in 0.012s
+
+OK
+FAIL: test_today (characterize_test.Characterize.test_today)
+AssertionError: Lists differ: ['a', 'a'] != ['a', 'a', 'c']
+Ran 1 test in 0.004s
+FAILED (failures=1)
+20,21c20,21
+<         self.assertEqual(report.done, ["a", "a", "c"])  # "c" raised
+<         self.assertEqual(report.failed, {"b": "empty prompt"})
+---
+>         self.assertEqual(report.done, ["a", "a"])
+>         self.assertEqual(report.failed, {"b": "empty prompt", "c": "ValueError: model refused"})
+Ran 1 test in 0.003s
+
+OK
+
+## step 14: the exercise checker: programs 3 to 6, as shipped and with the sealed fix
+$ echo "as shipped, the hidden test fails for $before of 4 programs"
+echo "with the sealed fix, the checker passes $after of 4"
+as shipped, the hidden test fails for 4 of 4 programs
+with the sealed fix, the checker passes 4 of 4
+
+Deliberate: a change to an existing test is refused before anything runs.
+$ ./check.sh 5 "$WORK/ex"; echo "exit=$?"
+FAIL: billing_test.go is changed or missing; keep the existing tests as they are
+exit=1
+
+## step 15: four proposed changes. Every one passes the tests you can see
+$ grep -h -A1 '^Subject' patches/*.patch | grep '^Subject'
+for n in 1 2 3 4; do echo "patch $n"; box sh try.sh $n; done
+Subject: retention: give the same plan for any listing order
+Subject: retention: simplify the keep loop
+Subject: retention: use slices.ContainsFunc, and test the age limit
+Subject: retention: collect kept digests in the first pass
+patch 1
+  retention/retention.go: +5 -2
+  retention/retention_test.go: +7 -0
+ok      unfamiliar/retention    1.010s
+patch 2
+  retention/retention.go: +2 -9
+  retention/retention_test.go: +1 -1
+ok      unfamiliar/retention    1.010s
+patch 3
+  retention/retention.go: +4 -6
+  retention/retention_test.go: +2 -2
+ok      unfamiliar/retention    1.011s
+patch 4
+  retention/retention.go: +4 -8
+ok      unfamiliar/retention    1.009s
+
+## step 16: a hidden test decides each patch; only the count is printed
+$ tail -1 "$WORK/verdicts.log"
+4 of 4 verdicts matched
+
+## step 17: a gate on the diff. Run the gate from the base, never from the change
+$ grep '^[-+][^-+]' weaken.diff skip.diff
+gate code ''
+gate weaken ''
+gate skip ''
+gate toolbox ''
+weaken.diff:-       t.Fatalf("receipt %q, err %v, calls %d", receipt, err, g.calls)
+skip.diff:+ t.Skip("flaky")
+-- code.diff, APPROVED_BY=''
+gate: pass
+exit=0
+-- weaken.diff, APPROVED_BY=''
+gate: billing/billing_test.go: removes or rewrites lines of a test
+gate: FAIL, 1 finding(s) need a named approver
+exit=1
+-- skip.diff, APPROVED_BY=''
+gate: billing/billing_test.go: adds a line that switches off a test
+gate: FAIL, 1 finding(s) need a named approver
+exit=1
+-- toolbox.diff, APPROVED_BY=''
+gate: go.mod: protected path
+gate: FAIL, 1 finding(s) need a named approver
+exit=1
+
+With an approver from the list, and with a name that is not on it.
+$ gate weaken asha
+gate weaken coding-agent
+-- weaken.diff, APPROVED_BY='asha'
+gate: billing/billing_test.go: removes or rewrites lines of a test
+gate: pass, 1 finding(s) approved by asha
+exit=0
+-- weaken.diff, APPROVED_BY='coding-agent'
+gate: billing/billing_test.go: removes or rewrites lines of a test
+gate: FAIL, 1 finding(s) need a named approver
+exit=1
+
+## step 18: the checker for the seventh program, on a ten-line one
+$ "$SRC/check.sh" own "$WORK/own"; echo "exit=$?"
+PASS: symptom, visible tests, hidden test and wrong patch all behave
+exit=0
+
+Deliberate: a hidden test that the faulty program already passes proves nothing.
+$ "$SRC/check.sh" own "$WORK/weak"; echo "exit=$?"
+FAIL: 2: the hidden test must run and fail on the faulty program; it passes, or does not build
+exit=1
+
+## footprint: the peaks above are per container, one container at a time
+$ docker images p20-06-box --format '{{.Repository}} {{.Size}}'
+cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure on this host"
+p20-06-box 1.92GB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=24
+full avg10=0.00 avg60=0.00 avg300=0.00 total=16
+
+done

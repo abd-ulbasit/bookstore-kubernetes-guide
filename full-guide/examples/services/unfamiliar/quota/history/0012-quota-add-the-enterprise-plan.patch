@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Sat, 12 Sep 2026 10:00:00 +0000
+Subject: [PATCH 12/12] quota: add the enterprise plan
+
+---
+ quota/meter.go | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/quota/meter.go b/quota/meter.go
+index 3f88803..6df8b6f 100644
+--- a/quota/meter.go
++++ b/quota/meter.go
+@@ -14,8 +14,9 @@ import (
+ 
+ // Units per window for each plan.
+ var plans = map[string]int{
+-	"free": 1_000,
+-	"team": 50_000,
++	"free":       1_000,
++	"team":       50_000,
++	"enterprise": 1_000_000,
+ }
+ 
+ // Account is one tenant of the API.

@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Thu, 10 Sep 2026 10:00:00 +0000
+Subject: [PATCH 10/12] quota: add the missing Start field
+
+---
+ quota/meter.go | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/quota/meter.go b/quota/meter.go
+index 671afe5..3f88803 100644
+--- a/quota/meter.go
++++ b/quota/meter.go
+@@ -75,6 +75,7 @@ func (m *Meter) Allow(tenant string, units int, now time.Time) (bool, error) {
+ 
+ // Usage is what a tenant sees on the usage page.
+ type Usage struct {
++	Start     time.Time
+ 	Used      int
+ 	Remaining int
+ 	Resets    time.Time
