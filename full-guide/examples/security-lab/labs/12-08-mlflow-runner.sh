@@ -12,9 +12,10 @@
 #
 # Run it only against a kind cluster you own. It creates the namespaces that
 # 12-08-mlflow.sh creates (prefix p12-cve) and p12-chk-mlflow (restricted,
-# default-deny, its own ServiceAccount), deletes them all, and leaves the two images in the local engine and the cluster. Nothing
-# reaches a cloud: the outbound traffic is to the image registries, the package
-# index, the Trivy release and the Trivy database.
+# default-deny, its own ServiceAccount), deletes them all, and leaves the two
+# images in the local engine and the cluster. Nothing reaches a cloud: the
+# outbound traffic is to the image registries, the package index, the Trivy
+# release and the Trivy database.
 set +e
 
 K="${KUBECTL:-kubectl}"
