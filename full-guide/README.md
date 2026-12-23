@@ -652,6 +652,22 @@ what it only cites:
 - [19.07: Upgrades you run: kubeadm, certificates, skew and removed APIs](19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md)
 - [19.08: Clusters as objects: Cluster API and ClusterClass](19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md)
 
+### Part 20: Services behind the platform
+
+> *The code the platform runs.* Parts 00 to 19 run services. This one writes
+> them, queries them, speeds them up and reviews them. Read it any time after
+> Part 06: the number only says it was added last. Its chapters are not
+> written yet, and each runs its lab before it is written.
+
+- [Part 20 overview](20-services-behind-the-platform/README.md): what the Part is for, the rules its chapters follow, and the seven planned chapters in reading order.
+- 20.01: A Go service that survives production: deadlines, pools, load limits, shutdown and its own traces <!-- link-later: 20.01 -->
+- 20.02: Writes that stay correct: API contracts, idempotency keys, isolation and lost updates <!-- link-later: 20.02 -->
+- 20.03: PostgreSQL for the person who writes the queries: plans, indexes, statistics and vacuum <!-- link-later: 20.03 -->
+- 20.04: A streaming service with gRPC and client certificates <!-- link-later: 20.04 -->
+- 20.05: Make it faster and prove it <!-- link-later: 20.05 -->
+- 20.06: Changing and reviewing code you did not write <!-- link-later: 20.06 -->
+- 20.07: Running a message pipeline from the consumer side <!-- link-later: 20.07 -->
+
 ### Example app & manifests
 - [`examples/bookstore/app/`](examples/bookstore/app/README.md): service source + Dockerfiles
 - `examples/bookstore/raw-manifests/`: plain YAML, layered by the early/mid chapters
