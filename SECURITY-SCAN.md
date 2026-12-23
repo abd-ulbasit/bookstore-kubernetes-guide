@@ -344,9 +344,10 @@ FileStore backend. Both are fixed in `3.18.0`, and the tracker is pinned to
 `trivy fs` v0.76.1 reported one finding on its `requirements.txt`, `pillow`'s
 accepted `CVE-2026-137940` at MEDIUM, and `trivy image` reported no HIGH or
 CRITICAL finding with a fix on the rebuilt image
-([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51213875981)). The counts for `ml/tracking` in section 1.0, and the six
-`mlflow` alerts in the number predicted there, are from before this change.
-The six close when `main` is next scanned.
+([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51220151993)).
+The counts for `ml/tracking` in section 1.0, and the six `mlflow` alerts in the
+number predicted there, are from before this change. The six close when `main`
+is next scanned.
 
 ### 1.2) Secrets: 0
 

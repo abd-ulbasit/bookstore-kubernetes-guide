@@ -136,8 +136,8 @@ spec:
           # this namespace, with and without the cluster domain.
           # Server jobs are off (the env below): 3.18.2 otherwise starts a job
           # runner next to the workers. With it on, the Pod was OOMKilled at
-          # 1 GiB on the lab and used 2395 MiB idle under a 4 GiB limit; with it
-          # off, 674 MiB. The tracker serves logging and the registry, which
+          # 1 GiB on the lab and used 2393 MiB idle under a 4 GiB limit; with it
+          # off, 672 MiB. The tracker serves logging and the registry, which
           # need no jobs.
           args:
             - >-

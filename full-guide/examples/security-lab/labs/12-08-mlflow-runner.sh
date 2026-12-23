@@ -6,11 +6,13 @@
 # it checks, on the same image, the other statements the chapter makes about
 # this MLflow release (steps 14a to 14e): what the image holds and what Trivy
 # reports for it, the Host check, --gunicorn-opts, the server job runner and
-# its memory, and one database shared by both stores.
+# its memory, and one database shared by both stores. After each of these steps
+# it asserts the result the chapter states and exits 1 if it differs. A passing
+# assertion prints nothing.
 #
 # Run it only against a kind cluster you own. It creates the namespaces that
-# 12-08-mlflow.sh creates (prefix p12-cve) and p12-chk-mlflow, deletes them
-# all, and leaves the two images in the local engine and the cluster. Nothing
+# 12-08-mlflow.sh creates (prefix p12-cve) and p12-chk-mlflow (restricted,
+# default-deny, its own ServiceAccount), deletes them all, and leaves the two images in the local engine and the cluster. Nothing
 # reaches a cloud: the outbound traffic is to the image registries, the package
 # index, the Trivy release and the Trivy database.
 set +e
@@ -23,6 +25,8 @@ TRIVY_SHA=c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
 
 run() { local cmd; cmd=$(cat); printf '$ %s\n' "$cmd"; eval "$cmd" 2>&1; echo; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# has TEXT PATTERN MESSAGE: stop unless a line of TEXT matches PATTERN.
+has() { grep -qE -- "$2" <<<"$1" || fail "$3"; }
 
 cd "$(dirname "$0")/../../.." || exit 1
 [ -f examples/bookstore/ml/tracking/mlflow.yaml ] || fail "not in the guide's full-guide/ directory"
@@ -62,9 +66,26 @@ jq -r '[.Results[] | select(.Class=="os-pkgs") | .Vulnerabilities[]? | select(.S
 jq -r '.Results[] | select(.Class=="os-pkgs") | .Vulnerabilities[]? | select(.Severity=="HIGH") | .PkgName' "$WORK/scan.json" | sort -u > "$WORK/pkgs"
 docker run --rm "$IMG" dpkg-query -W -f='${Package} ${Essential}\n' | awk 'NR==FNR {want[$1]=1; next} ($1 in want) && $2=="yes" {n++} END {print n+0, "of those packages are marked Essential"}' "$WORK/pkgs" -
 CMD
+jq -e '(.Results | length > 0) and ([.Results[].Vulnerabilities[]? | select((.Severity=="HIGH" or .Severity=="CRITICAL") and (.FixedVersion // "") != "")] | length == 0)' "$WORK/scan.json" >/dev/null ||
+  fail "no scan result, or a HIGH or CRITICAL finding has a fixed version"
 
 "$K" create namespace "$NS" >/dev/null 2>&1 || fail "cannot create $NS"
-"$K" label namespace "$NS" pod-security.kubernetes.io/enforce=restricted >/dev/null
+"$K" label namespace "$NS" pod-security.kubernetes.io/enforce=restricted >/dev/null || fail "label $NS"
+"$K" apply -n "$NS" -f - >/dev/null <<'YAML' || fail "ServiceAccount and NetworkPolicy in $NS"
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mlflow
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+YAML
 ADMIN_PW=$(openssl rand -base64 24)
 (
   umask 077
@@ -80,7 +101,8 @@ for s in mlflow-auth:basic_auth.ini mlflow-shared:shared.ini; do
     --from-literal=flask-secret-key="$key" >/dev/null || fail "secret"
 done
 
-# The chapter's Deployment in the check namespace, with one thing changed.
+# The chapter's Deployment in the check namespace, with one thing changed (the
+# gunicorn variant without Host names changes its memory limit as well).
 cat >"$WORK/variant.py" <<'PY'
 import sys, yaml
 ns, name, change = sys.argv[2:5]
@@ -90,7 +112,6 @@ dep["metadata"] = {"name": name, "namespace": ns}
 dep["spec"]["selector"]["matchLabels"] = {"app.kubernetes.io/name": name}
 dep["spec"]["template"]["metadata"]["labels"] = {"app.kubernetes.io/name": name}
 spec = dep["spec"]["template"]["spec"]
-spec.pop("serviceAccountName")
 c = spec["containers"][0]
 args = c["args"][0]
 if change in ("jobs-1g", "jobs-4g"):
@@ -105,6 +126,11 @@ elif change in ("gunicorn", "gunicorn-hosts"):
         head, tail = args.split("--allowed-hosts", 1)
         args = head + "--backend-store-uri" + tail.split("--backend-store-uri", 1)[1]
     args = args.replace("--workers 2", '--gunicorn-opts "--workers 2"')
+    # Without the Host names gunicorn stays up and takes requests. At 1 GiB the
+    # request command was killed (exit 137) in two of three runs, so this
+    # variant gets more memory.
+    if change == "gunicorn":
+        c["resources"]["limits"]["memory"] = "4Gi"
 elif change == "shared-db":
     next(v for v in spec["volumes"] if v["name"] == "auth")["secret"]["secretName"] = "mlflow-shared"
 c["args"] = [args]
@@ -167,6 +193,13 @@ ask as-shipped
 deploy no-hosts no-allowed-hosts
 ask no-hosts
 CMD
+out=$(ask as-shipped)
+has "$out" '^search, Service Host, no login: HTTP 401$' "as shipped, no login is not 401"
+has "$out" '^search, Service Host, admin login: HTTP 200$' "as shipped, the admin login is not 200"
+has "$out" '^search, other Host, admin login: HTTP 403$' "as shipped, another Host is not 403"
+out=$(ask no-hosts)
+has "$out" '^search, Service Host, no login: HTTP 403$' "without --allowed-hosts, no login is not 403"
+has "$out" '^search, Service Host, admin login: HTTP 403$' "without --allowed-hosts, the admin login is not 403"
 
 echo "## step 14c: the old --gunicorn-opts option, with --allowed-hosts and without it"
 run <<'CMD'
@@ -175,11 +208,15 @@ sleep 30
 state gunicorn-hosts
 "$K" logs -n "$NS" deploy/gunicorn-hosts 2>&1 | grep '^Error' | fold -s -w 78
 CMD
+has "$(state gunicorn-hosts)" 'last termination: Error,' "--gunicorn-opts with --allowed-hosts did not exit with an error"
+has "$("$K" logs -n "$NS" deploy/gunicorn-hosts 2>&1; "$K" logs -n "$NS" deploy/gunicorn-hosts --previous 2>&1)" 'Security middleware parameters' "no security middleware error in the log"
 run <<'CMD'
 deploy gunicorn gunicorn
 ask gunicorn
+state gunicorn
 "$K" logs -n "$NS" deploy/gunicorn 2>&1 | grep -E 'FutureWarning|Starting gunicorn' | sed -E 's#^.*(FutureWarning)#\1#; s#^\[[^]]*\] \[[0-9]+\] ##' | fold -s -w 78 | head -8
 CMD
+has "$(ask gunicorn)" '^search, Service Host, admin login: HTTP 403$' "with gunicorn alone, the Service Host is not 403"
 
 echo "## step 14d: the server job runner, on and off, idle for two minutes"
 run <<'CMD'
@@ -190,11 +227,13 @@ sleep 120
 echo "jobs on, 4 GiB limit: $(mem jobs-4g); $(state jobs-4g)"
 echo "jobs off, 1 GiB limit: $(mem as-shipped); $(state as-shipped)"
 CMD
+has "$(state as-shipped)" '^restarts 0,' "the Pod with jobs off restarted"
 run <<'CMD'
 deploy jobs-1g jobs-1g
 sleep 180
 echo "jobs on, 1 GiB limit: $(state jobs-1g)"
 CMD
+has "$(state jobs-1g)" 'last termination: OOMKilled,' "the Pod with jobs on was not OOMKilled at 1 GiB"
 
 echo "## step 14e: the auth store and the tracking store in one SQLite file"
 run <<'CMD'
@@ -204,4 +243,5 @@ sleep 90
 state shared
 ask shared
 CMD
+has "$(ask shared)" '^search, Service Host, admin login: HTTP 200$' "with one shared SQLite file, the admin login is not 200"
 echo '## done'
