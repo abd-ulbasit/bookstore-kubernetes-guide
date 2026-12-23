@@ -996,7 +996,7 @@ patches and deletes read the current object the same way. The API server falls
 back to etcd when the cache for that resource is not initialised, or does not
 catch up within 3 s. The read is still consistent. Sources: the API concepts
 section
-[Consistent reads and write conflict recovery from watch cache](https://kubernetes.io/docs/reference/using-api/api-concepts/#semantics-for-get-and-list)
+[Consistent reads and write conflict recovery from watch cache](https://kubernetes.io/docs/reference/using-api/api-concepts/#consistent-get-from-cache)
 and the
 [1.38 release post](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/).
 
