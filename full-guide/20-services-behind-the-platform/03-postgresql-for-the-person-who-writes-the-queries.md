@@ -107,8 +107,9 @@ old transaction, and a full pool in the application. Steps 11 to 13 cover them.
 
 ## Hands-on: four slow queries and one full pool
 
-The lab starts a database, breaks it in known ways and fixes each one. Before
-each fix, write your prediction down, and keep a wrong one on the page.
+The lab starts a database, breaks it in known ways and fixes each one. Read each
+step and write your prediction before you look at its output in the chapter or
+in the run, and keep a wrong one on the page.
 
 ```bash
 # from the repository root; LAB_KEEP=1 keeps the database for "Rebuild it"
@@ -191,7 +192,8 @@ and `DSN` is its connection string for the `shop` database.
 ### Step 1: a database in a locked-down container
 
 The script starts the database with these flags. The network was created with
-`--internal`, so it has no route out, and no port is published.
+`--internal`, so it has no route out, and no port is published. The block is an
+excerpt of the lab script, not meant to be run on its own.
 
 ```bash
 docker run -d --name "$DB" --network "$NET" --user 70:70 --cap-drop ALL \
@@ -704,7 +706,10 @@ partial index the scan stops after 50 rows, at 0.080 ms.
 
 A partial index is used only when the query's WHERE implies the index's
 condition. PostgreSQL recognizes simple inequality implications. Otherwise the
-condition has to match part of the WHERE clause ([partial indexes][partial]).
+condition has to match part of the WHERE clause. The match is made at planning
+time. A prepared statement with `status = $1`, which is what pgx sends, cannot
+use this index once PostgreSQL switches to a generic plan. Write
+`status = 'pending'` in the SQL text ([partial indexes][partial]).
 
 A covering index holds every column that a query reads. Predict the node type
 for a total over customer 42's orders, before and after `INCLUDE`.
@@ -1307,8 +1312,10 @@ the slow statement shares the pool, 24 lookups succeed and 476 fail, with p99
 at the 500 ms deadline. With its own pool of 2, 500 succeed and none fail.
 
 The `acquires` counts belong to the pool, so in the second phase they include
-the slow statement's own waits. "Most connections in use" is a sample taken
-between lookups, so 0 means each lookup had finished by the next one.
+the slow statement's own waits. "Waited" counts only acquires that waited and
+then got a connection; those that gave up are counted separately. "Most
+connections in use" is a sample taken between lookups, so 0 means each lookup
+had finished by the next one.
 
 Give slow work its own small pool, put a deadline on every call, and fix the
 slow statement. If `MaxConns` is not set, pgx uses the greater of 4 and the CPU
@@ -1379,9 +1386,10 @@ the client as well. The documentation does not recommend setting
 `statement_timeout` for every session in `postgresql.conf`
 ([client settings][client]).
 
-Deliberate again: two refusals. EXPLAIN ANALYZE of an UPDATE needs the UPDATE
-privilege, because it runs it. Reading a server file needs more than this role
-has.
+Deliberate again: two refusals. An UPDATE needs the UPDATE privilege even to
+be planned, so plan_reader cannot EXPLAIN a write, with or without ANALYZE.
+Plan writes as the application's role, inside BEGIN and ROLLBACK when you add
+ANALYZE. Reading a server file needs more than this role has.
 
 ```bash
 sql plan_reader "EXPLAIN (ANALYZE, COSTS OFF) UPDATE orders SET total_cents = 0 WHERE id = 1"
@@ -1427,6 +1435,12 @@ sql plan_reader "SELECT query FROM pg_stat_statements WHERE query ~ '(note =|pat
 - A SQL comment is kept as written, with what is in it.
 - The `SET` statement keeps its value in PostgreSQL 16. PostgreSQL 18 turns SET
   values into parameters in this view ([release notes][pg18]).
+
+Passwords are the worst case, and the recorded run does not show it. In a check
+on the same pinned image, a `CREATE ROLE` or `ALTER ROLE` with a `PASSWORD`
+literal was kept as written, password included, and a role with
+`pg_read_all_stats` could read it. Set passwords with psql's `\password`, which
+sends a hash, or reset the statistics after provisioning.
 
 Even literals that are normally replaced can show up, especially when the view
 is evicting many entries ([pg_stat_statements][pgss]). Keep personal data out
@@ -1510,11 +1524,13 @@ The lab did not exercise these. Each rests on the source named.
 - PostgreSQL 18: BUFFERS by default, fractional row counts, parameterized SET
   values and B-tree skip scan ([release notes][pg18]). Skip scan can change
   which index is useful, so plan again on the new version.
-- An expression index as a fix for the fifth query.
-- The write cost of each index on its own. Step 8 measures the three together.
 - A session that wrote and then went idle holding rows back
   ([routine vacuuming][vac]).
-- A generic plan and a partial index ([partial indexes][partial]).
+- A generic plan ignoring a partial index for `status = $1`
+  ([partial indexes][partial]).
+
+Not measured here: the write cost of each index on its own. Step 8 measures the
+three together.
 
 ## Quick Reference
 
