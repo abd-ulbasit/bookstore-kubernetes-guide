@@ -19,8 +19,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   four fixed Debian advisories (`tzdata`, `ca-certificates`). Chapter 07.08
   records the change as steps 23a to 23e from the new
   `labs/07-08-base-bump.sh`, and `labs/07-08.sh` pins `KO_BASE` to the same
-  base. The chapter also notes that two image digests `07-08.sh` pins on
-  quay.io are gone, so a new run of it does not finish.
+  base.
 
 ### Added
 - `examples/security-lab/kind/cluster-restricted-default.yaml`, with
@@ -1217,6 +1216,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Heavy labs in Parts 05 and 06 (05.05, 05.07, 05.08, 06.01, 06.04) run for real on a three-node kind cluster, with captured output in place of the not-run labels, and the catalog, storefront and payments-worker spreads honour node taints (`nodeTaintsPolicy: Honor`).
 
 ### Fixed
+- `labs/07-08.sh` runs to the end again. The buildah and skopeo digests it
+  pinned are gone from quay.io, because the publisher rebuilds those version
+  tags daily. It now pins the publisher's `-immutable` tags by digest, and
+  chapter 07.08 gains a section on why a pinned image can still disappear.
 - `secret-scan.yml` parses again (PR 78). An unquoted `: ` in a step name made
   the workflow invalid from PR 52 on, so pull requests had no gitleaks check;
   with it back, two narrow allowlist entries cover the 16 flagged lines, all
