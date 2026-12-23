@@ -172,11 +172,13 @@ level admits for that Job and not the least that buildah needs.
 
 ## Hands-on with the Bookstore
 
-The lab is one script, [labs/07-08.sh][lab-script]. It starts a registry
-container on the kind network, makes four namespaces, runs the three builders
-as Jobs, builds with ko, works the registry with skopeo and crane, mirrors two
-images, and on a runner times a multi-arch build. Run it from `full-guide/`
-against a kind cluster that you built from the guide's own config:
+The main lab is one script, [labs/07-08.sh][lab-script] (a short second one
+records [the base image move](#the-base-image-moved-to-static-debian13)). The
+main script starts a registry container on the kind network, makes four
+namespaces, runs the three builders as Jobs, builds with ko, works the
+registry with skopeo and crane, mirrors two images, and on a runner times a
+multi-arch build. Run it from `full-guide/` against a kind cluster that you
+built from the guide's own config:
 
 ```bash
 kind create cluster --name bookstore \
@@ -1321,8 +1323,8 @@ static Go binary.
 
 ### The base image moved to static-debian13
 
-Steps 5 to 21 built on `static-debian12`. A pinned or cached base does not
-update itself, and here the tag stopped moving too. distroless
+The catalog builds in steps 5 to 21 used `static-debian12`. A pinned or cached
+base does not update itself, and here the tag stopped moving too. distroless
 [removed its Debian 12 builds][distroless-drop] on 2026-09-10, and its
 [README][distroless-readme] says that tags it does not list are no longer
 updated. It lists Debian 13 images only. On 2026-12-23
@@ -1334,6 +1336,11 @@ none of them. Only a change of the `FROM` line does.
 Steps 23a to 23e come from [07-08-base-bump.sh][bump-script], which needs
 Docker and no cluster. It builds the catalog twice from the same source, once
 with the final `FROM` line put back to the old base at the recorded digest.
+Run it from `full-guide/`:
+
+```bash
+bash examples/security-lab/labs/07-08-base-bump.sh
+```
 
 Step 23c scans both images with Trivy 0.76.1. `scan` is a function in the
 script that runs `trivy image --scanners vuln` and prints one line per
@@ -1393,7 +1400,7 @@ capability dropped and `no-new-privileges`, and asks `/healthz`:
 ```text
 {"status":"ok"}
 PID                 UID                 GID                 COMMAND
-5888                65532               65532               /app/service
+5626                65532               65532               /app/service
 catalog listening
 ```
 
