@@ -264,10 +264,10 @@ jobs:
   #
   # There is deliberately no separate Terraform scanner job. The `trivy` job
   # above runs the `misconfig` scanner over the whole repo, which evaluates
-  # every Terraform root (EKS platform, account baseline, multi-region, GKE)
-  # with the same AVD-AWS-*/AVD-GCP-* checks tfsec used to run. tfsec's
-  # checks were folded into Trivy, and tfsec has had no release since
-  # v1.28.14 (May 2025).
+  # every Terraform directory (EKS platform, account baseline, multi-region,
+  # GKE, AKS and the rest) with the same AVD-AWS-*/AVD-GCP-* checks tfsec used
+  # to run. tfsec's checks were folded into Trivy, and tfsec has had no
+  # release since v1.28.14 (May 2025).
   # The tfsec job this replaced covered only two of the four roots, and its
   # action installed tfsec `latest` inside an unpinned Dockerfile, so even a
   # SHA-pinned action would not have pinned the scanner.
@@ -434,7 +434,7 @@ jobs:
             echo
             echo "| Scanner | Scope | Result |"
             echo "|---|---|---|"
-            echo "| trivy (vuln+secret+misconfig) | whole repo (\`fs\`, \`.\`), incl. all four Terraform roots | \`${TRIVY_RESULT}\` |"
+            echo "| trivy (vuln+secret+misconfig) | whole repo (\`fs\`, \`.\`), incl. every Terraform directory | \`${TRIVY_RESULT}\` |"
             echo "| trivy image + CycloneDX SBOM | every Dockerfile under full-guide/examples, built on the runner | \`${IMAGE_RESULT}\` |"
             echo "| govulncheck (Go ${GO_VERSION}) | every discovered Go module | \`${GOVULN_RESULT}\` |"
             echo "| Go builder images == scan toolchain | every Dockerfile under full-guide/examples | \`${TOOLCHAIN_RESULT}\` |"
