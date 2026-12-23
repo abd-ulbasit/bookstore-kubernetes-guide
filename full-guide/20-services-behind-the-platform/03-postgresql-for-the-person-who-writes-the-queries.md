@@ -45,7 +45,7 @@ This chapter owns reading a plan and fixing it. Failover, restore, upgrades and
 the Pooler (steps 14 to 15c) are in [chapter 08.07][c0807]. Online schema
 changes and lock handling are steps 5a to 5l of [chapter 15.07][c1507]. The
 connection budget is step 8 of [chapter 10.05][c1005]. Isolation levels and
-constraints belong to chapter 20.02. <!-- link-later: 20.02 -->
+constraints belong to [chapter 20.02][c2002].
 
 ## Mental model
 
@@ -1685,6 +1685,7 @@ exit=0
 [p00-08]: ../00-foundations/08-security-foundations.md
 [p05-02]: ../05-security/02-pod-security.md
 [p01-01]: ../01-core-workloads/01-pods.md
+[c2002]: 02-writes-that-stay-correct.md
 [c0807]: ../08-day-2-operations/07-database-recovery-with-cloudnativepg.md
 [c1005]: ../10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md
 [c1507]: ../15-day-to-day-production-ops/07-rollback-playbook.md

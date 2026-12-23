@@ -37,9 +37,9 @@ request that adds the chapter.
   limits, shutdown and its own traces][ch2001].** What a
   service does when its dependencies are slow, when it has more work than it
   can take and when it is told to stop.
-- **20.02 Writes that stay correct: API contracts, idempotency keys,
-  isolation and lost updates.** <!-- link-later: 20.02 --> What keeps data
-  right when a request is sent twice or two writers meet.
+- **[20.02 Writes that stay correct: API contracts, idempotency keys,
+  isolation and lost updates][ch2002].** What keeps data right when a request
+  is sent twice or two writers meet.
 - **[20.03 PostgreSQL for the person who writes the queries: plans, indexes,
   statistics and vacuum][ch2003].** Why a query is slow, and what to change in
   the query and in the schema.
@@ -98,5 +98,6 @@ programs they run on purpose.
 [ch1507]: ../15-day-to-day-production-ops/07-rollback-playbook.md
 [ch1806]: ../18-devsecops-practice/06-application-security-for-platform-engineers.md
 [ch1807]: ../18-devsecops-practice/07-api-security-and-dast.md
+[ch2002]: 02-writes-that-stay-correct.md
 [ch2003]: 03-postgresql-for-the-person-who-writes-the-queries.md
 [kind-config]: ../examples/security-lab/kind/cluster-restricted-default.yaml
