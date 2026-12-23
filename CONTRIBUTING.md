@@ -56,9 +56,11 @@ the versions in `.devcontainer/devcontainer.json` is the manual equivalent.
   skipped. Secret scanning, the docs build, the link checks and the gates' own
   tests run on every draft that starts their workflow.
 * **Mark it ready once, when it is finished.** That runs the full set on the
-  head to be merged. GitHub will not merge a draft. Wait for that run to finish
-  before merging.
-* **A newer push cancels the older run** of the same pull request.
+  head to be merged. GitHub will not merge a draft. The draft's results stay
+  on the pull request until the new runs start, so check that runs started after
+  you marked it ready have appeared and finished before you merge.
+* **A newer push cancels the older run** of the same pull request in the same
+  state, draft or ready.
 * **Group small changes** into one pull request where they share a concern.
 
 The rules are in [`.github/scripts/ci_scope.py`](.github/scripts/ci_scope.py).
