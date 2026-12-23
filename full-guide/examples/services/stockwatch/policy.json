@@ -1,0 +1,13 @@
+{
+  "spiffe://bookstore.example/ns/shop/sa/storefront": {
+    "methods": [
+      "/bookstore.stockwatch.v1.StockWatch/GetStock",
+      "/bookstore.stockwatch.v1.StockWatch/WatchStock"
+    ],
+    "books": ["*"]
+  },
+  "spiffe://bookstore.example/ns/shop/sa/reports": {
+    "methods": ["/bookstore.stockwatch.v1.StockWatch/GetStock"],
+    "books": ["book-001", "book-002"]
+  }
+}

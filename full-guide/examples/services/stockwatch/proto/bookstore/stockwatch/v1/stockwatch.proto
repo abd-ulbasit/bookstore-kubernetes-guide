@@ -1,0 +1,65 @@
+// The stock watch contract. Field numbers are the contract: names do not travel
+// in the binary encoding, numbers do. A number that has been used is never used
+// for anything else.
+syntax = "proto3";
+
+package bookstore.stockwatch.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/bookstore/services/stockwatch/gen/bookstore/stockwatch/v1;stockwatchv1";
+
+service StockWatch {
+  // GetStock returns the current stock of one book.
+  rpc GetStock(GetStockRequest) returns (GetStockResponse);
+  // WatchStock sends the current stock of each book, then every change. With a
+  // resume token it sends only what changed after that token.
+  rpc WatchStock(WatchStockRequest) returns (stream WatchStockResponse);
+}
+
+// The zero value means "not set", so a missing field is never read as a real
+// state such as sold out.
+enum Availability {
+  AVAILABILITY_UNSPECIFIED = 0;
+  AVAILABILITY_IN_STOCK = 1;
+  AVAILABILITY_LOW_STOCK = 2;
+  AVAILABILITY_SOLD_OUT = 3;
+}
+
+message Stock {
+  string book_id = 1;
+  // optional keeps "0 copies" apart from "nobody has counted this book".
+  optional int32 quantity = 2;
+  Availability availability = 3;
+  // 4 held price_cents before prices moved to the catalogue. reserved makes the
+  // compiler refuse to hand the number or the name out again.
+  reserved 4;
+  reserved "price_cents";
+  // revision goes up by one on every change of this book. A gap tells a client
+  // that it did not see a change.
+  uint64 revision = 5;
+  google.protobuf.Timestamp changed_at = 6;
+}
+
+message GetStockRequest {
+  string book_id = 1;
+}
+
+message GetStockResponse {
+  Stock stock = 1;
+}
+
+message WatchStockRequest {
+  // Empty means every book.
+  repeated string book_ids = 1;
+  // The resume_token of the last response the client processed. Empty starts
+  // with the current stock.
+  string resume_token = 2;
+}
+
+message WatchStockResponse {
+  Stock stock = 1;
+  // Empty on all but the last message of the opening snapshot, so that a client
+  // cut off half way asks for the snapshot again.
+  string resume_token = 2;
+}

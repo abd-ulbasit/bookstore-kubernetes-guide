@@ -1,0 +1,14 @@
+# buf 1.76.0 reads this for `buf lint` and `buf breaking`.
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+  except:
+    # The service is called StockWatch, not StockWatchService.
+    - SERVICE_SUFFIX
+breaking:
+  # FILE protects generated source as well as the wire and JSON encodings.
+  use:
+    - FILE
