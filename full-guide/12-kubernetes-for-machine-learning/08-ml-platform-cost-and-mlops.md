@@ -2120,7 +2120,7 @@ kubectl create secret generic mlflow-auth -n mlflow \
   --from-literal=flask-secret-key="$(openssl rand -hex 32)"
 rm basic_auth.ini backend-store-uri
 
-# Re-summon the full capstone (every prior chapter's slice, in order). Name the
+# The full capstone sequence from section 4 (not run as one sequence). Name the
 # files: the batch directory also holds Helm values and deliberate-denial probes.
 kubectl apply -k examples/bookstore/kustomize/overlays/dev
 kubectl apply -f examples/bookstore/ml/batch/kueue-resourceflavor.yaml  # ch.03
