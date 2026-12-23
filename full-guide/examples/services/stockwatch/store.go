@@ -93,7 +93,7 @@ func Open(opts Options) (*Store, error) {
 		opts.Queue = 256
 	}
 	if opts.History <= 0 {
-		opts.History = 100_000
+		opts.History = 10_000
 	}
 	switch opts.Policy {
 	case "":

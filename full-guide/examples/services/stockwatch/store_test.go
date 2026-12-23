@@ -119,7 +119,8 @@ func TestTokensThatCannotBeHonoured(t *testing.T) {
 	for name, tok := range map[string]string{
 		"older than the history": s.Token(0),
 		"ahead of the log":       s.Token(6),
-		"from another log":       other.Token(0),
+		// s still holds position 4, so only the epoch can refuse this one.
+		"from another log": other.Token(4),
 	} {
 		if _, _, err := s.Subscribe(nil, tok, nil); !errors.Is(err, errTokenExpired) {
 			t.Errorf("%s: %v", name, err)

@@ -18,7 +18,7 @@ import (
 // ServerOptions is what Serve needs besides the Store.
 type ServerOptions struct {
 	Certs        *ServerCerts
-	Policy       Policy // nil: no authorization (only for TLS without client certificates)
+	Policy       Policy // nil is allowed only for TLS without client certificates
 	MaxStreamAge time.Duration
 	Reflection   bool
 	// PingMinTime is the shortest interval between keepalive pings that a
@@ -30,10 +30,15 @@ type ServerOptions struct {
 }
 
 // Serve serves the API on api and, if health is not nil, the gRPC health
-// checking protocol in plain text on health. The kubelet's gRPC probe cannot do
-// TLS, so health has its own port with nothing else on it. Serve returns when
+// checking protocol in plain text on health. The kubelet's gRPC probe does plain
+// text by default and has no client certificate to present, so health has its
+// own port with nothing else on it. Serve returns when
 // ctx is done and both servers have stopped.
 func Serve(ctx context.Context, api, healthLis net.Listener, store *Store, o ServerOptions) error {
+	// Without a policy no interceptor runs, so every caller may do anything.
+	if o.Policy == nil && o.Certs.requireClient {
+		return errors.New("client certificates are required but there is no policy")
+	}
 	svc := NewService(store, o.MaxStreamAge)
 	opts := []grpc.ServerOption{
 		grpc.Creds(o.Certs.Credentials()),

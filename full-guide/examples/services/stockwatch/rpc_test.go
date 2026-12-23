@@ -8,12 +8,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 
@@ -29,6 +31,7 @@ type lab struct {
 	dir, addr, health string
 	store             *Store
 	certs             *ServerCerts
+	stop              func() // cancels Serve and waits for it to return
 }
 
 func file(dir, name string) string { return filepath.Join(dir, name) }
@@ -45,11 +48,16 @@ func start(t *testing.T, serverCert string, o ServerOptions) lab {
 	}
 	store := open(t, Options{})
 	apply(t, store, "book-001", "book-002", "book-003")
-	policy, err := LoadPolicy("policy.json")
-	if err != nil {
-		t.Fatal(err)
+	o.Certs = certs
+	if o.Policy == nil {
+		if o.Policy, err = LoadPolicy("policy.json"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	o.Certs, o.Policy, o.Drain, o.StopTimeout = certs, policy, true, 5*time.Second
+	// A caller that sets StopTimeout chooses Drain as well.
+	if o.StopTimeout == 0 {
+		o.Drain, o.StopTimeout = true, 5*time.Second
+	}
 	listen := func() net.Listener {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -61,15 +69,21 @@ func start(t *testing.T, serverCert string, o ServerOptions) lab {
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error)
 	go func() { served <- Serve(ctx, api, probes, store, o) }()
-	t.Cleanup(func() {
+	stop := sync.OnceFunc(func() {
 		cancel()
-		if err := <-served; err != nil {
-			t.Error(err)
+		select {
+		case err := <-served:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("Serve did not return")
 		}
 	})
+	t.Cleanup(stop)
 	log.SetOutput(io.Discard) // refused handshakes are expected here
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	return lab{dir, api.Addr().String(), probes.Addr().String(), store, certs}
+	return lab{dir, api.Addr().String(), probes.Addr().String(), store, certs, stop}
 }
 
 func (l lab) client(t *testing.T, name string) pb.StockWatchClient {
@@ -232,14 +246,102 @@ func TestAnOpenConnectionOutlivesItsCertificate(t *testing.T) {
 }
 
 func TestHealthIsPlainTextAndOnItsOwnPort(t *testing.T) {
-	l := start(t, "server", ServerOptions{})
+	// The grant lets storefront through the interceptor, so that the answer
+	// shows what is registered on the API port and not what the policy says.
+	l := start(t, "server", ServerOptions{Policy: Policy{
+		pki.Storefront: {Methods: []string{healthpb.Health_Check_FullMethodName}},
+	}})
 	cfg, err := ClientTLS(file(l.dir, "ca.crt"), file(l.dir, "storefront.crt"), file(l.dir, "storefront.key"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The API port has no health service, for anyone.
-	_, err = healthpb.NewHealthClient(dial(t, l.addr, cfg)).Check(t.Context(), &healthpb.HealthCheckRequest{})
-	if status.Code(err) != codes.PermissionDenied && status.Code(err) != codes.Unimplemented {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err = healthpb.NewHealthClient(dial(t, l.addr, cfg)).Check(ctx, &healthpb.HealthCheckRequest{})
+	if status.Code(err) != codes.Unimplemented {
+		t.Fatal("API port:", err)
+	}
+
+	plain, err := grpc.NewClient(l.health, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
 		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = plain.Close() })
+	resp, err := healthpb.NewHealthClient(plain).Check(ctx, &healthpb.HealthCheckRequest{})
+	if err != nil || resp.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+		t.Fatal("health port:", resp, err)
+	}
+}
+
+// The book list holds for a stream as it does for a unary call.
+func TestAStreamHonoursTheBookList(t *testing.T) {
+	l := start(t, "server", ServerOptions{Policy: Policy{pki.Reports: {
+		Methods: []string{pb.StockWatch_GetStock_FullMethodName, pb.StockWatch_WatchStock_FullMethodName},
+		Books:   []string{"book-001"},
+	}}})
+	c := l.client(t, "reports")
+	if _, err := firstMessage(t, c, "book-001"); err != nil {
+		t.Fatal(err)
+	}
+	for _, books := range [][]string{{"book-002"}, {"book-001", "book-002"}, nil} {
+		if _, err := firstMessage(t, c, books...); status.Code(err) != codes.PermissionDenied {
+			t.Errorf("%v: %v", books, err)
+		}
+	}
+}
+
+// The maximum age closes the connection too, so a later call has to make a new
+// handshake, and an expired certificate fails it.
+func TestTheMaximumAgeForcesANewHandshake(t *testing.T) {
+	l := start(t, "server", ServerOptions{MaxStreamAge: time.Second})
+	c := l.client(t, "shortlived") // lives 2 s
+	if err := get(t, c, "book-001"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	if err := get(t, c, "book-001"); status.Code(err) != codes.Unavailable {
+		t.Fatal("after the maximum age:", err)
+	}
+}
+
+func TestNoNewWatchAfterTheCertificateExpired(t *testing.T) {
+	l := start(t, "server", ServerOptions{MaxStreamAge: time.Minute})
+	c := l.client(t, "shortlived") // lives 2 s
+	if err := get(t, c, "book-001"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	// The connection is still open, and a unary call on it shows that.
+	if err := get(t, c, "book-001"); err != nil {
+		t.Fatal("same connection:", err)
+	}
+	// firstMessage fails unless the stream ends before sending anything.
+	if _, err := firstMessage(t, c); status.Code(err) != codes.Unavailable {
+		t.Fatal(err)
+	}
+}
+
+// A watch that is not drained holds GracefulStop, so StopTimeout has to end it.
+func TestStopTimeoutBoundsTheShutdown(t *testing.T) {
+	l := start(t, "server", ServerOptions{Drain: false, StopTimeout: 100 * time.Millisecond})
+	if _, err := firstMessage(t, l.client(t, "storefront")); err != nil {
+		t.Fatal(err)
+	}
+	l.stop()
+}
+
+// A policy file holding "null" must not turn authorization off.
+func TestNoPolicyIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := LoadPolicy(path); err == nil {
+		t.Fatalf("LoadPolicy gave %v", p)
+	}
+	l := start(t, "server", ServerOptions{})
+	err := Serve(t.Context(), nil, nil, l.store, ServerOptions{Certs: l.certs})
+	if err == nil {
+		t.Fatal("Serve accepted client certificates without a policy")
 	}
 }
