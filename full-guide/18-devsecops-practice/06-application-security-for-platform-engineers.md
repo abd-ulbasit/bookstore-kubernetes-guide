@@ -2372,6 +2372,8 @@ template or an outbound call. Each item names what to look for in the diff
 and what a tool in this chapter already covers, so the reviewer spends the
 time on what is left. [Part 05 ch.09][platform] has the review that every new
 service passes. This list is the application-code part of it.
+For the correctness side of a review, see
+[chapter 20.06](../20-services-behind-the-platform/06-changing-and-reviewing-code-you-did-not-write.md#reviewing-a-change-by-evidence).
 
 - [ ] **Where each request value goes.** Look for a value from the query
   string, a form, a header or a JSON body that reaches a query, a file path,

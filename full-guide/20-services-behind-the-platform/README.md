@@ -49,10 +49,9 @@ request that adds the chapter.
 - **20.05 Make it faster and prove it.** <!-- link-later: 20.05 --> Finding
   where the time goes, and showing with a repeatable measurement that a
   change helped.
-- **20.06 Changing and reviewing code you did not write.**
-  <!-- link-later: 20.06 --> Reading an unfamiliar program, changing it
-  safely and finding the faults in a change, whether a person or an agent
-  wrote it.
+- **[20.06 Changing and reviewing code you did not write][ch2006].** Reading
+  an unfamiliar program, changing it safely and finding the faults in a
+  change, whether a person or an agent wrote it.
 - **20.07 Running a message pipeline from the consumer side.**
   <!-- link-later: 20.07 --> What the owner of a consumer handles when
   messages back up or cannot be processed.
@@ -100,4 +99,5 @@ programs they run on purpose.
 [ch1807]: ../18-devsecops-practice/07-api-security-and-dast.md
 [ch2002]: 02-writes-that-stay-correct.md
 [ch2003]: 03-postgresql-for-the-person-who-writes-the-queries.md
+[ch2006]: 06-changing-and-reviewing-code-you-did-not-write.md
 [kind-config]: ../examples/security-lab/kind/cluster-restricted-default.yaml
