@@ -170,6 +170,14 @@ shown here only to make the order of the steps visible. Step 17 gives the
 stand-in its RBAC first, scoped to the least it needs, and then shows what it
 cannot do.
 
+NVIDIA publishes an open controller for this job,
+[NVSentinel](https://github.com/NVIDIA/NVSentinel) (Apache 2.0, checked
+2026-12-23, v1.37.0). Its README says it detects GPU, NIC and system faults,
+cordons and drains the node, and repairs it with a GPU reset or a reboot. By
+default it only monitors health. It needs Kubernetes 1.34 or later, the NVIDIA
+GPU Operator with standalone DCGM, cert-manager and a database. This chapter
+did not install or run it.
+
 The cost of the drain shows up in capacity. The lab has no second GPU node.
 When the GPU Pods are drained off the one that has a fault, nothing takes
 their place, and they stay Pending (step 19). That is the capacity lesson: a
