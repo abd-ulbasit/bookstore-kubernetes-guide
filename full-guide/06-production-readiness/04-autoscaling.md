@@ -2494,8 +2494,8 @@ Checklist:
   <https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/>
 - Kubernetes 1.37 blog, HPA scale to zero (Beta):
   <https://kubernetes.io/blog/2026/09/02/kubernetes-v1-37-hpa-scale-to-zero-beta/>
-- Resize a container's resources, and resize a Pod's resources (Beta
-  Pod-level resize):
+- Resize a container's resources, and resize a Pod's resources (Pod-level
+  resize, Beta in 1.37, Stable in 1.38):
   <https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/>
   and
   <https://kubernetes.io/docs/tasks/configure-pod-container/resize-pod-resources/>
