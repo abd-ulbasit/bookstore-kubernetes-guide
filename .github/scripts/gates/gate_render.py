@@ -20,6 +20,7 @@ returned with ok=False so the caller can report it as a failure.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import shutil
 import subprocess
@@ -102,7 +103,33 @@ def _last_line(text: str) -> str:
     return " ".join(errors or lines[-1:] or ["no output"])[:300]
 
 
+_reused: dict | None = None
+
+
+@contextlib.contextmanager
+def reuse_renders():
+    """Build each chart and overlay once while a gate that reads them twice runs.
+
+    Only for code that does not change the tree inside the block.
+    """
+    global _reused
+    before, _reused = _reused, {}
+    try:
+        yield
+    finally:
+        _reused = before
+
+
 def _run(cmd: list[str], tool: str, what: str) -> tuple[bool, str]:
+    if _reused is None:
+        return _build(cmd, tool, what)
+    key = tuple(cmd)
+    if key not in _reused:
+        _reused[key] = _build(cmd, tool, what)
+    return _reused[key]
+
+
+def _build(cmd: list[str], tool: str, what: str) -> tuple[bool, str]:
     if shutil.which(cmd[0]) is None:
         raise RenderUnavailable(
             f"{cmd[0]} not found, so {what} cannot be rendered; "
