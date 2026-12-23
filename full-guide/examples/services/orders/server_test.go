@@ -72,8 +72,9 @@ func TestSlowBodyIsCutOff(t *testing.T) {
 	}
 }
 
-// The read deadline is for the body. A handler that runs longer than it must
-// not be cancelled by it.
+// The read deadline is for the body. A handler that has read its body and runs
+// past the deadline must not be cancelled. (A deadline that fires during the
+// read does cancel the request's context.)
 func TestReadDeadlineDoesNotCancelTheRequest(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.BodyTimeout = 50 * time.Millisecond

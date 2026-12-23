@@ -27,7 +27,7 @@ func main() {
 func run(log *slog.Logger) error {
 	cfg, err := loadConfig(os.Getenv)
 	if err != nil {
-		log.Error("configuration", "problem", err.Error()) // names a variable, never a value
+		log.Error("configuration", "problem", err.Error()) // names a variable, and for BROKEN the unknown name; never a DSN or URL
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

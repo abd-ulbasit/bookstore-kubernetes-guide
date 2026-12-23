@@ -270,7 +270,7 @@ wait $C; cat curl.out
 jq -r 'select(.level=="ERROR") | "log: \(.msg): \(.err)"' server.log
 wait $HOLD
 
-echo '## step 10b: the repaired service, the same lock and the same SIGTERM'
+echo '## step 10b: the repaired service, a locked table and SIGTERM'
 : >server.log
 start LOG_LEVEL=info DRAIN_DELAY=5s >/dev/null
 hold 8
