@@ -1239,9 +1239,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   built-in gang scheduling on 1.37. The `scheduling.k8s.io/v1beta1` API group
   must be enabled too. Both chapters now also say what moved to beta in 1.38.
 - Appendix A and D said stable kuberc was only targeted for 1.38, and Appendix B
-  listed it as Beta. It shipped
-  in 1.38 with `kubectl.config.k8s.io/v1`, and the older versions are
-  deprecated.
+  listed it as Beta. It shipped in 1.38 with `kubectl.config.k8s.io/v1`, and
+  the older versions are deprecated.
 - Chapter 12.08 section 4 no longer says the Part 12 pieces ran as one
   platform. No run of that sequence is recorded, so the section is now labelled
   not run.

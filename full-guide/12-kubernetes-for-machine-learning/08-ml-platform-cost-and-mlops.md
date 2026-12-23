@@ -31,8 +31,8 @@
 > is meant to create a new ML project namespace + Kueue queue + Argo WorkflowTemplate
 > scaffold: cross-ref to [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md)
 > and [`examples/bookstore/platform/`](../examples/bookstore/platform/));
-> the **capstone exercise** end-to-end on kind (not run); an honest **"what we did
-> not build"** list (DVC/LakeFS, Feast/Tecton, Alibi-Explain, FedML, mesh
+> the **capstone exercise** end-to-end on kind (not run); an honest **"what we
+> did not build"** list (DVC/LakeFS, Feast/Tecton, Alibi-Explain, FedML, mesh
 > for inference, multi-cluster training), closing Part 12 and the through-
 > line of the whole guide.
 
@@ -76,12 +76,11 @@ three jobs at once:
    for the visibility layer.
 3. **It closes the loop honestly.** The Bookstore now has every
    chapter's slice. The capstone exercise puts them in one
-   end-to-end sequence for kind (not run), and then names, with deliberate honesty,
-   the **things this guide did not build** (data versioning, feature
-   stores, explainability platforms, federated learning, ML-aware
-   service mesh, multi-cluster training topologies). The point is not
-   to ship everything; it is to be honest about what is in and what is
-   out.
+   end-to-end sequence for kind (not run), and then names, with deliberate
+   honesty, the **things this guide did not build** (data versioning, feature
+   stores, explainability platforms, federated learning, ML-aware service
+   mesh, multi-cluster training topologies). The point is not to ship
+   everything; it is to be honest about what is in and what is out.
 
 The references are **Rosso et al., _Production Kubernetes_, ch.13
 "Capacity Planning"** for the cost framing, **Google Cloud's MLOps
@@ -1701,15 +1700,15 @@ kubectl get configmap -n bookstore-ml \
 ```
 
 That sequence is the design of the **L2 Bookstore ML platform** on kind,
-with a step for each layer the guide built. Add **cost visibility** by installing
-OpenCost (step 1 of this chapter); add **scale-to-zero serving** by
-installing KServe + Knative ([ch.06](06-model-serving-and-inference.md))
-and switching to `recommender-inferenceservice.yaml`; add **GitOps** by
-installing Argo CD ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md))
-and pointing it at the manifests in Git; add **event-driven retraining**
-by installing Argo Events ([ch.07](07-ml-pipelines-and-workflows.md)) and
-applying the EventSource + Sensor. Each addition is one pinned-Helm
-install and one set of manifests; no migration.
+with a step for each layer the guide built. Add **cost visibility** by
+installing OpenCost (step 1 of this chapter); add **scale-to-zero serving** by
+installing KServe + Knative ([ch.06](06-model-serving-and-inference.md)) and
+switching to `recommender-inferenceservice.yaml`; add **GitOps** by installing
+Argo CD ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md)) and pointing it
+at the manifests in Git; add **event-driven retraining** by installing Argo
+Events ([ch.07](07-ml-pipelines-and-workflows.md)) and applying the
+EventSource + Sensor. Each addition is one pinned-Helm install and one set of
+manifests; no migration.
 
 > **In real life everything above is a `git push`.** The platform team
 > commits the manifests; Argo CD reconciles the cluster; Argo Workflows
