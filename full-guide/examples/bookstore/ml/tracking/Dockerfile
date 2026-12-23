@@ -6,8 +6,9 @@
 # running tracker installs a package, and pip's vendored libraries would only
 # add findings. It runs as UID 65532, which the Deployment sets as well.
 #
-# Python 3.14 and not the newer 3.15: MLflow 3.17.2 requires pyarrow below 26,
-# and the pyarrow releases below 26 have no wheel for 3.15.
+# Python 3.14, the base the pin set was resolved and tested on. MLflow 3.18.2
+# allows pyarrow 26, which has 3.15 wheels, so pyarrow no longer rules 3.15
+# out; this image has not been built on it.
 #
 # Build (from the full-guide directory):
 #   docker build -t bookstore/mlflow-auth:dev examples/bookstore/ml/tracking

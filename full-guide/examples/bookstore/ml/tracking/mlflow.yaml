@@ -127,16 +127,18 @@ spec:
         - name: mlflow
           image: bookstore/mlflow-auth:dev   # built from ./Dockerfile; pin by digest in production
           command: ["/bin/sh", "-c"]
-          # MLflow 3.17.2 serves the basic-auth app under uvicorn by default, so
-          # no server option is needed (3.3.2 needed --gunicorn-opts). Its
-          # Host-header check is on: a request is refused with 403 unless its
-          # Host is one of --allowed-hosts, and a Service name is not in the
-          # default list (localhost and private addresses). The two names are
-          # the Service in this namespace, with and without the cluster domain.
-          # Server jobs are off (the env below): 3.17.2 otherwise starts a job
-          # runner next to the workers, and with two workers the Pod measured
-          # 1.6 GiB on the lab, where with jobs off it measured 0.65 GiB. The
-          # tracker serves logging and the registry, which need no jobs.
+          # MLflow 3.18.2 serves the basic-auth app under uvicorn by default, so
+          # no server option is needed (3.3.2 needed --gunicorn-opts, which
+          # 3.18.2 refuses next to --allowed-hosts). Its Host-header check is
+          # on: a request is refused with 403 unless its Host is one of
+          # --allowed-hosts, and a Service name is not in the default list
+          # (localhost and private addresses). The two names are the Service in
+          # this namespace, with and without the cluster domain.
+          # Server jobs are off (the env below): 3.18.2 otherwise starts a job
+          # runner next to the workers. With it on, the Pod was OOMKilled at
+          # 1 GiB on the lab and used 2395 MiB idle under a 4 GiB limit; with it
+          # off, 674 MiB. The tracker serves logging and the registry, which
+          # need no jobs.
           args:
             - >-
               exec mlflow server --host 0.0.0.0 --port 5000
