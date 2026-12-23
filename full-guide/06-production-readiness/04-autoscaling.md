@@ -1898,8 +1898,8 @@ is in-place Pod-level resize (since 1.36). Both are Stable in 1.38
 ([1.38 release post](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/),
 2026-12-16). One 1.38 change can surprise you. On Linux nodes with cgroup v2
 and `swapBehavior: LimitedSwap`, a Pod whose Pod-level memory request equals
-its Pod-level memory limit gets no swap, for any of its containers. This Pod has no container-level resources, only the
-Pod-level block:
+its Pod-level memory limit gets no swap, for any of its containers. This Pod
+has no container-level resources, only the Pod-level block:
 
 ```sh
 kubectl apply -f - <<'YAML'

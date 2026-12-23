@@ -751,9 +751,9 @@ the simulator, described in the hands-on part.
 
 The SGLang v1.0.0 docs say the CPU backend is enabled and optimised for Intel
 Xeon with AMX, 4th generation or newer. Its Intel CPU image tags end in `xeon`.
-The tag for this release is `lmsysorg/sglang:v1.0.0-xeon`, pushed to Docker Hub on
-2026-12-01 at 2,112 MiB compressed ([tags][e13]). The CPU docs are in the
-[v1.0.0 tree][e14].
+The tag for this release is `lmsysorg/sglang:v1.0.0-xeon`, pushed to Docker
+Hub on 2026-12-01 at 2,112 MiB compressed ([tags][e13]). The CPU docs are in
+the [v1.0.0 tree][e14].
 
 Step 10 of the lab checks the host for AMX before it tries the CPU backend. It
 prints the CPU model, lists the AMX flags, and stops with a message if

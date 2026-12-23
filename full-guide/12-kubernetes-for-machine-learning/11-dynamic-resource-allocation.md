@@ -2374,9 +2374,9 @@ it.
   [feature-gate reference][gates]. Do not turn any of them on in a cluster
   you care about without reading its entry first.
 - **Device binding conditions.** DRADeviceBindingConditions is Beta since
-  1.36 and on by default, and Stable in 1.38. The scheduler waits up to 600 seconds by default
-  for the conditions. The example driver ships a demo, and the lab does not
-  run it. Source: [How DRA works][hdw].
+  1.36 and on by default, and Stable in 1.38. The scheduler waits up to 600
+  seconds by default for the conditions. The example driver ships a demo, and
+  the lab does not run it. Source: [How DRA works][hdw].
 - **The extended-resource-name path.** DRAExtendedResource is Stable in
   1.37. The first claim walk-through and this path are in 12.02, and this
   chapter does not repeat them.

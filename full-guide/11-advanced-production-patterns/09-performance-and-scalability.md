@@ -118,11 +118,11 @@ state: never averages, never one run.**
   default. From 1.38, consistent single reads come from the cache too, except
   for resources encrypted at rest, behind `ConsistentGetFromCache`, Beta and on
   by default; see
-  [00.04](../00-foundations/04-control-plane-deep-dive.md#what-a-read-promises)). That does not make the
-  "list everything" pattern cheap: every call still copies, converts and
-  encodes the whole result set in apiserver memory, and APF charges it seats
-  in proportion to the objects returned, so it balloons apiserver memory and
-  crowds out the rest of its priority level.
+  [00.04](../00-foundations/04-control-plane-deep-dive.md#what-a-read-promises)).
+  That does not make the "list everything" pattern cheap: every call still
+  copies, converts and encodes the whole result set in apiserver memory, and
+  APF charges it seats in proportion to the objects returned, so it balloons
+  apiserver memory and crowds out the rest of its priority level.
 - **The big knobs, by component.** *apiserver*: `--max-requests-inflight` /
   `--max-mutating-requests-inflight` cap **total** concurrency that **APF then
   subdivides** ([ch.03](03-api-priority-and-fairness.md): APF is the *unit of

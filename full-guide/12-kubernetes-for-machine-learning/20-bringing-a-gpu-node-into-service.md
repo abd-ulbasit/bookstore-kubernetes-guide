@@ -370,8 +370,9 @@ bandwidth clears the threshold.
 The gate's last action is the acceptance script, `accept-node.sh`. It stands
 in for a controller: a Node Health Check rule, a Cluster API remediation,
 [NVSentinel](https://github.com/NVIDIA/NVSentinel) (see
-[12.12](12-gpu-fleet-operations.md); not run here) or your own operator. It reads the Job's result, and it never parses a number
-from the logs. The gate line it prints is for a person.
+[12.12](12-gpu-fleet-operations.md); not run here) or your own operator. It
+reads the Job's result, and it never parses a number from the logs. The gate
+line it prints is for a person.
 
 ```bash
 #!/usr/bin/env bash
