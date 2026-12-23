@@ -750,8 +750,8 @@ the simulator, described in the hands-on part.
 ### SGLang on CPU
 
 The SGLang v1.0.0 docs say the CPU backend is enabled and optimised for Intel
-Xeon with AMX, 4th generation or newer. Its CPU image tags end in `xeon`. The
-tag for this release is `lmsysorg/sglang:v1.0.0-xeon`, pushed to Docker Hub on
+Xeon with AMX, 4th generation or newer. Its Intel CPU image tags end in `xeon`.
+The tag for this release is `lmsysorg/sglang:v1.0.0-xeon`, pushed to Docker Hub on
 2026-12-01 at 2,112 MiB compressed ([tags][e13]). The CPU docs are in the
 [v1.0.0 tree][e14].
 
@@ -767,8 +767,11 @@ As of 2026-12-23: SGLang 1.0.1 moved its CPU images to
 `lmsysorg/sglang-cpu`, and it lists an Arm tag, `v1.0.1-arm64`, next to
 `v1.0.1-xeon`
 ([1.0.1 release notes](https://github.com/sgl-project/sglang/releases/tag/v1.0.1)).
-So the text above describes 1.0.0, and CPU images are no longer for Intel Xeon
-only. The Arm image was not tried here.
+The text above is about the Intel image of 1.0.0. That release also had an Arm
+CPU tag, `lmsysorg/sglang:v1.0.0-arm64-cpu`
+([tags](https://hub.docker.com/r/lmsysorg/sglang/tags?name=arm64-cpu)), so do
+not read the text as saying SGLang's CPU images are for Intel Xeon only. No Arm
+image was tried here.
 
 ## Prefill/decode disaggregation and KV tiers {#disaggregation}
 
