@@ -76,6 +76,40 @@ run "nodes_are_shielded_and_use_the_metadata_server_of_workload_identity" {
   }
 }
 
+run "subnet_and_node_image_are_what_the_file_states" {
+  command = plan
+
+  assert {
+    condition     = google_compute_subnetwork.lab.private_ip_google_access == true
+    error_message = "Private Google Access must be stated on the subnet"
+  }
+  assert {
+    condition = (
+      length(google_compute_subnetwork.lab.log_config) == 1 &&
+      google_compute_subnetwork.lab.log_config[0].flow_sampling == 0.1 &&
+      google_compute_subnetwork.lab.log_config[0].aggregation_interval == "INTERVAL_10_MIN"
+    )
+    error_message = "flow logs must be on, at 10 percent sampling and a 10 minute interval"
+  }
+  assert {
+    condition     = google_container_node_pool.primary.node_config[0].image_type == "COS_CONTAINERD"
+    error_message = "the nodes must run Container-Optimized OS with containerd"
+  }
+}
+
+run "flow_logs_can_be_left_off_a_new_subnet" {
+  command = plan
+
+  variables {
+    enable_flow_logs = false
+  }
+
+  assert {
+    condition     = length(google_compute_subnetwork.lab.log_config) == 0
+    error_message = "enable_flow_logs = false must send no log_config"
+  }
+}
+
 run "default_is_a_public_node_cluster_with_no_nat_and_no_extras" {
   command = plan
 
@@ -150,6 +184,10 @@ run "gpu_pool_scales_from_zero_and_is_tainted" {
   assert {
     condition     = anytrue([for t in google_container_node_pool.gpu[0].node_config[0].taint : t.key == "nvidia.com/gpu" && t.effect == "NO_SCHEDULE"])
     error_message = "GPU nodes must repel Pods that do not ask for a GPU"
+  }
+  assert {
+    condition     = google_container_node_pool.gpu[0].node_config[0].image_type == "COS_CONTAINERD"
+    error_message = "the GPU nodes must run Container-Optimized OS with containerd"
   }
 }
 
