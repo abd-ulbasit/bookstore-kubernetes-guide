@@ -1509,9 +1509,6 @@ on a run that is not in the transcript:
 - **Transactions and `read_committed`.** Not run. The basis is the "Message
   Delivery Semantics" section of Kafka's design page: exactly-once between
   Kafka topics, and cooperation from the destination for anything else.
-- **The Debezium outbox event router.** Not run. The Quick Reference fragment
-  was not applied. The basis is Debezium's outbox event router page and the
-  transactional outbox page on microservices.io.
 - **A saga with a failure injected.** Not run. The example has no
   compensation consumer, as the mental model and "The compensation path" in
   this chapter say, so there is nothing to inject a failure into. The
@@ -1705,8 +1702,31 @@ Debezium connector with the outbox event router can replace the Go publisher
 and read the write-ahead log instead of polling. The Quick Reference has the
 connector fragment, and
 [13.05](../13-grand-capstone-bookstore-platform/05-search-and-product-discovery.md)
-is where the Kafka cluster and its listener come from. The router was not run
-here (see "Cited, not run" in the hands-on part).
+is where the Kafka cluster and its listener come from.
+
+The router was run on its own, without Strimzi, by
+[13-05-debezium.sh](../examples/security-lab/labs/13-05-debezium.sh)
+([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51446903524),
+[transcript](../examples/security-lab/evidence/13-06.txt)).
+The router expects columns named `id` and `aggregateid`. With only
+`route.by.field` set, the task failed on this chapter's table:
+
+<!-- gate: output -->
+
+```text
+asis connector=RUNNING task=FAILED
+Caused by: org.apache.kafka.connect.errors.DataException: id is not a valid field name
+```
+
+With `table.field.event.id` and `table.field.event.key` set, as in the Quick
+Reference fragment, the row arrived in `outbox.event.orders`. The line shows
+headers (the `id` header carries `event_id`), key and value:
+
+<!-- gate: output -->
+
+```text
+__debezium.context.connectorLogicalName:named,__debezium.context.taskId:0,__debezium.context.connectorName:postgresql,__debezium.context.runId:01a2a4e7-3f3a-794d-90ba-98ce3edd5d35,id:6f1c1d2e-0000-4000-8000-000000000001 "order-17"  {"total_cents":4999,"schema_version":1}
+```
 
 Step 8h and step 8i run the same kill with two settings. Their verifier lines
 are these:
@@ -1885,6 +1905,11 @@ spec:
     transforms: outbox
     transforms.outbox.type: io.debezium.transforms.outbox.EventRouter
     transforms.outbox.route.by.field: aggregate
+    # This table's columns are not the router's defaults (id, aggregateid).
+    transforms.outbox.table.field.event.id: event_id
+    transforms.outbox.table.field.event.key: aggregate_id
+    # pgoutput is built into PostgreSQL; the default plug-in is not.
+    plugin.name: pgoutput
 ```
 
 ```go
