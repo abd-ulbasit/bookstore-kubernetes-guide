@@ -28,6 +28,9 @@ FULL_RUN = frozenset([
     *[f"G4 runtime ({variant})" for variant in ci_scope.VARIANTS],
 ])
 
+# Runs only when the weekly run fails, so a pull request run has it as skipped.
+NOTIFY = "rolling-failure-issue"
+
 
 def find(env, get):
     """(run URL, or None; why)."""
@@ -48,10 +51,12 @@ def _find(env, get):
     if len(pulls) != 1:
         return None, "no single pull request was merged as this commit"
     head = pulls[0]["head"]["sha"]
-    if get(f"repos/{repo}/git/commits/{sha}")["tree"]["sha"] != get(f"repos/{repo}/git/commits/{head}")["tree"]["sha"]:
+    tree = get(f"repos/{repo}/git/commits/{sha}")["tree"]["sha"]
+    if tree != get(f"repos/{repo}/git/commits/{head}")["tree"]["sha"]:
         return None, "the tree differs from the pull request's head"
-    # The run tested the head merged into main. That is the head's own tree only
-    # if the head already contained main.
+    # A run against main tests the head merged into main. That is the head's own
+    # tree only if the head already contained main. Which base the run really
+    # used is checked below, by the tree it recorded.
     if get(f"repos/{repo}/compare/{before}...{head}")["behind_by"] != 0:
         return None, "the pull request's head did not contain the previous commit of main"
     runs = get(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?head_sha={head}&event=pull_request&per_page=100")
@@ -66,10 +71,16 @@ def _find(env, get):
     jobs = get(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
     if jobs["total_count"] != len(jobs["jobs"]):
         return None, "the run's jobs could not all be read"
-    if any(job["conclusion"] != "success" for job in jobs["jobs"]):
+    if any(job["conclusion"] != "success" and (job["name"], job["conclusion"]) != (NOTIFY, "skipped")
+           for job in jobs["jobs"]):
         return None, "the run skipped or failed a job"
     if not FULL_RUN <= {job["name"] for job in jobs["jobs"]}:
         return None, "the run was not a full run"
+    # The pull request may have had another base when the run was made.
+    name = f"tested-tree-{tree}"
+    recorded = get(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={name}")
+    if recorded["total_count"] < 1 or all(a["name"] != name for a in recorded["artifacts"]):
+        return None, "the run did not record that it tested this tree"
     return run["html_url"], "a full run passed on the identical tree"
 
 

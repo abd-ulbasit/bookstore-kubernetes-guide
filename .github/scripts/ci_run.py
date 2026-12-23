@@ -102,7 +102,10 @@ def image(index, item):
     try:
         collect([alerts, bill, complete])
     finally:
-        # The runner's disk holds several of these. A failure here changes nothing.
+        # Frees the image for the next one in the shard. BuildKit's cache of
+        # base images and layers stays until the job ends, and the next build can
+        # reuse it. A full disk would fail a build, so the job, never pass it.
+        # A failure of this command changes nothing.
         subprocess.run(["docker", "rmi", ref], capture_output=True)
 
 

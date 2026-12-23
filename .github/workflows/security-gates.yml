@@ -7,7 +7,8 @@ name: security-gates
 #               (.github/scripts/ci_scope.py); any other run does everything.
 #               On a push to main it skips the gates below, all but gates-test,
 #               when a full run already passed on the identical tree
-#               (.github/scripts/ci_same_tree.py)
+#               (.github/scripts/ci_same_tree.py). A pull request run records
+#               the tree it tested as an artifact, which that lookup requires
 #   gates-test  the gate scripts' own unit tests, and G7: every chapter that
 #               has a lab transcript
 #   static      G1+G2: Trivy's five core checks on every manifest in the guide
@@ -18,6 +19,7 @@ name: security-gates
 #   images      builds the four Bookstore images for the runtime gate
 #   runtime     G4: deploys the Bookstore five ways into `restricted`
 #               namespaces on kind and waits for every workload
+#   rolling-failure-issue  a failed weekly run opens or updates an issue
 #
 # WHOLE GUIDE. Every Part from 00 to 15 passes G2 and G3, so a chapter that
 # fails either gate fails the job. The exception is Parts 16 and 17, outlines
@@ -127,6 +129,27 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 .github/scripts/ci_scope.py decide security-gates
+      # The checkout of a pull request run is the head merged into the base the
+      # pull request had then. The base can change later without a new run, and
+      # the run cannot be asked for it afterwards. So the run records the tree it
+      # tested, and ci_same_tree.py requires that tree. If these two steps fail,
+      # main runs every gate.
+      - id: tree
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "$tree" > "${RUNNER_TEMP}/tree"
+          echo "tree=${tree}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.tree.outputs.tree != ''
+        continue-on-error: true
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: ${{ runner.temp }}/tree
+          overwrite: true      # a re-run records the same name again
+          retention-days: 30
       # Fails open: without an output of this step every gate runs.
       - id: reuse
         if: github.event_name == 'push'
@@ -616,3 +639,25 @@ jobs:
           path: reports/
           retention-days: 14
           if-no-files-found: warn
+
+  # The weekly run is what still runs every gate when a push to main skips
+  # them, and nobody watches it. A failure opens or updates one issue.
+  rolling-failure-issue:
+    needs: [scope, gates-test, static, admission, chapters, registry, images, runtime]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write   # open / update the rolling failure issue
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const label = 'security-gates-failure';
+            const existing = await github.rest.issues.listForRepo({ owner, repo, state: 'open', labels: label });
+            const body = `Weekly security-gates run failed: https://github.com/${owner}/${repo}/actions/runs/${context.runId}`;
+            if (existing.data.length > 0) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: existing.data[0].number, body });
+            } else {
+              await github.rest.issues.create({ owner, repo, title: 'Weekly security-gates run failing', body, labels: [label] });
+            }
