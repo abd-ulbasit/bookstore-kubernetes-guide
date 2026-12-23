@@ -55,6 +55,10 @@ env:
   # go-toolchain-matches-scan job below enforces that. Bump this, the
   # Dockerfiles and example-trees-check.yml together.
   GO_VERSION: '1.26.12'
+  # One module ships on a newer toolchain: 20.01's orders service uses the
+  # goroutine leak profile of Go 1.27. It is scanned with this release, and the
+  # builder check below holds its Dockerfile to it.
+  ORDERS_GO_VERSION: '1.27.5'
 
 # A newer push to a pull request cancels the older run. Draft runs have their
 # own group, so a late or repeated draft run cannot cancel the full run of a
@@ -373,7 +377,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version: ${{ matrix.module == 'full-guide/examples/services/orders' && env.ORDERS_GO_VERSION || env.GO_VERSION }}
           cache-dependency-path: ${{ matrix.module }}/go.sum
       # Pinned version, not @latest. The Go module proxy plus the checksum
       # database (sum.golang.org) make a version pin a content pin: the same
@@ -409,8 +413,15 @@ jobs:
           # runtime defaults, so they need the newer toolchain that the chapter's
           # transcript printed (go1.27.5). It builds a throwaway lab image that
           # a reader never ships.
+          # 20.01's orders service ships on ORDERS_GO_VERSION, the release
+          # govulncheck scans that module with, and is checked on its own.
+          orders=full-guide/examples/services/orders/Dockerfile
+          if ! grep -qE "^FROM golang:${ORDERS_GO_VERSION}-alpine(@sha256:[0-9a-f]{64})? AS build\$" "$orders"; then
+            echo "FAIL: $orders does not build on golang:${ORDERS_GO_VERSION}-alpine."
+            exit 1
+          fi
           found=$(grep -rnE '^FROM golang:' --include='Dockerfile*' full-guide/examples \
-            | grep -v 'security-lab/labs/19-02-goruntime/Dockerfile' || true)
+            | grep -v -e 'security-lab/labs/19-02-goruntime/Dockerfile' -e "^$orders:" || true)
           if [ -z "$found" ]; then
             echo "FAIL: no Go builder stages found. The examples moved or the"
             echo "grep is wrong; refusing to pass an empty check."

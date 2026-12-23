@@ -297,6 +297,10 @@ cannot catch this class: it reads `go.mod`, not the toolchain inside a builder
 image. Only a `trivy image` scan of the built image, which reads the Go
 version embedded in the binary, would have seen it (section 6).
 
+One module is on a newer release. Chapter 20.01's orders service needs Go
+1.27.5 for the goroutine leak profile, so CI scans that module with
+`ORDERS_GO_VERSION` and the same job holds its Dockerfile to that release.
+
 #### Dependency and base image triage, 2026-12-23
 
 Each Go module moved to the lowest release that fixes its alerts, or to the
