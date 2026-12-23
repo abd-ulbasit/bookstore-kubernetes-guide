@@ -130,6 +130,7 @@ ALWAYS = (
 NOT_ON_PULL_REQUESTS = (
     ("docs", "deploy"), ("docs", "rolling-failure-issue"), ("example-trees-check", "rolling-failure-issue"),
     ("secret-scan", "rolling-failure-issue"), ("security-scan", "rolling-failure-issue"),
+    ("security-gates", "rolling-failure-issue"),
 )
 
 

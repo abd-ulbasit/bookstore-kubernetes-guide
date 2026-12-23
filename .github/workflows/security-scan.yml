@@ -193,7 +193,8 @@ jobs:
           # 0.72.0). v0.76.1 (2026-10-21, immutable release) is outside all
           # three, and no advisory listed it on 2026-10-24.
           # Dependabot bumps the action SHA but never this input: bump it by
-          # hand, in all three steps, and check the advisories when you do.
+          # hand, in both steps (here and Install Trivy in image-scan), and check
+          # the advisories when you do.
           version: 'v0.76.1'
           cache: 'false'   # no cache of the action's own: it saves on every run
           scan-type: 'fs'
