@@ -122,10 +122,10 @@ variable "enable_flow_logs" {
   description = <<-EOT
     VPC Flow Logs on the lab subnet, sampled at 10 percent and aggregated over
     10 minutes (main.tf). On by default. The logs are billed per GiB, list
-    price $0.25 with no free allotment (checked 2026-12-23). Decide when the
-    subnet is created: the google provider 6.50.0 ignores the removal of
-    log_config from a subnet that already logs, so false does not switch them
-    off there.
+    price $0.25 to $0.50 (two Google pricing pages disagree; checked
+    2026-12-23). Decide when the subnet is created: the google provider 6.50.0
+    ignores the removal of log_config from a subnet that already logs, so
+    false does not switch them off there.
   EOT
   type        = bool
   default     = true

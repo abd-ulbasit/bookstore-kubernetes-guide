@@ -416,8 +416,8 @@ checks failed: 0
 # Runner recording, steps 7a to 7f, recorded later than the steps above by
 # running examples/security-lab/labs/10-11-scan-fix.sh from the workflow
 # lab-on-runner.yml. It used no cluster. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51210258650 (attempt 1)
-# Commit: 44f51795c8ac1d347e32fc26e9dac9d49dfbde6b
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51213035378 (attempt 1)
+# Commit: 5cd4e268c26816837c5fea368334b9ab389dbe98
 # Host: Ubuntu 26.04.1 LTS, 4 vCPU, about 16 GiB of memory. Terraform 1.17.3,
 # Trivy 0.76.1, hashicorp/google 6.50.0. Terminal colour codes are removed
 # and tabs become spaces. The script exited 0.
