@@ -14,6 +14,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   adds a recording of the change after step 7, and `labs/10-11.sh` reads the
   root its steps 2 to 7 were recorded on from git history. Not applied to a
   real project.
+- The platform catalog image moves to `distroless/static-debian13:nonroot`.
+  distroless no longer builds the Debian 12 tags, and the old image carried
+  four fixed Debian advisories (`tzdata`, `ca-certificates`). Chapter 07.08
+  records the change as steps 23a to 23e from the new
+  `labs/07-08-base-bump.sh`, and `labs/07-08.sh` pins `KO_BASE` to the same
+  base. The chapter also notes that two image digests `07-08.sh` pins on
+  quay.io are gone, so a new run of it does not finish.
 
 ### Added
 - `examples/security-lab/kind/cluster-restricted-default.yaml`, with

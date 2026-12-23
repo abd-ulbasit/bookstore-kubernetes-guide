@@ -515,3 +515,93 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=85122
 736888  /var/lib/registry
 
 largest node memory peak over a build in this run: 982 MiB
+
+
+# Steps 23a to 23e, recorded later on a GitHub Actions runner by running
+# examples/security-lab/labs/07-08-base-bump.sh from the workflow
+# lab-on-runner.yml on 2026-12-23. No cluster is involved. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51213628714
+# Host: Ubuntu 26.04.1 LTS, amd64, 4 vCPU, Docker 29.4.2. Trivy 0.76.1, pinned by
+# release and SHA-256. Terminal colour codes are removed, and tabs become
+# spaces. The script exited 0.
+## step 23a: Trivy, with the checksum checked before anything is unpacked
+trivy: sha256 c7cbe3137fb8a48a... matches the pin and the published checksums.txt
+$ trivy --version | head -1
+Version: 0.76.1
+
+## step 23b: the same source on the old base and on the new one
+$ diff "$work/Dockerfile.old" "$CATALOG/Dockerfile"
+22c22
+< FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+---
+> FROM gcr.io/distroless/static-debian13:nonroot
+
+$ docker image inspect "$NEW_BASE" --format '{{join .RepoDigests "\n"}}'
+gcr.io/distroless/static-debian13@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+
+$ docker build -q -t "$OLD" -f "$work/Dockerfile.old" "$CATALOG" >/dev/null && echo "built $OLD"
+docker build -q -t "$NEW" "$CATALOG" >/dev/null && echo "built $NEW"
+built p07-08-bump:old
+built p07-08-bump:new
+
+## step 23c: what Trivy finds in each image
+$ scan "$OLD" "$work/old.json"
+p07-08-bump:old: 4 finding(s)
+  DLA-4792-1 tzdata 2026b-0+deb12u1 -> 2026c-0+deb12u1 UNKNOWN
+  DLA-4845-1 ca-certificates 20250419~deb12u1 -> 20250419~deb12u2 UNKNOWN
+  DLA-4854-1 tzdata 2026b-0+deb12u1 -> 2026e-0+deb12u1 UNKNOWN
+  DLA-4867-1 tzdata 2026b-0+deb12u1 -> 2026f-0+deb12u1 UNKNOWN
+
+$ scan "$NEW" "$work/new.json"
+p07-08-bump:new: 0 finding(s)
+
+$ jq -r '"database updated " + .UpdatedAt[0:10]' "$TRIVY_CACHE_DIR/db/metadata.json"
+database updated 2026-12-22
+
+## step 23d: which layers changed
+$ cd "$work" && for s in old new; do
+  n=$(wc -l < $s.base); total=$(wc -l < $s.img)
+  if head -n $n $s.img | cmp -s - $s.base; then same="the first $n are the base's"; else same="the first $n DIFFER from the base's"; fi
+  echo "$s: $total layers, $same, $((total - n)) added by the Dockerfile"
+done
+echo "base layers the two images share: $(sort old.base | comm -12 - <(sort new.base) | wc -l)"
+echo "added layers, old then new:"; paste -d' ' <(tail -n 2 old.img) <(tail -n 2 new.img)
+old: 14 layers, the first 12 are the base's, 2 added by the Dockerfile
+new: 15 layers, the first 13 are the base's, 2 added by the Dockerfile
+base layers the two images share: 6
+added layers, old then new:
+sha256:eb2070371739 sha256:49d5e09833c1
+sha256:83cfd5b0b0af sha256:47060108235c
+
+$ for i in "$OLD" "$NEW"; do
+  docker create --name p07-08-bump-cp "$i" >/dev/null && docker cp p07-08-bump-cp:/app/service - | tar -xOf - | sha256sum | awk -v i="$i" '{print i " /app/service sha256:" substr($1, 1, 16)}'
+  docker rm p07-08-bump-cp >/dev/null
+done
+p07-08-bump:old /app/service sha256:316a78d901d8bab2
+p07-08-bump:new /app/service sha256:316a78d901d8bab2
+
+$ for i in "$OLD" "$NEW"; do docker image inspect "$i" --format '{{.Config.User}} {{.Config.WorkingDir}} {{json .Config.Entrypoint}} {{json .Config.ExposedPorts}}'; done
+65532:65532 /app ["/app/service"] {"8080/tcp":{}}
+65532:65532 /app ["/app/service"] {"8080/tcp":{}}
+
+$ added "$OLD" > "$work/old.files"; added "$NEW" > "$work/new.files"
+cat "$work/new.files"
+cmp -s "$work/old.files" "$work/new.files" && echo "the same entries in both images"
+drwxr-xr-x 65532/65532 0 app/
+drwxr-xr-x 65532/65532 0 app/
+-rwxr-xr-x 0/0 10764450 app/service
+the same entries in both images
+
+## step 23e: the new image starts as its non-root user, read-only and with no capabilities
+$ docker run -d --name "$CTR" --read-only --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:$PORT:8080 "$NEW" >/dev/null && echo "started"
+started
+
+$ curl -fsS -m 2 "http://127.0.0.1:$PORT/healthz"; echo
+docker top "$CTR" -o pid,uid,gid,args
+docker logs "$CTR" | jq -r .msg
+{"status":"ok"}
+PID                 UID                 GID                 COMMAND
+5888                65532               65532               /app/service
+catalog listening
+
+## done

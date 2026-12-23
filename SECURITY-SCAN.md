@@ -225,7 +225,7 @@ means that a fixed version exists.
 | `ml/serve` | 0, 0 | 0, 0 | 53 |
 | `ml/tracking` | 17, 3 (`mlflow`) | 95, 3 | 53 |
 | `ops-scripts/python` | 11, 0 | 66, 0 | 53 |
-| Platform `catalog` | 2, 0 | 7, 4 (UNKNOWN) | 0 |
+| Platform `catalog` | 2, 0 | 7, 0 | 0 |
 | Platform `orders`, `payments-worker` | 0, 0 | 4, 0 each | 0 |
 | Platform `events` | 0, 0 | 0, 0 | 0 |
 | Bookstore `catalog` | 0, 0 | 1, 1 (`x/sys`, LOW) | 0 |
@@ -326,13 +326,15 @@ pip, and the platform orders service and payments worker moved to
 image (section 1.0) are in Debian packages. A digest pin does not update
 itself, so these images need a scheduled bump.
 
-**Still open: the platform catalog image.** It stays on
-`distroless/static-debian12` because chapter 07.08 and its lab record a build
-on that base. A scan on 2026-12-23 found four Debian advisories of UNKNOWN
-severity with a fix that the tag does not carry: DLA-4792-1, DLA-4854-1 and
-DLA-4867-1 (`tzdata`) and DLA-4845-1 (`ca-certificates`). Moving it to
-`static-debian13` waits for a new recording of that lab. These four leave the
-Security tab because they are below HIGH, not because they are fixed.
+**Fixed: the platform catalog image.** It moved from
+`distroless/static-debian12` to `distroless/static-debian13`. distroless
+removed its Debian 12 builds on 2026-09-10, so the old tag no longer gets
+fixes. A scan on 2026-12-23 of the image on the old base reported four Debian
+advisories of UNKNOWN severity with a fix (DLA-4792-1, DLA-4854-1 and
+DLA-4867-1 in `tzdata`, DLA-4845-1 in `ca-certificates`), and the image on the
+new base reported none (both built for amd64 on a runner). Chapter 07.08
+records this as steps 23a to 23e; its earlier steps were recorded on the old
+base.
 
 **Still open: `mlflow`.** `CVE-2026-150441` lets an authenticated user read
 traces of experiments they have no access to, which applies to the basic-auth
