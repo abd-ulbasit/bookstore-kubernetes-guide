@@ -30,11 +30,11 @@ gotest() {
   LAST=$out
   return 1
 }
-# testfails DIR PACKAGE: a test ran and failed. A build error is not a failure
-# of the program, so it does not count.
+# testfails DIR PACKAGE: a test ran and failed. A build error, or a box that did
+# not start, is not a failure of the program, so it does not count.
 testfails() {
   LAST=""
-  ! gotest "$1" "$2" && grep -qE '^ *--- FAIL|^panic:' <<<"$LAST"
+  ! gotest "$1" "$2" && grep -qE '^ *--- FAIL|^panic:|^fatal error:' <<<"$LAST"
 }
 
 program() {
@@ -62,7 +62,8 @@ program() {
   echo "changed lines, added and removed: $lines (limit $MAX_LINES)"
   [ "$lines" -le "$MAX_LINES" ] || fail "the change is too large; fix the fault and nothing else"
   unseal "program-$n.test" "$tmp/m/$pkg/sealed_test.go"
-  gotest "$tmp/m" "$pkg" || fail "the hidden test still fails"
+  if testfails "$tmp/m" "$pkg"; then fail "the hidden test still fails"; fi
+  [ -z "$LAST" ] || fail "the hidden test did not run; does your change build, is Docker up, and did you run ./box.sh build?"
   echo PASS
 }
 
@@ -75,7 +76,10 @@ verdicts() {
     fresh
     (cd "$tmp/m" && git init -q && git apply "patches/patch-$n.patch") || fail "patch $n does not apply"
     unseal retention.test "$tmp/m/retention/sealed_test.go"
-    if gotest "$tmp/m" retention; then truth=accept; else truth=reject; fi
+    if testfails "$tmp/m" retention; then truth=reject
+    elif [ -z "$LAST" ]; then truth=accept
+    else fail "the hidden test did not run for patch $n; is Docker up, and did you run ./box.sh build?"
+    fi
     if [ "$said" = "$truth" ]; then
       echo "patch $n: your verdict matches"; right=$((right + 1))
     else

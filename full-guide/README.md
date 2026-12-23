@@ -666,7 +666,7 @@ what it only cites:
 - [20.03: PostgreSQL for the person who writes the queries: plans, indexes, statistics and vacuum](20-services-behind-the-platform/03-postgresql-for-the-person-who-writes-the-queries.md)
 - 20.04: A streaming service with gRPC and client certificates <!-- link-later: 20.04 -->
 - 20.05: Make it faster and prove it <!-- link-later: 20.05 -->
-- 20.06: Changing and reviewing code you did not write <!-- link-later: 20.06 -->
+- [20.06: Changing and reviewing code you did not write](20-services-behind-the-platform/06-changing-and-reviewing-code-you-did-not-write.md)
 - 20.07: Running a message pipeline from the consumer side <!-- link-later: 20.07 -->
 
 ### Example app & manifests

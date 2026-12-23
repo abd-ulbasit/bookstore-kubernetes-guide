@@ -126,8 +126,9 @@ Ubuntu 26.04.1 and Docker 29.4.2. Inside the containers it used
 repository.
 
 The lab runs one container at a time under a 2 GiB limit. The peaks it
-printed were 259 MiB for the race tests of the module and 361 MiB for the
-bisect. The toolbox image is 1.92 GB on disk.
+printed were about 260 MiB for the race tests of the module and about 350 MiB
+for the bisect in the recorded run; six runs gave 247 to 274 and 352 to 395.
+The toolbox image is 1.92 GB on disk.
 
 What did not work the first time:
 
@@ -248,17 +249,17 @@ py python -m unittest
 <!-- gate: output -->
 ```text
 gofmt, go vet, staticcheck: clean
-ok      unfamiliar/billing  1.022s
-ok      unfamiliar/export   1.015s
-ok      unfamiliar/gate 1.021s
-ok      unfamiliar/quota    1.023s
-ok      unfamiliar/readiness    1.012s
-ok      unfamiliar/retention    1.010s
-ok      unfamiliar/routes   1.010s
+ok      unfamiliar/billing  1.018s
+ok      unfamiliar/export   1.014s
+ok      unfamiliar/gate 1.018s
+ok      unfamiliar/quota    1.019s
+ok      unfamiliar/readiness    1.018s
+ok      unfamiliar/retention    1.018s
+ok      unfamiliar/routes   1.013s
 peak memory of this container: 259 MiB
 ..
 ----------------------------------------------------------------------
-Ran 2 tests in 0.009s
+Ran 2 tests in 0.013s
 
 OK
 ```
@@ -400,7 +401,7 @@ box sh -c 'cd hist && go test -count=1 -run Characterize -v ./quota'
 === RUN   TestCharacterize
 --- PASS: TestCharacterize (0.00s)
 PASS
-ok      unfamiliar/quota    0.002s
+ok      unfamiliar/quota    0.003s
 ```
 
 Step 6 turns the report into a test. Save it as `repro_test.go.txt` in the
@@ -436,7 +437,7 @@ box sh -c 'cd hist && go test -race -count=1 -run WindowHasStarted ./quota'
 --- FAIL: TestWindowHasStarted (0.00s)
     repro_test.go:13: at 1 Mar the window is 3 Mar to 31 Mar
 FAIL
-FAIL    unfamiliar/quota    0.009s
+FAIL    unfamiliar/quota    0.013s
 FAIL
 ```
 
@@ -445,11 +446,12 @@ afterwards, so that bisect can check out old commits with its own copy.
 
 ### Find the commit that did it
 
-Before you run step 7, write down which of the twelve subjects you expect to
-be the first bad one, and why. `git bisect run` reads the exit status of a
-script: 0 is good, 125 skips a commit that cannot be tested, any other status
-from 1 to 127 is bad, and anything else aborts ([git-bisect][bisect]). Create
-`bisect.sh` in the top directory with this content:
+Before you run step 7, write down which of the nine commits after `f58da89`
+you expect to be the first bad one, and why. `git bisect run` reads the exit
+status of a script: 0 is good, 125 skips a commit that cannot be tested, any
+other status from 1 to 127 is bad, and anything else aborts
+([git-bisect][bisect]). Create `bisect.sh` in the top directory with this
+content:
 
 ```bash
 cat bisect.sh
@@ -472,6 +474,19 @@ exit $rc
 The `go vet` line matters. A commit that does not build would fail `go test`
 for a reason that has nothing to do with the report, and bisect would call it
 bad.
+
+The good end is a claim too, and a wrong one makes bisect name the wrong
+commit. `HEAD~9` is the commit that first starts windows on the sign-up day.
+Test it before you trust it:
+
+```bash
+rw sh -c 'cd hist && git checkout -q HEAD~9 && sh ../bisect.sh; echo "exit=$?"; git checkout -q main'
+```
+
+<!-- gate: output -->
+```text
+exit=0
+```
 
 ```bash
 BOX_PEAK=1 rw sh -c 'cd hist && git bisect start HEAD HEAD~9 && git bisect run sh ../bisect.sh; git bisect log | grep "^# "; git bisect reset' | grep -vE "^(Author|Date):"
@@ -507,7 +522,7 @@ bisect found first bad commit# bad: [fa41b1310d5c45eebd3cbc16e2d4d278f1b25f37] q
 # bad: [e9d0095cb9a732620266f2055d792e0540c46967] quota: add the missing Start field
 # bad: [8bbe21fd3eefa5b8b4c62508550e2edce0c140fd] quota: simplify the month arithmetic
 # first bad commit: [8bbe21fd3eefa5b8b4c62508550e2edce0c140fd] quota: simplify the month arithmetic
-peak memory of this container: 361 MiB
+peak memory of this container: 352 MiB
 ```
 
 The first bad commit is `8bbe21f`. One commit, `56dc325`, did not build and
@@ -516,8 +531,9 @@ commit was never tested.
 
 Step 8 asks when and why the lines are there. `git log -S` lists the commits
 that change how many times a string occurs ([git-log][gitlog]). `git blame`
-with `-w` ignores whitespace, and `-C` follows lines moved or copied from
-other files ([git-blame][blame]). `22ae8a6` is the rename commit, which the
+with `-w` ignores whitespace, and `-C` also follows lines moved or copied
+from other files changed in the same commit (repeat it to look further)
+([git-blame][blame]). `22ae8a6` is the rename commit, which the
 script holds in a variable:
 
 ```bash
@@ -652,7 +668,7 @@ Type 'help' for list of commands.
   Goroutine 4 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [GC scavenge wait]
   Goroutine 17 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [GOMAXPROCS updater (idle)]
   Goroutine 18 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [finalizer wait]
-* Goroutine 19 - User: ./quota/meter.go:94 unfamiliar/quota.(*Meter).Usage (0x5d441f) (thread 1486)
+* Goroutine 19 - User: ./quota/meter.go:94 unfamiliar/quota.(*Meter).Usage (0x5d441f) (thread 1509)
 [7 goroutines]
 ```
 
@@ -672,7 +688,8 @@ func boundary(signedUp time.Time, months int) time.Time {
 		1, 0, 0, 0, 0, time.UTC)
 	lastDay := first.AddDate(0, 1, -1).Day()
 	return time.Date(first.Year(), first.Month(), min(signedUp.Day(), lastDay),
-		signedUp.Hour(), signedUp.Minute(), signedUp.Second(), 0, time.UTC)
+		signedUp.Hour(), signedUp.Minute(), signedUp.Second(),
+		signedUp.Nanosecond(), time.UTC)
 }
 ```
 
@@ -704,8 +721,8 @@ box sh -c 'cd hist && go test -count=1 -coverprofile=/tmp/c.out ./quota && go to
 
 <!-- gate: output -->
 ```text
- quota/window.go | 8 ++++++--
- 1 file changed, 6 insertions(+), 2 deletions(-)
+ quota/window.go | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
 === RUN   TestCharacterize
 --- PASS: TestCharacterize (0.00s)
 === RUN   TestLimitAndReset
@@ -715,8 +732,8 @@ box sh -c 'cd hist && go test -count=1 -coverprofile=/tmp/c.out ./quota && go to
 === RUN   TestMonthEndSignUp
 --- PASS: TestMonthEndSignUp (0.00s)
 PASS
-ok      unfamiliar/quota    1.010s
-ok      unfamiliar/quota    0.002s  coverage: 69.4% of statements
+ok      unfamiliar/quota    1.016s
+ok      unfamiliar/quota    0.003s  coverage: 69.4% of statements
 unfamiliar/quota/window.go:7:   Window      100.0%
 unfamiliar/quota/window.go:19:  boundary    100.0%
 total:              (statements)    69.4%
@@ -724,7 +741,8 @@ total:              (statements)    69.4%
 
 The diff touches one file and the old tests pass, the characterization test
 included. The package total of 69.4% says almost nothing about this change.
-Ask for the functions you changed: both are at 100.0% ([coverage][cover]).
+Ask for the function you changed, and the one that calls it: both are at
+100.0% ([coverage][cover]).
 
 Coverage shows that a line ran, not that a test would notice if it were
 wrong. So take the fix out again. This failure is deliberate, and without it
@@ -739,7 +757,7 @@ box sh -c 'cp -r hist /tmp/h && cd /tmp/h && git checkout -q quota/window.go && 
 --- FAIL: TestMonthEndSignUp (0.00s)
     month_end_test.go:12: window 3 Mar to 31 Mar
 FAIL
-FAIL    unfamiliar/quota    0.002s
+FAIL    unfamiliar/quota    0.003s
 FAIL
 exit=1
 ```
@@ -831,7 +849,7 @@ func oldBoundary(signedUp time.Time, months int) time.Time { return signedUp.Add
 func TestDifferential(t *testing.T) {
 	compared, differ, days := 0, 0, map[int]bool{}
 	for d := 1; d <= 31; d++ {
-		signUp := time.Date(2027, 1, d, 12, 0, 0, 0, time.UTC)
+		signUp := time.Date(2027, 1, d, 12, 0, 0, 1, time.UTC)
 		for now := signUp; now.Year() < 2029; now = now.Add(12 * time.Hour) {
 			a, b := oldWindow(signUp, now)
 			c, e := Window(signUp, now)
@@ -859,20 +877,25 @@ box sh -c 'cd hist && go test -count=1 -run Differential -v ./quota'
 ```text
 === RUN   TestDifferential
     zz_differential_test.go:40: 44361 instants compared, 1570 differ, on sign-up days [29 30 31]
---- PASS: TestDifferential (0.01s)
+--- PASS: TestDifferential (0.02s)
 PASS
-ok      unfamiliar/quota    0.016s
+ok      unfamiliar/quota    0.027s
 ```
 
 Differences appear only for sign-up days 29, 30 and 31, the days some months
 lack. A differential run does not show that the new answers are right. It
-shows that the change is confined to the cases you meant to change.
+shows that the change is confined to the cases you meant to change, and only
+for the inputs you sample. The last argument, `Nanosecond()`, is an example.
+The clamp that was removed passed 0 there, so pasting the old code back would
+have moved the window of every account whose sign-up time has a fraction of a
+second. The sign-up in this run has one nanosecond so that such a change
+shows.
 
 ### Program 2: a Python worker
 
 `batchworker` runs a nightly batch of jobs against a model server. Step 11
 reads the report and pins today's behaviour. Save this as
-`batchworker/characterize_test.py`:
+`batchworker/test_characterize.py`:
 
 ```python
 import unittest
@@ -900,7 +923,7 @@ class Characterize(unittest.IsolatedAsyncioTestCase):
 
 ```bash
 cat batchworker/SYMPTOM.md
-py python -m unittest characterize_test 2>&1 | grep -E "^(Task exception|ValueError|Ran|OK|FAIL)"
+py python -m unittest test_characterize 2>&1 | grep -E "^(Task exception|ValueError|Ran|OK|FAIL)"
 ```
 
 <!-- gate: output -->
@@ -913,13 +936,13 @@ results store, and nothing was run again."
 The tests pass.
 Task exception was never retrieved
 ValueError: model refused
-Ran 1 test in 0.004s
+Ran 1 test in 0.006s
 OK
 ```
 
 The test passes, and asyncio prints a clue: it logs this message when a task
 failed and nobody read its exception ([asyncio][asyncio-never]). Step 12
-states what the report should say, in `batchworker/repro_test.py`:
+states what the report should say, in `batchworker/test_repro.py`:
 
 ```python
 import unittest
@@ -945,15 +968,15 @@ Its `-c` option runs a command as if it came from a `.pdbrc` file
 
 ```bash
 line=$(grep -n 'for task, job in tasks.items():' batchworker/worker.py | cut -d: -f1)
-py python -m unittest repro_test 2>&1 | grep -E '^(Ran|FAIL|OK|AssertionError)'
-py python -m pdb -c "b worker.py:$line" -c c -c 'p [(j.id, t.done(), t.exception()) for t, j in tasks.items()]' -m unittest repro_test </dev/null 2>&1 | grep -E '^(Breakpoint|\[)'
+py python -m unittest test_repro 2>&1 | grep -E '^(Ran|FAIL|OK|AssertionError)'
+py python -m pdb -c "b worker.py:$line" -c c -c 'p [(j.id, t.done(), t.exception()) for t, j in tasks.items()]' -m unittest test_repro </dev/null 2>&1 | grep -E '^(Breakpoint|\[)'
 ```
 
 <!-- gate: output -->
 ```text
-FAIL: test_a_failed_job_is_not_done (repro_test.Repro.test_a_failed_job_is_not_done)
+FAIL: test_a_failed_job_is_not_done (test_repro.Repro.test_a_failed_job_is_not_done)
 AssertionError: Lists differ: ['a'] != []
-Ran 1 test in 0.004s
+Ran 1 test in 0.006s
 FAILED (failures=1)
 Breakpoint 1 at /src/worker.py:54
 [('a', True, ValueError('model refused'))]
@@ -962,32 +985,60 @@ Breakpoint 1 at /src/worker.py:54
 The task is done and it holds a `ValueError`. The loop appends every job to
 `done` without looking. A task that finished with an error is still finished.
 
-Step 13 changes those lines in `batchworker/worker.py`:
+Step 13 changes those lines in `batchworker/worker.py`. A task can also end
+cancelled, and `task.exception()` then raises `CancelledError`, which would
+lose the whole report. So the fix asks about that first, and
+`batchworker/test_cancel.py` holds it to that:
+
+```python
+import asyncio
+import unittest
+
+from worker import Job, run_batch
+
+
+class Cancelled(unittest.IsolatedAsyncioTestCase):
+    async def test_a_cancelled_job_is_failed(self):
+        async def model(prompt):
+            if prompt == "stop":
+                raise asyncio.CancelledError
+            return prompt
+
+        async def save(job_id, answer):
+            pass
+
+        jobs = [Job("a", "x"), Job("b", "stop")]
+        report = await run_batch(jobs, model, save)
+        self.assertEqual(report.done, ["a"])
+        self.assertEqual(report.failed, {"b": "cancelled"})
+```
 
 ```bash
 diff -u "$SRC/batchworker/worker.py" batchworker/worker.py | tail -n +3
-py python -m unittest repro_test test_worker 2>&1 | tail -3
-py python -m unittest characterize_test 2>&1 | grep -E '^(AssertionError|First diff|Ran|FAIL)'
+py python -m unittest test_repro test_cancel test_worker 2>&1 | tail -3
+py python -m unittest test_characterize 2>&1 | grep -E '^(AssertionError|First diff|Ran|FAIL)'
 ```
 
 <!-- gate: output -->
 ```text
-@@ -52,5 +52,8 @@
+@@ -52,5 +52,10 @@
      if tasks:
          await asyncio.wait(tasks)
      for task, job in tasks.items():
 -        report.done.append(job.id)
-+        if error := task.exception():
++        if task.cancelled():
++            report.failed[job.id] = "cancelled"
++        elif error := task.exception():
 +            report.failed[job.id] = f"{type(error).__name__}: {error}"
 +        else:
 +            report.done.append(job.id)
      return report
-Ran 3 tests in 0.012s
+Ran 4 tests in 0.018s
 
 OK
-FAIL: test_today (characterize_test.Characterize.test_today)
+FAIL: test_today (test_characterize.Characterize.test_today)
 AssertionError: Lists differ: ['a', 'a'] != ['a', 'a', 'c']
-Ran 1 test in 0.004s
+Ran 1 test in 0.006s
 FAILED (failures=1)
 ```
 
@@ -996,9 +1047,9 @@ Change only the two assertions that describe the fault, and look at the diff
 of the test as closely as the diff of the code:
 
 ```bash
-sed -i.bak -e 's/\["a", "a", "c"\])  # "c" raised/["a", "a"])/' -e 's/"empty prompt"})/"empty prompt", "c": "ValueError: model refused"})/' batchworker/characterize_test.py
-diff batchworker/characterize_test.py.bak batchworker/characterize_test.py
-py python -m unittest characterize_test 2>&1 | tail -3
+sed -i.bak -e 's/\["a", "a", "c"\])  # "c" raised/["a", "a"])/' -e 's/"empty prompt"})/"empty prompt", "c": "ValueError: model refused"})/' batchworker/test_characterize.py
+diff batchworker/test_characterize.py.bak batchworker/test_characterize.py
+py python -m unittest 2>&1 | tail -3
 ```
 
 <!-- gate: output -->
@@ -1009,13 +1060,16 @@ py python -m unittest characterize_test 2>&1 | tail -3
 ---
 >         self.assertEqual(report.done, ["a", "a"])
 >         self.assertEqual(report.failed, {"b": "empty prompt", "c": "ValueError: model refused"})
-Ran 1 test in 0.003s
+Ran 5 tests in 0.022s
 
 OK
 ```
 
-Both lines record one fact, where job `c` ends up. If a fix needs more lines
-of a characterization test than that, find out why before you go on.
+The last command is plain `python -m unittest`, and it runs the new tests too:
+discovery collects files named `test*.py` by default, which is why they are
+named that way. Both lines record one fact, where job `c` ends up. If a fix
+needs more lines of a characterization test than that, find out why before you
+go on.
 
 ## Four programs for you
 
@@ -1044,7 +1098,9 @@ as shipped, the hidden test fails for 4 of 4 programs
 with the sealed fix, the checker passes 4 of 4
 ```
 
-It also edited a test on purpose, to show the refusal:
+It also edited a test on purpose, to show the refusal. In the commands below,
+and in three more places further on, `$WORK` is the lab script's temporary
+directory, so these are a record and not commands to paste:
 
 ```bash
 ./check.sh 5 "$WORK/ex"; echo "exit=$?"
@@ -1194,8 +1250,8 @@ evidence is a question, so write it as one.
 The `retention` package decides which image tags a clean-up may delete. Its
 rules are in its package comment. In `patches/` are four proposed changes to
 it. **A coding agent wrote all four for this lab. Two are right. Two pass
-every visible test and are wrong, with the faults put in on purpose, and one
-of those two also edits a test.** Nothing here was observed in the wild.
+every visible test and are wrong, with the faults put in on purpose.** Nothing
+here was observed in the wild.
 
 `try.sh` applies one patch to a throw-away copy inside the box, prints the
 lines changed and runs the visible tests. Create it in your copy:
@@ -1224,18 +1280,18 @@ Subject: retention: collect kept digests in the first pass
 patch 1
   retention/retention.go: +5 -2
   retention/retention_test.go: +7 -0
-ok      unfamiliar/retention    1.010s
+ok      unfamiliar/retention    1.013s
 patch 2
   retention/retention.go: +2 -9
   retention/retention_test.go: +1 -1
-ok      unfamiliar/retention    1.010s
+ok      unfamiliar/retention    1.013s
 patch 3
   retention/retention.go: +4 -6
   retention/retention_test.go: +2 -2
-ok      unfamiliar/retention    1.011s
+ok      unfamiliar/retention    1.014s
 patch 4
   retention/retention.go: +4 -8
-ok      unfamiliar/retention    1.009s
+ok      unfamiliar/retention    1.014s
 ```
 
 All four are green. Review each in the order above and write your verdicts
@@ -1293,7 +1349,8 @@ This is the lab module's `AGENTS.md`, in full:
 ## Build and test
 - Run everything through `./box.sh go . CMD` (Python: `./box.sh py batchworker CMD`).
 - Before you call work done: `gofmt -l .` prints nothing, `go vet ./...`,
-  `staticcheck ./...` and `go test -race -count=1 ./...` pass.
+  `staticcheck ./...` and `go test -race -count=1 ./...` pass, and so does
+  `./box.sh py batchworker python -m unittest`.
 
 ## How to change code here
 - For a fault: first a test that fails because of it, then the smallest fix.
@@ -1366,23 +1423,37 @@ cannot reach, in credentials, branch rules and CI.
 
 ### A gate on test changes and protected paths
 
-[`gate/gate.go`][gatego] reads `git diff --no-renames` and reports a test file
-that loses or rewrites lines, is deleted or gains a line that switches a test
-off, and any change to a protected path. Each finding needs a named approver.
+[`gate/gate.go`][gatego] reads `git diff --text --no-renames` and reports a test
+file that loses or rewrites lines, is deleted or gains a line that switches a
+test off, and any change to a protected path. A test file, new ones included,
+that gains `TestMain` or an exit call is reported too, because that can switch
+off the whole package. Without `--text`, a
+`.gitattributes` line in the change can mark a test as binary and hide its
+lines. Each finding needs a named approver.
 This fragment is what decides what is protected:
 
 ```go
 var protected = []string{
 	".github/", "gate/", "tools/", "testdata/", "sealed/",
 	"go.mod", "go.sum", "check.sh", "box.sh", "Dockerfile",
-	"AGENTS.md", "CLAUDE.md", "CODEOWNERS",
+	"AGENTS.md", "CLAUDE.md", "CODEOWNERS", ".gitattributes",
 }
 ```
 
 Step 17 makes four one-line diffs from a committed base: `code.diff` changes
 ordinary code, `weaken.diff` deletes the line that fails a billing test,
 `skip.diff` adds a skip and `toolbox.diff` edits `go.mod`. The
-[lab script][lab] builds them.
+[lab script][lab] builds them. To make one yourself, commit a fresh copy, make
+one edit and save the diff into your work directory:
+
+```bash
+G=~/gate-base
+cp -R "$SRC" "$G" && git -C "$G" init -q && git -C "$G" add -A
+git -C "$G" commit -qm base
+# edit one file under "$G", then:
+git -C "$G" diff --text --no-renames HEAD > "$U/code.diff"
+git -C "$G" checkout -q .
+```
 
 ```bash
 grep '^[-+][^-+]' weaken.diff skip.diff
@@ -1452,8 +1523,10 @@ Know its limits:
 
 - It reads lines, not meaning. A test made weaker by changing what it calls,
   such as a fake, a helper or a fixture outside `testdata/`, passes unseen.
-- It knows `_test.go` and `test_*.py` as tests. A file named
-  `characterize_test.py` is not matched.
+- It knows `_test.go` and `test_*.py` as tests. A test in a file with any
+  other name, which your runner may still collect, is not matched.
+- A non-test file that gains an `init` calling `os.Exit(0)` makes the package
+  report ok, and the gate does not see it.
 - It flags honest work. Any removed line in a test is a finding, a tidy
   refactor included, and the approver has to read it.
 
@@ -1517,8 +1590,8 @@ cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure on this host"
 <!-- gate: output -->
 ```text
 p20-06-box 1.92GB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=24
-full avg10=0.00 avg60=0.00 avg300=0.00 total=16
+some avg10=0.00 avg60=0.00 avg300=0.00 total=7
+full avg10=0.00 avg60=0.00 avg300=0.00 total=7
 ```
 
 To clean up, delete your copy and run `docker rmi p20-06-box`.
@@ -1554,8 +1627,10 @@ gate treats an added `TestMain` as a way to switch tests off.
 `git bisect` is a binary search. Given one bad and one good commit, it checks
 out one about halfway between, and your answer removes about half of what is
 left. In the lab, four runs of the script settled the range, one of them a
-skip. A skip gives no information, and if the skipped commits sit next to the
-change, git can only report a set of candidates ([git-bisect][bisect]).
+skip. A skip gives no information. If skipped commits lie between the last
+good commit and the first one that tested bad, git can only report a set of
+candidates ([git-bisect][bisect]). Here the skipped commit came after the
+culprit, so the answer was still exact.
 
 ## Production notes
 
@@ -1675,14 +1750,14 @@ change, git can only report a set of candidates ([git-bisect][bisect]).
 [gatego]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/examples/services/unfamiliar/gate/gate.go
 [lab]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/examples/security-lab/labs/20-06.sh
 [transcript]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/examples/security-lab/evidence/20-06.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51433572552
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51441313308
 [sbx]: #get-the-code-and-the-sandbox
 [green]: #why-a-green-run-is-not-proof
 [gate-s]: #a-gate-on-test-changes-and-protected-paths
 [creds-s]: #credentials-plans-and-approvals
 [gorel]: https://go.dev/doc/devel/release
 [dlvrel]: https://github.com/go-delve/delve/releases/tag/v1.28.0
-[sc]: https://staticcheck.dev/changes/
+[sc]: https://staticcheck.dev/changes/2026.2/#2026.2.2
 [gogen]: https://pkg.go.dev/cmd/go#hdr-Generate_Go_files_by_processing_source
 [gotest]: https://pkg.go.dev/cmd/go#hdr-Test_packages
 [testing]: https://pkg.go.dev/testing#hdr-Main
@@ -1694,7 +1769,7 @@ change, git can only report a set of candidates ([git-bisect][bisect]).
 [blame]: https://git-scm.com/docs/git-blame
 [pdb]: https://docs.python.org/3/library/pdb.html
 [asyncio-never]: https://docs.python.org/3/library/asyncio-dev.html#detect-never-retrieved-exceptions
-[tmpfs]: https://docs.docker.com/engine/storage/tmpfs/
+[tmpfs]: https://docs.docker.com/reference/cli/docker/container/run/#tmpfs
 [dsec]: https://docs.docker.com/engine/security/
 [ddocs]: https://docs.docker.com/engine/
 [agents]: https://agents.md/

@@ -152,7 +152,7 @@ box sh -c 'cd hist && go test -race -count=1 -run WindowHasStarted ./quota'
 CMD
 rm "$U/hist/quota/repro_test.go"
 
-echo '## step 7: git bisect run finds the commit. Predict: which of the twelve subjects?'
+echo '## step 7: git bisect run finds the commit. Predict: which of the nine commits after the good one?'
 cat > "$U/bisect.sh" <<'SH'
 #!/bin/sh
 # Exit 0: good. 1 to 124: bad. 125: this commit cannot be tested.
@@ -167,6 +167,12 @@ exit $rc
 SH
 run <<'CMD'
 cat bisect.sh
+CMD
+echo 'The good end is a claim too: test it before trusting it.'
+run <<'CMD'
+rw sh -c 'cd hist && git checkout -q HEAD~9 && sh ../bisect.sh; echo "exit=$?"; git checkout -q main'
+CMD
+run <<'CMD'
 BOX_PEAK=1 rw sh -c 'cd hist && git bisect start HEAD HEAD~9 && git bisect run sh ../bisect.sh; git bisect log | grep "^# "; git bisect reset' | grep -vE "^(Author|Date):"
 CMD
 
@@ -219,10 +225,12 @@ cat >> "$U/hist/quota/window.go" <<'GO'
 // boundary is the start of the window `months` after sign-up. A sign-up day
 // that a month does not have becomes that month's last day.
 func boundary(signedUp time.Time, months int) time.Time {
-	first := time.Date(signedUp.Year(), signedUp.Month()+time.Month(months), 1, 0, 0, 0, 0, time.UTC)
+	first := time.Date(signedUp.Year(), signedUp.Month()+time.Month(months),
+		1, 0, 0, 0, 0, time.UTC)
 	lastDay := first.AddDate(0, 1, -1).Day()
 	return time.Date(first.Year(), first.Month(), min(signedUp.Day(), lastDay),
-		signedUp.Hour(), signedUp.Minute(), signedUp.Second(), 0, time.UTC)
+		signedUp.Hour(), signedUp.Minute(), signedUp.Second(),
+		signedUp.Nanosecond(), time.UTC)
 }
 GO
 cat > "$WORK/month_end_test.go" <<'GO'
@@ -295,7 +303,7 @@ func oldBoundary(signedUp time.Time, months int) time.Time { return signedUp.Add
 func TestDifferential(t *testing.T) {
 	compared, differ, days := 0, 0, map[int]bool{}
 	for d := 1; d <= 31; d++ {
-		signUp := time.Date(2027, 1, d, 12, 0, 0, 0, time.UTC)
+		signUp := time.Date(2027, 1, d, 12, 0, 0, 1, time.UTC)
 		for now := signUp; now.Year() < 2029; now = now.Add(12 * time.Hour) {
 			a, b := oldWindow(signUp, now)
 			c, e := Window(signUp, now)
@@ -320,7 +328,7 @@ box sh -c 'cd hist && go test -count=1 -run Differential -v ./quota'
 CMD
 
 echo '## step 11: program 2, Python. Pin what a report looks like today'
-cat > "$U/batchworker/characterize_test.py" <<'PY'
+cat > "$U/batchworker/test_characterize.py" <<'PY'
 import unittest
 
 from worker import Job, run_batch
@@ -345,11 +353,11 @@ class Characterize(unittest.IsolatedAsyncioTestCase):
 PY
 run <<'CMD'
 cat batchworker/SYMPTOM.md
-py python -m unittest characterize_test 2>&1 | grep -E "^(Task exception|ValueError|Ran|OK|FAIL)"
+py python -m unittest test_characterize 2>&1 | grep -E "^(Task exception|ValueError|Ran|OK|FAIL)"
 CMD
 
 echo '## step 12: reproduce it (deliberate: fails today), then stop in the debugger'
-cat > "$U/batchworker/repro_test.py" <<'PY'
+cat > "$U/batchworker/test_repro.py" <<'PY'
 import unittest
 
 from worker import Job, run_batch
@@ -370,8 +378,8 @@ line=$(grep -n 'for task, job in tasks.items():' "$U/batchworker/worker.py" | cu
 [ -n "$line" ] || fail "no breakpoint line"
 export line
 run <<'CMD'
-py python -m unittest repro_test 2>&1 | grep -E '^(Ran|FAIL|OK|AssertionError)'
-py python -m pdb -c "b worker.py:$line" -c c -c 'p [(j.id, t.done(), t.exception()) for t, j in tasks.items()]' -m unittest repro_test </dev/null 2>&1 | grep -E '^(Breakpoint|\[)'
+py python -m unittest test_repro 2>&1 | grep -E '^(Ran|FAIL|OK|AssertionError)'
+py python -m pdb -c "b worker.py:$line" -c c -c 'p [(j.id, t.done(), t.exception()) for t, j in tasks.items()]' -m unittest test_repro </dev/null 2>&1 | grep -E '^(Breakpoint|\[)'
 CMD
 
 echo '## step 13: fix it; only the characterization lines about the fault may change'
@@ -380,7 +388,9 @@ import pathlib
 p = pathlib.Path("worker.py")
 old = "    for task, job in tasks.items():\n        report.done.append(job.id)\n"
 new = """    for task, job in tasks.items():
-        if error := task.exception():
+        if task.cancelled():
+            report.failed[job.id] = "cancelled"
+        elif error := task.exception():
             report.failed[job.id] = f"{type(error).__name__}: {error}"
         else:
             report.done.append(job.id)
@@ -392,13 +402,35 @@ PY
 cp "$WORK/fix2.py" "$U/batchworker/zz_fix.py"
 BOX_RW=1 py python zz_fix.py || fail "the Python fix did not apply"
 rm "$U/batchworker/zz_fix.py"
+cat > "$U/batchworker/test_cancel.py" <<'PY'
+import asyncio
+import unittest
+
+from worker import Job, run_batch
+
+
+class Cancelled(unittest.IsolatedAsyncioTestCase):
+    async def test_a_cancelled_job_is_failed(self):
+        async def model(prompt):
+            if prompt == "stop":
+                raise asyncio.CancelledError
+            return prompt
+
+        async def save(job_id, answer):
+            pass
+
+        jobs = [Job("a", "x"), Job("b", "stop")]
+        report = await run_batch(jobs, model, save)
+        self.assertEqual(report.done, ["a"])
+        self.assertEqual(report.failed, {"b": "cancelled"})
+PY
 run <<'CMD'
 diff -u "$SRC/batchworker/worker.py" batchworker/worker.py | tail -n +3
-py python -m unittest repro_test test_worker 2>&1 | tail -3
-py python -m unittest characterize_test 2>&1 | grep -E '^(AssertionError|First diff|Ran|FAIL)'
-sed -i.bak -e 's/\["a", "a", "c"\])  # "c" raised/["a", "a"])/' -e 's/"empty prompt"})/"empty prompt", "c": "ValueError: model refused"})/' batchworker/characterize_test.py
-diff batchworker/characterize_test.py.bak batchworker/characterize_test.py
-py python -m unittest characterize_test 2>&1 | tail -3
+py python -m unittest test_repro test_cancel test_worker 2>&1 | tail -3
+py python -m unittest test_characterize 2>&1 | grep -E '^(AssertionError|First diff|Ran|FAIL)'
+sed -i.bak -e 's/\["a", "a", "c"\])  # "c" raised/["a", "a"])/' -e 's/"empty prompt"})/"empty prompt", "c": "ValueError: model refused"})/' batchworker/test_characterize.py
+diff batchworker/test_characterize.py.bak batchworker/test_characterize.py
+py python -m unittest 2>&1 | tail -3
 CMD
 
 echo '## step 14: the exercise checker: programs 3 to 6, as shipped and with the sealed fix'
@@ -452,7 +484,7 @@ g init -q && g add -A && g commit -q -m base || fail "no base commit"
 # change NAME SED_EXPRESSION FILE: one edit, written as a diff the gate reads.
 change() {
   sed -i.bak "$2" "$WORK/g/$3" && rm "$WORK/g/$3.bak"
-  g diff --no-renames HEAD > "$U/$1.diff"
+  g diff --text --no-renames HEAD > "$U/$1.diff"
   g checkout -q .
 }
 change weaken '/t.Fatalf("receipt/d' billing/billing_test.go
