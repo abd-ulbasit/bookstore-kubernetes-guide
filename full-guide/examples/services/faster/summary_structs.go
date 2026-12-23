@@ -23,8 +23,9 @@ type summaryJSON struct {
 	TotalCents int         `json:"total_cents"`
 }
 
-// SummaryStructs is the one change: typed values in place of maps. The slices
-// are sized once, and all the lines of a response share one backing array.
+// SummaryStructs makes two changes to SummaryMaps: typed values in place of
+// maps, and slices sized once, with one backing array for all the lines of a
+// response.
 func SummaryStructs(customer int, orders []Order) ([]byte, error) {
 	n := 0
 	for _, o := range orders {

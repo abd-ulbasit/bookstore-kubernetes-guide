@@ -4,7 +4,7 @@
 > for one percentile, measures it the same way twice, finds the cause,
 > changes one thing, and shows with enough runs that the change helped.
 
-**Estimated time:** the recorded lab run took 868 seconds, plus reading
+**Estimated time:** the recorded lab run took 879 seconds, plus reading
 
 **Tier:** A (containers only, no cluster). Run it only against machines you
 own.
@@ -74,7 +74,7 @@ acceptable, so no change is ever wrong and none is ever finished.
 |---|---|---|
 | Profiles and traces expose code paths and memory contents | pprof listens on `127.0.0.1` only, so only a process in the same network namespace can connect | [06.03, profiling exposure][c0603-exp] |
 | `perf` and `bpftrace` see other processes on the host | Run them on a host you control, aimed at one target, and keep the output private | [perf security notes][perf-sec] |
-| `CAP_SYS_PTRACE` lets a process trace other processes and read and write their memory | No container gets it by default. Step 16b shows the refusal without it | [capabilities(7)][caps] |
+| `CAP_SYS_PTRACE` lets a process trace other processes and read and write their memory | No container gets it by default. Step 16b shows the refusal without it, with Yama `ptrace_scope` at 1 or higher | [capabilities(7)][caps] |
 | Unbounded request work as a denial of service | The scoring endpoint caps a request at 1000 rows | [06.06][c0606] |
 
 The profiler exposure is the one most often missed. A profile holds function
@@ -120,7 +120,7 @@ down before you read the output.
   transcript header speaks of a kind cluster of 0 nodes: no cluster was used.
 - **What ran:** Go 1.27.5 and Python 3.15.3, from images pinned by digest.
   The Python service uses the standard library only.
-- **Memory:** peak use was 382 MiB for the Go server, in the run with
+- **Memory:** peak use was 381 MiB for the Go server, in the run with
   `GOMEMLIMIT=400MiB`, and 35 MiB for the scoring service. One snapshot of a
   load generator showed about 7 MiB. Build memory was not measured.
 - **Disk:** the two images are 1.77 GB and 183 MB. The script asks for about
@@ -168,7 +168,7 @@ tests and builds the two images. A number from broken code means nothing.
 ```bash
 docker build -q -t p20-05-faster "$SRC" >/dev/null && echo "built p20-05-faster"
 docker build -q -t p20-05-py "$SRC/py" >/dev/null && echo "built p20-05-py"
-offline 'go version; faster.test -test.v -test.run "Unchanged|Oversells|Stall" 2>&1 | grep -E "^(=== RUN|--- |PASS|FAIL|ok)" | grep -v "=== RUN"'
+offline 'go version; faster.test -test.v -test.run "Unchanged|Oversells|Stall|DueTime|FailedSync|ASync" 2>&1 | grep -E "^(=== RUN|--- |PASS|FAIL|ok)" | grep -v "=== RUN"'
 ```
 
 The image build also runs `gofmt`, `go vet` and `go test -race`.
@@ -180,27 +180,36 @@ built p20-05-faster
 built p20-05-py
 go version go1.27.5 linux/amd64
 --- PASS: TestReserveNeverOversells (0.00s)
+--- PASS: TestReserveStopsAfterAFailedSync (0.00s)
+--- PASS: TestFailedSyncReachesEveryBuyer (0.15s)
+--- PASS: TestOthersWriteDuringASync (0.00s)
 --- PASS: TestOpenLoopSeesTheStall (1.20s)
+--- PASS: TestOpenLoopCountsFromTheDueTime (0.19s)
 --- PASS: TestSummaryUnchanged (0.00s)
 PASS
 ```
 
 The target has four parts, and the lab fixes each one.
 
-- **Percentile.** p99: the latency that 99 requests in 100 beat. A p99 budget
-  protects the slowest one in a hundred, which is the one a user remembers.
+- **Percentile.** p99: 99 requests in 100 finish within it. It says nothing
+  about how slow the last one is, so the runs also print p99.9 and max.
 - **For whom.** A client that calls `GET /summary` on the server.
-- **At what offered load.** 400 requests per second, sent on a fixed
+- **At what offered load.** 300 requests per second, sent on a fixed
   schedule whatever the server does. Offered load is the rate the client
   tries to send, not the rate it manages to get answered.
 - **With a budget.** This chapter uses 50 ms at p99. That number is a
   choice made for the lab. It is not a measurement, and the runs below do not
   prove it is right for any real service. Set your own for yours.
 
+Written as one line: `GET /summary` has a p99 under 50 ms at 300 requests a
+second. The reservation and scoring sections below state their own targets,
+and each section closes against its own.
+
 Why not the mean? A mean is one number for a mixed group. In step 2 the open
-client's mean is about 42 ms, its median about 1 ms and its p99 about 473 ms.
+client's mean is 41 to 45 ms, its median about 1 ms and its p99 about 471 ms.
 The mean suggests everything is a little slow. In fact most requests are
-fast, and a small tail waits for half a second.
+fast. About one in seven arrives during a stall and waits up to half a
+second.
 
 ### Two clients, two different answers (step 2)
 
@@ -224,16 +233,16 @@ the lab. The output of the three rounds follows.
 <!-- gate: output -->
 
 ```text
-closed c=8     ok=52212 errors=0 rps=5220 ms: mean=1.5 p50=1.0 p99=5.3 p99.9=9.3 max=507.0
-open rate=400  ok=4000 errors=0 rps=400 ms: mean=42.3 p50=1.2 p99=473.6 p99.9=499.2 max=501.3
-closed c=8     ok=53356 errors=0 rps=5315 ms: mean=1.5 p50=1.0 p99=4.9 p99.9=7.7 max=505.5
-open rate=400  ok=4000 errors=0 rps=400 ms: mean=41.5 p50=1.3 p99=472.0 p99.9=499.2 max=501.5
-closed c=8     ok=56699 errors=0 rps=5423 ms: mean=1.5 p50=1.0 p99=5.0 p99.9=8.3 max=504.8
-open rate=400  ok=4000 errors=0 rps=400 ms: mean=41.4 p50=1.1 p99=472.7 p99.9=498.7 max=504.2
+closed c=8     ok=53760 errors=0 rps=5375 ms: mean=1.5 p50=1.0 p99=5.0 p99.9=8.1 max=503.9
+open rate=400  ok=4000 errors=0 rps=400 ms: mean=40.9 p50=1.3 p99=471.0 p99.9=499.4 max=502.7
+closed c=8     ok=54691 errors=0 rps=5427 ms: mean=1.5 p50=1.0 p99=4.9 p99.9=10.6 max=508.9
+open rate=400  ok=4000 errors=0 rps=400 ms: mean=41.1 p50=1.2 p99=471.2 p99.9=498.2 max=501.5
+closed c=8     ok=57499 errors=0 rps=5749 ms: mean=1.4 p50=1.0 p99=4.9 p99.9=7.7 max=503.6
+open rate=400  ok=4000 errors=0 rps=400 ms: mean=45.1 p50=1.2 p99=470.0 p99.9=497.0 max=501.1
 ```
 
-Read the closed rows first. Their p99 stays between 4.9 and 5.3 ms in all
-three rounds. The open rows show a p99 between 472.0 and 473.6 ms against a
+Read the closed rows first. Their p99 stays between 4.9 and 5.0 ms in all
+three rounds. The open rows show a p99 between 470.0 and 471.2 ms against a
 500 ms stall. Both clients ran against the same server, so the difference
 comes from the clients, not the server.
 
@@ -307,21 +316,21 @@ offline 'faster.test -test.run "^$" -test.bench "Handler" -test.benchtime 300ms 
 <!-- gate: output -->
 
 ```text
-BenchmarkBucketEmpty-2      1000000000           0.3389 ns/op
-BenchmarkBucket-2           244392898            1.488 ns/op
-BenchmarkHandlerErrorPath/orders=10-2             347389          1013 ns/op        1520 B/op         15 allocs/op
-BenchmarkHandlerErrorPath/orders=1000-2           373826           956.3 ns/op      1520 B/op         15 allocs/op
-BenchmarkHandler/orders=10-2                       36542          9803 ns/op        6483 B/op         17 allocs/op
-BenchmarkHandler/orders=1000-2                       445        800093 ns/op      648206 B/op         22 allocs/op
+BenchmarkBucketEmpty-2      1000000000           0.3316 ns/op
+BenchmarkBucket-2           251943212            1.427 ns/op
+BenchmarkHandlerErrorPath/orders=10-2             370485           970.0 ns/op      1520 B/op         15 allocs/op
+BenchmarkHandlerErrorPath/orders=1000-2           369384          1002 ns/op        1520 B/op         15 allocs/op
+BenchmarkHandler/orders=10-2                       37603          9306 ns/op        6484 B/op         17 allocs/op
+BenchmarkHandler/orders=1000-2                       462        779298 ns/op      654600 B/op         22 allocs/op
 ```
 
-The first pair is `BenchmarkBucketEmpty` at 0.3389 ns/op and `BenchmarkBucket`
-at 1.488 ns/op. A figure near one clock cycle cannot be a real call that does
+The first pair is `BenchmarkBucketEmpty` at 0.3316 ns/op and `BenchmarkBucket`
+at 1.427 ns/op. A figure near one clock cycle cannot be a real call that does
 work. The empty benchmark measured the loop and nothing else.
 
-The second pair is the error path. Its cost is flat: about 1013 ns for 10
-orders and 956.3 ns for 1000 orders, with the same 1520 B and 15 allocations.
-The real handler goes from 9803 ns at 10 orders to 800093 ns at 1000 orders.
+The second pair is the error path. Its cost is flat: about 970 ns for 10
+orders and 1002 ns for 1000 orders, with the same 1520 B and 15 allocations.
+The real handler goes from 9306 ns at 10 orders to 779298 ns at 1000 orders.
 A benchmark whose cost does not grow with its input is not measuring the
 input. The error path rejects early, so the benchmark timed the rejection.
 
@@ -347,9 +356,9 @@ number anyway.
 
 A public case shows the trap at full size. The author's proxy, sluice, had a
 benchmark that reported 448,052 MB/s for a copy. That was the wrong figure.
-`bytes.Reader` has a `WriteTo` method, and `io.Discard` has a `ReadFrom`
-method. So `io.CopyBuffer` took the shortcut through those two methods and
-never used its buffer. The benchmark timed the shortcut, not the buffer. The
+`bytes.Reader` has a `WriteTo` method, so `io.CopyBuffer` called that and
+never used its buffer. `io.Discard` has a `ReadFrom` method, which would have
+skipped the buffer too. The benchmark timed the shortcut, not the buffer. The
 fix is in
 [commit 1704bfc][sluice-commit].
 That commit adds a guard test,
@@ -381,42 +390,50 @@ load -url "$SUMMARY" -rate $SUMMARY_RATE -d 10s
 
 <!-- gate: output -->
 ```
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.1 p50=2.0 p99=5.0 p99.9=6.1 max=7.2
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=2.0 p99=4.4 p99.9=5.4 max=6.0
 ```
 
-Every request succeeded. The p99 of 5.0 ms is the baseline here.
+Every request succeeded. The p99 of 4.4 ms is the baseline here.
 
-Next, `gc_report` reads the allocation profile (pprof's `alloc_space` sample,
-bytes allocated since start) and the collector's counters.
+`$a` and `$b` are two readings of the server's runtime counters (`stats`),
+taken before and after the load. `gc_report` prints the difference. The second
+command reads the allocation profile (`alloc_space`, bytes allocated since the
+start).
 
 ```bash
 gc_report "$a" "$b"
+inside pprof -sample_index=alloc_space -top -nodecount=10 /out/server http://127.0.0.1:6060/debug/pprof/allocs 2>/dev/null | grep -A14 "^Showing"
 ```
 
 <!-- gate: output -->
 ```
-gc_cycles=42 gc_cpu=0.68s go_code_cpu=4.62s gc_share=13% allocated=1.3GiB runtime_memory=81MiB
+gc_cycles=43 gc_cpu=0.66s go_code_cpu=4.39s gc_share=13% allocated=1.3GiB runtime_memory=80MiB
 # ...
-  892.21MB 63.92% 63.92%  1345.36MB 96.38%  github.com/bookstore-platform/faster.SummaryMaps
-  329.51MB 23.60% 87.52%   329.51MB 23.60%  reflect.unsafe_New
-  119.55MB  8.56% 96.08%   119.55MB  8.56%  bytes.Clone (inline)
-   32.02MB  2.29% 98.38%    41.52MB  2.97%  github.com/bookstore-platform/faster.NewStore
-    9.50MB  0.68% 99.06%     9.50MB  0.68%  fmt.Sprintf
+    0.89GB 65.55% 65.55%     1.31GB 96.57%  github.com/bookstore-platform/faster.SummaryMaps
+    0.30GB 22.36% 87.91%     0.30GB 22.36%  reflect.unsafe_New
+    0.12GB  8.59% 96.50%     0.12GB  8.59%  bytes.Clone (inline)
+    0.03GB  1.95% 98.45%     0.04GB  2.71%  github.com/bookstore-platform/faster.NewStore
+    0.01GB  0.76% 99.21%     0.01GB  0.76%  fmt.Sprintf
 # ...
-         0     0% 99.06%   453.15MB 32.46%  encoding/json.Marshal (inline)
-         0     0% 99.06%   453.15MB 32.46%  encoding/json/v2.Marshal
+         0     0% 99.21%     0.42GB 31.02%  encoding/json.Marshal (inline)
+         0     0% 99.21%     0.42GB 31.02%  encoding/json/v2.Marshal
 ```
 
 In the first line, `allocated=1.3GiB` is the total allocated during the run,
 and `gc_share=13%` is the collector's share of the CPU time spent in the
 collector and Go code. In the profile,
 flat counts bytes allocated inside a function and cum adds the calls it makes.
-`SummaryMaps` holds 63.92% flat and 96.38% cumulative. Most of the allocation
+`SummaryMaps` holds 65.55% flat and 96.57% cumulative. Most of the allocation
 happens in the function this section changes.
 
 The `encoding/json/v2` frames are expected. In Go 1.27, `encoding/json` is
 backed by the v2 implementation ([release notes][go127]), so the profile shows
 the v2 names.
+
+The p99 of 4.4 ms is inside the 50 ms budget, so latency gives no reason to
+change this code. The reason is cost: 1.3 GiB allocated and 13% of the CPU
+time in the collector for 3,000 responses. The target for the rest of this
+section is allocations per response.
 
 The compiler can also say which values move to the heap. The image build runs
 `go build -gcflags=-m` and saves the output. The lab counts the escape lines
@@ -440,7 +457,7 @@ heap lines: maps=16 structs=5
 The map version has 16 report lines that move a value to the heap, the struct
 version 5. A line count is not an allocation count. The benchmark below is.
 
-#### First the noise, then one change (steps 5 and 5b)
+#### First the noise, then the change (steps 5 and 5b)
 
 A comparison is only as good as the noise under it. Run one version against
 itself first. If that A/A test differs by more than the change you expect,
@@ -452,8 +469,8 @@ implementation, interleaved, and passes both sets to
 These runs came from a shared runner, which is not idle, so read the spread,
 the p-value and the allocation counts. Claim the shape, not an exact speed.
 
-The `-impl` flag picks the implementation inside one binary, so the two sides
-differ only by that flag.
+The `-impl` flag picks the implementation inside one binary (`maps`, `append`
+or `structs`), so the two sides differ only by that flag.
 
 `summary_maps.go` is the old code. It builds each order and each line as a
 `map[string]any`, then encodes the maps.
@@ -483,8 +500,10 @@ func SummaryMaps(customer int, orders []Order) ([]byte, error) {
 }
 ```
 
-`summary_structs.go` is the one change. It uses typed structs in place of maps,
-and it sizes the slices once.
+`summary_structs.go` is the new code. It makes two changes: typed structs in
+place of maps, and slices sized once. To see which one helps, the lab also has
+`summary_append.go`, which uses the same types and still grows its slices with
+`append`. The benchmarks call it `append` and the new code `sized`.
 
 ```go
 package faster
@@ -512,8 +531,9 @@ type summaryJSON struct {
 	TotalCents int         `json:"total_cents"`
 }
 
-// SummaryStructs is the one change: typed values in place of maps. The slices
-// are sized once, and all the lines of a response share one backing array.
+// SummaryStructs makes two changes to SummaryMaps: typed values in place of
+// maps, and slices sized once, with one backing array for all the lines of a
+// response.
 func SummaryStructs(customer int, orders []Order) ([]byte, error) {
 	n := 0
 	for _, o := range orders {
@@ -534,7 +554,7 @@ func SummaryStructs(customer int, orders []Order) ([]byte, error) {
 }
 ```
 
-The two functions must return the same bytes, and `TestSummaryUnchanged`
+All three functions must return the same bytes, and `TestSummaryUnchanged`
 checks it for several customers, one of which has no orders.
 
 Predict first, before the A/A run: what does benchstat report when a version
@@ -546,16 +566,16 @@ bench structs structs first again
 
 <!-- gate: output -->
 ```
-file a: ns/op from 148871 to 159393 over 10 runs
-file b: ns/op from 148664 to 151097 over 10 runs
+file a: ns/op from 143096 to 145147 over 10 runs
+file b: ns/op from 143237 to 145030 over 10 runs
 # ...
           │    first    │             again             │
           │   sec/op    │   sec/op     vs base          │
-Summary-2   149.7µ ± 1%   149.9µ ± 0%  ~ (p=0.971 n=10)
+Summary-2   144.3µ ± 1%   144.2µ ± 1%  ~ (p=0.912 n=10)
 
           │    first     │             again              │
           │     B/op     │     B/op      vs base          │
-Summary-2   68.88Ki ± 0%   68.80Ki ± 0%  ~ (p=0.393 n=10)
+Summary-2   68.74Ki ± 0%   68.74Ki ± 0%  ~ (p=0.481 n=10)
 
           │   first    │             again              │
           │ allocs/op  │ allocs/op   vs base            │
@@ -563,42 +583,73 @@ Summary-2   5.000 ± 0%   5.000 ± 0%  ~ (p=1.000 n=10) ¹
 ¹ all samples are equal
 ```
 
-The `~` means no statistically significant difference. The spread is 1% or
-less, so that is the noise floor on this runner.
+The `~` means no statistically significant difference. The ± is the 95%
+confidence interval of the median, not the spread: the ten runs of file a
+range over 1.4% (143096 to 145147 ns). A difference of that size between
+single runs here means nothing.
 
-Now the change. Predict first: will time, bytes and allocations all differ?
+Now the two changes, one at a time. Predict first: which of them removes more
+allocations?
 
 ```bash
-bench maps structs maps structs
+bench maps append maps append
+bench append structs append sized
 ```
+
+Typed values in place of maps:
 
 <!-- gate: output -->
 ```
-file a: ns/op from 1020324 to 1043600 over 10 runs
-file b: ns/op from 147649 to 151583 over 10 runs
+file a: ns/op from 966267 to 986804 over 10 runs
+file b: ns/op from 165857 to 169070 over 10 runs
 # ...
-          │     maps     │               structs               │
-          │    sec/op    │   sec/op     vs base                │
-Summary-2   1026.3µ ± 1%   149.7µ ± 1%  -85.41% (p=0.000 n=10)
+          │    maps     │               append                │
+          │   sec/op    │   sec/op     vs base                │
+Summary-2   976.3µ ± 1%   167.4µ ± 1%  -82.85% (p=0.000 n=10)
 
-          │     maps      │               structs                │
-          │     B/op      │     B/op      vs base                │
-Summary-2   456.82Ki ± 0%   68.79Ki ± 0%  -84.94% (p=0.000 n=10)
+          │     maps     │                append                │
+          │     B/op     │     B/op      vs base                │
+Summary-2   454.2Ki ± 0%   109.5Ki ± 0%  -75.89% (p=0.000 n=10)
 
-          │      maps      │              structs               │
-          │   allocs/op    │ allocs/op   vs base                │
-Summary-2   12029.000 ± 0%   5.000 ± 0%  -99.96% (p=0.000 n=10)
+          │     maps     │               append               │
+          │  allocs/op   │ allocs/op   vs base                │
+Summary-2   12028.0 ± 0%   612.0 ± 0%  -94.91% (p=0.000 n=10)
 ```
 
-Time per operation drops from 1026.3 µs to 149.7 µs (-85.41%, p=0.000, ten
-runs). Bytes drop by 84.94%, and allocations from 12029 to 5. Every spread is
-1% or less, far below the difference. Claim the shape: the same response, built
-with a fraction of the allocations. The exact speed-up belongs to this runner.
+Then sized slices, against the typed version:
+
+<!-- gate: output -->
+```
+file a: ns/op from 165562 to 169576 over 10 runs
+file b: ns/op from 143305 to 145773 over 10 runs
+# ...
+          │   append    │                sized                │
+          │   sec/op    │   sec/op     vs base                │
+Summary-2   166.2µ ± 0%   145.2µ ± 1%  -12.66% (p=0.000 n=10)
+
+          │    append     │                sized                 │
+          │     B/op      │     B/op      vs base                │
+Summary-2   109.39Ki ± 0%   68.83Ki ± 0%  -37.07% (p=0.000 n=10)
+
+          │    append    │               sized                │
+          │  allocs/op   │ allocs/op   vs base                │
+Summary-2   612.000 ± 0%   5.000 ± 0%  -99.18% (p=0.000 n=10)
+```
+
+Typed values do most of the work. Time per operation drops from 976.3 µs to
+167.4 µs (-82.85%), bytes drop by 75.89%, and allocations go from 12028 to 612.
+Sizing the slices once then takes 612 allocations to 5, bytes down another
+37.07% and time down 12.66%, to 145.2 µs. Each difference has p=0.000 over ten
+runs, and the two ranges of each pair do not come near each other (966267 to
+986804 against 165857 to 169070, then 165562 to 169576 against 143305 to
+145773). Claim the shape: the same response, built with a fraction of the
+allocations. The exact speed-up belongs to this runner.
 
 #### The same change under load (step 6)
 
-A benchmark runs one call at a time. The lab runs both builds under the same
-300 requests a second, three runs each, alternating.
+A benchmark runs one call at a time. The lab runs the old code (`maps`) and the
+new (`structs`, both changes) under the same 300 requests a second, three runs
+each, alternating.
 
 Predict first: will the p99 move as much as the mean?
 
@@ -611,44 +662,44 @@ gc_report "$a" "$b"
 ```
 run 1, -summary maps
 # ...
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.1 p50=2.0 p99=5.2 p99.9=6.7 max=9.4
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=2.0 p99=4.6 p99.9=5.7 max=6.8
 # ...
-gc_cycles=43 gc_cpu=0.71s go_code_cpu=4.75s gc_share=13% allocated=1.3GiB runtime_memory=82MiB
+gc_cycles=43 gc_cpu=0.67s go_code_cpu=4.44s gc_share=13% allocated=1.3GiB runtime_memory=80MiB
 
 run 1, -summary structs
 # ...
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=2.9 max=3.5
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=2.7 max=2.8
 # ...
-gc_cycles=8 gc_cpu=0.13s go_code_cpu=1.41s gc_share=8% allocated=0.2GiB runtime_memory=78MiB
+gc_cycles=8 gc_cpu=0.13s go_code_cpu=1.35s gc_share=9% allocated=0.2GiB runtime_memory=77MiB
 
 run 2, -summary maps
 # ...
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.1 p50=2.0 p99=4.8 p99.9=6.3 max=6.6
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=2.0 p99=4.7 p99.9=5.8 max=6.9
 # ...
-gc_cycles=43 gc_cpu=0.68s go_code_cpu=4.68s gc_share=13% allocated=1.3GiB runtime_memory=81MiB
+gc_cycles=42 gc_cpu=0.65s go_code_cpu=4.39s gc_share=13% allocated=1.3GiB runtime_memory=80MiB
 
 run 2, -summary structs
 # ...
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=2.8 max=3.4
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=2.6 max=4.6
 # ...
-gc_cycles=7 gc_cpu=0.12s go_code_cpu=1.25s gc_share=9% allocated=0.2GiB runtime_memory=77MiB
+gc_cycles=8 gc_cpu=0.12s go_code_cpu=1.33s gc_share=8% allocated=0.2GiB runtime_memory=77MiB
 
 run 3, -summary maps
 # ...
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.1 p50=2.0 p99=4.7 p99.9=5.9 max=6.4
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=2.0 p99=4.7 p99.9=6.2 max=7.4
 # ...
-gc_cycles=42 gc_cpu=0.66s go_code_cpu=4.61s gc_share=13% allocated=1.3GiB runtime_memory=81MiB
+gc_cycles=42 gc_cpu=0.66s go_code_cpu=4.47s gc_share=13% allocated=1.3GiB runtime_memory=81MiB
 
 run 3, -summary structs
 # ...
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.1 p50=1.1 p99=1.6 p99.9=2.6 max=3.1
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.0 p50=1.0 p99=1.5 p99.9=2.8 max=3.1
 # ...
-gc_cycles=7 gc_cpu=0.11s go_code_cpu=1.25s gc_share=8% allocated=0.2GiB runtime_memory=77MiB
+gc_cycles=8 gc_cpu=0.14s go_code_cpu=1.31s gc_share=9% allocated=0.2GiB runtime_memory=77MiB
 ```
 
-In every pair the p99 is 4.7 to 5.2 ms for maps and 1.6 ms for structs. The
-collector's share falls from 13% to 8 or 9%. Three runs do not pin an exact
-p99, so read the gap, not the decimal.
+In every pair the p99 is 4.6 to 4.7 ms for maps and 1.5 to 1.6 ms for structs.
+Both are inside the 50 ms budget. The collector's share falls from 13% to 8 or
+9%. Three runs do not pin an exact p99, so read the gap, not the decimal.
 
 #### GOGC and GOMEMLIMIT are a trade (step 7)
 
@@ -668,17 +719,17 @@ requests a second. Each row is one 10 second run, read from the transcript.
 
 | Server setting | Runtime memory | GC share | p99 |
 |---|---|---|---|
-| `GOGC=50` | 61 MiB | 23% | 5.4 ms |
-| `GOGC=100` (the default) | 82 MiB | 13% | 5.0 ms |
-| `GOGC=400` | 198 MiB | 3% | 3.3 ms |
+| `GOGC=50` | 62 MiB | 24% | 5.4 ms |
+| `GOGC=100` (the default) | 80 MiB | 13% | 4.1 ms |
+| `GOGC=400` | 196 MiB | 3% | 3.1 ms |
 | `GOGC=off`, `GOMEMLIMIT=400MiB` | 380 MiB | 1% | 2.8 ms |
-| `GOGC=off`, `GOMEMLIMIT=64MiB` | 61 MiB | 27% | 5.7 ms |
-| `GOGC=off`, `GOMEMLIMIT=40MiB` | 45 MiB | 47% | 15.2 ms |
+| `GOGC=off`, `GOMEMLIMIT=64MiB` | 61 MiB | 28% | 5.4 ms |
+| `GOGC=off`, `GOMEMLIMIT=40MiB` | 46 MiB | 48% | 15.5 ms |
 
 This is a trade, not a fix. A larger GOGC uses more memory and gives a shorter
 tail. A tight limit keeps memory low and pays in collector CPU and in p99. At
-40 MiB the p99 is 15.2 ms, against 5.0 ms at the default, and the collector
-ran 593 cycles and took 47% of the CPU time spent in the collector and Go
+40 MiB the p99 is 15.5 ms, against 4.1 ms at the default, and the collector
+ran 644 cycles and took 48% of the CPU time spent in the collector and Go
 code. The allocated total is 1.3 GiB in every
 row, because each request still builds the same maps.
 
@@ -698,7 +749,8 @@ work at every GOGC setting. Tune the collector after the allocations are fixed.
 
 The first cause was allocation. The second is a lock and what it covers.
 These are the parts of `examples/services/faster/ledger.go` that set how
-long the lock is held. The stock check is left out.
+long the lock is held and who waits for the disk. The stock check is left
+out.
 
 ```go
 // Reserve takes qty copies of sku and returns how many are left.
@@ -706,7 +758,7 @@ func (l *Ledger) Reserve(sku string, qty int) (int, error) {
 	...
 	mu := l.lock(sku)
 	mu.Lock()
-	left, err := l.take(stock, sku, qty)
+	left, line, err := l.take(stock, sku, qty)
 	if l.mode == Global {
 		defer mu.Unlock()
 	} else {
@@ -715,22 +767,44 @@ func (l *Ledger) Reserve(sku string, qty int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := l.journal.Sync(); err != nil {
-		l.broken.Store(true)
-		return 0, fmt.Errorf("sync journal: %w", err)
+	if err := l.commit(line); err != nil {
+		return 0, err
 	}
 	return left, nil
 }
 
-// take runs under the lock of sku.
-func (l *Ledger) take(stock *int, sku string, qty int) (int, error) {
+// take runs under the lock of sku. It returns the stock left and the number of
+// the journal line it wrote.
+func (l *Ledger) take(stock *int, sku string, qty int) (left int, line uint64, err error) {
 	...
 	if _, err := fmt.Fprintf(l.journal, "%s %d %d\n", sku, qty, *stock-qty); err != nil {
 		l.broken.Store(true)
-		return 0, fmt.Errorf("write journal: %w", err)
+		return 0, 0, fmt.Errorf("write journal: %w", err)
 	}
 	*stock -= qty
-	return *stock, nil
+	return *stock, l.written.Add(1), nil
+}
+
+// commit returns once the given line is on disk. One Sync runs at a time and
+// covers every line written before it started. Its error must reach all of
+// their buyers: Linux reports a failed writeback once per open file, and the
+// next fsync returns success.
+func (l *Ledger) commit(line uint64) error {
+	l.commitMu.Lock()
+	defer l.commitMu.Unlock()
+	if l.broken.Load() {
+		return errBroken
+	}
+	if l.synced >= line {
+		return nil
+	}
+	upTo := l.written.Load()
+	if err := l.journal.Sync(); err != nil {
+		l.broken.Store(true)
+		return fmt.Errorf("sync journal: %w", err)
+	}
+	l.synced = upTo
+	return nil
 }
 ```
 
@@ -738,13 +812,22 @@ In `global` mode, the default, `defer mu.Unlock()` runs after `Sync`. The
 lock covers the write, the fsync and the wait for the disk, so every buyer
 waits.
 
-In `narrow` mode the lock is released after the write and before `Sync`.
-That is safe for two reasons. The write happened under the lock, so the
-journal's order matches the order of the stock. And `Sync` flushes the whole
-file, so when it returns, your line and every earlier line are on disk. The
-reply still waits for your own `Sync`. If a `Sync` fails, `broken` is set,
-`Reserve` returns `errBroken`, and no sale is confirmed. After a failed
-fsync a retry proves nothing, because the kernel may have dropped the data.
+In `narrow` mode the lock is released after the write and before the wait.
+The write happened under the lock, so the journal's order matches the order of
+the stock. Each line gets a number, and `commit` returns once that line is on
+disk. One `Sync` runs at a time and covers every line written before it
+started. A buyer who arrives while it runs waits for the next one, and that one
+`Sync` then serves everyone who queued. The reply is still sent only after a
+`Sync` that covers your line.
+
+If a `Sync` fails, `broken` is set, and every buyer whose line it covered gets
+an error instead of a confirmation. The sharing matters. Linux reports a failed
+write-back [once per open file][vfs-err], so a second `fsync` on the same file
+can return success although the data was lost. If each buyer called `Sync`
+alone, one would get the error and another would be told that a lost line is
+durable. For the same reason a retry proves nothing, so the ledger stops
+selling. `take` checks `broken` again under the lock, for a buyer who was
+already queued when the failure happened.
 
 The commit wait is added in `cmd/server/main.go`:
 
@@ -768,8 +851,13 @@ The `-commit-delay` flag sets `delay`. Its help text says it is "deliberate:
 add this to every journal sync, as a slower disk or a synchronous replica
 would". The lab passes `-commit-delay 2ms`. The 2 ms is deliberate. It
 stands in for a commit that goes further than a local disk, such as a
-network volume or a replica that must confirm the write. Without it the lock
-would not show in the numbers. It is not a production setting.
+network volume or a replica that must confirm the write. Without it a fast disk
+can keep up with the offered rate, and then no queue forms: one rehearsal at
+600 a second showed no tail. Step 14 runs without the wait, at full load, and
+the lock shows there too. It is not a production setting.
+
+The target for this section: `POST /reserve` has a p99 under 50 ms at 800
+reservations a second, with no errors.
 
 #### Slow, and the CPU is idle (step 8)
 
@@ -779,37 +867,40 @@ second. If requests take seconds, how busy is the CPU?
 Step 8 starts from the symptom: the reserve endpoint is slow while the
 server is not busy. The lab samples the CPU and takes an 8 second profile
 during an 800 a second load for 14 seconds. The server runs with
-`-ledger global -commit-delay 2ms`, and `$RESERVE` is its reserve URL.
+`-ledger global -commit-delay 2ms`, and `$RESERVE` is its reserve URL. The load
+runs in the background, and the script prints its line at the end.
 
 ```bash
+load -url "$RESERVE" -method POST -rate 800 -d 14s &
+sleep 3
 docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' p20-05-srv
 inside pprof -top -nodecount=8 /out/server 'http://127.0.0.1:6060/debug/pprof/profile?seconds=8' 2>/dev/null | grep -E -A10 "^Duration|^Showing"
-load -url "$RESERVE" -method POST -rate 800 -d 14s
+wait
 ```
 
 <!-- gate: output -->
 
 ```
-p20-05-srv cpu=23.53% mem=84.39MiB / 512MiB
-Duration: 8s, Total samples = 1440ms (18.00%)
-Showing nodes accounting for 910ms, 63.19% of 1440ms total
-Showing top 8 nodes out of 254
+p20-05-srv cpu=24.94% mem=84.79MiB / 512MiB
+Duration: 8s, Total samples = 1.33s (16.62%)
+Showing nodes accounting for 0.89s, 66.92% of 1.33s total
+Showing top 8 nodes out of 225
       flat  flat%   sum%        cum   cum%
-     670ms 46.53% 46.53%      670ms 46.53%  internal/runtime/syscall/linux.Syscall6
+     0.64s 48.12% 48.12%      0.64s 48.12%  internal/runtime/syscall/linux.Syscall6
 # ...
-open rate=800  ok=5543 errors=5657 rps=231 ms: mean=5109.5 p50=5068.1 p99=9920.9 p99.9=9992.1 max=9999.4
+open rate=800  ok=5918 errors=5282 rps=247 ms: mean=5162.2 p50=5164.6 p99=9922.0 p99.9=9994.0 max=10000.8
 ```
 
-The CPU is not the limit. `docker stats` shows 23.53%, where 100% is one CPU
-and the container may use two. The profile holds 1.44 s of samples from 8 s,
-and 46.53% of them are in the system call wrapper `Syscall6`. The requests
+The CPU is not the limit. `docker stats` shows 24.94%, where 100% is one CPU
+and the container may use two. The profile holds 1.33 s of samples from 8 s,
+and 48.12% of them are in the system call wrapper `Syscall6`. The requests
 wait for something other than the CPU.
 
 The load line needs care. The client counts an error for a request that
 passes its 10 second timeout, or that falls due while 5,000 are already in
 flight (`maxInFlight` in `load.go`). The output does not say which happened.
-The `rps` figure includes the drain after the 14 seconds, so it reads lower
-than the rate offered.
+`rps` counts only successful requests and includes the drain after the 14
+seconds, so it reads lower than the rate offered.
 
 #### Where the goroutines wait (steps 9 and 10)
 
@@ -840,20 +931,20 @@ on `/debug/pprof/NAME`.
 ```
 contention mutex
 contention block
-open rate=800  ok=6398 errors=2 rps=360 ms: mean=5264.5 p50=5527.4 p99=9715.8 p99.9=9791.1 max=9817.6
-Showing nodes accounting for 8.11hrs, 100% of 8.11hrs total
-Dropped 102 nodes (cum <= 0.04hrs)
+open rate=800  ok=6399 errors=1 rps=365 ms: mean=5103.9 p50=5345.7 p99=9427.7 p99.9=9501.0 max=9508.8
+Showing nodes accounting for 7.84hrs, 100% of 7.84hrs total
+Dropped 131 nodes (cum <= 0.04hrs)
 Showing top 6 nodes out of 8
       flat  flat%   sum%        cum   cum%
-   8.11hrs   100%   100%    8.11hrs   100%  sync.(*Mutex).Unlock
-         0     0%   100%    8.11hrs   100%  github.com/bookstore-platform/faster.(*Ledger).Reserve
+   7.84hrs   100%   100%    7.84hrs   100%  sync.(*Mutex).Unlock
+         0     0%   100%    7.84hrs   100%  github.com/bookstore-platform/faster.(*Ledger).Reserve
 # ...
-Showing nodes accounting for 9.36hrs, 100% of 9.36hrs total
-Dropped 19 nodes (cum <= 0.05hrs)
+Showing nodes accounting for 9.07hrs, 100% of 9.07hrs total
+Dropped 30 nodes (cum <= 0.05hrs)
 Showing top 6 nodes out of 8
       flat  flat%   sum%        cum   cum%
-   9.36hrs   100%   100%    9.36hrs   100%  sync.(*Mutex).Lock (inline)
-         0     0%   100%    9.36hrs   100%  github.com/bookstore-platform/faster.(*Ledger).Reserve
+   9.07hrs   100%   100%    9.07hrs   100%  sync.(*Mutex).Lock (inline)
+         0     0%   100%    9.07hrs   100%  github.com/bookstore-platform/faster.(*Ledger).Reserve
 # ...
 ```
 
@@ -881,32 +972,38 @@ inside sh -c 'ls -lh /data/flight.trace | awk "{print \$5, \$NF}"; trace -pprof=
 <!-- gate: output -->
 
 ```
-open rate=800  ok=6397 errors=3 rps=358 ms: mean=5273.7 p50=5521.3 p99=9775.7 p99.9=9852.0 max=9860.0
-2026/12/23 21:28:26 a request took 50ms: trace written to /data/flight.trace
+open rate=800  ok=6400 errors=0 rps=356 ms: mean=5205.5 p50=5348.3 p99=9899.7 p99.9=9975.8 max=9984.3
+2026/12/23 22:17:18 a request took 50ms: trace written to /data/flight.trace
 # ...
 70K /data/flight.trace
-Showing nodes accounting for 18684.42us, 99.43% of 18792us total
-Dropped 51 nodes (cum <= 93.96us)
-Showing top 8 nodes out of 76
+Showing nodes accounting for 18.47ms, 99.44% of 18.58ms total
+Dropped 44 nodes (cum <= 0.09ms)
+Showing top 8 nodes out of 84
       flat  flat%   sum%        cum   cum%
-13824.70us 73.57% 73.57% 13824.70us 73.57%  syscall.Fsync
- 2126.02us 11.31% 84.88%  2126.02us 11.31%  syscall.write
+   13.83ms 74.43% 74.43%    13.83ms 74.43%  syscall.Fsync
 # ...
-Showing nodes accounting for 1384.53ms, 100% of 1384.63ms total
-Dropped 10 nodes (cum <= 6.92ms)
+Showing nodes accounting for 1519.75ms, 100% of 1519.84ms total
+Dropped 11 nodes (cum <= 7.60ms)
 Showing top 8 nodes out of 11
       flat  flat%   sum%        cum   cum%
-     802ms 57.92% 57.92%      802ms 57.92%  runtime.chanrecv1
-  582.53ms 42.07%   100%   582.53ms 42.07%  sync.(*Mutex).Lock
+  802.44ms 52.80% 52.80%   802.44ms 52.80%  runtime.chanrecv1
+  717.31ms 47.20%   100%   717.31ms 47.20%  sync.(*Mutex).Lock
 # ...
 ```
 
-The syscall view puts 73.57% of the window's system call time in
-`syscall.Fsync`. The sync view shows 582.53 ms of blocking in
-`sync.(*Mutex).Lock` under `Ledger.Reserve`, and 802 ms in `runtime.chanrecv1`,
-whose callers this output does not name. The trace covers every goroutine in
-the window, so these totals are sums and not the time of one request. A trace
-file also holds stacks from the whole program, so treat it like a profile.
+The syscall view puts 74.43% of the window's system call time in
+`syscall.Fsync`. The sync view shows 717.31 ms of blocking in
+`sync.(*Mutex).Lock` under `Ledger.Reserve`, and 802.44 ms in
+`runtime.chanrecv1`, whose callers this output does not name. The trace covers
+every goroutine in the window, so these totals are sums and not the time of one
+request. A trace file also holds stacks from the whole program, so treat it
+like a profile.
+
+The larger part of each commit is missing from both views. The added 2 ms is a
+sleep, and a sleeping goroutine is neither in a system call nor blocked on a
+lock. Step 11 measures 390 commits a second with one lock, about 2.6 ms each,
+so about three quarters of the time the lock is held is the deliberate wait.
+Open the trace in `go tool trace` to see it.
 
 #### Hold it for less, then split it (steps 11 and 11b)
 
@@ -914,22 +1011,22 @@ Predict first: which of the two changes below gives the larger gain at 800
 requests a second?
 
 Step 11 tests two changes. `narrow` releases the lock before the wait.
-`sharded` splits the lock into 16, one per group of titles. Each is a value
-of `-ledger`, and the lab restarts the server for each. The capacity runs
-use a closed loop of 64 clients. The rounds use the open loop at 800 a
-second for 10 seconds.
+`sharded` is `narrow` with the lock split into 16, one per group of titles.
+Each is a value of `-ledger`, and the lab restarts the server for each. The
+capacity runs use a closed loop of 64 clients, one run per mode. The rounds use
+the open loop at 800 a second for 10 seconds.
 
-Closed-loop capacity, in requests per second, was 378 for `global`, 11234
-for `narrow` and 5946 for `sharded`. At 800 offered, p99 in each of three
-rounds:
+Closed-loop capacity, in requests per second, was 390 for `global`, 10358 for
+`narrow` and 10347 for `sharded`. At 800 offered, p99 in each of three rounds:
 
 | Mode | Round 1 | Round 2 | Round 3 | Errors per round |
 |---|---|---|---|---|
-| `global` | about 9.9 s | about 9.9 s | about 9.9 s | 1,654 to 1,742 |
-| `narrow` | 4.1 ms | 4.2 ms | 69.0 ms | none |
-| `sharded` | 4.1 ms | 4.1 ms | 4.2 ms | none |
+| `global` | about 9.9 s | about 9.9 s | about 9.9 s | 1,369 to 1,403 |
+| `narrow` | 12.9 ms | 12.6 ms | 13.0 ms | none |
+| `sharded` | 13.1 ms | 12.0 ms | 119.1 ms | none |
 
-Round 3 of `narrow` is the exception:
+Against the target, `global` misses in every round, `narrow` meets it in three
+of three and `sharded` in two of three. Round 3 of `sharded` is the exception:
 
 ```bash
 load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 10s
@@ -938,14 +1035,15 @@ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 10s
 <!-- gate: output -->
 
 ```
-open rate=800  ok=8000 errors=0 rps=800 ms: mean=4.7 p50=3.3 p99=69.0 p99.9=124.3 max=130.9
+open rate=800  ok=8000 errors=0 rps=800 ms: mean=12.8 p50=5.8 p99=119.1 p99.9=158.2 max=168.2
 ```
 
-The lab did not establish why that round's p99 was 69.0 ms, and this chapter
-does not guess. Splitting the lock gained nothing at this load, and sharded
-had the lower capacity, for a reason the lab did not establish. Keep
-`narrow`, and do not keep the sharding, because it adds code with no
-measured gain.
+The median under `narrow` is 5.3 ms, about two commits: most buyers wait for
+the `Sync` that is already running and then for their own. The lab did not
+establish why that one `sharded` round had a p99 of 119.1 ms, and this chapter
+does not guess. The split shows no gain here. Capacity is equal, and every
+shard still waits for the same `commit` on the same file. Keep `narrow`: it
+meets the target with less code.
 
 Step 11b restarts the server with `-ledger narrow` and runs step 9's load
 again:
@@ -959,18 +1057,20 @@ contention mutex
 
 ```
 contention mutex
-open rate=800  ok=6400 errors=0 rps=800 ms: mean=3.3 p50=3.3 p99=4.1 p99.9=4.9 max=6.5
-Showing nodes accounting for 911.04us, 100% of 911.04us total
-Dropped 18 nodes (cum <= 4.55us)
-Showing top 6 nodes out of 89
+open rate=800  ok=6400 errors=0 rps=800 ms: mean=5.7 p50=5.3 p99=14.1 p99.9=28.6 max=37.3
+Showing nodes accounting for 27.24s, 100% of 27.24s total
+Dropped 68 nodes (cum <= 0.14s)
+Showing top 6 nodes out of 9
       flat  flat%   sum%        cum   cum%
-  504.43us 55.37% 55.37%   504.43us 55.37%  runtime.unlock (inline)
-  406.61us 44.63%   100%   406.61us 44.63%  sync.(*Mutex).Unlock (inline)
+    27.24s   100%   100%     27.24s   100%  sync.(*Mutex).Unlock
+         0     0%   100%     27.24s   100%  github.com/bookstore-platform/faster.(*Ledger).Reserve
+         0     0%   100%     27.24s   100%  github.com/bookstore-platform/faster.(*Ledger).commit
 ```
 
-Step 9's mutex profile totalled `8.11hrs`, and this one totals `911.04us`.
-The lock is no longer a large cause of waiting. The same load now ends with
-no errors and a p99 of 4.1 ms.
+Step 9's mutex profile totalled `7.84hrs`, and this one totals `27.24s`. The
+waiting that is left is under `commit`: buyers queued for the shared `Sync`,
+which is the wait for the disk itself. The same load now ends with no errors
+and a p99 of 14.1 ms, inside the target.
 
 #### The host first (step 12)
 
@@ -994,26 +1094,31 @@ grep . /proc/pressure/cpu /proc/pressure/io /proc/pressure/memory
 
 ```
 4
- 21:32:07 up 16 min,  0 users,  load average: 1.13, 1.35, 0.93
+ 22:20:58 up 11 min,  0 users,  load average: 0.78, 0.92, 0.73
 procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------
  r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu
- 9  1      0 10596760 144820 4667416    0    0   985  9475 11578   50 12  5 81  2  0  0
-# ...
-Mem:           15982        1433       10242          50        4702       14548
+11  0      0 10596476 143320 4667640    0    0  1407 11803 14510   61 17  6 75  2  0  0
+ 0  0      0 10579424 143320 4668332    0    0     0  5416 28188 56139 19 13 68  1  0  0
+ 0  0      0 10553468 143320 4669108    0    0     0  5420 28734 56719 19 12 68  1  0  0
+ 8  0      0 10513148 143320 4669980    0    0     0  5540 27906 54073 19 13 68  1  0  0
+               total        used        free      shared  buff/cache   available
+Mem:           15982        1409       10266          49        4700       14572
 Swap:           3071           0        3071
-/proc/pressure/cpu:some avg10=7.08 avg60=4.64 avg300=4.87 total=54256312
+/proc/pressure/cpu:some avg10=7.49 avg60=4.33 avg300=4.72 total=50466370
 /proc/pressure/cpu:full avg10=0.00 avg60=0.00 avg300=0.00 total=0
-/proc/pressure/io:some avg10=3.75 avg60=4.45 avg300=4.26 total=42760519
-/proc/pressure/io:full avg10=3.04 avg60=3.71 avg300=3.41 total=37363929
-/proc/pressure/memory:some avg10=0.00 avg60=0.00 avg300=0.00 total=3
-/proc/pressure/memory:full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+/proc/pressure/io:some avg10=2.58 avg60=2.42 avg300=1.87 total=22350550
+/proc/pressure/io:full avg10=1.47 avg60=1.67 avg300=1.28 total=18203871
+/proc/pressure/memory:some avg10=0.00 avg60=0.00 avg300=0.00 total=6
+/proc/pressure/memory:full avg10=0.00 avg60=0.00 avg300=0.00 total=6
 ```
 
-Memory was not short: 10242 MiB free and no swap in use. The run queue reached
-9 at the first sample. Both `some` and `full` for I/O are above zero, so tasks
-waited on I/O. CPU `some` averages 7.08 over ten seconds, and CPU was 60 to 81
-percent idle in the `vmstat` rows. Read these before a profiler, because they
-show whether the host is the limit. [Chapter 19.02][c1902] explains the files.
+Memory was not short: 14572 MiB available and no swap in use. The first
+`vmstat` row is an average since boot, except for the process and memory
+columns, so skip its CPU figures. The next three rows show 68 percent idle. The
+run queue column reads 11 at the first sample, then 0, 0 and 8. Both `some` and
+`full` for I/O are above zero, so tasks waited on I/O. CPU `some` averages 7.49
+over ten seconds. Read these before a profiler, because they show whether the
+host is the limit. [Chapter 19.02][c1902] explains the files.
 
 #### One CPU profile with perf (steps 13 to 13c)
 
@@ -1036,16 +1141,17 @@ sudo perf stat -e cycles,instructions,task-clock -p "$(hostpid)" -- sleep 2 2>&1
 ```
 perf version 7.0.14
 4
-breakpoint kprobe msr power software tracepoint uprobe 
-   <not supported>      cycles                                                                
-   <not supported>      instructions                                                          
-           1062.96 msec task-clock                                                            
+breakpoint kprobe msr power software tracepoint uprobe
+   <not supported>      cycles
+   <not supported>      instructions
+            973.18 msec task-clock
 ```
 
 The runner has no hardware counters, so `cycles` and `instructions` are not
 supported, and the profile below samples the software event `cpu-clock`. The
 [perf security notes][perf-sec] describe what `perf_event_paranoid`
-controls.
+controls. Level 4 is Ubuntu's own and refuses all unprivileged use. The
+upstream levels stop at 2.
 
 Without privilege the kernel refuses. Step 13b shows that on purpose. The
 first two lines of the warning concern build IDs, so they are skipped.
@@ -1075,9 +1181,9 @@ sudo perf report -i "$work/perf.data" --no-children -g none --sort sym 2>/dev/nu
 
 ```
 # ...
-    10.10%  [.] runtime.tryDeferToSpanScan
+     9.07%  [.] runtime.tryDeferToSpanScan
 # ...
-     2.22%  [.] reflect.Value.assignTo
+     2.77%  [.] reflect.Value.Elem
 # ...
 ```
 
@@ -1091,13 +1197,13 @@ sudo perf report -i "$work/perf.data" --children -g none --sort sym 2>/dev/null 
 <!-- gate: output -->
 
 ```
-    72.91%     0.00%  [.] github.com/bookstore-platform/faster.SummaryHandler.func1
-    70.44%     0.25%  [.] github.com/bookstore-platform/faster.SummaryMaps
-    14.04%     0.00%  [.] runtime.gcBgMarkWorker
+    75.57%     0.00%  [.] github.com/bookstore-platform/faster.SummaryHandler.func1
+    71.54%     0.50%  [.] github.com/bookstore-platform/faster.SummaryMaps
+    11.59%     0.00%  [.] runtime.gcBgMarkWorker
 ```
 
-`SummaryMaps` accounts for 70% of the samples once its callees are counted,
-and the garbage collector's mark worker for 14%. The symbols resolve for the
+`SummaryMaps` accounts for 72% of the samples once its callees are counted,
+and the garbage collector's mark worker for 12%. The symbols resolve for the
 containerised Go binary. This is a second finding, about the summary
 endpoint, not the reservation path.
 
@@ -1138,17 +1244,17 @@ sudo bpftrace --no-warnings "$SRC/bpf/fsync.bt" "$(hostpid)" 8
 ```
 Attached 4 probes
 # ...
-@calls: 21017
+@calls: 23001
 @fsync_us:
 # ...
-[256, 512)         20824 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
+[256, 512)         22889 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
 # ...
-@waited_us: 7468203
+@waited_us: 7416695
 # ...
-closed c=64    ok=33081 errors=0 rps=2065 ms: mean=31.0 p50=24.0 p99=214.0 p99.9=401.7 max=453.1
+closed c=64    ok=41625 errors=0 rps=2598 ms: mean=24.6 p50=22.2 p99=116.1 p99.9=153.6 max=169.3
 ```
 
-With `global`, 21,017 `fsync` calls took 7.47 seconds of an 8 second window.
+With `global`, 23,001 `fsync` calls took 7.42 seconds of an 8 second window.
 One lock means the calls cannot overlap, so for most of the window the server
 was waiting on the disk with the lock held.
 
@@ -1159,20 +1265,22 @@ The same command, run with `-ledger narrow` set on the server, gives:
 ```
 Attached 4 probes
 # ...
-@calls: 69765
+@calls: 13303
 @fsync_us:
 # ...
-[256, 512)         34342 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
+[256, 512)         10390 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
 # ...
-@waited_us: 22540054
+@waited_us: 5515331
 # ...
-closed c=64    ok=118667 errors=0 rps=7411 ms: mean=8.6 p50=6.7 p99=25.9 p99.9=35.4 max=89.6
+closed c=64    ok=431805 errors=0 rps=26986 ms: mean=2.4 p50=2.2 p99=5.1 p99.9=8.0 max=17.5
 ```
 
-With `narrow`, 69,765 calls waited a summed 22.5 seconds. That is more than
-the 8 second window, because the calls overlap once the lock is released.
-Throughput is the figure that matters: 7,411 requests per second against
-2,065, from the same host and the same load. This is one run of each.
+With `narrow` there are fewer calls, 13,303, and they took 5.52 seconds. They
+still cannot overlap, because `commit` runs one `Sync` at a time, but each one
+now covers many buyers: at 26986 requests a second, that is about 16
+reservations for each `fsync`. Throughput is the figure that matters: 26,986
+requests per second against 2,598, from the same host and the same load. This
+is one run of each.
 
 #### What observing from outside costs
 
@@ -1189,7 +1297,8 @@ These are access decisions. The node's operators should hold them, for a
 limited time, while they investigate that node. Application teams and
 workload Pods should not. A Pod with `CAP_SYS_PTRACE` could read the memory
 of the processes it can reach. The [baseline][baseline] prevents that by
-dropping every capability.
+dropping every capability. The capability is not the only control: see the
+note on Yama in [Production notes](#production-notes).
 
 On macOS, steps 12 to 14 skip, because they need a Linux host. In a separate
 trial that is not in the transcript, a privileged `debian:trixie-slim`
@@ -1201,10 +1310,13 @@ container is not a form to use on a shared node.
 ### A Python handler that blocks its event loop (steps 15 to 17)
 
 The scoring service is an asyncio server. Two endpoints share one event
-loop: `score`, which computes a reference score for each request, and
+loop: `score`, which scores a batch of rows against reference data, and
 `healthz`, which does no scoring at all. A health check should answer in a
 few milliseconds whatever the scoring endpoint is doing. Step 15 measures
 whether it does.
+
+The target for this section: `healthz` has a p99 under 10 ms at 50 requests a
+second while `score` receives 15 a second.
 
 Predict first: what p99 will `healthz` show while `score` is being served?
 
@@ -1219,21 +1331,21 @@ py_load
 <!-- gate: output -->
 ```
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=53.7 p50=53.5 p99=57.2 p99.9=76.8 max=76.8
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=23.2 p50=20.5 p99=52.6 p99.9=53.1 max=53.1
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=52.0 p50=51.7 p99=60.2 p99.9=71.6 max=71.6
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=21.2 p50=18.1 p99=50.0 p99.9=57.9 max=57.9
 ```
 
-The p50 of `score` is about 53 ms (53.5 ms in this run). The p99 of
-`healthz` is 52.6 ms. The health check does no scoring, yet it waits about as
-long as a scoring request does. The cause is the event loop. asyncio runs
-every coroutine on one thread. A handler that does CPU-bound work holds that
-thread, so no other callback runs until the work returns. The asyncio
-development guide says that blocking or CPU-bound code must not run on the
-event loop: [asyncio development][asyncio-dev].
+The p50 of `score` is about 52 ms (51.7 ms in this run). The p99 of
+`healthz` is 50.0 ms, five times the target. The health check does no scoring,
+yet it waits about as long as a scoring request does. The cause is the event
+loop. asyncio runs every coroutine on one thread. A handler that does CPU-bound
+work holds that thread, so no other callback runs until the work returns. The
+asyncio development guide says that blocking or CPU-bound code must not run on
+the event loop: [asyncio development][asyncio-dev].
 
 Do not expect debug mode to find this one. In debug mode asyncio logs
 callbacks that run longer than `loop.slow_callback_duration`, 100 ms by
-default, and the stall here is about 53 ms. The lab did not run debug mode.
+default, and the stall here is about 52 ms. The lab did not run debug mode.
 
 #### Profile one batch with cProfile (step 16)
 
@@ -1254,22 +1366,22 @@ The lab script sets `HARD` and `PYIMG`. The output:
 <!-- gate: output -->
 ```
 -841.873672
-         4009305 function calls (4001695 primitive calls) in 2.464 seconds
+         4009305 function calls (4001695 primitive calls) in 2.414 seconds
 
    Ordered by: internal time
 
    ncalls  tottime  percall  cumtime  percall filename:lineno(function)
-     3003    0.856    0.000    2.087    0.001 statistics.py:1512(_ss)
-  1501500    0.415    0.000    0.415    0.000 {method 'as_integer_ratio' of 'float' objects}
-  1501500    0.364    0.000    0.779    0.000 statistics.py:1598(_exact_ratio)
-       71    0.244    0.003    0.244    0.003 {built-in method builtins.compile}
-   210210    0.081    0.000    0.081    0.000 {built-in method math.integer.gcd}
-    78078    0.075    0.000    0.117    0.000 fractions.py:206(__new__)
-    60060    0.074    0.000    0.152    0.000 fractions.py:794(_add)
+     3003    0.851    0.000    2.060    0.001 statistics.py:1512(_ss)
+  1501500    0.407    0.000    0.407    0.000 {method 'as_integer_ratio' of 'float' objects}
+  1501500    0.357    0.000    0.764    0.000 statistics.py:1598(_exact_ratio)
+       71    0.228    0.003    0.228    0.003 {built-in method builtins.compile}
+   210210    0.079    0.000    0.079    0.000 {built-in method math.integer.gcd}
+    78078    0.074    0.000    0.116    0.000 fractions.py:206(__new__)
+    60060    0.073    0.000    0.150    0.000 fractions.py:794(_add)
 ```
 
-The top rows name the cost. `statistics._ss` has 2.087 s of cumulative time
-out of a 2.464 s run. `statistics._exact_ratio` is called 1501500 times, and
+The top rows name the cost. `statistics._ss` has 2.060 s of cumulative time
+out of a 2.414 s run. `statistics._exact_ratio` is called 1501500 times, and
 the float-to-ratio conversion behind it takes a similar count. Most of the
 handler's time goes to exact rational arithmetic in the statistics module.
 
@@ -1325,30 +1437,30 @@ docker run --rm "${PY_PROFILER[@]}" --user 0:0 --cap-add SYS_PTRACE "$PYIMG" pyt
 ```
 Captured 8000 samples in 8.00 seconds
 Sample rate: 1000.00 samples/sec
-Error rate: 16.25
+Error rate: 14.91
 Profile Stats:
        nsamples   sample%   tottime (s)    cumul%   cumtime (s)  filename:lineno(function)
-      1565/1844      31.1         1.565      36.6         1.844  statistics.py:1533(_ss)
-      1458/1463      29.0         1.458      29.1         1.463  statistics.py:1536(_ss)
-        843/846      16.7         0.843      16.8         0.846  statistics.py:1535(_ss)
-        274/274       5.4         0.274       5.4         0.274  statistics.py:1608(_exact_ratio)
-        172/264       3.4         0.172       5.2         0.264  statistics.py:1548(_ss)
-        172/172       3.4         0.172       3.4         0.172  statistics.py:1534(_ss)
-       101/4966       2.0         0.101      98.6         4.966  statistics.py:642(pstdev)
-         86/211       1.7         0.086       4.2         0.211  fractions.py:699(Fraction._operator_fallbacks.<locals>.forward)
-         76/196       1.5         0.076       3.9         0.196  statistics.py:1549(_ss)
-          42/42       0.8         0.042       0.8         0.042  fractions.py:803(Fraction._add)
-        24/4993       0.5         0.024      99.1         4.993  app.py:30(score_before)
-          19/19       0.4         0.019       0.4         0.019  fractions.py:798(Fraction._add)
-          18/21       0.4         0.018       0.4         0.021  fractions.py:805(Fraction._add)
-          13/13       0.3         0.013       0.3         0.013  fractions.py:802(Fraction._add)
-          13/22       0.3         0.013       0.4         0.022  <unknown file>:0(<unknown function>)
+      1840/2158      35.8         1.840      42.0         2.158  statistics.py:1533(_ss)
+      1277/1283      24.8         1.277      24.9         1.283  statistics.py:1536(_ss)
+        917/923      17.8         0.917      17.9         0.923  statistics.py:1535(_ss)
+        318/318       6.2         0.318       6.2         0.318  statistics.py:1608(_exact_ratio)
+        165/233       3.2         0.165       4.5         0.233  statistics.py:1548(_ss)
+        143/143       2.8         0.143       2.8         0.143  statistics.py:1534(_ss)
+       100/5101       1.9         0.100      99.2         5.101  statistics.py:642(pstdev)
+         92/185       1.8         0.092       3.6         0.185  statistics.py:1549(_ss)
+         68/144       1.3         0.068       2.8         0.144  fractions.py:699(Fraction._operator_fallbacks.<locals>.forward)
+          17/18       0.3         0.017       0.3         0.018  fractions.py:805(Fraction._add)
+        16/5117       0.3         0.016      99.5         5.117  app.py:30(score_before)
+          16/48       0.3         0.016       0.9         0.048  statistics.py:1552(_ss)
+          15/23       0.3         0.015       0.4         0.023  <unknown file>:0(<unknown function>)
+          14/14       0.3         0.014       0.3         0.014  fractions.py:803(Fraction._add)
+          14/14       0.3         0.014       0.3         0.014  fractions.py:802(Fraction._add)
 ```
 
-The attach works now. The tool also reports an error rate of 16.25, so read
+The attach works now. The tool also reports an error rate of 14.91, so read
 the shares as approximate. Most of the samples sit in `statistics._ss` and
 `statistics._exact_ratio`, and the cumulative time of
-`app.py:30(score_before)` is 4.993 s of the 8 s sampled.
+`app.py:30(score_before)` is 5.117 s of the 8 s sampled.
 
 This is the dangerous form, and the reason matters. `CAP_SYS_PTRACE` lets a
 process trace other processes and read and write their memory
@@ -1366,8 +1478,9 @@ namespace with a workload, and remove the container when the run ends.
 Predict first: the scoring endpoint gets faster. What happens to `healthz`,
 which did not change?
 
-Step 17 makes one change. The scorer used to compute the reference statistics
-on every request. Now it computes them once and reuses the result. A test
+Step 17 makes one change. The scorer used to compute the mean and deviation of
+the reference data for every feature of every row, 150 times for a 50-row
+request. Now it computes them once, at start. A test
 holds the scores equal, so the new scorer returns the same numbers as the old
 one. The change is measured in three interleaved runs: the old scorer, then
 the new one, three times over.
@@ -1380,39 +1493,40 @@ py_load
 ```
 run 1, SCORER=before
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=53.5 p50=53.4 p99=56.8 p99.9=75.1 max=75.1
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=21.4 p50=17.8 p99=50.4 p99.9=50.8 max=50.8
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=52.2 p50=51.7 p99=61.6 p99.9=74.4 max=74.4
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=22.3 p50=20.5 p99=51.9 p99.9=60.0 max=60.0
 
 run 1, SCORER=after
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=1.0 p50=0.9 p99=1.7 p99.9=2.2 max=2.2
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=0.9 p50=0.9 p99=1.5 p99.9=5.7 max=5.7
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=0.9 p50=1.0 p99=1.4 p99.9=3.1 max=3.1
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=0.8 p50=0.8 p99=1.4 p99.9=1.6 max=1.6
 
 run 2, SCORER=before
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=53.7 p50=53.5 p99=55.7 p99.9=77.4 max=77.4
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=20.6 p50=16.3 p99=49.3 p99.9=49.6 max=49.6
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=52.2 p50=51.9 p99=55.5 p99.9=76.5 max=76.5
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=21.1 p50=19.0 p99=52.3 p99.9=52.7 max=52.7
 
 run 2, SCORER=after
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=2.3 max=2.3
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=1.0 p50=0.9 p99=1.5 p99.9=5.1 max=5.1
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=3.0 max=3.0
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=0.8 p50=0.8 p99=1.4 p99.9=1.6 max=1.6
 
 run 3, SCORER=before
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=53.8 p50=53.6 p99=56.2 p99.9=84.5 max=84.5
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=22.5 p50=19.8 p99=51.6 p99.9=52.2 max=52.2
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=52.4 p50=51.8 p99=62.1 p99.9=78.1 max=78.1
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=22.2 p50=19.0 p99=52.5 p99.9=56.8 max=56.8
 
 run 3, SCORER=after
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=1.0 p50=1.1 p99=1.8 p99.9=2.5 max=2.5
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=0.9 p50=1.0 p99=1.5 p99.9=2.2 max=2.2
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=0.9 p50=0.9 p99=1.4 p99.9=2.7 max=2.7
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=0.8 p50=0.8 p99=1.3 p99.9=2.6 max=2.6
 ```
 
-The p99 of `score` falls from about 56 ms to about 1.7 ms. Across the three
-runs it was 55.7 to 56.8 ms before and 1.6 to 1.8 ms after. The p99 of
-`healthz` falls from about 50 ms to 1.5 ms. The health check recovers because
-the loop no longer waits behind the scoring work.
+The p99 of `score` falls from between 55.5 and 62.1 ms across the three runs
+to between 1.4 and 1.6 ms. The p99 of `healthz` falls from between 51.9 and
+52.5 ms to between 1.3 and 1.4 ms. The target of 10 ms was missed before and is
+met after. The health check recovers because the loop no longer waits behind
+the scoring work.
 
 `run_in_executor` is the other option. The asyncio guide describes it as a way
 to move blocking work off the loop: [asyncio development][asyncio-dev]. It
@@ -1422,8 +1536,10 @@ was not run here, so this chapter reports no numbers for it.
 
 A gain that nothing checks is lost at the next change. Step 18 locks it in
 with [`regress_test.go`][regress], and sets the two kinds of limit
-differently. A count limit is exact. A time limit is wide. The budget is 20
-allocations per response, and the new code makes 5. The time limit is 2 ms,
+differently. A count limit sits at the measured value, because load does not
+move it. A time limit is wide. The budget is 5 allocations per response, which
+is what the new code makes with the Go version in the Dockerfile. A new Go
+version can change the count, so update both together. The time limit is 2 ms,
 on the best of 20 calls.
 
 Predict first: run the same gate on the old code. Which of the two tests
@@ -1436,10 +1552,10 @@ offline 'PERF_TIME=1 faster.test -test.v -test.run "Budget|Limit" -impl=structs'
 <!-- gate: output -->
 ```
 === RUN   TestSummaryAllocationBudget
-    regress_test.go:24: 5 allocations per response, budget 20
+    regress_test.go:26: 5 allocations per response, budget 5
 --- PASS: TestSummaryAllocationBudget (0.01s)
 === RUN   TestSummaryTimeLimit
-    regress_test.go:46: best of 20 took 133.625µs, limit 2ms
+    regress_test.go:48: best of 20 took 131.069µs, limit 2ms
 --- PASS: TestSummaryTimeLimit (0.00s)
 PASS
 ```
@@ -1453,22 +1569,27 @@ offline 'PERF_TIME=1 faster.test -test.v -test.run "Budget|Limit" -impl=maps'; e
 <!-- gate: output -->
 ```
 === RUN   TestSummaryAllocationBudget
-    regress_test.go:22: 12027 allocations per response, budget 20
+    regress_test.go:24: 12027 allocations per response, budget 5
 --- FAIL: TestSummaryAllocationBudget (0.07s)
 === RUN   TestSummaryTimeLimit
-    regress_test.go:46: best of 20 took 937.386µs, limit 2ms
+    regress_test.go:48: best of 20 took 900.086µs, limit 2ms
 --- PASS: TestSummaryTimeLimit (0.02s)
 FAIL
 exit=1
 ```
 
 The allocation budget catches the old code at once: 12027 allocations against
-a budget of 20. The time limit does not. The old code's best run took
-937.386 µs, under the 2 ms limit. A wide time limit catches only large
+a budget of 5. The time limit does not. The old code's best run took
+900.086 µs, under the 2 ms limit. A wide time limit catches only large
 regressions, and a tight one would fail for reasons that have nothing to do
 with the code. A count does not move with the load on the machine, so counts
 do the real work. A count of work done serves the same way: the exercise at
 the end limits the number of writes.
+
+The lock, the scorer and the load client's clock are held by work-count tests
+that run when the images are built: a second buyer must be able to write while
+a `Sync` waits, the new scorer must not call `pstdev`, and a client that is
+made late must report the delay.
 
 The lab runs this gate in a container. It did not set up a CI workflow, so
 these are the parts of one, not a tested pipeline. The gate needs no cluster:
@@ -1492,7 +1613,9 @@ recovery, PostgreSQL opens and syncs every file in the data directory
 read-write copies the whole file up. So the writable layer came to about the
 size of the database. A control run with `syncfs` finished with a 16 KiB
 writable layer. `syncfs` is Linux only and needs PostgreSQL 14 or later, and
-on kernels before 5.8 it can miss I/O errors.
+on kernels before 5.8 it can miss I/O errors. With `syncfs` in place the same
+script gave a p50 of 1.90 s at 1 GiB and 1.89 s at 5 GiB, again 5 runs each:
+the time no longer grows with the data.
 
 A CPU profile would not have been the place to look. The time went into file
 operations. Two measurements pinned the cause: the size of the writable layer
@@ -1511,9 +1634,9 @@ cat /proc/pressure/memory 2>/dev/null
 <!-- gate: output -->
 ```
 # ...
-p20-05-py cpu=0.00% mem=18.93MiB / 256MiB
-p20-05-srv cpu=54.28% mem=79.12MiB / 512MiB
-p20-05-srv memory peak over the run: 382 MiB
+p20-05-py cpu=0.00% mem=18.95MiB / 256MiB
+p20-05-srv cpu=50.54% mem=79.55MiB / 512MiB
+p20-05-srv memory peak over the run: 381 MiB
 p20-05-py memory peak over the run: 35 MiB
 ```
 
@@ -1521,13 +1644,13 @@ p20-05-py memory peak over the run: 35 MiB
 ```
 p20-05-py 183MB
 p20-05-faster 1.77GB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3737
-full avg10=0.00 avg60=0.00 avg300=0.00 total=3643
+some avg10=0.00 avg60=0.00 avg300=0.00 total=75
+full avg10=0.00 avg60=0.00 avg300=0.00 total=60
 
-finished after 868 s
+finished after 879 s
 ```
 
-The Go server peaked at 382 MiB and the scoring service at 35 MiB. The line
+The Go server peaked at 381 MiB and the scoring service at 35 MiB. The line
 left out is a load generator that was still running. Memory pressure stayed
 near zero: every `avg10`, `avg60` and `avg300` figure was 0.00.
 
@@ -1593,7 +1716,12 @@ cannot discard the work being timed: [testing.B.Loop][b-loop].
 
 - **Keep the refusal.** The profiler refused the same-user attach in step 16b.
   Do not grant `CAP_SYS_PTRACE` to a container that shares a process namespace
-  with a workload, and delete any debug container when its run ends.
+  with a workload, and delete any debug container when its run ends. Check
+  `/proc/sys/kernel/yama/ptrace_scope` on your nodes, because the step 16b
+  refusal depends on it. At 0, a container that runs as the same user and
+  shares the process namespace needs no capability to read the service's
+  memory. So also avoid `shareProcessNamespace`, and give each workload its own
+  UID.
 - **Bind debug listeners to loopback.** A listener your own service opens is
   yours to bind. The lab's server puts pprof on `127.0.0.1`. It serves its
   GC counters at `/debug/runtime` on the service port, which is a lab
@@ -1624,11 +1752,11 @@ Secure forms only.
 | Sample a running Python service | `profiling.sampling`; needs ptrace rights, so keep it short |
 | Host CPU profile | `sudo perf record -e cpu-clock -F 99 -g -p PID`, by the node's operators |
 | Time a system call | A read-only `bpftrace` script on one PID |
-| Gate a gain in CI | Exact count budget, wide time limit |
+| Gate a gain in CI | Close count budget, wide time limit |
 
 ## Test your understanding
 
-1. The `healthz` endpoint does no scoring, but its p99 was 52.6 ms. What
+1. The `healthz` endpoint does no scoring, but its p99 was 50.0 ms. What
    causes that, and where in the code would you look first?
 2. Debug mode is on in staging and logs nothing for the scoring handler. Why,
    and what should the alert watch instead?
@@ -1643,15 +1771,15 @@ Answers:
 
 1. A CPU-bound handler holds the one event loop thread, so the health check
    waits behind it. Look for work that runs without an `await`.
-2. The stall is about 53 ms, under the 100 ms debug threshold. Alert on the
+2. The stall is about 52 ms, under the 100 ms debug threshold. Alert on the
    handler's p99 instead.
 3. It can read the service's memory, which may hold request data and loaded
    credentials, and it can write that memory to change what the service does.
    `CAP_SYS_PTRACE` allows both: [capabilities(7)][caps].
 4. The tracing profiler adds overhead to every call, so its timings do not
    match the timed run.
-5. A wide time limit catches only large regressions. A count limit is exact
-   and catches small ones.
+5. A wide time limit catches only large regressions. A count limit does not
+   move with load, so it can be set close enough to catch small ones.
 
 ## Further reading
 
@@ -1699,12 +1827,12 @@ bash "$SRC/rebuild/check.sh"; echo "exit=$?"
 ```
 --- PASS: TestOutputUnchanged (0.00s)
 --- PASS: TestErrorsAreReturned (0.00s)
-    export_test.go:77: 10000 rows: 40000 writes to the destination, 25.6ms into a file
+    export_test.go:77: 10000 rows: 40000 writes to the destination, 24.8ms into a file
     export_test.go:79: target: at most 100 writes to the destination, got 40000
-    export_test.go:82: target: at most 10ms, took 25.587627ms
+    export_test.go:82: target: at most 10ms, took 24.763558ms
 --- FAIL: TestTarget (0.03s)
 FAIL
-FAIL    rebuild 0.036s
+FAIL    rebuild 0.035s
 FAIL
 exit=1
 ```
@@ -1731,12 +1859,13 @@ The sealed answer passed in the recorded run. It is base64 encoded under
 [app]: ../examples/services/faster/py/app.py
 [regress]: ../examples/services/faster/regress_test.go
 [export]: ../examples/services/faster/rebuild/export.go
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51440867704
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51449849211
 [b-loop]: https://pkg.go.dev/testing#B.Loop
 [go126]: https://go.dev/doc/go1.26
 [go127]: https://go.dev/doc/go1.27
 [gcguide]: https://go.dev/doc/gc-guide
 [benchstat]: https://pkg.go.dev/golang.org/x/perf/cmd/benchstat
+[vfs-err]: https://www.kernel.org/doc/html/latest/filesystems/vfs.html#handling-errors-during-writeback
 [rt-mutex]: https://pkg.go.dev/runtime#SetMutexProfileFraction
 [rt-pprof]: https://pkg.go.dev/runtime/pprof
 [rt-trace]: https://pkg.go.dev/runtime/trace#FlightRecorder

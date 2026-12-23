@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type memJournal struct {
@@ -54,8 +55,8 @@ func TestReserveNeverOversells(t *testing.T) {
 			wg.Wait()
 			n := 0
 			sold.Range(func(any, any) bool { n++; return true })
-			if lines := strings.Count(j.buf.String(), "\n"); n != 100 || lines != 100 || j.syncs != 100 {
-				t.Fatalf("sold %d, journal lines %d, syncs %d; want 100 each", n, lines, j.syncs)
+			if lines := strings.Count(j.buf.String(), "\n"); n != 100 || lines != 100 || j.syncs > 100 {
+				t.Fatalf("sold %d, journal lines %d, syncs %d; want 100, 100 and at most 100", n, lines, j.syncs)
 			}
 		})
 	}
@@ -70,6 +71,91 @@ func TestReserveStopsAfterAFailedSync(t *testing.T) {
 	j.fail = false
 	if _, err := l.Reserve(SKU(0), 1); err == nil {
 		t.Fatal("sold again after a failed sync")
+	}
+}
+
+// failOnce is a journal that behaves as Linux does: the first Sync reports the
+// lost write, and a later one on the same open file returns nil.
+type failOnce struct {
+	mu      sync.Mutex
+	syncs   int
+	inside  chan struct{} // receives when a Sync starts
+	release chan struct{}
+}
+
+func (j *failOnce) Write(p []byte) (int, error) { return len(p), nil }
+
+func (j *failOnce) Sync() error {
+	j.mu.Lock()
+	j.syncs++
+	first := j.syncs == 1
+	j.mu.Unlock()
+	j.inside <- struct{}{}
+	<-j.release
+	if first {
+		return errors.New("EIO")
+	}
+	return nil
+}
+
+// A second buyer arrives while the first one's Sync is failing. Its line may
+// be among the lost ones, so it must not be told the sale is durable.
+func TestFailedSyncReachesEveryBuyer(t *testing.T) {
+	for _, mode := range []Mode{Global, Narrow, Sharded} {
+		j := &failOnce{inside: make(chan struct{}, 2), release: make(chan struct{})}
+		l, _ := NewLedger(mode, j, 1, 10)
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		wg.Go(func() { _, errs[0] = l.Reserve(SKU(0), 1) })
+		<-j.inside
+		wg.Go(func() { _, errs[1] = l.Reserve(SKU(0), 1) })
+		time.Sleep(50 * time.Millisecond) // let the second buyer queue
+		close(j.release)
+		wg.Wait()
+		if errs[0] == nil || errs[1] == nil {
+			t.Errorf("%s: confirmed after a failed sync: first=%v second=%v", mode, errs[0], errs[1])
+		}
+	}
+}
+
+// pairJournal's Sync succeeds only if a second line is written while it waits.
+type pairJournal struct {
+	mu     sync.Mutex
+	lines  int
+	second chan struct{}
+}
+
+func (j *pairJournal) Write(p []byte) (int, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.lines++; j.lines == 2 {
+		close(j.second)
+	}
+	return len(p), nil
+}
+
+func (j *pairJournal) Sync() error {
+	select {
+	case <-j.second:
+		return nil
+	case <-time.After(2 * time.Second):
+		return errors.New("nobody could write while this sync waited")
+	}
+}
+
+// Holding the lock across Sync again fails this test.
+func TestOthersWriteDuringASync(t *testing.T) {
+	for _, mode := range []Mode{Narrow, Sharded} {
+		l, _ := NewLedger(mode, &pairJournal{second: make(chan struct{})}, 1, 10)
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() {
+				if _, err := l.Reserve(SKU(0), 1); err != nil {
+					t.Errorf("%s: %v", mode, err)
+				}
+			})
+		}
+		wg.Wait()
 	}
 }
 

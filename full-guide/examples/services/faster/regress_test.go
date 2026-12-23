@@ -17,7 +17,9 @@ func TestSummaryAllocationBudget(t *testing.T) {
 	orders := NewStore(1, 200).Orders(1)
 	f := summaryImpl(t)
 	got := testing.AllocsPerRun(50, func() { _, _ = f(1, orders) })
-	const budget = 20 // per 200-order response; the map version needs thousands
+	// Per 200-order response. Measured with the Go version in the Dockerfile:
+	// update both together.
+	const budget = 5
 	if got > budget {
 		t.Fatalf("%.0f allocations per response, budget %d", got, budget)
 	}

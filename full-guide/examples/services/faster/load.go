@@ -22,6 +22,8 @@ type LoadConfig struct {
 	Workers  int
 	Rate     int // requests per second
 	Duration time.Duration
+
+	sleep func(time.Duration) // tests replace it; nil means time.Sleep
 }
 
 // LoadResult holds one latency per successful request, sorted.
@@ -71,13 +73,17 @@ func Load(ctx context.Context, cfg LoadConfig) LoadResult {
 			})
 		}
 	} else {
+		sleep := cfg.sleep
+		if sleep == nil {
+			sleep = time.Sleep
+		}
 		interval := time.Second / time.Duration(cfg.Rate)
 		slots := make(chan struct{}, maxInFlight)
 		for n := 0; time.Duration(n)*interval < cfg.Duration && ctx.Err() == nil; n++ {
 			// The latency clock starts when the request was due, not when it
 			// was sent. A client that falls behind must not hide the delay.
 			due := start.Add(time.Duration(n) * interval)
-			time.Sleep(time.Until(due))
+			sleep(time.Until(due))
 			select {
 			case slots <- struct{}{}:
 				wg.Go(func() {

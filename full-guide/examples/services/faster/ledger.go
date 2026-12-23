@@ -43,6 +43,10 @@ type Ledger struct {
 	locks   [shards]sync.Mutex
 	stock   map[string]*int // the map never changes after NewLedger; the ints do
 	broken  atomic.Bool
+
+	written  atomic.Uint64 // journal lines written so far
+	commitMu sync.Mutex    // one Sync at a time
+	synced   uint64        // lines known to be on disk; guarded by commitMu
 }
 
 // SKU is the name of title n.
@@ -82,7 +86,7 @@ func (l *Ledger) Reserve(sku string, qty int) (int, error) {
 
 	mu := l.lock(sku)
 	mu.Lock()
-	left, err := l.take(stock, sku, qty)
+	left, line, err := l.take(stock, sku, qty)
 	if l.mode == Global {
 		// The lock covers the wait for the disk: every other buyer waits too.
 		defer mu.Unlock()
@@ -95,24 +99,47 @@ func (l *Ledger) Reserve(sku string, qty int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := l.journal.Sync(); err != nil {
-		// After a failed fsync the kernel may have dropped the data, so a
-		// retry proves nothing. Stop selling.
-		l.broken.Store(true)
-		return 0, fmt.Errorf("sync journal: %w", err)
+	if err := l.commit(line); err != nil {
+		return 0, err
 	}
 	return left, nil
 }
 
-// take runs under the lock of sku.
-func (l *Ledger) take(stock *int, sku string, qty int) (int, error) {
+// take runs under the lock of sku. It returns the stock left and the number of
+// the journal line it wrote.
+func (l *Ledger) take(stock *int, sku string, qty int) (left int, line uint64, err error) {
+	if l.broken.Load() { // it may have failed while this buyer waited for the lock
+		return 0, 0, errBroken
+	}
 	if *stock < qty {
-		return 0, ErrSoldOut
+		return 0, 0, ErrSoldOut
 	}
 	if _, err := fmt.Fprintf(l.journal, "%s %d %d\n", sku, qty, *stock-qty); err != nil {
 		l.broken.Store(true)
-		return 0, fmt.Errorf("write journal: %w", err)
+		return 0, 0, fmt.Errorf("write journal: %w", err)
 	}
 	*stock -= qty
-	return *stock, nil
+	return *stock, l.written.Add(1), nil
+}
+
+// commit returns once the given line is on disk. One Sync runs at a time and
+// covers every line written before it started. Its error must reach all of
+// their buyers: Linux reports a failed writeback once per open file, and the
+// next fsync returns success.
+func (l *Ledger) commit(line uint64) error {
+	l.commitMu.Lock()
+	defer l.commitMu.Unlock()
+	if l.broken.Load() {
+		return errBroken
+	}
+	if l.synced >= line {
+		return nil
+	}
+	upTo := l.written.Load()
+	if err := l.journal.Sync(); err != nil {
+		l.broken.Store(true)
+		return fmt.Errorf("sync journal: %w", err)
+	}
+	l.synced = upTo
+	return nil
 }
