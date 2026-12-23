@@ -43,9 +43,9 @@ request that adds the chapter.
 - **[20.03 PostgreSQL for the person who writes the queries: plans, indexes,
   statistics and vacuum][ch2003].** Why a query is slow, and what to change in
   the query and in the schema.
-- **20.04 A streaming service with gRPC and client certificates.**
-  <!-- link-later: 20.04 --> A service that streams to its clients and knows
-  from their certificates who they are.
+- **[20.04 A streaming service with gRPC and client certificates][ch2004].** A
+  service that streams to its clients and knows from their certificates who
+  they are.
 - **20.05 Make it faster and prove it.** <!-- link-later: 20.05 --> Finding
   where the time goes, and showing with a repeatable measurement that a
   change helped.
@@ -99,5 +99,6 @@ programs they run on purpose.
 [ch1807]: ../18-devsecops-practice/07-api-security-and-dast.md
 [ch2002]: 02-writes-that-stay-correct.md
 [ch2003]: 03-postgresql-for-the-person-who-writes-the-queries.md
+[ch2004]: 04-a-streaming-service-with-grpc-and-client-certificates.md
 [ch2006]: 06-changing-and-reviewing-code-you-did-not-write.md
 [kind-config]: ../examples/security-lab/kind/cluster-restricted-default.yaml
