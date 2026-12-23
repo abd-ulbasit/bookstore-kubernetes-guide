@@ -1797,6 +1797,10 @@ rows, because each replayed insert hit the primary key and did nothing. The
 count of repeated deliveries changes from run to run, since it depends on what
 the killed consumer had not yet committed. The 2000 does not change.
 
+What the owner of a consumer does about lag, poison messages, dead letters and
+replay is in
+[20.07](../20-services-behind-the-platform/07-running-a-message-pipeline-from-the-consumer-side.md).
+
 The lab settings decide the duplicate count. The client commits once per
 fetched batch, after it has processed every record in it, at 5 ms per record.
 A force-deleted consumer's uncommitted batch is redelivered once its 6 s

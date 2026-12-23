@@ -84,7 +84,8 @@ trap cleanup EXIT
 LOCKED="--network $NET --read-only --cap-drop ALL --security-opt no-new-privileges --memory 128m --pids-limit 200"
 DBENV="-e PGHOST=$DB -e PGDATABASE=shop -e PGUSER=app -e PGPASSWORD"
 # client ARGS: one run of the program. consume NAME ARGS: a consumer left running.
-client() { docker run --rm $LOCKED $DBENV "$IMG" "$@" 2>&1; }
+# REPLAY_SOURCES: the only topics a replay may write to.
+client() { docker run --rm $LOCKED $DBENV -e REPLAY_SOURCES=poison,strict "$IMG" "$@" 2>&1; }
 consume() {
   local name=$1; shift
   docker rm -f "p20-07-$name" >/dev/null 2>&1

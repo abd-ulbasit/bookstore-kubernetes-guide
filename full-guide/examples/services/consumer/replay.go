@@ -16,10 +16,13 @@ import (
 // a second. It takes the letters that are there when it starts, so a message
 // that fails again is not replayed in a loop. With dryRun it only lists them.
 //
+// The topic a letter goes back to comes from a header, so only the topics in
+// sources are written to. Any other letter is reported and left where it is.
+//
 // Progress is kept as the offsets of a group of its own, committed after each
 // publish. A crash in between publishes one message twice, which the handler's
 // idempotency absorbs.
-func Replay(ctx context.Context, out io.Writer, brokers []string, dlq, group string, rate int, dryRun bool) error {
+func Replay(ctx context.Context, out io.Writer, brokers []string, dlq, group string, sources []string, rate int, dryRun bool) error {
 	client, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
 	if err != nil {
 		return err
@@ -36,12 +39,14 @@ func Replay(ctx context.Context, out io.Writer, brokers []string, dlq, group str
 	}
 	tick := time.NewTicker(time.Second / time.Duration(max(1, rate)))
 	defer tick.Stop()
-	n := 0
+	n, refused := 0, 0
 	for _, p := range slices.Sorted(maps.Keys(letters)) {
 		for _, r := range letters[p] {
-			to := header(r, "origin.topic")
-			if to == "" {
-				return fmt.Errorf("dead letter %d/%d does not say where it came from", p, r.Offset)
+			to, ok := target(r, sources)
+			if !ok {
+				fmt.Fprintf(out, "refused %s[%d]@%d: origin.topic %q is not a source topic\n", dlq, p, r.Offset, to)
+				refused++
+				continue
 			}
 			fmt.Fprintf(out, "key=%s class=%s from %s[%s]@%s\n", r.Key, header(r, "error.class"), to, header(r, "origin.partition"), header(r, "origin.offset"))
 			n++
@@ -68,5 +73,14 @@ func Replay(ctx context.Context, out io.Writer, brokers []string, dlq, group str
 	} else {
 		fmt.Fprintf(out, "replayed %d dead letters\n", n)
 	}
+	if refused > 0 {
+		return fmt.Errorf("refused %d dead letters", refused)
+	}
 	return nil
+}
+
+// target is the topic a dead letter may be replayed to, and whether it may.
+func target(r *kgo.Record, sources []string) (string, bool) {
+	to := header(r, "origin.topic")
+	return to, to != "" && slices.Contains(sources, to)
 }

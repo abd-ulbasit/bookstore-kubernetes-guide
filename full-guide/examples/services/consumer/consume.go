@@ -175,6 +175,7 @@ func (c consumer) ping(ctx context.Context) bool {
 // process takes one record as far as it can go. True means the offset may be
 // committed: the work is done, or the message is safely somewhere else.
 func (c consumer) process(ctx context.Context, r *kgo.Record) bool {
+	distrust(r, c.cfg.Retry.Topic)
 	if wait := time.Until(notBefore(r)); wait > 0 {
 		select {
 		case <-time.After(wait):

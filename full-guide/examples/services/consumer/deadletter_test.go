@@ -25,3 +25,27 @@ func TestDeadLetterKeepsMessageAndOriginOnly(t *testing.T) {
 		t.Fatalf("got %+v", again.Headers)
 	}
 }
+
+func TestForgedOriginOnTheSourceTopicIsIgnored(t *testing.T) {
+	r := &kgo.Record{Topic: "orders", Partition: 2, Offset: 41, Headers: []kgo.RecordHeader{
+		{Key: "origin.topic", Value: []byte("payouts")},
+		{Key: "origin.offset", Value: []byte("0")},
+		{Key: "retry.round", Value: []byte("99")},
+	}}
+	for _, retryTopic := range []string{"", "orders.retry"} {
+		distrust(r, retryTopic)
+		d := deadLetter("orders.dlq", r, "schema", 1)
+		if header(d, "origin.topic") != "orders" || header(d, "origin.offset") != "41" || header(d, "retry.round") != "" {
+			t.Fatalf("got %+v", d.Headers)
+		}
+	}
+}
+
+func TestReplayRefusesATopicThatIsNotASource(t *testing.T) {
+	for origin, want := range map[string]bool{"orders": true, "payouts": false, "": false} {
+		r := &kgo.Record{Headers: []kgo.RecordHeader{{Key: "origin.topic", Value: []byte(origin)}}}
+		if _, ok := target(r, []string{"orders", ""}); ok != want {
+			t.Errorf("origin %q: allowed = %v, want %v", origin, ok, want)
+		}
+	}
+}

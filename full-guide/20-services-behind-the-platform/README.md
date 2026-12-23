@@ -51,9 +51,9 @@ request that adds the chapter.
 - **[20.06 Changing and reviewing code you did not write][ch2006].** Reading
   an unfamiliar program, changing it safely and finding the faults in a
   change, whether a person or an agent wrote it.
-- **20.07 Running a message pipeline from the consumer side.**
-  <!-- link-later: 20.07 --> What the owner of a consumer handles when
-  messages back up or cannot be processed.
+- **[20.07 Running a message pipeline from the consumer side][ch2007].** What
+  the owner of a consumer handles when messages back up or cannot be
+  processed.
 
 ## The rules for this Part
 
@@ -101,4 +101,5 @@ programs they run on purpose.
 [ch2004]: 04-a-streaming-service-with-grpc-and-client-certificates.md
 [ch2005]: 05-make-it-faster-and-prove-it.md
 [ch2006]: 06-changing-and-reviewing-code-you-did-not-write.md
+[ch2007]: 07-running-a-message-pipeline-from-the-consumer-side.md
 [kind-config]: ../examples/security-lab/kind/cluster-restricted-default.yaml
