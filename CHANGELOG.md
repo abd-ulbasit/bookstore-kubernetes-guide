@@ -1238,7 +1238,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Chapters 12.03 and 12.16 said the `GenericWorkload` gate was enough for
   built-in gang scheduling on 1.37. The `scheduling.k8s.io/v1beta1` API group
   must be enabled too. Both chapters now also say what moved to beta in 1.38.
-- Appendix A, D and B said stable kuberc was only targeted for 1.38. It shipped
+- Appendix A and D said stable kuberc was only targeted for 1.38, and Appendix B
+  listed it as Beta. It shipped
   in 1.38 with `kubectl.config.k8s.io/v1`, and the older versions are
   deprecated.
 - Chapter 12.08 section 4 no longer says the Part 12 pieces ran as one
