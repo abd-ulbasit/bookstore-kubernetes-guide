@@ -607,3 +607,59 @@ $ kubectl delete ns p18-04-dd --ignore-not-found --wait=false
 namespace "p18-04-dd" deleted
 
 ## done
+
+# Steps 20a to 20c, recorded later by running
+# examples/security-lab/labs/18-04-mlflow-bump.sh on a GitHub Actions runner on
+# 2026-12-23. No cluster is involved. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51211765641
+# The steps above were recorded on the tracking service's requirements.txt at
+# MLflow 3.17.2, the file of commit f642abb0. These steps audit that file again
+# and the one that replaced it. pip-audit 2.10.1, from the lab's hashed
+# requirements. The script exited 0.
+## step 20a: the tracking requirements as recorded, read from git history
+$ pip-audit --version
+git -C "$REPO" show "${OLD_AT:0:8}:$REQ" >old.txt
+pip-audit -r old.txt --no-deps --disable-pip --progress-spinner off 2>&1 | grep -v '^WARNING'; echo "exit=${PIPESTATUS[0]}"
+pip-audit 2.10.1
+Found 4 known vulnerabilities in 4 packages
+Name          Version ID              Fix Versions
+------------- ------- --------------- ------------
+mlflow        3.17.2  CVE-2026-53995  3.18.0
+mlflow-skinny 3.17.2  CVE-2026-150441 3.18.0
+pillow        13.0.0  CVE-2026-137940
+sqlparse      0.6.0   CVE-2026-112307 0.6.1
+exit=1
+
+## step 20b: the tracking requirements in the tree
+$ diff <(grep '^mlflow' old.txt) <(grep '^mlflow' requirements.txt)
+1,3c1,3
+< mlflow==3.17.2
+< mlflow-skinny==3.17.2
+< mlflow-tracing==3.17.2
+---
+> mlflow==3.18.2
+> mlflow-skinny==3.18.2
+> mlflow-tracing==3.18.2
+
+$ pip-audit -r requirements.txt --no-deps --disable-pip --progress-spinner off 2>&1 | grep -v '^WARNING'; echo "exit=${PIPESTATUS[0]}"
+Found 1 known vulnerability in 1 package
+Name   Version ID              Fix Versions
+------ ------- --------------- ------------
+pillow 13.0.0  CVE-2026-137940
+exit=1
+
+## step 20c: accept the one finding that has no fix, until its registry entry expires
+$ awk -v id="$ACCEPTED" '$0 == "  - id: " id {p=1} p {print} p && /expired_at:/ {exit}' "$REPO/.trivyignore.yaml" | cut -c1-78
+  - id: CVE-2026-137940
+    paths:
+      - full-guide/examples/bookstore/ml/tracking/requirements.txt
+    statement: "No fixed release: on 2026-12-23 Pillow 13.0.0 was the newest v
+    expired_at: 2027-03-31
+
+$ [[ "$(date -u +%F)" < "$until" ]] && echo "accepted until $until"
+pip-audit -r requirements.txt --no-deps --disable-pip --progress-spinner off --ignore-vuln "$ACCEPTED" 2>&1 | grep -v '^WARNING'; echo "exit=${PIPESTATUS[0]}"
+accepted until 2027-03-31
+No known vulnerabilities found, 1 ignored
+exit=0
+
+## done

@@ -87,8 +87,19 @@ if [ "$(git -C "$REPO" rev-parse --is-shallow-repository 2>/dev/null)" != false 
 fi
 stored_date() { git -C "$HIST" log -1 --format=%cs -- "$1"; }
 D_CATALOG=$(stored_date full-guide/examples/bookstore/app/catalog/go.mod)
-D_TRACKING=$(stored_date full-guide/examples/bookstore/ml/tracking/requirements.txt)
+# The ML tracking requirements are read from the commit the chapter's run was
+# recorded on, not from the tree. The tree has since moved to an mlflow release
+# that fixes CVE-2026-53995 (labs/18-04-mlflow-bump.sh records that change), and
+# this lab needs the finding to work with. Everything else under $BOOK is a
+# copy of the tree as it is.
+TRACKING_REQ=full-guide/examples/bookstore/ml/tracking/requirements.txt
+TRACKING_AT=f642abb0df348f62dfb4547432a9826c972d4c52
+D_TRACKING=$(git -C "$HIST" log -1 --format=%cs "$TRACKING_AT" -- "$TRACKING_REQ")
 [ -n "$D_CATALOG" ] && [ -n "$D_TRACKING" ] || { echo "no git date for the SBOM inputs" >&2; exit 2; }
+rm -rf "$work/book" && cp -R "$BOOK" "$work/book" && BOOK="$work/book" || exit 1
+git -C "$HIST" show "$TRACKING_AT:$TRACKING_REQ" >"$BOOK/ml/tracking/requirements.txt" &&
+  grep -q '^mlflow==3\.17\.2$' "$BOOK/ml/tracking/requirements.txt" ||
+  { echo "cannot read the recorded tracking requirements from commit $TRACKING_AT" >&2; exit 2; }
 
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) plat=linux_amd64 ;;
