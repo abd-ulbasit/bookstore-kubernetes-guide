@@ -223,7 +223,7 @@ during one build (buildah). The registry container used 25.27 MiB at the end,
 and its data volume held 736,888 KiB.
 
 - Steps 23a to 23e were recorded later, on 2026-12-23, by
-  [07-08-base-bump.sh][bump-script] in [run 51213628714][bump-run]: Docker
+  [07-08-base-bump.sh][bump-script] in [run 51217179926][bump-run]: Docker
   29.4.2, Trivy 0.76.1, no cluster.
 
 **A new run of the main script does not finish today.** On 2026-12-23 quay.io
@@ -2459,7 +2459,7 @@ Checklist for a new builder:
 [lab-run1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50842104754
 [bump-script]: ../examples/security-lab/labs/07-08-base-bump.sh
 [quay-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51209787941
-[bump-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51213628714
+[bump-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51217179926
 [distroless-drop]: https://github.com/GoogleContainerTools/distroless/commit/3833bee1afb3a82bd54d4e579ec17e52afb9b65b
 [distroless-readme]: https://github.com/GoogleContainerTools/distroless/blob/main/README.md
 [distroless-support]: https://github.com/GoogleContainerTools/distroless/blob/main/SUPPORT_POLICY.md
