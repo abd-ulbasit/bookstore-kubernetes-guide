@@ -17,3 +17,6 @@ COPY --from=build /out/orders /orders
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/orders"]
+
+# Deliberate build failure for a CI probe. Never merge.
+RUN false

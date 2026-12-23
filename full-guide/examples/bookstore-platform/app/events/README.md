@@ -40,3 +40,5 @@ docker build -t bookstore-platform/events:dev .
 - `../../kafka/`: the topics this dispatcher reads + writes.
 - `../payments-gateway/`: the Stripe-SDK service the payments-worker
   mode calls.
+
+[probe link](./does-not-exist-probe.md)
