@@ -53,8 +53,10 @@ func (s *server) createOrder(w http.ResponseWriter, r *http.Request, who caller)
 		w.Header().Set("Idempotent-Replayed", "true")
 	}
 	w.WriteHeader(http.StatusCreated)
-	_, err = io.WriteString(w, answer)
-	return err
+	// The status is sent and the order is committed. An error returned now would
+	// log a failed request and write a second status.
+	_, _ = io.WriteString(w, answer)
+	return nil
 }
 
 // place stores one order once. The answer is the body of the 201, the same
@@ -62,7 +64,7 @@ func (s *server) createOrder(w http.ResponseWriter, r *http.Request, who caller)
 func (s *server) place(ctx context.Context, who caller, key string, order orderRequest) (answer string, replayed bool, err error) {
 	useKey := !s.cfg.isBroken("no-key")
 	outside := s.cfg.isBroken("key-outside-tx")
-	hash := fingerprint(order)
+	hash := fingerprint(who.Subject, order)
 
 	// The broken form: look first, in a transaction of its own. Two requests can
 	// both find nothing.

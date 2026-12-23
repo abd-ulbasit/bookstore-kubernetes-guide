@@ -27,10 +27,16 @@ func parseKey(v string) (string, bool) {
 	return v, true
 }
 
-// fingerprint identifies what was asked for. It hashes the decoded request, so
-// white space and field order do not make a retry look like a new request.
-func fingerprint(o orderRequest) []byte {
-	b, _ := json.Marshal(o)
+// fingerprint identifies who asked and what was asked for. It hashes the
+// decoded request, so white space and field order do not make a retry look like
+// a new request. The customer is part of it: keys belong to the tenant, and
+// without it a second customer with the same key and body would be handed the
+// first one's order.
+func fingerprint(customer string, o orderRequest) []byte {
+	b, _ := json.Marshal(struct {
+		Customer string
+		Order    orderRequest
+	}{customer, o})
 	sum := sha256.Sum256(b)
 	return sum[:]
 }

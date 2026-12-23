@@ -16,6 +16,16 @@ sql() { docker exec -i -u 70 "$DB" psql -X -q -At -v ON_ERROR_STOP=1 -U postgres
 sql < "$here/schema.sql" >/dev/null
 sql < "$dir/transfer.sql" >/dev/null || { echo "FAIL: the SQL did not load"; exit 1; }
 
+# The contract, one call at a time: the three answers, and one copy of book 1
+# that moved from east to west. The ids 0 and -1 are outside the load's range.
+got=$(sql -c "SELECT rebuild.transfer(0, 1, 'east', 'west', 1)" \
+  -c "SELECT rebuild.transfer(0, 1, 'east', 'west', 1)" \
+  -c "SELECT rebuild.transfer(-1, 1, 'east', 'west', 100000)" \
+  -c "SELECT string_agg(qty::text, ' ' ORDER BY warehouse) FROM rebuild.warehouse_stock WHERE book = 1" |
+  paste -sd' ' -) || got=error
+[ "$got" = "done repeat insufficient 499 501" ] ||
+  { echo "FAIL: the three answers and the stock of book 1 were: $got"; exit 1; }
+
 # One request id always means the same transfer, so a repeat is a true repeat.
 docker exec -i -u 70 "$DB" sh -c 'cat > /tmp/transfer.pgbench' <<'PGBENCH'
 \set r random(1, 1200)
