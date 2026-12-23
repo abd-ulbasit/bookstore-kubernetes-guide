@@ -763,6 +763,13 @@ an AMD EPYC 7763 with no `amx` flag and no `avx512` flag ([run][e15]). Neither
 machine is a Xeon with AMX, so this chapter has no SGLang CPU number. Do not
 read the v1.0.0 CPU docs as a measurement.
 
+As of 2026-12-23: SGLang 1.0.1 moved its CPU images to
+`lmsysorg/sglang-cpu`, and it lists an Arm tag, `v1.0.1-arm64`, next to
+`v1.0.1-xeon`
+([1.0.1 release notes](https://github.com/sgl-project/sglang/releases/tag/v1.0.1)).
+So the text above describes 1.0.0, and CPU images are no longer for Intel Xeon
+only. The Arm image was not tried here.
+
 ## Prefill/decode disaggregation and KV tiers {#disaggregation}
 
 [12.15][c15] covers the prefill and decode split: its reading of it, the
