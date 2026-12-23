@@ -923,15 +923,15 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (Path 3 is now 64 items), in an order those chapters' Prerequisites lines
   allow. Appendix F and the about page list no appendices, so they are
   unchanged.
-- Seven chapters teach faults that appendix G used to leave to the reader, each
-  recorded on a GitHub-hosted runner: 03.06 (a snapshot with no class, and
+- Seven chapters gain fault sections, each recorded on a GitHub-hosted runner:
+  03.06 (a snapshot with no class, and
   moving a claim to another StorageClass), 07.01 (a Helm release stuck in
   `pending-upgrade`), 07.04 (an Argo CD sync that fails, and when a `git revert`
   syncs by itself), 08.07 (a wrong key in the backup Secret), 11.12 (a failing
   ACME HTTP-01 challenge), 12.02 (a corrected DRA claim template and a recreated
   Pod) and 19.03 (an `exec format error` fixed by digest, and a `hosts.toml`
-  that names a dead mirror). The answers to scenarios 6, 16, 26, 32, 33 and 37
-  link to them, and five descriptions of what `check` tests now match the code.
+  that names a dead mirror). The answers to scenarios 6, 16, 26, 32, 33, 36 and
+  37 in appendix G link to them, and five descriptions of what `check` tests now match the code.
 
 ### Changed
 - Seven claims the role-fit review found unsupported are corrected (PR 98): a
