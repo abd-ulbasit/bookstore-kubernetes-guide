@@ -1218,7 +1218,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - Chapters 00.04, 11.08, 11.09 and the glossary: from 1.38 the API server
   answers consistent single reads from its watch cache by default
-  (`ConsistentGetFromCache`, Beta). The 1.37 lab and its table are unchanged.
+  (`ConsistentGetFromCache`, Beta), except for resources encrypted at rest. The
+  1.37 lab and its table are unchanged.
 - Chapter 13.02 now says that it pins Kueue 0.17.0 with `v1beta1` manifests,
   which current Kueue no longer serves. The pin itself is unchanged.
 - Dated notes in 12.04 (KubeRay 1.8.0 is out; the chapter pins 1.7.1) and in

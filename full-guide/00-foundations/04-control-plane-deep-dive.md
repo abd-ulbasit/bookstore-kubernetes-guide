@@ -991,11 +991,15 @@ reads, with no version, with `"0"` and with `limit=5`, all went to the cache.
 
 **From 1.38 the get row changes** (checked 2026-12-23, not run here). The
 `ConsistentGetFromCache` gate is Beta and on by default. A get with the version
-unset checks that the watch cache is fresh and is answered from it. Updates,
-patches and deletes read the current object the same way. The API server falls
-back to etcd when the cache for that resource is not initialised, or does not
-catch up within 3 s. The read is still consistent. Sources: the API concepts
-section
+unset checks that the watch cache is fresh and is answered from it. When an
+update, patch or delete conflicts in etcd, the API server now waits for the
+cache to reach the newer revision and retries from it, instead of reading the
+object from etcd again. It still uses etcd for these when the resource is
+encrypted at rest, as Secrets are in
+[05.04](../05-security/04-secrets-and-cluster-hardening.md), when the cache for that
+resource is not initialised, when etcd does not support watch progress
+notifications, or when the cache does not catch up within 3 s. A get from the
+cache is still consistent. Sources: the API concepts section
 [Consistent reads and write conflict recovery from watch cache](https://kubernetes.io/docs/reference/using-api/api-concepts/#consistent-get-from-cache)
 and the
 [1.38 release post](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/).
