@@ -226,11 +226,11 @@ and its data volume held 736,888 KiB.
   [07-08-base-bump.sh][bump-script] in [run 51217179926][bump-run]: Docker
   29.4.2, Trivy 0.76.1, no cluster.
 
-**A new run of the main script does not finish today.** On 2026-12-23 quay.io
-answered 404 for the pinned digests of both the buildah and the skopeo image.
-In a run that day the buildah build of step 9 never started, and the steps
-that use skopeo failed: 15, then the mirror of step 18, where the script
-stops ([run 51209787941][quay-run]). The recording below is from before that.
+- The buildah and skopeo digests in the recording no longer exist on quay.io. The
+  script now pins other images of the same versions, and a run with them on
+  2026-12-23 exited 0 ([run 51225767567][quay-ok]). [A pinned image can still
+  disappear](#a-pinned-image-can-still-disappear) says why. That run is a check:
+  the output below is still the first recording's.
 
 The multi-arch step runs only on an amd64 host that is a runner or has
 `LAB_QEMU=1` set, because it registers QEMU in the kernel of the machine that
@@ -264,8 +264,9 @@ the final run a guard was added to the mirror step: if a mirrored digest does
 not match the list, the script now stops (`mirror_bad` and a `fail` line, shown
 in the mirror section). The guard does not fire when the digests match, so the
 transcript stands, but the committed file is not byte for byte the file that
-ran. The base image is the other difference: `KO_BASE` in the script and the
-catalog Dockerfile's final stage now name `static-debian13`.
+ran. Two image choices differ as well. `KO_BASE` in the script and the catalog
+Dockerfile's final stage now name `static-debian13`, and the buildah and skopeo
+images come from other tags.
 
 ### Tools, the registry and the namespaces
 
@@ -486,7 +487,8 @@ no namespace because the script applies them with `kubectl -n`. The copies
 here add the namespace each builder runs in: `p07-08-privileged` for BuildKit
 and buildah, `p07-08-baseline` for Kaniko. To test another level, change the
 `namespace:` line, or remove it and use `kubectl -n`, and send the Job as a
-server dry run.
+server dry run. In the buildah Job the image is the one the script pins today,
+not the one in the transcript.
 
 Each Job keeps the baseline except for the fields its builder cannot give up.
 Both rootless Jobs run as UID 1000 with `runAsNonRoot`, a read-only root
@@ -542,7 +544,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: Unconfined}}
       containers:
         - name: build
-          image: quay.io/buildah/stable:v1.46.1@sha256:c2d5903f5953138b5eb527af05cf15bedc1f01de0f94b1bf6fb0f21379d592d4
+          image: quay.io/containers/buildah:v1.46.1-immutable@sha256:96c40cc69c7aace7b48514e114be3c8438649cb25b61a00834910e753d546882
           env: [{name: BUILDAH_ISOLATION, value: chroot}, {name: STORAGE_DRIVER, value: vfs}, {name: STORAGE_OPTS, value: "overlay.mount_program="}, {name: HOME, value: /buildhome}, {name: CONTAINERS_REGISTRIES_CONF, value: /tmp/registries.conf}]
           command: [sh, -c]
           args:
@@ -1598,10 +1600,12 @@ a local `skopeo`:
 skopeo() { docker run --rm --network kind --user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp -e HOME=/tmp "$SK_IMG" "$@"; }
 ```
 
-`$SK_IMG` is the pinned image:
+`$SK_IMG` is the pinned image. The recording used
+`quay.io/skopeo/stable:v1.25.1` at a digest that is now gone, and the script
+pins this one:
 
 ```text
-quay.io/skopeo/stable:v1.25.1@sha256:8c6726c8cf7c793727c2924b3907e9b6c5b05f4ca7305117b5f602cf99e9210e
+quay.io/containers/skopeo:v1.25.1-immutable@sha256:0df8ebc073f05514f9fb4d8a991886549d2d449f5c98597163bd0a013d5baf0d
 ```
 
 The container is read-only and non-root, with every capability dropped, like
@@ -1968,6 +1972,37 @@ Remove the rule once you have read the events. The script removes it with
 rule removed
 ```
 
+### A pinned image can still disappear
+
+A digest fixes the content you get. It does not make the registry keep it. This
+lab found that out: its recording of 2026-12-21 pulled buildah and skopeo by
+digest, and on 2026-12-23 both digests answered 404.
+
+The [image documentation][quay-tags] explains it. The newest version tags, such
+as `v1.46.1`, are rebuilt daily to take in security updates, so the tag moves to
+a new digest under the same version number. On 2026-12-23 quay.io's tag history
+for `buildah/stable:v1.46.1`, the tag the lab had used, listed 11 digests since
+8 December. Only the newest still answered, and the ten before it returned 404.
+`skopeo/stable:v1.25.1` gave the same result.
+
+There are two ways to keep a pin working:
+
+- **Pin a tag that the publisher promises not to move.** The same page says that
+  the `-immutable` version tags are never overwritten once pushed, and are
+  removed only for an extreme security problem. The script pins those, by
+  digest. The price is that the image gets no daily security updates, so
+  schedule the bump.
+- **Mirror what you depend on.** The copy in your own registry stays until you
+  delete it. For a build that must run again in a year, this is the one that
+  does not rest on somebody else's retention policy.
+
+To test a pin, ask the registry for the manifest without pulling the image. This
+prints the digest when it exists and fails when it is gone:
+
+```bash
+crane digest quay.io/containers/buildah:v1.46.1-immutable@sha256:96c40cc69c7aace7b48514e114be3c8438649cb25b61a00834910e753d546882
+```
+
 ### The footprint
 
 Step 22 is the last check of the run. It asks what the run cost in memory and
@@ -2327,6 +2362,7 @@ Checklist for a new builder:
 - The builder image is pinned by digest, and you know who builds it.
 - Base images are pinned by digest and bumped on a schedule, and their tag is
   still on the publisher's list.
+- Every digest you pin still resolves, or a mirror you control holds the image.
 - The builder container has memory and CPU requests and a memory limit.
 - Cache and output go to a registry that you can garbage-collect.
 - Deploys use the digest, and the digest is checked after every copy.
@@ -2458,7 +2494,8 @@ Checklist for a new builder:
 [lab-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50857089796
 [lab-run1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50842104754
 [bump-script]: ../examples/security-lab/labs/07-08-base-bump.sh
-[quay-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51209787941
+[quay-ok]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51225767567
+[quay-tags]: https://github.com/podman-container-tools/image_build/blob/main/README.md
 [bump-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51217179926
 [distroless-drop]: https://github.com/GoogleContainerTools/distroless/commit/3833bee1afb3a82bd54d4e579ec17e52afb9b65b
 [distroless-readme]: https://github.com/GoogleContainerTools/distroless/blob/main/README.md

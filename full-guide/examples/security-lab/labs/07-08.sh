@@ -56,9 +56,12 @@ VOL=p07-08-regdata
 REG_IMG=registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
 BK_IMG=moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
 BKD_IMG=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-BH_IMG=quay.io/buildah/stable:v1.46.1@sha256:c2d5903f5953138b5eb527af05cf15bedc1f01de0f94b1bf6fb0f21379d592d4
+# The buildah and skopeo images come from the "-immutable" tags. The publisher
+# rebuilds the plain version tags on quay.io daily and the previous digest stops
+# resolving, so the digests of the recording (evidence/07-08.txt) are gone.
+BH_IMG=quay.io/containers/buildah:v1.46.1-immutable@sha256:96c40cc69c7aace7b48514e114be3c8438649cb25b61a00834910e753d546882
 KN_IMG=ghcr.io/kaniko-build/dist/chainguard-forks-kaniko/executor:v1.25.25@sha256:26c094ce6def5cd53714ed0be8bd2d0130288f4ab1fd9fce88fb4703ee8cf32c
-SK_IMG=quay.io/skopeo/stable:v1.25.1@sha256:8c6726c8cf7c793727c2924b3907e9b6c5b05f4ca7305117b5f602cf99e9210e
+SK_IMG=quay.io/containers/skopeo:v1.25.1-immutable@sha256:0df8ebc073f05514f9fb4d8a991886549d2d449f5c98597163bd0a013d5baf0d
 QEMU_IMG=tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 # The base the catalog Dockerfile ends on. The recording in evidence/07-08.txt
 # used static-debian12 at sha256:afa5c872...; 07-08-base-bump.sh records the move.
