@@ -32,8 +32,12 @@ mode=ro
 uid=$(id -u)
 [ "$uid" = 0 ] && uid=65532
 
+# Docker refuses more CPUs than the engine has.
+cpus=$(docker info --format '{{.NCPU}}')
+[ "$cpus" -le 4 ] || cpus=4
+
 flags=(--rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges
-  --user "$uid:$uid" --pids-limit 512 --memory 2g --memory-swap 2g --cpus 4
+  --user "$uid:$uid" --pids-limit 512 --memory 2g --memory-swap 2g --cpus "$cpus"
   --tmpfs /tmp:exec,mode=1777 -v "$dir:/src:$mode" -w /src -e HOME=/tmp -e XDG_CONFIG_HOME=/tmp/.config)
 
 case "$kind" in

@@ -48,12 +48,13 @@ U=$WORK/u
 cd "$U" || exit 1
 
 # box: run in the Go sandbox on the working copy. rw lets the command write.
-box() { bash "$U/box.sh" go "$U" "$@"; }
-rw() { BOX_RW=1 bash "$U/box.sh" go "$U" "$@"; }
-py() { bash "$U/box.sh" py "$U/batchworker" "$@"; }
+# box.sh runs from the clone: code under review can write to the working copy.
+box() { bash "$SRC/box.sh" go "$U" "$@"; }
+rw() { BOX_RW=1 bash "$SRC/box.sh" go "$U" "$@"; }
+py() { bash "$SRC/box.sh" py "$U/batchworker" "$@"; }
 
 echo '## step 1: build the toolbox, then look at what code inside it can reach'
-./box.sh build >"$WORK/build.log" 2>&1 || { tail -30 "$WORK/build.log"; fail "the image did not build"; }
+"$SRC/box.sh" build >"$WORK/build.log" 2>&1 || { tail -30 "$WORK/build.log"; fail "the image did not build"; }
 docker pull -q "$(sed -n 's/^PYTHON=//p' box.sh)" >/dev/null || fail "could not pull the Python image"
 run <<'CMD'
 box sh -c 'go version; dlv version | sed -n 1,2p; staticcheck -version; git --version'
@@ -177,7 +178,8 @@ BOX_PEAK=1 rw sh -c 'cd hist && git bisect start HEAD HEAD~9 && git bisect run s
 CMD
 
 echo '## step 8: git log -S and git blame say when and why a line is there'
-rename=$(cd hist && git log --format=%h -1 --grep 'rename anchor')
+# git runs in the box: code under review could have written hist/.git/config.
+rename=$(box sh -c "cd hist && git log --format=%h -1 --grep 'rename anchor'")
 [ -n "$rename" ] || fail "no rename commit"
 export rename
 run <<'CMD'

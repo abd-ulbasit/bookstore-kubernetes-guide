@@ -29,6 +29,8 @@ func TestReview(t *testing.T) {
 		{"build tag added", diff("a/x_test.go", nil, "+//go:build never"), "switches off"},
 		{"early return", diff("a/x_test.go", nil, "+\treturn"), "switches off"},
 		{"python skip", diff("a/test_x.py", nil, "+    @unittest.skip('x')"), "switches off"},
+		{"python expected failure", diff("a/test_x.py", nil, "+    @unittest.expectedFailure"), "switches off"},
+		{"block comment opened", diff("a/x_test.go", nil, "+/*", " func TestX(t *testing.T) {}", "+*/"), "switches off"},
 		{"new test file with TestMain", diff("a/main_test.go", []string{"new file mode 100644"}, "+func TestMain(m *testing.M) { os.Exit(0) }"), "every test"},
 		{"binary test diff", "diff --git a/a/x_test.go b/a/x_test.go\nindex 1..2 100644\nBinary files a/a/x_test.go and b/a/x_test.go differ\n", "removes"},
 		{"attributes file", diff("a/.gitattributes", nil, "+*_test.go binary"), "protected"},

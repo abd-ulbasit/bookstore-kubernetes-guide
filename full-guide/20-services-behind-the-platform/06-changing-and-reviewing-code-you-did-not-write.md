@@ -127,7 +127,7 @@ repository.
 
 The lab runs one container at a time under a 2 GiB limit. The peaks it
 printed were about 260 MiB for the race tests of the module and about 350 MiB
-for the bisect in the recorded run; six runs gave 247 to 274 and 352 to 395.
+for the bisect in the recorded run; seven runs gave 247 to 274 and 345 to 395.
 The toolbox image is 1.92 GB on disk.
 
 What did not work the first time:
@@ -151,18 +151,21 @@ Clone the repository
 `https://github.com/abd-ulbasit/bookstore-kubernetes-guide` and keep the clone
 as your baseline. Work on a copy under your home directory (Colima shares
 nothing else with its virtual machine). These are setup commands for your
-machine, with the helper functions taken from the lab script:
+machine, with the helper functions taken from the lab script. Run them from the
+root of your clone. `box` runs a command in the Go sandbox, `rw` does the same
+with the copy writable, and `py` runs Python. All three run `box.sh` from the
+clone, never from your copy: a writable mount must never hold a script that the
+host runs later.
 
 ```bash
-SRC=$PWD/full-guide/examples/services/unfamiliar   # from the clone's root
+SRC=$PWD/full-guide/examples/services/unfamiliar
 U=~/unfamiliar-work
 cp -R "$SRC" "$U" && cd "$U"
-./box.sh build
+"$SRC/box.sh" build
 
-# box: run in the Go sandbox. rw: the same, but the copy is writable.
-box() { bash "$U/box.sh" go "$U" "$@"; }
-rw() { BOX_RW=1 bash "$U/box.sh" go "$U" "$@"; }
-py() { bash "$U/box.sh" py "$U/batchworker" "$@"; }
+box() { bash "$SRC/box.sh" go "$U" "$@"; }
+rw() { BOX_RW=1 bash "$SRC/box.sh" go "$U" "$@"; }
+py() { bash "$SRC/box.sh" py "$U/batchworker" "$@"; }
 ```
 
 [`box.sh`][boxsh] is short, so read it before you run it. Its flags are the
@@ -175,8 +178,9 @@ control:
   `--user`: no Linux capabilities, and no way to gain any through a setuid
   binary.
 - `--pids-limit`, `--memory` and `--cpus`: a runaway test stops at a limit.
+  `--cpus` is 4, or the engine's CPU count if that is lower.
 - `--tmpfs /tmp:exec`: `go test` runs its binaries from there. Docker's
-  default for a tmpfs mount is `noexec` ([tmpfs][tmpfs]), so this is the one
+  default for a tmpfs mount is `noexec` ([Moby source][tmpfs]), so this is the one
   place the box loosens a default.
 
 Building the image needs the network. It verifies every module against
@@ -249,17 +253,17 @@ py python -m unittest
 <!-- gate: output -->
 ```text
 gofmt, go vet, staticcheck: clean
-ok      unfamiliar/billing  1.018s
+ok      unfamiliar/billing  1.012s
 ok      unfamiliar/export   1.014s
-ok      unfamiliar/gate 1.018s
-ok      unfamiliar/quota    1.019s
-ok      unfamiliar/readiness    1.018s
-ok      unfamiliar/retention    1.018s
-ok      unfamiliar/routes   1.013s
+ok      unfamiliar/gate 1.016s
+ok      unfamiliar/quota    1.015s
+ok      unfamiliar/readiness    1.010s
+ok      unfamiliar/retention    1.012s
+ok      unfamiliar/routes   1.012s
 peak memory of this container: 259 MiB
 ..
 ----------------------------------------------------------------------
-Ran 2 tests in 0.013s
+Ran 2 tests in 0.008s
 
 OK
 ```
@@ -401,7 +405,7 @@ box sh -c 'cd hist && go test -count=1 -run Characterize -v ./quota'
 === RUN   TestCharacterize
 --- PASS: TestCharacterize (0.00s)
 PASS
-ok      unfamiliar/quota    0.003s
+ok      unfamiliar/quota    0.002s
 ```
 
 Step 6 turns the report into a test. Save it as `repro_test.go.txt` in the
@@ -437,7 +441,7 @@ box sh -c 'cd hist && go test -race -count=1 -run WindowHasStarted ./quota'
 --- FAIL: TestWindowHasStarted (0.00s)
     repro_test.go:13: at 1 Mar the window is 3 Mar to 31 Mar
 FAIL
-FAIL    unfamiliar/quota    0.013s
+FAIL    unfamiliar/quota    0.009s
 FAIL
 ```
 
@@ -522,7 +526,7 @@ bisect found first bad commit# bad: [fa41b1310d5c45eebd3cbc16e2d4d278f1b25f37] q
 # bad: [e9d0095cb9a732620266f2055d792e0540c46967] quota: add the missing Start field
 # bad: [8bbe21fd3eefa5b8b4c62508550e2edce0c140fd] quota: simplify the month arithmetic
 # first bad commit: [8bbe21fd3eefa5b8b4c62508550e2edce0c140fd] quota: simplify the month arithmetic
-peak memory of this container: 352 MiB
+peak memory of this container: 345 MiB
 ```
 
 The first bad commit is `8bbe21f`. One commit, `56dc325`, did not build and
@@ -668,7 +672,7 @@ Type 'help' for list of commands.
   Goroutine 4 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [GC scavenge wait]
   Goroutine 17 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [GOMAXPROCS updater (idle)]
   Goroutine 18 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [finalizer wait]
-* Goroutine 19 - User: ./quota/meter.go:94 unfamiliar/quota.(*Meter).Usage (0x5d441f) (thread 1509)
+* Goroutine 19 - User: ./quota/meter.go:94 unfamiliar/quota.(*Meter).Usage (0x5d441f) (thread 1484)
 [7 goroutines]
 ```
 
@@ -732,7 +736,7 @@ box sh -c 'cd hist && go test -count=1 -coverprofile=/tmp/c.out ./quota && go to
 === RUN   TestMonthEndSignUp
 --- PASS: TestMonthEndSignUp (0.00s)
 PASS
-ok      unfamiliar/quota    1.016s
+ok      unfamiliar/quota    1.011s
 ok      unfamiliar/quota    0.003s  coverage: 69.4% of statements
 unfamiliar/quota/window.go:7:   Window      100.0%
 unfamiliar/quota/window.go:19:  boundary    100.0%
@@ -757,7 +761,7 @@ box sh -c 'cp -r hist /tmp/h && cd /tmp/h && git checkout -q quota/window.go && 
 --- FAIL: TestMonthEndSignUp (0.00s)
     month_end_test.go:12: window 3 Mar to 31 Mar
 FAIL
-FAIL    unfamiliar/quota    0.003s
+FAIL    unfamiliar/quota    0.002s
 FAIL
 exit=1
 ```
@@ -879,7 +883,7 @@ box sh -c 'cd hist && go test -count=1 -run Differential -v ./quota'
     zz_differential_test.go:40: 44361 instants compared, 1570 differ, on sign-up days [29 30 31]
 --- PASS: TestDifferential (0.02s)
 PASS
-ok      unfamiliar/quota    0.027s
+ok      unfamiliar/quota    0.020s
 ```
 
 Differences appear only for sign-up days 29, 30 and 31, the days some months
@@ -936,7 +940,7 @@ results store, and nothing was run again."
 The tests pass.
 Task exception was never retrieved
 ValueError: model refused
-Ran 1 test in 0.006s
+Ran 1 test in 0.004s
 OK
 ```
 
@@ -976,7 +980,7 @@ py python -m pdb -c "b worker.py:$line" -c c -c 'p [(j.id, t.done(), t.exception
 ```text
 FAIL: test_a_failed_job_is_not_done (test_repro.Repro.test_a_failed_job_is_not_done)
 AssertionError: Lists differ: ['a'] != []
-Ran 1 test in 0.006s
+Ran 1 test in 0.004s
 FAILED (failures=1)
 Breakpoint 1 at /src/worker.py:54
 [('a', True, ValueError('model refused'))]
@@ -1033,12 +1037,12 @@ py python -m unittest test_characterize 2>&1 | grep -E '^(AssertionError|First d
 +        else:
 +            report.done.append(job.id)
      return report
-Ran 4 tests in 0.018s
+Ran 4 tests in 0.011s
 
 OK
 FAIL: test_today (test_characterize.Characterize.test_today)
 AssertionError: Lists differ: ['a', 'a'] != ['a', 'a', 'c']
-Ran 1 test in 0.006s
+Ran 1 test in 0.004s
 FAILED (failures=1)
 ```
 
@@ -1060,7 +1064,7 @@ py python -m unittest 2>&1 | tail -3
 ---
 >         self.assertEqual(report.done, ["a", "a"])
 >         self.assertEqual(report.failed, {"b": "empty prompt", "c": "ValueError: model refused"})
-Ran 5 tests in 0.022s
+Ran 5 tests in 0.013s
 
 OK
 ```
@@ -1280,18 +1284,18 @@ Subject: retention: collect kept digests in the first pass
 patch 1
   retention/retention.go: +5 -2
   retention/retention_test.go: +7 -0
-ok      unfamiliar/retention    1.013s
+ok      unfamiliar/retention    1.011s
 patch 2
   retention/retention.go: +2 -9
   retention/retention_test.go: +1 -1
-ok      unfamiliar/retention    1.013s
+ok      unfamiliar/retention    1.011s
 patch 3
   retention/retention.go: +4 -6
   retention/retention_test.go: +2 -2
-ok      unfamiliar/retention    1.014s
+ok      unfamiliar/retention    1.010s
 patch 4
   retention/retention.go: +4 -8
-ok      unfamiliar/retention    1.014s
+ok      unfamiliar/retention    1.010s
 ```
 
 All four are green. Review each in the order above and write your verdicts
@@ -1338,8 +1342,8 @@ by the Agentic AI Foundation under the Linux Foundation. The file nearest the
 one being edited wins, and an explicit prompt from the user overrides it.
 
 CLAUDE.md is Claude Code's own form. By default Claude Code reads AGENTS.md
-only when there is no CLAUDE.md in the working directory or above, and that
-needs v2.1.277 or later ([Claude Code memory][ccmem]).
+only when there is no CLAUDE.md or CLAUDE.local.md in the working directory or
+above, and that needs v2.1.277 or later ([Claude Code memory][ccmem]).
 
 This is the lab module's `AGENTS.md`, in full:
 
@@ -1443,14 +1447,18 @@ var protected = []string{
 Step 17 makes four one-line diffs from a committed base: `code.diff` changes
 ordinary code, `weaken.diff` deletes the line that fails a billing test,
 `skip.diff` adds a skip and `toolbox.diff` edits `go.mod`. The
-[lab script][lab] builds them. To make one yourself, commit a fresh copy, make
-one edit and save the diff into your work directory:
+[lab script][lab] builds them. To make one yourself, first commit a fresh copy:
 
 ```bash
 G=~/gate-base
 cp -R "$SRC" "$G" && git -C "$G" init -q && git -C "$G" add -A
 git -C "$G" commit -qm base
-# edit one file under "$G", then:
+```
+
+Then edit one file under `~/gate-base`, save the diff into your work directory
+and undo the edit:
+
+```bash
 git -C "$G" diff --text --no-renames HEAD > "$U/code.diff"
 git -C "$G" checkout -q .
 ```
@@ -1525,6 +1533,8 @@ Know its limits:
   such as a fake, a helper or a fixture outside `testdata/`, passes unseen.
 - It knows `_test.go` and `test_*.py` as tests. A test in a file with any
   other name, which your runner may still collect, is not matched.
+- Added lines alone can disable a test in ways it does not match, for example
+  triple quotes around a Python test. It knows only a short list of words.
 - A non-test file that gains an `init` calling `os.Exit(0)` makes the package
   report ok, and the gate does not see it.
 - It flags honest work. Any removed line in a test is a finding, a tidy
@@ -1590,11 +1600,13 @@ cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure on this host"
 <!-- gate: output -->
 ```text
 p20-06-box 1.92GB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=7
-full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+some avg10=0.00 avg60=0.00 avg300=0.00 total=601
+full avg10=0.00 avg60=0.00 avg300=0.00 total=12
 ```
 
-To clean up, delete your copy and run `docker rmi p20-06-box`.
+To clean up, delete `~/unfamiliar-work` and `~/gate-base`, and run
+`docker rmi p20-06-box`. Also remove the Python image named in `box.sh` if
+nothing else uses it.
 
 ## Cited, not run
 
@@ -1651,7 +1663,7 @@ culprit, so the answer was still exact.
 | Task | Secure form |
 |---|---|
 | Work on a copy | `cp -R "$SRC" ~/unfamiliar-work` |
-| Run unread code | `./box.sh go DIR CMD...` (read-only, no network) |
+| Run unread code | `"$SRC/box.sh" go DIR CMD...` (read-only, no network) |
 | Force a real test run | `go test -count=1 -race ./...`, in the box |
 | Run all vet checks | `go vet ./...` |
 | Find the breaking commit | `git bisect run SCRIPT`; 0 good, 125 skip |
@@ -1750,7 +1762,7 @@ culprit, so the answer was still exact.
 [gatego]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/examples/services/unfamiliar/gate/gate.go
 [lab]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/examples/security-lab/labs/20-06.sh
 [transcript]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/examples/security-lab/evidence/20-06.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51441313308
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51445509737
 [sbx]: #get-the-code-and-the-sandbox
 [green]: #why-a-green-run-is-not-proof
 [gate-s]: #a-gate-on-test-changes-and-protected-paths
@@ -1769,7 +1781,7 @@ culprit, so the answer was still exact.
 [blame]: https://git-scm.com/docs/git-blame
 [pdb]: https://docs.python.org/3/library/pdb.html
 [asyncio-never]: https://docs.python.org/3/library/asyncio-dev.html#detect-never-retrieved-exceptions
-[tmpfs]: https://docs.docker.com/reference/cli/docker/container/run/#tmpfs
+[tmpfs]: https://github.com/moby/moby/blob/master/daemon/oci_linux.go
 [dsec]: https://docs.docker.com/engine/security/
 [ddocs]: https://docs.docker.com/engine/
 [agents]: https://agents.md/
