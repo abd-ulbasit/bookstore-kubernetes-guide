@@ -520,7 +520,7 @@ largest node memory peak over a build in this run: 982 MiB
 # Steps 23a to 23e, recorded later on a GitHub Actions runner by running
 # examples/security-lab/labs/07-08-base-bump.sh from the workflow
 # lab-on-runner.yml on 2026-12-23. No cluster is involved. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51213628714
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51217179926
 # Host: Ubuntu 26.04.1 LTS, amd64, 4 vCPU, Docker 29.4.2. Trivy 0.76.1, pinned by
 # release and SHA-256. Terminal colour codes are removed, and tabs become
 # spaces. The script exited 0.
@@ -570,8 +570,8 @@ old: 14 layers, the first 12 are the base's, 2 added by the Dockerfile
 new: 15 layers, the first 13 are the base's, 2 added by the Dockerfile
 base layers the two images share: 6
 added layers, old then new:
-sha256:eb2070371739 sha256:49d5e09833c1
-sha256:83cfd5b0b0af sha256:47060108235c
+sha256:2c6d0b88936b sha256:cd014f066461
+sha256:d4987ed23246 sha256:544cc95d0903
 
 $ for i in "$OLD" "$NEW"; do
   docker create --name p07-08-bump-cp "$i" >/dev/null && docker cp p07-08-bump-cp:/app/service - | tar -xOf - | sha256sum | awk -v i="$i" '{print i " /app/service sha256:" substr($1, 1, 16)}'
@@ -601,7 +601,7 @@ docker top "$CTR" -o pid,uid,gid,args
 docker logs "$CTR" | jq -r .msg
 {"status":"ok"}
 PID                 UID                 GID                 COMMAND
-5888                65532               65532               /app/service
+5626                65532               65532               /app/service
 catalog listening
 
 ## done

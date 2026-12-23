@@ -58,7 +58,7 @@ trap cleanup EXIT
 echo '## step 23a: Trivy, with the checksum checked before anything is unpacked'
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) TF=trivy_${TRIVY_V}_Linux-64bit.tar.gz TS=c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0 ;;
-  Darwin-arm64) TF=trivy_${TRIVY_V}_macOS-ARM64.tar.gz TS=7aa762eacd582052d053b62dcf972a1ab058abe39a57ccae234ed8894945b6b7 ;;
+  Darwin-arm64) TF=trivy_${TRIVY_V}_macOS-ARM64.tar.gz TS=11a9b6cd2752011b54f01ea4bd0dbfa9f0c41dc6538d5a3f9d23955f471bf4e5 ;;
   *) fail "no pinned Trivy checksum for this platform" ;;
 esac
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -130,7 +130,8 @@ for i in "$OLD" "$NEW"; do docker image inspect "$i" --format '{{.Config.User}} 
 CMD
 
 # added IMAGE: the files in the two layers above the base (mode, owner, size and
-# name, without the timestamps).
+# name, without the timestamps). The columns picked are GNU tar's (Linux, as
+# recorded); macOS bsdtar lays them out differently and the size is left out.
 added() {
   local d="$work/save-${1##*:}" l
   mkdir -p "$d" && docker save "$1" | tar -x -C "$d" || return 1
@@ -141,6 +142,8 @@ added "$OLD" > "$work/old.files"; added "$NEW" > "$work/new.files"
 cat "$work/new.files"
 cmp -s "$work/old.files" "$work/new.files" && echo "the same entries in both images"
 CMD
+# Two empty listings compare equal, so the run stops unless both have entries.
+[ -s old.files ] && [ -s new.files ] || fail "a layer listing is empty"
 
 echo '## step 23e: the new image starts as its non-root user, read-only and with no capabilities'
 run <<'CMD'
