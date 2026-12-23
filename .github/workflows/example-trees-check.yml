@@ -138,10 +138,28 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.12'
+          cache: false   # restored below, and saved by the nightly run on main
+      - name: Restore the Go caches that main saved
+        id: gocache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-services-1.26.12-${{ hashFiles('full-guide/examples/**/go.sum') }}
+          restore-keys: go-services-1.26.12-
       - name: go vet and go build, each service
         env:
           ITEMS: ${{ needs.scope.outputs.go_services }}
         run: python3 .github/scripts/ci_run.py go-services
+      - name: Save the Go caches (runs on main only)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') && steps.gocache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-services-1.26.12-${{ hashFiles('full-guide/examples/**/go.sum') }}
 
   # Two checks that only read files, one job. Both run even when one fails.
   hygiene:

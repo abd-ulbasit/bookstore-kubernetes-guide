@@ -176,6 +176,21 @@ jobs:
         with:
           persist-credentials: false
 
+      # The database and the checks bundle. Only a push or schedule run on main
+      # saves them (last step), so a pull request never writes a cache.
+      - id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Trivy database that main saved
+        id: trivy-db
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/trivy/db
+            .cache/trivy/java-db
+            .cache/trivy/policy
+          key: trivy-db-${{ steps.day.outputs.day }}
+          restore-keys: trivy-db-
+
       - name: Trivy filesystem scan (vulnerabilities)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -188,6 +203,7 @@ jobs:
           # Dependabot bumps the action SHA but never this input: bump it by
           # hand, in all three steps, and check the advisories when you do.
           version: 'v0.76.1'
+          cache: 'false'   # no cache of the action's own: it saves on every run
           scan-type: 'fs'
           scan-ref: '.'
           format: 'sarif'
@@ -234,6 +250,15 @@ jobs:
           path: ${{ runner.temp }}/trivy-full.json
           retention-days: 30
           if-no-files-found: error
+      - name: Save the Trivy database (runs on main only)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') && steps.trivy-db.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/trivy/db
+            .cache/trivy/java-db
+            .cache/trivy/policy
+          key: trivy-db-${{ steps.day.outputs.day }}
 
   # ---- Built images: what actually ships ----
   #
@@ -279,6 +304,18 @@ jobs:
         uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
         with:
           version: 'v0.76.1'   # same as the fs step above
+      - id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Trivy database that main saved
+        id: trivy-db
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/trivy/db
+            .cache/trivy/java-db
+            .cache/trivy/policy
+          key: trivy-db-${{ steps.day.outputs.day }}
+          restore-keys: trivy-db-
       # Build (local only, never pushed), Trivy image SARIF (CRITICAL and HIGH
       # with a fixed version; no registry file, whose paths name repository
       # files), CycloneDX SBOM and the complete result, image by image.
@@ -444,9 +481,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
         with:
           go-version: ${{ matrix.toolchain == 'orders' && env.ORDERS_GO_VERSION || matrix.toolchain == 'stock' && env.STOCK_GO_VERSION || matrix.toolchain == 'stockwatch' && env.STOCKWATCH_GO_VERSION || env.GO_VERSION }}
-          cache-dependency-path: full-guide/examples/**/go.sum
+          cache: false   # restored below, and saved by main only
+      - name: Restore the Go caches that main saved
+        id: gocache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-vuln-${{ matrix.shard }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('full-guide/examples/**/go.sum') }}
+          restore-keys: go-vuln-${{ matrix.shard }}-${{ steps.go.outputs.go-version }}-
       # Pinned version, not @latest. The Go module proxy plus the checksum
       # database (sum.golang.org) make a version pin a content pin: the same
       # version can never resolve to different source.
@@ -455,6 +502,14 @@ jobs:
         env:
           ITEMS: ${{ toJSON(matrix.modules) }}
         run: python3 .github/scripts/ci_run.py govulncheck
+      - name: Save the Go caches (runs on main only)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') && steps.gocache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-vuln-${{ matrix.shard }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('full-guide/examples/**/go.sum') }}
 
   # ---- The scanned toolchain IS the shipped toolchain ----
   #
