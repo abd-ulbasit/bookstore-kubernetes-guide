@@ -85,8 +85,8 @@ cannot tell them apart ([proto3 guide][proto3]).
 | A client pings too often | Server keepalive enforcement with a minimum ping interval | [Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md) |
 | Reflection exposes the schema to any dialer | Reflection off unless a flag turns it on | [server reflection](https://github.com/grpc/grpc/blob/master/doc/server-reflection.md) |
 
-Service limits and telemetry belong to chapter 20.01, named here in plain text
-until it is published. <!-- link-later: 20.01 -->
+Service limits and telemetry belong to
+[chapter 20.01](01-a-go-service-that-survives-production.md).
 
 ## Diagrams
 
