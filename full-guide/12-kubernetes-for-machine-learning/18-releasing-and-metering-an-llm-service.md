@@ -33,7 +33,7 @@ delivery and rollback
   and when a streamed response is charged
 
 <!-- tags: llm, inference, rollout, canary, lora, token-rate-limit,
-envoy-ai-gateway, multi-tenant, security -->
+envoy-ai-gateway, agent-router, multi-tenant, security -->
 
 ## Why this exists
 
@@ -259,6 +259,13 @@ account token because it calls the API.
   [simulator releases][sim], the [Envoy Gateway v1.10.1 release][eg], the
   [Envoy AI Gateway v1.3.0 release][eai] and the [Redis tag the AI Gateway
   example uses][redis].
+- **A new name.** Envoy AI Gateway is now called Agent Router
+  ([v1.2.0 release notes](https://github.com/envoyproxy/ai-gateway/releases/tag/v1.2.0),
+  checked 2026-12-23). The `aigateway.envoyproxy.io` API group, the CRDs, the
+  Helm charts, the images and the `aigw` CLI keep their names, so this lab
+  stands as written. The v1.3.0 release it uses is published as Agent Router
+  v1.3.0. This chapter keeps the old name, which its manifests and recordings
+  match.
 - **Namespaces.** `p12-18-istio`, `p12-18-igw` and `p12-18-pool` in cluster A;
   `p12-18-meter`, `envoy-gateway-system`, `envoy-ai-gateway-system` and
   `redis-system` in cluster B. Each is labelled `restricted` before anything
