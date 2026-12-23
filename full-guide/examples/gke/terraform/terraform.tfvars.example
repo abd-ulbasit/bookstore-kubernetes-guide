@@ -21,6 +21,9 @@ authorized_cidrs = ["203.0.113.7/32"] # REPLACE with your own address
 # secrets_kms_key = ""   # a full Cloud KMS key resource name
 # enable_binauthz = false
 
+# VPC Flow Logs are on by default and billed per GiB (variables.tf).
+# enable_flow_logs = true
+
 # Optional: creates a budget ALERT (not a cap). Find it with:
 #   gcloud billing accounts list
 billing_account_id = ""

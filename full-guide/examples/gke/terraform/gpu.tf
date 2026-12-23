@@ -52,6 +52,7 @@ resource "google_container_node_pool" "gpu" {
     machine_type = var.gpu_machine_type
     disk_size_gb = 100 # model artefacts are large; 50 GB fills fast
     disk_type    = "pd-balanced"
+    image_type   = "COS_CONTAINERD" # as in main.tf
 
     # Spot for cost. A preempted GPU node is itself lab G8.
     spot = var.use_spot

@@ -37,6 +37,22 @@ resource "google_compute_subnetwork" "lab" {
   region        = var.region
   ip_cidr_range = "10.10.0.0/20"
 
+  # Lets VMs without a public IP reach Google APIs; it has no effect on VMs
+  # that have one. GKE turns it on itself when it creates a private cluster
+  # (unless the VPC is shared). Stating it makes the file say what runs.
+  private_ip_google_access = true
+
+  # VPC Flow Logs, kept small: 10 percent of the log entries (the provider's
+  # default is 50), aggregated over 10 minutes (default 5 seconds). Billed per
+  # GiB of logs, with no free allotment: see var.enable_flow_logs.
+  dynamic "log_config" {
+    for_each = var.enable_flow_logs ? [1] : []
+    content {
+      aggregation_interval = "INTERVAL_10_MIN"
+      flow_sampling        = 0.1
+    }
+  }
+
   # VPC-native clusters need pods and services in secondary ranges. Sizing these
   # too small is a cluster you cannot grow, and they cannot be resized later.
   secondary_ip_range {
@@ -231,6 +247,10 @@ resource "google_container_node_pool" "primary" {
     machine_type = var.machine_type
     disk_size_gb = 50
     disk_type    = "pd-standard"
+
+    # Container-Optimized OS with containerd, stated rather than left to the
+    # server's default.
+    image_type = "COS_CONTAINERD"
 
     # Spot nodes are much cheaper and can be reclaimed with 30 seconds notice.
     # Handling that is a lab exercise, not a problem.
