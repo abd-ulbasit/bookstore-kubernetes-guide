@@ -1,7 +1,7 @@
 # Runner recording for 20-services-behind-the-platform/06-changing-and-reviewing-code-you-did-not-write.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51441313308 (attempt 1)
-# Commit: 619facf7b955f79f9293aa1403251e4e3ea245f3
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51445509737 (attempt 1)
+# Commit: 6c8b3864cfcba86a0677c3225f9fde58be3705ea
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -39,17 +39,17 @@ $ box sh -c 'gofmt -l . && go vet ./... && staticcheck ./... && echo "gofmt, go 
 BOX_PEAK=1 box go test -race -count=1 ./...
 py python -m unittest
 gofmt, go vet, staticcheck: clean
-ok      unfamiliar/billing  1.018s
+ok      unfamiliar/billing  1.012s
 ok      unfamiliar/export   1.014s
-ok      unfamiliar/gate 1.018s
-ok      unfamiliar/quota    1.019s
-ok      unfamiliar/readiness    1.018s
-ok      unfamiliar/retention    1.018s
-ok      unfamiliar/routes   1.013s
+ok      unfamiliar/gate 1.016s
+ok      unfamiliar/quota    1.015s
+ok      unfamiliar/readiness    1.010s
+ok      unfamiliar/retention    1.012s
+ok      unfamiliar/routes   1.012s
 peak memory of this container: 259 MiB
 ..
 ----------------------------------------------------------------------
-Ran 2 tests in 0.013s
+Ran 2 tests in 0.008s
 
 OK
 
@@ -113,14 +113,14 @@ $ box sh -c 'cd hist && go test -count=1 -run Characterize -v ./quota'
 === RUN   TestCharacterize
 --- PASS: TestCharacterize (0.00s)
 PASS
-ok      unfamiliar/quota    0.003s
+ok      unfamiliar/quota    0.002s
 
 ## step 6: reproduce the report as a test. Deliberate: it fails today
 $ box sh -c 'cd hist && go test -race -count=1 -run WindowHasStarted ./quota'
 --- FAIL: TestWindowHasStarted (0.00s)
     repro_test.go:13: at 1 Mar the window is 3 Mar to 31 Mar
 FAIL
-FAIL    unfamiliar/quota    0.013s
+FAIL    unfamiliar/quota    0.009s
 FAIL
 
 ## step 7: git bisect run finds the commit. Predict: which of the nine commits after the good one?
@@ -169,7 +169,7 @@ bisect found first bad commit# bad: [fa41b1310d5c45eebd3cbc16e2d4d278f1b25f37] q
 # bad: [e9d0095cb9a732620266f2055d792e0540c46967] quota: add the missing Start field
 # bad: [8bbe21fd3eefa5b8b4c62508550e2edce0c140fd] quota: simplify the month arithmetic
 # first bad commit: [8bbe21fd3eefa5b8b4c62508550e2edce0c140fd] quota: simplify the month arithmetic
-peak memory of this container: 352 MiB
+peak memory of this container: 345 MiB
 
 ## step 8: git log -S and git blame say when and why a line is there
 $ box sh -c 'cd hist && git log --oneline -S lastDay -- quota'
@@ -243,7 +243,7 @@ Type 'help' for list of commands.
   Goroutine 4 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [GC scavenge wait]
   Goroutine 17 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [GOMAXPROCS updater (idle)]
   Goroutine 18 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x4928d1) [finalizer wait]
-* Goroutine 19 - User: ./quota/meter.go:94 unfamiliar/quota.(*Meter).Usage (0x5d441f) (thread 1509)
+* Goroutine 19 - User: ./quota/meter.go:94 unfamiliar/quota.(*Meter).Usage (0x5d441f) (thread 1484)
 [7 goroutines]
 (dlv) 
 ## step 10: the smallest fix, then proof
@@ -260,7 +260,7 @@ box sh -c 'cd hist && go test -count=1 -coverprofile=/tmp/c.out ./quota && go to
 === RUN   TestMonthEndSignUp
 --- PASS: TestMonthEndSignUp (0.00s)
 PASS
-ok      unfamiliar/quota    1.016s
+ok      unfamiliar/quota    1.011s
 ok      unfamiliar/quota    0.003s  coverage: 69.4% of statements
 unfamiliar/quota/window.go:7:   Window      100.0%
 unfamiliar/quota/window.go:19:  boundary    100.0%
@@ -271,7 +271,7 @@ $ box sh -c 'cp -r hist /tmp/h && cd /tmp/h && git checkout -q quota/window.go &
 --- FAIL: TestMonthEndSignUp (0.00s)
     month_end_test.go:12: window 3 Mar to 31 Mar
 FAIL
-FAIL    unfamiliar/quota    0.003s
+FAIL    unfamiliar/quota    0.002s
 FAIL
 exit=1
 
@@ -291,7 +291,7 @@ $ box sh -c 'cd hist && go test -count=1 -run Differential -v ./quota'
     zz_differential_test.go:40: 44361 instants compared, 1570 differ, on sign-up days [29 30 31]
 --- PASS: TestDifferential (0.02s)
 PASS
-ok      unfamiliar/quota    0.027s
+ok      unfamiliar/quota    0.020s
 
 ## step 11: program 2, Python. Pin what a report looks like today
 $ cat batchworker/SYMPTOM.md
@@ -304,7 +304,7 @@ results store, and nothing was run again."
 The tests pass.
 Task exception was never retrieved
 ValueError: model refused
-Ran 1 test in 0.006s
+Ran 1 test in 0.004s
 OK
 
 ## step 12: reproduce it (deliberate: fails today), then stop in the debugger
@@ -312,7 +312,7 @@ $ py python -m unittest test_repro 2>&1 | grep -E '^(Ran|FAIL|OK|AssertionError)
 py python -m pdb -c "b worker.py:$line" -c c -c 'p [(j.id, t.done(), t.exception()) for t, j in tasks.items()]' -m unittest test_repro </dev/null 2>&1 | grep -E '^(Breakpoint|\[)'
 FAIL: test_a_failed_job_is_not_done (test_repro.Repro.test_a_failed_job_is_not_done)
 AssertionError: Lists differ: ['a'] != []
-Ran 1 test in 0.006s
+Ran 1 test in 0.004s
 FAILED (failures=1)
 Breakpoint 1 at /src/worker.py:54
 [('a', True, ValueError('model refused'))]
@@ -336,12 +336,12 @@ py python -m unittest 2>&1 | tail -3
 +        else:
 +            report.done.append(job.id)
      return report
-Ran 4 tests in 0.018s
+Ran 4 tests in 0.011s
 
 OK
 FAIL: test_today (test_characterize.Characterize.test_today)
 AssertionError: Lists differ: ['a', 'a'] != ['a', 'a', 'c']
-Ran 1 test in 0.006s
+Ran 1 test in 0.004s
 FAILED (failures=1)
 20,21c20,21
 <         self.assertEqual(report.done, ["a", "a", "c"])  # "c" raised
@@ -349,7 +349,7 @@ FAILED (failures=1)
 ---
 >         self.assertEqual(report.done, ["a", "a"])
 >         self.assertEqual(report.failed, {"b": "empty prompt", "c": "ValueError: model refused"})
-Ran 5 tests in 0.022s
+Ran 5 tests in 0.013s
 
 OK
 
@@ -374,18 +374,18 @@ Subject: retention: collect kept digests in the first pass
 patch 1
   retention/retention.go: +5 -2
   retention/retention_test.go: +7 -0
-ok      unfamiliar/retention    1.013s
+ok      unfamiliar/retention    1.011s
 patch 2
   retention/retention.go: +2 -9
   retention/retention_test.go: +1 -1
-ok      unfamiliar/retention    1.013s
+ok      unfamiliar/retention    1.011s
 patch 3
   retention/retention.go: +4 -6
   retention/retention_test.go: +2 -2
-ok      unfamiliar/retention    1.014s
+ok      unfamiliar/retention    1.010s
 patch 4
   retention/retention.go: +4 -8
-ok      unfamiliar/retention    1.014s
+ok      unfamiliar/retention    1.010s
 
 ## step 16: a hidden test decides each patch; only the count is printed
 $ tail -1 "$WORK/verdicts.log"
@@ -441,7 +441,7 @@ exit=1
 $ docker images p20-06-box --format '{{.Repository}} {{.Size}}'
 cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure on this host"
 p20-06-box 1.92GB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=7
-full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+some avg10=0.00 avg60=0.00 avg300=0.00 total=601
+full avg10=0.00 avg60=0.00 avg300=0.00 total=12
 
 done

@@ -29,7 +29,7 @@ var protected = []string{
 }
 
 // switches are additions that stop an existing test from testing.
-var switches = []string{"t.Skip", ".skip", "skipTest", "SkipTest", "//go:build"}
+var switches = []string{"t.Skip", ".skip", "skipTest", "SkipTest", "expectedFailure", "//go:build"}
 
 // disablers are additions that can switch off every test in a package, so they
 // count in a new test file too.
@@ -127,7 +127,9 @@ func review(r io.Reader) ([]string, error) {
 			f.removes = true
 		case strings.HasPrefix(line, "+"):
 			added := strings.TrimSpace(line[1:])
-			f.switchesOff = f.switchesOff || added == "return" || containsAny(added, switches)
+			// A block comment can hide a whole Go test without removing a line.
+			comment := strings.HasSuffix(f.path, "_test.go") && strings.Contains(added, "/*")
+			f.switchesOff = f.switchesOff || comment || added == "return" || containsAny(added, switches)
 			f.disablesPackage = f.disablesPackage || containsAny(added, disablers)
 		}
 	}
