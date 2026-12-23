@@ -13,7 +13,7 @@
 #
 # One broker, one replica and no TLS or SASL are for this lab only: nothing can
 # reach the network but these containers. 13.06 shows three brokers with TLS,
-# SCRAM users and ACLs.
+# client certificates and ACLs.
 #
 # What it shows:
 #   1  the broker, the database, the program
@@ -22,7 +22,7 @@
 #   4  a slow batch: removed from the group, the work done again, in a loop
 #   5  a message that always fails blocks its partition
 #   6  bounded attempts, a dead letter topic, alerts
-#   7  replay: dry run, rate limit, twice without harm
+#   7  replay: dry run, rate limit, twice without harm; a forged header, a refusal
 #   8  a database outage is not a bad message
 #   9  a producer renames a field; a schema and a compatibility test
 #  10  shutdown with SIGTERM against SIGKILL
@@ -321,6 +321,12 @@ val "SELECT 'applied=' || count(*) FROM applied"
 client replay -dlq poison.dlq -group again -rate 5 -dry-run=false
 sleep 8; val "SELECT 'applied=' || count(*) FROM applied"
 redone
+CMD
+  echo 'Deliberate: a truncated payload with a forged header, then a replay that does not list its topic.'
+  run <<'CMD'
+printf 'origin.topic:payouts\t{"schema_version":1,\n' | kt kafka-console-producer --topic poison --reader-property parse.headers=true
+sleep 5; letters poison.dlq "$(end poison.dlq)" | tail -1
+client replay -dlq poison.dlq -group refuse -sources strict -dry-run=false
 CMD
   remove_consumers
 }

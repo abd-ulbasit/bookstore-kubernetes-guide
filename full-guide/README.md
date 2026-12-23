@@ -667,7 +667,7 @@ what it only cites:
 - [20.04: A streaming service with gRPC and client certificates](20-services-behind-the-platform/04-a-streaming-service-with-grpc-and-client-certificates.md)
 - [20.05: Make it faster and prove it](20-services-behind-the-platform/05-make-it-faster-and-prove-it.md)
 - [20.06: Changing and reviewing code you did not write](20-services-behind-the-platform/06-changing-and-reviewing-code-you-did-not-write.md)
-- 20.07: Running a message pipeline from the consumer side <!-- link-later: 20.07 -->
+- [20.07: Running a message pipeline from the consumer side](20-services-behind-the-platform/07-running-a-message-pipeline-from-the-consumer-side.md)
 
 ### Example app & manifests
 - [`examples/bookstore/app/`](examples/bookstore/app/README.md): service source + Dockerfiles

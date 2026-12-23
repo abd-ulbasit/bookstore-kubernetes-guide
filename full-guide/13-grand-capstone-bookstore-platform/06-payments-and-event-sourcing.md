@@ -1718,9 +1718,9 @@ asis connector=RUNNING task=FAILED
 Caused by: org.apache.kafka.connect.errors.DataException: id is not a valid field name
 ```
 
-With `table.field.event.id` and `table.field.event.key` set, as in the Quick
-Reference fragment, the row arrived in `outbox.event.orders`. The line shows
-headers (the `id` header carries `event_id`), key and value:
+With the two column names set, and the payload expanded as JSON, as in the
+Quick Reference fragment, the row arrived in `outbox.event.orders`. The line
+shows headers (the `id` header carries `event_id`), key and value:
 
 <!-- gate: output -->
 
@@ -1912,6 +1912,10 @@ spec:
     # This table's columns are not the router's defaults (id, aggregateid).
     transforms.outbox.table.field.event.id: event_id
     transforms.outbox.table.field.event.key: aggregate_id
+    # Send the payload as a JSON object, not as an escaped string.
+    transforms.outbox.table.expand.json.payload: "true"
+    value.converter: org.apache.kafka.connect.json.JsonConverter
+    value.converter.schemas.enable: "false"
     # pgoutput is built into PostgreSQL; the default plug-in is not.
     plugin.name: pgoutput
 ```

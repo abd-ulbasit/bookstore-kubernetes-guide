@@ -600,11 +600,12 @@ __debezium.context.connectorLogicalName:books,__debezium.context.taskId:0,__debe
 books_pub|pgoutput|t
 ```
 
-The script sets `plugin.name: pgoutput`. The manifest does not set
-`plugin.name`, and Debezium's
+The script sets `plugin.name: pgoutput` and `decimal.handling.mode: string`.
+The manifest sets neither. Without the second, Debezium sends `price` as
+encoded bytes, not `49.99`. For the first, Debezium's
 [default is `decoderbufs`](https://debezium.io/documentation/reference/3.8/connectors/postgresql.html),
-a plug-in that has to be installed on the database server. Set it before you
-apply the manifest to a PostgreSQL that does not have that plug-in.
+a plug-in that has to be installed on the database server. Set both before you
+apply the manifest.
 
 ### 7. Deploy the v2 search service
 

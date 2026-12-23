@@ -83,7 +83,7 @@ and they fail differently.
 | A forged header makes a replay write to another topic | Ignore such headers on the source topic; replay only to listed topics | [13.06][c1306] |
 | A replay repeats side effects | Dry run first, replay after the fix, deduplicate by event ID | [13.06][c1306] |
 | A renamed field is read as zero, with no error | A schema per release and a compatibility test in CI | [15.07][c1507] |
-| A slow batch makes the group repeat the same work for ever | Bound the work of a poll; fit it inside the rebalance timeout | [06.04][c0604] |
+| A slow batch makes the group repeat the same work for ever | Bound the work of a poll; fit it inside the rebalance timeout | [rebalance protocol][kreb] |
 
 ## Diagrams
 
@@ -143,7 +143,8 @@ Docker engine. The network is internal and no port is published. The broker,
 the database and the consumer run as non-root users, and every container has a
 read-only root filesystem, no capabilities and `no-new-privileges`. One broker
 with no TLS and no authentication is for this lab only:
-[13.06][c1306] shows three brokers with TLS, users and ACLs.
+[13.06][c1306] shows three brokers with TLS, client certificates and
+ACLs.
 
 The command blocks below are what the script prints as it runs them. Names
 such as `client`, `consume`, `val`, `sql`, `kt`, `logs`, `drain` and
@@ -168,14 +169,14 @@ The footprint of the recorded run, at its end:
 
 <!-- gate: output -->
 ```text
-p20-07-cF memory 18.26MiB / 128MiB
-p20-07-kafka memory 461.4MiB / 1.5GiB
-p20-07-db memory 31.26MiB / 512MiB
-peak of p20-07-kafka, page cache included: 607 MiB
+p20-07-cF memory 17.96MiB / 128MiB
+p20-07-kafka memory 457.8MiB / 1.5GiB
+p20-07-db memory 31.63MiB / 512MiB
+peak of p20-07-kafka, page cache included: 627 MiB
 peak of p20-07-db, page cache included: 40 MiB
 ```
 
-Prometheus used 37 MiB and the lag exporter 8 MiB at the step where they run.
+Prometheus used 35 MiB and the lag exporter 8 MiB at the step where they run.
 The `apache/kafka` image is 705 MB, PostgreSQL 435 MB, Prometheus 401 MB and
 the consumer 38.4 MB. The lab needs about 4 GB of disk.
 
@@ -185,18 +186,14 @@ it had itself put on hold. And one program plays every release here, so the
 "release 1" consumer could read the new field name until the code was made to
 drop it, which hid the silent zero of step 9.
 
-**After the recording** the consumer and the replay gained the two header
-rules of steps 6 and 7. Steps 5 to 7, 9 and 11 were run again on an arm64
-laptop: the dead letters, applied counts and checks matched, while attempt
-counts and times differed.
-
 ### Step 1: one broker, a database and the program
 
 The script builds the image first, and the build fails if `gofmt`, `go vet` or
-`go test -race` fails. The tests need no broker and no database: they cover
-order per key, which offsets may be committed, the error classes and, with
-[`testing/synctest`][go125], the backoff without real sleeps. Then it starts
-the database and the broker and checks them:
+`go test -race` fails. The tests need no broker container and no database:
+they cover order per key, which offsets may be committed, the error classes,
+with [`testing/synctest`][go125] the backoff without real sleeps, and, against
+franz-go's in-process `kfake` broker, the header rules, a refused replay and
+the pause. Then it starts the database and the broker and checks them:
 
 ```bash
 kt kafka-topics --version
@@ -230,15 +227,15 @@ kt kafka-consumer-groups --describe --group payments --members | awk '$1=="payme
 
 <!-- gate: output -->
 ```text
-member 1 partitions=1
+member 1 partitions=0
 member 2 partitions=1
 member 3 partitions=1
 member 4 partitions=1
-member 5 partitions=0
+member 5 partitions=1
 ```
 
-The fifth member holds nothing. It takes over if another member leaves, and
-adds no throughput while the topic has four partitions.
+One of the five members holds nothing. It takes over if another member
+leaves, and adds no throughput while the topic has four partitions.
 
 ```bash
 client lag -group payments -topic orders
@@ -247,11 +244,11 @@ client lag -group payments -topic orders
 <!-- gate: output -->
 ```text
 partition  committed        end lag_messages  delay_seconds
-0                748        748            0            0.0
-1                706        706            0            0.0
-2               1227       3450         2223           18.2
-3                704        704            0            0.0
-total lag_messages: 2223
+0                725        726            1            0.0
+1                664        664            0            0.0
+2               1219       3511         2292           18.3
+3                709        709            0            0.0
+total lag_messages: 2293
 ```
 
 - `committed` is where the group would restart. `end` is the offset the next
@@ -263,11 +260,11 @@ total lag_messages: 2223
 The table shows only the committed side. A consumer's position runs ahead of it
 during a batch, and those records still count as lag.
 
-**Alert on the seconds.** The same 2223 messages are a long wait on a quiet
+**Alert on the seconds.** The same 2292 messages are a long wait on a quiet
 topic and a short one on a busy topic. The delay says how long the oldest event
 has been waiting, which is what a customer notices, at any traffic rate.
 
-**Read it per partition.** A total of 2223 could be four partitions each a
+**Read it per partition.** A total of 2293 could be four partitions each a
 little behind. Here it is one partition with the whole backlog and three at
 zero.
 
@@ -285,18 +282,18 @@ kt kafka-consumer-groups --describe --group payments | awk '$2=="orders" {print 
 <!-- gate: output -->
 ```text
 partition  committed        end lag_messages  delay_seconds
-0                795        795            0            0.0
-1                748        748            0            0.0
-2               1327       3710         2383           19.5
-3                747        747            0            0.0
-total lag_messages: 2383
-partition=2 committed=1427 end=3710 lag=2283
-partition=1 committed=748 end=748 lag=0
-partition=0 committed=795 end=795 lag=0
-partition=3 committed=747 end=747 lag=0
+0                763        763            0            0.0
+1                706        706            0            0.0
+2               1319       3774         2455           19.7
+3                757        757            0            0.0
+total lag_messages: 2455
+partition=2 committed=1419 end=3774 lag=2355
+partition=0 committed=763 end=763 lag=0
+partition=1 committed=706 end=706 lag=0
+partition=3 committed=757 end=757 lag=0
 ```
 
-Partition 2 holds 3710 of the 6000 events. Its committed offset moves, so the
+Partition 2 holds 3774 of the 6000 events. Its committed offset moves, so the
 consumer works; it gets more than it can do. Kafka's own tool, run a moment
 later, shows the same partition with 100 more done. It shows messages and no
 seconds.
@@ -346,7 +343,7 @@ bulkserial, workers=1: 21.1 s from the first attempt to the last effect
 customers with an event applied out of order: 0
 bulkpool, workers=16: 1.6 s from the first attempt to the last effect
 customers with an event applied out of order: 0
-bulkhot, workers=16: 21.2 s from the first attempt to the last effect
+bulkhot, workers=16: 21.1 s from the first attempt to the last effect
 customers with an event applied out of order: 0
 ```
 
@@ -374,15 +371,15 @@ after 45 s: attempts=71 distinct_events=40 applied=40
 after 65 s: attempts=96 distinct_events=40 applied=40
 after 85 s: attempts=137 distinct_events=40 applied=40
 after 105 s: attempts=165 distinct_events=40 applied=40
-21:24:52 [A] partitions assigned: [0 1 2 3]
-21:24:59 [A] a rebalance is waiting for this batch to finish
-21:25:07 [B] partitions assigned: [0 1 2 3]
-21:25:32 [A] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
-21:25:32 [A] fetch partition 0: unable to join group session: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
-21:25:32 [A] partitions lost: [0 1 2 3]
-21:25:35 [B] a rebalance is waiting for this batch to finish
-21:25:43 [A] partitions assigned: [0 1 2 3]
-21:25:48 [B] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+22:52:10 [A] partitions assigned: [0 1 2 3]
+22:52:17 [A] a rebalance is waiting for this batch to finish
+22:52:25 [B] partitions assigned: [0 1 2 3]
+22:52:50 [A] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+22:52:50 [A] fetch partition 0: unable to join group session: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+22:52:50 [A] partitions lost: [0 1 2 3]
+22:52:53 [B] a rebalance is waiting for this batch to finish
+22:53:00 [A] partitions assigned: [0 1 2 3]
+22:53:05 [B] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
 # ...
 total lag_messages: 40
 ```
@@ -408,15 +405,15 @@ after 45 s: attempts=40 distinct_events=40 applied=40
 after 65 s: attempts=40 distinct_events=40 applied=40
 after 85 s: attempts=40 distinct_events=40 applied=40
 after 105 s: attempts=40 distinct_events=40 applied=40
-21:26:44 [A] partitions assigned: [0 1 2 3]
-21:26:49 [A] batch of 5 took 5s
-21:26:51 [A] a rebalance is waiting for this batch to finish
-21:26:54 [A] a rebalance is waiting for this batch to finish
-21:26:54 [A] batch of 5 took 5s
-21:26:59 [A] batch of 5 took 5s
-21:26:59 [A] partitions revoked: [3 2]
-21:27:01 [A] a rebalance is waiting for this batch to finish
-21:27:01 [B] partitions assigned: [2 3]
+22:54:02 [A] partitions assigned: [0 1 2 3]
+22:54:07 [A] batch of 5 took 5s
+22:54:08 [A] a rebalance is waiting for this batch to finish
+22:54:12 [A] a rebalance is waiting for this batch to finish
+22:54:12 [A] batch of 5 took 5s
+22:54:17 [A] batch of 5 took 5s
+22:54:17 [A] partitions revoked: [2 3]
+22:54:18 [A] a rebalance is waiting for this batch to finish
+22:54:18 [B] partitions assigned: [2 3]
 # ...
 total lag_messages: 0
 ```
@@ -429,8 +426,12 @@ them ([`retry.go`][retry]). Records times that worst case is what must fit
 inside the rebalance timeout. A longer timeout is the other lever, and its
 price is that a member that is truly stuck keeps its partitions longer.
 
+The program's defaults do not meet this rule: 100 records, three attempts of
+5 s and one worker can take about 26 minutes, against a 60 s timeout. Set
+`-max-records`, `-attempts` and `-timeout` for your handler before you use it.
+
 **What newer protocols change.** With cooperative rebalancing, the franz-go
-default, only the partitions that move are revoked, as `[3 2]` were above. The
+default, only the partitions that move are revoked, as `[2 3]` were above. The
 KIP-848 `consumer` protocol has been generally available since Kafka 4.0 and is
 enabled on brokers by default; the Java client still defaults to `classic`
 ([rebalance protocol][kreb], [configs][kcfg]). With it, the session timeout and
@@ -449,12 +450,12 @@ after 45 s: attempts=66 distinct_events=40 applied=40
 after 65 s: attempts=91 distinct_events=40 applied=40
 after 85 s: attempts=122 distinct_events=40 applied=40
 after 105 s: attempts=151 distinct_events=40 applied=40
-21:28:32 [A] partitions assigned: [0 1 2 3]
-21:28:42 [A] a rebalance is waiting for this batch to finish
-21:28:53 [B] partitions assigned: [0 1 2 3]
-21:29:12 [A] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
-21:29:12 [A] partitions lost: [0 1]
-21:29:12 [A] partitions revoked: [3 2]
+22:55:50 [A] partitions assigned: [0 1 2 3]
+22:56:00 [A] a rebalance is waiting for this batch to finish
+22:56:10 [B] partitions assigned: [0 1 2 3]
+22:56:30 [A] commit of 40 records refused: UNKNOWN_MEMBER_ID: The coordinator is not aware of this member.
+22:56:30 [A] partitions lost: [0 1]
+22:56:30 [A] partitions revoked: [2 3]
 # ...
 total lag_messages: 40
 ```
@@ -479,7 +480,7 @@ client lag -group poison -topic poison
 <!-- gate: output -->
 ```text
 applied=5
-attempts on the bad event=13
+attempts on the bad event=12
 partition  committed        end lag_messages  delay_seconds
 0                  0         26           26           16.0
 total lag_messages: 26
@@ -495,7 +496,7 @@ alerts
 
 <!-- gate: output -->
 ```text
-attempts on the bad event=53
+attempts on the bad event=51
 partition  committed        end lag_messages  delay_seconds
 0                  0         26           26           76.3
 total lag_messages: 26
@@ -531,9 +532,9 @@ client lag -group poison -topic poison
 <!-- gate: output -->
 ```text
 applied=26
-[c1] 2026/12/23 21:31:49 partition 0 offset 5: constraint after 1 attempts, sent to poison.dlq
-[c1] 2026/12/23 21:31:50 partition 0 offset 26: malformed after 1 attempts, sent to poison.dlq
-[c1] 2026/12/23 21:31:52 partition 0 offset 27: temporary after 3 attempts, sent to poison.dlq
+[c1] 2026/12/23 22:59:07 partition 0 offset 5: constraint after 1 attempts, sent to poison.dlq
+[c1] 2026/12/23 22:59:10 partition 0 offset 26: malformed after 1 attempts, sent to poison.dlq
+[c1] 2026/12/23 22:59:11 partition 0 offset 27: temporary after 3 attempts, sent to poison.dlq
 origin.topic:poison,origin.partition:0,origin.offset:5,error.class:constraint,attempts:1    cust-unknown    {"schema_version":1,"event_id":"unknown-0","customer":"cust-unknown","amount_cents":100}
 origin.topic:poison,origin.partition:0,origin.offset:26,error.class:malformed,attempts:1    null    {"schema_version":1,
 origin.topic:poison,origin.partition:0,origin.offset:27,error.class:temporary,attempts:3    cust-7  {"schema_version":1,"event_id":"held-0","customer":"cust-7","amount_cents":100}
@@ -560,6 +561,22 @@ A header is input from whoever may write to the topic. So the consumer drops
 builds them from the record. Otherwise a producer could forge an origin and
 choose where a replay writes. Limit who may write each topic with Kafka ACLs
 ([13.06][c1306]).
+
+The lab shows the forged header at the end of step 7, while a consumer of
+`poison` is still running. It is deliberate: a truncated payload that claims to
+come from `payouts`.
+
+```bash
+printf 'origin.topic:payouts\t{"schema_version":1,\n' | kt kafka-console-producer --topic poison --reader-property parse.headers=true
+sleep 5; letters poison.dlq "$(end poison.dlq)" | tail -1
+```
+
+<!-- gate: output -->
+```text
+origin.topic:poison,origin.partition:0,origin.offset:36,error.class:malformed,attempts:1    null    {"schema_version":1,
+```
+
+The dead letter names `poison`, the topic the record was read from.
 
 The consumer publishes the dead letter first and commits second. A crash
 between the two publishes it twice; the other order could lose it. If the
@@ -604,9 +621,27 @@ It is a dry run unless you say otherwise, it has a rate limit, and it commits
 its own offsets after each publish, so an interrupted run resumes.
 
 It writes only to the topics named in `-sources` or `REPLAY_SOURCES` (the lab
-sets `poison,strict`). It reports any other letter as refused, leaves it in the
-dead letter topic and exits with an error. Give its Kafka user write access to
-those topics and no others.
+sets `poison,strict`). It reports any other letter as refused, stops that
+partition there and exits with an error, because committing a later letter
+would move the group past the refused one. To drop such a letter on purpose,
+move the replay group (`<group>-replay`) just past it with
+`kafka-consumer-groups.sh --reset-offsets`, then run the replay again. In a
+real cluster, give the replay its own Kafka user that may write to those
+topics and no others.
+
+To show a refusal, the lab ends this step with a replay that lists only
+`strict`, so it may not write to `poison`:
+
+```bash
+client replay -dlq poison.dlq -group refuse -sources strict -dry-run=false
+```
+
+<!-- gate: output -->
+```text
+refused poison.dlq[0]@0: origin.topic "poison" is not a source topic
+replayed 0 dead letters
+2026/12/23 23:00:09 refused 1 dead letters
+```
 
 The lab lists first, then adds the missing customer, starts the consumer on
 the source topic again and replays one letter a second:
@@ -632,9 +667,9 @@ key= class=malformed from poison[0]@26
 key=cust-7 class=temporary from poison[0]@27
 replayed 3 dead letters
 
-real    0m3.239s
+real    0m3.241s
 user    0m0.009s
-sys 0m0.013s
+sys 0m0.014s
 later-0 cust-7
 unknown-0 cust-unknown
 held-0 cust-7
@@ -668,12 +703,12 @@ key=cust-7 class=temporary from poison[0]@27
 key= class=malformed from poison[0]@30
 replayed 4 dead letters
 applied=28
-attempts=95 distinct_events=28
+attempts=91 distinct_events=28
 ```
 
 Four letters replayed and the count stays at 28. The effect and its
 deduplication key are one `INSERT ... ON CONFLICT (event_id) DO NOTHING`
-([`handler.go`][handler]), so they commit together. The 95 attempts include
+([`handler.go`][handler]), so they commit together. The 91 attempts include
 the retries of step 5.
 
 ### Step 8: a dependency that is down is not a bad message
@@ -703,8 +738,8 @@ outage pause
 <!-- gate: output -->
 ```text
 pause: applied=150 dead_letters=0 of 150
-[c1] 2026/12/23 21:33:28 paused at map[0:39]
-[c1] 2026/12/23 21:33:43 resumed
+[c1] 2026/12/23 23:00:58 paused at map[0:39]
+[c1] 2026/12/23 23:01:13 resumed
 ```
 
 A failure counts as "down" when the error says the database is unreachable, or
@@ -744,8 +779,8 @@ logs c1
 (2 rows)
 
 dead_letters=0
-[c1] 2026/12/23 21:34:00 partitions assigned: [0]
-[c1] 2026/12/23 21:34:00 batch of 10 took 0s
+[c1] 2026/12/23 23:01:30 partitions assigned: [0]
+[c1] 2026/12/23 23:01:30 batch of 10 took 0s
 ```
 
 Five orders were recorded at 0 cents. No error, no dead letter, no log line
@@ -847,15 +882,15 @@ redone
 
 <!-- gate: output -->
 ```text
-SIGTERM: the other member took over the partitions after about 2 s
+SIGTERM: the other member took over the partitions after about 3 s
 partition  committed        end lag_messages  delay_seconds
 0                410        411            1            0.0
-1                364        365            1            0.1
+1                364        366            2            0.1
 2                367        368            1            0.0
 3                373        376            3            0.1
-total lag_messages: 6
-[cS1] 2026/12/23 21:35:44 stopped polling, work in flight is done or given up: leaving the group
-attempts=1530 distinct_events=1530
+total lag_messages: 7
+[cS1] 2026/12/23 23:03:17 stopped polling, work in flight is done or given up: leaving the group
+attempts=1529 distinct_events=1529
 ```
 
 SIGKILL gives no chance to do any of that. The group waits for the session
@@ -868,13 +903,13 @@ takeover KILL
 
 <!-- gate: output -->
 ```text
-SIGKILL: the other member took over the partitions after about 47 s
+SIGKILL: the other member took over the partitions after about 48 s
 partition  committed        end lag_messages  delay_seconds
-0               1906       1998           92            3.3
-1               1749       1835           86            3.4
-2               1026       1904          878           34.9
+0               1905       1998           93            3.4
+1               1746       1834           88            3.4
+2               1127       1904          777           30.7
 3                634       1880         1246           50.6
-total lag_messages: 2302
+total lag_messages: 2204
 ```
 
 After all 10000 events:
@@ -886,12 +921,13 @@ val "SELECT 'applied=' || count(*) FROM applied"
 
 <!-- gate: output -->
 ```text
-attempts=10000 distinct_events=10000
+attempts=10001 distinct_events=10000
 applied=10000
 ```
 
-This run repeated nothing, which is luck and not a rule: a process killed
-between an effect and its commit leaves that work to be done again.
+This run made 10001 attempts for 10000 events: one was done twice, and the
+deduplication key absorbed it. The number varies from run to run. A process
+killed between an effect and its commit leaves that work to be done again.
 
 In Kubernetes, `terminationGracePeriodSeconds` has to be longer than the drain
 time plus the commit, or the kubelet ends the drain with SIGKILL
@@ -905,7 +941,7 @@ time plus the commit, or the kubelet ends the drain with SIGKILL
   [KafkaConsumer][kjava])
 - Static membership (`group.instance.id`), which lets a member restart within
   the session timeout without a rebalance. ([configs][kcfg])
-- Three brokers, TLS, SCRAM users and ACLs: run in [13.06][c1306].
+- Three brokers, TLS, client certificates and ACLs: run in [13.06][c1306].
 - Scaling consumers on queue length: [06.04][c0604], steps 3 and 6.
 - A schema registry and protobuf. Protobuf has its own [rules for changing a
   message][proto].
@@ -920,9 +956,9 @@ is one number per partition, which is why a gap stops it. A commit from a
 member that has been removed is refused, as step 4 showed, so a slow member
 cannot overwrite the progress of its successor.
 
-A member that leaves says so, and its partitions move at once: the 2 seconds
+A member that leaves says so, and its partitions move at once: the 3 seconds
 of step 10. A member that vanishes is only missed when the session timeout
-ends: the 47 seconds.
+ends: the 48 seconds.
 
 Commit after the work gives **at-least-once** delivery: a crash between the two
 repeats the work and never skips it. [13.06][c1306] takes this apart, along
@@ -948,12 +984,15 @@ skips what was written before the group arrived. Choose it on purpose.
 > old events.
 
 > **In production:** Give the consumer, the replay command and the lag exporter
-> separate Kafka users, each with only the topics and groups it needs.
+> separate Kafka users, each with only the topics and groups it needs. This
+> program needs a TLS or SASL option first.
 
 ## Quick Reference
 
 Placeholders, not captured output. A real cluster needs TLS and credentials, as
-in [13.06][c1306], passed to these tools with `--command-config`.
+in [13.06][c1306]. Kafka's tools take them with `--command-config`. This lab's
+`consumer` program has no TLS or SASL option: add them (`kgo.DialTLSConfig`,
+`kgo.SASL`) before you use it outside the lab.
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server <broker:9093> \
@@ -963,9 +1002,10 @@ kafka-console-consumer.sh --bootstrap-server <broker:9093> \
   --command-config client.properties --topic <topic>.dlq --from-beginning \
   --max-messages 5 --formatter-property print.headers=true
 
-consumer replay -dlq <topic>.dlq -group <group> -sources <topic>
-consumer replay -dlq <topic>.dlq -group <group> -sources <topic> \
-  -rate 1 -dry-run=false
+consumer replay -broker <broker:9092> -dlq <topic>.dlq -group <group> \
+  -sources <topic>
+consumer replay -broker <broker:9092> -dlq <topic>.dlq -group <group> \
+  -sources <topic> -rate 1 -dry-run=false
 ```
 
 Checklist:
@@ -1058,8 +1098,8 @@ FAIL: 2: the held message was applied after the provider came back
 FAIL: 3: exactly one dead letter
 FAIL: 3: not before three delays of 4 s (took 0 s)
 PASS: 3: it names the first topic
-2026/12/23 21:37:27 partition 0 offset 0: temporary after 2 attempts, sent to check-1798061841.dlq
-2026/12/23 21:37:28 partition 0 offset 1: temporary after 2 attempts, sent to check-1798061841.dlq
+2026/12/23 23:05:01 partition 0 offset 0: temporary after 2 attempts, sent to check-1798067094.dlq
+2026/12/23 23:05:01 partition 0 offset 1: temporary after 2 attempts, sent to check-1798067094.dlq
 FAIL
 exit=1
 PASS: 1: the 20 messages behind were applied
@@ -1092,7 +1132,7 @@ exit=0
 [alertst]: ../examples/services/consumer/alerts_test.yaml
 [delayed]: ../examples/services/consumer/delayed.go
 [check]: ../examples/services/consumer/rebuild/check.sh
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51440903381
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51456826552
 [kjava]: https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html
 [kdesign]: https://kafka.apache.org/44/design/design/
 [kreb]: https://kafka.apache.org/44/operations/consumer-rebalance-protocol/
