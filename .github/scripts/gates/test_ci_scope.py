@@ -1,0 +1,356 @@
+"""Tests for .github/scripts/ci_scope.py, which decides what a draft runs.
+
+    python -m unittest discover -s .github/scripts/gates
+
+The last two classes read the repository itself: a new directory or a new
+pull request job that the table does not know fails here.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve()
+REPO = HERE.parents[3]
+SCRIPT = HERE.parents[1] / "ci_scope.py"
+sys.path.insert(0, str(SCRIPT.parent))
+sys.path.insert(0, str(HERE.parent))
+
+import ci_scope as cs  # noqa: E402
+import runtime_gate  # noqa: E402
+
+EXAMPLES = "full-guide/examples"
+BOOKSTORE = f"{EXAMPLES}/bookstore"
+PLATFORM = f"{EXAMPLES}/bookstore-platform"
+FLAGS = ("gates", "helm", "kustomize", "controls")
+LISTS = ("pipeline", "images", "runtime", "go_services", "terraform")
+
+
+def decide(*paths):
+    return cs.decide(list(paths))
+
+
+class ScopeCase(unittest.TestCase):
+    """The two assertions, shared."""
+
+    def assertOnly(self, outputs, **expected):
+        """Every output is off or empty except the ones named."""
+        self.assertFalse(outputs.full, outputs.reason)
+        for flag in FLAGS:
+            self.assertEqual(outputs.values[flag], expected.get(flag, False), flag)
+        for name in LISTS:
+            self.assertEqual(outputs.values[name], expected.get(name, []), name)
+
+    def assertEverything(self, outputs):
+        self.assertTrue(outputs.full)
+        for flag in FLAGS:
+            self.assertIs(outputs.values[flag], True, flag)
+        for name in LISTS:
+            self.assertEqual(outputs.values[name], list(cs.MATRICES[name]), name)
+        self.assertEqual(outputs.changed_dirs, "all")
+
+
+class Rules(ScopeCase):
+    def test_chapter_text_runs_the_manifest_gates_only(self):
+        self.assertOnly(decide("full-guide/05-security/02-pod-security.md"), gates=True)
+
+    def test_documents_outside_the_guide_run_nothing_scoped(self):
+        self.assertOnly(decide("README.md", "CHANGELOG.md", "docs/adr/README.md", "mkdocs.yml",
+                               "requirements.txt", "full-guide/stylesheets/extra.css"))
+
+    def test_registries_and_gate_lists_run_the_manifest_gates(self):
+        for path in (".trivyignore.yaml", "security/namespace-exceptions.yaml",
+                     ".github/security-gates-enforced.txt", ".github/security-gates-report-only.txt"):
+            with self.subTest(path=path):
+                self.assertOnly(decide(path), gates=True)
+
+    def test_one_platform_service(self):
+        out = decide(f"{PLATFORM}/app/search/main.go")
+        self.assertOnly(out, gates=True, go_services=["search"])
+        self.assertIn(f"{PLATFORM}/app/search", out.changed_dirs)
+
+    def test_one_bookstore_service_runs_the_whole_runtime_gate(self):
+        self.assertOnly(decide(f"{BOOKSTORE}/app/orders/main.go"), gates=True, pipeline=["orders"],
+                        images=list(cs.SERVICES), runtime=list(cs.VARIANTS))
+
+    def test_raw_manifests(self):
+        self.assertOnly(decide(f"{BOOKSTORE}/raw-manifests/10-x.yaml"), gates=True,
+                        runtime=["raw"], images=list(cs.SERVICES))
+
+    def test_helm(self):
+        self.assertOnly(decide(f"{BOOKSTORE}/helm/bookstore/values.yaml"), gates=True, helm=True,
+                        runtime=["helm"], images=list(cs.SERVICES))
+
+    def test_kustomize_also_runs_the_repo_wide_pipeline_leg(self):
+        self.assertOnly(decide(f"{BOOKSTORE}/kustomize/base/a.yaml"), gates=True, kustomize=True,
+                        runtime=["kustomize-dev", "kustomize-staging", "kustomize-prod"],
+                        images=list(cs.SERVICES), pipeline=["catalog"])
+
+    def test_kind_config_runs_every_runtime_variant(self):
+        self.assertOnly(decide(f"{EXAMPLES}/security-lab/kind/cluster-restricted-default.yaml"), gates=True,
+                        runtime=list(cs.VARIANTS), images=list(cs.SERVICES))
+
+    def test_pipeline_scripts_run_every_leg_and_every_control(self):
+        self.assertOnly(decide(f"{BOOKSTORE}/ci/scan.sh"), gates=True, controls=True, pipeline=list(cs.SERVICES))
+
+    def test_policy_runs_the_controls_and_the_repo_wide_leg(self):
+        self.assertOnly(decide(f"{BOOKSTORE}/policy/a.rego"), gates=True, controls=True, pipeline=["catalog"])
+
+    def test_terraform_tree(self):
+        self.assertOnly(decide(f"{EXAMPLES}/gke/terraform/main.tf"), gates=True,
+                        terraform=[f"{EXAMPLES}/gke/terraform"])
+
+    def test_a_nested_terraform_tree_keeps_its_parent_which_formats_it(self):
+        out = decide(f"{PLATFORM}/terraform/multi-region/main.tf")
+        self.assertEqual(out.values["terraform"], [f"{PLATFORM}/terraform", f"{PLATFORM}/terraform/multi-region"])
+
+    def test_images_and_modules_elsewhere(self):
+        out = decide(f"{EXAMPLES}/services/postgres-plans/Dockerfile")
+        self.assertOnly(out, gates=True)
+        self.assertEqual(cs.keep([f"{EXAMPLES}/services/postgres-plans", f"{EXAMPLES}/partition-lab"], out.changed_dirs),
+                         [f"{EXAMPLES}/services/postgres-plans"])
+
+    def test_keep_all(self):
+        self.assertEqual(cs.keep(["a", "b"], "all"), ["a", "b"])
+
+    def test_rules_add_up_over_files(self):
+        out = decide(f"{PLATFORM}/app/auth/README.md", f"{PLATFORM}/app/search/main.go", "README.md")
+        self.assertEqual(out.values["go_services"], ["auth", "search"])
+
+
+class FailOpen(ScopeCase):
+    def test_unknown_paths(self):
+        for path in ("newfile", ".gitleaks.toml", "tools/x.py", f"{EXAMPLES}/brand-new/a.yaml",
+                     f"{BOOKSTORE}/app/newsvc/main.go", f"{PLATFORM}/app/newsvc/main.go"):
+            with self.subTest(path=path):
+                self.assertEverything(decide("README.md", path))
+
+    def test_workflows_scripts_and_makefile(self):
+        for path in (".github/workflows/docs.yml", ".github/scripts/trivy-counts.py",
+                     ".github/scripts/ci_scope.py", ".github/scripts/gates/static_gate.py", "Makefile"):
+            with self.subTest(path=path):
+                self.assertEverything(decide(path))
+
+    def test_empty_diff(self):
+        self.assertEverything(decide())
+
+
+class Events(ScopeCase):
+    ENV = {"EVENT_NAME": "pull_request", "PR_DRAFT": "true", "BASE_SHA": "b", "HEAD_SHA": "h"}
+
+    def outputs(self, diff=lambda base, head: ["README.md"], **env):
+        return cs.from_event({**self.ENV, **env}, diff)
+
+    def test_draft_is_scoped(self):
+        self.assertOnly(self.outputs())
+
+    def test_ready_pull_request(self):
+        self.assertEverything(self.outputs(PR_DRAFT="false"))
+
+    def test_push_schedule_and_dispatch(self):
+        for event in ("push", "schedule", "workflow_dispatch", ""):
+            with self.subTest(event=event):
+                self.assertEverything(self.outputs(EVENT_NAME=event, PR_DRAFT=""))
+
+    def test_diff_that_cannot_be_computed(self):
+        def broken(base, head):
+            raise subprocess.CalledProcessError(128, "git")
+        self.assertEverything(self.outputs(diff=broken))
+        self.assertEverything(self.outputs(BASE_SHA=""))
+
+
+class GitDiff(ScopeCase):
+    """The real `git diff`, so that renames and deletions are seen."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.git("init", "-q")
+        self.put(f"{PLATFORM}/app/search/main.go", "package main\n// a file long enough to be seen as a rename\n")
+        self.put(f"{PLATFORM}/app/auth/README.md", "auth\n")
+        self.base = self.commit()
+
+    def git(self, *args):
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t"}
+        return subprocess.run(["git", "-C", str(self.root), *args], env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def put(self, path, text):
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(text, encoding="utf-8")
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        return self.git("rev-parse", "HEAD")
+
+    def changed(self):
+        return cs.changed_files(self.base, self.commit(), cwd=self.root)
+
+    def test_rename_out_of_a_directory_counts_both_sides(self):
+        (self.root / "docs").mkdir()
+        self.git("mv", f"{PLATFORM}/app/search/main.go", "docs/main.go")
+        files = self.changed()
+        self.assertEqual(sorted(files), ["docs/main.go", f"{PLATFORM}/app/search/main.go"])
+        self.assertEqual(cs.decide(files).values["go_services"], ["search"])
+
+    def test_deletion(self):
+        self.git("rm", "-q", f"{PLATFORM}/app/auth/README.md")
+        files = self.changed()
+        self.assertEqual(files, [f"{PLATFORM}/app/auth/README.md"])
+        self.assertEqual(cs.decide(files).values["go_services"], ["auth"])
+
+    def test_unknown_commit_raises(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            cs.changed_files("0" * 40, self.base, cwd=self.root)
+
+
+class Command(unittest.TestCase):
+    def run_script(self, *args, stdin="", **env):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, summary = Path(tmp, "out"), Path(tmp, "summary")
+            proc = subprocess.run([sys.executable, str(SCRIPT), *args], input=stdin, capture_output=True, text=True,
+                                  check=True, cwd=tmp,
+                                  env={**os.environ, "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary), **env})
+            read = lambda p: p.read_text(encoding="utf-8") if p.exists() else ""  # noqa: E731
+            return proc.stdout, dict(line.split("=", 1) for line in read(out).splitlines()), read(summary)
+
+    def test_outputs_and_summary_for_a_draft_outside_a_repository(self):
+        # No repository here, so the diff fails and everything runs.
+        _, out, summary = self.run_script("decide", "security-gates", EVENT_NAME="pull_request", PR_DRAFT="true",
+                                          BASE_SHA="a" * 40, HEAD_SHA="b" * 40)
+        self.assertEqual(out["full"], "true")
+        self.assertEqual(out["gates"], "true")
+        self.assertEqual(json.loads(out["runtime"]), list(cs.VARIANTS))
+        self.assertEqual(out["changed_dirs"], "all")
+        self.assertIn("everything runs", summary)
+
+    def test_summary_names_what_a_draft_skipped(self):
+        text = cs.summary("example-trees-check", cs.decide(["README.md"]), draft=True)
+        self.assertIn("draft: these checks were skipped, the full set runs when the pull request is marked ready", text)
+        for name in ("helm-lint", "kustomize-counts", "terraform-fmt-validate", "go-services"):
+            self.assertIn(name, text)
+
+    def test_keep_prints_the_kept_and_names_the_skipped(self):
+        stdout, _, summary = self.run_script("keep", stdin="a/x\na/y\n", CHANGED_DIRS='["a", "a/x"]')
+        self.assertEqual(stdout.split(), ["a/x"])
+        self.assertIn("a/y", summary)
+        stdout, _, _ = self.run_script("keep", stdin="a/x\n", CHANGED_DIRS="")
+        self.assertEqual(stdout.split(), ["a/x"])
+
+
+class TableKnowsTheTree(unittest.TestCase):
+    """A new directory cannot be forgotten."""
+
+    def dirs(self, path):
+        return sorted(p.name for p in (REPO / path).iterdir() if p.is_dir() and not p.name.startswith("."))
+
+    def test_every_top_level_example_directory(self):
+        self.assertEqual(self.dirs(EXAMPLES), sorted(cs.EXAMPLE_DIRS))
+
+    def test_every_service(self):
+        self.assertEqual(self.dirs(f"{BOOKSTORE}/app"), sorted(cs.SERVICES))
+        self.assertEqual(self.dirs(f"{PLATFORM}/app"), sorted(cs.GO_SERVICES))
+
+    def test_every_runtime_variant(self):
+        self.assertEqual(tuple(cs.VARIANTS), tuple(runtime_gate.VARIANTS))
+
+    def test_every_terraform_root(self):
+        roots = {p.parent.relative_to(REPO).as_posix() for p in (REPO / EXAMPLES).rglob(".terraform.lock.hcl")}
+        roots = {r for r in roots if "/.terraform/" not in r}
+        self.assertEqual(roots, set(cs.TERRAFORM) | set(cs.TERRAFORM_NOT_IN_CI))
+        for tree in cs.TERRAFORM:
+            self.assertTrue((REPO / tree).is_dir(), tree)
+
+
+class WorkflowsAreCovered(unittest.TestCase):
+    """Every pull request job is scoped, or named as one that always runs."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.workflows = {}
+        for path in sorted((REPO / ".github/workflows").glob("*.yml")):
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            # YAML 1.1 reads the key `on` as true.
+            triggers = data.get("on", data.get(True)) or {}
+            if "pull_request" in triggers:
+                cls.workflows[path.stem] = data
+
+    def jobs(self):
+        for workflow, data in self.workflows.items():
+            for job, body in data["jobs"].items():
+                yield workflow, job, body
+
+    def test_every_job_is_in_exactly_one_list(self):
+        found = {(w, j) for w, j, _ in self.jobs()}
+        listed = [*cs.SCOPED, *cs.ALWAYS, *cs.NOT_ON_PULL_REQUESTS]
+        self.assertEqual(len(listed), len(set(listed)))
+        self.assertEqual(found, set(listed))
+
+    def test_scoped_jobs_read_the_scope(self):
+        for workflow, job, body in self.jobs():
+            output = cs.SCOPED.get((workflow, job))
+            if output is None:
+                continue
+            with self.subTest(job=f"{workflow}/{job}"):
+                needs = body.get("needs", [])
+                needs = [needs] if isinstance(needs, str) else needs
+                text = json.dumps(body)
+                direct = "scope" in needs and f"needs.scope.outputs.{output}" in text
+                # Or it is skipped with a job it needs, or filtered by one.
+                chained = any(cs.SCOPED.get((workflow, n)) == output for n in needs)
+                self.assertTrue(direct or chained)
+
+    def test_list_matrices_come_from_the_scope_and_skip_when_empty(self):
+        for workflow, job, body in self.jobs():
+            output = cs.SCOPED.get((workflow, job))
+            if output in cs.MATRICES:
+                with self.subTest(job=f"{workflow}/{job}"):
+                    self.assertIn(f"fromJSON(needs.scope.outputs.{output})", json.dumps(body["strategy"]["matrix"]))
+                    self.assertIn(f"needs.scope.outputs.{output} != '[]'", body["if"])
+
+    def test_always_jobs_do_not_depend_on_the_decision(self):
+        for workflow, job, body in self.jobs():
+            if (workflow, job) in cs.ALWAYS and job not in ("scope", "scan-summary"):
+                with self.subTest(job=f"{workflow}/{job}"):
+                    self.assertNotIn("needs.scope", json.dumps(body))
+
+    def test_scope_jobs(self):
+        for workflow, data in self.workflows.items():
+            if not any(w == workflow for w, _ in cs.SCOPED):
+                continue
+            with self.subTest(workflow=workflow):
+                scope = data["jobs"]["scope"]
+                self.assertEqual(scope["permissions"], {"contents": "read"})
+                self.assertNotIn("if", scope)
+                outputs = {cs.SCOPED[k] for k in cs.SCOPED if k[0] == workflow}
+                self.assertLessEqual(outputs, set(scope["outputs"]))
+                run = " ".join(step.get("run", "") for step in scope["steps"])
+                self.assertIn(f"ci_scope.py decide {workflow}", run)
+                self.assertNotIn("${{", run)
+                triggers = data.get("on", data.get(True))
+                self.assertIn("ready_for_review", triggers["pull_request"]["types"])
+
+    def test_concurrency_never_cancels_a_run_that_is_not_a_pull_request_or_push(self):
+        for workflow, data in self.workflows.items():
+            with self.subTest(workflow=workflow):
+                group = data["concurrency"]["group"]
+                cancel = str(data["concurrency"]["cancel-in-progress"])
+                self.assertIn("github.event.pull_request.number", group)
+                self.assertIn("github.run_id", group)
+                self.assertTrue(re.search(r"github\.event_name == 'pull_request'", cancel), cancel)
+
+
+if __name__ == "__main__":
+    unittest.main()

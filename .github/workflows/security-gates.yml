@@ -3,6 +3,8 @@ name: security-gates
 # The security-first gates (docs/security-first-authoring.md, section 8), run
 # on real GitHub runners so no number in the guide rests on one laptop.
 #
+#   scope       on a draft pull request, picks what the changed files affect
+#               (.github/scripts/ci_scope.py); any other run does everything
 #   gates-test  the gate scripts' own unit tests
 #   static      G1+G2: Trivy's five core checks on every manifest in the guide
 #   admission   G1+G3: a server-side dry run into a `restricted` namespace, on
@@ -40,12 +42,14 @@ name: security-gates
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'full-guide/**'
       - '.github/scripts/gates/**'
       - '.github/security-gates-enforced.txt'
       - '.github/security-gates-report-only.txt'
-      - '.github/workflows/security-gates.yml'
+      - '.github/workflows/**'
+      - '.github/scripts/ci_scope.py'
       - '.trivyignore.yaml'
       - 'security/**'
       - 'Makefile'
@@ -56,7 +60,8 @@ on:
       - '.github/scripts/gates/**'
       - '.github/security-gates-enforced.txt'
       - '.github/security-gates-report-only.txt'
-      - '.github/workflows/security-gates.yml'
+      - '.github/workflows/**'
+      - '.github/scripts/ci_scope.py'
       - '.trivyignore.yaml'
       - 'security/**'
       - 'Makefile'
@@ -64,9 +69,12 @@ on:
 
 permissions: {}
 
+# A newer push cancels the older run of the same pull request, or of main: a
+# push run is always a full run, so the newest commit still gets one. A manual
+# run has its own group and is never cancelled.
 concurrency:
-  group: security-gates-${{ github.ref }}
-  cancel-in-progress: true
+  group: security-gates-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   TRIVY_VERSION: '0.76.1'
@@ -78,6 +86,33 @@ env:
   BOOKSTORE: full-guide/examples/bookstore
 
 jobs:
+  # What this run needs. A draft runs only what its changed files affect;
+  # everything else runs all of it (.github/scripts/ci_scope.py).
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      gates: ${{ steps.decide.outputs.gates }}
+      images: ${{ steps.decide.outputs.images }}
+      runtime: ${{ steps.decide.outputs.runtime }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/ci_scope.py decide security-gates
+
   gates-test:
     name: gates-test
     runs-on: ubuntu-latest
@@ -115,6 +150,8 @@ jobs:
 
   static:
     name: G1+G2 static, whole guide
+    needs: scope
+    if: needs.scope.outputs.gates == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -173,6 +210,8 @@ jobs:
 
   admission:
     name: G1+G3 admission, whole guide (kind)
+    needs: scope
+    if: needs.scope.outputs.gates == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -224,8 +263,10 @@ jobs:
 
   chapters:
     name: chapters (whole guide, outlines report only)
-    needs: [static, admission]
-    if: always() && !cancelled()
+    needs: [scope, static, admission]
+    # != 'false', so that a broken scope job still reaches the verdict, which
+    # then fails because the gates did not run.
+    if: always() && !cancelled() && needs.scope.outputs.gates != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -266,6 +307,8 @@ jobs:
 
   registry:
     name: G5 exceptions registry
+    needs: scope
+    if: needs.scope.outputs.gates == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -350,6 +393,8 @@ jobs:
   # ---------------------------------------------------------------------------
   images:
     name: image (${{ matrix.service }})
+    needs: scope
+    if: needs.scope.outputs.images != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -357,7 +402,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [catalog, orders, payments-worker, storefront]
+        service: ${{ fromJSON(needs.scope.outputs.images) }}
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -383,7 +428,8 @@ jobs:
 
   runtime:
     name: G4 runtime (${{ matrix.variant }})
-    needs: images
+    needs: [scope, images]
+    if: needs.scope.outputs.runtime != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -391,7 +437,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [raw, helm, kustomize-dev, kustomize-staging, kustomize-prod]
+        variant: ${{ fromJSON(needs.scope.outputs.runtime) }}
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
