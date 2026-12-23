@@ -924,9 +924,12 @@ the `demo` ConfigMap of section 3.
 
 ### kuberc: aliases and defaults
 
-kuberc is a preferences file. It has been Beta since 1.34. Its API is
-`kubectl.config.k8s.io/v1beta1`, and the stable version is targeted for
-1.38 with a `v1` API, so check your version before you rely on it. The
+kuberc is a preferences file. It was Beta from 1.34 and is Stable in 1.38,
+with the API `kubectl.config.k8s.io/v1`. 1.38 still reads `v1alpha1` and
+`v1beta1` files, and both versions are deprecated
+([1.38 release post](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/),
+2026-12-16). This section was run on 1.37, where the file uses `v1beta1`, so
+check your version before you copy it. The
 default file is `~/.kube/kuberc`. `--kuberc` or the `KUBERC` variable picks
 another file, and `KUBERC=off` turns the file off. The flag and
 `KUBERC=off` cannot be used together: kubectl stops with "mutually
@@ -1048,8 +1051,8 @@ name any program there. The `credentialPluginPolicy` in kuberc decides which
 programs may run. The values are `AllowAll`, `DenyAll` and `Allowlist`, and
 an empty policy means `AllowAll`. An `Allowlist` takes entries by `command`.
 Write `command`, not `name`: `name` has been deprecated since 1.36, and the
-`v1` API that 1.38 is expected to bring with stable kuberc does not have it.
-The policy is Beta since 1.35. The oidc-login entry in
+`v1` API that 1.38 brought with stable kuberc does not have it.
+The policy was Beta from 1.35, and 1.38 made kuberc Stable. The oidc-login entry in
 [05.06](../05-security/06-control-plane-and-node-hardening.md) is an `exec`
 entry of this kind.
 
@@ -1235,8 +1238,7 @@ installed none, and the table and the commands above come from the index
 manifests, the repositories and the krew documentation. k9s, writing a Go
 plugin with cli-runtime, and a private krew index are outside this section. A
 shell plugin is the only plugin the lab ran. kuberc at 1.38 is also cited: the
-KEP targets stable in 1.38, which had not shipped in any source found, so this
-section says Beta in 1.37 and stable targeted for 1.38.
+lab ran 1.37, where kuberc is Beta, and no lab run here uses the `v1` API.
 
 ---
 

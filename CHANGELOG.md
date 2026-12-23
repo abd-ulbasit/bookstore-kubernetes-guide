@@ -1216,6 +1216,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Heavy labs in Parts 05 and 06 (05.05, 05.07, 05.08, 06.01, 06.04) run for real on a three-node kind cluster, with captured output in place of the not-run labels, and the catalog, storefront and payments-worker spreads honour node taints (`nodeTaintsPolicy: Honor`).
 
 ### Fixed
+- Appendix A, D and B said stable kuberc was only targeted for 1.38. It shipped
+  in 1.38 with `kubectl.config.k8s.io/v1`, and the older versions are
+  deprecated.
 - Chapter 12.08 section 4 no longer says the Part 12 pieces ran as one
   platform. No run of that sequence is recorded, so the section is now labelled
   not run.
