@@ -170,11 +170,12 @@ nodes exist. Read the node rate from the pricing calculator or from your first
 bill rather than trusting an estimate.
 
 The subnet sends VPC Flow Logs (10 percent of entries, 10-minute
-aggregation). Google lists them at $0.25 per GiB with no free allotment, and
-this lab's log volume has not been measured. `enable_flow_logs = false` leaves
-them off a new subnet; the provider does not switch them off on one that
-already logs. Not applied to a real project since this was added on
-2026-12-23.
+aggregation). Google's pricing pages put them at $0.25 to $0.50 per GiB (they
+disagree on whether generation is charged on top of Cloud Logging storage;
+10.11 has both), and this lab's log volume has not been measured.
+`enable_flow_logs = false` leaves them off a new subnet; the provider does not
+switch them off on one that already logs. Not applied to a real project since
+this was added on 2026-12-23.
 
 ## `verify.sh`
 

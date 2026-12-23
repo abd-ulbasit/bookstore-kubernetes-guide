@@ -1139,16 +1139,16 @@ The versions in this run:
 
 Steps 7a to 7f come from a second script,
 [labs/10-11-scan-fix.sh][lab-fix], recorded on 2026-12-23 on a runner with no
-cluster ([run 51210258650][run-fix]). It uses the same Terraform and Trivy
+cluster ([run 51213035378][run-fix]). It uses the same Terraform and Trivy
 pins. After `labs/10-11.sh` was changed to read the old root from history, it
 was run again, and its output for steps 1 to 7 was identical to the committed
 transcript ([run 51210289620][run-again]).
 
-The run was recorded on a GitHub-hosted runner with 4 vCPU and about 16 GiB of
-memory. It is the seventh run of this lab: [run 50863842721][run]. It made 26
-checks, and the script took about 2.5 minutes, longer on a slow link because of
-the tool and provider downloads. Nothing reaches a cloud. The mock provider
-makes no Google API call, and the scan reads files.
+Steps 1 to 15 were recorded on a GitHub-hosted runner with 4 vCPU and about
+16 GiB of memory. It is the seventh run of this lab: [run 50863842721][run]. It
+made 26 checks, and the script took about 2.5 minutes, longer on a slow link
+because of the tool and provider downloads. Nothing reaches a cloud. The mock
+provider makes no Google API call, and the scan reads files.
 
 The measured memory of the runner's one-node cluster, from the footprint step
 of the same run:
@@ -1205,10 +1205,11 @@ hubble v1.20.6@HEAD-f88b0fe compiled with go1.27.4 on linux/amd64
 The Terraform binary is the one
 [10.07](07-iac-scanning-and-cloud-iam-guardrails.md) pins. The root you test
 is [the GKE root](../examples/gke/terraform/) as it was at commit `9fd08a7`,
-and its suite is [`tests/gke.tftest.hcl`][suite], added with this chapter. The
-repository's CI runs `fmt` and `validate` on that root with Terraform 1.14.8
-and does not run `terraform test`; the lab does. The file passes `terraform
-fmt -check` and uses nothing newer than Terraform 1.7.
+and its suite is [`tests/gke.tftest.hcl`][suite], added with this chapter (the
+linked file is the current one, with two more runs). The repository's CI runs
+`fmt` and `validate` on that root with Terraform 1.14.8 and does not run
+`terraform test`; the lab does. The file passes `terraform fmt -check` and uses
+nothing newer than Terraform 1.7.
 
 ### Step 2: the root and its lock file
 
@@ -2591,8 +2592,8 @@ validations:
     message: "approximation of an Autopilot rule: privileged containers are not allowed"
 ```
 
-The skeleton of a mock-provider test. The whole suite is in [step
-2](#step-2-the-root-and-its-lock-file):
+The skeleton of a mock-provider test. The suite as recorded, at commit
+`9fd08a7`, is in [step 2](#step-2-the-root-and-its-lock-file):
 
 ```hcl
 mock_provider "google" {}
@@ -2857,7 +2858,7 @@ Checked 2026-12-21. The Google pages are listed with their dates under
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50863842721
 [suite]: ../examples/gke/terraform/tests/gke.tftest.hcl
 [lab-fix]: ../examples/security-lab/labs/10-11-scan-fix.sh
-[run-fix]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51210258650
+[run-fix]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51213035378
 [run-again]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51210289620
 [pga]: https://docs.cloud.google.com/vpc/docs/private-google-access
 [flowlogs]: https://docs.cloud.google.com/vpc/docs/flow-logs

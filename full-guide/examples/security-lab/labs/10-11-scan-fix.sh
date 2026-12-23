@@ -103,11 +103,12 @@ chmod +x bin/*
 echo
 
 # One line per finding, as steps 6 and 7 print them. A fresh TMPDIR keeps a
-# damaged module cache from dropping findings.
+# damaged module cache from dropping findings. A scan that fails prints
+# SCAN FAILED, so that it never reads as a scan with no findings.
 scan() { # DIR [trivy flags...]
   local d=$1; shift
-  (cd "$d" && TMPDIR="$work/tmp" trivy config --quiet --skip-check-update "$@" --format json . |
-    jq -r '.Results[] | select(.Misconfigurations) | .Misconfigurations[] | "\(.ID) \(.Severity) \(.CauseMetadata.Resource): \(.Title[0:60])"' | sort)
+  (set -o pipefail; cd "$d" && TMPDIR="$work/tmp" trivy config --quiet --skip-check-update "$@" --format json --output "$work/scan.json" . &&
+    jq -r '.Results[] | select(.Misconfigurations) | .Misconfigurations[] | "\(.ID) \(.Severity) \(.CauseMetadata.Resource): \(.Title[0:60])"' "$work/scan.json" | sort) || echo 'SCAN FAILED'
 }
 ids() { grep -oE '^GCP-[0-9]+' "$LAST" | tr '\n' ' ' | sed 's/ $//'; }
 
