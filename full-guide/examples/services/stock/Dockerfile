@@ -1,7 +1,6 @@
 # Checks and builds the service, the lab's tools and the test binary. go.sum
 # verifies every module. No credential is in either stage.
-# golang 1.27.5-bookworm
-FROM golang@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS build
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS build
 RUN go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
 WORKDIR /src
 COPY go.mod go.sum ./

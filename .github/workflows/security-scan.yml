@@ -59,6 +59,10 @@ env:
   # goroutine leak profile of Go 1.27. It is scanned with this release, and the
   # builder check below holds its Dockerfile to it.
   ORDERS_GO_VERSION: '1.27.5'
+  # One module ships on a newer toolchain: 20.02's stock service, whose
+  # chapter ran on this release. It is scanned with it, and the builder check
+  # below holds its Dockerfile to it.
+  STOCK_GO_VERSION: '1.27.5'
 
 # A newer push to a pull request cancels the older run. Draft runs have their
 # own group, so a late or repeated draft run cannot cancel the full run of a
@@ -377,7 +381,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ matrix.module == 'full-guide/examples/services/orders' && env.ORDERS_GO_VERSION || env.GO_VERSION }}
+          go-version: ${{ matrix.module == 'full-guide/examples/services/orders' && env.ORDERS_GO_VERSION || matrix.module == 'full-guide/examples/services/stock' && env.STOCK_GO_VERSION || env.GO_VERSION }}
           cache-dependency-path: ${{ matrix.module }}/go.sum
       # Pinned version, not @latest. The Go module proxy plus the checksum
       # database (sum.golang.org) make a version pin a content pin: the same
@@ -420,8 +424,15 @@ jobs:
             echo "FAIL: $orders does not build on golang:${ORDERS_GO_VERSION}-alpine."
             exit 1
           fi
+          # 20.02's stock service ships on STOCK_GO_VERSION, the release
+          # govulncheck scans that module with, and is checked on its own.
+          stock=full-guide/examples/services/stock/Dockerfile
+          if ! grep -qE "^FROM golang:${STOCK_GO_VERSION}-bookworm@sha256:[0-9a-f]{64} AS build\$" "$stock"; then
+            echo "FAIL: $stock does not build on golang:${STOCK_GO_VERSION}-bookworm."
+            exit 1
+          fi
           found=$(grep -rnE '^FROM golang:' --include='Dockerfile*' full-guide/examples \
-            | grep -v -e 'security-lab/labs/19-02-goruntime/Dockerfile' -e "^$orders:" || true)
+            | grep -v -e 'security-lab/labs/19-02-goruntime/Dockerfile' -e "^$orders:" -e "^$stock:" || true)
           if [ -z "$found" ]; then
             echo "FAIL: no Go builder stages found. The examples moved or the"
             echo "grep is wrong; refusing to pass an empty check."
