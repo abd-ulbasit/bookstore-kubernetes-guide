@@ -1,0 +1,1 @@
+-- Your fifth fix. Put CREATE INDEX statements here, or nothing.

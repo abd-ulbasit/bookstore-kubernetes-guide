@@ -1,0 +1,803 @@
+# Runner recording for 20-services-behind-the-platform/03-postgresql-for-the-query-writer.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51407813227 (attempt 1)
+# Commit: 9a50638dcc329c84ba258a8f920443290ebc84a4
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/20-03.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: PostgreSQL 16 in a locked-down container, with the settings the plans depend on
+$ sql postgres "SELECT version()"
+sql postgres "SELECT name, setting, unit FROM pg_settings WHERE name IN ('shared_buffers','effective_cache_size','work_mem','random_page_cost','default_statistics_target','jit','max_parallel_workers_per_gather','autovacuum_naptime','synchronous_commit') ORDER BY name"
+                                         version                                          
+------------------------------------------------------------------------------------------
+ PostgreSQL 16.16 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+(1 row)
+
+              name               | setting | unit 
+---------------------------------+---------+------
+ autovacuum_naptime              | 5       | s
+ default_statistics_target       | 100     | 
+ effective_cache_size            | 131072  | 8kB
+ jit                             | off     | 
+ max_parallel_workers_per_gather | 0       | 
+ random_page_cost                | 1.1     | 
+ shared_buffers                  | 32768   | 8kB
+ synchronous_commit              | off     | 
+ work_mem                        | 4096    | kB
+(9 rows)
+
+
+## step 2: the data, generated in the database, and the two roles
+$ sql app "SELECT relname, reltuples::bigint AS rows_estimate, pg_size_pretty(pg_total_relation_size(oid)) AS size FROM pg_class WHERE relname IN ('books','orders','inventory') ORDER BY relname" "SELECT pg_size_pretty(pg_database_size('shop')) AS database"
+sql postgres "SELECT rolname, rolsuper, rolcanlogin FROM pg_roles WHERE rolname IN ('app','plan_reader') ORDER BY 1"
+  relname  | rows_estimate |  size  
+-----------+---------------+--------
+ books     |       2000000 | 324 MB
+ inventory |        100000 | 14 MB
+ orders    |       5000049 | 590 MB
+(3 rows)
+
+ database 
+----------
+ 935 MB
+(1 row)
+
+   rolname   | rolsuper | rolcanlogin 
+-------------+----------+-------------
+ app         | f        | t
+ plan_reader | f        | t
+(2 rows)
+
+
+## step 3: read a plan from the inside out
+$ plan "SELECT b.title, i.qty FROM inventory i JOIN books b ON b.id = 'book-' || to_char(i.book_no, 'FM0000000') WHERE i.book_no <= 3"
+                                                            QUERY PLAN                                                            
+----------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=0.72..10.50 rows=3 width=17) (actual time=0.596..0.605 rows=3 loops=1)
+   Buffers: shared hit=11 read=4
+   I/O Timings: shared read=0.550
+   ->  Index Scan using inventory_pkey on inventory i  (cost=0.29..2.54 rows=3 width=8) (actual time=0.010..0.011 rows=3 loops=1)
+         Index Cond: (book_no <= 3)
+         Buffers: shared hit=3
+   ->  Index Scan using books_pkey on books b  (cost=0.43..2.65 rows=1 width=26) (actual time=0.193..0.193 rows=1 loops=3)
+         Index Cond: (id = ('book-'::text || to_char(i.book_no, 'FM0000000'::text)))
+         Buffers: shared hit=8 read=4
+         I/O Timings: shared read=0.550
+ Planning:
+   Buffers: shared hit=218
+ Planning Time: 1.706 ms
+ Execution Time: 0.844 ms
+(14 rows)
+
+
+## step 4: EXPLAIN ANALYZE runs the statement. Deliberate: a write without a rollback
+$ sql app "SELECT total_cents FROM orders WHERE id = 1"
+sql app "EXPLAIN (ANALYZE, COSTS OFF) UPDATE orders SET total_cents = total_cents + 500 WHERE id = 1"
+sql app "SELECT total_cents FROM orders WHERE id = 1"
+ total_cents 
+-------------
+         101
+(1 row)
+
+                                       QUERY PLAN                                       
+----------------------------------------------------------------------------------------
+ Update on orders (actual time=0.131..0.131 rows=0 loops=1)
+   ->  Index Scan using orders_pkey on orders (actual time=0.045..0.046 rows=1 loops=1)
+         Index Cond: (id = 1)
+ Planning Time: 0.515 ms
+ Execution Time: 0.224 ms
+(5 rows)
+
+ total_cents 
+-------------
+         601
+(1 row)
+
+
+## step 5: the same inside BEGIN and ROLLBACK leaves the row, but not everything
+$ sql app "BEGIN" "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF) UPDATE orders SET total_cents = total_cents + 500 WHERE id = 1" "ROLLBACK" "SELECT total_cents FROM orders WHERE id = 1"
+sql postgres "SELECT last_value FROM orders_id_seq"
+sql app "BEGIN" "EXPLAIN (ANALYZE, COSTS OFF) INSERT INTO orders (customer_id, status, created_at, total_cents, note) VALUES (1, 'paid', now(), 1, 'x')" "ROLLBACK"
+sql postgres "SELECT last_value FROM orders_id_seq"
+                                       QUERY PLAN                                       
+----------------------------------------------------------------------------------------
+ Update on orders (actual time=0.075..0.076 rows=0 loops=1)
+   Buffers: shared hit=9
+   ->  Index Scan using orders_pkey on orders (actual time=0.049..0.050 rows=1 loops=1)
+         Index Cond: (id = 1)
+         Buffers: shared hit=7
+ Planning:
+   Buffers: shared hit=67
+ Planning Time: 0.533 ms
+ Execution Time: 0.173 ms
+(9 rows)
+
+ total_cents 
+-------------
+         601
+(1 row)
+
+ last_value 
+------------
+    5000000
+(1 row)
+
+                         QUERY PLAN                         
+------------------------------------------------------------
+ Insert on orders (actual time=0.377..0.378 rows=0 loops=1)
+   ->  Result (actual time=0.099..0.100 rows=1 loops=1)
+ Planning Time: 0.068 ms
+ Execution Time: 0.420 ms
+(4 rows)
+
+ last_value 
+------------
+    5000001
+(1 row)
+
+
+## step 6: find the costly statement by total time, not by the slowest call
+Three statements run for 20 seconds: a book by key very often, a customer order count often, a report rarely.
+$ sql plan_reader "SELECT calls, round(total_exec_time) AS total_ms, round(mean_exec_time::numeric, 2) AS mean_ms, round(max_exec_time) AS max_ms, left(query, 62) AS query FROM pg_stat_statements WHERE query LIKE 'SELECT%FROM %' ORDER BY max_exec_time DESC LIMIT 3"
+sql plan_reader "SELECT calls, round(total_exec_time) AS total_ms, round(mean_exec_time::numeric, 2) AS mean_ms, round(max_exec_time) AS max_ms, left(query, 62) AS query FROM pg_stat_statements WHERE query LIKE 'SELECT%FROM %' ORDER BY total_exec_time DESC LIMIT 3"
+ calls | total_ms | mean_ms | max_ms |                             query                              
+-------+----------+---------+--------+----------------------------------------------------------------
+     3 |    25287 | 8429.14 |   9595 | SELECT status, count(DISTINCT customer_id), sum(total_cents) F
+   103 |    56179 |  545.43 |   2519 | SELECT count(*) FROM orders WHERE customer_id = $1
+  8250 |     2214 |    0.27 |    159 | SELECT title FROM books WHERE id = $1 || lpad($2::text, $3, $4
+(3 rows)
+
+ calls | total_ms | mean_ms | max_ms |                             query                              
+-------+----------+---------+--------+----------------------------------------------------------------
+   103 |    56179 |  545.43 |   2519 | SELECT count(*) FROM orders WHERE customer_id = $1
+     3 |    25287 | 8429.14 |   9595 | SELECT status, count(DISTINCT customer_id), sum(total_cents) F
+  8250 |     2214 |    0.27 |    159 | SELECT title FROM books WHERE id = $1 || lpad($2::text, $3, $4
+(3 rows)
+
+
+## step 7: case 1, deep paging. Before running: predict how page 1 and OFFSET 1900000 compare
+$ plan "SELECT id, title, author, isbn FROM books ORDER BY id LIMIT 50 OFFSET 0"
+plan "SELECT id, title, author, isbn FROM books ORDER BY id LIMIT 50 OFFSET 1900000"
+spread "SELECT id, title, author, isbn FROM books ORDER BY id LIMIT 50 OFFSET 0"
+spread "SELECT id, title, author, isbn FROM books ORDER BY id LIMIT 50 OFFSET 1900000"
+                                                             QUERY PLAN                                                             
+------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.43..1.90 rows=50 width=49) (actual time=0.036..0.042 rows=50 loops=1)
+   Buffers: shared hit=2 read=2
+   I/O Timings: shared read=0.011
+   ->  Index Scan using books_pkey on books  (cost=0.43..58979.83 rows=2000000 width=49) (actual time=0.034..0.038 rows=50 loops=1)
+         Buffers: shared hit=2 read=2
+         I/O Timings: shared read=0.011
+ Planning:
+   Buffers: shared hit=79 read=8
+   I/O Timings: shared read=0.079
+ Planning Time: 0.715 ms
+ Execution Time: 0.069 ms
+(11 rows)
+
+                                                                QUERY PLAN                                                                 
+-------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=56030.86..56032.33 rows=50 width=49) (actual time=434.642..434.649 rows=50 loops=1)
+   Buffers: shared hit=1259 read=25498 written=18245
+   I/O Timings: shared read=141.786 write=81.914
+   ->  Index Scan using books_pkey on books  (cost=0.43..58979.83 rows=2000000 width=49) (actual time=0.027..380.695 rows=1900050 loops=1)
+         Buffers: shared hit=1259 read=25498 written=18245
+         I/O Timings: shared read=141.786 write=81.914
+ Planning:
+   Buffers: shared hit=87
+ Planning Time: 0.670 ms
+ Execution Time: 434.685 ms
+(10 rows)
+
+execution time, 3 runs: min 0.056 ms, median 0.062 ms, max 0.069 ms
+execution time, 3 runs: min 126.216 ms, median 127.070 ms, max 128.405 ms
+
+## step 8: the fix, a cursor on the key. Before running: predict the buffers
+$ plan "SELECT id, title, author, isbn FROM books WHERE id > 'book-1900000' ORDER BY id LIMIT 50"
+spread "SELECT id, title, author, isbn FROM books WHERE id > 'book-1900000' ORDER BY id LIMIT 50"
+                                                           QUERY PLAN                                                            
+---------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.43..2.03 rows=50 width=49) (actual time=0.044..0.051 rows=50 loops=1)
+   Buffers: shared hit=4
+   ->  Index Scan using books_pkey on books  (cost=0.43..2570.92 rows=80308 width=49) (actual time=0.043..0.046 rows=50 loops=1)
+         Index Cond: (id > 'book-1900000'::text)
+         Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=90
+ Planning Time: 0.703 ms
+ Execution Time: 0.079 ms
+(9 rows)
+
+execution time, 3 runs: min 0.068 ms, median 0.085 ms, max 0.089 ms
+
+## step 9: the same two through pgx, from a Go program built and tested with the race detector
+$ client plans.test -test.v 2>&1 | grep -E '^(=== RUN|--- |    ---|PASS|FAIL|ok)|_test.go' | grep -v '^=== RUN'
+client plans -dsn "$DSN" page
+--- PASS: TestSpread (0.00s)
+--- PASS: TestQuantile (0.00s)
+--- PASS: TestKeysetReturnsTheSamePageAsOffset (0.05s)
+--- PASS: TestDeleteBetweenPages (0.02s)
+--- PASS: TestBusyPoolFailsAFastQuery (0.12s)
+--- PASS: TestLoadSeparatePoolKeepsLookupsAlive (2.06s)
+PASS
+page 1, OFFSET 0                   first id book-0000001  min 390µs  median 410µs  max 500µs
+deep page, OFFSET 1900000          first id book-1900001  min 104.39ms  median 105.95ms  max 106.79ms
+deep page, cursor book-1900000     first id book-1900001  min 440µs  median 460µs  max 460µs
+
+## step 10: case 2, the latest paid orders of one customer, with no useful index. Predict the node types
+LATEST="SELECT id, created_at, total_cents FROM orders WHERE customer_id = 1234 AND status = 'paid' ORDER BY created_at DESC LIMIT 20"
+$ plan "$LATEST"
+spread "$LATEST"
+                                                      QUERY PLAN                                                      
+----------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=136731.07..136731.12 rows=20 width=20) (actual time=311.819..311.822 rows=20 loops=1)
+   Buffers: shared hit=3963 read=57769
+   I/O Timings: shared read=115.431
+   ->  Sort  (cost=136731.07..136731.19 rows=50 width=20) (actual time=311.817..311.819 rows=20 loops=1)
+         Sort Key: created_at DESC
+         Sort Method: top-N heapsort  Memory: 27kB
+         Buffers: shared hit=3963 read=57769
+         I/O Timings: shared read=115.431
+         ->  Seq Scan on orders  (cost=0.00..136729.73 rows=50 width=20) (actual time=6.916..311.730 rows=47 loops=1)
+               Filter: ((customer_id = 1234) AND (status = 'paid'::text))
+               Rows Removed by Filter: 4999953
+               Buffers: shared hit=3960 read=57769
+               I/O Timings: shared read=115.431
+ Planning:
+   Buffers: shared hit=94 read=3
+   I/O Timings: shared read=0.035
+ Planning Time: 0.727 ms
+ Execution Time: 311.881 ms
+(18 rows)
+
+execution time, 3 runs: min 305.515 ms, median 306.555 ms, max 336.432 ms
+
+## step 11: an index with the sort column first. Predict: better or not?
+$ sql postgres "CREATE INDEX orders_created_customer ON orders (created_at, customer_id)"
+plan "$LATEST"
+spread "$LATEST"
+                                                                      QUERY PLAN                                                                       
+-------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.43..23471.47 rows=20 width=20) (actual time=5.142..58.804 rows=20 loops=1)
+   Buffers: shared hit=20 read=8596 written=23
+   I/O Timings: shared read=33.840 write=0.428
+   ->  Index Scan Backward using orders_created_customer on orders  (cost=0.43..58678.02 rows=50 width=20) (actual time=5.141..58.798 rows=20 loops=1)
+         Index Cond: (customer_id = 1234)
+         Filter: (status = 'paid'::text)
+         Buffers: shared hit=20 read=8596 written=23
+         I/O Timings: shared read=33.840 write=0.428
+ Planning:
+   Buffers: shared hit=125 read=1
+   I/O Timings: shared read=0.014
+ Planning Time: 0.883 ms
+ Execution Time: 58.840 ms
+(13 rows)
+
+execution time, 3 runs: min 28.487 ms, median 28.738 ms, max 28.799 ms
+
+## step 12: equality columns first, then the sort column
+$ sql postgres "DROP INDEX orders_created_customer" "CREATE INDEX orders_customer_status_created ON orders (customer_id, status, created_at DESC)"
+plan "$LATEST"
+spread "$LATEST"
+                                                                   QUERY PLAN                                                                    
+-------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.43..23.27 rows=20 width=20) (actual time=0.043..0.143 rows=20 loops=1)
+   Buffers: shared hit=20 read=3
+   I/O Timings: shared read=0.016
+   ->  Index Scan using orders_customer_status_created on orders  (cost=0.43..57.53 rows=50 width=20) (actual time=0.042..0.141 rows=20 loops=1)
+         Index Cond: ((customer_id = 1234) AND (status = 'paid'::text))
+         Buffers: shared hit=20 read=3
+         I/O Timings: shared read=0.016
+ Planning:
+   Buffers: shared hit=139 read=1
+   I/O Timings: shared read=0.016
+ Planning Time: 0.975 ms
+ Execution Time: 0.172 ms
+(12 rows)
+
+execution time, 3 runs: min 0.157 ms, median 0.164 ms, max 0.177 ms
+
+## step 13: a partial index for the 1 percent of orders that are pending
+PENDING="SELECT id, customer_id, created_at FROM orders WHERE status = 'pending' ORDER BY created_at LIMIT 50"
+$ plan "$PENDING"
+spread "$PENDING"
+sql postgres "CREATE INDEX orders_pending_created ON orders (created_at) WHERE status = 'pending'" "CREATE INDEX orders_status_created ON orders (status, created_at)"
+sql postgres "SELECT indexrelname, pg_size_pretty(pg_relation_size(indexrelid)) AS size FROM pg_stat_user_indexes WHERE relname = 'orders' ORDER BY pg_relation_size(indexrelid) DESC"
+sql postgres "DROP INDEX orders_status_created"
+plan "$PENDING"
+spread "$PENDING"
+                                                                            QUERY PLAN                                                                             
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=100989.47..100989.59 rows=50 width=20) (actual time=454.005..454.011 rows=50 loops=1)
+   Buffers: shared hit=73 read=74563 written=16
+   I/O Timings: shared read=246.394 write=0.302
+   ->  Sort  (cost=100989.47..101103.22 rows=45500 width=20) (actual time=454.003..454.006 rows=50 loops=1)
+         Sort Key: created_at
+         Sort Method: top-N heapsort  Memory: 28kB
+         Buffers: shared hit=73 read=74563 written=16
+         I/O Timings: shared read=246.394 write=0.302
+         ->  Bitmap Heap Scan on orders  (cost=64777.51..99477.99 rows=45500 width=20) (actual time=216.882..448.109 rows=50000 loops=1)
+               Recheck Cond: (status = 'pending'::text)
+               Heap Blocks: exact=50000
+               Buffers: shared hit=70 read=74563 written=16
+               I/O Timings: shared read=246.394 write=0.302
+               ->  Bitmap Index Scan on orders_customer_status_created  (cost=0.00..64766.13 rows=45500 width=0) (actual time=210.884..210.884 rows=50000 loops=1)
+                     Index Cond: (status = 'pending'::text)
+                     Buffers: shared hit=2 read=24631
+                     I/O Timings: shared read=110.208
+ Planning:
+   Buffers: shared hit=134
+ Planning Time: 0.886 ms
+ Execution Time: 454.377 ms
+(21 rows)
+
+execution time, 3 runs: min 447.034 ms, median 449.391 ms, max 452.215 ms
+          indexrelname          |  size   
+--------------------------------+---------
+ orders_customer_status_created | 194 MB
+ orders_status_created          | 153 MB
+ orders_pkey                    | 107 MB
+ orders_pending_created         | 1112 kB
+(4 rows)
+
+                                                                  QUERY PLAN                                                                  
+----------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.29..1.81 rows=50 width=20) (actual time=0.168..0.442 rows=50 loops=1)
+   Buffers: shared read=52
+   I/O Timings: shared read=0.362
+   ->  Index Scan using orders_pending_created on orders  (cost=0.29..1384.59 rows=45500 width=20) (actual time=0.167..0.437 rows=50 loops=1)
+         Buffers: shared read=52
+         I/O Timings: shared read=0.362
+ Planning:
+   Buffers: shared hit=140 read=7
+   I/O Timings: shared read=0.612
+ Planning Time: 1.688 ms
+ Execution Time: 0.470 ms
+(11 rows)
+
+execution time, 3 runs: min 0.092 ms, median 0.096 ms, max 0.112 ms
+
+## step 14: a covering index for a total over the 100000 orders of customer 42
+TOTAL="SELECT count(*), sum(total_cents) FROM orders WHERE customer_id = 42"
+$ plan "$TOTAL"
+spread "$TOTAL"
+sql postgres "CREATE INDEX orders_customer_total ON orders (customer_id) INCLUDE (total_cents)" "VACUUM orders"
+plan "$TOTAL"
+spread "$TOTAL"
+                                                                        QUERY PLAN                                                                         
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=57470.70..57470.71 rows=1 width=16) (actual time=393.228..393.229 rows=1 loops=1)
+   Buffers: shared hit=178 read=62045
+   I/O Timings: shared read=242.806
+   ->  Bitmap Heap Scan on orders  (cost=1275.21..56988.20 rows=96500 width=4) (actual time=21.849..384.871 rows=100060 loops=1)
+         Recheck Cond: (customer_id = 42)
+         Heap Blocks: exact=61728
+         Buffers: shared hit=178 read=62045
+         I/O Timings: shared read=242.806
+         ->  Bitmap Index Scan on orders_customer_status_created  (cost=0.00..1251.08 rows=96500 width=0) (actual time=14.011..14.011 rows=100060 loops=1)
+               Index Cond: (customer_id = 42)
+               Buffers: shared read=495
+               I/O Timings: shared read=2.531
+ Planning:
+   Buffers: shared hit=116 read=3
+   I/O Timings: shared read=0.455
+ Planning Time: 1.320 ms
+ Execution Time: 394.067 ms
+(17 rows)
+
+execution time, 3 runs: min 358.129 ms, median 358.999 ms, max 360.346 ms
+                                                                     QUERY PLAN                                                                      
+-----------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=2466.46..2466.47 rows=1 width=16) (actual time=11.399..11.400 rows=1 loops=1)
+   Buffers: shared hit=3 read=277
+   I/O Timings: shared read=1.307
+   ->  Index Only Scan using orders_customer_total on orders  (cost=0.43..1983.96 rows=96499 width=4) (actual time=0.056..7.332 rows=100060 loops=1)
+         Index Cond: (customer_id = 42)
+         Heap Fetches: 4
+         Buffers: shared hit=3 read=277
+         I/O Timings: shared read=1.307
+ Planning:
+   Buffers: shared hit=114 read=20
+   I/O Timings: shared read=0.141
+ Planning Time: 1.025 ms
+ Execution Time: 11.469 ms
+(13 rows)
+
+execution time, 3 runs: min 6.051 ms, median 6.097 ms, max 6.194 ms
+
+## step 15: an index-only scan reads the heap for pages the visibility map does not mark
+$ sql postgres "ALTER TABLE orders SET (autovacuum_enabled = false)"
+sql app "UPDATE orders SET note = note || ' (seen)' WHERE customer_id = 42"
+plan "$TOTAL"
+sql postgres "VACUUM orders"
+plan "$TOTAL"
+sql postgres "ALTER TABLE orders RESET (autovacuum_enabled)"
+                                                                       QUERY PLAN                                                                       
+--------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=3806.99..3807.00 rows=1 width=16) (actual time=3002.802..3002.803 rows=1 loops=1)
+   Buffers: shared hit=273 read=63325 dirtied=63113 written=62240
+   I/O Timings: shared read=268.772 write=2285.412
+   ->  Index Only Scan using orders_customer_total on orders  (cost=0.43..3314.06 rows=98585 width=4) (actual time=0.053..2998.593 rows=100060 loops=1)
+         Index Cond: (customer_id = 42)
+         Heap Fetches: 200119
+         Buffers: shared hit=273 read=63325 dirtied=63113 written=62240
+         I/O Timings: shared read=268.772 write=2285.412
+ Planning:
+   Buffers: shared hit=132 read=2 written=2
+   I/O Timings: shared read=0.182 write=0.013
+ Planning Time: 1.116 ms
+ Execution Time: 3002.888 ms
+(13 rows)
+
+                                                                     QUERY PLAN                                                                      
+-----------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=2469.78..2469.79 rows=1 width=16) (actual time=10.798..10.799 rows=1 loops=1)
+   Buffers: shared hit=263 read=1
+   I/O Timings: shared read=0.012
+   ->  Index Only Scan using orders_customer_total on orders  (cost=0.43..1987.28 rows=96500 width=4) (actual time=0.040..6.696 rows=100060 loops=1)
+         Index Cond: (customer_id = 42)
+         Heap Fetches: 0
+         Buffers: shared hit=263 read=1
+         I/O Timings: shared read=0.012
+ Planning:
+   Buffers: shared hit=113 read=21
+   I/O Timings: shared read=1.447
+ Planning Time: 2.366 ms
+ Execution Time: 10.871 ms
+(13 rows)
+
+
+## step 16: what the indexes cost on write: 40000 inserts, then the same updates, three times each
+INSERT="INSERT INTO TABLE (customer_id, status, created_at, total_cents, note) VALUES (:c, 'pending', now(), 100, 'load')"
+UPDATE="UPDATE TABLE SET status = 'paid', total_cents = total_cents + 1 WHERE id = :n"
+$ write_cost orders_plain "$INSERT"
+write_cost orders_indexed "$INSERT"
+write_cost orders_plain "$UPDATE"
+write_cost orders_indexed "$UPDATE"
+sql postgres "SELECT relname, n_tup_upd AS updates, n_tup_hot_upd AS hot_updates, pg_size_pretty(pg_indexes_size(relid)) AS indexes FROM pg_stat_user_tables WHERE relname LIKE 'orders\_%' ORDER BY 1"
+orders_plain run 1: 206 bytes of WAL per transaction, 11173 transactions a second
+orders_plain run 2: 206 bytes of WAL per transaction, 11336 transactions a second
+orders_plain run 3: 207 bytes of WAL per transaction, 11172 transactions a second
+orders_indexed run 1: 1809 bytes of WAL per transaction, 10937 transactions a second
+orders_indexed run 2: 1920 bytes of WAL per transaction, 11134 transactions a second
+orders_indexed run 3: 2324 bytes of WAL per transaction, 10602 transactions a second
+orders_plain run 1: 3157 bytes of WAL per transaction, 10290 transactions a second
+orders_plain run 2: 2725 bytes of WAL per transaction, 10862 transactions a second
+orders_plain run 3: 2654 bytes of WAL per transaction, 10915 transactions a second
+orders_indexed run 1: 5087 bytes of WAL per transaction, 8313 transactions a second
+orders_indexed run 2: 5072 bytes of WAL per transaction, 9116 transactions a second
+orders_indexed run 3: 5066 bytes of WAL per transaction, 9829 transactions a second
+    relname     | updates | hot_updates | indexes 
+----------------+---------+-------------+---------
+ orders_indexed |  120000 |           0 | 146 MB
+ orders_plain   |  120000 |      104604 | 24 MB
+(2 rows)
+
+
+## step 17: case 3, a bulk load the statistics have not seen. Autovacuum is off for these two tables to hold the moment still
+JOIN="SELECT count(*) FROM shipments s JOIN scans c ON c.order_no = s.order_no WHERE s.batch = 31 AND c.batch = 31"
+Predict: how many rows will the planner expect from batch 31, and what join will it pick?
+$ plan "$JOIN"
+spread "$JOIN"
+sql postgres "ANALYZE shipments, scans"
+plan "$JOIN"
+spread "$JOIN"
+                                                       QUERY PLAN                                                        
+-------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=10224.84..10224.85 rows=1 width=8) (actual time=20870.876..20870.878 rows=1 loops=1)
+   Buffers: shared hit=2675337
+   ->  Nested Loop  (cost=0.00..10224.84 rows=1 width=0) (actual time=29.160..20868.617 rows=2000 loops=1)
+         Join Filter: (s.order_no = c.order_no)
+         Rows Removed by Join Filter: 3998000
+         Buffers: shared hit=2675337
+         ->  Seq Scan on shipments s  (cost=0.00..5112.41 rows=1 width=4) (actual time=14.559..15.641 rows=2000 loops=1)
+               Filter: (batch = 31)
+               Rows Removed by Filter: 300000
+               Buffers: shared hit=1337
+         ->  Seq Scan on scans c  (cost=0.00..5112.41 rows=1 width=4) (actual time=10.223..10.341 rows=2000 loops=2000)
+               Filter: (batch = 31)
+               Rows Removed by Filter: 300000
+               Buffers: shared hit=2674000
+ Planning:
+   Buffers: shared hit=131 read=1
+   I/O Timings: shared read=0.008
+ Planning Time: 0.885 ms
+ Execution Time: 20870.998 ms
+(19 rows)
+
+execution time, 3 runs: min 20865.439 ms, median 20959.090 ms, max 21048.751 ms
+                                                          QUERY PLAN                                                          
+------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=10256.26..10256.27 rows=1 width=8) (actual time=22.760..22.762 rows=1 loops=1)
+   Buffers: shared hit=2674
+   ->  Hash Join  (cost=5136.29..10256.23 rows=13 width=0) (actual time=22.333..22.687 rows=2000 loops=1)
+         Hash Cond: (s.order_no = c.order_no)
+         Buffers: shared hit=2674
+         ->  Seq Scan on shipments s  (cost=0.00..5112.00 rows=2084 width=4) (actual time=11.035..11.161 rows=2000 loops=1)
+               Filter: (batch = 31)
+               Rows Removed by Filter: 300000
+               Buffers: shared hit=1337
+         ->  Hash  (cost=5112.00..5112.00 rows=1943 width=4) (actual time=11.251..11.252 rows=2000 loops=1)
+               Buckets: 2048  Batches: 1  Memory Usage: 87kB
+               Buffers: shared hit=1337
+               ->  Seq Scan on scans c  (cost=0.00..5112.00 rows=1943 width=4) (actual time=10.870..11.011 rows=2000 loops=1)
+                     Filter: (batch = 31)
+                     Rows Removed by Filter: 300000
+                     Buffers: shared hit=1337
+ Planning:
+   Buffers: shared hit=132
+ Planning Time: 0.912 ms
+ Execution Time: 22.879 ms
+(20 rows)
+
+execution time, 3 runs: min 22.557 ms, median 22.611 ms, max 22.792 ms
+
+## step 18: two columns that are not independent
+CITY="SELECT * FROM addresses WHERE country = 'country-7' AND city = 'city-47'"
+Predict: the planner multiplies the two selectivities. By what factor is it wrong?
+$ sql app "EXPLAIN (ANALYZE, TIMING OFF) $CITY"
+sql postgres "CREATE STATISTICS addresses_city_country (dependencies, mcv) ON country, city FROM addresses" "ANALYZE addresses"
+sql app "EXPLAIN (ANALYZE, TIMING OFF) $CITY"
+                                         QUERY PLAN                                         
+--------------------------------------------------------------------------------------------
+ Seq Scan on addresses  (cost=0.00..21370.00 rows=534 width=17) (actual rows=10000 loops=1)
+   Filter: ((country = 'country-7'::text) AND (city = 'city-47'::text))
+   Rows Removed by Filter: 990000
+ Planning Time: 0.309 ms
+ Execution Time: 61.746 ms
+(5 rows)
+
+                                          QUERY PLAN                                          
+----------------------------------------------------------------------------------------------
+ Seq Scan on addresses  (cost=0.00..21370.00 rows=10433 width=17) (actual rows=10000 loops=1)
+   Filter: ((country = 'country-7'::text) AND (city = 'city-47'::text))
+   Rows Removed by Filter: 990000
+ Planning Time: 0.673 ms
+ Execution Time: 67.258 ms
+(5 rows)
+
+
+## step 19: case 4, an old transaction and a hot table. Deliberate: a report that stays open
+READ_ALL="SELECT sum(qty) FROM inventory"
+ONE="SELECT qty FROM inventory WHERE book_no = 500"
+SIZE="SELECT pg_size_pretty(pg_table_size('inventory')) AS table_size, pg_size_pretty(pg_indexes_size('inventory')) AS index_size"
+$ sql app "$SIZE"
+spread "$READ_ALL"
+plan "$ONE"
+ table_size | index_size 
+------------+------------
+ 12 MB      | 2208 kB
+(1 row)
+
+execution time, 3 runs: min 5.346 ms, median 5.373 ms, max 5.461 ms
+                                                        QUERY PLAN                                                        
+--------------------------------------------------------------------------------------------------------------------------
+ Index Scan using inventory_pkey on inventory  (cost=0.29..2.51 rows=1 width=4) (actual time=0.406..0.407 rows=1 loops=1)
+   Index Cond: (book_no = 500)
+   Buffers: shared hit=1 read=2
+   I/O Timings: shared read=0.380
+ Planning:
+   Buffers: shared hit=66
+ Planning Time: 0.635 ms
+ Execution Time: 0.475 ms
+(8 rows)
+
+
+CHURN is the pgbench script:
+\set n random(1, 100000)
+UPDATE inventory SET qty = qty + 1 WHERE book_no = :n;
+$ printf '%s\n' "$CHURN" | bench churn.sql -U app -c 4 -j 2 -t 100000 | grep -E 'transactions actually|^tps'
+sql postgres "VACUUM (VERBOSE) inventory" | grep -E 'tuples:|removable cutoff' | head -2   # the table; its TOAST table follows
+sql app "$SIZE"
+spread "$READ_ALL"
+plan "$ONE"
+number of transactions actually processed: 400000/400000
+tps = 10652.212041 (without initial connection time)
+tuples: 0 removed, 500000 remain, 400000 are dead but not yet removable
+removable cutoff: 480855, which was 400007 XIDs old when operation ended
+ table_size | index_size 
+------------+------------
+ 60 MB      | 8784 kB
+(1 row)
+
+execution time, 3 runs: min 18.022 ms, median 18.072 ms, max 23.550 ms
+                                                        QUERY PLAN                                                        
+--------------------------------------------------------------------------------------------------------------------------
+ Index Scan using inventory_pkey on inventory  (cost=0.42..2.64 rows=1 width=4) (actual time=0.076..0.077 rows=1 loops=1)
+   Index Cond: (book_no = 500)
+   Buffers: shared hit=11
+ Planning:
+   Buffers: shared hit=64
+ Planning Time: 0.566 ms
+ Execution Time: 0.131 ms
+(7 rows)
+
+
+## step 20: find who holds the rows back
+$ sql plan_reader "SELECT application_name, state, age(backend_xmin) AS xmin_age, age(backend_xid) AS xid_age, date_trunc('second', now() - xact_start) AS open_for FROM pg_stat_activity WHERE datname = 'shop' AND xact_start IS NOT NULL AND pid <> pg_backend_pid() ORDER BY age(backend_xmin) DESC NULLS LAST"
+sql postgres "SELECT (SELECT count(*) FROM pg_prepared_xacts) AS prepared_transactions, (SELECT count(*) FROM pg_replication_slots) AS replication_slots"
+sql postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'nightly-report'"
+sql postgres "VACUUM (VERBOSE) inventory" | grep -E 'tuples:|removable cutoff' | head -2   # the table; its TOAST table follows
+sql app "$SIZE"
+spread "$READ_ALL"
+  application_name   |        state        | xmin_age | xid_age | open_for 
+---------------------+---------------------+----------+---------+----------
+ nightly-report      | idle in transaction |   400008 |         | 00:00:41
+ idle-read-committed | idle in transaction |          |         | 00:00:41
+(2 rows)
+
+ prepared_transactions | replication_slots 
+-----------------------+-------------------
+                     0 |                 0
+(1 row)
+
+ pg_terminate_backend 
+----------------------
+ t
+(1 row)
+
+tuples: 400000 removed, 100000 remain, 0 are dead but not yet removable
+removable cutoff: 880863, which was 0 XIDs old when operation ended
+ table_size | index_size 
+------------+------------
+ 60 MB      | 8784 kB
+(1 row)
+
+execution time, 3 runs: min 12.915 ms, median 12.979 ms, max 13.172 ms
+
+## step 21: plain VACUUM leaves the file its size; the space is reused. Rewriting it takes an exclusive lock
+$ sql postgres "VACUUM FULL inventory" "ANALYZE inventory"
+sql app "$SIZE"
+spread "$READ_ALL"
+ table_size | index_size 
+------------+------------
+ 12 MB      | 2208 kB
+(1 row)
+
+execution time, 3 runs: min 6.054 ms, median 6.083 ms, max 6.147 ms
+
+## step 22: autovacuum settings for one hot table: 10000 updates, default thresholds, then lower ones
+STATS="SELECT n_dead_tup, autovacuum_count FROM pg_stat_user_tables WHERE relname = 'inventory'"
+$ sql postgres "$STATS"
+churn_small
+sql postgres "ALTER TABLE inventory SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_vacuum_threshold = 1000)"
+churn_small
+ n_dead_tup | autovacuum_count 
+------------+------------------
+          0 |                0
+(1 row)
+
+ n_dead_tup | autovacuum_count 
+------------+------------------
+       3087 |                0
+(1 row)
+
+ n_dead_tup | autovacuum_count 
+------------+------------------
+          0 |                1
+(1 row)
+
+
+## step 23: one slow statement and a Go pool of 8 connections. Predict what a lookup by key does
+While the pool is full, ask the server itself:
+$ sql plan_reader "SELECT state, wait_event, count(*), left(query, 30) AS query FROM pg_stat_activity WHERE application_name = 'plans' GROUP BY 1, 2, 4 ORDER BY 3 DESC"
+sql app "SHOW max_connections"
+printf '\\timing on\nSELECT title FROM books WHERE id = %s;\n' "'book-0000001'" | as app
+docker stats --no-stream --format '{{.Name}} cpu {{.CPUPerc}}' p20-03-db
+ state  | wait_event | count |        query        
+--------+------------+-------+---------------------
+ active | PgSleep    |     8 | SELECT pg_sleep($1)
+(1 row)
+
+ max_connections 
+-----------------
+ 100
+(1 row)
+
+  title  
+---------
+ Title 1
+(1 row)
+
+Time: 1.345 ms
+p20-03-db cpu 0.49%
+
+$ cat "$work/pool.out"
+phase: lookups alone
+  ok 500  failed 0  p50 380µs  p99 560µs  acquires that waited 0  acquires given up 0  most connections in use 0
+phase: slow statement shares the pool of 8
+  ok 23  failed 476  p50 500.28ms  p99 501.07ms  acquires that waited 62  acquires given up 484  most connections in use 8
+phase: slow statement has its own pool of 2
+  ok 499  failed 0  p50 350µs  p99 500µs  acquires that waited 0  acquires given up 0  most connections in use 0
+
+## step 24: statement_timeout as a guard. Deliberate: a report that is cancelled
+$ sql plan_reader "SHOW statement_timeout" "SELECT pg_sleep(6)"
+sql plan_reader "SET statement_timeout = 0" "SELECT pg_sleep(6)" "SELECT 'finished: the role setting was only a default' AS result"
+ statement_timeout 
+-------------------
+ 5s
+(1 row)
+
+ERROR:  canceling statement due to statement timeout
+ pg_sleep 
+----------
+ 
+(1 row)
+
+                    result                     
+-----------------------------------------------
+ finished: the role setting was only a default
+(1 row)
+
+
+## step 25: what the plan reader may not do. Deliberate: two refusals
+$ sql plan_reader "EXPLAIN (ANALYZE, COSTS OFF) UPDATE orders SET total_cents = 0 WHERE id = 1"
+sql plan_reader "SELECT pg_read_file('PG_VERSION')"
+ERROR:  permission denied for table orders
+ERROR:  permission denied for function pg_read_file
+
+## step 26: statement text can hold data. The value below is invented
+$ sql app "SELECT count(*) FROM orders WHERE id = 1 AND note = 'patient 17 has diabetes'"
+sql app "SELECT /* for patient 17, diabetes */ count(*) FROM books WHERE id = 'book-0000001'"
+sql app "SET app.reason = 'patient 17 has diabetes'"
+sql plan_reader "SELECT query FROM pg_stat_statements WHERE query ~ '(note =|patient|app.reason)' AND query !~ 'pg_stat' ORDER BY query"
+ count 
+-------
+     0
+(1 row)
+
+ count 
+-------
+     1
+(1 row)
+
+                                  query                                  
+-------------------------------------------------------------------------
+ SELECT /* for patient 17, diabetes */ count(*) FROM books WHERE id = $1
+ SELECT count(*) FROM orders WHERE id = $1 AND note = $2
+ SET app.reason = 'patient 17 has diabetes'
+(3 rows)
+
+
+## step 27: rebuild it. A fifth slow query: the check fails as shipped, then passes with the sealed answer
+$ cat "$SRC/rebuild/slow.sql"
+bash "$SRC/rebuild/check.sh"; echo "exit=$?"
+bash "$SRC/rebuild/check.sh" "$work/answer"; echo "exit=$?"
+SELECT count(*), sum(total_cents) FROM orders
+WHERE date(created_at AT TIME ZONE 'UTC') = date '2025-06-01';
+rows that differ from slow.sql: 0; buffers: 63063 (limit 1000)
+FAIL
+exit=1
+rows that differ from slow.sql: 0; buffers: 635 (limit 1000)
+PASS
+exit=0
+
+## step 28: footprint
+$ docker stats --no-stream --format '{{.Name}} memory {{.MemUsage}}' p20-03-db
+docker exec p20-03-db sh -c 'echo "peak of the database container, page cache included: $(($(cat /sys/fs/cgroup/memory.peak)/1048576)) MiB"'
+sql postgres "SELECT pg_size_pretty(pg_database_size('shop')) AS database"
+docker image ls --format '{{.Repository}} {{.Size}}' | grep -E '^(postgres|golang|p20-03)'
+docker system df -v --format '{{range .Volumes}}{{.Name}} {{.Size}}{{println}}{{end}}' | grep p20-03
+cat /proc/pressure/memory
+p20-03-db memory 320MiB / 1.5GiB
+peak of the database container, page cache included: 1536 MiB
+ database 
+----------
+ 1017 MB
+(1 row)
+
+p20-03-plans 89.5MB
+postgres 435MB
+p20-03-data 2.224GB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=296878
+full avg10=0.00 avg60=0.00 avg300=0.00 total=291274
+
+lab 20-03 finished after 480 seconds
