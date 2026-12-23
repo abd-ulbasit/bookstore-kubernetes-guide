@@ -8,8 +8,9 @@ import (
 	"time"
 )
 
-// config holds every limit of the service in one place. A limit that is not
-// written down is a limit of "unlimited".
+// config holds most limits of the service; the HTTP server's header and size
+// limits and the shutdown join are constants in shutdown.go and server.go. A
+// limit that is not written down is a limit of "unlimited".
 type config struct {
 	Addr        string
 	DSN         string

@@ -45,6 +45,10 @@ func (p *publisher) dial(ctx context.Context) (*amqp.Connection, *amqp.Channel, 
 	if err != nil {
 		return nil, nil, err
 	}
+	// DialConfig's deadline ends with the handshake, and the calls below take
+	// no context. Closing the connection is what ends them at ctx's end.
+	stop := context.AfterFunc(ctx, func() { _ = conn.CloseDeadline(time.Now()) })
+	defer stop()
 	ch, err := conn.Channel()
 	if err == nil {
 		_, err = ch.QueueDeclare(queueName, true, false, false, false, nil)
@@ -71,6 +75,9 @@ func (p *publisher) channel(ctx context.Context) (*amqp.Channel, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Confirm takes no context either.
+	stop := context.AfterFunc(ctx, func() { _ = conn.CloseDeadline(time.Now()) })
+	defer stop()
 	if err := ch.Confirm(false); err != nil {
 		_ = conn.Close()
 		return nil, err

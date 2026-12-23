@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -188,18 +189,53 @@ func TestShutdownFinishesRequestsInFlight(t *testing.T) {
 	}
 }
 
-// A request that outlives the shutdown timeout is cancelled and waited for.
+func TestOversizedBodyIsRefused(t *testing.T) {
+	s := newServer(defaultConfig(), quiet, &fakeStore{})
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+	resp, err := http.Post(ts.URL+"/orders", "application/json",
+		strings.NewReader(strings.Repeat(" ", 5000)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", resp.StatusCode)
+	}
+}
+
+// slowToStop blocks until it is cancelled, then takes a while to return.
+type slowToStop struct {
+	fakeStore
+	returned atomic.Bool
+}
+
+func (s *slowToStop) InsertOrder(ctx context.Context, _ orderRequest) (int64, error) {
+	<-ctx.Done()
+	// Longer than the last Shutdown waits, so only the join covers it.
+	time.Sleep(1500 * time.Millisecond)
+	s.returned.Store(true)
+	return 0, ctx.Err()
+}
+
+// A request that outlives the shutdown timeout is cancelled, waited for and
+// still answered.
 func TestShutdownCancelsStragglers(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.DrainDelay, cfg.ShutdownTimeout = 0, 100*time.Millisecond
 	cfg.RequestTimeout = 0
-	s := newServer(cfg, quiet, &fakeStore{insert: time.Hour})
+	db := &slowToStop{}
+	s := newServer(cfg, quiet, db)
 	url, stop := startServer(t, s)
 	code := post(url)
 	time.Sleep(50 * time.Millisecond)
 	if err := <-stop(); err == nil {
 		t.Error("serve reported a clean shutdown after cancelling a request")
 	}
-	<-code
-	s.handlers.Wait() // returns at once: serve has already joined them
+	if !db.returned.Load() {
+		t.Error("serve returned before the cancelled handler did")
+	}
+	if got := <-code; got != http.StatusServiceUnavailable {
+		t.Errorf("the cancelled request got %d, want 503", got)
+	}
 }
