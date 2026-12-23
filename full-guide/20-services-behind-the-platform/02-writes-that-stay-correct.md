@@ -219,8 +219,8 @@ some avg10=0.00 avg60=0.00 avg300=0.00 total=282
 full avg10=0.00 avg60=0.00 avg300=0.00 total=9
 ```
 
-The service and proxy had just restarted, so the first three lines are not a
-load measure. The database's peak covers the whole run.
+The service and proxy had just restarted and the database was idle, so the first
+three lines are not a load measure. The database's peak covers the whole run.
 
 ### The program
 
@@ -466,7 +466,7 @@ Content-Type: application/problem+json
 strict client: ok, orders: 1
 ```
 
-The decoded line `1798059192825256.4` is the microseconds and the id that the
+The decoded line `1798061870782466.4` is the microseconds and the id that the
 cursor holds. The second page starts after it. `demo strict` is the lab's
 strict client, and it accepts today's response.
 
@@ -843,7 +843,7 @@ Both get it. The answers are 201 and 201, and the test reports the broken
 state in its own words: sold 2 copies of a book with 1 in stock.
 
 The interleaving is driven by `beside()`. It holds the first request at a hook
-right after its read. It then runs the second request until that request
+right after its read, or after the single `UPDATE` in the `atomic` repair. It then runs the second request until that request
 either finishes or `pg_stat_activity` shows it waiting on a lock. The test
 polls the database's own state instead of guessing a delay, so a slow machine
 does not change the order of the steps. Every interleaving in the tests is
@@ -1380,6 +1380,10 @@ it accepts, and [golang-jwt][jwt] needs the last option to refuse a token with
 no `exp`. Step 4 showed an expired token getting 401.
 `TestOnlyAGoodTokenIsAccepted` also refuses a wrong issuer, a wrong audience,
 no expiry, no tenant, HS256 signed with the public key, and no signature. The
+last two are refused even without `WithValidMethods`, because the key function
+returns an Ed25519 key that those methods cannot use. No test here fails if
+that line is removed. It stays as the explicit rule RFC 8725 asks for, so that
+a later change to the key function cannot widen what is accepted. The
 attacks these checks stop are in [chapter 18.07][ch1807].
 
 ### A stale value written back
