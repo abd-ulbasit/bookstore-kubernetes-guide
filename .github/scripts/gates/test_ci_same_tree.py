@@ -27,6 +27,7 @@ def answers():
     run = {"id": 7, "run_number": 3, "status": "completed", "conclusion": "success", "html_url": URL,
            "head_repository": {"full_name": "o/r"}}
     jobs = [{"name": name, "conclusion": "success"} for name in sorted(st.FULL_RUN)]
+    jobs.append({"name": "rolling-failure-issue", "conclusion": "skipped"})
     return {
         "repos/o/r/commits/m1/pulls": [{"number": 9, "merge_commit_sha": "m1", "merged_at": "x",
                                         "base": {"ref": "main"}, "head": {"sha": "h1"}}],
@@ -36,11 +37,14 @@ def answers():
         "repos/o/r/actions/workflows/security-gates.yml/runs?head_sha=h1&event=pull_request&per_page=100":
             {"workflow_runs": [run]},
         "repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100": {"total_count": len(jobs), "jobs": jobs},
+        "repos/o/r/actions/runs/7/artifacts?name=tested-tree-T":
+            {"total_count": 1, "artifacts": [{"name": "tested-tree-T"}]},
     }
 
 
 RUNS = "repos/o/r/actions/workflows/security-gates.yml/runs?head_sha=h1&event=pull_request&per_page=100"
 JOBS = "repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100"
+TESTED = "repos/o/r/actions/runs/7/artifacts?name=tested-tree-T"
 
 
 class Lookup(unittest.TestCase):
@@ -76,6 +80,17 @@ class Lookup(unittest.TestCase):
     def test_a_head_that_did_not_contain_main(self):
         # The pull request's run then tested a merge, not this tree.
         self.assertRunsEverything(lambda a: a["repos/o/r/compare/b0...h1"].update(behind_by=1))
+
+    def test_a_run_that_tested_another_tree(self):
+        # The pull request had another base then, and was retargeted to main.
+        self.assertRunsEverything(lambda a: a.update({TESTED: {"total_count": 0, "artifacts": []}}))
+        self.assertRunsEverything(lambda a: a[TESTED]["artifacts"][0].update(name="tested-tree-U"))
+
+    def test_a_run_whose_artifacts_cannot_be_read(self):
+        self.assertRunsEverything(lambda a: a.pop(TESTED))
+
+    def test_the_issue_job_may_only_be_skipped(self):
+        self.assertRunsEverything(lambda a: a[JOBS]["jobs"][-1].update(conclusion="failure"))
 
     def test_the_newest_run_must_have_passed(self):
         for field, value in (("conclusion", "failure"), ("status", "in_progress")):
@@ -113,6 +128,8 @@ class Workflow(unittest.TestCase):
     def test_the_expected_jobs_are_the_jobs_of_the_workflow(self):
         names = set()
         for job, body in self.data["jobs"].items():
+            if job == st.NOTIFY:
+                continue
             name = body.get("name", job)
             if "matrix" in name:
                 names.update(name.replace("${{ matrix.variant }}", v) for v in st.ci_scope.VARIANTS)
@@ -125,6 +142,24 @@ class Workflow(unittest.TestCase):
         for name, off in (("gates", "'false'"), ("images", "'[]'"), ("runtime", "'[]'")):
             self.assertEqual(outputs[name],
                              f"${{{{ steps.reuse.outputs.run && {off} || steps.decide.outputs.{name} }}}}")
+
+    def test_a_pull_request_run_records_the_tree_it_tested(self):
+        steps = self.data["jobs"]["scope"]["steps"]
+        tree = next(s for s in steps if s.get("id") == "tree")
+        self.assertEqual(tree["if"], "github.event_name == 'pull_request'")
+        self.assertIn("git rev-parse 'HEAD^{tree}'", tree["run"])
+        upload = next(s for s in steps if "upload-artifact" in s.get("uses", ""))
+        self.assertEqual(upload["with"]["name"], "tested-tree-${{ steps.tree.outputs.tree }}")
+        self.assertIs(upload["with"]["overwrite"], True)
+        # The checkout is the merge ref: no other ref may be asked for.
+        checkout = next(s for s in steps if "actions/checkout" in s.get("uses", ""))
+        self.assertNotIn("ref", checkout["with"])
+
+    def test_a_failed_weekly_run_opens_an_issue(self):
+        job = self.data["jobs"][st.NOTIFY]
+        self.assertEqual(set(job["needs"]), set(self.data["jobs"]) - {st.NOTIFY})
+        self.assertEqual(job["if"], "failure() && github.event_name == 'schedule'")
+        self.assertEqual(job["permissions"], {"issues": "write"})
 
     def test_it_still_runs_every_week(self):
         triggers = self.data.get("on", self.data.get(True))
