@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Coding Agent <agent@example.invalid>
+Date: Sun, 20 Sep 2026 10:00:00 +0000
+Subject: retention: give the same plan for any listing order
+
+The registry does not promise an order for tags. Two tags pushed in the same
+second could swap places between runs, and with them which one KeepNewest
+keeps. Sort by push time, then by name.
+---
+ retention/retention.go      | 7 +++++--
+ retention/retention_test.go | 7 +++++++
+ 2 files changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/retention/retention.go b/retention/retention.go
+index 3303a31..394ed95 100644
+--- a/retention/retention.go
++++ b/retention/retention.go
+@@ -13,7 +13,8 @@
+ package retention
+ 
+ import (
+-	"sort"
++	"cmp"
++	"slices"
+ 	"strings"
+ 	"time"
+ )
+@@ -44,7 +45,9 @@ func (p Policy) protected(name string) bool {
+ // Plan returns the names to delete, oldest first. It does not change tags.
+ func Plan(tags []Tag, p Policy, now time.Time) []string {
+ 	byAge := append([]Tag(nil), tags...)
+-	sort.SliceStable(byAge, func(i, j int) bool { return byAge[i].Pushed.After(byAge[j].Pushed) })
++	slices.SortFunc(byAge, func(a, b Tag) int {
++		return cmp.Or(b.Pushed.Compare(a.Pushed), cmp.Compare(a.Name, b.Name))
++	})
+ 
+ 	kept := make(map[string]bool) // by tag name
+ 	newest := 0
+diff --git a/retention/retention_test.go b/retention/retention_test.go
+index b3291cc..d013a3d 100644
+--- a/retention/retention_test.go
++++ b/retention/retention_test.go
+@@ -42,6 +42,13 @@ func TestSharedDigestIsKept(t *testing.T) {
+ 	check(t, tags, Policy{KeepNewest: 1, MaxAge: 30 * day}, "v1")
+ }
+ 
++func TestOrderOfTheListingDoesNotMatter(t *testing.T) {
++	a, b := tag("a", "1", 40), tag("b", "2", 40)
++	p := Policy{KeepNewest: 1, MaxAge: 30 * day}
++	check(t, []Tag{a, b}, p, "b")
++	check(t, []Tag{b, a}, p, "b")
++}
++
+ func TestDoesNotReorderTheInput(t *testing.T) {
+ 	tags := []Tag{tag("v1", "a", 90), tag("v2", "b", 1)}
+ 	Plan(tags, Policy{MaxAge: 30 * day}, now)

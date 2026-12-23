@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Thu, 3 Sep 2026 10:00:00 +0000
+Subject: [PATCH 03/12] quota: start each window on the sign-up day
+
+---
+ quota/meter.go      | 24 +++++++++++++++++++-----
+ quota/meter_test.go |  7 +++++++
+ 2 files changed, 26 insertions(+), 5 deletions(-)
+
+diff --git a/quota/meter.go b/quota/meter.go
+index a5c4be2..1a42399 100644
+--- a/quota/meter.go
++++ b/quota/meter.go
+@@ -67,9 +67,23 @@ func (m *Meter) Allow(tenant string, units int, now time.Time) (bool, error) {
+ 	return true, nil
+ }
+ 
+-// Window returns the calendar month that contains now.
+-func Window(_, now time.Time) (start, end time.Time) {
+-	now = now.UTC()
+-	start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+-	return start, start.AddDate(0, 1, 0)
++// Window returns the billing window that contains now: start is included, end
++// is not. Before sign-up it returns the first window.
++func Window(anchor, now time.Time) (start, end time.Time) {
++	anchor, now = anchor.UTC(), now.UTC()
++	months := (now.Year()-anchor.Year())*12 + int(now.Month()-anchor.Month())
++	if boundary(anchor, months).After(now) {
++		months--
++	}
++	months = max(months, 0)
++	return boundary(anchor, months), boundary(anchor, months+1)
++}
++
++// boundary is the start of the window `months` after sign-up. A sign-up day
++// that a month does not have becomes that month's last day.
++func boundary(anchor time.Time, months int) time.Time {
++	first := time.Date(anchor.Year(), anchor.Month()+time.Month(months), 1, 0, 0, 0, 0, time.UTC)
++	lastDay := first.AddDate(0, 1, -1).Day()
++	return time.Date(first.Year(), first.Month(), min(anchor.Day(), lastDay),
++		anchor.Hour(), anchor.Minute(), anchor.Second(), 0, time.UTC)
+ }
+diff --git a/quota/meter_test.go b/quota/meter_test.go
+index a218ee6..2c37125 100644
+--- a/quota/meter_test.go
++++ b/quota/meter_test.go
+@@ -30,3 +30,10 @@ func TestLimitAndReset(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestWindowFollowsTheSignUpDay(t *testing.T) {
++	start, end := Window(at(time.January, 15), at(time.March, 14))
++	if !start.Equal(at(time.February, 15)) || !end.Equal(at(time.March, 15)) {
++		t.Fatalf("window %s to %s", start, end)
++	}
++}

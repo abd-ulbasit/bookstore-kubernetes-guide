@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Wed, 2 Sep 2026 10:00:00 +0000
+Subject: [PATCH 02/12] quota: limits come from the tenant's plan
+
+---
+ quota/meter.go      | 12 ++++++++++--
+ quota/meter_test.go |  2 +-
+ 2 files changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/quota/meter.go b/quota/meter.go
+index 12e968c..a5c4be2 100644
+--- a/quota/meter.go
++++ b/quota/meter.go
+@@ -9,11 +9,16 @@ import (
+ 	"time"
+ )
+ 
+-const defaultUnits = 1_000
++// Units per window for each plan.
++var plans = map[string]int{
++	"free": 1_000,
++	"team": 50_000,
++}
+ 
+ // Account is one tenant of the API.
+ type Account struct {
+ 	Tenant   string
++	Plan     string
+ 	SignedUp time.Time
+ }
+ 
+@@ -36,6 +41,9 @@ var ErrUnknownTenant = errors.New("quota: unknown tenant")
+ func NewMeter(accounts ...Account) (*Meter, error) {
+ 	m := &Meter{accounts: make(map[string]Account), used: make(map[bucket]int)}
+ 	for _, a := range accounts {
++		if _, ok := plans[a.Plan]; !ok {
++			return nil, fmt.Errorf("quota: tenant %s: unknown plan %q", a.Tenant, a.Plan)
++		}
+ 		m.accounts[a.Tenant] = a
+ 	}
+ 	return m, nil
+@@ -52,7 +60,7 @@ func (m *Meter) Allow(tenant string, units int, now time.Time) (bool, error) {
+ 	}
+ 	start, _ := Window(a.SignedUp, now)
+ 	k := bucket{tenant, start}
+-	if m.used[k]+units > defaultUnits {
++	if m.used[k]+units > plans[a.Plan] {
+ 		return false, nil
+ 	}
+ 	m.used[k] += units
+diff --git a/quota/meter_test.go b/quota/meter_test.go
+index 73d8df4..a218ee6 100644
+--- a/quota/meter_test.go
++++ b/quota/meter_test.go
+@@ -10,7 +10,7 @@ func at(month time.Month, day int) time.Time {
+ }
+ 
+ func TestLimitAndReset(t *testing.T) {
+-	m, err := NewMeter(Account{Tenant: "acme", SignedUp: at(time.January, 1)})
++	m, err := NewMeter(Account{Tenant: "acme", Plan: "free", SignedUp: at(time.January, 1)})
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}

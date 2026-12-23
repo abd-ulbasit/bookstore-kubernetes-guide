@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Fri, 11 Sep 2026 10:00:00 +0000
+Subject: [PATCH 11/12] quota: rename anchor to signedUp
+
+---
+ quota/window.go | 14 +++++++-------
+ 1 file changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/quota/window.go b/quota/window.go
+index 864628c..8f88dba 100644
+--- a/quota/window.go
++++ b/quota/window.go
+@@ -4,17 +4,17 @@ import "time"
+ 
+ // Window returns the billing window that contains now: start is included, end
+ // is not. Before sign-up it returns the first window.
+-func Window(anchor, now time.Time) (start, end time.Time) {
+-	anchor, now = anchor.UTC(), now.UTC()
+-	months := (now.Year()-anchor.Year())*12 + int(now.Month()-anchor.Month())
+-	if boundary(anchor, months).After(now) {
++func Window(signedUp, now time.Time) (start, end time.Time) {
++	signedUp, now = signedUp.UTC(), now.UTC()
++	months := (now.Year()-signedUp.Year())*12 + int(now.Month()-signedUp.Month())
++	if boundary(signedUp, months).After(now) {
+ 		months--
+ 	}
+ 	months = max(months, 0)
+-	return boundary(anchor, months), boundary(anchor, months+1)
++	return boundary(signedUp, months), boundary(signedUp, months+1)
+ }
+ 
+ // boundary is the start of the window `months` after sign-up.
+-func boundary(anchor time.Time, months int) time.Time {
+-	return anchor.AddDate(0, months, 0)
++func boundary(signedUp time.Time, months int) time.Time {
++	return signedUp.AddDate(0, months, 0)
+ }

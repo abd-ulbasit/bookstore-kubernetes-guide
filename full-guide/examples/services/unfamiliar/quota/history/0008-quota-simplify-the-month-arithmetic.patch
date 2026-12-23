@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Tue, 8 Sep 2026 10:00:00 +0000
+Subject: [PATCH 08/12] quota: simplify the month arithmetic
+
+---
+ quota/window.go | 8 ++------
+ 1 file changed, 2 insertions(+), 6 deletions(-)
+
+diff --git a/quota/window.go b/quota/window.go
+index 77c93aa..864628c 100644
+--- a/quota/window.go
++++ b/quota/window.go
+@@ -14,11 +14,7 @@ func Window(anchor, now time.Time) (start, end time.Time) {
+ 	return boundary(anchor, months), boundary(anchor, months+1)
+ }
+ 
+-// boundary is the start of the window `months` after sign-up. A sign-up day
+-// that a month does not have becomes that month's last day.
++// boundary is the start of the window `months` after sign-up.
+ func boundary(anchor time.Time, months int) time.Time {
+-	first := time.Date(anchor.Year(), anchor.Month()+time.Month(months), 1, 0, 0, 0, 0, time.UTC)
+-	lastDay := first.AddDate(0, 1, -1).Day()
+-	return time.Date(first.Year(), first.Month(), min(anchor.Day(), lastDay),
+-		anchor.Hour(), anchor.Minute(), anchor.Second(), 0, time.UTC)
++	return anchor.AddDate(0, months, 0)
+ }

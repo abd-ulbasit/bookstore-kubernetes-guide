@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Sat, 5 Sep 2026 10:00:00 +0000
+Subject: [PATCH 05/12] quota: move the window arithmetic into its own file
+
+---
+ quota/meter.go  | 21 ---------------------
+ quota/window.go | 24 ++++++++++++++++++++++++
+ 2 files changed, 24 insertions(+), 21 deletions(-)
+ create mode 100644 quota/window.go
+
+diff --git a/quota/meter.go b/quota/meter.go
+index b9f05cc..d800b13 100644
+--- a/quota/meter.go
++++ b/quota/meter.go
+@@ -86,24 +86,3 @@ func (m *Meter) Usage(tenant string, now time.Time) (Usage, error) {
+ 	used := m.used[bucket{tenant, start}]
+ 	return Usage{Used: used, Remaining: plans[a.Plan] - used, Resets: end}, nil
+ }
+-
+-// Window returns the billing window that contains now: start is included, end
+-// is not. Before sign-up it returns the first window.
+-func Window(anchor, now time.Time) (start, end time.Time) {
+-	anchor, now = anchor.UTC(), now.UTC()
+-	months := (now.Year()-anchor.Year())*12 + int(now.Month()-anchor.Month())
+-	if boundary(anchor, months).After(now) {
+-		months--
+-	}
+-	months = max(months, 0)
+-	return boundary(anchor, months), boundary(anchor, months+1)
+-}
+-
+-// boundary is the start of the window `months` after sign-up. A sign-up day
+-// that a month does not have becomes that month's last day.
+-func boundary(anchor time.Time, months int) time.Time {
+-	first := time.Date(anchor.Year(), anchor.Month()+time.Month(months), 1, 0, 0, 0, 0, time.UTC)
+-	lastDay := first.AddDate(0, 1, -1).Day()
+-	return time.Date(first.Year(), first.Month(), min(anchor.Day(), lastDay),
+-		anchor.Hour(), anchor.Minute(), anchor.Second(), 0, time.UTC)
+-}
+diff --git a/quota/window.go b/quota/window.go
+new file mode 100644
+index 0000000..77c93aa
+--- /dev/null
++++ b/quota/window.go
+@@ -0,0 +1,24 @@
++package quota
++
++import "time"
++
++// Window returns the billing window that contains now: start is included, end
++// is not. Before sign-up it returns the first window.
++func Window(anchor, now time.Time) (start, end time.Time) {
++	anchor, now = anchor.UTC(), now.UTC()
++	months := (now.Year()-anchor.Year())*12 + int(now.Month()-anchor.Month())
++	if boundary(anchor, months).After(now) {
++		months--
++	}
++	months = max(months, 0)
++	return boundary(anchor, months), boundary(anchor, months+1)
++}
++
++// boundary is the start of the window `months` after sign-up. A sign-up day
++// that a month does not have becomes that month's last day.
++func boundary(anchor time.Time, months int) time.Time {
++	first := time.Date(anchor.Year(), anchor.Month()+time.Month(months), 1, 0, 0, 0, 0, time.UTC)
++	lastDay := first.AddDate(0, 1, -1).Day()
++	return time.Date(first.Year(), first.Month(), min(anchor.Day(), lastDay),
++		anchor.Hour(), anchor.Minute(), anchor.Second(), 0, time.UTC)
++}

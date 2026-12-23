@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Fri, 4 Sep 2026 10:00:00 +0000
+Subject: [PATCH 04/12] quota: add the usage report
+
+---
+ quota/meter.go | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/quota/meter.go b/quota/meter.go
+index 1a42399..b9f05cc 100644
+--- a/quota/meter.go
++++ b/quota/meter.go
+@@ -67,6 +67,26 @@ func (m *Meter) Allow(tenant string, units int, now time.Time) (bool, error) {
+ 	return true, nil
+ }
+ 
++// Usage is what a tenant sees on the usage page.
++type Usage struct {
++	Used      int
++	Remaining int
++	Resets    time.Time
++}
++
++// Usage reports the window that contains now.
++func (m *Meter) Usage(tenant string, now time.Time) (Usage, error) {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	a, ok := m.accounts[tenant]
++	if !ok {
++		return Usage{}, fmt.Errorf("%w: %s", ErrUnknownTenant, tenant)
++	}
++	start, end := Window(a.SignedUp, now)
++	used := m.used[bucket{tenant, start}]
++	return Usage{Used: used, Remaining: plans[a.Plan] - used, Resets: end}, nil
++}
++
+ // Window returns the billing window that contains now: start is included, end
+ // is not. Before sign-up it returns the first window.
+ func Window(anchor, now time.Time) (start, end time.Time) {

@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Coding Agent <agent@example.invalid>
+Date: Sun, 20 Sep 2026 10:00:00 +0000
+Subject: retention: use slices.ContainsFunc, and test the age limit
+
+The loop in protected is what slices.ContainsFunc does. While here, add a tag
+exactly MaxAge old to the age test: rule 3 says it is deleted, and nothing
+checked that.
+---
+ retention/retention.go      | 10 ++++------
+ retention/retention_test.go |  4 ++--
+ 2 files changed, 6 insertions(+), 8 deletions(-)
+
+diff --git a/retention/retention.go b/retention/retention.go
+index 3303a31..628248b 100644
+--- a/retention/retention.go
++++ b/retention/retention.go
+@@ -13,6 +13,7 @@
+ package retention
+ 
+ import (
++	"slices"
+ 	"sort"
+ 	"strings"
+ 	"time"
+@@ -33,12 +34,9 @@ type Policy struct {
+ }
+ 
+ func (p Policy) protected(name string) bool {
+-	for _, prefix := range p.Protected {
+-		if strings.HasPrefix(name, prefix) {
+-			return true
+-		}
+-	}
+-	return false
++	return slices.ContainsFunc(p.Protected, func(prefix string) bool {
++		return strings.HasPrefix(name, prefix)
++	})
+ }
+ 
+ // Plan returns the names to delete, oldest first. It does not change tags.
+diff --git a/retention/retention_test.go b/retention/retention_test.go
+index b3291cc..fe8b6ff 100644
+--- a/retention/retention_test.go
++++ b/retention/retention_test.go
+@@ -22,8 +22,8 @@ func check(t *testing.T, tags []Tag, p Policy, want ...string) {
+ }
+ 
+ func TestDeletesOldTags(t *testing.T) {
+-	tags := []Tag{tag("v3", "c", 1), tag("v2", "b", 40), tag("v1", "a", 90)}
+-	check(t, tags, Policy{MaxAge: 30 * day}, "v1", "v2")
++	tags := []Tag{tag("v3", "c", 1), tag("edge", "e", 30), tag("v2", "b", 40), tag("v1", "a", 90)}
++	check(t, tags, Policy{MaxAge: 30 * day}, "v1", "v2", "edge")
+ }
+ 
+ func TestKeepsNewest(t *testing.T) {

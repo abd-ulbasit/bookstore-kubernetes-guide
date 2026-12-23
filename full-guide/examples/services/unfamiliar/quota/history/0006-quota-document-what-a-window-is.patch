@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Platform Team <platform@example.invalid>
+Date: Sun, 6 Sep 2026 10:00:00 +0000
+Subject: [PATCH 06/12] quota: document what a window is
+
+---
+ quota/meter.go | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/quota/meter.go b/quota/meter.go
+index d800b13..828f33e 100644
+--- a/quota/meter.go
++++ b/quota/meter.go
+@@ -1,5 +1,8 @@
+ // Package quota counts API units for each tenant and refuses a request
+-// that would pass the plan's limit for the period.
++// that would pass the plan's limit for the billing window.
++//
++// A window is one month long and starts on the day and time the tenant signed
++// up, in UTC. Counts live in memory: a restart forgets them.
+ package quota
+ 
+ import (
