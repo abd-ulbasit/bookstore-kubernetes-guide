@@ -1,0 +1,13 @@
+// How long each fsync of one process takes. $1 is its PID as the host sees it.
+// Read-only: it times two kernel tracepoints and changes nothing.
+tracepoint:syscalls:sys_enter_fsync /pid == $1/ { @start[tid] = nsecs; }
+
+tracepoint:syscalls:sys_exit_fsync /@start[tid]/ {
+	@fsync_us = hist((nsecs - @start[tid]) / 1000);
+	@waited_us = sum((nsecs - @start[tid]) / 1000);
+	@calls = count();
+	delete(@start[tid]);
+}
+
+interval:s:$2 { exit(); }
+END { clear(@start); }
