@@ -3404,8 +3404,9 @@ maintenance, failure and
 replacement][c19.04-when-a-drain-will-not]
 covers drains that will not finish. Fully taught.
 
-**What check tests.** The budget allows a disruption, the worker is
-schedulable, and `web` has three ready replicas. Run `check` before you drain
+**What check tests.** The budget `web` still exists and leaves room to lose a
+Pod, it allows a disruption now, the worker is schedulable, and `web` has three
+ready replicas. Deleting the budget does not pass. Run `check` before you drain
 again. On this one-worker cluster a
 drain after the fix evicts a Pod that cannot reschedule, and the budget falls
 back to 0.
@@ -3886,8 +3887,10 @@ an apply, and a plan that exits 0, but there the code changed first.
 drift, 1 error. [14.07][c14.07] weighs roll forward against revert, but its
 example is illustrative and was not run. [05.02][c05.02], steps 12f and 12g,
 teaches the enforce-version label and why a pinned version changes what
-restricted means. The guide does not show a live hand edit being reverted on
-kind. That step is this answer's addition.
+restricted means. The guide does not show a Terraform apply putting back a live
+hand edit on kind. That step is this answer's addition. [07.04, section
+7][c07.04-7-drift-and-rollback] shows the Argo CD form, where `selfHeal`
+reverts a hand edit.
 
 **What check tests.** The plan exits 0, the live label equals the code, and
 both say `latest`.
@@ -4250,6 +4253,7 @@ only just under the alert line does not count as fixed.
 [s9-06]: ../07-delivery/09-ci-engines-jenkins-and-gitlab.md#the-registry-accepts-only-the-builds-namespace
 [s9-07]: ../07-delivery/02-packaging-kustomize.md#9f-failing-builds-and-one-that-does-not-fail-deliberate
 [s9-11]: ../07-delivery/04-gitops-argocd.md#4-apply-the-two-appprojects
+[c07.04-7-drift-and-rollback]: ../07-delivery/04-gitops-argocd.md#7-drift-and-rollback-a-commit-is-the-only-fix
 [c07.04-7a-a-sync-that-fails]: ../07-delivery/04-gitops-argocd.md#7a-deliberate-a-sync-that-fails
 [c21-d5]: ../12-kubernetes-for-machine-learning/21-training-that-survives-failure.md#drill-5-a-hung-rank
 [c24-hang]: ../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md#no-progress-the-hang
