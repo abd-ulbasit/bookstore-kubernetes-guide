@@ -22,7 +22,7 @@ type config struct {
 	MaxQueue    int
 	MaxStreams  int
 
-	// The budget of one request. See budget_test.go for the arithmetic.
+	// The budget of one request. See orders_test.go for the arithmetic.
 	BodyTimeout    time.Duration // reading the request body
 	QueueWait      time.Duration // waiting for an in-flight slot
 	AcquireTimeout time.Duration // waiting for a pool connection

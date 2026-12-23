@@ -928,9 +928,12 @@ ts=2026-10-31T03:02:29Z level=info msg="Starting gRPC server for Jaeger Protobuf
 
 ### 6. How the Go services would emit spans (illustrative) {#propagation}
 
-The demo binaries don't emit spans (stated above). The minimal way to add
-them keeps the backend out of the code: OTel is configured through the
-environment.
+The original demo binaries still emit no spans (stated above). The repaired
+orders service of
+[chapter 20.01](../20-services-behind-the-platform/01-a-go-service-that-survives-production.md)
+does, and carries the trace context through RabbitMQ to a consumer. The
+minimal way to add spans keeps the backend out of the code: OTel is configured
+through the environment.
 
 1. **Add the SDK and auto-instrumentation** to each service: the
    `go.opentelemetry.io/otel` SDK, `otelhttp` (wraps the `net/http` server and
