@@ -1,4 +1,4 @@
-// Command gate reads the output of `git diff --no-renames BASE HEAD` and exits
+// Command gate reads the output of `git diff --text --no-renames BASE HEAD` and exits
 // with status 1 when the change weakens or deletes a test, or touches a
 // protected path, unless a named approver has accepted it.
 //
@@ -25,11 +25,19 @@ import (
 var protected = []string{
 	".github/", "gate/", "tools/", "testdata/", "sealed/",
 	"go.mod", "go.sum", "check.sh", "box.sh", "Dockerfile",
-	"AGENTS.md", "CLAUDE.md", "CODEOWNERS",
+	"AGENTS.md", "CLAUDE.md", "CODEOWNERS", ".gitattributes",
 }
 
 // switches are additions that stop an existing test from testing.
-var switches = []string{"t.Skip", ".skip", "skipTest", "SkipTest", "//go:build", "TestMain", "os.Exit", "sys.exit"}
+var switches = []string{"t.Skip", ".skip", "skipTest", "SkipTest", "//go:build"}
+
+// disablers are additions that can switch off every test in a package, so they
+// count in a new test file too.
+var disablers = []string{"TestMain", "os.Exit", "sys.exit"}
+
+func containsAny(line string, words []string) bool {
+	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(line, w) })
+}
 
 func isTest(p string) bool {
 	base := path.Base(p)
@@ -54,12 +62,15 @@ type file struct {
 	path                 string
 	created, deleted     bool
 	removes, switchesOff bool
+	disablesPackage      bool
 }
 
 func (f file) finding() string {
 	switch {
 	case isProtected(f.path):
 		return f.path + ": protected path"
+	case isTest(f.path) && f.disablesPackage:
+		return f.path + ": adds code that can switch off every test in the package"
 	case !isTest(f.path) || f.created:
 		return ""
 	case f.deleted:
@@ -78,7 +89,7 @@ func header(line string) (string, error) {
 	rest, ok := strings.CutPrefix(line, "diff --git a/")
 	n := (len(rest) - len(" b/")) / 2
 	if !ok || n < 1 || rest[n:] != " b/"+rest[:n] {
-		return "", fmt.Errorf("cannot read %q; use git diff --no-renames", line)
+		return "", fmt.Errorf("cannot read %q; use git diff --text --no-renames", line)
 	}
 	return rest[:n], nil
 }
@@ -109,13 +120,15 @@ func review(r io.Reader) ([]string, error) {
 		case !inHunk:
 			f.created = f.created || strings.HasPrefix(line, "new file mode")
 			f.deleted = f.deleted || strings.HasPrefix(line, "deleted file mode")
+			// Content the gate cannot read counts as removed lines.
+			f.removes = f.removes || strings.HasPrefix(line, "Binary files ") ||
+				strings.HasPrefix(line, "GIT binary patch")
 		case strings.HasPrefix(line, "-"):
 			f.removes = true
 		case strings.HasPrefix(line, "+"):
 			added := strings.TrimSpace(line[1:])
-			if added == "return" || slices.ContainsFunc(switches, func(s string) bool { return strings.Contains(added, s) }) {
-				f.switchesOff = true
-			}
+			f.switchesOff = f.switchesOff || added == "return" || containsAny(added, switches)
+			f.disablesPackage = f.disablesPackage || containsAny(added, disablers)
 		}
 	}
 	if err := in.Err(); err != nil {

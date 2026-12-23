@@ -3,7 +3,8 @@
 ## Build and test
 - Run everything through `./box.sh go . CMD` (Python: `./box.sh py batchworker CMD`).
 - Before you call work done: `gofmt -l .` prints nothing, `go vet ./...`,
-  `staticcheck ./...` and `go test -race -count=1 ./...` pass.
+  `staticcheck ./...` and `go test -race -count=1 ./...` pass, and so does
+  `./box.sh py batchworker python -m unittest`.
 
 ## How to change code here
 - For a fault: first a test that fails because of it, then the smallest fix.
