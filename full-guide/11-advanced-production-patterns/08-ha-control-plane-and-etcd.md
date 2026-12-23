@@ -2757,7 +2757,7 @@ kind delete cluster --name bookstore-ha
   clients across all of them and any can serve any request (a current list
   asks etcd for its latest revision and is served from the apiserver's watch
   cache; a current single read goes to etcd on 1.37, and from 1.38 works like
-  the list by default). So front-end HA =
+  the list by default, except for resources encrypted at rest). So front-end HA =
   "add apiservers behind an LB" with no coordination. The *only* stateful,
   consensus-bound component is etcd, which is precisely why this chapter is
   90% about etcd and 10% about everything else.

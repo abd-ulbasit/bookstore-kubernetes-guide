@@ -115,8 +115,9 @@ state: never averages, never one run.**
   1.37, consistent LISTs come from the cache too, because the
   `ConsistentListFromCache` gate is gone, and continuation pages use cache
   snapshots behind `ListFromCacheSnapshot`, a beta gate that is on by
-  default. From 1.38, consistent single reads come from the cache too, behind
-  `ConsistentGetFromCache`, Beta and on by default; see
+  default. From 1.38, consistent single reads come from the cache too, except
+  for resources encrypted at rest, behind `ConsistentGetFromCache`, Beta and on
+  by default; see
   [00.04](../00-foundations/04-control-plane-deep-dive.md#what-a-read-promises)). That does not make the
   "list everything" pattern cheap: every call still copies, converts and
   encodes the whole result set in apiserver memory, and APF charges it seats
