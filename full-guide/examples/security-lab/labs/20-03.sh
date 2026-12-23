@@ -239,8 +239,9 @@ CMD
 
 echo '## step 16: what the indexes cost on write: 40000 inserts, then the same updates, three times each'
 # A million-row copy, so both forms start from the same rows. WAL is the measure
-# that does not depend on how busy the machine is; a checkpoint first makes
-# every run pay the same full-page writes.
+# that depends least on how busy the machine is. The first change to a page after
+# a checkpoint writes the whole page to WAL, so both cases are measured.
+# Autovacuum is off on the two copies so that only the statements write WAL.
 sql postgres "CREATE TABLE orders_plain (LIKE orders INCLUDING DEFAULTS INCLUDING IDENTITY)" \
   "INSERT INTO orders_plain OVERRIDING SYSTEM VALUE SELECT * FROM orders WHERE id <= 1000000" \
   "ALTER TABLE orders_plain ALTER id RESTART WITH 10000000" "ALTER TABLE orders_plain ADD PRIMARY KEY (id)" \
@@ -250,17 +251,31 @@ sql postgres "CREATE TABLE orders_plain (LIKE orders INCLUDING DEFAULTS INCLUDIN
   "CREATE INDEX ON orders_indexed (customer_id, status, created_at DESC)" \
   "CREATE INDEX ON orders_indexed (created_at) WHERE status = 'pending'" \
   "CREATE INDEX ON orders_indexed (customer_id) INCLUDE (total_cents)" \
+  "ALTER TABLE orders_plain SET (autovacuum_enabled = false)" \
+  "ALTER TABLE orders_indexed SET (autovacuum_enabled = false)" \
   "VACUUM ANALYZE orders_plain, orders_indexed" >/dev/null
-# write_cost TABLE STATEMENT: WAL per transaction over 40000 transactions.
+# write_cost TABLE STATEMENT [between]: WAL and full-page images per transaction
+# over 40000 transactions, three runs. Each run starts right after a CHECKPOINT.
+# With "between": one CHECKPOINT, one run that is not counted, then three runs
+# with no CHECKPOINT of their own.
 write_cost() {
-  local table=$1 stmt=$2 i before wal tps
-  for i in 1 2 3; do
+  local table=$1 stmt=$2 mode=${3:-} i before images wal fpi tps
+  local load='\\set c random(1, 100000)\n\\set n random(1, 1000000)\n%s;\n'
+  if [ "$mode" = between ]; then
     sql postgres "CHECKPOINT" >/dev/null
+    printf "$load" "${stmt//TABLE/$table}" | bench write.sql -c 4 -j 2 -t 10000 >/dev/null
+  fi
+  for i in 1 2 3; do
+    [ "$mode" = between ] || sql postgres "CHECKPOINT" >/dev/null
+    sleep 1 # the last run's backends report their counters as they exit
     before=$(printf 'SELECT pg_current_wal_insert_lsn();\n' | as postgres -At)
-    tps=$(printf '\\set c random(1, 100000)\n\\set n random(1, 1000000)\n%s;\n' "${stmt//TABLE/$table}" |
+    images=$(printf 'SELECT wal_fpi FROM pg_stat_wal;\n' | as postgres -At)
+    tps=$(printf "$load" "${stmt//TABLE/$table}" |
       bench write.sql -c 4 -j 2 -t 10000 | sed -n 's/^tps = \([0-9]*\).*/\1/p')
+    sleep 1
     wal=$(printf "SELECT round(pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '%s') / 40000);\n" "$before" | as postgres -At)
-    echo "$table run $i: $wal bytes of WAL per transaction, $tps transactions a second"
+    fpi=$(printf 'SELECT wal_fpi - %s FROM pg_stat_wal;\n' "$images" | as postgres -At)
+    echo "$table run $i: $wal bytes of WAL per transaction, $fpi full-page images, $tps tps"
   done
 }
 INSERT="INSERT INTO TABLE (customer_id, status, created_at, total_cents, note) VALUES (:c, 'pending', now(), 100, 'load')"
@@ -273,6 +288,13 @@ write_cost orders_indexed "$INSERT"
 write_cost orders_plain "$UPDATE"
 write_cost orders_indexed "$UPDATE"
 sql postgres "SELECT relname, n_tup_upd AS updates, n_tup_hot_upd AS hot_updates, pg_size_pretty(pg_indexes_size(relid)) AS indexes FROM pg_stat_user_tables WHERE relname LIKE 'orders\_%' ORDER BY 1"
+CMD
+echo 'The same four again, between checkpoints.'
+run <<'CMD'
+write_cost orders_plain "$INSERT" between
+write_cost orders_indexed "$INSERT" between
+write_cost orders_plain "$UPDATE" between
+write_cost orders_indexed "$UPDATE" between
 CMD
 sql postgres "DROP TABLE orders_plain, orders_indexed" >/dev/null
 
@@ -342,7 +364,7 @@ plan "$ONE"
 CMD
 echo '## step 20: find who holds the rows back'
 run <<'CMD'
-sql plan_reader "SELECT application_name, state, age(backend_xmin) AS xmin_age, age(backend_xid) AS xid_age, date_trunc('second', now() - xact_start) AS open_for FROM pg_stat_activity WHERE datname = 'shop' AND xact_start IS NOT NULL AND pid <> pg_backend_pid() ORDER BY age(backend_xmin) DESC NULLS LAST"
+sql plan_reader "SELECT application_name, state, age(backend_xmin) AS xmin_age, age(backend_xid) AS xid_age, date_trunc('second', now() - xact_start) AS open_for FROM pg_stat_activity WHERE datname = 'shop' AND xact_start IS NOT NULL AND pid <> pg_backend_pid() ORDER BY greatest(age(backend_xmin), age(backend_xid)) DESC NULLS LAST"
 sql postgres "SELECT (SELECT count(*) FROM pg_prepared_xacts) AS prepared_transactions, (SELECT count(*) FROM pg_replication_slots) AS replication_slots"
 sql postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'nightly-report'"
 sql postgres "VACUUM (VERBOSE) inventory" | grep -E 'tuples:|removable cutoff' | head -2   # the table; its TOAST table follows
