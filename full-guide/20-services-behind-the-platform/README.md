@@ -29,7 +29,7 @@ It links to the chapters that already cover these, and does not repeat them.
 ## Chapter plan
 
 Each line gives the number, the title and what the chapter is for. The
-chapters are numbered in reading order. None has landed yet, so each is named
+chapters are numbered in reading order. A chapter that has not landed is named
 in plain text with a marker, and the marker turns into a link in the pull
 request that adds the chapter.
 
@@ -40,9 +40,9 @@ request that adds the chapter.
 - **20.02 Writes that stay correct: API contracts, idempotency keys,
   isolation and lost updates.** <!-- link-later: 20.02 --> What keeps data
   right when a request is sent twice or two writers meet.
-- **20.03 PostgreSQL for the person who writes the queries: plans, indexes,
-  statistics and vacuum.** <!-- link-later: 20.03 --> Why a query is slow,
-  and what to change in the query and in the schema.
+- **[20.03 PostgreSQL for the person who writes the queries: plans, indexes,
+  statistics and vacuum][ch2003].** Why a query is slow, and what to change in
+  the query and in the schema.
 - **20.04 A streaming service with gRPC and client certificates.**
   <!-- link-later: 20.04 --> A service that streams to its clients and knows
   from their certificates who they are.
@@ -97,4 +97,5 @@ programs they run on purpose.
 [ch1507]: ../15-day-to-day-production-ops/07-rollback-playbook.md
 [ch1806]: ../18-devsecops-practice/06-application-security-for-platform-engineers.md
 [ch1807]: ../18-devsecops-practice/07-api-security-and-dast.md
+[ch2003]: 03-postgresql-for-the-person-who-writes-the-queries.md
 [kind-config]: ../examples/security-lab/kind/cluster-restricted-default.yaml
