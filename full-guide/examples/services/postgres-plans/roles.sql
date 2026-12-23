@@ -1,5 +1,6 @@
 -- Two roles, neither a superuser. The lab passes the password in PGPASSWORD, so
 -- it is never written in a file or on a command line that the lab prints.
+-- The server keeps this text in pg_stat_statements until it is reset; the lab resets it later.
 \getenv pw PGPASSWORD
 CREATE EXTENSION pg_stat_statements;
 
