@@ -1893,8 +1893,12 @@ A `PodResizePending` entry says why the resize waits, and a
 `PodResizeInProgress` entry that does not clear says it is stuck.
 
 Pod-level resources are the Pod's whole budget, set in `spec.resources`.
-PodLevelResources has been Beta since 1.34, and in-place Pod-level resize has
-been Beta since 1.36. This Pod has no container-level resources, only the
+On 1.37, which this lab runs, PodLevelResources is Beta (since 1.34) and so
+is in-place Pod-level resize (since 1.36). Both are Stable in 1.38
+([1.38 release post](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/),
+2026-12-16). One 1.38 change can surprise you. On Linux nodes with cgroup v2
+and `swapBehavior: LimitedSwap`, a Pod whose Pod-level memory request equals
+its Pod-level memory limit gets no swap, for any of its containers. This Pod has no container-level resources, only the
 Pod-level block:
 
 ```sh
