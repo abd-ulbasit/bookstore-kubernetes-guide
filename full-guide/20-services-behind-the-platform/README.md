@@ -33,8 +33,8 @@ chapters are numbered in reading order. A chapter that has not landed is named
 in plain text with a marker, and the marker turns into a link in the pull
 request that adds the chapter.
 
-- **20.01 A Go service that survives production: deadlines, pools, load
-  limits, shutdown and its own traces.** <!-- link-later: 20.01 --> What a
+- **[20.01 A Go service that survives production: deadlines, pools, load
+  limits, shutdown and its own traces][ch2001].** What a
   service does when its dependencies are slow, when it has more work than it
   can take and when it is told to stop.
 - **20.02 Writes that stay correct: API contracts, idempotency keys,
@@ -92,6 +92,7 @@ programs they run on purpose.
 [ch0603]: ../06-production-readiness/03-tracing.md
 [ch0606]: ../06-production-readiness/06-capacity-and-cost.md
 [ch0807]: ../08-day-2-operations/07-database-recovery-with-cloudnativepg.md
+[ch2001]: 01-a-go-service-that-survives-production.md
 [ch1102]: ../11-advanced-production-patterns/02-operator-development.md
 [ch1306]: ../13-grand-capstone-bookstore-platform/06-payments-and-event-sourcing.md
 [ch1507]: ../15-day-to-day-production-ops/07-rollback-playbook.md
