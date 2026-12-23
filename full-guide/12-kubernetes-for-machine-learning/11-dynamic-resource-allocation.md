@@ -2216,6 +2216,12 @@ Partitionable devices and consumable capacity are beta and on by default in
 v1.37, which is how the lab ran them. Beta features can still change, so treat
 them as moving.
 
+As of 2026-12-23: Kubernetes 1.38 makes partitionable devices, consumable
+capacity and device binding conditions Stable
+([1.38 release post](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/),
+2026-12-16). The table above stays the 1.37 view, and the lab stays on 1.37
+because no 1.38 kind node image exists yet.
+
 The lab ran kindest/node v1.37.0 with kubectl v1.37.2. The devices come from
 `dra-example-driver`, a demo driver, not a vendor's GPU driver.
 [Chapter 12.02][c12] covers the NVIDIA driver's install flags.
@@ -2368,7 +2374,7 @@ it.
   [feature-gate reference][gates]. Do not turn any of them on in a cluster
   you care about without reading its entry first.
 - **Device binding conditions.** DRADeviceBindingConditions is Beta since
-  1.36 and on by default. The scheduler waits up to 600 seconds by default
+  1.36 and on by default, and Stable in 1.38. The scheduler waits up to 600 seconds by default
   for the conditions. The example driver ships a demo, and the lab does not
   run it. Source: [How DRA works][hdw].
 - **The extended-resource-name path.** DRAExtendedResource is Stable in
@@ -2511,7 +2517,7 @@ This table names only the differences used here.
 |---|---|---|
 | What the Pod asks for | An integer count of an extended resource | A claim for a device, with the attributes it needs |
 | Who picks the device | The kubelet, from the IDs the plugin reported | The scheduler, first fit over the slices |
-| Sharing | Devices cannot be shared between containers | Partitionable devices and consumable capacity, both Beta since 1.36 and on by default |
+| Sharing | Devices cannot be shared between containers | Partitionable devices and consumable capacity, both Beta since 1.36 and on by default, Stable in 1.38 |
 | Health and removal | Unhealthy devices lower allocatable | Device taints with effects None, NoSchedule and NoExecute, Stable in 1.37 |
 
 ## Production notes
