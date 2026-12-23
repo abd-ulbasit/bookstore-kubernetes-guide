@@ -1221,14 +1221,15 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   roles are narrower, the Karpenter smoke test has its own restricted
   namespace, and the single-region and multi-region EKS trees have no default
   public range (you give your own; `0.0.0.0/0` needs an explicit opt-in that
-  production refuses) and turn VPC flow logs on for production. Findings kept
-  by design or with no fix are in `.trivyignore.yaml`. The Security tab now
-  gets CRITICAL and HIGH only, without the accepted findings and without
-  unfixed image findings; the complete results are run artifacts. Local scans
-  predict 10 open alerts after the next run on `main`: six for `mlflow`
-  3.17.2, which waits for new recordings of the 18.04 and 12.08 labs, and four
-  from the retired tfsec job. `SECURITY-SCAN.md` has the numbers and what is
-  still open.
+  production refuses) and turn VPC flow logs on for production. Accepted
+  findings are in `.trivyignore.yaml`. Everything else, the unfixed image
+  findings and the GKE subnet and node-image findings included, is not
+  accepted; the run artifacts list it all. The Security tab now gets CRITICAL
+  and HIGH only, without the accepted findings and without unfixed image
+  findings. Local scans predict 10 open alerts after the next run on `main`:
+  six for `mlflow` 3.17.2, which waits for new recordings of the 18.04 and
+  12.08 labs, and four from the retired tfsec job. `SECURITY-SCAN.md` has the
+  numbers and what is still open.
 
 ## [1.0.0] — 2026-05-23
 

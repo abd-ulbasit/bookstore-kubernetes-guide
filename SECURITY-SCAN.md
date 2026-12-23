@@ -159,18 +159,20 @@ the `node_modules`, `site` and `.terraform` directories.
   LOW findings, and vulnerabilities that no release fixes yet, hide the ones a
   reader or maintainer can do something about. For an image, the action is a
   rebuild, which needs a fixed version to exist.
-* **What that costs.** A MEDIUM or LOW finding, or an unfixed one in an image,
-  raises no alert and does not fail the code-scanning check. Read the artifacts
-  to see them. An artifact expires after 30 days, and the weekly run makes a
-  new one. The directories listed above are skipped in both.
+* **What that costs.** A MEDIUM, LOW or UNKNOWN finding (Debian DLA advisories
+  are often UNKNOWN), or an unfixed one in an image, raises no alert and does
+  not fail the code-scanning check. Read the artifacts to see them. An
+  artifact expires after 30 days, and the weekly run makes a new one. The
+  directories listed above are skipped in both.
 * **Severity is Trivy's.** The filter uses the severity Trivy assigns. GitHub
   labels a vulnerability alert from its score, so the two can differ by a level.
 * **How an accepted finding closes.** Add the entry to `.trivyignore.yaml`. On
   the next run on `main` the finding is missing from the SARIF, and GitHub
   closes the alert as fixed, not dismissed. When the entry expires, or is
-  removed, the scan reports the finding again. A `paths` glob must match the
-  file Trivy reports: the gates let a directory name cover the files below it,
-  and Trivy does not (checked with v0.76.1).
+  removed, the finding is no longer filtered: a CRITICAL or HIGH one raises an
+  alert again. The registry gate also fails on an expired entry. A `paths`
+  glob must match the file Trivy reports: the gates let a directory name cover
+  the files below it, and Trivy does not (checked with v0.76.1).
 * **Images do not read the registry.** Its paths name files in the repository,
   and `make gates-registry` checks each vulnerability, secret and license entry
   against the filesystem scan only, so it cannot keep an image entry honest.
@@ -196,6 +198,12 @@ trivy fs --scanners vuln,secret,misconfig --skip-dirs "$SKIP" \
 trivy fs --scanners vuln,secret,misconfig --skip-dirs "$SKIP" \
   --ignorefile .trivyignore.yaml --severity CRITICAL,HIGH \
   --format sarif --output tab.sarif .
+# registry applied, all severities
+trivy fs --scanners vuln,secret,misconfig --skip-dirs "$SKIP" \
+  --ignorefile .trivyignore.yaml --format json --output reg.json .
+# each image: DIR holds its Dockerfile, IMG is any local tag
+docker build --pull -t IMG DIR
+trivy image --scanners vuln --ignorefile /dev/null --format json IMG
 ```
 
 | Filesystem scan | Critical | High | Medium | Low | Total |
@@ -217,11 +225,11 @@ means that a fixed version exists.
 | `ml/serve` | 0, 0 | 0, 0 | 53 |
 | `ml/tracking` | 17, 3 (`mlflow`) | 95, 3 | 53 |
 | `ops-scripts/python` | 11, 0 | 66, 0 | 53 |
-| Platform `catalog` | 0, 0 | 4, 4 (UNKNOWN) | 0 |
+| Platform `catalog` | 2, 0 | 7, 4 (UNKNOWN) | 0 |
 | Platform `orders`, `payments-worker` | 0, 0 | 4, 0 each | 0 |
-| Platform `events` | 0 | 0 | 0 |
-| Bookstore `catalog` | 0 | 1 (`x/sys`, LOW) | 0 |
-| Bookstore `orders`, `payments-worker` | 0 | 0 | 0 |
+| Platform `events` | 0, 0 | 0, 0 | 0 |
+| Bookstore `catalog` | 0, 0 | 1, 1 (`x/sys`, LOW) | 0 |
+| Bookstore `orders`, `payments-worker` | 0, 0 | 1, 0 each | 0 |
 
 The other images under `full-guide/examples` had no alert before this triage
 and were not rebuilt for it.
@@ -420,8 +428,10 @@ file. The scanner reads that as `default`.
 ## 2) Terraform
 
 The `trivy` job's `misconfig` scanner reads every Terraform root; CI no longer
-runs tfsec. To scan one tree at a time, run `make scan-terraform`. On
-2026-12-23 the complete result held these Terraform findings.
+runs tfsec. `make scan-terraform` shows the HIGH and CRITICAL ones for the
+roots in the Makefile's `TF_ROOTS`, one at a time; the table is from the
+section 1.0 scan. On 2026-12-23 the complete result held these Terraform
+findings.
 
 | Severity | Findings | Status |
 |---|---|---|
@@ -566,8 +576,8 @@ spot, and the blind spots are where this repo has actually been wrong.
 | **gitleaks** (`secret-scan.yml`) | **Yes** | Credentials that match no rule (a plain-word demo password is invisible to it), and anything outside git: issues, PR comments, Actions logs, artifacts. It reads history but cannot unpublish it. A file deleted in a later commit, such as the generation specs removed in `d21571d`, is still in history and still public ([ADR 0002](docs/adr/0002-multi-agent-fix-loop.md)). |
 | **host-path-scan** | Yes | Not a secret scanner. It catches workstation traces in prose and nothing else. |
 | **`runAsNonRoot` acceptance** (`check-runasnonroot.py`) | Yes | Only `runAsNonRoot`, and only in the example trees. The gates below check the rest of the baseline. It still runs. The design (`docs/design/2026-10-29-security-first-rewrite.md`) has G5 replace it. |
-| **G2, static gate** | In report mode, except the enforced chapters | Whatever Trivy has no check for (a Rollout, a custom resource, a `List`), which it lists as `not-evaluated`. It fails the run when such a block holds a pod template, unless the block is on the allowlist with a reason. It does not run anything. |
-| **G3, admission gate** | In report mode, except the enforced chapters | Custom resources whose CRDs the cluster lacks (`missing-crd`), and whatever only behaves wrongly at runtime. |
+| **G2, static gate** | Yes, except Parts 16 and 17 (report only) | Whatever Trivy has no check for (a Rollout, a custom resource, a `List`), which it lists as `not-evaluated`. It fails the run when such a block holds a pod template, unless the block is on the allowlist with a reason. It does not run anything. |
+| **G3, admission gate** | Yes, except Parts 16 and 17 (report only) | Custom resources whose CRDs the cluster lacks (`missing-crd`), and whatever only behaves wrongly at runtime. |
 | **G4, runtime gate** | Yes | Only the Bookstore, in five forms. It deploys on a plain kind cluster, so it skips any resource whose CRD is missing (a ServiceMonitor, a KEDA ScaledObject) unless that resource runs a container, in which case it fails. It tests that the workloads start, not that they are correct. |
 | **`terraform validate`** + lock files | Yes | Whether a plan would succeed against a real account. Validation runs with `-backend=false` and no credentials. |
 
@@ -583,19 +593,19 @@ or the gates themselves.
 | Gate | What it checks | Mode |
 |---|---|---|
 | unit tests | the gate scripts, with Trivy, Helm and kubectl present so no test may skip | always fails the job |
-| G1 + G2 | every manifest in the guide and the example trees against Trivy's five core checks (`KSV-0012`, `-0014`, `-0001`, `-0003`, `-0030`), plus a parsed-YAML cross-check | report mode |
-| G1 + G3 | a server-side dry run of every manifest into a `restricted` namespace on a kind v0.33.0 cluster; a Pod Security warning fails | report mode |
+| G1 + G2 | every manifest in the guide and the example trees against Trivy's five core checks (`KSV-0012`, `-0014`, `-0001`, `-0003`, `-0030`), plus a parsed-YAML cross-check | fails the job (Parts 16, 17 report only) |
+| G1 + G3 | a server-side dry run of every manifest into a `restricted` namespace on a kind v0.33.0 cluster; a Pod Security warning fails | fails the job (Parts 16, 17 report only) |
 | G5 | the registry, both ways (section 0) | always fails the job |
 | G7 | every output block in a chapter appears, in order, in its lab transcript, and no transcript leaks an address, a home directory or a cloud identifier | always fails the job |
 | G4 | the Bookstore deployed five ways (raw manifests, the Helm chart, each Kustomize overlay) into `restricted` namespaces on kind; every workload must reach Ready or Complete | always fails the job |
 
-**Report mode.** Most chapters are not rewritten yet, so most still fail G2 and
-G3. A failing chapter is listed in the run summary and does not fail the job
-unless it is named in [`.github/security-gates-enforced.txt`](.github/security-gates-enforced.txt).
-An enforced chapter that fails any gate, or that no gate reports on, fails the
-job; so does a gate that cannot trust itself (exit 2). The list starts with
-01.01, 05.02 and 07.03, and a chapter joins it in the pull request that
-finishes it.
+**Scope.** A chapter or example tree that fails G2 or G3 fails the job, except
+under Parts 16 and 17. Those are outlines whose labs wait;
+[`.github/security-gates-report-only.txt`](.github/security-gates-report-only.txt)
+names them, and their failures are only listed. A path in
+[`.github/security-gates-enforced.txt`](.github/security-gates-enforced.txt)
+that no report mentions fails the job, and so does a gate that cannot trust
+itself (exit 2).
 
 ---
 
