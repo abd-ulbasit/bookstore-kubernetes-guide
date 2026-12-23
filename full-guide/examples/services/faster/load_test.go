@@ -59,6 +59,24 @@ func TestOpenLoopSeesTheStall(t *testing.T) {
 	}
 }
 
+// The client is made 150 ms late once. A latency clock that starts at the send
+// would not see it.
+func TestOpenLoopCountsFromTheDueTime(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	late := false
+	r := Load(context.Background(), LoadConfig{Method: "GET", URL: srv.URL, Rate: 100, Duration: 200 * time.Millisecond,
+		sleep: func(d time.Duration) {
+			if !late {
+				late, d = true, 150*time.Millisecond
+			}
+			time.Sleep(d)
+		}})
+	if got := r.Quantile(1); got < 150*time.Millisecond {
+		t.Fatalf("the client was 150 ms late and recorded at most %v", got)
+	}
+}
+
 func TestLoadCountsErrorStatuses(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()

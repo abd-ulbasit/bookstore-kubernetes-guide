@@ -48,7 +48,8 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// Record every lock and block event. It costs CPU: sample in production.
+	// Record every contended lock, and sample blocking. It costs CPU: use lower
+	// rates in production.
 	runtime.SetMutexProfileFraction(1)
 	runtime.SetBlockProfileRate(10_000) // one sample per 10 microseconds blocked
 

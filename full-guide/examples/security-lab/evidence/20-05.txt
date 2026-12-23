@@ -1,7 +1,7 @@
 # Runner recording for 20-services-behind-the-platform/05-make-it-faster-and-prove-it.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51440867704 (attempt 1)
-# Commit: ea3bf3217b588988b43f719874d9dff7d698bc60
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51449849211 (attempt 1)
+# Commit: ba161341a12b69cba7e79a39dfe3f338b467a182
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -16,12 +16,16 @@
 ## step 1: the programs are formatted, vetted, race tested and built in an image
 $ docker build -q -t p20-05-faster "$SRC" >/dev/null && echo "built p20-05-faster"
 docker build -q -t p20-05-py "$SRC/py" >/dev/null && echo "built p20-05-py"
-offline 'go version; faster.test -test.v -test.run "Unchanged|Oversells|Stall" 2>&1 | grep -E "^(=== RUN|--- |PASS|FAIL|ok)" | grep -v "=== RUN"'
+offline 'go version; faster.test -test.v -test.run "Unchanged|Oversells|Stall|DueTime|FailedSync|ASync" 2>&1 | grep -E "^(=== RUN|--- |PASS|FAIL|ok)" | grep -v "=== RUN"'
 built p20-05-faster
 built p20-05-py
 go version go1.27.5 linux/amd64
 --- PASS: TestReserveNeverOversells (0.00s)
+--- PASS: TestReserveStopsAfterAFailedSync (0.00s)
+--- PASS: TestFailedSyncReachesEveryBuyer (0.15s)
+--- PASS: TestOthersWriteDuringASync (0.00s)
 --- PASS: TestOpenLoopSeesTheStall (1.20s)
+--- PASS: TestOpenLoopCountsFromTheDueTime (0.19s)
 --- PASS: TestSummaryUnchanged (0.00s)
 PASS
 
@@ -30,44 +34,44 @@ $ for i in 1 2 3; do
   load -url "$SUMMARY" -c 8 -d 10s
   load -url "$SUMMARY" -rate 400 -d 10s
 done
-closed c=8     ok=52212 errors=0 rps=5220 ms: mean=1.5 p50=1.0 p99=5.3 p99.9=9.3 max=507.0
-open rate=400  ok=4000 errors=0 rps=400 ms: mean=42.3 p50=1.2 p99=473.6 p99.9=499.2 max=501.3
-closed c=8     ok=53356 errors=0 rps=5315 ms: mean=1.5 p50=1.0 p99=4.9 p99.9=7.7 max=505.5
-open rate=400  ok=4000 errors=0 rps=400 ms: mean=41.5 p50=1.3 p99=472.0 p99.9=499.2 max=501.5
-closed c=8     ok=56699 errors=0 rps=5423 ms: mean=1.5 p50=1.0 p99=5.0 p99.9=8.3 max=504.8
-open rate=400  ok=4000 errors=0 rps=400 ms: mean=41.4 p50=1.1 p99=472.7 p99.9=498.7 max=504.2
+closed c=8     ok=53760 errors=0 rps=5375 ms: mean=1.5 p50=1.0 p99=5.0 p99.9=8.1 max=503.9
+open rate=400  ok=4000 errors=0 rps=400 ms: mean=40.9 p50=1.3 p99=471.0 p99.9=499.4 max=502.7
+closed c=8     ok=54691 errors=0 rps=5427 ms: mean=1.5 p50=1.0 p99=4.9 p99.9=10.6 max=508.9
+open rate=400  ok=4000 errors=0 rps=400 ms: mean=41.1 p50=1.2 p99=471.2 p99.9=498.2 max=501.5
+closed c=8     ok=57499 errors=0 rps=5749 ms: mean=1.4 p50=1.0 p99=4.9 p99.9=7.7 max=503.6
+open rate=400  ok=4000 errors=0 rps=400 ms: mean=45.1 p50=1.2 p99=470.0 p99.9=497.0 max=501.1
 
 ## step 3: two benchmarks that measure nothing, each beside its repair
 $ offline 'faster.test -test.run "^$" -test.bench "Bucket" -test.benchtime 300ms 2>&1 | grep ^Benchmark'
 offline 'faster.test -test.run "^$" -test.bench "Handler" -test.benchtime 300ms 2>&1 | grep ^Benchmark'
-BenchmarkBucketEmpty-2      1000000000           0.3389 ns/op
-BenchmarkBucket-2           244392898            1.488 ns/op
-BenchmarkHandlerErrorPath/orders=10-2             347389          1013 ns/op        1520 B/op         15 allocs/op
-BenchmarkHandlerErrorPath/orders=1000-2           373826           956.3 ns/op      1520 B/op         15 allocs/op
-BenchmarkHandler/orders=10-2                       36542          9803 ns/op        6483 B/op         17 allocs/op
-BenchmarkHandler/orders=1000-2                       445        800093 ns/op      648206 B/op         22 allocs/op
+BenchmarkBucketEmpty-2      1000000000           0.3316 ns/op
+BenchmarkBucket-2           251943212            1.427 ns/op
+BenchmarkHandlerErrorPath/orders=10-2             370485           970.0 ns/op      1520 B/op         15 allocs/op
+BenchmarkHandlerErrorPath/orders=1000-2           369384          1002 ns/op        1520 B/op         15 allocs/op
+BenchmarkHandler/orders=10-2                       37603          9306 ns/op        6484 B/op         17 allocs/op
+BenchmarkHandler/orders=1000-2                       462        779298 ns/op      654600 B/op         22 allocs/op
 
 ## step 4: the summary endpoint under load: allocations and the collector
 $ load -url "$SUMMARY" -rate $SUMMARY_RATE -d 10s
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.1 p50=2.0 p99=5.0 p99.9=6.1 max=7.2
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=2.0 p99=4.4 p99.9=5.4 max=6.0
 
 $ gc_report "$a" "$b"
 inside pprof -sample_index=alloc_space -top -nodecount=10 /out/server http://127.0.0.1:6060/debug/pprof/allocs 2>/dev/null | grep -A14 "^Showing"
-gc_cycles=42 gc_cpu=0.68s go_code_cpu=4.62s gc_share=13% allocated=1.3GiB runtime_memory=81MiB
-Showing nodes accounting for 1382.79MB, 99.06% of 1395.92MB total
-Dropped 35 nodes (cum <= 6.98MB)
+gc_cycles=43 gc_cpu=0.66s go_code_cpu=4.39s gc_share=13% allocated=1.3GiB runtime_memory=80MiB
+Showing nodes accounting for 1.34GB, 99.21% of 1.35GB total
+Dropped 25 nodes (cum <= 0.01GB)
 Showing top 10 nodes out of 23
       flat  flat%   sum%        cum   cum%
-  892.21MB 63.92% 63.92%  1345.36MB 96.38%  github.com/bookstore-platform/faster.SummaryMaps
-  329.51MB 23.60% 87.52%   329.51MB 23.60%  reflect.unsafe_New
-  119.55MB  8.56% 96.08%   119.55MB  8.56%  bytes.Clone (inline)
-   32.02MB  2.29% 98.38%    41.52MB  2.97%  github.com/bookstore-platform/faster.NewStore
-    9.50MB  0.68% 99.06%     9.50MB  0.68%  fmt.Sprintf
-         0     0% 99.06%   453.15MB 32.46%  encoding/json.Marshal (inline)
-         0     0% 99.06%   453.15MB 32.46%  encoding/json/v2.Marshal
-         0     0% 99.06%   333.60MB 23.90%  encoding/json/v2.makeInterfaceArshaler.func1
-         0     0% 99.06%   333.60MB 23.90%  encoding/json/v2.makeMapArshaler.func2
-         0     0% 99.06%   333.10MB 23.86%  encoding/json/v2.makeSliceArshaler.func2
+    0.89GB 65.55% 65.55%     1.31GB 96.57%  github.com/bookstore-platform/faster.SummaryMaps
+    0.30GB 22.36% 87.91%     0.30GB 22.36%  reflect.unsafe_New
+    0.12GB  8.59% 96.50%     0.12GB  8.59%  bytes.Clone (inline)
+    0.03GB  1.95% 98.45%     0.04GB  2.71%  github.com/bookstore-platform/faster.NewStore
+    0.01GB  0.76% 99.21%     0.01GB  0.76%  fmt.Sprintf
+         0     0% 99.21%     0.42GB 31.02%  encoding/json.Marshal (inline)
+         0     0% 99.21%     0.42GB 31.02%  encoding/json/v2.Marshal
+         0     0% 99.21%     0.30GB 22.44%  encoding/json/v2.makeInterfaceArshaler.func1
+         0     0% 99.21%     0.30GB 22.44%  encoding/json/v2.makeMapArshaler.func2
+         0     0% 99.21%     0.30GB 22.44%  encoding/json/v2.makeSliceArshaler.func2
 
 ## step 4b: what the compiler moved to the heap in the two builders (go build -gcflags=-m, run in the image build)
 $ offline 'grep -E "summary_maps.go.*(escapes|moved)" /out/escapes.txt | head -8'
@@ -84,255 +88,273 @@ heap lines: maps=16 structs=5
 
 ## step 5: first the noise: the same code against itself, 10 interleaved runs each
 $ bench structs structs first again
-file a: ns/op from 148871 to 159393 over 10 runs
-file b: ns/op from 148664 to 151097 over 10 runs
+file a: ns/op from 143096 to 145147 over 10 runs
+file b: ns/op from 143237 to 145030 over 10 runs
 goos: linux
 goarch: amd64
 pkg: github.com/bookstore-platform/faster
 cpu: INTEL(R) XEON(R) PLATINUM 8573C
           │    first    │             again             │
           │   sec/op    │   sec/op     vs base          │
-Summary-2   149.7µ ± 1%   149.9µ ± 0%  ~ (p=0.971 n=10)
+Summary-2   144.3µ ± 1%   144.2µ ± 1%  ~ (p=0.912 n=10)
 
           │    first     │             again              │
           │     B/op     │     B/op      vs base          │
-Summary-2   68.88Ki ± 0%   68.80Ki ± 0%  ~ (p=0.393 n=10)
+Summary-2   68.74Ki ± 0%   68.74Ki ± 0%  ~ (p=0.481 n=10)
 
           │   first    │             again              │
           │ allocs/op  │ allocs/op   vs base            │
 Summary-2   5.000 ± 0%   5.000 ± 0%  ~ (p=1.000 n=10) ¹
 ¹ all samples are equal
 
-## step 5b: then the change: maps against structs, 10 interleaved runs each
-$ bench maps structs maps structs
-file a: ns/op from 1020324 to 1043600 over 10 runs
-file b: ns/op from 147649 to 151583 over 10 runs
+## step 5b: then two changes, one at a time: typed values, then sized slices. 10 interleaved runs each
+$ bench maps append maps append
+bench append structs append sized
+file a: ns/op from 966267 to 986804 over 10 runs
+file b: ns/op from 165857 to 169070 over 10 runs
 goos: linux
 goarch: amd64
 pkg: github.com/bookstore-platform/faster
 cpu: INTEL(R) XEON(R) PLATINUM 8573C
-          │     maps     │               structs               │
-          │    sec/op    │   sec/op     vs base                │
-Summary-2   1026.3µ ± 1%   149.7µ ± 1%  -85.41% (p=0.000 n=10)
+          │    maps     │               append                │
+          │   sec/op    │   sec/op     vs base                │
+Summary-2   976.3µ ± 1%   167.4µ ± 1%  -82.85% (p=0.000 n=10)
 
-          │     maps      │               structs                │
+          │     maps     │                append                │
+          │     B/op     │     B/op      vs base                │
+Summary-2   454.2Ki ± 0%   109.5Ki ± 0%  -75.89% (p=0.000 n=10)
+
+          │     maps     │               append               │
+          │  allocs/op   │ allocs/op   vs base                │
+Summary-2   12028.0 ± 0%   612.0 ± 0%  -94.91% (p=0.000 n=10)
+file a: ns/op from 165562 to 169576 over 10 runs
+file b: ns/op from 143305 to 145773 over 10 runs
+goos: linux
+goarch: amd64
+pkg: github.com/bookstore-platform/faster
+cpu: INTEL(R) XEON(R) PLATINUM 8573C
+          │   append    │                sized                │
+          │   sec/op    │   sec/op     vs base                │
+Summary-2   166.2µ ± 0%   145.2µ ± 1%  -12.66% (p=0.000 n=10)
+
+          │    append     │                sized                 │
           │     B/op      │     B/op      vs base                │
-Summary-2   456.82Ki ± 0%   68.79Ki ± 0%  -84.94% (p=0.000 n=10)
+Summary-2   109.39Ki ± 0%   68.83Ki ± 0%  -37.07% (p=0.000 n=10)
 
-          │      maps      │              structs               │
-          │   allocs/op    │ allocs/op   vs base                │
-Summary-2   12029.000 ± 0%   5.000 ± 0%  -99.96% (p=0.000 n=10)
+          │    append    │               sized                │
+          │  allocs/op   │ allocs/op   vs base                │
+Summary-2   612.000 ± 0%   5.000 ± 0%  -99.18% (p=0.000 n=10)
 
 ## step 6: the same change under load, three interleaved runs of each
 run 1, -summary maps
 $ load -url "$SUMMARY" -rate $SUMMARY_RATE -d 10s
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.1 p50=2.0 p99=5.2 p99.9=6.7 max=9.4
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=2.0 p99=4.6 p99.9=5.7 max=6.8
 
 $ gc_report "$a" "$b"
-gc_cycles=43 gc_cpu=0.71s go_code_cpu=4.75s gc_share=13% allocated=1.3GiB runtime_memory=82MiB
+gc_cycles=43 gc_cpu=0.67s go_code_cpu=4.44s gc_share=13% allocated=1.3GiB runtime_memory=80MiB
 
 run 1, -summary structs
 $ load -url "$SUMMARY" -rate $SUMMARY_RATE -d 10s
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=2.9 max=3.5
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=2.7 max=2.8
 
 $ gc_report "$a" "$b"
-gc_cycles=8 gc_cpu=0.13s go_code_cpu=1.41s gc_share=8% allocated=0.2GiB runtime_memory=78MiB
+gc_cycles=8 gc_cpu=0.13s go_code_cpu=1.35s gc_share=9% allocated=0.2GiB runtime_memory=77MiB
 
 run 2, -summary maps
 $ load -url "$SUMMARY" -rate $SUMMARY_RATE -d 10s
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.1 p50=2.0 p99=4.8 p99.9=6.3 max=6.6
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=2.0 p99=4.7 p99.9=5.8 max=6.9
 
 $ gc_report "$a" "$b"
-gc_cycles=43 gc_cpu=0.68s go_code_cpu=4.68s gc_share=13% allocated=1.3GiB runtime_memory=81MiB
+gc_cycles=42 gc_cpu=0.65s go_code_cpu=4.39s gc_share=13% allocated=1.3GiB runtime_memory=80MiB
 
 run 2, -summary structs
 $ load -url "$SUMMARY" -rate $SUMMARY_RATE -d 10s
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=2.8 max=3.4
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=2.6 max=4.6
 
 $ gc_report "$a" "$b"
-gc_cycles=7 gc_cpu=0.12s go_code_cpu=1.25s gc_share=9% allocated=0.2GiB runtime_memory=77MiB
+gc_cycles=8 gc_cpu=0.12s go_code_cpu=1.33s gc_share=8% allocated=0.2GiB runtime_memory=77MiB
 
 run 3, -summary maps
 $ load -url "$SUMMARY" -rate $SUMMARY_RATE -d 10s
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.1 p50=2.0 p99=4.7 p99.9=5.9 max=6.4
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=2.0 p99=4.7 p99.9=6.2 max=7.4
 
 $ gc_report "$a" "$b"
-gc_cycles=42 gc_cpu=0.66s go_code_cpu=4.61s gc_share=13% allocated=1.3GiB runtime_memory=81MiB
+gc_cycles=42 gc_cpu=0.66s go_code_cpu=4.47s gc_share=13% allocated=1.3GiB runtime_memory=81MiB
 
 run 3, -summary structs
 $ load -url "$SUMMARY" -rate $SUMMARY_RATE -d 10s
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.1 p50=1.1 p99=1.6 p99.9=2.6 max=3.1
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=1.0 p50=1.0 p99=1.5 p99.9=2.8 max=3.1
 
 $ gc_report "$a" "$b"
-gc_cycles=7 gc_cpu=0.11s go_code_cpu=1.25s gc_share=8% allocated=0.2GiB runtime_memory=77MiB
+gc_cycles=8 gc_cpu=0.14s go_code_cpu=1.31s gc_share=9% allocated=0.2GiB runtime_memory=77MiB
 
 ## step 7: GOGC and GOMEMLIMIT on the old code: memory against collector CPU
 # server started with GOGC=50
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.3 p50=2.1 p99=5.4 p99.9=6.0 max=6.5
-gc_cycles=95 gc_cpu=1.52s go_code_cpu=5.07s gc_share=23% allocated=1.3GiB runtime_memory=61MiB
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.2 p50=2.0 p99=5.4 p99.9=6.5 max=8.3
+gc_cycles=94 gc_cpu=1.49s go_code_cpu=4.85s gc_share=24% allocated=1.3GiB runtime_memory=62MiB
 
 # server started with GOGC=100
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.1 p50=2.0 p99=5.0 p99.9=7.2 max=10.5
-gc_cycles=42 gc_cpu=0.69s go_code_cpu=4.73s gc_share=13% allocated=1.3GiB runtime_memory=82MiB
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=2.0 p99=4.1 p99.9=5.2 max=5.5
+gc_cycles=43 gc_cpu=0.66s go_code_cpu=4.49s gc_share=13% allocated=1.3GiB runtime_memory=80MiB
 
 # server started with GOGC=400
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=2.0 p99=3.3 p99.9=5.7 max=7.1
-gc_cycles=10 gc_cpu=0.16s go_code_cpu=4.48s gc_share=3% allocated=1.3GiB runtime_memory=198MiB
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=1.9 p99=3.1 p99.9=4.7 max=5.4
+gc_cycles=10 gc_cpu=0.15s go_code_cpu=4.35s gc_share=3% allocated=1.3GiB runtime_memory=196MiB
 
 # server started with GOGC=off GOMEMLIMIT=400MiB
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=2.0 p99=2.8 p99.9=4.7 max=5.7
-gc_cycles=4 gc_cpu=0.07s go_code_cpu=4.34s gc_share=1% allocated=1.3GiB runtime_memory=380MiB
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.0 p50=1.9 p99=2.8 p99.9=3.9 max=4.8
+gc_cycles=4 gc_cpu=0.06s go_code_cpu=4.11s gc_share=1% allocated=1.3GiB runtime_memory=380MiB
 
 # server started with GOGC=off GOMEMLIMIT=64MiB
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.3 p50=2.1 p99=5.7 p99.9=7.2 max=7.5
-gc_cycles=123 gc_cpu=1.98s go_code_cpu=5.26s gc_share=27% allocated=1.3GiB runtime_memory=61MiB
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=2.3 p50=2.1 p99=5.4 p99.9=6.5 max=7.5
+gc_cycles=123 gc_cpu=1.94s go_code_cpu=5.05s gc_share=28% allocated=1.3GiB runtime_memory=61MiB
 
 # server started with GOGC=off GOMEMLIMIT=40MiB
-open rate=300  ok=3001 errors=0 rps=300 ms: mean=5.7 p50=5.4 p99=15.2 p99.9=37.0 max=80.1
-gc_cycles=593 gc_cpu=9.19s go_code_cpu=10.5s gc_share=47% allocated=1.3GiB runtime_memory=45MiB
+open rate=300  ok=3001 errors=0 rps=300 ms: mean=5.4 p50=5.0 p99=15.5 p99.9=32.6 max=41.1
+gc_cycles=644 gc_cpu=9.44s go_code_cpu=10.2s gc_share=48% allocated=1.3GiB runtime_memory=46MiB
 
 ## step 8: the reservation endpoint: slow, although the CPU is not busy. Deliberate: commits wait 2 ms more
 $ docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' p20-05-srv
 inside pprof -top -nodecount=8 /out/server 'http://127.0.0.1:6060/debug/pprof/profile?seconds=8' 2>/dev/null | grep -E -A10 "^Duration|^Showing"
-p20-05-srv cpu=23.53% mem=84.39MiB / 512MiB
-Duration: 8s, Total samples = 1440ms (18.00%)
-Showing nodes accounting for 910ms, 63.19% of 1440ms total
-Showing top 8 nodes out of 254
+p20-05-srv cpu=24.94% mem=84.79MiB / 512MiB
+Duration: 8s, Total samples = 1.33s (16.62%)
+Showing nodes accounting for 0.89s, 66.92% of 1.33s total
+Showing top 8 nodes out of 225
       flat  flat%   sum%        cum   cum%
-     670ms 46.53% 46.53%      670ms 46.53%  internal/runtime/syscall/linux.Syscall6
-     100ms  6.94% 53.47%      100ms  6.94%  runtime.futex
-      40ms  2.78% 56.25%       40ms  2.78%  runtime.memmove
-      20ms  1.39% 57.64%       20ms  1.39%  internal/runtime/maps.memHashAES
-      20ms  1.39% 59.03%      230ms 15.97%  net/http.(*conn).readRequest
-      20ms  1.39% 60.42%      900ms 62.50%  net/http.(*conn).serve
-      20ms  1.39% 61.81%       20ms  1.39%  runtime.mallocgcSmallScanNoHeaderSC5
-      20ms  1.39% 63.19%       20ms  1.39%  runtime.nanotime1
+     0.64s 48.12% 48.12%      0.64s 48.12%  internal/runtime/syscall/linux.Syscall6
+     0.17s 12.78% 60.90%      0.17s 12.78%  runtime.futex
+     0.03s  2.26% 63.16%      0.03s  2.26%  runtime.memmove
+     0.01s  0.75% 63.91%      0.01s  0.75%  fmt.(*pp).doPrintf
+     0.01s  0.75% 64.66%      0.30s 22.56%  github.com/bookstore-platform/faster.(*Ledger).Reserve
+     0.01s  0.75% 65.41%      0.01s  0.75%  internal/bytealg.LastIndexByteString
+     0.01s  0.75% 66.17%      0.01s  0.75%  internal/runtime/atomic.(*Bool).Load
+     0.01s  0.75% 66.92%      0.01s  0.75%  internal/runtime/gc/scan.scanSpanPackedAVX512
 
 $ load -url "$RESERVE" -method POST -rate 800 -d 14s
-open rate=800  ok=5543 errors=5657 rps=231 ms: mean=5109.5 p50=5068.1 p99=9920.9 p99.9=9992.1 max=9999.4
+open rate=800  ok=5918 errors=5282 rps=247 ms: mean=5162.2 p50=5164.6 p99=9922.0 p99.9=9994.0 max=10000.8
 
 ## step 9: the mutex profile and the block profile of the same server
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 8s
 contention mutex
 contention block
-open rate=800  ok=6398 errors=2 rps=360 ms: mean=5264.5 p50=5527.4 p99=9715.8 p99.9=9791.1 max=9817.6
-Showing nodes accounting for 8.11hrs, 100% of 8.11hrs total
-Dropped 102 nodes (cum <= 0.04hrs)
+open rate=800  ok=6399 errors=1 rps=365 ms: mean=5103.9 p50=5345.7 p99=9427.7 p99.9=9501.0 max=9508.8
+Showing nodes accounting for 7.84hrs, 100% of 7.84hrs total
+Dropped 131 nodes (cum <= 0.04hrs)
 Showing top 6 nodes out of 8
       flat  flat%   sum%        cum   cum%
-   8.11hrs   100%   100%    8.11hrs   100%  sync.(*Mutex).Unlock
-         0     0%   100%    8.11hrs   100%  github.com/bookstore-platform/faster.(*Ledger).Reserve
-         0     0%   100%    8.11hrs   100%  github.com/bookstore-platform/faster.ReserveHandler.func1
-         0     0%   100%    8.11hrs   100%  net/http.(*ServeMux).ServeHTTP
-         0     0%   100%    8.11hrs   100%  net/http.(*Server).Serve.gowrap3
-         0     0%   100%    8.11hrs   100%  net/http.(*conn).serve
-Showing nodes accounting for 9.36hrs, 100% of 9.36hrs total
-Dropped 19 nodes (cum <= 0.05hrs)
+   7.84hrs   100%   100%    7.84hrs   100%  sync.(*Mutex).Unlock
+         0     0%   100%    7.84hrs   100%  github.com/bookstore-platform/faster.(*Ledger).Reserve
+         0     0%   100%    7.84hrs   100%  github.com/bookstore-platform/faster.ReserveHandler.func1
+         0     0%   100%    7.84hrs   100%  net/http.(*ServeMux).ServeHTTP
+         0     0%   100%    7.84hrs   100%  net/http.(*Server).Serve.gowrap3
+         0     0%   100%    7.84hrs   100%  net/http.(*conn).serve
+Showing nodes accounting for 9.07hrs, 100% of 9.07hrs total
+Dropped 30 nodes (cum <= 0.05hrs)
 Showing top 6 nodes out of 8
       flat  flat%   sum%        cum   cum%
-   9.36hrs   100%   100%    9.36hrs   100%  sync.(*Mutex).Lock (inline)
-         0     0%   100%    9.36hrs   100%  github.com/bookstore-platform/faster.(*Ledger).Reserve
-         0     0%   100%    9.36hrs   100%  github.com/bookstore-platform/faster.ReserveHandler.func1
-         0     0%   100%    9.36hrs   100%  net/http.(*ServeMux).ServeHTTP
-         0     0%   100%    9.36hrs   100%  net/http.(*Server).Serve.gowrap3
-         0     0%   100%    9.36hrs   100%  net/http.(*conn).serve
+   9.07hrs   100%   100%    9.07hrs   100%  sync.(*Mutex).Lock (inline)
+         0     0%   100%    9.07hrs   100%  github.com/bookstore-platform/faster.(*Ledger).Reserve
+         0     0%   100%    9.07hrs   100%  github.com/bookstore-platform/faster.ReserveHandler.func1
+         0     0%   100%    9.07hrs   100%  net/http.(*ServeMux).ServeHTTP
+         0     0%   100%    9.07hrs   100%  net/http.(*Server).Serve.gowrap3
+         0     0%   100%    9.07hrs   100%  net/http.(*conn).serve
 
 ## step 10: the flight recorder keeps the trace of one slow request
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 8s
 docker logs p20-05-srv 2>&1 | grep -E "trace written|flight"
-open rate=800  ok=6397 errors=3 rps=358 ms: mean=5273.7 p50=5521.3 p99=9775.7 p99.9=9852.0 max=9860.0
-2026/12/23 21:28:26 a request took 50ms: trace written to /data/flight.trace
+open rate=800  ok=6400 errors=0 rps=356 ms: mean=5205.5 p50=5348.3 p99=9899.7 p99.9=9975.8 max=9984.3
+2026/12/23 22:17:18 a request took 50ms: trace written to /data/flight.trace
 
 $ inside sh -c 'ls -lh /data/flight.trace | awk "{print \$5, \$NF}"; trace -pprof=syscall /data/flight.trace >/tmp/syscall.pprof && pprof -top -nodecount=8 /tmp/syscall.pprof 2>/dev/null | grep -A12 "^Showing"; trace -pprof=sync /data/flight.trace >/tmp/sync.pprof && pprof -top -nodecount=8 /tmp/sync.pprof 2>/dev/null | grep -A12 "^Showing"'
 70K /data/flight.trace
-Showing nodes accounting for 18684.42us, 99.43% of 18792us total
-Dropped 51 nodes (cum <= 93.96us)
-Showing top 8 nodes out of 76
+Showing nodes accounting for 18.47ms, 99.44% of 18.58ms total
+Dropped 44 nodes (cum <= 0.09ms)
+Showing top 8 nodes out of 84
       flat  flat%   sum%        cum   cum%
-13824.70us 73.57% 73.57% 13824.70us 73.57%  syscall.Fsync
- 2126.02us 11.31% 84.88%  2126.02us 11.31%  syscall.write
- 1136.70us  6.05% 90.93%  1136.70us  6.05%  syscall.read
- 1133.25us  6.03% 96.96%  1133.25us  6.03%  syscall.accept4
-  258.75us  1.38% 98.34%   258.75us  1.38%  syscall.setsockopt
-  204.99us  1.09% 99.43%   204.99us  1.09%  syscall.openat
-         0     0% 99.43%   207.29us  1.10%  bufio.(*Reader).Peek
-         0     0% 99.43%   643.26us  3.42%  bufio.(*Reader).ReadLine
-Showing nodes accounting for 1384.53ms, 100% of 1384.63ms total
-Dropped 10 nodes (cum <= 6.92ms)
+   13.83ms 74.43% 74.43%    13.83ms 74.43%  syscall.Fsync
+    2.16ms 11.65% 86.08%     2.16ms 11.65%  syscall.write
+    1.12ms  6.03% 92.11%     1.12ms  6.03%  syscall.read
+    0.88ms  4.76% 96.87%     0.88ms  4.76%  syscall.accept4
+    0.30ms  1.60% 98.48%     0.30ms  1.60%  syscall.setsockopt
+    0.18ms  0.96% 99.44%     0.18ms  0.96%  syscall.openat
+         0     0% 99.44%     0.21ms  1.11%  bufio.(*Reader).Peek
+         0     0% 99.44%     0.77ms  4.14%  bufio.(*Reader).ReadLine
+Showing nodes accounting for 1519.75ms, 100% of 1519.84ms total
+Dropped 11 nodes (cum <= 7.60ms)
 Showing top 8 nodes out of 11
       flat  flat%   sum%        cum   cum%
-     802ms 57.92% 57.92%      802ms 57.92%  runtime.chanrecv1
-  582.53ms 42.07%   100%   582.53ms 42.07%  sync.(*Mutex).Lock
-         0     0%   100%   582.53ms 42.07%  github.com/bookstore-platform/faster.(*Ledger).Reserve
-         0     0%   100%   582.53ms 42.07%  github.com/bookstore-platform/faster.ReserveHandler.func1
-         0     0%   100%   582.53ms 42.07%  main.recordSlow.func1
-         0     0%   100%   582.53ms 42.07%  net/http.(*ServeMux).ServeHTTP
-         0     0%   100%   582.63ms 42.08%  net/http.(*conn).serve
-         0     0%   100%   582.53ms 42.07%  net/http.HandlerFunc.ServeHTTP
+  802.44ms 52.80% 52.80%   802.44ms 52.80%  runtime.chanrecv1
+  717.31ms 47.20%   100%   717.31ms 47.20%  sync.(*Mutex).Lock
+         0     0%   100%   717.31ms 47.20%  github.com/bookstore-platform/faster.(*Ledger).Reserve
+         0     0%   100%   717.31ms 47.20%  github.com/bookstore-platform/faster.ReserveHandler.func1
+         0     0%   100%   717.31ms 47.20%  main.recordSlow.func1
+         0     0%   100%   717.31ms 47.20%  net/http.(*ServeMux).ServeHTTP
+         0     0%   100%   717.40ms 47.20%  net/http.(*conn).serve
+         0     0%   100%   717.31ms 47.20%  net/http.HandlerFunc.ServeHTTP
 
 ## step 11: hold the lock for less, then split it. Same load, three interleaved rounds
 # capacity, -ledger global
 $ load -url "$RESERVE" -method POST -c 64 -d 8s
-closed c=64    ok=3082 errors=0 rps=378 ms: mean=167.8 p50=166.5 p99=305.1 p99.9=305.6 max=305.7
+closed c=64    ok=3183 errors=0 rps=390 ms: mean=162.4 p50=163.9 p99=170.3 p99.9=170.8 max=173.3
 
 # capacity, -ledger narrow
 $ load -url "$RESERVE" -method POST -c 64 -d 8s
-closed c=64    ok=89921 errors=0 rps=11234 ms: mean=5.7 p50=5.6 p99=10.4 p99.9=13.2 max=19.2
+closed c=64    ok=82916 errors=0 rps=10358 ms: mean=6.2 p50=6.1 p99=7.6 p99.9=12.9 max=15.7
 
 # capacity, -ledger sharded
 $ load -url "$RESERVE" -method POST -c 64 -d 8s
-closed c=64    ok=47621 errors=0 rps=5946 ms: mean=10.8 p50=8.9 p99=32.2 p99.9=41.8 max=47.6
+closed c=64    ok=82810 errors=0 rps=10347 ms: mean=6.2 p50=6.1 p99=7.7 p99.9=14.1 max=17.3
 
 round 1, -ledger global
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 10s
-open rate=800  ok=6344 errors=1656 rps=317 ms: mean=5343.5 p50=5695.7 p99=9917.4 p99.9=9992.8 max=10000.8
+open rate=800  ok=6626 errors=1374 rps=331 ms: mean=5370.6 p50=5732.4 p99=9915.9 p99.9=9992.0 max=9999.7
 
 round 1, -ledger narrow
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 10s
-open rate=800  ok=8000 errors=0 rps=800 ms: mean=3.3 p50=3.2 p99=4.1 p99.9=4.9 max=9.9
+open rate=800  ok=8000 errors=0 rps=800 ms: mean=5.6 p50=5.3 p99=12.9 p99.9=18.9 max=24.1
 
 round 1, -ledger sharded
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 10s
-open rate=800  ok=8000 errors=0 rps=800 ms: mean=3.3 p50=3.3 p99=4.1 p99.9=4.7 max=6.2
+open rate=800  ok=8000 errors=0 rps=800 ms: mean=5.6 p50=5.3 p99=13.1 p99.9=18.3 max=20.7
 
 round 2, -ledger global
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 10s
-open rate=800  ok=6346 errors=1654 rps=317 ms: mean=5365.5 p50=5726.2 p99=9917.4 p99.9=9991.8 max=9999.5
+open rate=800  ok=6597 errors=1403 rps=330 ms: mean=5347.4 p50=5709.8 p99=9916.0 p99.9=9992.4 max=10000.1
 
 round 2, -ledger narrow
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 10s
-open rate=800  ok=8000 errors=0 rps=800 ms: mean=3.3 p50=3.3 p99=4.2 p99.9=12.7 max=20.1
+open rate=800  ok=8000 errors=0 rps=800 ms: mean=5.6 p50=5.3 p99=12.6 p99.9=19.7 max=25.2
 
 round 2, -ledger sharded
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 10s
-open rate=800  ok=8000 errors=0 rps=800 ms: mean=3.3 p50=3.2 p99=4.1 p99.9=4.9 max=6.2
+open rate=800  ok=8000 errors=0 rps=800 ms: mean=5.5 p50=5.3 p99=12.0 p99.9=16.0 max=19.1
 
 round 3, -ledger global
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 10s
-open rate=800  ok=6258 errors=1742 rps=313 ms: mean=5351.3 p50=5705.0 p99=9916.6 p99.9=9992.5 max=10000.5
+open rate=800  ok=6631 errors=1369 rps=332 ms: mean=5368.3 p50=5726.7 p99=9916.7 p99.9=9992.8 max=10000.6
 
 round 3, -ledger narrow
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 10s
-open rate=800  ok=8000 errors=0 rps=800 ms: mean=4.7 p50=3.3 p99=69.0 p99.9=124.3 max=130.9
+open rate=800  ok=8000 errors=0 rps=800 ms: mean=5.7 p50=5.4 p99=13.0 p99.9=19.5 max=23.6
 
 round 3, -ledger sharded
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 10s
-open rate=800  ok=8000 errors=0 rps=800 ms: mean=3.3 p50=3.3 p99=4.2 p99.9=5.4 max=11.0
+open rate=800  ok=8000 errors=0 rps=800 ms: mean=12.8 p50=5.8 p99=119.1 p99.9=158.2 max=168.2
 
 ## step 11b: the mutex profile after holding the lock for less
 $ load -url "$RESERVE" -method POST -rate $RESERVE_RATE -d 8s
 contention mutex
-open rate=800  ok=6400 errors=0 rps=800 ms: mean=3.3 p50=3.3 p99=4.1 p99.9=4.9 max=6.5
-Showing nodes accounting for 911.04us, 100% of 911.04us total
-Dropped 18 nodes (cum <= 4.55us)
-Showing top 6 nodes out of 89
+open rate=800  ok=6400 errors=0 rps=800 ms: mean=5.7 p50=5.3 p99=14.1 p99.9=28.6 max=37.3
+Showing nodes accounting for 27.24s, 100% of 27.24s total
+Dropped 68 nodes (cum <= 0.14s)
+Showing top 6 nodes out of 9
       flat  flat%   sum%        cum   cum%
-  504.43us 55.37% 55.37%   504.43us 55.37%  runtime.unlock (inline)
-  406.61us 44.63%   100%   406.61us 44.63%  sync.(*Mutex).Unlock (inline)
-         0     0%   100%    57.34us  6.29%  bufio.(*Reader).Peek
-         0     0%   100%    57.34us  6.29%  bufio.(*Reader).fill
-         0     0%   100%    35.98us  3.95%  bufio.(*Writer).Flush
-         0     0%   100%   333.86us 36.65%  github.com/bookstore-platform/faster.(*Ledger).Reserve
+    27.24s   100%   100%     27.24s   100%  sync.(*Mutex).Unlock
+         0     0%   100%     27.24s   100%  github.com/bookstore-platform/faster.(*Ledger).Reserve
+         0     0%   100%     27.24s   100%  github.com/bookstore-platform/faster.(*Ledger).commit
+         0     0%   100%     27.24s   100%  github.com/bookstore-platform/faster.ReserveHandler.func1
+         0     0%   100%     27.24s   100%  net/http.(*ServeMux).ServeHTTP
+         0     0%   100%     27.24s   100%  net/http.(*Server).Serve.gowrap3
 
 ## step 12: the host first: run queue, memory, pressure
 $ nproc; uptime
@@ -340,22 +362,22 @@ vmstat 1 4
 free -m
 grep . /proc/pressure/cpu /proc/pressure/io /proc/pressure/memory
 4
- 21:32:07 up 16 min,  0 users,  load average: 1.13, 1.35, 0.93
+ 22:20:58 up 11 min,  0 users,  load average: 0.78, 0.92, 0.73
 procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------
  r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu
- 9  1      0 10596760 144820 4667416    0    0   985  9475 11578   50 12  5 81  2  0  0
- 0  0      0 10580632 144820 4668284    0    0     0  5228 28380 55675 21 13 65  1  0  0
- 3  0      0 10551400 144820 4669116    0    0     0  5300 30662 60381 20 13 66  1  0  0
- 6  0      0 10487896 144820 4670036    0    0     0  5352 30110 61461 19 20 60  1  0  0
+11  0      0 10596476 143320 4667640    0    0  1407 11803 14510   61 17  6 75  2  0  0
+ 0  0      0 10579424 143320 4668332    0    0     0  5416 28188 56139 19 13 68  1  0  0
+ 0  0      0 10553468 143320 4669108    0    0     0  5420 28734 56719 19 12 68  1  0  0
+ 8  0      0 10513148 143320 4669980    0    0     0  5540 27906 54073 19 13 68  1  0  0
                total        used        free      shared  buff/cache   available
-Mem:           15982        1433       10242          50        4702       14548
+Mem:           15982        1409       10266          49        4700       14572
 Swap:           3071           0        3071
-/proc/pressure/cpu:some avg10=7.08 avg60=4.64 avg300=4.87 total=54256312
+/proc/pressure/cpu:some avg10=7.49 avg60=4.33 avg300=4.72 total=50466370
 /proc/pressure/cpu:full avg10=0.00 avg60=0.00 avg300=0.00 total=0
-/proc/pressure/io:some avg10=3.75 avg60=4.45 avg300=4.26 total=42760519
-/proc/pressure/io:full avg10=3.04 avg60=3.71 avg300=3.41 total=37363929
-/proc/pressure/memory:some avg10=0.00 avg60=0.00 avg300=0.00 total=3
-/proc/pressure/memory:full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+/proc/pressure/io:some avg10=2.58 avg60=2.42 avg300=1.87 total=22350550
+/proc/pressure/io:full avg10=1.47 avg60=1.67 avg300=1.28 total=18203871
+/proc/pressure/memory:some avg10=0.00 avg60=0.00 avg300=0.00 total=6
+/proc/pressure/memory:full avg10=0.00 avg60=0.00 avg300=0.00 total=6
 
 ## step 13: a CPU profile of the container from the host, with perf
 $ perf --version; cat /proc/sys/kernel/perf_event_paranoid
@@ -366,7 +388,7 @@ perf version 7.0.14
 breakpoint kprobe msr power software tracepoint uprobe 
    <not supported>      cycles                                                                
    <not supported>      instructions                                                          
-           1062.96 msec task-clock                                                            
+            973.18 msec task-clock                                                            
 
 ## step 13b: deliberate: without privilege the kernel refuses
 $ perf record -e cpu-clock -p "$(hostpid)" -o "$work/refused.data" -- sleep 1 2>&1 | head -8
@@ -382,25 +404,25 @@ without CAP_PERFMON, CAP_SYS_PTRACE or CAP_SYS_ADMIN Linux capability.
 $ sudo perf record -e cpu-clock -F 99 -g -p "$(hostpid)" -o "$work/perf.data" -- sleep 8 2>&1 | tail -2
 sudo perf report -i "$work/perf.data" --no-children -g none --sort sym 2>/dev/null | grep -v "^#" | grep . | head -12
 [ perf record: Woken up 1 times to write data ]
-[ perf record: Captured and wrote 0.090 MB /tmp/tmp.1pI2JJO5vm/perf.data (406 samples) ]
-    10.10%  [.] runtime.tryDeferToSpanScan
-     4.93%  [.] internal/sync.(*HashTrieMap[go.shape.interface {},go.shape.interface {}]).Load
-     4.43%  [.] runtime.mallocgcSmallScanNoHeaderSC2
-     3.69%  [.] encoding/json/jsontext.(*encoderState).WriteToken
-     3.20%  [.] encoding/json/v2.makeMapArshaler.func2
-     3.20%  [k] finish_task_switch.isra.0
-     2.96%  [.] runtime.mallocgcTinySC2
-     2.71%  [.] internal/runtime/maps.(*Map).putSlotSmallFastStr
-     2.22%  [.] internal/runtime/maps.(*Iter).Next
-     2.22%  [.] reflect.Value.assignTo
-     1.97%  [.] encoding/json/v2.makeInterfaceArshaler.func1
-     1.97%  [.] internal/runtime/maps.memHashAES
+[ perf record: Captured and wrote 0.090 MB /tmp/tmp.vfPc7Cgu3S/perf.data (397 samples) ]
+     9.07%  [.] runtime.tryDeferToSpanScan
+     4.03%  [.] runtime.mallocgcSmallScanNoHeaderSC2
+     3.53%  [.] encoding/json/v2.makeMapArshaler.func2
+     3.27%  [k] finish_task_switch.isra.0
+     3.02%  [.] runtime.memmove
+     2.77%  [.] reflect.Value.Elem
+     2.52%  [.] internal/runtime/maps.(*Iter).Next
+     2.52%  [.] internal/runtime/maps.memHashAES
+     2.52%  [.] internal/sync.(*HashTrieMap[go.shape.interface {},go.shape.interface {}]).Load
+     2.52%  [.] runtime.mallocgcTinySC2
+     2.27%  [.] encoding/json/jsontext.(*encoderState).WriteToken
+     1.76%  [.] internal/runtime/maps.(*Map).putSlotSmallFastStr
 
 ## step 13c: the same samples, counted with everything each function called
 $ sudo perf report -i "$work/perf.data" --children -g none --sort sym 2>/dev/null | grep -E "faster\.|json\.Marshal$|gcBgMarkWorker$" | head -8
-    72.91%     0.00%  [.] github.com/bookstore-platform/faster.SummaryHandler.func1
-    70.44%     0.25%  [.] github.com/bookstore-platform/faster.SummaryMaps
-    14.04%     0.00%  [.] runtime.gcBgMarkWorker
+    75.57%     0.00%  [.] github.com/bookstore-platform/faster.SummaryHandler.func1
+    71.54%     0.50%  [.] github.com/bookstore-platform/faster.SummaryMaps
+    11.59%     0.00%  [.] runtime.gcBgMarkWorker
 
 ## step 14: where the time goes while no CPU is used: fsync, timed with bpftrace (no added wait; 64 closed-loop clients)
 tracepoint:syscalls:sys_enter_fsync /pid == $1/ { @start[tid] = nsecs; }
@@ -420,71 +442,64 @@ $ sudo bpftrace --no-warnings "$SRC/bpf/fsync.bt" "$(hostpid)" 8
 Attached 4 probes
 
 
-@calls: 21017
+@calls: 23001
 @fsync_us:
-[128, 256)             7 |                                                    |
-[256, 512)         20824 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
-[512, 1K)            135 |                                                    |
-[1K, 2K)              35 |                                                    |
-[2K, 4K)              12 |                                                    |
-[4K, 8K)               3 |                                                    |
-[8K, 16K)              0 |                                                    |
-[16K, 32K)             1 |                                                    |
+[128, 256)            61 |                                                    |
+[256, 512)         22889 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
+[512, 1K)             43 |                                                    |
+[1K, 2K)               6 |                                                    |
+[2K, 4K)               2 |                                                    |
 
-@waited_us: 7468203
+@waited_us: 7416695
 
-closed c=64    ok=33081 errors=0 rps=2065 ms: mean=31.0 p50=24.0 p99=214.0 p99.9=401.7 max=453.1
+closed c=64    ok=41625 errors=0 rps=2598 ms: mean=24.6 p50=22.2 p99=116.1 p99.9=153.6 max=169.3
 
 # -ledger narrow, 8 seconds of tracing
 $ sudo bpftrace --no-warnings "$SRC/bpf/fsync.bt" "$(hostpid)" 8
 Attached 4 probes
 
 
-@calls: 69765
+@calls: 13303
 @fsync_us:
-[0]                15295 |@@@@@@@@@@@@@@@@@@@@@@@                             |
-[1]                 1572 |@@                                                  |
-[2, 4)               131 |                                                    |
-[4, 8)                22 |                                                    |
-[8, 16)               43 |                                                    |
-[16, 32)             142 |                                                    |
-[32, 64)             377 |                                                    |
-[64, 128)           1150 |@                                                   |
-[128, 256)          4302 |@@@@@@                                              |
-[256, 512)         34342 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
-[512, 1K)          11129 |@@@@@@@@@@@@@@@@                                    |
-[1K, 2K)            1153 |@                                                   |
-[2K, 4K)              86 |                                                    |
-[4K, 8K)              19 |                                                    |
-[8K, 16K)              0 |                                                    |
-[16K, 32K)             0 |                                                    |
-[32K, 64K)             0 |                                                    |
-[64K, 128K)            2 |                                                    |
+[1]                    5 |                                                    |
+[2, 4)                 6 |                                                    |
+[4, 8)                 0 |                                                    |
+[8, 16)                0 |                                                    |
+[16, 32)               0 |                                                    |
+[32, 64)               0 |                                                    |
+[64, 128)             13 |                                                    |
+[128, 256)           710 |@@@                                                 |
+[256, 512)         10390 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
+[512, 1K)           1990 |@@@@@@@@@                                           |
+[1K, 2K)             182 |                                                    |
+[2K, 4K)               6 |                                                    |
+[4K, 8K)               0 |                                                    |
+[8K, 16K)              1 |                                                    |
 
-@waited_us: 22540054
+@waited_us: 5515331
 
-closed c=64    ok=118667 errors=0 rps=7411 ms: mean=8.6 p50=6.7 p99=25.9 p99.9=35.4 max=89.6
+closed c=64    ok=431805 errors=0 rps=26986 ms: mean=2.4 p50=2.2 p99=5.1 p99.9=8.0 max=17.5
 
 ## step 15: the scoring service: the health check is slow too
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=53.7 p50=53.5 p99=57.2 p99.9=76.8 max=76.8
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=23.2 p50=20.5 p99=52.6 p99.9=53.1 max=53.1
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=52.0 p50=51.7 p99=60.2 p99.9=71.6 max=71.6
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=21.2 p50=18.1 p99=50.0 p99.9=57.9 max=57.9
 
 ## step 16: a tracing profiler on one batch, run separately from the service
 $ docker run --rm --network none "${HARD[@]}" "$PYIMG" python -m cProfile -s tottime app.py --once 2>/dev/null | grep -B5 -A9 "Ordered by"
 -841.873672
-         4009305 function calls (4001695 primitive calls) in 2.464 seconds
+         4009305 function calls (4001695 primitive calls) in 2.414 seconds
 
    Ordered by: internal time
 
    ncalls  tottime  percall  cumtime  percall filename:lineno(function)
-     3003    0.856    0.000    2.087    0.001 statistics.py:1512(_ss)
-  1501500    0.415    0.000    0.415    0.000 {method 'as_integer_ratio' of 'float' objects}
-  1501500    0.364    0.000    0.779    0.000 statistics.py:1598(_exact_ratio)
-       71    0.244    0.003    0.244    0.003 {built-in method builtins.compile}
-   210210    0.081    0.000    0.081    0.000 {built-in method math.integer.gcd}
-    78078    0.075    0.000    0.117    0.000 fractions.py:206(__new__)
-    60060    0.074    0.000    0.152    0.000 fractions.py:794(_add)
+     3003    0.851    0.000    2.060    0.001 statistics.py:1512(_ss)
+  1501500    0.407    0.000    0.407    0.000 {method 'as_integer_ratio' of 'float' objects}
+  1501500    0.357    0.000    0.764    0.000 statistics.py:1598(_exact_ratio)
+       71    0.228    0.003    0.228    0.003 {built-in method builtins.compile}
+   210210    0.079    0.000    0.079    0.000 {built-in method math.integer.gcd}
+    78078    0.074    0.000    0.116    0.000 fractions.py:206(__new__)
+    60060    0.073    0.000    0.150    0.000 fractions.py:794(_add)
 
 ## step 16b: a sampling profiler attached to the running service. Deliberate first: the same user, no capability
 $ docker run --rm "${PY_PROFILER[@]}" --user 65532:65532 "$PYIMG" python -m profiling.sampling attach -d 2 1 2>&1 | head -8
@@ -501,73 +516,73 @@ can do one of the following to get 'ptrace' scope permissions:
 $ docker run --rm "${PY_PROFILER[@]}" --user 0:0 --cap-add SYS_PTRACE "$PYIMG" python -m profiling.sampling attach --mode cpu -d 8 1 2>&1 | head -20
 Captured 8000 samples in 8.00 seconds
 Sample rate: 1000.00 samples/sec
-Error rate: 16.25
+Error rate: 14.91
 Profile Stats:
        nsamples   sample%   tottime (s)    cumul%   cumtime (s)  filename:lineno(function)
-      1565/1844      31.1         1.565      36.6         1.844  statistics.py:1533(_ss)
-      1458/1463      29.0         1.458      29.1         1.463  statistics.py:1536(_ss)
-        843/846      16.7         0.843      16.8         0.846  statistics.py:1535(_ss)
-        274/274       5.4         0.274       5.4         0.274  statistics.py:1608(_exact_ratio)
-        172/264       3.4         0.172       5.2         0.264  statistics.py:1548(_ss)
-        172/172       3.4         0.172       3.4         0.172  statistics.py:1534(_ss)
-       101/4966       2.0         0.101      98.6         4.966  statistics.py:642(pstdev)
-         86/211       1.7         0.086       4.2         0.211  fractions.py:699(Fraction._operator_fallbacks.<locals>.forward)
-         76/196       1.5         0.076       3.9         0.196  statistics.py:1549(_ss)
-          42/42       0.8         0.042       0.8         0.042  fractions.py:803(Fraction._add)
-        24/4993       0.5         0.024      99.1         4.993  app.py:30(score_before)
-          19/19       0.4         0.019       0.4         0.019  fractions.py:798(Fraction._add)
-          18/21       0.4         0.018       0.4         0.021  fractions.py:805(Fraction._add)
-          13/13       0.3         0.013       0.3         0.013  fractions.py:802(Fraction._add)
-          13/22       0.3         0.013       0.4         0.022  <unknown file>:0(<unknown function>)
+      1840/2158      35.8         1.840      42.0         2.158  statistics.py:1533(_ss)
+      1277/1283      24.8         1.277      24.9         1.283  statistics.py:1536(_ss)
+        917/923      17.8         0.917      17.9         0.923  statistics.py:1535(_ss)
+        318/318       6.2         0.318       6.2         0.318  statistics.py:1608(_exact_ratio)
+        165/233       3.2         0.165       4.5         0.233  statistics.py:1548(_ss)
+        143/143       2.8         0.143       2.8         0.143  statistics.py:1534(_ss)
+       100/5101       1.9         0.100      99.2         5.101  statistics.py:642(pstdev)
+         92/185       1.8         0.092       3.6         0.185  statistics.py:1549(_ss)
+         68/144       1.3         0.068       2.8         0.144  fractions.py:699(Fraction._operator_fallbacks.<locals>.forward)
+          17/18       0.3         0.017       0.3         0.018  fractions.py:805(Fraction._add)
+        16/5117       0.3         0.016      99.5         5.117  app.py:30(score_before)
+          16/48       0.3         0.016       0.9         0.048  statistics.py:1552(_ss)
+          15/23       0.3         0.015       0.4         0.023  <unknown file>:0(<unknown function>)
+          14/14       0.3         0.014       0.3         0.014  fractions.py:803(Fraction._add)
+          14/14       0.3         0.014       0.3         0.014  fractions.py:802(Fraction._add)
 
 ## step 17: compute the reference statistics once: three interleaved runs of each
 run 1, SCORER=before
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=53.5 p50=53.4 p99=56.8 p99.9=75.1 max=75.1
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=21.4 p50=17.8 p99=50.4 p99.9=50.8 max=50.8
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=52.2 p50=51.7 p99=61.6 p99.9=74.4 max=74.4
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=22.3 p50=20.5 p99=51.9 p99.9=60.0 max=60.0
 
 run 1, SCORER=after
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=1.0 p50=0.9 p99=1.7 p99.9=2.2 max=2.2
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=0.9 p50=0.9 p99=1.5 p99.9=5.7 max=5.7
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=0.9 p50=1.0 p99=1.4 p99.9=3.1 max=3.1
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=0.8 p50=0.8 p99=1.4 p99.9=1.6 max=1.6
 
 run 2, SCORER=before
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=53.7 p50=53.5 p99=55.7 p99.9=77.4 max=77.4
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=20.6 p50=16.3 p99=49.3 p99.9=49.6 max=49.6
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=52.2 p50=51.9 p99=55.5 p99.9=76.5 max=76.5
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=21.1 p50=19.0 p99=52.3 p99.9=52.7 max=52.7
 
 run 2, SCORER=after
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=2.3 max=2.3
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=1.0 p50=0.9 p99=1.5 p99.9=5.1 max=5.1
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=1.0 p50=1.0 p99=1.6 p99.9=3.0 max=3.0
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=0.8 p50=0.8 p99=1.4 p99.9=1.6 max=1.6
 
 run 3, SCORER=before
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=53.8 p50=53.6 p99=56.2 p99.9=84.5 max=84.5
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=22.5 p50=19.8 p99=51.6 p99.9=52.2 max=52.2
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=52.4 p50=51.8 p99=62.1 p99.9=78.1 max=78.1
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=22.2 p50=19.0 p99=52.5 p99.9=56.8 max=56.8
 
 run 3, SCORER=after
 $ py_load
-score    open rate=15   ok=151 errors=0 rps=15 ms: mean=1.0 p50=1.1 p99=1.8 p99.9=2.5 max=2.5
-healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=0.9 p50=1.0 p99=1.5 p99.9=2.2 max=2.2
+score    open rate=15   ok=151 errors=0 rps=15 ms: mean=0.9 p50=0.9 p99=1.4 p99.9=2.7 max=2.7
+healthz  open rate=50   ok=500 errors=0 rps=50 ms: mean=0.8 p50=0.8 p99=1.3 p99.9=2.6 max=2.6
 
 ## step 18: keep the gain: exact limits for counts, a wide limit for time
 $ offline 'PERF_TIME=1 faster.test -test.v -test.run "Budget|Limit" -impl=structs'
 === RUN   TestSummaryAllocationBudget
-    regress_test.go:24: 5 allocations per response, budget 20
+    regress_test.go:26: 5 allocations per response, budget 5
 --- PASS: TestSummaryAllocationBudget (0.01s)
 === RUN   TestSummaryTimeLimit
-    regress_test.go:46: best of 20 took 133.625µs, limit 2ms
+    regress_test.go:48: best of 20 took 131.069µs, limit 2ms
 --- PASS: TestSummaryTimeLimit (0.00s)
 PASS
 
 ## step 18b: deliberate: the same gate on the old code
 $ offline 'PERF_TIME=1 faster.test -test.v -test.run "Budget|Limit" -impl=maps'; echo "exit=$?"
 === RUN   TestSummaryAllocationBudget
-    regress_test.go:22: 12027 allocations per response, budget 20
+    regress_test.go:24: 12027 allocations per response, budget 5
 --- FAIL: TestSummaryAllocationBudget (0.07s)
 === RUN   TestSummaryTimeLimit
-    regress_test.go:46: best of 20 took 937.386µs, limit 2ms
+    regress_test.go:48: best of 20 took 900.086µs, limit 2ms
 --- PASS: TestSummaryTimeLimit (0.02s)
 FAIL
 exit=1
@@ -577,12 +592,12 @@ $ bash "$SRC/rebuild/check.sh"; echo "exit=$?"
 bash "$SRC/rebuild/check.sh" "$work/answer"; echo "exit=$?"
 --- PASS: TestOutputUnchanged (0.00s)
 --- PASS: TestErrorsAreReturned (0.00s)
-    export_test.go:77: 10000 rows: 40000 writes to the destination, 25.6ms into a file
+    export_test.go:77: 10000 rows: 40000 writes to the destination, 24.8ms into a file
     export_test.go:79: target: at most 100 writes to the destination, got 40000
-    export_test.go:82: target: at most 10ms, took 25.587627ms
+    export_test.go:82: target: at most 10ms, took 24.763558ms
 --- FAIL: TestTarget (0.03s)
 FAIL
-FAIL    rebuild 0.036s
+FAIL    rebuild 0.035s
 FAIL
 exit=1
 --- PASS: TestOutputUnchanged (0.00s)
@@ -590,22 +605,22 @@ exit=1
     export_test.go:77: 10000 rows: 3 writes to the destination, 300µs into a file
 --- PASS: TestTarget (0.00s)
 PASS
-ok      rebuild 0.008s
+ok      rebuild 0.007s
 exit=0
 
 ## step 20: footprint
 $ docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}'
-busy_almeida cpu=9.18% mem=7.156MiB / 512MiB
-p20-05-py cpu=0.00% mem=18.93MiB / 256MiB
-p20-05-srv cpu=54.28% mem=79.12MiB / 512MiB
+musing_cerf cpu=8.40% mem=7.141MiB / 512MiB
+p20-05-py cpu=0.00% mem=18.95MiB / 256MiB
+p20-05-srv cpu=50.54% mem=79.55MiB / 512MiB
 
-p20-05-srv memory peak over the run: 382 MiB
+p20-05-srv memory peak over the run: 381 MiB
 p20-05-py memory peak over the run: 35 MiB
 $ docker images --format '{{.Repository}} {{.Size}}' | grep ^p20-05
 cat /proc/pressure/memory 2>/dev/null
 p20-05-py 183MB
 p20-05-faster 1.77GB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3737
-full avg10=0.00 avg60=0.00 avg300=0.00 total=3643
+some avg10=0.00 avg60=0.00 avg300=0.00 total=75
+full avg10=0.00 avg60=0.00 avg300=0.00 total=60
 
-finished after 868 s
+finished after 879 s

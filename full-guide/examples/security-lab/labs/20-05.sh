@@ -113,7 +113,7 @@ have() {
     echo "skipped: this step needs a Linux host and sudo without a prompt"; return 1
   fi
   if ! "$1" --version >/dev/null 2>&1 && [ "${GITHUB_ACTIONS:-}" = true ]; then
-    sudo apt-get update -qq >/dev/null && sudo DEBIAN_PRIVILEGE=1 apt-get install -y -qq "$2" >/dev/null
+    sudo apt-get update -qq >/dev/null && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$2" >/dev/null
   fi
   "$1" --version >/dev/null 2>&1 || { echo "skipped: $1 is not installed (package $2)"; return 1; }
 }
@@ -135,7 +135,7 @@ step1() {
   run <<'CMD'
 docker build -q -t p20-05-faster "$SRC" >/dev/null && echo "built p20-05-faster"
 docker build -q -t p20-05-py "$SRC/py" >/dev/null && echo "built p20-05-py"
-offline 'go version; faster.test -test.v -test.run "Unchanged|Oversells|Stall" 2>&1 | grep -E "^(=== RUN|--- |PASS|FAIL|ok)" | grep -v "=== RUN"'
+offline 'go version; faster.test -test.v -test.run "Unchanged|Oversells|Stall|DueTime|FailedSync|ASync" 2>&1 | grep -E "^(=== RUN|--- |PASS|FAIL|ok)" | grep -v "=== RUN"'
 CMD
   docker image inspect "$IMG" "$PYIMG" >/dev/null 2>&1 || fail "the images did not build"
 }
@@ -196,9 +196,10 @@ step5() {
   run <<'CMD'
 bench structs structs first again
 CMD
-  echo '## step 5b: then the change: maps against structs, 10 interleaved runs each'
+  echo '## step 5b: then two changes, one at a time: typed values, then sized slices. 10 interleaved runs each'
   run <<'CMD'
-bench maps structs maps structs
+bench maps append maps append
+bench append structs append sized
 CMD
 }
 

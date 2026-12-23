@@ -3,7 +3,8 @@
 Chapter 20.05. The lab script `../../security-lab/labs/20-05.sh` runs all of it.
 
 - `orders.go`, `summary_maps.go`, `summary_structs.go`: the report endpoint
-  before and after its one change. `summary_test.go` holds the output equal.
+  before and after. `summary_append.go` is the half-way step, so the two
+  changes can be measured apart. `summary_test.go` holds the output equal.
 - `ledger.go`: reservations with a journal, with the lock held three ways.
 - `server.go`, `cmd/server`: the service. Profiles are on loopback only.
   `-commit-delay` makes each journal sync slower on purpose.
