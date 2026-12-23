@@ -43,7 +43,7 @@
 # through examples/security-lab/labs/12-08-mlflow-runner.sh, which builds the
 # images, loads them into the cluster and runs 12-08-mlflow.sh with the same
 # prefix. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51213875981
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51220151993
 # The sizes and the OOMKilled result quoted above are the 3.17.2 runs'; steps
 # 14a to 14e at the end of this file measure the same things on 3.18.2.
 $ kubectl version --client
@@ -389,10 +389,13 @@ clusterrole.rbac.authorization.k8s.io "p12-08-kube-state-metrics" deleted
 ## done
 
 # Steps 14a to 14e, recorded later in the same run as the new steps 12 and 13
-# (labs/12-08-mlflow-runner.sh, https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51213875981).
+# (labs/12-08-mlflow-runner.sh, https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51220151993).
 # They check on the MLflow 3.18.2 image what the chapter says about the release.
 # The check namespace is p12-chk-mlflow, and each variant is the chapter's
-# Deployment with one thing changed. The script exited 0.
+# Deployment with one thing changed; the gunicorn variant without Host names
+# also has a 4 GiB memory limit. The namespace has a default-deny NetworkPolicy
+# and the variants run as its own ServiceAccount. The script's assertions passed
+# and it exited 0.
 ## step 14a: what the image holds, and what Trivy reports for it
 $ docker run --rm --read-only "$IMG" python -c 'import sys, importlib.metadata as m; print("python", sys.version.split()[0]); d = {x.metadata["Name"]: x.version for x in m.distributions()}; print(len(d), "packages"); print(*(f"{n} {d[n]}" for n in ("mlflow", "mlflow-skinny", "mlflow-tracing", "pyarrow", "pillow", "uvicorn")), sep="\n")'
 python 3.14.11
@@ -456,6 +459,7 @@ option (uses uvicorn by default) or explicitly use --uvicorn-opts.
 
 $ deploy gunicorn gunicorn
 ask gunicorn
+state gunicorn
 "$K" logs -n "$NS" deploy/gunicorn 2>&1 | grep -E 'FutureWarning|Starting gunicorn' | sed -E 's#^.*(FutureWarning)#\1#; s#^\[[^]]*\] \[[0-9]+\] ##' | fold -s -w 78 | head -8
 deployment.apps/gunicorn created
 Waiting for deployment "gunicorn" rollout to finish: 0 of 1 updated replicas are available...
@@ -465,6 +469,7 @@ search, Service Host, admin login: HTTP 403
 search, other Host, admin login: HTTP 403
 /health, other Host: HTTP 200
 /version, other Host: HTTP 401
+restarts 0, last termination: , waiting: 
 FutureWarning: We recommend using uvicorn for improved performance. Please 
 use uvicorn by default or specify '--uvicorn-opts' instead of 
 '--gunicorn-opts'.
@@ -480,8 +485,8 @@ echo "jobs off, 1 GiB limit: $(mem as-shipped); $(state as-shipped)"
 deployment.apps/jobs-4g created
 Waiting for deployment "jobs-4g" rollout to finish: 0 of 1 updated replicas are available...
 deployment "jobs-4g" successfully rolled out
-jobs on, 4 GiB limit: working set 2395 MiB; restarts 0, last termination: , waiting: 
-jobs off, 1 GiB limit: working set 674 MiB; restarts 0, last termination: , waiting: 
+jobs on, 4 GiB limit: working set 2393 MiB; restarts 0, last termination: , waiting: 
+jobs off, 1 GiB limit: working set 672 MiB; restarts 0, last termination: , waiting: 
 
 $ deploy jobs-1g jobs-1g
 sleep 180
@@ -503,8 +508,6 @@ deployment.apps/no-hosts scaled
 deployment.apps/gunicorn scaled
 deployment.apps/gunicorn-hosts scaled
 deployment.apps/shared created
-Waiting for deployment spec update to be observed...
-Waiting for deployment "shared" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "shared" rollout to finish: 0 of 1 updated replicas are available...
 deployment "shared" successfully rolled out
 restarts 0, last termination: , waiting: 

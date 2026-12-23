@@ -1403,7 +1403,8 @@ records the audit of the requirements file before and after this MLflow
 version.
 
 A tracker that already runs 3.17.2 on an external database needs one more step.
-The [3.18.0 release notes](https://github.com/mlflow/mlflow/releases/tag/v3.18.0)
+The
+[3.18.0 release notes](https://github.com/mlflow/mlflow/releases/tag/v3.18.0)
 say to back up the SQL store, stop the servers and other writers, run
 `mlflow db upgrade <database-url>` with the new version, and only then start
 it. The lab started with empty stores and ran no upgrade.
@@ -1438,8 +1439,8 @@ lab's checks again whenever you move MLflow.
   default uvicorn and got `401` without a login and `200` with one, with no
   server option (step 12). The old option now stops the server when it comes
   with `--allowed-hosts`. Without that argument it still starts gunicorn, with a
-  `FutureWarning`, and the Service name is then refused with `403`. So the
-  manifest drops it.
+  `FutureWarning`, and the Service name is then refused with `403` (step 14c,
+  at a 4 GiB limit). So the manifest drops it.
 - **`--allowed-hosts`.** 3.18.2 checks the `Host` header of every request except
   `/health` and `/version`, and answers `403 Invalid Host header` before it
   looks at the login. The default list is localhost and the private address
@@ -1454,9 +1455,13 @@ lab's checks again whenever you move MLflow.
   logging and the registry, which need no jobs, so the manifest turns them off
   and keeps a 1 GiB limit.
 
-The lab ran each case on the shipped Deployment with one thing changed. The
-requests went from inside the tracker's own Pod with the Service name as the
-`Host` header, so no NetworkPolicy was involved. With the arguments as shipped:
+The lab ran each case on the shipped Deployment with one thing changed. One
+case changed two: gunicorn without `--allowed-hosts` had a 4 GiB memory limit,
+because at 1 GiB the request command was killed with exit code 137 in two of
+three earlier runs, and those runs did not record why. The requests went from
+inside the tracker's own Pod with the Service name as the
+`Host` header, so they did not cross the default-deny NetworkPolicy of the
+check namespace. With the arguments as shipped:
 
 <!-- gate: output -->
 ```text
@@ -1495,8 +1500,8 @@ container's memory use less its inactive file cache:
 
 <!-- gate: output -->
 ```text
-jobs on, 4 GiB limit: working set 2395 MiB; restarts 0, last termination: , waiting: 
-jobs off, 1 GiB limit: working set 674 MiB; restarts 0, last termination: , waiting: 
+jobs on, 4 GiB limit: working set 2393 MiB; restarts 0, last termination: , waiting: 
+jobs off, 1 GiB limit: working set 672 MiB; restarts 0, last termination: , waiting: 
 # ...
 jobs on, 1 GiB limit: restarts 4, last termination: OOMKilled, waiting: 
 ```
