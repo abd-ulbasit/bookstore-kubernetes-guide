@@ -419,8 +419,10 @@ come.
 > Workload and PodGroup APIs among the features that graduate to beta.
 >
 > In 1.38, topology-aware scheduling, the CompositePodGroup API and the Job
-> integration move to beta. The gates and the API group stay off by default,
-> and General Availability is now aimed at 1.39
+> integration move to beta. The gates and the API group stay off by default.
+> General Availability for the Workload and PodGroup APIs and gang scheduling
+> is now aimed at 1.39, with topology-aware scheduling and CompositePodGroup to
+> follow later
 > ([1.38 post](https://kubernetes.io/blog/2026/12/17/kubernetes-v1-38-workload-aware-scheduling/),
 > 2026-12-17).
 >
