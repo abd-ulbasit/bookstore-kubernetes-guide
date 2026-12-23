@@ -1222,7 +1222,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Chapter 13.02 now says that it pins Kueue 0.17.0 with `v1beta1` manifests,
   which current Kueue no longer serves. The pin itself is unchanged.
 - Dated notes in 12.04 (KubeRay 1.8.0 is out; the chapter pins 1.7.1) and in
-  12.19 (SGLang 1.0.1 moved its CPU images and lists an Arm tag).
+  12.19 (SGLang 1.0.1 moved its CPU images, and there are Arm CPU tags for
+  1.0.0 and 1.0.1).
 - Envoy AI Gateway is now called Agent Router. Chapter 12.18, the guide README
   and Appendix B and D say so. The API group, charts and images are unchanged.
 - Chapters 12.12 and 12.20 name NVIDIA's NVSentinel as an open GPU fault
