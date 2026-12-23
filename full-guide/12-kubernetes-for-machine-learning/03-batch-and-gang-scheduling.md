@@ -1427,8 +1427,20 @@ NAME              SHORTNAMES   APIVERSION             NAMESPACED   KIND
 priorityclasses   pc           scheduling.k8s.io/v1   false        PriorityClass
 ```
 
-Unless an administrator enables the gate, the default scheduler still places
-Pods independently, and this chapter's Kueue path does not change. The core
+Built-in gang scheduling on 1.37 needs two things, and both are off by
+default: the `GenericWorkload` feature gate and the `scheduling.k8s.io/v1beta1`
+API group
+([1.37 PodGroup docs](https://v1-37.docs.kubernetes.io/docs/concepts/workloads/podgroup-api/),
+checked 2026-12-23). Unless an administrator enables both, the default
+scheduler still places Pods independently, and this chapter's Kueue path does
+not change.
+
+As of 2026-12-23: in 1.38, topology-aware scheduling, the CompositePodGroup
+API and the Job integration are Beta. The gates and the `v1beta1` API group
+are still off by default, and General Availability is now aimed at 1.39
+([1.38 workload-aware scheduling post](https://kubernetes.io/blog/2026/12/17/kubernetes-v1-38-workload-aware-scheduling/),
+2026-12-17). The labs here run 1.37, because no 1.38 kind node image exists
+yet. The core
 `Workload` shares its name with Kueue's, which is why this chapter's commands
 spell Kueue's as `workloads.kueue.x-k8s.io`.
 

@@ -412,13 +412,20 @@ come.
 
 ### Native PodGroup gang scheduling, a dated box
 
-> **As of 2026-12-12.** Kubernetes 1.37 ships the PodGroup API at beta, and it
-> is disabled by default. Turn on the `GenericWorkload` feature gate to use it.
-> The API group is `scheduling.k8s.io/v1beta1`, and a gang is declared with
+> **As of 2026-12-23.** Kubernetes 1.37 ships the PodGroup API at beta, and it
+> is disabled by default. To use it, enable both the `GenericWorkload` feature
+> gate and the `scheduling.k8s.io/v1beta1` API group. A gang is declared with
 > `spec.schedulingPolicy.gang.minCount`. The 1.37 post of 2026-09-08 lists the
 > Workload and PodGroup APIs among the features that graduate to beta.
 >
-> Sources: [PodGroup API][pg-api] and the
+> In 1.38, topology-aware scheduling, the CompositePodGroup API and the Job
+> integration move to beta. The gates and the API group stay off by default,
+> and General Availability is now aimed at 1.39
+> ([1.38 post](https://kubernetes.io/blog/2026/12/17/kubernetes-v1-38-workload-aware-scheduling/),
+> 2026-12-17).
+>
+> Sources: the [1.37 PodGroup docs](https://v1-37.docs.kubernetes.io/docs/concepts/workloads/podgroup-api/),
+> [PodGroup API][pg-api] and the
 > [1.37 post on workload-aware scheduling][pg-post].
 >
 > The lab clusters run Kubernetes 1.37.0 with the gate off, so this chapter
@@ -1647,7 +1654,8 @@ details there.
   in for it. Sources: the [Kueue page][kq-pr], and for GKE flex-start with
   queued provisioning the [concept page][gke-dws] and the [how-to][gke-pr].
 - **Native PodGroup gang scheduling.** Beta since Kubernetes 1.37, with the
-  `GenericWorkload` gate off by default. Sources: the [PodGroup page][pg-api]
+  `GenericWorkload` gate and the `scheduling.k8s.io/v1beta1` API group off by
+  default. Sources: the [PodGroup page][pg-api]
   and the [1.37 post][pg-post].
 - **Karmada and Open Cluster Management against real member clusters.**
   [11.06][c11-06] shows a `PropagationPolicy` by dry run only. Sources:

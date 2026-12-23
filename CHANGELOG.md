@@ -1216,6 +1216,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Heavy labs in Parts 05 and 06 (05.05, 05.07, 05.08, 06.01, 06.04) run for real on a three-node kind cluster, with captured output in place of the not-run labels, and the catalog, storefront and payments-worker spreads honour node taints (`nodeTaintsPolicy: Honor`).
 
 ### Fixed
+- Chapters 12.03 and 12.16 said the `GenericWorkload` gate was enough for
+  built-in gang scheduling on 1.37. The `scheduling.k8s.io/v1beta1` API group
+  must be enabled too. Both chapters now also say what moved to beta in 1.38.
 - Appendix A, D and B said stable kuberc was only targeted for 1.38. It shipped
   in 1.38 with `kubectl.config.k8s.io/v1`, and the older versions are
   deprecated.
