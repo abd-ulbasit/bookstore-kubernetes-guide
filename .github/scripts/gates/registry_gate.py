@@ -2096,11 +2096,20 @@ def trivy_fs_findings(paths, scanners, trivy: str = "trivy") -> list[tuple[str, 
     return findings
 
 
-def gate_view(root: Path, also: list[str], work: Path, helm: str, kubectl: str, trivy: str):
-    """Return (path, id, rendered) for every misconfiguration the static gate sees without the registry."""
+def gate_view(root: Path, also: list[str], work: Path, helm: str, kubectl: str, trivy: str, failed_renders: list[str]):
+    """Return (path, id, rendered) for every misconfiguration the static gate sees without the registry.
+
+    A chart or overlay that did not render has no findings to show. Each one is
+    added to `failed_renders` with its reason, so that an entry about it is not
+    taken for a stale one.
+    """
     (work / "render").mkdir(parents=True, exist_ok=True)
     blocks = eb.extract(root, work / "blocks")
-    blocks += sg._also_blocks(also, work / "render", helm, kubectl)
+    also_blocks = sg._also_blocks(also, work / "render", helm, kubectl)
+    failed_renders += [
+        f"{b.chapter}: {b.note}" for b in also_blocks if b.source in sg.RENDERED_SOURCES and b.klass == eb.UNPARSEABLE
+    ]
+    blocks += also_blocks
     scans = sg.scan_files([Path(b.path) for b in blocks], trivy)
     guide_root = Path(root).as_posix()
     view = []
@@ -2163,15 +2172,30 @@ def stray_ignore_files(scan_paths, registry_path: Path) -> list[str]:
     return problems
 
 
-def scanner_problems(registry: sr.Registry, view, scan, trivy: str) -> list[str]:
+def scanner_problems(registry: sr.Registry, view, scan, trivy: str, failed_renders: list[str]) -> list[str]:
+    """Return what is wrong with the scanner registry.
+
+    `view` fills `failed_renders` when it is called. While a render failed, a
+    misconfiguration entry without a finding still fails the gate, but the
+    message names the render and says to fix it first: the finding may be in
+    what could not be read.
+    """
     problems = [f"{registry.path}: {p}" for p in registry.problems]
     for entry in registry.entries:
         problems += [f"{registry.path}: {entry.section} {entry.id or '(no id)'}: {p}" for p in entry.problems]
-    for entry in stale_entries(registry.entries, view, scan, trivy):
-        problems.append(
-            f"{registry.path}: {entry.section} {entry.id} at {', '.join(entry.paths)} matches no finding "
-            "without the ignore file; remove the entry or correct its paths"
-        )
+    stale = stale_entries(registry.entries, view, scan, trivy)
+    if any(entry.section == sr.MISCONFIGURATIONS for entry in stale):
+        problems += [f"{r}; its findings could not be read" for r in failed_renders]
+    for entry in stale:
+        name = f"{registry.path}: {entry.section} {entry.id} at {', '.join(entry.paths)}"
+        if failed_renders and entry.section == sr.MISCONFIGURATIONS:
+            problems.append(
+                f"{name} matches no finding, but {len(failed_renders)} chart(s) or overlay(s) did not render, so "
+                "the finding may be hidden; fix the render (or run again if a download failed) before you "
+                "change the entry"
+            )
+        else:
+            problems.append(f"{name} matches no finding without the ignore file; remove the entry or correct its paths")
     return problems
 
 
@@ -2219,11 +2243,13 @@ def run(args: argparse.Namespace, today: date) -> int:
                 "restricted, so the label reader has stopped seeing them and a pass would mean nothing"
             )
         problems = namespace_problems(scan, namespaces)
+        failed_renders: list[str] = []
         problems += scanner_problems(
             scanner,
-            lambda: gate_view(args.root, args.also, work / "view", args.helm, args.kubectl, args.trivy),
+            lambda: gate_view(args.root, args.also, work / "view", args.helm, args.kubectl, args.trivy, failed_renders),
             scan_paths,
             args.trivy,
+            failed_renders,
         )
         problems += stray_ignore_files(scan_paths, scanner_path)
 
