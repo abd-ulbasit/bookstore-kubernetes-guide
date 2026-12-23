@@ -120,6 +120,9 @@ func (s *Service) watch(ctx context.Context, req *pb.WatchStockRequest, send fun
 				"SLOW_CONSUMER", map[string]string{"resume_token": last})
 		}
 		for _, c := range batch {
+			if err := ended(ctx); err != nil {
+				return err
+			}
 			if err := deliver(Message{c, s.Store.Token(c.Seq)}); err != nil {
 				return err
 			}

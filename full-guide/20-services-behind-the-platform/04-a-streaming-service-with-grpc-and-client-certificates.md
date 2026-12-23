@@ -78,7 +78,7 @@ cannot tell them apart ([proto3 guide][proto3]).
 |---|---|---|
 | An unknown caller opens a stream | Client certificate required in the handshake; no identity match, no stream | [Part 11 ch.12](../11-advanced-production-patterns/12-pki-and-workload-identity.md) for SPIFFE; [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md) for mesh mTLS |
 | A valid caller asks for more than it may | Identity read from the one URI SAN, mapped to allowed RPCs, denied by default | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) for least-privilege RBAC |
-| A stolen or expired certificate on a long stream | A maximum stream age, so the client reconnects with a fresh certificate | [Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md) for connection age and GOAWAY |
+| A certificate expires while its stream is open | A maximum stream age, cut short at the certificate's end | [Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md) for connection age and GOAWAY |
 | A schema change corrupts data for old readers | Field numbers never reused; `reserved` blocks them; `buf breaking` runs first | [proto3 guide][proto3]; [buf breaking](https://buf.build/docs/breaking/) |
 | One slow reader holds memory for every reader | A bounded queue per live subscriber, measured with a reader that stops; a resume backlog is bounded only by `-history` | [Part 19 ch.02](../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md) for memory limits |
 | A shutdown hangs on an open watch | A deadline on the graceful stop, and a client that resumes with its token | [Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md) for lifecycle |
@@ -207,7 +207,10 @@ grpcurl v1.9.4
 The commands below use these names from the script. `$C` is the directory of
 certificates, `ctl` is `stockctl -certs "$C"`, which dials `127.0.0.1:7443`
 and presents the `storefront` certificate unless `-as` names another, and
-`$work` is the scratch directory. The script restarts the server between
+`$work` is the scratch directory. `put FILE DEST` replaces a file in
+one step, `served_serial` prints the serial of the certificate the server
+presents, `$PROTO` is the contract file, `$SRC` is the working copy of the module
+and `$LOG` is the server's log. The script restarts the server between
 steps with the flags each step names.
 
 ### The contract
@@ -924,6 +927,11 @@ The old client certificate is now refused and the new one passes. A CA change
 is three moves: trust both, move the clients, then drop the old one. Dropping
 the old CA first cuts off every client that has not moved.
 
+This replaces only the CA that signs client certificates. The server's
+certificate here is still signed by the old CA. Before retiring that CA, give
+every client a trust bundle with both CAs, then move the server to a certificate
+from the new one, and only then remove the old CA from the clients.
+
 A reload that fails keeps the previous pair, so a half-written file or a key
 that does not match does not take the server down. The module test
 `TestCertificateRotationWithoutRestart` covers that; the lab does not print it.
@@ -1009,16 +1017,23 @@ connection still succeeds. The module test
 `-max-stream-age` set, a new watch on that connection ends before it sends
 anything (`TestNoNewWatchAfterTheCertificateExpired`).
 
+A `Send` that is blocked because the reader has stopped is not interrupted by
+the stream's deadline. The connection's age plus grace closes it, which may be
+later than the certificate's end.
+
 No revocation list is checked in this lab. A certificate revoked before it
-expires is still accepted until it expires. This lab ends access early only
-through short lifetimes and connection age. A production design needs a
+expires is still accepted until it expires. A stolen certificate keeps working
+until it expires, however often the server makes its holder reconnect. Only a
+short lifetime limits it. The lab's server reads the policy once at start, so
+removing an identity's grant needs a restart. The connection age only makes a
+changed CA bundle take effect on old connections. A production design needs a
 revocation path, and this section does not provide one.
 
 ### Step 11: one reader stops reading
 
 Make a prediction before you run anything. The lab publishes 5000 changes a
-second across 100 books. A healthy reader watches for 12 s. Two seconds later
-a second reader connects, reads one message, stops for 16 s, then reads again.
+second across 100 books, in ticks of 10 ms: about 50 changes back to back.
+A healthy reader watches for 12 s. Two seconds later a second reader connects, reads one message, stops for 16 s, then reads again.
 The server runs in one of four modes, chosen with `-slow`: `lockstep`,
 `unbounded`, `latest` (the default) or `end`.
 
@@ -1171,6 +1186,10 @@ that falls behind a burst gets the newest revision of a book and never sees
 the ones in between. Use `latest` only where the newest value is enough, for
 example a dashboard that shows stock levels. Do not use it where every
 revision counts.
+
+Much of this comes from the shape of the feed: two changes to one book inside a
+burst can be merged before a reader takes the first. A steadier feed would make
+a healthy reader skip fewer; the lab does not measure that.
 
 #### end
 
@@ -1856,8 +1875,10 @@ to spread them across Pods. The networking chapter is
 **No revocation here, so keep lifetimes short.** This setup has no way to
 revoke a certificate. A certificate stays valid until its end date, whatever
 happens to the client. Keep the lifetime short and rely on renewal. Also end
-long streams on purpose. The lab's server takes `-max-stream-age`, so a client
-has to reconnect, and is checked again, by the time its certificate ends.
+long streams on purpose. The lab's server takes `-max-stream-age`: a watch ends
+at that age or when the certificate ends, and the connection is closed about that
+long after it opened, so the client has to make a new handshake. Until then a
+unary call on the open connection still succeeds after expiry.
 
 **Make the change history durable.** The server's change log has to survive a
 crash. Without that, after a power loss the server gives old sequence numbers to

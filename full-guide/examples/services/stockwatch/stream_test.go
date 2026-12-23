@@ -100,3 +100,34 @@ func TestAnExpiredStreamSendsNothing(t *testing.T) {
 		}
 	}
 }
+
+// The deadline also holds inside a batch of queued changes, so a slow reader
+// receives nothing after it.
+func TestAQueuedBatchStopsAtTheDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := open(t, Options{Policy: End, Queue: 1000})
+		apply(t, store, "a")
+		deadline := time.Now().Add(4500 * time.Millisecond) // between two sends
+		ctx, cancel := context.WithDeadlineCause(t.Context(), deadline, errTooOld)
+		defer cancel()
+		sent, late := 0, 0
+		done := make(chan error)
+		go func() {
+			done <- NewService(store, 0).watch(ctx, &pb.WatchStockRequest{}, func(Message) error {
+				if !time.Now().Before(deadline) {
+					late++
+				}
+				time.Sleep(time.Second)
+				sent++
+				return nil
+			})
+		}()
+		synctest.Wait() // the snapshot is being sent
+		for range 100 {
+			apply(t, store, "a")
+		}
+		if err := <-done; status.Code(err) != codes.Unavailable || sent < 2 || late != 0 {
+			t.Fatalf("sent %d, %d after the deadline: %v", sent, late, err)
+		}
+	})
+}
