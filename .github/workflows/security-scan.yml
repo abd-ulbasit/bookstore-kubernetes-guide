@@ -387,9 +387,14 @@ jobs:
       # database (sum.golang.org) make a version pin a content pin: the same
       # version can never resolve to different source.
       - run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+      # A module that only pins tools has no package of its own, and
+      # govulncheck fails on an empty pattern, so it scans the tools instead.
       - name: govulncheck
         working-directory: ${{ matrix.module }}
-        run: $(go env GOPATH)/bin/govulncheck ./...
+        run: |
+          pkgs=$(go list ./...)
+          if [ -n "$pkgs" ]; then pattern=./...; else pattern=tool; fi
+          "$(go env GOPATH)/bin/govulncheck" "$pattern"
 
   # ---- The scanned toolchain IS the shipped toolchain ----
   #
