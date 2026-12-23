@@ -38,10 +38,11 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request cancels the older run. Every other run has its
-# own group and is never cancelled.
+# A newer push to a pull request cancels the older run. Other runs queue by ref
+# and a run in progress is never cancelled, so two pushes to main cannot deploy
+# out of order. A pending run is replaced by a newer one.
 concurrency:
-  group: docs-${{ github.event.pull_request.number || github.run_id }}
+  group: docs-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

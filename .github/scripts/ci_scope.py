@@ -71,11 +71,12 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     (r"full-guide/examples/(%s)/" % "|".join(EXAMPLE_DIRS), ("gates",)),
     (r"\.trivyignore\.yaml$|security/|\.github/security-gates-(enforced|report-only)\.txt$", ("gates",)),
     # G4 deploys every service in each form, so a service change runs all forms.
-    (_B + r"app/(README\.md$|(%s)/)" % _SVC, ("runtime:*",)),
+    (_B + r"app/(README\.md$|(%s)/)" % _SVC, ("runtime:*", "pipeline:catalog")),
     *[(_B + f"app/{s}/", (f"pipeline:{s}",)) for s in SERVICES],
     (_B + r"raw-manifests/", ("runtime:raw",)),
     (_B + r"helm/", ("runtime:helm", "helm")),
-    # catalog is the pipeline leg that also reads the overlays and the policy.
+    # catalog is the pipeline leg that also reads the overlays, the policy and,
+    # for secrets, every commit.
     (_B + r"kustomize/", ("kustomize", "pipeline:catalog", *[f"runtime:{v}" for v in KUSTOMIZE_VARIANTS])),
     (r"full-guide/examples/security-lab/kind/", ("runtime:*",)),
     (_B + r"ci/", ("controls", "pipeline:*")),

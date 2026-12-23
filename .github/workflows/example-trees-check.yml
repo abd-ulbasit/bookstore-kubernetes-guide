@@ -14,10 +14,12 @@ on:
 permissions:
   contents: read   # write scopes are granted per job, below
 
-# A newer push to a pull request cancels the older run. Every other run has its
-# own group and is never cancelled.
+# A newer push to a pull request cancels the older run. Draft runs have their
+# own group, so a late or repeated draft run cannot cancel the full run of a
+# ready pull request. A run that is not for a pull request has its own group
+# and is never cancelled.
 concurrency:
-  group: example-trees-check-${{ github.event.pull_request.number || github.run_id }}
+  group: example-trees-check-${{ github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

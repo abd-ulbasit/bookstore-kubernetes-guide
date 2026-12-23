@@ -71,9 +71,11 @@ permissions: {}
 
 # A newer push cancels the older run of the same pull request, or of main: a
 # push run is always a full run, so the newest commit still gets one. A manual
-# run has its own group and is never cancelled.
+# run has its own group and is never cancelled. Draft runs have their own group,
+# so a late or repeated draft run cannot cancel the full run of a ready pull
+# request.
 concurrency:
-  group: security-gates-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  group: security-gates-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:

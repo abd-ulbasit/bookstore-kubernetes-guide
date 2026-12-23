@@ -79,7 +79,7 @@ class Rules(ScopeCase):
         self.assertIn(f"{PLATFORM}/app/search", out.changed_dirs)
 
     def test_one_bookstore_service_runs_the_whole_runtime_gate(self):
-        self.assertOnly(decide(f"{BOOKSTORE}/app/orders/main.go"), gates=True, pipeline=["orders"],
+        self.assertOnly(decide(f"{BOOKSTORE}/app/orders/main.go"), gates=True, pipeline=["catalog", "orders"],
                         images=list(cs.SERVICES), runtime=list(cs.VARIANTS))
 
     def test_raw_manifests(self):
@@ -348,8 +348,15 @@ class WorkflowsAreCovered(unittest.TestCase):
                 group = data["concurrency"]["group"]
                 cancel = str(data["concurrency"]["cancel-in-progress"])
                 self.assertIn("github.event.pull_request.number", group)
-                self.assertIn("github.run_id", group)
+                # docs queues by ref, so that main deploys stay in order.
+                self.assertIn("github.ref" if workflow == "docs" else "github.run_id", group)
                 self.assertTrue(re.search(r"github\.event_name == 'pull_request'", cancel), cancel)
+
+    def test_a_draft_run_cannot_cancel_a_full_run(self):
+        suffix = "${{ github.event.pull_request.draft && '-draft' || '' }}"
+        for workflow in sorted({w for w, _ in cs.SCOPED}):
+            with self.subTest(workflow=workflow):
+                self.assertTrue(self.workflows[workflow]["concurrency"]["group"].endswith(suffix))
 
 
 if __name__ == "__main__":
