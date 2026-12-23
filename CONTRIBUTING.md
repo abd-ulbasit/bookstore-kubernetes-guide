@@ -62,6 +62,11 @@ the versions in `.devcontainer/devcontainer.json` is the manual equivalent.
 * **A newer push cancels the older run** of the same pull request in the same
   state, draft or ready.
 * **Group small changes** into one pull request where they share a concern.
+* **A merge does not test the same tree twice.** On a push to main,
+  security-gates skips its gates (not its own tests) if the merged pull
+  request's head has the identical tree, already contained main, and passed a
+  full run; the run summary links it. Any doubt runs everything, and every
+  Monday everything runs.
 
 The rules are in [`.github/scripts/ci_scope.py`](.github/scripts/ci_scope.py).
 A path it does not know runs everything.

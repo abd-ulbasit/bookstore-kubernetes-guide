@@ -4,7 +4,10 @@ name: security-gates
 # on real GitHub runners so no number in the guide rests on one laptop.
 #
 #   scope       on a draft pull request, picks what the changed files affect
-#               (.github/scripts/ci_scope.py); any other run does everything
+#               (.github/scripts/ci_scope.py); any other run does everything.
+#               On a push to main it skips the gates below, all but gates-test,
+#               when a full run already passed on the identical tree
+#               (.github/scripts/ci_same_tree.py)
 #   gates-test  the gate scripts' own unit tests, and G7: every chapter that
 #               has a lab transcript
 #   static      G1+G2: Trivy's five core checks on every manifest in the guide
@@ -52,6 +55,7 @@ on:
       - '.github/scripts/ci_scope.py'
       - '.github/scripts/ci_run.py'
       - '.github/scripts/ci_shard.py'
+      - '.github/scripts/ci_same_tree.py'
       - '.trivyignore.yaml'
       - 'security/**'
       - 'Makefile'
@@ -66,9 +70,12 @@ on:
       - '.github/scripts/ci_scope.py'
       - '.github/scripts/ci_run.py'
       - '.github/scripts/ci_shard.py'
+      - '.github/scripts/ci_same_tree.py'
       - '.trivyignore.yaml'
       - 'security/**'
       - 'Makefile'
+  schedule:
+    - cron: '0 7 * * 1'        # Mondays 07:00 UTC, everything, always
   workflow_dispatch: {}
 
 permissions: {}
@@ -99,10 +106,12 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read          # the last step reads the pull request's run
+      pull-requests: read    # and finds the pull request of a commit
     outputs:
-      gates: ${{ steps.decide.outputs.gates }}
-      images: ${{ steps.decide.outputs.images }}
-      runtime: ${{ steps.decide.outputs.runtime }}
+      gates: ${{ steps.reuse.outputs.run && 'false' || steps.decide.outputs.gates }}
+      images: ${{ steps.reuse.outputs.run && '[]' || steps.decide.outputs.images }}
+      runtime: ${{ steps.reuse.outputs.run && '[]' || steps.decide.outputs.runtime }}
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -118,6 +127,18 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 .github/scripts/ci_scope.py decide security-gates
+      # Fails open: without an output of this step every gate runs.
+      - id: reuse
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 .github/scripts/ci_same_tree.py
 
   gates-test:
     name: gates-test + G7 lab evidence
