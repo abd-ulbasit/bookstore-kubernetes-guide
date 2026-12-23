@@ -4,6 +4,7 @@ on:
   schedule:
     - cron: '0 3 * * *'  # nightly 03:00 UTC
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'full-guide/examples/**'
       - 'full-guide/**/*.md'
@@ -13,8 +14,41 @@ on:
 permissions:
   contents: read   # write scopes are granted per job, below
 
+# A newer push to a pull request cancels the older run. Every other run has its
+# own group and is never cancelled.
+concurrency:
+  group: example-trees-check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # What this run needs. A draft runs only what its changed files affect;
+  # everything else runs all of it (.github/scripts/ci_scope.py).
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      helm: ${{ steps.decide.outputs.helm }}
+      kustomize: ${{ steps.decide.outputs.kustomize }}
+      terraform: ${{ steps.decide.outputs.terraform }}
+      go_services: ${{ steps.decide.outputs.go_services }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/ci_scope.py decide example-trees-check
+
   helm-lint:
+    needs: scope
+    if: needs.scope.outputs.helm == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,6 +66,8 @@ jobs:
           fi
 
   helm-template-count:
+    needs: scope
+    if: needs.scope.outputs.helm == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,6 +83,8 @@ jobs:
           [ "$COUNT" -eq 49 ] || { echo "FAIL — expected 49 got $COUNT"; exit 1; }
 
   kustomize-counts:
+    needs: scope
+    if: needs.scope.outputs.kustomize == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,45 +103,38 @@ jobs:
           done
 
   terraform-fmt-validate:
+    needs: scope
+    if: needs.scope.outputs.terraform != '[]'
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        tree:
-          - full-guide/examples/bookstore-platform/terraform
-          - full-guide/examples/bookstore-platform/terraform-account-baseline
-          - full-guide/examples/bookstore-platform/terraform/multi-region
-          - full-guide/examples/gke/terraform
-          - full-guide/examples/aks/terraform
+        tree: ${{ fromJSON(needs.scope.outputs.terraform) }}
+    env:
+      TREE: ${{ matrix.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with: { terraform_version: '1.14.8' }
-      - run: terraform -chdir=${{ matrix.tree }} fmt -recursive -check
+      - run: terraform -chdir="$TREE" fmt -recursive -check
       # -lockfile=readonly: each root commits its .terraform.lock.hcl, and init
       # must install exactly those provider versions and hashes. If a provider
       # constraint changes without the lock being regenerated, this fails
       # instead of silently resolving something new.
-      - run: terraform -chdir=${{ matrix.tree }} init -backend=false -input=false -lockfile=readonly
-      - run: terraform -chdir=${{ matrix.tree }} validate
+      - run: terraform -chdir="$TREE" init -backend=false -input=false -lockfile=readonly
+      - run: terraform -chdir="$TREE" validate
 
   go-services:
+    needs: scope
+    if: needs.scope.outputs.go_services != '[]'
     runs-on: ubuntu-latest
     strategy:
       # One placeholder service shouldn't cancel the rest of the matrix — we
       # want to see every service's result on the same run.
       fail-fast: false
       matrix:
-        service:
-          - catalog
-          - orders
-          - payments-worker
-          - auth
-          - events
-          - payments-gateway
-          - recommendations
-          - search
+        service: ${{ fromJSON(needs.scope.outputs.go_services) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,8 +153,10 @@ jobs:
       # pin that does not pin.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: '1.26.12' }
-      - run: |
-          DIR="full-guide/examples/bookstore-platform/app/${{ matrix.service }}"
+      - env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          DIR="full-guide/examples/bookstore-platform/app/${SERVICE}"
           # SKIP when the directory doesn't exist OR exists as a placeholder
           # (no go.mod) — `auth/` is currently the latter, a documented
           # stub that the Bookstore Platform v2 spec marks for later.

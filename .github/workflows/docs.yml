@@ -21,6 +21,7 @@ on:
       - '.github/workflows/docs.yml'
       - '.github/scripts/**'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - 'full-guide/**'
@@ -37,9 +38,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels the older run. Every other run has its
+# own group and is never cancelled.
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: docs-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -98,6 +101,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
+    # One Pages deploy at a time, and none is cancelled halfway.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write       # publish the Pages artifact
       id-token: write    # deploy-pages proves its identity to Pages via OIDC

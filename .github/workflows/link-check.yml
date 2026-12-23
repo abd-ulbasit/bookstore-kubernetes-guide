@@ -13,12 +13,19 @@ on:
   workflow_dispatch: {}
   # On PR, only when the changed files might include new links.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'full-guide/**/*.md'
       - 'README.md'
 
 permissions:
   contents: read   # write scopes are granted per job, below
+
+# A newer push to a pull request cancels the older run. Every other run has its
+# own group and is never cancelled.
+concurrency:
+  group: link-check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lychee:

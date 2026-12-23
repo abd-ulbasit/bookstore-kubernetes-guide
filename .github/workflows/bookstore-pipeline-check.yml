@@ -19,6 +19,7 @@ name: bookstore-pipeline-check
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'full-guide/examples/bookstore/app/**'
       - 'full-guide/examples/bookstore/ci/**'
@@ -30,17 +31,47 @@ on:
 
 permissions: {}
 
+# A newer push to a pull request cancels the older run. Every other run has its
+# own group and is never cancelled.
 concurrency:
-  group: bookstore-pipeline-check-${{ github.ref }}
-  cancel-in-progress: true
+  group: bookstore-pipeline-check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # What this run needs. A draft runs only what its changed files affect;
+  # everything else runs all of it (.github/scripts/ci_scope.py).
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      pipeline: ${{ steps.decide.outputs.pipeline }}
+      controls: ${{ steps.decide.outputs.controls }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/ci_scope.py decide bookstore-pipeline-check
+
   pipeline:
     name: pipeline (${{ matrix.service }})
+    needs: scope
+    if: needs.scope.outputs.pipeline != '[]'
     strategy:
       fail-fast: false
       matrix:
-        service: [catalog, orders, payments-worker, storefront]
+        service: ${{ fromJSON(needs.scope.outputs.pipeline) }}
     # The ceiling for the called workflow. GitHub checks it when the workflow
     # is parsed, even for jobs that are skipped (sign is, with publish off), so
     # it must cover every job. Each job in the called workflow asks for less.
@@ -67,6 +98,8 @@ jobs:
 
   controls:
     name: control (${{ matrix.tool }})
+    needs: scope
+    if: needs.scope.outputs.controls == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -112,6 +145,8 @@ jobs:
   # token-shaped string.
   controls-history:
     name: control (${{ matrix.tool }})
+    needs: scope
+    if: needs.scope.outputs.controls == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -140,6 +175,8 @@ jobs:
           "$ci/scan.sh" --expect "$EXPECT" "$TOOL" scan-out/history
 
   fixture-image:
+    needs: scope
+    if: needs.scope.outputs.controls == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

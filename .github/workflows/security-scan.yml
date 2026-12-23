@@ -38,6 +38,7 @@ on:
       - '.github/scripts/trivy-counts.py'
       - '.github/workflows/security-scan.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'full-guide/examples/**'
       - '.trivyignore.yaml'
@@ -55,7 +56,36 @@ env:
   # Dockerfiles and example-trees-check.yml together.
   GO_VERSION: '1.26.12'
 
+# A newer push to a pull request cancels the older run. Every other run has its
+# own group and is never cancelled.
+concurrency:
+  group: security-scan-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # What this run needs. A draft runs only what its changed files affect;
+  # everything else runs all of it (.github/scripts/ci_scope.py).
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      full: ${{ steps.decide.outputs.full }}
+      changed_dirs: ${{ steps.decide.outputs.changed_dirs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/ci_scope.py decide security-scan
+
   # ---- Filesystem + Dockerfile + secret scan ----
   trivy:
     name: trivy (vuln + secret + misconfig)
@@ -158,6 +188,7 @@ jobs:
   # pattern as the Go modules below, so a new Dockerfile is covered when it
   # lands.
   discover-images:
+    needs: scope
     name: discover Dockerfiles
     runs-on: ubuntu-latest
     outputs:
@@ -167,6 +198,8 @@ jobs:
         with:
           persist-credentials: false
       - id: find
+        env:
+          CHANGED_DIRS: ${{ needs.scope.outputs.changed_dirs }}
         run: |
           set -euo pipefail
           dirs=$(find full-guide/examples -name Dockerfile -not -path '*/.terraform/*' \
@@ -175,12 +208,15 @@ jobs:
             echo "FAIL: discovered zero Dockerfiles; refusing an empty matrix."
             exit 1
           fi
+          # A draft keeps the directories that hold a changed file.
+          dirs=$(printf '%s\n' "$dirs" | python3 .github/scripts/ci_scope.py keep)
           printf '%s\n' "$dirs" | sed 's/^/  /'
           echo "dirs=$(printf '%s\n' "$dirs" | jq -R -s -c 'split("\n") | map(select(length > 0))')" >> "$GITHUB_OUTPUT"
 
   image-scan:
     name: image (${{ matrix.dir }})
     needs: discover-images
+    if: needs.discover-images.outputs.dirs != '[]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -285,6 +321,7 @@ jobs:
   # Discovery means a new service or example module is covered the moment its
   # go.mod lands, with no list to remember to update.
   discover-go-modules:
+    needs: scope
     name: discover Go modules
     runs-on: ubuntu-latest
     outputs:
@@ -294,6 +331,8 @@ jobs:
         with:
           persist-credentials: false
       - id: find
+        env:
+          CHANGED_DIRS: ${{ needs.scope.outputs.changed_dirs }}
         run: |
           set -euo pipefail
           # ci/fixtures holds the pipeline's deliberately vulnerable module
@@ -311,6 +350,8 @@ jobs:
           fi
           echo "discovered $count Go module(s):"
           printf '%s\n' "$dirs" | sed 's/^/  /'
+          # A draft keeps the modules that hold a changed file.
+          dirs=$(printf '%s\n' "$dirs" | python3 .github/scripts/ci_scope.py keep)
           modules=$(printf '%s\n' "$dirs" \
             | jq -R -s -c 'split("\n") | map(select(length > 0))')
           echo "modules=$modules" >> "$GITHUB_OUTPUT"
@@ -318,6 +359,7 @@ jobs:
   govulncheck:
     name: govulncheck (${{ matrix.module }})
     needs: discover-go-modules
+    if: needs.discover-go-modules.outputs.modules != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -415,7 +457,7 @@ jobs:
   # worth being able to eyeball on every run.
   scan-summary:
     name: scan coverage summary
-    needs: [trivy, image-scan, discover-images, govulncheck, discover-go-modules, go-toolchain-matches-scan, runasnonroot-acceptance]
+    needs: [scope, trivy, image-scan, discover-images, govulncheck, discover-go-modules, go-toolchain-matches-scan, runasnonroot-acceptance]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -427,11 +469,17 @@ jobs:
           GOVULN_RESULT: ${{ needs.govulncheck.result }}
           TOOLCHAIN_RESULT: ${{ needs.go-toolchain-matches-scan.result }}
           NONROOT_RESULT: ${{ needs.runasnonroot-acceptance.result }}
+          FULL: ${{ needs.scope.outputs.full }}
         run: |
           set -euo pipefail
           {
             echo "## Security scan coverage"
             echo
+            if [ "$FULL" = false ]; then
+              echo "**draft: the image scan and govulncheck cover only directories with a changed file.**"
+              echo "A skipped row did not run. The full set runs when the pull request is marked ready."
+              echo
+            fi
             echo "| Scanner | Scope | Result |"
             echo "|---|---|---|"
             echo "| trivy (vuln+secret+misconfig) | whole repo (\`fs\`, \`.\`), incl. every Terraform directory | \`${TRIVY_RESULT}\` |"
@@ -452,6 +500,16 @@ jobs:
             echo "\`SECURITY-SCAN.md\` is the hand-written triage of what is"
             echo "accepted and why; it does not carry live counts."
           } >> "$GITHUB_STEP_SUMMARY"
+          # Outside a draft every job must have run.
+          if [ "$FULL" != false ]; then
+            for result in "$TRIVY_RESULT" "$IMAGE_RESULT" "$GOVULN_RESULT" "$TOOLCHAIN_RESULT" "$NONROOT_RESULT"; do
+              case "$result" in
+                skipped|cancelled)
+                  echo "::error::a scan did not run in a full run, see the summary table"
+                  exit 1 ;;
+              esac
+            done
+          fi
 
   # Rolling failure issue. This workflow already ran weekly, but a weekly job
   # whose failure nobody is told about is a job that fails quietly: the
