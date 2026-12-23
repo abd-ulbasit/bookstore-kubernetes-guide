@@ -15,4 +15,4 @@ Chapter 20.07. The lab script `../../security-lab/labs/20-07.sh` runs all of it.
   copy of `delayed.go`, run `rebuild/check.sh DIR`. `answer/` holds a sealed
   answer, base64 encoded so you do not read it by accident.
 
-The tests need no broker and no database: `go test -race ./...`.
+The tests need no broker container and no database: `go test -race ./...`.

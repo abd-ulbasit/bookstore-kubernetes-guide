@@ -17,7 +17,9 @@ import (
 // that fails again is not replayed in a loop. With dryRun it only lists them.
 //
 // The topic a letter goes back to comes from a header, so only the topics in
-// sources are written to. Any other letter is reported and left where it is.
+// sources are written to. At any other letter the replay of that partition
+// stops: a commit is one number per partition, so committing a later letter
+// would move the group past the refused one, and no later run would see it.
 //
 // Progress is kept as the offsets of a group of its own, committed after each
 // publish. A crash in between publishes one message twice, which the handler's
@@ -46,7 +48,7 @@ func Replay(ctx context.Context, out io.Writer, brokers []string, dlq, group str
 			if !ok {
 				fmt.Fprintf(out, "refused %s[%d]@%d: origin.topic %q is not a source topic\n", dlq, p, r.Offset, to)
 				refused++
-				continue
+				break
 			}
 			fmt.Fprintf(out, "key=%s class=%s from %s[%s]@%s\n", r.Key, header(r, "error.class"), to, header(r, "origin.partition"), header(r, "origin.offset"))
 			n++

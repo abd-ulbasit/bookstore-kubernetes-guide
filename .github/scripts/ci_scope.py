@@ -120,6 +120,7 @@ ALWAYS = (
     ("bookstore-pipeline-check", "scope"),
     ("docs", "build"),
     ("example-trees-check", "scope"), ("example-trees-check", "hygiene"),  # link and host-path checks
+    ("example-trees-check", "event-compatibility"),
     ("link-check", "lychee"),
     ("secret-scan", "gitleaks"),
     # trivy reads the whole repository; the acceptance checks take seconds.
