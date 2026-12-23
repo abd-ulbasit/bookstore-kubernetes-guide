@@ -842,6 +842,16 @@ With the managers on, the Topology Manager's `pod` scope can align the whole
 Pod, and the managers can read the Pod-level request. The change removes the
 rule that every container must be Guaranteed before the managers apply.
 
+As of 2026-12-23: Kubernetes 1.38 makes Pod-level resources and in-place
+Pod-level resize Stable
+([1.38 release post](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/),
+2026-12-16). That statement covers `.spec.resources`, not the resource managers
+above. 1.38 also changes swap for these Pods. On Linux nodes with cgroup v2
+and `swapBehavior: LimitedSwap`, a Pod whose Pod-level memory request equals
+its Pod-level memory limit gets no swap, even if a container in it sets a
+memory request below its limit. Check any workload that relies on swap before
+you upgrade.
+
 Off by default in v1.37 means the behaviour is not on until an administrator
 enables both gates. Check the
 [release blog for v1.37][ref11]
