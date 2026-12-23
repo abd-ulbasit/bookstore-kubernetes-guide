@@ -601,7 +601,7 @@ or the gates themselves.
 
 **Scope.** A chapter or example tree that fails G2 or G3 fails the job, except
 under Parts 16 and 17. Those are outlines whose labs wait;
-[`.github/security-gates-report-only.txt`](.github/security-gates-report-only.txt)
+`.github/security-gates-report-only.txt`
 names them, and their failures are only listed. A path in
 [`.github/security-gates-enforced.txt`](.github/security-gates-enforced.txt)
 that no report mentions fails the job, and so does a gate that cannot trust
