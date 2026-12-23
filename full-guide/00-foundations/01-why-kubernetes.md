@@ -332,7 +332,7 @@ Even at this altitude, three structural facts explain everything that follows:
    machine match. (Internals: [chapter 03](03-architecture-overview.md) for the
    map, [chapter 05](05-node-components.md) for the node agent.)
 
-Hold those three and the rest of this part is only detail and naming.
+Hold those three and the rest of this part is simply detail and naming.
 
 ## Production notes
 
