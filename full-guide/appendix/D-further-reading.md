@@ -55,7 +55,7 @@ Official docs:
 - Working with objects (spec/status, labels, selectors): <https://kubernetes.io/docs/concepts/overview/working-with-objects/>
 - Install tools; kind <https://kind.sigs.k8s.io/docs/user/quick-start/>, kubectl <https://kubernetes.io/docs/tasks/tools/>
 - kubectl ergonomics (appendix A, section 9):
-  - kuberc (beta since 1.34; stable targeted for 1.38 as `kubectl.config.k8s.io/v1`; allowlist `name` deprecated, use `command`): <https://kubernetes.io/docs/reference/kubectl/kuberc/>
+  - kuberc (beta from 1.34; stable in 1.38 as `kubectl.config.k8s.io/v1`, with `v1alpha1` and `v1beta1` deprecated; the allowlist takes `command`, and `v1` drops the old `name`): <https://kubernetes.io/docs/reference/kubectl/kuberc/>
   - KYAML, KEP-5295: <https://github.com/kubernetes/enhancements/blob/master/keps/sig-cli/5295-kyaml/README.md> · Kubernetes 1.37 release post: <https://kubernetes.io/blog/2026/08/26/kubernetes-v1-37-release/>
   - kubectl plugins: <https://kubernetes.io/docs/tasks/extend-kubectl/kubectl-plugins/>
   - krew: <https://github.com/kubernetes-sigs/krew> · <https://krew.sigs.k8s.io/docs/user-guide/installing-plugins/>
