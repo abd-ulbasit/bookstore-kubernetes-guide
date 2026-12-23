@@ -950,6 +950,14 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   37 in appendix G link to them, and five descriptions of what `check` tests now match the code.
 
 ### Changed
+- The ML tracking service moves from MLflow 3.17.2 to 3.18.2, which fixes
+  CVE-2026-53995 and CVE-2026-150441, with all 96 packages resolved again.
+  Chapter 12.08 records its tracker steps again on a runner and measures the
+  Host check, `--gunicorn-opts`, the job runner and a shared database on the
+  new version. Chapter 18.04 adds a recorded audit of the file before and
+  after, and `labs/18-04.sh` now reads the old file from git history. Where the
+  entries below name 3.17.2 as current, or count the six `mlflow` alerts as
+  open, this one replaces them.
 - Seven claims the role-fit review found unsupported are corrected (PR 98): a
   Lease makes two active leaders unlikely and does not fence a paused one
   (11.08, 11.02, 00.04, Appendix B), CloudNativePG does not avoid split-brain

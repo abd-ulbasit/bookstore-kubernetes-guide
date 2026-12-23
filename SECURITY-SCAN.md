@@ -314,7 +314,7 @@ go.dev on that date.
 | CVE-2026-133245, -140391, -144292, -103923 | `parse5`, `DOMPurify`, `katex` | `.github/scripts` | **Fixed**, `8.1.1`, `3.5.2`, `0.18.2` (an override). |
 | CVE-2026-73295 | `mkdocs-material` | `requirements.txt` | **Fixed**, `9.7.6` to `9.7.7`. |
 | CVE-2026-137940 | `pillow` | ML tracking service | **Accepted** until 2027-03-31: no fixed release on 2026-12-23. |
-| CVE-2026-53995, -150441 | `mlflow` | ML tracking service | **Open.** `3.18.0` fixes both. Chapter 18.04 records `3.17.2` and its fix as a worked example, so the bump waits for a new recording of that lab and of 12.08. |
+| CVE-2026-53995, -150441 | `mlflow` | ML tracking service | **Fixed**, `3.17.2` to `3.18.2`, on 2026-12-23. Chapter 12.08 records the tracker again, and 18.04 records the audit before and after. |
 
 On the same day `govulncheck` v1.9.0 (Go 1.26.12, `GOOS=linux`) found no
 reachable vulnerability in any of the 17 Go modules.
@@ -336,11 +336,17 @@ new base reported none (both built for amd64 on a runner). Chapter 07.08
 records this as steps 23a to 23e; its earlier steps were recorded on the old
 base.
 
-**Still open: `mlflow`.** `CVE-2026-150441` lets an authenticated user read
-traces of experiments they have no access to, which applies to the basic-auth
+**Fixed: `mlflow`.** `CVE-2026-150441` lets an authenticated user read traces
+of experiments they have no access to, which applies to the basic-auth
 tracking server the guide deploys. `CVE-2026-53995` is a path traversal in the
-FileStore backend; the guide's manifest takes a database URI from a Secret.
-Neither is accepted: a fix exists.
+FileStore backend. Both are fixed in `3.18.0`, and the tracker is pinned to
+`3.18.2`, with the whole set of 96 packages resolved again. On 2026-12-23
+`trivy fs` v0.76.1 reported one finding on its `requirements.txt`, `pillow`'s
+accepted `CVE-2026-137940` at MEDIUM, and `trivy image` reported no HIGH or
+CRITICAL finding with a fix on the rebuilt image
+([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51213875981)). The counts for `ml/tracking` in section 1.0, and the six
+`mlflow` alerts in the number predicted there, are from before this change.
+The six close when `main` is next scanned.
 
 ### 1.2) Secrets: 0
 
