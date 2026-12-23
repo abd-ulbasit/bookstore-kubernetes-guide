@@ -331,6 +331,11 @@ repository's runner job. No cloud account was used. The script exited 0.
 - Steps 0 to 5 of the same transcript are the dry-run path for sections 1 and
   2: no chart installed and no Pod started. Section 1b is the run that
   installs OpenCost.
+- Steps 12 to 14e are section 3's tracker. They ran on a GitHub Actions
+  runner (kind, linux/amd64) on 2026-12-23, on MLflow 3.18.2, through
+  [`labs/12-08-mlflow-runner.sh`](../examples/security-lab/labs/12-08-mlflow-runner.sh),
+  which builds the images, loads them into the cluster and runs
+  [`labs/12-08-mlflow.sh`](../examples/security-lab/labs/12-08-mlflow.sh).
 - Cluster: one kind node, Kubernetes v1.37.0, containerd 2.3.4, built from
   `cluster-restricted-default.yaml`. kubectl v1.37.2, Helm v3.22.1, Python
   3.14.4 and jq 1.8.1. Steps 0 to 5 ran with Helm v4.1.4 and steps 13a to 13j
@@ -1340,37 +1345,68 @@ so the image in
 is built another way:
 
 - It starts from `python:3.14-slim`, pinned by digest, and installs MLflow
-  3.17.2, the release on PyPI as of 2026-10-31, into a virtual environment in a
-  builder stage. It uses Python 3.14 and not the newer 3.15, because MLflow
-  3.17.2 requires pyarrow below 26 and those pyarrow releases have no wheel for
-  3.15.
+  3.18.2 into a virtual environment in a builder stage. 3.18.2 was the newest
+  3.18 patch on 2026-12-23
+  ([release history](https://pypi.org/project/mlflow/#history); 3.19.0 was two
+  days old). It stays on Python 3.14. MLflow 3.18.2 allows
+  [pyarrow 26](https://pypi.org/pypi/mlflow/3.18.2/json), which has wheels for
+  3.15, so pyarrow no longer rules 3.15 out, but the image was not built on it.
 - [`requirements.txt`](../examples/bookstore/ml/tracking/requirements.txt) pins
-  all 94 packages: the three direct choices (`mlflow[auth]`, `psycopg2-binary`
+  all 96 packages: the three direct choices (`mlflow[auth]`, `psycopg2-binary`
   for the external PostgreSQL store and `boto3` for an `s3://` artifact store)
-  and everything they pull in. The list was resolved on 2026-10-31 and every
+  and everything they pull in. The list was resolved on 2026-12-23 and every
   pin is a wheel, so the build needs no compiler.
 - The runtime stage copies the virtual environment in and removes pip, because
   nothing in a running tracker installs a package and pip's vendored libraries
   only add findings. The image has no setuptools and no wheel package either.
   It runs as UID 65532, and the Deployment sets the same UID itself.
 
-Scan the image you build, because the answer changes from day to day. On
-2026-10-31, `trivy image` v0.76.1 (database of 2026-10-30) reported nothing at
-`CRITICAL` and nothing in the 94 Python packages at `HIGH`. It reported 44
-`HIGH` findings, all in 17 Debian 13 packages of the base image, for 8
-advisories: util-linux and the libraries built from it, ncurses, `libacl1`,
-`libsystemd0` and `perl-base`. Debian lists each of them as affected with no
-fixed version, or as fix deferred, so there is no newer package to install.
-Five of the 17 are marked Essential in the image's package database and the
-others are their libraries or marked required, so they stay in a Debian slim
-base. The guide's training and serving images, built on `python:3.12-slim`,
-report the same 44.
+Scan the image you build, because the answer changes from day to day. Step
+14a of the lab scanned this one with `trivy image` v0.76.1:
+
+<!-- gate: output -->
+```text
+python 3.14.11
+96 packages
+mlflow 3.18.2
+mlflow-skinny 3.18.2
+mlflow-tracing 3.18.2
+pyarrow 26.0.1
+pillow 13.0.0
+uvicorn 0.58.0
+# ...
+trivy 0.76.1
+database updated 2026-12-22
+     53 os-pkgs HIGH
+OS HIGH: 53 findings, 21 packages, 16 advisories, 0 with a fixed version, status affected fix_deferred
+7 of those packages are marked Essential
+```
+
+There is nothing at `CRITICAL` and nothing in the Python packages at `HIGH`.
+All 53 `HIGH` findings are in 21 Debian packages of the base image, for 16
+advisories, and none has a fixed version: Debian lists them as affected or as
+fix deferred, so there is no newer package to install. On 2026-10-31 the same
+check found 44, in 17 packages, and the guide's training and serving images,
+built on `python:3.12-slim`, reported the same 44.
 These findings are not accepted. The repository's CI image scan keeps them in
 its run artifact and leaves them out of the Security tab, because no version
 fixes them. They are not listed in `.trivyignore.yaml`: that file records
 accepted findings from the file scan, the CI image scan does not read it, and
 an entry that matches no file finding fails the registry check.
 Rebuild on a newer base when Debian ships fixes, and scan again.
+
+The image has one finding below `HIGH` that the repository does accept:
+[CVE-2026-137940](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9) in
+`pillow` 13.0.0, which had no fixed release on 2026-12-23.
+[18.04](../18-devsecops-practice/04-vulnerability-management-at-scale.md)
+records the audit of the requirements file before and after this MLflow
+version.
+
+A tracker that already runs 3.17.2 on an external database needs one more step.
+The [3.18.0 release notes](https://github.com/mlflow/mlflow/releases/tag/v3.18.0)
+say to back up the SQL store, stop the servers and other writers, run
+`mlflow db upgrade <database-url>` with the new version, and only then start
+it. The lab started with empty stores and ran no upgrade.
 
 ```sh
 docker build -t bookstore/mlflow-auth:dev examples/bookstore/ml/tracking
@@ -1384,38 +1420,86 @@ and the chapter sets both:
 - `MLFLOW_FLASK_SERVER_SECRET_KEY`, the key that signs the server's session
   state. It comes from the Secret.
 - `admin_password` in the `basic_auth.ini` file. The `basic_auth.ini` that the
-  3.17.2 release ships says the admin user is created from that setting or from
+  3.18.2 release ships says the admin user is created from that setting or from
   the `MLFLOW_AUTH_ADMIN_PASSWORD` variable, and that the server will not start
   with neither. This chapter uses the file, which the Secret mounts, so the
   password stays out of the Pod's environment. MLflow 3.3.2 read only the file.
   The lab did not try the variable.
 
-**Three arguments changed with the release.** Each of them showed up as a failed
-request or a dead Pod, and not as a warning at build time, so run the lab's
-checks again whenever you move MLflow.
+**Three settings differ from a 3.3.2 deployment.** A wrong one shows up as a
+refused request or a dead Pod, and not as a warning at build time, so run the
+lab's checks again whenever you move MLflow.
 
 - **No server option.** `mlflow server` starts uvicorn unless a server option is
   given. In 3.3.2 the basic-auth app was a Flask app, uvicorn called it as ASGI
   and every request returned `500`, so the chapter passed `--gunicorn-opts`
   ([mlflow/mlflow#17324](https://github.com/mlflow/mlflow/issues/17324) has the
-  cause and that workaround). On 3.17.2 the lab served the same app under the
+  cause and that workaround). On 3.18.2 the lab served the same app under the
   default uvicorn and got `401` without a login and `200` with one, with no
-  server option. The old option still starts gunicorn, with a `FutureWarning`
-  that recommends uvicorn, so the manifest drops it.
-- **`--allowed-hosts`.** 3.17.2 checks the `Host` header of every request except
+  server option (step 12). The old option now stops the server when it comes
+  with `--allowed-hosts`. Without that argument it still starts gunicorn, with a
+  `FutureWarning`, and the Service name is then refused with `403`. So the
+  manifest drops it.
+- **`--allowed-hosts`.** 3.18.2 checks the `Host` header of every request except
   `/health` and `/version`, and answers `403 Invalid Host header` before it
   looks at the login. The default list is localhost and the private address
-  ranges, and a Service name is neither. With the 3.3.2 arguments on 3.17.2,
-  every request through the Service name got that `403`. The manifest names the
-  Service in the two forms a Pod would use. The check protects against DNS
-  rebinding and is not access control: the NetworkPolicy and the login are.
-- **Server jobs off.** 3.17.2 also starts a job runner beside the workers unless
-  `MLFLOW_SERVER_ENABLE_JOB_EXECUTION` is `false`. With the runner on, the Pod
-  was killed for memory (`OOMKilled`) at a 1 GiB limit with two workers, and once
-  at 1.5 GiB with one worker, and two workers measured 1.6 GiB when idle. With
-  jobs off, two workers measured 0.65 GiB. The tracker here serves run logging
-  and the registry, which need no jobs, so the manifest turns them off and
-  keeps a 1 GiB limit.
+  ranges, and a Service name is neither. Without the argument, every search
+  request the lab sent got that `403`, with a login or without one (step 14b).
+  The manifest names the Service in the two forms a Pod would use. The check
+  protects against DNS rebinding and is not access control: the NetworkPolicy
+  and the login are.
+- **Server jobs off.** 3.18.2 also starts a job runner beside the workers unless
+  `MLFLOW_SERVER_ENABLE_JOB_EXECUTION` is `false`. With the runner on and two
+  workers, the Pod was `OOMKilled` at a 1 GiB limit. The tracker here serves run
+  logging and the registry, which need no jobs, so the manifest turns them off
+  and keeps a 1 GiB limit.
+
+The lab ran each case on the shipped Deployment with one thing changed. The
+requests went from inside the tracker's own Pod with the Service name as the
+`Host` header, so no NetworkPolicy was involved. With the arguments as shipped:
+
+<!-- gate: output -->
+```text
+search, Service Host, no login: HTTP 401
+search, Service Host, admin login: HTTP 200
+search, other Host, admin login: HTTP 403
+/health, other Host: HTTP 200
+/version, other Host: HTTP 401
+```
+
+`/version` with another `Host` got `401`: it passed the `Host` check and was
+stopped by the missing login. Without `--allowed-hosts`:
+
+<!-- gate: output -->
+```text
+search, Service Host, no login: HTTP 403
+search, Service Host, admin login: HTTP 403
+search, other Host, admin login: HTTP 403
+```
+
+With `--gunicorn-opts` next to `--allowed-hosts`, the container exited and was
+restarted, and its log said why (step 14c):
+
+<!-- gate: output -->
+```text
+restarts 2, last termination: Error, waiting: 
+Error: Security middleware parameters (--allowed-hosts, 
+--cors-allowed-origins, --disable-security-middleware) are only supported 
+with the default uvicorn server. They cannot be used with --gunicorn-opts or 
+--waitress-opts. To use security features, run without specifying a server 
+option (uses uvicorn by default) or explicitly use --uvicorn-opts.
+```
+
+The job runner, after two idle minutes (step 14d). The working set is the
+container's memory use less its inactive file cache:
+
+<!-- gate: output -->
+```text
+jobs on, 4 GiB limit: working set 2395 MiB; restarts 0, last termination: , waiting: 
+jobs off, 1 GiB limit: working set 674 MiB; restarts 0, last termination: , waiting: 
+# ...
+jobs on, 1 GiB limit: restarts 4, last termination: OOMKilled, waiting: 
+```
 
 The config's default permission is `READ` for every user, so the config sets
 `NO_PERMISSIONS`. Its `database_uri` defaults to SQLite in the working
@@ -1454,10 +1538,11 @@ rm basic_auth.ini backend-store-uri
 
 `AUTH_DB_URI` is the URI of the authentication store and `TRACKING_DB_URI` the
 URI of the tracking store, both set in the shell from your secret store and
-never written into the repository. They must differ. In a check run for this
-chapter outside the cluster, pointing both stores at one SQLite file made the
-server's worker fail to boot (exit code 3), and the log did not say why. Give
-each store its own database or schema.
+never written into the repository. Give each store its own database or
+schema. Do not count on the server to catch a shared one. An earlier check of
+this chapter, outside the cluster and on an earlier release, saw the worker
+fail to boot when both pointed at one SQLite file. On 3.18.2 the lab did the
+same in the cluster, and the server started and answered the login (step 14e).
 
 The lab had no PostgreSQL. It kept each store in its own SQLite file on an
 `emptyDir` volume, which the manifest marks as a lab-only mount. The lab ran
@@ -1465,7 +1550,8 @@ the same manifest with namespaces of its own standing in for `bookstore-ml`,
 the one namespace the allow policy admits, and for a namespace outside the
 allow-list. Captured lines keep the lab's names: the policy line ends in the
 name that stands in for `bookstore-ml`, and the tracker's namespace ends in
-`mlflow`. The capture below is step 12 of the lab, recorded on the 3.17.2 image.
+`mlflow`. The capture below is step 12 of the lab, recorded on the 3.18.2 image.
+It printed the same lines on 3.17.2.
 The Deployment rolled out under the restricted settings. A request from the
 allowed namespace without credentials got `401`, and the same request with the
 generated admin login got `200` and the one experiment that a new store holds,
@@ -1718,6 +1804,10 @@ The lab did not run these. Each rests on the source named.
   That a `podFailurePolicy` in the replicated job's Job template keeps the
   child Job alive is the Job rule applied to that template, and is also
   unrun. No JobSet was evicted.
+- **The MLflow database upgrade** from 3.17.2 to 3.18.2 on an existing store,
+  and MLflow 3.18.2 against PostgreSQL or an `s3://` artifact store. The first
+  rests on the
+  [3.18.0 release notes](https://github.com/mlflow/mlflow/releases/tag/v3.18.0).
 - **The Backstage template.** There is no Backstage instance in the lab and
   no `skeleton` directory in the tree, so nobody has run
   [`ml-project-template.yaml`](../examples/bookstore/ml/platform/ml-project-template.yaml).
@@ -2271,7 +2361,11 @@ Checklist:
   The uvicorn and Flask mismatch that 3.3.2 had is in
   <https://github.com/mlflow/mlflow/issues/17324>. The `--allowed-hosts` and
   `--disable-security-middleware` options are in `mlflow server --help` of the
-  3.17.2 release.
+  3.18.2 release. The advisories that moved the chapter off 3.17.2:
+  [CVE-2026-53995](https://osv.dev/vulnerability/GHSA-wqmh-qccw-pqwf), a path
+  traversal in the file store, and
+  [CVE-2026-150441](https://osv.dev/vulnerability/GHSA-28fh-3wp4-rx6v), an
+  authorization bypass through a trace tag, both fixed in 3.18.0.
 - **Karpenter disruption** (the `karpenter.sh/do-not-disrupt` annotation and
   NodePool budgets) <https://karpenter.sh/docs/concepts/disruption/>.
 - **OpenCost on-prem pricing and metrics**: the configuration page
