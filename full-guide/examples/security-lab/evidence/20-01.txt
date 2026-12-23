@@ -1,7 +1,7 @@
 # Runner recording for 20-services-behind-the-platform/01-a-go-service-that-survives-production.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51417324207 (attempt 1)
-# Commit: 86e138c7e363601979955fea61a31ee41e1b5663
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51429834168 (attempt 1)
+# Commit: a4eac778e56f7219b2b52da0940b8c77401fae63
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -45,6 +45,7 @@ go: downloading golang.org/x/exp v0.0.0-20231110203233-9a3e6036ecaa
 staticcheck: clean
 --- PASS: TestLimiter
 --- PASS: TestBookCacheCoalesces
+--- PASS: TestJitter
 --- PASS: TestBookCacheFirstCallerGivesUp
 --- PASS: TestStoreRoundTrip
 --- PASS: TestStoreQueryDeadline
@@ -53,11 +54,13 @@ staticcheck: clean
 --- PASS: TestDecodeOrder
 --- PASS: TestConfig
 --- PASS: TestBudget
+--- PASS: TestPublishToASilentBrokerEnds
 --- PASS: TestSlowBodyIsCutOff
 --- PASS: TestReadDeadlineDoesNotCancelTheRequest
 --- PASS: TestOverloadIsRefused
 --- PASS: TestStatusIsRecordedAfterTheCallerLeaves
 --- PASS: TestShutdownFinishesRequestsInFlight
+--- PASS: TestOversizedBodyIsRefused
 --- PASS: TestShutdownCancelsStragglers
 === RUN   FuzzDecodeOrder
 === RUN   FuzzDecodeOrder/seed#0
@@ -65,8 +68,8 @@ staticcheck: clean
 === RUN   FuzzDecodeOrder/seed#2
 --- PASS: FuzzDecodeOrder
 PASS
-ok      github.com/bookstore/services/orders    2.655s
-fuzz: elapsed: 21s, execs: 100706 (0/sec), new interesting: 198 (total: 201)
+ok      github.com/bookstore/services/orders    4.784s
+fuzz: elapsed: 21s, execs: 87426 (0/sec), new interesting: 182 (total: 185)
 PASS
 ok      github.com/bookstore/services/orders    21.063s
 
@@ -74,8 +77,8 @@ ok      github.com/bookstore/services/orders    21.063s
 $ LEAK_ON_PURPOSE=1 go test -count=1 -run TestLeakOnPurpose . 2>&1 | grep -E 'leak|orders\.Test|^FAIL' | sed 's/@ 0x.*//'
 leaked goroutines:
 goroutineleak profile: total 1
-#   0xc5cdfd    github.com/bookstore/services/orders.TestLeakOnPurpose.func1+0x1d   <repo>/full-guide/examples/services/orders/leak_test.go:36
-FAIL    github.com/bookstore/services/orders    0.006s
+#   0xc92fdd    github.com/bookstore/services/orders.TestLeakOnPurpose.func1+0x1d   <repo>/full-guide/examples/services/orders/leak_test.go:36
+FAIL    github.com/bookstore/services/orders    0.008s
 FAIL
 
 $ go run "$GOVULNCHECK" ./... 2>&1 | tail -4
@@ -118,25 +121,25 @@ curl exit=0 lines=10 last: line 10 of 10
 
 ## step 6: deliberate: the database is paused for 10 seconds while 200 orders a second arrive
 # BROKEN=no-deadline,no-admission (no deadline anywhere)
-run 1: peak goroutines=3224 peak resident=77MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.258s p99_ok=10.105s p99_all=10.105s
-run 2: peak goroutines=3224 peak resident=78MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.245s p99_ok=10.097s p99_all=10.097s
-run 3: peak goroutines=3225 peak resident=78MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.288s p99_ok=10.133s p99_all=10.133s
+run 1: peak goroutines=3225 peak resident=70MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.412s p99_ok=10.223s p99_all=10.223s
+run 2: peak goroutines=3225 peak resident=75MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.407s p99_ok=10.205s p99_all=10.205s
+run 3: peak goroutines=3225 peak resident=74MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.405s p99_ok=10.201s p99_all=10.201s
 
 # BROKEN=no-admission (deadlines and a bounded pool wait, no limiter)
-run 1: peak goroutines=111 peak resident=26MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=201ms
+run 1: peak goroutines=111 peak resident=25MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=201ms
 run 2: peak goroutines=111 peak resident=26MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=201ms
 run 3: peak goroutines=111 peak resident=26MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=201ms
 
 ## step 7: a broker connection for every message, against one confirmed channel (50 orders a second, 5s)
 # dial-per-publish
-run 1: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=8ms p99_all=8ms
-run 2: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=9ms p99_all=9ms
-run 3: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=6ms p99_all=6ms
+run 1: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=5ms p99_ok=6ms p99_all=6ms
+run 2: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=5ms p99_ok=7ms p99_all=7ms
+run 3: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=5ms p99_ok=7ms p99_all=7ms
 
 # repaired: one connection, publisher confirms
-run 1: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=1ms p99_ok=2ms p99_all=2ms
-run 2: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=1ms p99_ok=4ms p99_all=4ms
-run 3: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=1ms p99_ok=2ms p99_all=2ms
+run 1: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=3ms p99_all=3ms
+run 2: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=4ms p99_all=4ms
+run 3: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=4ms p99_all=4ms
 
 ## step 7b: deliberate: the broker is stopped, then started again
 $ LOG_LEVEL=warn orders &
@@ -149,50 +152,50 @@ grep -c "$PW" server.log
 grep '"publish order event"' server.log | tail -1 | jq -c 'del(.time)'
 {"event":"published","order_id":6302}
 {"event":"publish_failed","order_id":6303}
-after 0.001782s
+after 0.002540s
 6302|published
 6303|publish_failed
 {"event":"published","order_id":6304}
 broker connections opened since the service started: 3
 0
-{"level":"WARN","msg":"publish order event","order_id":6303,"error_class":"network","trace_id":"474fc85cd6511f0caa4fef55cfde4e26"}
+{"level":"WARN","msg":"publish order event","order_id":6303,"error_class":"network","trace_id":"d6c55f25d7eb4301005ba2e552f2f751"}
 
 ## step 8: twice the capacity. 8 connections x 50ms per insert = at most 160 orders a second; 320 arrive, each caller waits 1s
-at 120 a second, repaired: sent=599 201=599 goodput=120/s p50_ok=51ms p99_ok=54ms p99_all=54ms
+at 120 a second, repaired: sent=599 201=599 goodput=120/s p50_ok=51ms p99_ok=56ms p99_all=56ms
 
 # no limiter, the pool wait bounded only by the 3s request deadline
-run 1: peak goroutines=666 peak resident=41MiB; sent=3199 201=303 no_answer=2896 goodput=30/s p50_ok=516ms p99_ok=996ms p99_all=1.002s
-run 2: peak goroutines=669 peak resident=41MiB; sent=3199 201=303 no_answer=2896 goodput=30/s p50_ok=515ms p99_ok=996ms p99_all=1.002s
-run 3: peak goroutines=666 peak resident=41MiB; sent=3199 201=248 no_answer=2951 goodput=25/s p50_ok=599ms p99_ok=990ms p99_all=1.002s
+run 1: peak goroutines=667 peak resident=41MiB; sent=3199 201=296 no_answer=2903 goodput=30/s p50_ok=521ms p99_ok=987ms p99_all=1.003s
+run 2: peak goroutines=666 peak resident=41MiB; sent=3199 201=296 no_answer=2903 goodput=30/s p50_ok=523ms p99_ok=989ms p99_all=1.003s
+run 3: peak goroutines=668 peak resident=41MiB; sent=3199 201=296 no_answer=2903 goodput=30/s p50_ok=522ms p99_ok=989ms p99_all=1.003s
 
 # no limiter, at most 200ms waiting for a pool connection
-run 1: peak goroutines=156 peak resident=28MiB; sent=3199 201=1601 503=1598 goodput=160/s p50_ok=242ms p99_ok=251ms p99_all=251ms
-run 2: peak goroutines=156 peak resident=28MiB; sent=3199 201=1610 503=1589 goodput=161/s p50_ok=242ms p99_ok=251ms p99_all=251ms
-run 3: peak goroutines=156 peak resident=28MiB; sent=3199 201=1616 503=1583 goodput=162/s p50_ok=242ms p99_ok=251ms p99_all=250ms
+run 1: peak goroutines=156 peak resident=28MiB; sent=3199 201=1585 503=1614 goodput=158/s p50_ok=241ms p99_ok=252ms p99_all=251ms
+run 2: peak goroutines=157 peak resident=29MiB; sent=3199 201=1599 503=1600 goodput=160/s p50_ok=241ms p99_ok=252ms p99_all=251ms
+run 3: peak goroutines=157 peak resident=29MiB; sent=3199 201=1599 503=1600 goodput=160/s p50_ok=241ms p99_ok=251ms p99_all=251ms
 
 # limiter: 8 in flight, 16 waiting 100ms, the rest refused at once
-run 1: peak goroutines=60 peak resident=25MiB; sent=3199 201=1600 503=1599 goodput=160/s p50_ok=145ms p99_ok=151ms p99_all=151ms
-run 2: peak goroutines=60 peak resident=25MiB; sent=3199 201=1600 503=1599 goodput=160/s p50_ok=143ms p99_ok=151ms p99_all=151ms
-run 3: peak goroutines=60 peak resident=25MiB; sent=3199 201=1598 503=1601 goodput=160/s p50_ok=142ms p99_ok=151ms p99_all=151ms
+run 1: peak goroutines=60 peak resident=25MiB; sent=3199 201=1580 503=1619 goodput=158/s p50_ok=141ms p99_ok=151ms p99_all=151ms
+run 2: peak goroutines=60 peak resident=26MiB; sent=3199 201=1583 503=1616 goodput=158/s p50_ok=141ms p99_ok=151ms p99_all=151ms
+run 3: peak goroutines=60 peak resident=26MiB; sent=3199 201=1582 503=1617 goodput=158/s p50_ok=141ms p99_ok=152ms p99_all=151ms
 
 ## step 9: 200 callers at once ask for the same book, and it is not in the cache
 # BROKEN=no-coalesce,no-pool-limit
-run 1: queries=200; sent=200 200=200 p50_ok=1.341s p99_ok=2.546s p99_all=2.546s
-run 2: queries=200; sent=200 200=200 p50_ok=1.327s p99_ok=2.534s p99_all=2.534s
-run 3: queries=200; sent=200 200=200 p50_ok=1.332s p99_ok=2.548s p99_all=2.548s
+run 1: queries=200; sent=200 200=200 p50_ok=1.337s p99_ok=2.558s p99_all=2.558s
+run 2: queries=200; sent=200 200=200 p50_ok=1.352s p99_ok=2.562s p99_all=2.562s
+run 3: queries=200; sent=200 200=200 p50_ok=1.336s p99_ok=2.551s p99_all=2.551s
 
 # BROKEN=no-pool-limit
-run 1: queries=1; sent=200 200=200 p50_ok=105ms p99_ok=113ms p99_all=113ms
-run 2: queries=1; sent=200 200=200 p50_ok=115ms p99_ok=120ms p99_all=120ms
-run 3: queries=1; sent=200 200=200 p50_ok=115ms p99_ok=122ms p99_all=122ms
+run 1: queries=1; sent=200 200=200 p50_ok=121ms p99_ok=129ms p99_all=129ms
+run 2: queries=1; sent=200 200=200 p50_ok=120ms p99_ok=128ms p99_all=128ms
+run 3: queries=1; sent=200 200=200 p50_ok=123ms p99_ok=132ms p99_all=132ms
 
 ## step 10: deliberate: shutdown with a request stuck on a locked table. First the unchanged Bookstore service
 the process exited 15.0s after SIGTERM, status 1
-the caller got HTTP 000 after 16.003685s (curl exit 52)
+the caller got HTTP 000 after 16.004019s (curl exit 52)
 log: graceful shutdown failed: context deadline exceeded
 ## step 10b: the repaired service, the same lock and the same SIGTERM
 the process exited 5.0s after SIGTERM, status 0
-the caller got HTTP 503 after 0.805385s (curl exit 0)
+the caller got HTTP 503 after 0.806065s (curl exit 0)
 log: shutdown: readiness is now false 
 log: insert order timeout
 log: shutdown complete 
@@ -208,15 +211,15 @@ curl exit=0 lines=16 last: server stopping, reconnect
 
 ## step 10d: the memory the two containers of steps 2 to 10 used
 $ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' p20-01-pg p20-01-mq
-p20-01-pg: 29.44MiB / 15.61GiB
-p20-01-mq: 125.4MiB / 15.61GiB
+p20-01-pg: 30.03MiB / 15.61GiB
+p20-01-mq: 128.8MiB / 15.61GiB
 
 ## step 11: a kind cluster, restricted by default, and the image
 $ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
 kind load docker-image "$IMG" --name "$CLUSTER" >/dev/null && echo "image loaded"
 Creating cluster "p20-01-orders" ...
 Set kubectl context to "kind-p20-01-orders"
-Image: "p20-01/orders:dev" with ID "sha256:0fb5e863c2ea308cd6d212a8fcd496b92dc7a6c1ea783b59801f41ef21e755b6" not yet present on node "p20-01-orders-control-plane", loading...
+Image: "p20-01/orders:dev" with ID "sha256:d2fe6378ae8a5df87cf6c9e35f7d5bae280f21afcd5baae32a1dfa461ed5536f" not yet present on node "p20-01-orders-control-plane", loading...
 image loaded
 
 $ kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion
@@ -243,29 +246,29 @@ deployment "orders-consumer" successfully rolled out
 
 ## step 12: a rollout restart while 100 orders a second arrive
 # BROKEN=naive-shutdown: the listener closes the moment SIGTERM arrives
-run 1: sent=3999 201=3815 503=181 no_answer=3 goodput=95/s p50_ok=1ms p99_ok=596ms p99_all=584ms
-  Pod log lines kept: 4005, refusal reasons in them:  181 refused by the limiter/overloaded 
-run 2: sent=3999 201=3993 no_answer=6 goodput=100/s p50_ok=1ms p99_ok=5ms p99_all=5ms
-  Pod log lines kept: 3999, refusal reasons in them: none
-run 3: sent=3999 201=3991 no_answer=8 goodput=100/s p50_ok=1ms p99_ok=5ms p99_all=5ms
+run 1: sent=3999 201=3778 503=218 no_answer=3 goodput=94/s p50_ok=2ms p99_ok=574ms p99_all=553ms
+  Pod log lines kept: 4005, refusal reasons in them:  218 refused by the limiter/overloaded 
+run 2: sent=3999 201=3998 no_answer=1 goodput=100/s p50_ok=3ms p99_ok=7ms p99_all=7ms
+  Pod log lines kept: 4004, refusal reasons in them: none
+run 3: sent=3999 201=3991 no_answer=8 goodput=100/s p50_ok=2ms p99_ok=6ms p99_all=7ms
   Pod log lines kept: 3997, refusal reasons in them: none
 
 # repaired: 5s of drain delay, then Shutdown
-run 1: sent=3999 201=3999 goodput=100/s p50_ok=1ms p99_ok=4ms p99_all=4ms
+run 1: sent=3999 201=3999 goodput=100/s p50_ok=2ms p99_ok=6ms p99_all=6ms
   Pod log lines kept: 4007, refusal reasons in them: none
-run 2: sent=3999 201=3999 goodput=100/s p50_ok=1ms p99_ok=5ms p99_all=5ms
+run 2: sent=3999 201=3999 goodput=100/s p50_ok=2ms p99_ok=6ms p99_all=6ms
   Pod log lines kept: 4005, refusal reasons in them: none
-run 3: sent=3999 201=3999 goodput=100/s p50_ok=1ms p99_ok=4ms p99_all=4ms
+run 3: sent=3999 201=3999 goodput=100/s p50_ok=3ms p99_ok=6ms p99_all=6ms
   Pod log lines kept: 4005, refusal reasons in them: none
 
 ## step 13: one request through two services. The caller sends its own traceparent
 $ curl -s -H 'traceparent: 00-11111111111111111111111111111111-2222222222222222-01' -d '{"book_id":7,"qty":3}' http://127.0.0.1:8081/orders | tee order.json
-{"event":"published","order_id":23797}
+{"event":"published","order_id":23765}
 
 $ kubectl -n p20-01-app logs -l app=orders --tail=-1 | grep "$TID" | jq -c 'del(.time)'
 kubectl -n p20-01-app logs -l app=orders-consumer --tail=-1 | grep "$TID" | jq -c 'del(.time)'
-{"level":"INFO","msg":"order placed","order_id":23797,"event":"published","trace_id":"b1d4a2eb88af63bf7ac020e7016e292f"}
-{"level":"INFO","msg":"order event received","trace_id":"b1d4a2eb88af63bf7ac020e7016e292f"}
+{"level":"INFO","msg":"order placed","order_id":23765,"event":"published","trace_id":"81c3c1260f8c0c6082fcee1c910a446b"}
+{"level":"INFO","msg":"order event received","trace_id":"81c3c1260f8c0c6082fcee1c910a446b"}
 
 the trace from Tempo (service, span, kind, parent span; links show the caller's trace ID):
 orders  POST /orders  SERVER  parent=none  links=1
@@ -281,7 +284,7 @@ $ curl -s http://127.0.0.1:8081/books/7; curl -s http://127.0.0.1:8081/books/8; 
 {"id":7,"title":"book 7"}
 {"id":8,"title":"book 8"}
 http_request_duration_seconds_count{code="200",route="GET /books/{id}"} 2
-http_request_duration_seconds_count{code="201",route="POST /orders"} 1
+http_request_duration_seconds_count{code="201",route="POST /orders"} 2868
 
 ## step 14: deliberate: a Pod labelled like the load generator calls the Collector, which only the two services may reach
 $ kubectl -n p20-01-app logs job/probe
@@ -294,27 +297,27 @@ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' $(kind get nodes --
 docker exec p20-01-orders-control-plane crictl stats -o json | jq -r '[.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"]=="p20-01-app" and .memory.workingSetBytes.value != null) | {n: .attributes.metadata.name, p: .attributes.labels["io.kubernetes.pod.name"], m: (.memory.workingSetBytes.value|tonumber/1048576|floor)}] | (sort_by(.p)[] | "\(.p) \(.m)MiB"), "Pods of the lab: \(map(.m)|add)MiB"'
 cat /proc/pressure/memory
 0
-orders-5f954fd8b-4stqm 1/1 Running 0
-orders-5f954fd8b-g8npp 1/1 Running 0
-orders-consumer-6cd6d44d86-vqjwq 1/1 Running 0
-otel-collector-567c55f9d9-8rfnz 1/1 Running 0
-postgres-64d98cccfd-zjlxh 1/1 Running 0
-probe-nl6jn 0/1 Completed 0
-rabbitmq-56dc5f744c-9bn2f 1/1 Running 0
-tempo-5849474b96-ffb5j 1/1 Running 0
-p20-01-orders-control-plane: 1.073GiB / 15.61GiB
-orders-5f954fd8b-4stqm 8MiB
-orders-5f954fd8b-g8npp 5MiB
-orders-consumer-6cd6d44d86-vqjwq 7MiB
-otel-collector-567c55f9d9-8rfnz 68MiB
-postgres-64d98cccfd-zjlxh 34MiB
-rabbitmq-56dc5f744c-9bn2f 140MiB
-tempo-5849474b96-ffb5j 92MiB
-Pods of the lab: 354MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=214
-full avg10=0.00 avg60=0.00 avg300=0.00 total=29
+orders-8458d965b5-99vks 1/1 Running 0
+orders-8458d965b5-bb26h 1/1 Running 0
+orders-consumer-5bd886cbc8-2g48g 1/1 Running 0
+otel-collector-567c55f9d9-s25wh 1/1 Running 0
+postgres-64d98cccfd-p74tt 1/1 Running 0
+probe-8g42h 0/1 Completed 0
+rabbitmq-56dc5f744c-jx877 1/1 Running 0
+tempo-5849474b96-ffq7b 1/1 Running 0
+p20-01-orders-control-plane: 1.069GiB / 15.61GiB
+orders-8458d965b5-99vks 3MiB
+orders-8458d965b5-bb26h 8MiB
+orders-consumer-5bd886cbc8-2g48g 7MiB
+otel-collector-567c55f9d9-s25wh 69MiB
+postgres-64d98cccfd-p74tt 33MiB
+rabbitmq-56dc5f744c-jx877 140MiB
+tempo-5849474b96-ffq7b 93MiB
+Pods of the lab: 353MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=13
+full avg10=0.00 avg60=0.00 avg300=0.00 total=13
 
 $ kind delete cluster --name "$CLUSTER" >/dev/null 2>&1; kind get clusters
 No kind clusters found.
 
-lab finished after 917s
+lab finished after 989s

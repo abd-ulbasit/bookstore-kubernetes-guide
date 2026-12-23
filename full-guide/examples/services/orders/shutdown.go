@@ -67,7 +67,14 @@ func (s *server) serve(ctx context.Context, ln net.Listener) error {
 	if err != nil {
 		s.log.Warn("shutdown: cancelling requests still running")
 		cancelRequests()
-		err = errors.Join(err, srv.Close())
+		// Close only after the join below, so a cancelled request can still
+		// answer. The second Shutdown gives those answers time to be sent.
+		defer func() {
+			last, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_ = srv.Shutdown(last)
+			_ = srv.Close()
+		}()
 	}
 
 	s.mu.Lock()

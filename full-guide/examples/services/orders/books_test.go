@@ -51,6 +51,20 @@ func TestBookCacheCoalesces(t *testing.T) {
 	})
 }
 
+func TestJitter(t *testing.T) {
+	seen := map[time.Duration]bool{}
+	for range 100 {
+		d := jitter(time.Minute)
+		if d <= 48*time.Second || d > time.Minute {
+			t.Fatalf("jitter(1m) = %s", d)
+		}
+		seen[d] = true
+	}
+	if len(seen) < 2 {
+		t.Fatal("jitter returns one value, so entries would expire together")
+	}
+}
+
 // The trap of coalescing: without WithoutCancel, the first caller hanging up
 // would fail everyone who shares its load.
 func TestBookCacheFirstCallerGivesUp(t *testing.T) {

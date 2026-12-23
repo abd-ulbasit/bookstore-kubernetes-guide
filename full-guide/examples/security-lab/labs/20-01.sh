@@ -13,7 +13,8 @@
 # containers p20-01-pg and p20-01-mq, published on 127.0.0.1 only, the image
 # p20-01/orders:dev, and its own kind cluster p20-01-orders with namespace
 # p20-01-app (Pod Security restricted, default-deny NetworkPolicy). It touches
-# no other cluster and nothing reaches a cloud. Everything is removed on exit.
+# no other cluster and nothing reaches a cloud. Everything it created is removed
+# on exit; pulled images and the Docker build cache stay.
 #
 # The cluster is disposable: etcd runs with unsafe-no-fsync. Never set that on
 # a cluster whose data you need. Database, broker and trace queries are not
@@ -443,9 +444,15 @@ for s in postgres:5432 rabbitmq:5672 tempo:4317 otel-collector:4318 orders:8080;
 done
 
 # Each workload has its own ServiceAccount, none of them with any rights.
-for a in postgres rabbitmq tempo otel-collector orders orders-consumer load; do
+for a in postgres rabbitmq tempo otel-collector orders-consumer load; do
   kubectl -n $NS create serviceaccount "$a" >/dev/null
 done
+kubectl apply -f - >/dev/null <<'YAML' || fail "the orders ServiceAccount"
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: orders, namespace: p20-01-app}
+automountServiceAccountToken: false
+YAML
 cat >orders.yaml <<'YAML'
 apiVersion: apps/v1
 kind: Deployment
@@ -493,9 +500,12 @@ spec:
             limits: {memory: 256Mi}
           volumeMounts:
             - {name: ca, mountPath: /etc/otel, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
       volumes:
         - name: ca
           configMap: {name: ca}
+        - name: tmp
+          emptyDir: {}
 YAML
 # The consumer is the same image with one argument and no port or probe.
 kubectl create --dry-run=client -o json -f orders.yaml | jq '
@@ -588,6 +598,8 @@ spec:
           resources:
             requests: {cpu: 50m, memory: 32Mi}
             limits: {memory: 256Mi}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
 YAML
   kubectl apply -f load.yaml >/dev/null
 }
