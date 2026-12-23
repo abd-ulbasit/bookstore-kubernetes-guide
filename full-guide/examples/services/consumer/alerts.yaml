@@ -1,0 +1,18 @@
+groups:
+  - name: consumer
+    rules:
+      # The number a customer feels: how old is the oldest message still waiting.
+      - alert: ConsumerDelayHigh
+        expr: max by (partition) (consumer_delay_seconds) > 30
+        for: 30s
+        annotations:
+          summary: "partition {{ $labels.partition }} is more than 30 s behind"
+      # Silence from the exporter looks exactly like no lag.
+      - alert: LagNotMeasured
+        expr: up{job="lag"} == 0
+        for: 1m
+      # The first one, not a rate: each is a customer's order that did not happen.
+      - alert: DeadLetter
+        expr: sum by (class) (increase(consumer_dead_letters_total[10m])) > 0
+        annotations:
+          summary: "a message was dead-lettered, class {{ $labels.class }}"

@@ -1,0 +1,25 @@
+# promtool test rules alerts_test.yaml
+rule_files: [alerts.yaml]
+evaluation_interval: 15s
+tests:
+  - name: a counter that existed at zero fires on the first dead letter
+    interval: 15s
+    input_series:
+      - series: 'consumer_dead_letters_total{class="schema"}'
+        values: '0 0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 75s
+        alertname: DeadLetter
+        exp_alerts:
+          - exp_labels: { class: schema }
+            exp_annotations:
+              summary: "a message was dead-lettered, class schema"
+  - name: a counter born at one is missed, which is why the classes start at zero
+    interval: 15s
+    input_series:
+      - series: 'consumer_dead_letters_total{class="schema"}'
+        values: '_ _ _ 1 1 1'
+    alert_rule_test:
+      - eval_time: 75s
+        alertname: DeadLetter
+        exp_alerts: []
