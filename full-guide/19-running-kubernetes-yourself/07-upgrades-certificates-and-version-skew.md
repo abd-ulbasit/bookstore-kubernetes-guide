@@ -2382,6 +2382,32 @@ marked as one.
 The table covers only what this chapter could source. Read the changelog of
 every minor you cross, not only the rows above.
 
+> **Before you go to 1.38** (checked 2026-12-23). This lab stops at 1.37,
+> because no 1.38 kind node image exists yet. Check these before you upgrade a
+> real cluster:
+>
+> - **Env files.** The kubelet rejects an entry with `#` straight after a
+>   closing single quote, such as `KEY='value'#suffix`. Containers that use one
+>   may fail to start. Add a space before a comment, or put the `#` inside the
+>   quotes.
+> - **User namespace ID ranges.** If the `kubelet` user's range in
+>   `/etc/subuid` or `/etc/subgid` ends at or past 4294967295, the kubelet
+>   refuses to start. Reduce the count, and drain the node or delete Pods stuck
+>   in `ContainerCreating` as the changelog describes.
+> - **OIDC signing keys.** RSA keys larger than 4096 bits are rejected, so an
+>   issuer that uses one stops authenticating.
+> - **Removed feature gates.** Gates such as `NodeSwap`, `KubeletTracing` and
+>   `DynamicResourceAllocation` no longer exist. Take them out of
+>   `--feature-gates` and component config files. The features stay.
+> - **Swap.** Pods with Pod-level resources can lose swap on LimitedSwap nodes.
+>   See [19.01](01-kubelet-configuration-and-eviction.md#pod-level-resource-managers-beta-in-137-off-by-default).
+>
+> Sources: the
+> [1.38 changelog](https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG/CHANGELOG-1.38.md),
+> its ACTION REQUIRED entries, and the
+> [1.38 release post](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/).
+> None of this was run here.
+
 ## How it works under the hood
 
 **What `kubeadm upgrade apply` does.** The How it works section of the
