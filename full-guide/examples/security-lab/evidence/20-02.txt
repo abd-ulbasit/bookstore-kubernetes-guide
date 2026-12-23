@@ -1,0 +1,576 @@
+# Runner recording for 20-services-behind-the-platform/02-writes-that-stay-correct.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51434746105 (attempt 1)
+# Commit: 57df625b9273ffe4360d6d90fdb820347c0abaa3
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/20-02.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: PostgreSQL 16 in a locked-down container, two ordinary roles, the tables and the row policies
+$ sql postgres "SHOW server_version" "SHOW default_transaction_isolation" "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname IN ('postgres','stock_owner','stock_app') ORDER BY 1"
+ server_version 
+----------------
+ 16.16
+(1 row)
+
+ default_transaction_isolation 
+-------------------------------
+ read committed
+(1 row)
+
+   rolname   | rolsuper | rolbypassrls 
+-------------+----------+--------------
+ postgres    | t        | t
+ stock_app   | f        | f
+ stock_owner | f        | f
+(3 rows)
+
+
+## step 2: build. gofmt, go vet and staticcheck fail the build; the tests are built with the race detector
+$ docker run --rm --network none p20-02-build go version
+tests -- -test.count=1 -test.v | brief
+go version go1.27.5 linux/amd64
+--- PASS: TestOnlyAGoodTokenIsAccepted (0.01s)
+    cache_test.go:51: wrong answers: 0 of 120, one read each second
+--- PASS: TestSlowReaderDoesNotStoreAnOldValue (0.00s)
+--- PASS: TestCursorRoundTripAndRefusals (0.00s)
+--- PASS: TestRetryAfterALostAnswerStoresOneOrder (0.12s)
+--- PASS: TestKeyReusedForAnotherRequestIsRefused (0.11s)
+--- PASS: TestSameKeyAtTheSameMomentStoresOneOrder (0.27s)
+    --- PASS: TestSameKeyAtTheSameMomentStoresOneOrder/atomic (0.14s)
+    --- PASS: TestSameKeyAtTheSameMomentStoresOneOrder/serializable (0.13s)
+--- PASS: TestEachTenantHasItsOwnKeys (0.11s)
+--- PASS: TestRefusedOrderLeavesNoKey (0.11s)
+--- PASS: TestConnectionLostBeforeCommitLeavesNothing (0.14s)
+--- PASS: TestTwoBuyersOneCopy (0.53s)
+    --- PASS: TestTwoBuyersOneCopy/atomic (0.13s)
+    --- PASS: TestTwoBuyersOneCopy/forupdate (0.13s)
+    --- PASS: TestTwoBuyersOneCopy/version (0.14s)
+    --- PASS: TestTwoBuyersOneCopy/serializable (0.14s)
+--- PASS: TestOppositeOrdersDoNotDeadlock (0.14s)
+--- PASS: TestSideEffectHappensOncePerOrder (0.13s)
+--- PASS: TestOneOpenCartPerCustomer (0.10s)
+--- PASS: TestPagesDoNotRepeatOrSkip (0.13s)
+--- PASS: TestListQueryFiltersByTenant (0.12s)
+--- PASS: TestPolicyStopsAnUnfilteredQuery (0.10s)
+--- PASS: TestTenantDoesNotOutliveTheTransaction (0.10s)
+--- PASS: FuzzDecodeCursor (0.00s)
+    --- PASS: FuzzDecodeCursor/seed#0 (0.00s)
+    --- PASS: FuzzDecodeCursor/seed#1 (0.00s)
+    --- PASS: FuzzDecodeCursor/seed#2 (0.00s)
+PASS
+
+## step 3: twenty seconds of fuzzing on the cursor decoder
+$ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges p20-02-build go test -run '^$' -fuzz FuzzDecodeCursor -fuzztime 20s . 2>&1 | tail -4
+fuzz: elapsed: 18s, execs: 230580 (12279/sec), new interesting: 39 (total: 42)
+fuzz: elapsed: 20s, execs: 254798 (11526/sec), new interesting: 39 (total: 42)
+PASS
+ok      github.com/bookstore-platform/stock 20.121s
+
+## step 4: the contract. c is curl that prints the status, the headers and the body
+ONE='{"lines":[{"book_id":1,"qty":1}]}' TWO='{"lines":[{"book_id":2,"qty":1}]}' MANY='{"lines":[{"book_id":1,"qty":100}]}'; post URL KEY BODY sends one order with a token for tenant north
+$ post $S order-1 "$ONE"
+post $S order-1 "$ONE"
+post $S order-1 "$TWO"
+c -X POST $S/orders -H "Authorization: Bearer $NORTH" -d "$ONE"
+post $S order-2 "$MANY"
+post $S order-3 "$ONE" "$OLD"
+c -X POST $S/orders -H "Authorization: Bearer $NORTH" -H "Idempotency-Key: order-4" -d '{"lines":[{"book_id":1,"qty":1}],"tenant":"south"}'
+HTTP/1.1 201 Created
+Content-Type: application/json
+{"order_id":1}
+HTTP/1.1 201 Created
+Content-Type: application/json
+Idempotent-Replayed: true
+{"order_id":1}
+HTTP/1.1 422 Unprocessable Entity
+Content-Type: application/problem+json
+{"type":"https://bookstore.example/problems/key-reused","title":"The key was used for a different request","status":422,"detail":"Use a new key for a new request.","retryable":false}
+HTTP/1.1 400 Bad Request
+Content-Type: application/problem+json
+{"type":"https://bookstore.example/problems/key-required","title":"Idempotency-Key is required","status":400,"detail":"Send 1 to 128 visible characters, new for each new order.","retryable":false}
+HTTP/1.1 409 Conflict
+Content-Type: application/problem+json
+{"type":"https://bookstore.example/problems/out-of-stock","title":"Not enough copies","status":409,"detail":"Nothing was ordered.","retryable":false}
+HTTP/1.1 401 Unauthorized
+Content-Type: application/problem+json
+{"type":"https://bookstore.example/problems/unauthorized","title":"A valid token is required","status":401,"retryable":false}
+HTTP/1.1 400 Bad Request
+Content-Type: application/problem+json
+{"type":"https://bookstore.example/problems/bad-request","title":"The request is not valid","status":400,"detail":"Send one JSON object with the documented fields.","retryable":false}
+
+## step 5: the list and its cursor, then a change that looks compatible. Predict what a strict client does with a new field
+$ c "$S/orders?limit=2" -H "Authorization: Bearer $NORTH"
+NEXT=$(curl -s "$S/orders?limit=2" -H "Authorization: Bearer $NORTH" | sed -n 's/.*"next_cursor":"\([^"]*\)".*/\1/p'); echo "$NEXT" | base64 -d 2>/dev/null; echo
+c "$S/orders?limit=2&cursor=$NEXT" -H "Authorization: Bearer $NORTH"
+c "$S/orders?cursor=MS4x%27%20OR%201=1" -H "Authorization: Bearer $NORTH"
+curl -s "$S/orders?limit=1" -H "Authorization: Bearer $NORTH" | demo strict
+HTTP/1.1 200 OK
+Content-Type: application/json
+{"orders":[{"id":5,"customer":"ana","created_at":"2026-12-23T20:53:12.83725Z"},{"id":4,"customer":"ana","created_at":"2026-12-23T20:53:12.825256Z"}],"next_cursor":"MTc5ODA1OTE5MjgyNTI1Ni40"}
+1798059192825256.4
+HTTP/1.1 200 OK
+Content-Type: application/json
+{"orders":[{"id":3,"customer":"ana","created_at":"2026-12-23T20:53:12.813318Z"},{"id":1,"customer":"ana","created_at":"2026-12-23T20:53:12.728672Z"}]}
+HTTP/1.1 400 Bad Request
+Content-Type: application/problem+json
+{"type":"https://bookstore.example/problems/bad-cursor","title":"The cursor is not valid","status":400,"detail":"Send next_cursor exactly as it was received.","retryable":false}
+strict client: ok, orders: 1
+
+Deliberate: the server now adds a "currency" field to each order.
+$ curl -s "$S/orders?limit=1" -H "Authorization: Bearer $NORTH" | tee /dev/stderr | demo strict
+{"orders":[{"id":5,"customer":"ana","created_at":"2026-12-23T20:53:12.83725Z","currency":"EUR"}],"next_cursor":"MTc5ODA1OTE5MjgzNzI1MC41"}
+strict client: json: unknown field "currency"
+
+## step 6: a lost answer, no key. Deliberate: BREAK=no-key, and the proxy drops the first answer. Predict the order count
+$ post $P order-1 "$ONE"
+post $P order-1 "$ONE"
+counts
+curl: (52) Empty reply from server
+(curl exit 52)
+HTTP/1.1 201 Created
+Content-Type: application/json
+{"order_id":2}
+ orders | keys | stock_of_book_1 
+--------+------+-----------------
+      2 |    0 |               8
+(1 row)
+
+
+## step 7: the same two sends with the key honoured
+$ post $P order-1 "$ONE"
+post $P order-1 "$ONE"
+counts
+curl: (52) Empty reply from server
+(curl exit 52)
+HTTP/1.1 201 Created
+Content-Type: application/json
+Idempotent-Replayed: true
+{"order_id":1}
+ orders | keys | stock_of_book_1 
+--------+------+-----------------
+      1 |    1 |               9
+(1 row)
+
+
+## step 8: the process dies between the insert and the commit, then between the commit and the answer. Predict each count
+$ post $S order-1 "$ONE"
+docker inspect -f 'service exit code {{.State.ExitCode}}' p20-02-stock
+counts
+service
+post $S order-1 "$ONE"
+counts
+curl: (52) Empty reply from server
+(curl exit 52)
+service exit code 3
+ orders | keys | stock_of_book_1 
+--------+------+-----------------
+      0 |    0 |              10
+(1 row)
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+{"order_id":2}
+ orders | keys | stock_of_book_1 
+--------+------+-----------------
+      1 |    1 |               9
+(1 row)
+
+
+Deliberate: the key is written in its own transaction after the order (BREAK=key-outside-tx), and the process dies in between.
+$ post $S order-1 "$ONE"
+counts
+service BREAK=key-outside-tx
+post $S order-1 "$ONE"
+counts
+curl: (52) Empty reply from server
+(curl exit 52)
+ orders | keys | stock_of_book_1 
+--------+------+-----------------
+      1 |    0 |               9
+(1 row)
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+{"order_id":2}
+ orders | keys | stock_of_book_1 
+--------+------+-----------------
+      2 |    1 |               8
+(1 row)
+
+
+The same crash point with the key inside the transaction.
+$ post $S order-1 "$ONE"
+counts
+service
+post $S order-1 "$ONE"
+counts
+curl: (52) Empty reply from server
+(curl exit 52)
+ orders | keys | stock_of_book_1 
+--------+------+-----------------
+      1 |    1 |               9
+(1 row)
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+Idempotent-Replayed: true
+{"order_id":1}
+ orders | keys | stock_of_book_1 
+--------+------+-----------------
+      1 |    1 |               9
+(1 row)
+
+
+## step 9: how long keys are kept. Deliberate: the key is made 25 hours old, standing in for a day passing
+$ sql postgres "UPDATE idempotency_keys SET created_at = now() - interval '25 hours'" "DELETE FROM idempotency_keys WHERE created_at < now() - interval '24 hours'"
+post $S order-1 "$ONE"
+counts
+HTTP/1.1 201 Created
+Content-Type: application/json
+{"order_id":2}
+ orders | keys | stock_of_book_1 
+--------+------+-----------------
+      2 |    1 |               8
+(1 row)
+
+
+## step 10: two buyers, one copy, in a fixed order: one transaction stops after its read while the other runs
+Deliberate: BREAK=read-then-write. Predict how many of the two get the book.
+$ tests STOCK_BREAK=read-then-write -- -test.run 'TwoBuyers/atomic' -test.v | brief
+    db_test.go:263: sold 2 copies of a book with 1 in stock; answers 201 and 201
+--- FAIL: TestTwoBuyersOneCopy (0.14s)
+    --- FAIL: TestTwoBuyersOneCopy/atomic (0.14s)
+FAIL
+
+The four repairs, each in the same interleaving.
+$ tests -- -test.run 'TwoBuyers' -test.v | brief
+--- PASS: TestTwoBuyersOneCopy (0.53s)
+    --- PASS: TestTwoBuyersOneCopy/atomic (0.13s)
+    --- PASS: TestTwoBuyersOneCopy/forupdate (0.13s)
+    --- PASS: TestTwoBuyersOneCopy/version (0.13s)
+    --- PASS: TestTwoBuyersOneCopy/serializable (0.14s)
+PASS
+
+## step 11: two transactions, two rows, opposite order
+$ demo deadlock
+docker logs p20-02-db 2>&1 | grep -A1 'deadlock detected' | tail -2 | cut -c1-200
+T1 updates hardback: ok
+T2 updates paperback: ok
+T1 updates paperback: waiting for T2
+T2 updates hardback: ok
+T1 updates paperback: ERROR 40P01: deadlock detected
+DETAIL: Process 325 waits for ShareLock on transaction 953; blocked by process 326.
+Process 326 waits for ShareLock on transaction 952; blocked by process 325.
+T1 rolled back; a caller runs it again from the start
+T2 commit: ok
+2026-12-23 20:53:23.771 UTC [325] ERROR:  deadlock detected
+2026-12-23 20:53:23.771 UTC [325] DETAIL:  Process 325 waits for ShareLock on transaction 953; blocked by process 326.
+
+## step 12: the service locks books in id order. Deliberate: BREAK=lock-order takes them as the caller listed them
+$ tests STOCK_BREAK=lock-order -- -test.run OppositeOrders -test.v | brief
+tests -- -test.run OppositeOrders -test.v | brief
+    db_test.go:279: deadlocks 1, answers 201 and 201; want none, 201, 201
+--- FAIL: TestOppositeOrdersDoNotDeadlock (1.14s)
+FAIL
+--- PASS: TestOppositeOrdersDoNotDeadlock (0.14s)
+PASS
+
+## step 13: what each isolation level allows. Predict the nine outcomes before reading them
+$ demo isolation
+== 1. one transaction reads the same row twice
+read committed   T1 reads 10, T2 commits 9, T1 reads 9
+repeatable read  T1 reads 10, T2 commits 9, T1 reads 10
+serializable     T1 reads 10, T2 commits 9, T1 reads 10
+== 2. two transactions read 10, each takes one and writes the result
+read committed   T1 ok; T2 ok; sales committed 2, stock is 9
+repeatable read  T1 ok; T2 ERROR 40001: could not serialize access due to concurrent update; sales committed 1, stock is 9
+serializable     T1 ok; T2 ERROR 40001: could not serialize access due to concurrent update; sales committed 1, stock is 9
+== 3. rule: one edition stays on sale. Each sees two on sale and withdraws the other one's row
+read committed   T1 saw 2, commit ok; T2 saw 2, commit ok; on sale now 0
+repeatable read  T1 saw 2, commit ok; T2 saw 2, commit ok; on sale now 0
+serializable     T1 saw 2, commit ok; T2 saw 2, commit ERROR 40001: could not serialize access due to read/write dependencies among transactions; on sale now 1
+
+## step 14: 4000 orders under each repair, with retries counted
+STRATEGY=atomic
+$ load STRATEGY=$s
+sent 5133 requests for 4000 orders in 6 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
+orders stored 2259, orders the clients hold 2259, refused as out of stock 1741
+units: stock taken 3000, in order lines 3000, in answers held 3000
+violations: sold beyond the stock 0, lines without stock taken 0, lines no client knows of 0, requests with two answers 0
+AUDIT violations=0
+{"committed":2259,"notified":2259,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
+
+STRATEGY=forupdate
+$ load STRATEGY=$s
+sent 5133 requests for 4000 orders in 6 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
+orders stored 2259, orders the clients hold 2259, refused as out of stock 1741
+units: stock taken 3000, in order lines 3000, in answers held 3000
+violations: sold beyond the stock 0, lines without stock taken 0, lines no client knows of 0, requests with two answers 0
+AUDIT violations=0
+{"committed":2259,"notified":2259,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
+
+STRATEGY=version
+$ load STRATEGY=$s
+sent 5207 requests for 4000 orders in 8 s; answers lost on the way: 743; 5xx answers: 64; orders never answered: 0
+orders stored 2260, orders the clients hold 2260, refused as out of stock 1740
+units: stock taken 3000, in order lines 3000, in answers held 3000
+violations: sold beyond the stock 0, lines without stock taken 0, lines no client knows of 0, requests with two answers 0
+AUDIT violations=0
+{"committed":2260,"notified":2260,"retried_deadlock":0,"retried_serialization":0,"retried_version":3024}
+
+STRATEGY=serializable
+$ load STRATEGY=$s
+sent 5379 requests for 4000 orders in 11 s; answers lost on the way: 768; 5xx answers: 211; orders never answered: 0
+orders stored 2267, orders the clients hold 2267, refused as out of stock 1733
+units: stock taken 3000, in order lines 3000, in answers held 3000
+violations: sold beyond the stock 0, lines without stock taken 0, lines no client knows of 0, requests with two answers 0
+AUDIT violations=0
+{"committed":2267,"notified":2267,"retried_deadlock":0,"retried_serialization":5156,"retried_version":0}
+
+Deliberate: BREAK=notify-in-tx sends the confirmation inside the function that is retried.
+$ load STRATEGY=serializable BREAK=notify-in-tx | tail -1
+{"committed":2265,"notified":9606,"retried_deadlock":0,"retried_serialization":5057,"retried_version":0}
+
+## step 15: constraints as the last guard
+$ c -X POST $S/carts -H "Authorization: Bearer $NORTH"
+c -X POST $S/carts -H "Authorization: Bearer $NORTH"
+sql postgres "SELECT indexdef FROM pg_indexes WHERE indexname = 'one_open_cart'"
+sql postgres "UPDATE books SET stock = stock - 11 WHERE tenant = 'north' AND id = 1"
+HTTP/1.1 201 Created
+Content-Type: application/json
+{"cart_id":1}
+HTTP/1.1 409 Conflict
+Content-Type: application/problem+json
+{"type":"https://bookstore.example/problems/already-exists","title":"It already exists","status":409,"retryable":false}
+                                                    indexdef                                                    
+----------------------------------------------------------------------------------------------------------------
+ CREATE UNIQUE INDEX one_open_cart ON public.carts USING btree (tenant, customer) WHERE (status = 'open'::text)
+(1 row)
+
+ERROR:  23514: new row for relation "books" violates check constraint "stock_not_negative"
+DETAIL:  Failing row contains (north, 1, book 1, -1, 0).
+SCHEMA NAME:  public
+TABLE NAME:  books
+CONSTRAINT NAME:  stock_not_negative
+LOCATION:  ExecConstraints, execMain.c:2125
+
+## step 16: tenants. Deliberate: the list query forgets its tenant filter, and the row policy is off
+$ c "$S/orders" -H "Authorization: Bearer $NORTH"
+HTTP/1.1 200 OK
+Content-Type: application/json
+{"orders":[{"id":2,"customer":"bea","created_at":"2026-12-23T20:54:22.481413Z"},{"id":1,"customer":"ana","created_at":"2026-12-23T20:54:22.455892Z"}]}
+
+The policy is switched on again. The query still has no filter.
+$ sql stock_owner "ALTER TABLE orders ENABLE ROW LEVEL SECURITY"
+c "$S/orders" -H "Authorization: Bearer $NORTH"
+HTTP/1.1 200 OK
+Content-Type: application/json
+{"orders":[{"id":1,"customer":"ana","created_at":"2026-12-23T20:54:22.455892Z"}]}
+
+## step 17: one psql session stands in for one pooled connection. Predict the third count
+$ sql stock_app "SELECT count(*) AS no_tenant_set FROM orders" "SET app.tenant = 'north'" "SELECT count(*) AS first_request_north FROM orders" "SELECT count(*) AS next_request_set_nothing FROM orders"
+sql stock_app "BEGIN" "SELECT set_config('app.tenant', 'north', true)" "SELECT count(*) AS first_request_north FROM orders" "COMMIT" "SELECT count(*) AS next_request_set_nothing FROM orders"
+ no_tenant_set 
+---------------
+             0
+(1 row)
+
+ first_request_north 
+---------------------
+                   1
+(1 row)
+
+ next_request_set_nothing 
+--------------------------
+                        1
+(1 row)
+
+ set_config 
+------------
+ north
+(1 row)
+
+ first_request_north 
+---------------------
+                   1
+(1 row)
+
+ next_request_set_nothing 
+--------------------------
+                        0
+(1 row)
+
+
+## step 18: who the policy does not filter
+$ sql stock_owner "ALTER TABLE orders NO FORCE ROW LEVEL SECURITY" "SELECT count(*) AS owner_without_force FROM orders" "ALTER TABLE orders FORCE ROW LEVEL SECURITY" "SELECT count(*) AS owner_with_force FROM orders"
+sql postgres "SELECT count(*) AS superuser_with_force FROM orders"
+ owner_without_force 
+---------------------
+                   2
+(1 row)
+
+ owner_with_force 
+------------------
+                0
+(1 row)
+
+ superuser_with_force 
+----------------------
+                    2
+(1 row)
+
+
+## step 19: a reader stores what it loaded before a writer committed. Deliberate: first without the version check
+$ tests STOCK_BREAK=stale-cache -- -test.run SlowReader -test.v | brief
+tests -- -test.run SlowReader -test.v | brief
+    cache_test.go:51: wrong answers: 30 of 120, one read each second
+    cache_test.go:53: the cache answered with a sold copy for 30 seconds after the commit
+--- FAIL: TestSlowReaderDoesNotStoreAnOldValue (0.00s)
+FAIL
+    cache_test.go:51: wrong answers: 0 of 120, one read each second
+--- PASS: TestSlowReaderDoesNotStoreAnOldValue (0.00s)
+PASS
+
+## step 20: the proof. 4000 orders, 32 at a time, every 7th answer lost, every 10th request sent twice at once
+Deliberate: the broken build reads then writes and ignores the key. Predict: how many errors will it report?
+broken, run 1
+$ load BREAK=read-then-write,no-key
+sent 5133 requests for 4000 orders in 7 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
+orders stored 4051, orders the clients hold 3474, refused as out of stock 847
+units: stock taken 2849, in order lines 5294, in answers held 4553
+violations: sold beyond the stock 2294, lines without stock taken 2445, lines no client knows of 741, requests with two answers 321
+AUDIT violations=5801
+{"committed":4051,"notified":4051,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
+
+broken, run 2
+$ load BREAK=read-then-write,no-key
+sent 5133 requests for 4000 orders in 7 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
+orders stored 4118, orders the clients hold 3534, refused as out of stock 791
+units: stock taken 2876, in order lines 5396, in answers held 4627
+violations: sold beyond the stock 2396, lines without stock taken 2520, lines no client knows of 769, requests with two answers 325
+AUDIT violations=6010
+{"committed":4118,"notified":4118,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
+
+broken, run 3
+$ load BREAK=read-then-write,no-key
+sent 5133 requests for 4000 orders in 7 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
+orders stored 4060, orders the clients hold 3490, refused as out of stock 833
+units: stock taken 2855, in order lines 5309, in answers held 4569
+violations: sold beyond the stock 2309, lines without stock taken 2454, lines no client knows of 740, requests with two answers 323
+AUDIT violations=5826
+{"committed":4060,"notified":4060,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
+
+repaired, run 1
+$ load
+sent 5133 requests for 4000 orders in 6 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
+orders stored 2260, orders the clients hold 2260, refused as out of stock 1740
+units: stock taken 3000, in order lines 3000, in answers held 3000
+violations: sold beyond the stock 0, lines without stock taken 0, lines no client knows of 0, requests with two answers 0
+AUDIT violations=0
+{"committed":2260,"notified":2260,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
+
+repaired, run 2
+$ load
+sent 5133 requests for 4000 orders in 6 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
+orders stored 2258, orders the clients hold 2258, refused as out of stock 1742
+units: stock taken 3000, in order lines 3000, in answers held 3000
+violations: sold beyond the stock 0, lines without stock taken 0, lines no client knows of 0, requests with two answers 0
+AUDIT violations=0
+{"committed":2258,"notified":2258,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
+
+repaired, run 3
+$ load
+sent 5133 requests for 4000 orders in 6 s; answers lost on the way: 733; 5xx answers: 0; orders never answered: 0
+orders stored 2260, orders the clients hold 2260, refused as out of stock 1740
+units: stock taken 3000, in order lines 3000, in answers held 3000
+violations: sold beyond the stock 0, lines without stock taken 0, lines no client knows of 0, requests with two answers 0
+AUDIT violations=0
+{"committed":2260,"notified":2260,"retried_deadlock":0,"retried_serialization":0,"retried_version":0}
+
+## step 21: remove each repair once and run all tests three times. Deliberate failures: the count is how often each test failed
+$ echo "without: $f"; tests STOCK_BREAK=$f -- -test.count=3 -test.v | grep -E '^--- FAIL' | sed 's/ (.*//' | sort | uniq -c
+without: no-key
+      3 --- FAIL: TestKeyReusedForAnotherRequestIsRefused
+      3 --- FAIL: TestRetryAfterALostAnswerStoresOneOrder
+      3 --- FAIL: TestSameKeyAtTheSameMomentStoresOneOrder
+
+$ echo "without: $f"; tests STOCK_BREAK=$f -- -test.count=3 -test.v | grep -E '^--- FAIL' | sed 's/ (.*//' | sort | uniq -c
+without: key-outside-tx
+      3 --- FAIL: TestSameKeyAtTheSameMomentStoresOneOrder
+
+$ echo "without: $f"; tests STOCK_BREAK=$f -- -test.count=3 -test.v | grep -E '^--- FAIL' | sed 's/ (.*//' | sort | uniq -c
+without: read-then-write
+      3 --- FAIL: TestTwoBuyersOneCopy
+
+$ echo "without: $f"; tests STOCK_BREAK=$f -- -test.count=3 -test.v | grep -E '^--- FAIL' | sed 's/ (.*//' | sort | uniq -c
+without: lock-order
+      3 --- FAIL: TestOppositeOrdersDoNotDeadlock
+
+$ echo "without: $f"; tests STOCK_BREAK=$f -- -test.count=3 -test.v | grep -E '^--- FAIL' | sed 's/ (.*//' | sort | uniq -c
+without: notify-in-tx
+      3 --- FAIL: TestSideEffectHappensOncePerOrder
+
+$ echo "without: $f"; tests STOCK_BREAK=$f -- -test.count=3 -test.v | grep -E '^--- FAIL' | sed 's/ (.*//' | sort | uniq -c
+without: no-tenant-filter
+      3 --- FAIL: TestListQueryFiltersByTenant
+
+$ echo "without: $f"; tests STOCK_BREAK=$f -- -test.count=3 -test.v | grep -E '^--- FAIL' | sed 's/ (.*//' | sort | uniq -c
+without: session-tenant
+      3 --- FAIL: TestTenantDoesNotOutliveTheTransaction
+
+$ echo "without: $f"; tests STOCK_BREAK=$f -- -test.count=3 -test.v | grep -E '^--- FAIL' | sed 's/ (.*//' | sort | uniq -c
+without: stale-cache
+      3 --- FAIL: TestSlowReaderDoesNotStoreAnOldValue
+
+$ echo "without: $f"; tests STOCK_BREAK=$f -- -test.count=3 -test.v | grep -E '^--- FAIL' | sed 's/ (.*//' | sort | uniq -c
+without: no-rls
+      3 --- FAIL: TestPolicyStopsAnUnfilteredQuery
+
+And with every repair in place:
+$ tests -- -test.count=3 | tail -1
+PASS
+
+## step 22: rebuild it. A transfer between two warehouses: the check fails as shipped, then passes with the sealed answer
+$ bash "$SRC/rebuild/check.sh"; echo "exit=$?"
+bash "$SRC/rebuild/check.sh" "$work/answer"; echo "exit=$?"
+number of transactions actually processed: 1325/1600
+number of failed transactions: 275 (17.188%)
+number of serialization failures: 0 (0.000%)
+number of deadlock failures: 275 (17.188%)
+number of transactions retried: 387 (24.188%)
+calls that ran: 1325 of 1600; calls that failed: 275; requests applied twice: 0; stock rows that do not match the transfers: 5
+FAIL
+exit=1
+number of transactions actually processed: 1600/1600
+number of failed transactions: 0 (0.000%)
+number of serialization failures: 0 (0.000%)
+number of deadlock failures: 0 (0.000%)
+number of transactions retried: 0 (0.000%)
+calls that ran: 1600 of 1600; calls that failed: 0; requests applied twice: 0; stock rows that do not match the transfers: 0
+PASS
+exit=0
+
+## step 23: footprint
+$ docker stats --no-stream --format '{{.Name}} memory {{.MemUsage}}' p20-02-db p20-02-stock p20-02-proxy
+docker exec p20-02-db sh -c 'echo "peak of the database container, page cache included: $(($(cat /sys/fs/cgroup/memory.peak)/1048576)) MiB"'
+docker image ls --format '{{.Repository}} {{.Size}}' | grep -E '^(postgres|p20-02)'
+cat /proc/pressure/memory
+p20-02-db memory 98.5MiB / 1GiB
+p20-02-stock memory 1.773MiB / 512MiB
+p20-02-proxy memory 1.32MiB / 256MiB
+peak of the database container, page cache included: 363 MiB
+p20-02-stock 168MB
+p20-02-build 2.27GB
+postgres 435MB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+
+lab 20-02 finished after 419 seconds
