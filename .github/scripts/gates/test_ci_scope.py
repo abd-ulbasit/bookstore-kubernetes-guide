@@ -395,7 +395,9 @@ class WorkflowsAreCovered(unittest.TestCase):
                 continue
             with self.subTest(workflow=workflow):
                 scope = data["jobs"]["scope"]
-                self.assertEqual(scope["permissions"], {"contents": "read"})
+                # security-gates also reads the runs and the pull requests.
+                extra = {"actions": "read", "pull-requests": "read"} if workflow == "security-gates" else {}
+                self.assertEqual(scope["permissions"], {"contents": "read", **extra})
                 self.assertNotIn("if", scope)
                 outputs = set()
                 for key, value in cs.SCOPED.items():
