@@ -582,6 +582,30 @@ curl -s -K "$SEARCH_AUTH" "http://localhost:7700/indexes/books-acme-books/search
 # }
 ```
 
+**The source half, recorded.** The script
+[13-05-debezium.sh](../examples/security-lab/labs/13-05-debezium.sh)
+ran PostgreSQL 16, one Kafka 4.4.0 broker and one Debezium 3.8.0 Connect worker
+as containers on a GitHub-hosted runner
+([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51446903524),
+[transcript](../examples/security-lab/evidence/13-05.txt)).
+It used this chapter's topic rename and unwrap transforms, and it did not run
+Strimzi, the Meilisearch sink or the manifest above, which pins Debezium 2.6.2.
+The inserted row arrived in `books.cdc`, shown here as headers, key and value:
+
+<!-- gate: output -->
+
+```text
+books connector=RUNNING task=RUNNING
+__debezium.context.connectorLogicalName:books,__debezium.context.taskId:0,__debezium.context.connectorName:postgresql,__debezium.context.runId:01a2a4e6-8a5d-7ff8-aa78-a9001b5af3c0 {"id":"k8s-in-action"}  {"id":"k8s-in-action","title":"Kubernetes in Action","author":"Marko Luksa","price":"49.99","tenant_id":"acme-books"}
+books_pub|pgoutput|t
+```
+
+The script sets `plugin.name: pgoutput`. The manifest does not set
+`plugin.name`, and Debezium's
+[default is `decoderbufs`](https://debezium.io/documentation/reference/3.8/connectors/postgresql.html),
+a plug-in that has to be installed on the database server. Set it before you
+apply the manifest to a PostgreSQL that does not have that plug-in.
+
 ### 7. Deploy the v2 search service
 
 ```sh
