@@ -1437,7 +1437,9 @@ not change.
 
 As of 2026-12-23: in 1.38, topology-aware scheduling, the CompositePodGroup
 API and the Job integration are Beta. The gates and the `v1beta1` API group
-are still off by default, and General Availability is now aimed at 1.39
+are still off by default. General Availability for the Workload and PodGroup
+APIs and gang scheduling is now aimed at 1.39, with topology-aware scheduling
+and CompositePodGroup to follow later
 ([1.38 workload-aware scheduling post](https://kubernetes.io/blog/2026/12/17/kubernetes-v1-38-workload-aware-scheduling/),
 2026-12-17). The labs here run 1.37, because no 1.38 kind node image exists
 yet. The core
