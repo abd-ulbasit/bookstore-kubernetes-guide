@@ -3,6 +3,7 @@ package consumer
 import (
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 )
@@ -14,6 +15,19 @@ func header(r *kgo.Record, key string) string {
 		}
 	}
 	return ""
+}
+
+// distrust removes the origin.* and retry.* headers from a record that was not
+// read from the retry topic. This program writes them there for itself. On any
+// other topic they are input from whoever may write to it, who could otherwise
+// choose the topic a replay writes to.
+func distrust(r *kgo.Record, retryTopic string) {
+	if retryTopic != "" && r.Topic == retryTopic {
+		return
+	}
+	r.Headers = slices.DeleteFunc(r.Headers, func(h kgo.RecordHeader) bool {
+		return strings.HasPrefix(h.Key, "origin.") || strings.HasPrefix(h.Key, "retry.")
+	})
 }
 
 // origin is where the message first came from. A record that has been through

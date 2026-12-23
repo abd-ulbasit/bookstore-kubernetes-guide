@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -118,8 +119,9 @@ func run(ctx context.Context, command string, args []string) error {
 	case "replay":
 		rate := fs.Int("rate", 5, "letters a second")
 		dry := fs.Bool("dry-run", true, "only list what would be replayed")
+		sources := fs.String("sources", os.Getenv("REPLAY_SOURCES"), "topics a replay may write to, comma separated")
 		_ = fs.Parse(args)
-		return consumer.Replay(ctx, os.Stdout, brokers(), *dlq, *group+"-replay", *rate, *dry)
+		return consumer.Replay(ctx, os.Stdout, brokers(), *dlq, *group+"-replay", strings.Split(*sources, ","), *rate, *dry)
 	}
 	return errors.New("unknown command " + command)
 }

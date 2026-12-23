@@ -7,7 +7,8 @@ Chapter 20.07. The lab script `../../security-lab/labs/20-07.sh` runs all of it.
 - `errors.go`, `retry.go`, `deadletter.go`: temporary, bad or down; bounded
   attempts; what a dead letter carries.
 - `lag.go`, `replay.go`, `alerts.yaml`: lag in messages and seconds, measured
-  from outside; a rate-limited replay with a dry run; three alerts.
+  from outside; a rate-limited replay with a dry run
+  that writes only to the topics named in `-sources` or `REPLAY_SOURCES`; three alerts.
 - `event.go`, `schema/`, `testdata/`: the schema of each release and the
   compatibility tests.
 - `rebuild/`: delayed retry, the exercise. Run the lab with `LAB_KEEP=1`, edit a
