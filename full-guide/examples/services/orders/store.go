@@ -53,7 +53,7 @@ func (s *pgStore) do(ctx context.Context, name string, fn func(context.Context, 
 	ctx, span := tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attribute.String("db.system.name", "postgresql")))
 	defer func() {
-		if err != nil {
+		if err != nil && !errors.Is(err, errNotFound) {
 			// The class only: a driver's error text can quote row values.
 			span.SetStatus(codes.Error, errClass(err))
 		}

@@ -6,7 +6,7 @@
 > waits without a limit, and repairs them inside one process.
 
 **Estimated time:** about 45 min read, about 30 min hands-on (scripted, about
-16 min on the recorded runner)
+17 min on the recorded runner)
 **Prerequisites:** [Part 11 ch.02][r1]
 (steps 0b to 0e, for the Go basics), [Part 01 ch.02][r2],
 [Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md),
@@ -270,7 +270,9 @@ process that way. Return the error to `main` and let the deferred closes run.
 
 The lab checks the drain and the streams with a request stuck on a locked
 table, and with a 30 second stream stopped after 2 s. Both faults are
-deliberate. The cancel at 10 s and the join are covered by unit tests only.
+deliberate. The stuck request ends at its own query deadline. The cancel at
+10 s and the join of handlers are covered by a unit test only. No test covers
+the join of shared loads.
 
 ### Limits of the design
 
@@ -295,7 +297,8 @@ outside it.
   series for a path or an ID, because each new path or ID would create a new
   series.
 - A log line about a failure names an `errClass`, never the error's text, which
-  can quote a DSN, a URL with a password or row values.
+  can quote a DSN, a URL with a password or row values. The one exception is a
+  configuration error, whose message the service writes itself.
 - Client errors are generic. A caller never sees what the internal error said.
 
 ## Hands-on with the Bookstore
@@ -349,11 +352,11 @@ the result.
 **Memory.** These are measured figures, not estimates. No single peak was
 taken for the whole run. Each figure is a value observed at the point named.
 
-- Steps 2 to 10, the two containers: PostgreSQL 29 MiB, RabbitMQ 125 MiB.
-- The orders service: up to 75 MiB in the broken paused-database run of
+- Steps 2 to 10, the two containers: PostgreSQL 29 MiB, RabbitMQ 129 MiB.
+- The orders service: up to 76 MiB in the broken paused-database run of
   step 6.
-- The kind node: 1.069 GiB.
-- The Pods: 353 MiB working set at the end of the run.
+- The kind node: 1.07 GiB.
+- The Pods: 347 MiB working set at the end of the run.
 - Memory pressure: `some` and `full` averages of 0.00.
 - Not measured: the Go build and the race-detector tests.
 
@@ -422,7 +425,9 @@ The first gate is the test suite. Most limits have a test that fails when the
 limit stops working. The timeouts on the request, the publish, the status
 write and the shared book load have none, and neither do the stream's write
 deadline and stop signal. Nor do reading the body before taking a slot, or the
-new root trace. Read the test names as a list of what is checked:
+new root trace. No test covers the stream cap, the header timeout, the idle
+timeout, the header size limit or the join of shared book loads. Read the test
+names as a list of what is checked:
 
 - `TestLimiter` checks the admission limiter. It runs under
   `testing/synctest`, so the test can wait for goroutines to block without
@@ -437,8 +442,11 @@ new root trace. Read the test names as a list of what is checked:
   handshake and then stops answering.
 - `TestBookCacheCoalesces`, `TestJitter` and
   `TestBookCacheFirstCallerGivesUp` check the book cache.
-- `TestReadDeadlineDoesNotCancelTheRequest` checks that a read deadline ends
-  the read and nothing else. Section 2 explains why that matters.
+- `TestReadDeadlineDoesNotCancelTheRequest` checks that a handler which has
+  read its body is not cancelled when the read deadline's time passes. Section
+  2 explains why that matters.
+- `TestStatusIsRecordedAfterTheCallerLeaves` checks that the publish and the
+  status write survive the caller's cancellation.
 - `TestShutdownFinishesRequestsInFlight` and
   `TestShutdownCancelsStragglers` check the shutdown path.
 - The store tests, `TestStoreRoundTrip`, `TestStoreQueryDeadline` and
@@ -461,8 +469,13 @@ pinned at v0.8.2. The `-race` flag turns on the race detector, which
 reports a data race when two goroutines touch the same memory without
 synchronization.
 
+Here `$STATICCHECK` is `honnef.co/go/tools/cmd/staticcheck@v0.8.2`.
+
 ```bash
 gofmt -l . ; go vet ./... && echo "gofmt and vet: clean"
+go run "$STATICCHECK" ./... && echo "staticcheck: clean"
+go test -race -count=1 -v . 2>&1 | grep -E '^(=== RUN   Fuzz|--- |PASS|FAIL|ok)' | sed 's/ ([0-9.]*s)//'
+go test -run '^$' -fuzz FuzzDecodeOrder -fuzztime 20s . 2>&1 | tail -3
 ```
 
 <!-- gate: output -->
@@ -495,10 +508,10 @@ staticcheck: clean
 === RUN   FuzzDecodeOrder/seed#2
 --- PASS: FuzzDecodeOrder
 PASS
-ok      github.com/bookstore/services/orders    4.784s
-fuzz: elapsed: 21s, execs: 87426 (0/sec), new interesting: 182 (total: 185)
+ok      github.com/bookstore/services/orders    4.796s
+fuzz: elapsed: 21s, execs: 101243 (0/sec), new interesting: 189 (total: 192)
 PASS
-ok      github.com/bookstore/services/orders    21.063s
+ok      github.com/bookstore/services/orders    21.067s
 ```
 
 The `TestLeakOnPurpose` line says SKIP. That test is off in the normal run.
@@ -507,9 +520,9 @@ It runs only when `LEAK_ON_PURPOSE=1` is set, and step 3b sets it.
 **The fuzz run.** `FuzzDecodeOrder` runs for the time given with `-fuzztime`,
 here 20 seconds. The seed inputs run first, which the `seed#` lines show.
 Then the fuzzer mutates inputs and keeps the ones that reach new code. In
-the recorded run it made 87,426 executions, and it found 182 new
-interesting inputs, for a corpus of 185. The count of executions changes
-from run to run. Five recordings gave between 87,000 and 146,000 in 20
+the recorded run it made 101,243 executions, and it found 189 new
+interesting inputs, for a corpus of 192. The count of executions changes
+from run to run. Six recordings gave between 87,000 and 146,000 in 20
 seconds, so do not read a different number as a failure.
 
 **The vulnerability scan.** The last check in the gate is the module scan.
@@ -558,8 +571,8 @@ LEAK_ON_PURPOSE=1 go test -count=1 -run TestLeakOnPurpose . 2>&1 | grep -E 'leak
 ```
 leaked goroutines:
 goroutineleak profile: total 1
-#   0xc92fdd    github.com/bookstore/services/orders.TestLeakOnPurpose.func1+0x1d   <repo>/full-guide/examples/services/orders/leak_test.go:36
-FAIL    github.com/bookstore/services/orders    0.008s
+#   0xc9301d    github.com/bookstore/services/orders.TestLeakOnPurpose.func1+0x1d   <repo>/full-guide/examples/services/orders/leak_test.go:36
+FAIL    github.com/bookstore/services/orders    0.009s
 FAIL
 ```
 
@@ -648,12 +661,12 @@ keep the wrapper able to reach the connection. The wrapper needs an `Unwrap`
 method. Without it, `ResponseController` cannot reach the connection, and
 `SetReadDeadline` returns `ErrNotSupported`.
 
-The second is the handler's own work. A read deadline ends the read. It does
-not cancel the request's context, and it does not stop the handler's other
-work. The test `TestReadDeadlineDoesNotCancelTheRequest` checks this. A
-handler that has read its body can still run for a long time after the
-deadline has passed. The deadline bounds the read, and the handler has to
-bound the rest.
+The second is what happens when it fires. A deadline that expires while the
+body is still being read fails the read, and `net/http` then cancels the
+request's context. Once the body has been read to its end, the deadline no
+longer applies: a handler that runs past it is not cancelled.
+`TestReadDeadlineDoesNotCancelTheRequest` checks this second case. The
+deadline bounds the read, and the handler has to bound the rest.
 
 #### Step 4b: what a refused request is told
 
@@ -744,15 +757,15 @@ the limiter, with `BROKEN=no-deadline,no-admission`:
 
 <!-- gate: output -->
 ```
-run 1: peak goroutines=3225 peak resident=70MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.412s p99_ok=10.223s p99_all=10.223s
-run 2: peak goroutines=3225 peak resident=75MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.407s p99_ok=10.205s p99_all=10.205s
-run 3: peak goroutines=3225 peak resident=74MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.405s p99_ok=10.201s p99_all=10.201s
+run 1: peak goroutines=3224 peak resident=75MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.473s p99_ok=10.258s p99_all=10.258s
+run 2: peak goroutines=3224 peak resident=74MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.483s p99_ok=10.263s p99_all=10.263s
+run 3: peak goroutines=3224 peak resident=76MiB; sent=1599 201=1599 goodput=200/s p50_ok=6.645s p99_ok=10.413s p99_all=10.413s
 ```
 
 Every order returns 201 in the end. That is the trap. The requests wait for
 the database to come back, and all 1,599 of them succeed after the pause.
-While the database is down, the server holds 3225 goroutines and 70 to 75 MiB
-resident. The 99th percentile for a successful order is about 10.2 seconds.
+While the database is down, the server holds 3224 goroutines and 74 to 76 MiB
+resident. The 99th percentile for a successful order is 10.3 to 10.4 seconds.
 Every caller has waited through the outage, and the server has held every
 waiting request in memory for the whole of it.
 
@@ -761,17 +774,17 @@ limiter. It is `BROKEN=no-admission`:
 
 <!-- gate: output -->
 ```
-run 1: peak goroutines=111 peak resident=25MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=201ms
-run 2: peak goroutines=111 peak resident=26MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=201ms
-run 3: peak goroutines=111 peak resident=26MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=201ms
+run 1: peak goroutines=111 peak resident=26MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=202ms
+run 2: peak goroutines=111 peak resident=26MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=202ms
+run 3: peak goroutines=111 peak resident=25MiB; sent=1599 503=1599 goodput=0/s p50_ok=- p99_ok=- p99_all=202ms
 ```
 
 Every order now gets a 503 Service Unavailable. The server holds 111
-goroutines and 26 MiB. The 99th percentile for every call is 201 ms.
+goroutines and 26 MiB. The 99th percentile for every call is 202 ms.
 
 Say plainly what changed. The deadline does not make orders succeed. The
 database is still paused, and every order in this run was refused. The three
-time limits together make failure quick and bounded. The 201 ms is the 200 ms
+time limits together make failure quick and bounded. The 202 ms is the 200 ms
 pool wait: most requests never got a connection, so the query deadline applied
 to only a few. The lab does not separate the three. A caller with its own
 timeout would also bound the pile on the server, but the server cannot rely on
@@ -805,7 +818,7 @@ safe is the job of idempotency. Chapter 20.02 <!-- link-later: 20.02 -->
 covers it.
 
 **Reading the numbers.** Compare the two runs. The server with no limits
-keeps 3225 goroutines alive, and it answers every caller after the outage.
+keeps 3224 goroutines alive, and it answers every caller after the outage.
 The server with the deadlines and the pool wait keeps 111, and it answers
 every caller within about 200 ms with a
 refusal. Both are honest about the outage. Only
@@ -828,9 +841,9 @@ both versions:
 <!-- gate: output -->
 ```
 # dial-per-publish
-run 1: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=5ms p99_ok=6ms p99_all=6ms
-run 2: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=5ms p99_ok=7ms p99_all=7ms
-run 3: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=5ms p99_ok=7ms p99_all=7ms
+run 1: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=6ms p99_ok=9ms p99_all=9ms
+run 2: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=6ms p99_ok=8ms p99_all=8ms
+run 3: broker connections opened=249; sent=249 201=249 goodput=50/s p50_ok=6ms p99_ok=10ms p99_all=10ms
 ```
 
 The repaired version opens one connection and keeps one confirmed channel:
@@ -838,15 +851,15 @@ The repaired version opens one connection and keeps one confirmed channel:
 <!-- gate: output -->
 ```
 # repaired: one connection, publisher confirms
-run 1: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=3ms p99_all=3ms
+run 1: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=5ms p99_all=5ms
 run 2: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=4ms p99_all=4ms
-run 3: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=4ms p99_all=4ms
+run 3: broker connections opened=1; sent=249 201=249 goodput=50/s p50_ok=3ms p99_ok=6ms p99_all=6ms
 ```
 
 The connection count is the result to keep. 249 orders opened 249 connections
 with a dial for each publish, and 1 with the channel. The latency figures are
-small and they move between runs. Here dial-per-publish had a p99 of 6 to
-7 ms and the confirmed channel 3 to 4 ms, but another recording of this lab
+small and they move between runs. Here dial-per-publish had a p99 of 8 to
+10 ms and the confirmed channel 4 to 6 ms, but another recording of this lab
 had the confirmed channel slower at p99. The two are not the same work: the
 repaired version waits for the broker's confirm, and the faulty one does not
 ask for it.
@@ -904,17 +917,17 @@ grep '"publish order event"' server.log | tail -1 | jq -c 'del(.time)'
 ```
 {"event":"published","order_id":6302}
 {"event":"publish_failed","order_id":6303}
-after 0.002540s
+after 0.002518s
 6302|published
 6303|publish_failed
 {"event":"published","order_id":6304}
 broker connections opened since the service started: 3
 0
-{"level":"WARN","msg":"publish order event","order_id":6303,"error_class":"network","trace_id":"d6c55f25d7eb4301005ba2e552f2f751"}
+{"level":"WARN","msg":"publish order event","order_id":6303,"error_class":"network","trace_id":"2c75572cb76663ce7b7181a4e3994db3"}
 ```
 
 The first order (6302) is published. With the broker stopped, the second order
-(6303) is still stored. The answer comes back in under 2 ms with the event
+(6303) is still stored. The answer comes back in under 3 ms with the event
 `publish_failed`, and the row says so too. The order after the restart (6304)
 is published. `amqp_dials_total` is 3: it counts attempts to connect, a failed
 one included. The password
@@ -944,12 +957,12 @@ inserts a second. The lab then offers 320 orders a second, and every caller
 waits up to 1 second for an answer. `DB_WORK=50ms` adds the time to each
 statement, and publishing is turned off for this step.
 
-At 120 a second, the repaired service has a p99 of 56ms, so the baseline is
+At 120 a second, the repaired service has a p99 of 58ms, so the baseline is
 healthy:
 
 <!-- gate: output -->
 ```
-at 120 a second, repaired: sent=599 201=599 goodput=120/s p50_ok=51ms p99_ok=56ms p99_all=56ms
+at 120 a second, repaired: sent=599 201=599 goodput=120/s p50_ok=51ms p99_ok=58ms p99_all=58ms
 ```
 
 Three setups were run at 320 a second, three runs each. The ranges below are
@@ -957,18 +970,18 @@ the spread across those runs. A dash means the run did not report that count.
 
 | Setup | Goodput | p99 of 201s | 201s | 503s | No answer | Goroutines | Memory |
 |---|---|---|---|---|---|---|---|
-| No limiter, pool wait bounded only by the 3s deadline | 30/s | 987-989ms | 296 | - | 2903 | 666-668 | 41 MiB |
-| No limiter, at most 200ms waiting for a pool connection | 158-160/s | 251-252ms | 1585-1599 | 1600-1614 | - | 156-157 | 28-29 MiB |
-| Limiter: 8 in flight, 16 waiting up to 100ms | 158/s | 151-152ms | 1580-1583 | 1616-1619 | - | 60 | 25-26 MiB |
+| No limiter, pool wait bounded only by the 3s deadline | 29-30/s | 981-996ms | 289-296 | - | 2903-2910 | 668 | 41 MiB |
+| No limiter, at most 200ms waiting for a pool connection | 160-161/s | 251-252ms | 1598-1607 | 1592-1601 | - | 156-157 | 28 MiB |
+| Limiter: 8 in flight, 16 waiting up to 100ms | 159/s | 151-152ms | 1589 | 1610 | - | 60 | 25-26 MiB |
 
 The raw runs, copied from the lab, are below. The first setup:
 
 <!-- gate: output -->
 ```
 # no limiter, the pool wait bounded only by the 3s request deadline
-run 1: peak goroutines=667 peak resident=41MiB; sent=3199 201=296 no_answer=2903 goodput=30/s p50_ok=521ms p99_ok=987ms p99_all=1.003s
-run 2: peak goroutines=666 peak resident=41MiB; sent=3199 201=296 no_answer=2903 goodput=30/s p50_ok=523ms p99_ok=989ms p99_all=1.003s
-run 3: peak goroutines=668 peak resident=41MiB; sent=3199 201=296 no_answer=2903 goodput=30/s p50_ok=522ms p99_ok=989ms p99_all=1.003s
+run 1: peak goroutines=668 peak resident=41MiB; sent=3199 201=294 no_answer=2905 goodput=29/s p50_ok=531ms p99_ok=996ms p99_all=1.004s
+run 2: peak goroutines=668 peak resident=41MiB; sent=3199 201=296 no_answer=2903 goodput=30/s p50_ok=522ms p99_ok=991ms p99_all=1.004s
+run 3: peak goroutines=668 peak resident=41MiB; sent=3199 201=289 no_answer=2910 goodput=29/s p50_ok=528ms p99_ok=981ms p99_all=1.004s
 ```
 
 The second setup:
@@ -976,9 +989,9 @@ The second setup:
 <!-- gate: output -->
 ```
 # no limiter, at most 200ms waiting for a pool connection
-run 1: peak goroutines=156 peak resident=28MiB; sent=3199 201=1585 503=1614 goodput=158/s p50_ok=241ms p99_ok=252ms p99_all=251ms
-run 2: peak goroutines=157 peak resident=29MiB; sent=3199 201=1599 503=1600 goodput=160/s p50_ok=241ms p99_ok=252ms p99_all=251ms
-run 3: peak goroutines=157 peak resident=29MiB; sent=3199 201=1599 503=1600 goodput=160/s p50_ok=241ms p99_ok=251ms p99_all=251ms
+run 1: peak goroutines=157 peak resident=28MiB; sent=3199 201=1598 503=1601 goodput=160/s p50_ok=243ms p99_ok=252ms p99_all=251ms
+run 2: peak goroutines=156 peak resident=28MiB; sent=3199 201=1603 503=1596 goodput=160/s p50_ok=242ms p99_ok=251ms p99_all=251ms
+run 3: peak goroutines=157 peak resident=28MiB; sent=3199 201=1607 503=1592 goodput=161/s p50_ok=245ms p99_ok=252ms p99_all=251ms
 ```
 
 The third setup, with the limiter:
@@ -986,9 +999,9 @@ The third setup, with the limiter:
 <!-- gate: output -->
 ```
 # limiter: 8 in flight, 16 waiting 100ms, the rest refused at once
-run 1: peak goroutines=60 peak resident=25MiB; sent=3199 201=1580 503=1619 goodput=158/s p50_ok=141ms p99_ok=151ms p99_all=151ms
-run 2: peak goroutines=60 peak resident=26MiB; sent=3199 201=1583 503=1616 goodput=158/s p50_ok=141ms p99_ok=151ms p99_all=151ms
-run 3: peak goroutines=60 peak resident=26MiB; sent=3199 201=1582 503=1617 goodput=158/s p50_ok=141ms p99_ok=152ms p99_all=151ms
+run 1: peak goroutines=60 peak resident=25MiB; sent=3199 201=1589 503=1610 goodput=159/s p50_ok=144ms p99_ok=151ms p99_all=151ms
+run 2: peak goroutines=60 peak resident=25MiB; sent=3199 201=1589 503=1610 goodput=159/s p50_ok=142ms p99_ok=152ms p99_all=151ms
+run 3: peak goroutines=60 peak resident=26MiB; sent=3199 201=1589 503=1610 goodput=159/s p50_ok=141ms p99_ok=152ms p99_all=151ms
 ```
 
 Bounding the pool wait does most of the work. Once a request waits at most
@@ -1026,25 +1039,28 @@ callers could be refused, and the numbers would show the limit and not the
 coalescing. The first run also turns off coalescing, so its setting is
 `BROKEN=no-coalesce,no-pool-limit`.
 
+Both runs also set `DB_WORK=100ms`, so each query takes at least 100 ms. With
+8 connections, 200 queries run in 25 rounds, about 2.5 s.
+
 Without coalescing, all 200 queries run and the p99 is about 2.6 seconds:
 
 <!-- gate: output -->
 ```
 # BROKEN=no-coalesce,no-pool-limit
-run 1: queries=200; sent=200 200=200 p50_ok=1.337s p99_ok=2.558s p99_all=2.558s
-run 2: queries=200; sent=200 200=200 p50_ok=1.352s p99_ok=2.562s p99_all=2.562s
-run 3: queries=200; sent=200 200=200 p50_ok=1.336s p99_ok=2.551s p99_all=2.551s
+run 1: queries=200; sent=200 200=200 p50_ok=1.337s p99_ok=2.551s p99_all=2.551s
+run 2: queries=200; sent=200 200=200 p50_ok=1.354s p99_ok=2.574s p99_all=2.574s
+run 3: queries=200; sent=200 200=200 p50_ok=1.349s p99_ok=2.552s p99_all=2.552s
 ```
 
 With singleflight, one query runs, every caller gets its result, and the p99
-is 128 to 132ms:
+is 125 to 132ms:
 
 <!-- gate: output -->
 ```
 # BROKEN=no-pool-limit
-run 1: queries=1; sent=200 200=200 p50_ok=121ms p99_ok=129ms p99_all=129ms
-run 2: queries=1; sent=200 200=200 p50_ok=120ms p99_ok=128ms p99_all=128ms
-run 3: queries=1; sent=200 200=200 p50_ok=123ms p99_ok=132ms p99_all=132ms
+run 1: queries=1; sent=200 200=200 p50_ok=117ms p99_ok=125ms p99_all=125ms
+run 2: queries=1; sent=200 200=200 p50_ok=117ms p99_ok=129ms p99_all=129ms
+run 3: queries=1; sent=200 200=200 p50_ok=124ms p99_ok=132ms p99_all=132ms
 ```
 
 The `get` function in `books.go` calls singleflight's `DoChan` for the key.
@@ -1092,7 +1108,7 @@ Bookstore service gets SIGTERM first.
 <!-- gate: output -->
 ```
 the process exited 15.0s after SIGTERM, status 1
-the caller got HTTP 000 after 16.004019s (curl exit 52)
+the caller got HTTP 000 after 16.003960s (curl exit 52)
 log: graceful shutdown failed: context deadline exceeded
 ```
 
@@ -1107,7 +1123,7 @@ time limit, and answers the caller:
 <!-- gate: output -->
 ```
 the process exited 5.0s after SIGTERM, status 0
-the caller got HTTP 503 after 0.806065s (curl exit 0)
+the caller got HTTP 503 after 0.807058s (curl exit 0)
 log: shutdown: readiness is now false 
 log: insert order timeout
 log: shutdown complete 
@@ -1116,14 +1132,20 @@ log: shutdown complete
 The caller got a 503 after 0.8 seconds. The process exited 5.0 seconds after
 SIGTERM with status 0, and the log shows the shutdown from start to end.
 
+The two runs are not identical. The lock is held 22 s for the original and 8 s
+for the repaired service, and SIGTERM arrives 1 s and 0.3 s after the request.
+The 503 comes from the 800 ms query deadline, which fires during the drain. It
+would fire without a shutdown too, so this run shows that the request is
+bounded, not that Shutdown waited for it.
+
 Readiness alone is not enough. When a Pod is deleted, Kubernetes marks its
 terminating endpoints as not ready, as the [pod termination
 guide][pod-termination] describes. The Pod is still running, though, and the
 load balancer and kube-proxy need time to see that change. The repaired
 shutdown waits a short drain delay after readiness goes false. That delay
 covers propagation. The time budget has to fit. Kubernetes gives a Pod 30
-seconds by default, from the signal to SIGKILL, and a `preStop` sleep counts
-inside that. Keep the drain delay and the shutdown limit well under the grace
+seconds by default, counted from the start of termination to SIGKILL. A
+`preStop` sleep runs before SIGTERM and counts inside it. Keep the drain delay and the shutdown limit well under the grace
 period the Pod actually has. A `preStop` sleep is the other way to get the
 same delay. The lifecycle hooks are taught in [01.02][ch-0102], and the drain
 and disruption behaviour in [06.05][ch-0605].
@@ -1174,8 +1196,8 @@ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' p20-01-pg p20-01-mq
 
 <!-- gate: output -->
 ```
-p20-01-pg: 30.03MiB / 15.61GiB
-p20-01-mq: 128.8MiB / 15.61GiB
+p20-01-pg: 29.31MiB / 15.61GiB
+p20-01-mq: 128.7MiB / 15.61GiB
 ```
 
 ### Two bugs from public code
@@ -1218,18 +1240,20 @@ version on purpose, to show the failure.
 <!-- gate: output -->
 ```
 # BROKEN=naive-shutdown: the listener closes the moment SIGTERM arrives
-run 1: sent=3999 201=3778 503=218 no_answer=3 goodput=94/s p50_ok=2ms p99_ok=574ms p99_all=553ms
-  Pod log lines kept: 4005, refusal reasons in them:  218 refused by the limiter/overloaded 
-run 2: sent=3999 201=3998 no_answer=1 goodput=100/s p50_ok=3ms p99_ok=7ms p99_all=7ms
-  Pod log lines kept: 4004, refusal reasons in them: none
-run 3: sent=3999 201=3991 no_answer=8 goodput=100/s p50_ok=2ms p99_ok=6ms p99_all=7ms
-  Pod log lines kept: 3997, refusal reasons in them: none
+run 1: sent=3999 201=3945 503=50 no_answer=4 goodput=99/s p50_ok=2ms p99_ok=224ms p99_all=224ms
+  Pod log lines kept: 4004, refusal reasons in them:  50 refused by the limiter/overloaded 
+run 2: sent=3999 201=3995 no_answer=4 goodput=100/s p50_ok=2ms p99_ok=7ms p99_all=7ms
+  Pod log lines kept: 4001, refusal reasons in them: none
+run 3: sent=3999 201=3601 503=398 goodput=90/s p50_ok=2ms p99_ok=14ms p99_all=3.666s
+  Pod log lines kept: 4005, refusal reasons in them:  398 refused by the limiter/overloaded
 ```
 
-Run 1 of the naive shutdown also answered 218 requests with 503. The Pod logs
-hold 218 refusals with the message `refused by the limiter` and the error
-class `overloaded`: all 218 came from the in-flight limiter. The recording
-does not show why it was full, so this chapter gives no cause.
+Runs 1 and 2 each left 4 requests without an answer, and run 3 left none. Runs
+1 and 3 also answered requests with 503: 50 in run 1 and 398 in run 3. The Pod
+logs hold the same numbers of refusals, with the message
+`refused by the limiter` and the error class `overloaded`, so every one of
+those 503s came from the in-flight limiter. The recording does not show why it
+was full, so this chapter gives no cause.
 
 The repaired shutdown waits 5 seconds, then calls `Shutdown`. Section 8 says
 why the delay is there.
@@ -1237,11 +1261,11 @@ why the delay is there.
 <!-- gate: output -->
 ```
 # repaired: 5s of drain delay, then Shutdown
-run 1: sent=3999 201=3999 goodput=100/s p50_ok=2ms p99_ok=6ms p99_all=6ms
-  Pod log lines kept: 4007, refusal reasons in them: none
-run 2: sent=3999 201=3999 goodput=100/s p50_ok=2ms p99_ok=6ms p99_all=6ms
+run 1: sent=3999 201=3999 goodput=100/s p50_ok=2ms p99_ok=8ms p99_all=8ms
+  Pod log lines kept: 4008, refusal reasons in them: none
+run 2: sent=3999 201=3999 goodput=100/s p50_ok=2ms p99_ok=8ms p99_all=8ms
   Pod log lines kept: 4005, refusal reasons in them: none
-run 3: sent=3999 201=3999 goodput=100/s p50_ok=3ms p99_ok=6ms p99_all=6ms
+run 3: sent=3999 201=3999 goodput=100/s p50_ok=2ms p99_ok=9ms p99_all=9ms
   Pod log lines kept: 4005, refusal reasons in them: none
 ```
 
@@ -1269,7 +1293,7 @@ curl -s -H 'traceparent: 00-11111111111111111111111111111111-2222222222222222-01
 
 <!-- gate: output -->
 ```
-{"event":"published","order_id":23765}
+{"event":"published","order_id":23539}
 ```
 
 ```bash
@@ -1279,8 +1303,8 @@ kubectl -n p20-01-app logs -l app=orders-consumer --tail=-1 | grep "$TID" | jq -
 
 <!-- gate: output -->
 ```
-{"level":"INFO","msg":"order placed","order_id":23765,"event":"published","trace_id":"81c3c1260f8c0c6082fcee1c910a446b"}
-{"level":"INFO","msg":"order event received","trace_id":"81c3c1260f8c0c6082fcee1c910a446b"}
+{"level":"INFO","msg":"order placed","order_id":23539,"event":"published","trace_id":"0ed7cb5b2e2fb728d4c76dfce3018918"}
+{"level":"INFO","msg":"order event received","trace_id":"0ed7cb5b2e2fb728d4c76dfce3018918"}
 ```
 
 `TID` is the trace ID that the script reads from the "order placed" line. Both
@@ -1321,7 +1345,7 @@ curl -s http://127.0.0.1:8081/books/7; curl -s http://127.0.0.1:8081/books/8; cu
 {"id":7,"title":"book 7"}
 {"id":8,"title":"book 8"}
 http_request_duration_seconds_count{code="200",route="GET /books/{id}"} 2
-http_request_duration_seconds_count{code="201",route="POST /orders"} 2868
+http_request_duration_seconds_count{code="201",route="POST /orders"} 2976
 ```
 
 `/books/7` and `/books/8` both land in `GET /books/{id}`. A path label would
@@ -1551,7 +1575,7 @@ kubectl -n p20-01-app logs job/probe
 
 <!-- gate: output -->
 ```
-sent=1 no_answer=1 p50_ok=- p99_ok=- p99_all=3.002s
+sent=1 no_answer=1 p50_ok=- p99_ok=- p99_all=3.003s
 ```
 
 The probe got no answer within its 3 seconds, which is what a dropped
@@ -1572,33 +1596,33 @@ cat /proc/pressure/memory
 <!-- gate: output -->
 ```
 0
-orders-8458d965b5-99vks 1/1 Running 0
-orders-8458d965b5-bb26h 1/1 Running 0
-orders-consumer-5bd886cbc8-2g48g 1/1 Running 0
-otel-collector-567c55f9d9-s25wh 1/1 Running 0
-postgres-64d98cccfd-p74tt 1/1 Running 0
-probe-8g42h 0/1 Completed 0
-rabbitmq-56dc5f744c-jx877 1/1 Running 0
-tempo-5849474b96-ffq7b 1/1 Running 0
-p20-01-orders-control-plane: 1.069GiB / 15.61GiB
-orders-8458d965b5-99vks 3MiB
-orders-8458d965b5-bb26h 8MiB
-orders-consumer-5bd886cbc8-2g48g 7MiB
-otel-collector-567c55f9d9-s25wh 69MiB
-postgres-64d98cccfd-p74tt 33MiB
-rabbitmq-56dc5f744c-jx877 140MiB
-tempo-5849474b96-ffq7b 93MiB
-Pods of the lab: 353MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=13
-full avg10=0.00 avg60=0.00 avg300=0.00 total=13
+orders-consumer-5bd886cbc8-k7fht 1/1 Running 0
+orders-dbccc6f8-67sm8 1/1 Running 0
+orders-dbccc6f8-rrfj2 1/1 Running 0
+otel-collector-567c55f9d9-pzh72 1/1 Running 0
+postgres-64d98cccfd-kk787 1/1 Running 0
+probe-s8dnp 0/1 Completed 0
+rabbitmq-56dc5f744c-m4pbz 1/1 Running 0
+tempo-5849474b96-d69ps 1/1 Running 0
+p20-01-orders-control-plane: 1.07GiB / 15.61GiB
+orders-consumer-5bd886cbc8-k7fht 7MiB
+orders-dbccc6f8-67sm8 3MiB
+orders-dbccc6f8-rrfj2 7MiB
+otel-collector-567c55f9d9-pzh72 68MiB
+postgres-64d98cccfd-kk787 33MiB
+rabbitmq-56dc5f744c-m4pbz 140MiB
+tempo-5849474b96-d69ps 89MiB
+Pods of the lab: 347MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=20
+full avg10=0.00 avg60=0.00 avg300=0.00 total=20
 ```
 
-The seven running Pods use 353 MiB together. The kind node uses 1.069 GiB of
+The seven running Pods use 347 MiB together. The kind node uses 1.07 GiB of
 the 15.61 GiB Docker reports, and memory pressure averages are zero. This is
 one run on one hosted runner, not a capacity claim. The orders service itself
-peaked at 75 MiB, in step 6 with no deadlines.
+peaked at 76 MiB, in step 6 with no deadlines.
 
-The cleanup deletes the kind cluster. The lab took 989 seconds.
+The cleanup deletes the kind cluster. The lab took 1015 seconds.
 
 ```bash
 kind delete cluster --name "$CLUSTER" >/dev/null 2>&1; kind get clusters
@@ -1608,7 +1632,7 @@ kind delete cluster --name "$CLUSTER" >/dev/null 2>&1; kind get clusters
 ```
 No kind clusters found.
 # ...
-lab finished after 989s
+lab finished after 1015s
 ```
 
 ## Cited, not run
@@ -1709,7 +1733,7 @@ a queue. A closed-loop client waits for each reply and hides it.
 
 ## Test your understanding
 
-1. Run 1 of the naive shutdown answered 218 requests with 503. What refused
+1. Run 3 of the naive shutdown answered 398 requests with 503. What refused
    them, and what does the log not tell you?
 
    Answer: The in-flight limiter (`error_class` is `overloaded`). The log does
@@ -1773,7 +1797,7 @@ order in PostgreSQL and publishes one event. It passes when:
 [setwrite]: https://pkg.go.dev/net/http#ResponseController.SetWriteDeadline
 [public-endpoint]: https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp#WithPublicEndpointFn
 [msg-spans]: https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51429834168
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51440027729
 [c1502]: ../15-day-to-day-production-ops/02-application-cicd-pipelines.md
 [c1102]: ../11-advanced-production-patterns/02-operator-development.md
 [rfc408]: https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.9
