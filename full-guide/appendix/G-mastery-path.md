@@ -848,9 +848,9 @@ The role routes, by the same formula:
 - Distributed systems on Kubernetes: 38 chapters, 67,200 lines, 37 labs, about
   229.0 hours.
 
-The gauntlet is counted apart. The 38 scenarios of the first nine packs have
-time boxes that add up to 715 minutes, and the two training scenarios add 45
-more. Each of the 5 packs (core, gpu, data, delivery and training) needs about
+The gauntlet is counted apart. The 38 scenarios of the core, gpu, data and
+delivery packs have time boxes that add up to 715 minutes, and the two training
+scenarios add 45 more. Each of the 5 packs (core, gpu, data, delivery and training) needs about
 15 minutes to build its cluster, which is 75 minutes. The estimate is (715 +
 45 + 75) / 60, or about 13.9 hours. It is an estimate of the time boxes, not
 of how long you will take. Design reviews are not counted.
@@ -2818,8 +2818,9 @@ notices the file, so no restart is needed.
 **Taught in.** [19.05: Control-plane failure drills, Fault
 1][c19.05-fault-1-a-typo-in-the].
 
-**What check tests.** That `/readyz` answers `ok` and both nodes are Ready
-within 60 seconds of the fix.
+**What check tests.** That the manifest holds `--allow-privileged=true`, that
+`/readyz` answers `ok` and that both nodes are Ready. It waits up to 90 seconds
+for the last two.
 
 </details>
 
@@ -2925,20 +2926,26 @@ image pulls, and the kernel refuses to run the binary.
 **How to find it.** The Events show Pulled, Created, Started, then BackOff.
 `kubectl logs` prints `exec /bin/sleep: exec format error`. Compare the node's
 architecture, read with `kubectl get node NAME -o
-jsonpath='{.status.nodeInfo.architecture}'`, against the platforms of the
-image, read with `docker buildx imagetools inspect IMAGE`.
+jsonpath='{.status.nodeInfo.architecture}'`, against the platform of the
+image, read with `docker buildx imagetools inspect IMAGE --format '{{json
+.Image}}'`. Without `--format`, the command names no platform for a
+single-platform digest.
 
 **The fix.** Give the Pod an image that has a manifest for the node's
 platform. Pin the multi-arch index digest, which lists each platform, instead
-of one platform's digest. The chapter gives this fix in prose.
+of one platform's digest. `kubectl set image` does it in the same Pod, and
+deleting the Pod and creating it again also works.
 
 **Taught in.** [19.03: The Pod start path, the container runtime and node
 debugging, exec format
-error][c19.03-exec-format-error-the].
-The lab ran neither read command nor the fix, so this is a partly taught fix.
+error][c19.03-exec-format-error-the] shows the failure. [Reading a digest's
+architecture, and the fix][c19.03-reading-a-digests-arch], steps 13b to 13d,
+reads the platform of a digest and runs the `kubectl set image` fix. Fully
+taught.
 
-**What check tests.** That the Pod is Running and Ready, and that its restart
-count stays at 0 for 30 seconds.
+**What check tests.** That the Pod's image is no longer the wrong one, that the
+Pod is Ready, and that its restart count does not grow for 20 seconds. The
+count does not have to be 0, so the fix in the same Pod passes.
 
 </details>
 
@@ -3199,8 +3206,8 @@ STORAGECLASS column. `kubectl describe pvc data -n g-s16` shows the event
 `ProvisioningFailed` with `storageclass.storage.k8s.io "fast-ssd" not found`.
 `kubectl get storageclass` lists the classes that exist.
 
-**The fix.** A claim's `storageClassName` cannot be changed, so you have two
-choices. Create a class named `fast-ssd`, or delete the Pod and the claim and
+**The fix.** A claim's `storageClassName` cannot be changed once it is set, so
+you have two choices. Create a class named `fast-ssd`, or delete the Pod and the claim and
 recreate both with `standard`. The recording creates `fast-ssd` as a copy of
 `standard`: provisioner `rancher.io/local-path`, `WaitForFirstConsumer`,
 reclaim policy `Delete`.
@@ -3210,12 +3217,12 @@ storage
 failures][c03.06-12-pending-claims-no-c],
 section 12, and its triage table in [Reading a stuck
 claim][c03.06-reading-a-stuck-claim].
-The chapter shows the event and the fix of creating the class. [03.04
-Persistent
+The chapter shows the event and the fix of creating the class. Its part [A
+claim's class cannot be changed][c03.06-a-claims-class-cannot] shows the API
+server refusing the edit, then the claim deleted and created again with a class
+that exists. [03.04 Persistent
 storage][c03.04-how-it-works-under-the]
-says binding needs a matching `storageClassName`. This is partly taught: no
-chapter says the field cannot be changed, and the recreate path is not in the
-chapter. The answer adds both.
+says binding needs a matching `storageClassName`. Fully taught.
 
 **What check tests.** The claim must be Bound and the Pod must be Ready.
 Either fix passes.
@@ -3397,8 +3404,9 @@ maintenance, failure and
 replacement][c19.04-when-a-drain-will-not]
 covers drains that will not finish. Fully taught.
 
-**What check tests.** The budget allows a disruption, and the worker is
-schedulable. Run `check` before you drain again. On this one-worker cluster a
+**What check tests.** The budget allows a disruption, the worker is
+schedulable, and `web` has three ready replicas. Run `check` before you drain
+again. On this one-worker cluster a
 drain after the fix evicts a Pod that cannot reschedule, and the budget falls
 back to 0.
 
@@ -3476,15 +3484,17 @@ kubectl get workloads.kueue.x-k8s.io -n g-s25 -o jsonpath='{.items[0].status.con
 kubectl get clusterqueue g-s25-cq -o jsonpath='{range .spec.resourceGroups[0].flavors[0].resources[*]}{.name}{" nominalQuota "}{.nominalQuota}{"\n"}{end}'
 ```
 
-**The fix.** Set the cpu `nominalQuota` back to 4, or ask for less in the
-JobSet. Kueue then admits the whole gang, and its Pods start together.
+**The fix.** Set the cpu `nominalQuota` back to 4. Kueue then admits the whole
+gang, and its Pods start together. The gang asks for 500m in all, so a smaller
+quota of at least 500m also passes `check`.
 
 **Taught in.** [12.03, section 3][ref2] sets the quota to 0, shows the empty
 RESERVED IN column and restores it. [12.16, Part 1][ref3] shows the same kind
 of QuotaReserved message for a GPU flavor.
 
-**What check tests.** That the JobSet completes within 240 seconds and that
-its Workload was admitted.
+**What check tests.** That the ClusterQueue has at least 500m of cpu quota,
+that the Workload was admitted, and that the JobSet completes within 240
+seconds.
 
 </details>
 
@@ -3510,9 +3520,11 @@ meets, for example a memory threshold of 80Gi or less. Then delete the Pod and
 create it again so that it uses the new template.
 
 **Taught in.** [12.02, section 6f][ref4] builds this fault on one node with
-eight devices and gives the order of checks. It does not show the corrected
-template. The CEL selectors on device attributes are in [12.11, Step
-14][ref6].
+eight devices and gives the order of checks. Its part [Correct the template
+and recreate the Pod][c12.02-correct-the-template] shows that neither the
+template nor the Pod can be edited in place, then applies a corrected template
+and recreates the Pod. The CEL selectors on device attributes are in [12.11,
+Step 14][ref6]. Fully taught.
 
 **What check tests.** That a Pod from a claim template is Ready and that its
 claim is allocated and reserved.
@@ -3544,8 +3556,8 @@ the Failed Pod that stays Failed until it is deleted, and the Pending result
 for a Pod without `nodeName`. The chapter shows the delete as cleanup, so the
 recreate step is implied.
 
-**What check tests.** That allocatable matches the plugin's device count and
-that a recreated GPU Pod is Running.
+**What check tests.** That allocatable matches the plugin's device count, that
+a recreated GPU Pod is Running, and that no Failed Pod is left in `g-s27`.
 
 </details>
 
@@ -3693,9 +3705,11 @@ kubectl -n g-s32 exec db-1 -c postgres -- psql -d app -tAqc "SELECT failed_count
 docker network inspect kind -f '{{range .Containers}}{{.Name}}{{"\n"}}{{end}}'
 ```
 
-The plugin sidecar log also says `Could not connect to the endpoint URL`.
-[08.07][c08.07] does not show that log, so read it as an extra step: `kubectl
--n g-s32 logs db-1 -c plugin-barman-cloud`.
+The plugin sidecar log gives the reason. Read it with `kubectl -n g-s32 logs
+db-1 -c plugin-barman-cloud`. Here it says `Could not connect to the endpoint
+URL`, so the store cannot be reached. An `AccessDenied` in the same log means
+that the store answers and refuses the request, for example because the key is
+wrong.
 
 **The fix.** Connect the store to the `kind` network at the address its
 NetworkPolicy allows. Then switch WAL and read the counters again after a
@@ -3712,6 +3726,8 @@ Connecting it without `--ip` is not enough. The recorded run did that, and
 
 **Taught in.** [08.07, step 16b][s9-02], which breaks archiving with `docker
 network disconnect` and restores it with `docker network connect --ip`.
+[Steps 16c to 16i][c08.07-steps-16c-to-16i] read the sidecar log for the other
+cause, a wrong key in the backup Secret, and recover without a restart.
 
 **What check tests.** The object store is on the `kind` network, the last
 archive is newer than the last failure, and the Cluster reports
@@ -3748,8 +3764,10 @@ On Helm 4 use `--rollback-on-failure` in place of `--atomic`. Do not roll back
 to the failed revision: it carries the bad tag.
 
 **Taught in.** [07.01, section 4][s9-03] shows the failed revision in prose,
-the `--atomic` case and a rollback to revision 1 with `--wait`. The step that
-reads `helm history` to choose the revision is this answer's addition.
+the `--atomic` case and a rollback to revision 1 with `--wait`. [Section
+4a][c07.01-4a-a-release-stuck] reads `helm history` before it rolls back. Its
+fault is a different one: the Helm process was killed, and the newest revision
+says `pending-upgrade`, not `failed`.
 
 **What check tests.** The newest revision is deployed, the Deployment finishes
 its rollout, and it runs the good image reference.
@@ -3893,7 +3911,8 @@ kubectl -n g-s37-argocd get application g-s37-web -o jsonpath='{.spec.destinatio
 ```
 
 **The fix.** Point the destination back at the namespace the project allows.
-Then ask Argo CD to look now, rather than wait for its three minute poll:
+Then ask Argo CD to look now, rather than wait for its next poll, which can
+take three minutes:
 
 ```bash
 kubectl -n g-s37-argocd patch application g-s37-web --type merge -p '{"spec":{"destination":{"namespace":"g-s37-apps"}}}'
@@ -3905,8 +3924,10 @@ Do not widen the project's destinations. That undoes the tenant fence, and
 
 **Taught in.** Partly. [07.04, section 4][s9-11] records the
 `InvalidSpecError` message for a `kube-system` destination and says that
-destinations are one namespace. The guide does not show the patch. The patch
-and the refresh are this answer's addition.
+destinations are one namespace. [Section 7a][c07.04-7a-a-sync-that-fails] uses
+the refresh annotation, with the value `hard`. The guide does not show the
+patch, which is this answer's addition. Section 7a also teaches a different
+fault: a sync that starts and then fails.
 
 **What check tests.** The Application has no `InvalidSpecError` condition, and
 the project still allows only `g-s37-apps`. The sync status prints as
@@ -4209,6 +4230,7 @@ only just under the alert line does not count as fixed.
 [ref2]: ../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md#3-the-gang-scheduled-2-worker-training-jobset-cpu-on-kind
 [ref3]: ../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md#part-1-cohorts-borrowing-and-the-preemption-policies
 [ref4]: ../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md#6f-a-claim-that-cannot-be-allocated-stays-pending
+[c12.02-correct-the-template]: ../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md#correct-the-template-and-recreate-the-pod
 [ref6]: ../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md#step-14-partitionable-devices-and-consumable-capacity
 [ref7]: ../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md#step-8-the-plugin-disappears
 [ref8]: ../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md#step-16-a-fatal-xid-79-is-written-the-condition-turns-true
@@ -4220,12 +4242,15 @@ only just under the alert line does not count as fixed.
 [ref14]: ../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md#the-scorer-weights-and-what-the-picker-logged
 [ref15]: ../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md#part-a3-the-picker-scaled-to-zero-failopen-and-failclose-deliberate
 [s9-02]: ../08-day-2-operations/07-database-recovery-with-cloudnativepg.md#step-16b-archiving-broken-on-purpose
+[c08.07-steps-16c-to-16i]: ../08-day-2-operations/07-database-recovery-with-cloudnativepg.md#steps-16c-to-16i-a-wrong-key-in-the-backup-secret
 [s9-03]: ../07-delivery/01-packaging-helm.md#4-override-values-upgrade-roll-back
+[c07.01-4a-a-release-stuck]: ../07-delivery/01-packaging-helm.md#4a-a-release-stuck-in-pending-upgrade
 [s9-04]: ../08-day-2-operations/03-troubleshooting-playbook.md#4-induced-failure-a-imagepullbackoff-and-its-revert
 [s9-05]: ../07-delivery/08-image-builds-and-registry-operations.md#mirror-for-an-offline-install
 [s9-06]: ../07-delivery/09-ci-engines-jenkins-and-gitlab.md#the-registry-accepts-only-the-builds-namespace
 [s9-07]: ../07-delivery/02-packaging-kustomize.md#9f-failing-builds-and-one-that-does-not-fail-deliberate
 [s9-11]: ../07-delivery/04-gitops-argocd.md#4-apply-the-two-appprojects
+[c07.04-7a-a-sync-that-fails]: ../07-delivery/04-gitops-argocd.md#7a-deliberate-a-sync-that-fails
 [c21-d5]: ../12-kubernetes-for-machine-learning/21-training-that-survives-failure.md#drill-5-a-hung-rank
 [c24-hang]: ../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md#no-progress-the-hang
 [c24-strag]: ../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md#a-straggler
@@ -4258,6 +4283,7 @@ only just under the alert line does not count as fixed.
 [c08.03-runbook-step-4-start-t]: ../08-day-2-operations/03-troubleshooting-playbook.md#runbook-step-4-start-the-kubelet-again
 [c19.03-failedcreatepodsandbox]: ../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md#failedcreatepodsandbox-from-a-broken-cni-file-steps-15-and-15b
 [c19.03-exec-format-error-the]: ../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md#exec-format-error-the-wrong-architecture-step-13
+[c19.03-reading-a-digests-arch]: ../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md#reading-a-digests-architecture-and-the-fix-steps-13b-to-13d
 [c19.05-fault-4-a-client-certi]: ../19-running-kubernetes-yourself/05-control-plane-failure-drills.md#fault-4-a-client-certificate-that-expires
 [c15.09-8e-the-certificate-for]: ../15-day-to-day-production-ops/09-hotfix-workflow-and-breakglass.md#8e-the-certificate-form
 [c19.01-step-8-ephemeral-stora]: ../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md#step-8-ephemeral-storage
@@ -4275,6 +4301,7 @@ only just under the alert line does not count as fixed.
 [c02.06-4-the-dns-gotcha-demon]: ../02-networking/06-network-policies.md#4-the-dns-gotcha-demonstrated
 [c02.06-why-a-default-deny-egr]: ../02-networking/06-network-policies.md#why-a-default-deny-egress-breaks-dns-and-the-fix
 [c03.06-12-pending-claims-no-c]: ../03-config-and-storage/06-csi-snapshots-and-storage-failures.md#12-pending-claims-no-class-wrong-topology-no-consumer
+[c03.06-a-claims-class-cannot]: ../03-config-and-storage/06-csi-snapshots-and-storage-failures.md#a-claims-class-cannot-be-changed
 [c03.06-reading-a-stuck-claim]: ../03-config-and-storage/06-csi-snapshots-and-storage-failures.md#reading-a-stuck-claim-a-triage-table
 [c03.04-how-it-works-under-the]: ../03-config-and-storage/04-persistent-storage.md#how-it-works-under-the-hood
 [c08.05-12-an-unavailable-apis]: ../08-day-2-operations/05-operators-and-crds.md#12-an-unavailable-apiservice-holds-namespace-deletion
