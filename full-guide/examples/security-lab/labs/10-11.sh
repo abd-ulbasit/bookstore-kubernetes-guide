@@ -38,6 +38,12 @@
 # own .terraform.lock.hcl, read-only: a different hash stops the run). Trivy runs
 # with --skip-check-update, so it uses the checks embedded in its binary.
 #
+# Which root. The recorded steps 2 to 7 are about the root as it was at
+# GKE_COMMIT below, so Part A reads it from git history, not from the working
+# tree. The root has since changed; labs/10-11-scan-fix.sh records that change.
+# Without that commit here (a shallow checkout, or a copy without .git), the
+# script makes a blobless clone of the public repository in its work directory.
+#
 # Tools. Each is downloaded here at a pinned release and checked against the
 # SHA-256 the release publishes (Cilium's chart against the digest in its
 # repository index, the Gateway API bundle against the digest GitHub's release
@@ -72,12 +78,12 @@ NS=p10-11-web
 
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 PSA="$REPO/full-guide/examples/security-lab/kind/pod-security-admission.yaml"
-GKE="$REPO/full-guide/examples/gke/terraform"
-[ -f "$PSA" ] && [ -f "$GKE/main.tf" ] && [ -f "$GKE/tests/gke.tftest.hcl" ] || { echo "not in the repository: $REPO" >&2; exit 2; }
+GKE_COMMIT=9fd08a7559607c80f0b4c6b6a3464e1265bfc5de
+[ -f "$PSA" ] || { echo "not in the repository: $REPO" >&2; exit 2; }
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
-for t in curl jq unzip tar; do command -v $t >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
+for t in curl jq unzip tar git; do command -v $t >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
 if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qE "^$CC-control-plane\$"; then
   echo "refusing to run: a kind cluster named $CC already exists; delete it first" >&2
   exit 2
@@ -96,6 +102,19 @@ cleanup() {
   cd / && rm -rf "$work"
 }
 trap cleanup EXIT
+
+# The GKE root of the recorded run, from history (see "Which root" above).
+HIST=$REPO
+if ! git -C "$REPO" cat-file -e "$GKE_COMMIT^{commit}" 2>/dev/null; then
+  HIST=$work/history
+  git clone -q --filter=blob:none --no-checkout \
+    https://github.com/abd-ulbasit/bookstore-kubernetes-guide.git "$HIST" >/dev/null 2>&1 \
+    || { echo "no git history here and the clone of the public repository failed" >&2; exit 2; }
+fi
+mkdir old
+git -C "$HIST" archive "$GKE_COMMIT" full-guide/examples/gke/terraform | tar -x -C old
+GKE=$work/old/full-guide/examples/gke/terraform
+[ -f "$GKE/main.tf" ] && [ -f "$GKE/tests/gke.tftest.hcl" ] || { echo "could not read the GKE root at $GKE_COMMIT" >&2; exit 2; }
 
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 os=$(uname -s | tr '[:upper:]' '[:lower:]')

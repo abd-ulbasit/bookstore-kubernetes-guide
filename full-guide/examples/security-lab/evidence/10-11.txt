@@ -411,3 +411,96 @@ check ok: the node container's sampled memory stayed under 1.8 GiB
 
 ## summary
 checks failed: 0
+
+
+# Runner recording, steps 7a to 7f, recorded later than the steps above by
+# running examples/security-lab/labs/10-11-scan-fix.sh from the workflow
+# lab-on-runner.yml. It used no cluster. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51210258650 (attempt 1)
+# Commit: 44f51795c8ac1d347e32fc26e9dac9d49dfbde6b
+# Host: Ubuntu 26.04.1 LTS, 4 vCPU, about 16 GiB of memory. Terraform 1.17.3,
+# Trivy 0.76.1, hashicorp/google 6.50.0. Terminal colour codes are removed
+# and tabs become spaces. The script exited 0.
+## step 7a: the two tools, each at the release step 1 pins, checked the same way
+terraform 1.17.3: sha256 c020da3e2b9e6ab1... matches the pin and the published file
+trivy 0.76.1: sha256 c7cbe3137fb8a48a... matches the pin and the published file
+
+## step 7b: the root as steps 6 and 7 scanned it, read from git history
+$ git -C "$HIST" log -1 --format='%h %cs' "$GKE_COMMIT"
+scan old
+9fd08a7 2026-12-22
+GCP-0029 LOW google_compute_subnetwork.lab: VPC flow logs should be enabled for all subnetworks
+GCP-0054 LOW google_container_node_pool.primary: Ensure Container-Optimized OS (cos) is used for Kubernetes E
+GCP-0059 MEDIUM google_container_cluster.lab: Clusters should be set to private
+GCP-0075 LOW google_compute_subnetwork.lab: Google Compute Subnetwork with Private Google Access Disable
+GCP-0076 MEDIUM google_compute_subnetwork.lab: Google Compute Subnetwork Logging Disabled
+
+check ok: the old root has the five findings of step 6
+
+## step 7c: the change to the two files that declare resources
+$ diff -U0 old/main.tf new/main.tf | grep -E '^\+' | grep -vE '^(\+\+\+|\+ *#|\+$)'
+diff -U0 old/gpu.tf new/gpu.tf | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)'
+grep -A14 '^variable "enable_flow_logs"' new/variables.tf | grep -E '^variable|^  type|^  default'
++  private_ip_google_access = true
++  dynamic "log_config" {
++    for_each = var.enable_flow_logs ? [1] : []
++    content {
++      aggregation_interval = "INTERVAL_10_MIN"
++      flow_sampling        = 0.1
++    }
++  }
++    image_type = "COS_CONTAINERD"
++    image_type   = "COS_CONTAINERD" # as in main.tf
+variable "enable_flow_logs" {
+  type        = bool
+  default     = true
+
+check ok: the new root states all three settings
+
+## step 7d: the same scan on the root as it is now
+$ scan new
+GCP-0059 MEDIUM google_container_cluster.lab: Clusters should be set to private
+
+check ok: only GCP-0059 (public nodes) is left
+
+$ echo "findings with private_nodes = true: $(scan new --tf-vars ../private.tfvars | wc -l | tr -d ' ')"
+findings with private_nodes = true: 0
+
+check ok: no finding with private nodes
+
+## step 7e (deliberate): flow logs switched off, and the two findings about them return
+$ scan new --tf-vars ../nologs.tfvars
+GCP-0029 LOW google_compute_subnetwork.lab: VPC flow logs should be enabled for all subnetworks
+GCP-0059 MEDIUM google_container_cluster.lab: Clusters should be set to private
+GCP-0076 MEDIUM google_compute_subnetwork.lab: Google Compute Subnetwork Logging Disabled
+
+check ok: GCP-0029 and GCP-0076 return without log_config
+
+## step 7f: terraform test on the new root, against the mock provider
+$ (cd new && terraform init -input=false -no-color -lockfile=readonly 2>&1 | grep -E 'Installed|Terraform has been')
+- Installed hashicorp/google v6.50.0 (signed by HashiCorp)
+Terraform has been successfully initialized!
+
+$ (cd new && terraform test -no-color 2>&1); echo "exit=$?"
+tests/gke.tftest.hcl... in progress
+  run "cluster_defaults_are_the_hardened_ones"... pass
+  run "nodes_are_shielded_and_use_the_metadata_server_of_workload_identity"... pass
+  run "subnet_and_node_image_are_what_the_file_states"... pass
+  run "flow_logs_can_be_left_off_a_new_subnet"... pass
+  run "default_is_a_public_node_cluster_with_no_nat_and_no_extras"... pass
+  run "private_nodes_bring_cloud_nat_with_them"... pass
+  run "binary_authorization_and_kms_when_asked_for"... pass
+  run "gpu_pool_scales_from_zero_and_is_tainted"... pass
+  run "budget_has_three_thresholds_and_reads_the_project_number"... pass
+  run "an_empty_authorized_networks_list_is_refused_before_planning"... pass
+  run "a_cluster_name_that_breaks_the_service_account_id_limit_is_refused"... pass
+tests/gke.tftest.hcl... tearing down
+tests/gke.tftest.hcl... pass
+
+Success! 11 passed, 0 failed.
+exit=0
+
+check ok: all eleven runs pass
+
+## summary
+checks failed: 0
