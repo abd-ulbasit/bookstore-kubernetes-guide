@@ -42,9 +42,9 @@ open to contributions.
 - **Locally reproducible, free.** Parts 00–13 run on a local **kind**
   cluster with only open-source tooling. Parts 14–15 add a
   Terraform tree that was [live-smoke-tested on AWS EKS](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/docs/lessons-from-smoke-test.md)
-  for ~$0.20: every cost-bearing variable defaults to off. Each chapter has
-  `In production:` notes on how a managed cloud (EKS, GKE, AKS) differs from
-  the local cluster.
+  for ~$0.20: every cost-bearing variable defaults to off. Chapters have
+  production notes on how a managed cloud (EKS, GKE, AKS) differs from the
+  local cluster.
 - **Diagrams everywhere.** Mermaid for architecture, flow and lifecycle, ASCII
   for quick inline structure.
 - **Cited, never copied.** Each chapter ends with a specific citation into the

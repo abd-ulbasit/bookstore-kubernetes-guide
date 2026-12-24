@@ -30,24 +30,25 @@ open while you work through any path.
 The minimum coherent path to *deploy a real app and keep it running*. It
 deliberately skips internals depth, scheduling theory, the full security/
 delivery arc, and day-2: you can deploy and debug, not yet harden or
-GitOps-deliver.
+GitOps-deliver. It is <!-- size:first-app -->14 chapters, about 20 to 60 hours<!-- /size -->
+([how they are counted](../how-to-use.md#how-the-hours-are-counted)).
 
 | # | Chapter | Why here |
 |---|---|---|
-| 1 | [00-foundations/01: Why Kubernetes](../00-foundations/01-why-kubernetes.md) | The problem it solves; declarative vs imperative |
-| 2 | [00-foundations/03: Architecture overview](../00-foundations/03-architecture-overview.md) | The parts you'll talk to (skip 04/05 deep dives for now) |
-| 3 | [00-foundations/06: The declarative API model](../00-foundations/06-declarative-api-model.md) | The one mental model everything else is a variation of |
-| 4 | [00-foundations/07: Local cluster setup](../00-foundations/07-local-cluster-setup.md) | A real local cluster + the everyday `kubectl` verbs |
-| 5 | [01-core-workloads/01: Pods](../01-core-workloads/01-pods.md) | The unit you actually run |
-| 6 | [01-core-workloads/02: Health and lifecycle](../01-core-workloads/02-health-and-lifecycle.md) | Probes: without these nothing is production-real |
-| 7 | [01-core-workloads/04: ReplicaSets and Deployments](../01-core-workloads/04-replicasets-and-deployments.md) | Self-healing, rolling updates, rollback |
-| 8 | [02-networking/02: Services](../02-networking/02-services.md) | Stable in-cluster endpoints |
-| 9 | [02-networking/04: Ingress](../02-networking/04-ingress.md) | Reach the app from outside |
-| 10 | [03-config-and-storage/01: ConfigMaps](../03-config-and-storage/01-configmaps.md) | Externalize config |
-| 11 | [03-config-and-storage/02: Secrets](../03-config-and-storage/02-secrets.md) | Credentials (and why base64 ≠ encryption) |
-| 12 | [03-config-and-storage/04: Persistent storage](../03-config-and-storage/04-persistent-storage.md) | The app's database needs durable storage |
-| 13 | [08-day-2-operations/03: Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) | When it breaks: the method + `kubectl debug` |
-| 14 | [09-end-to-end-bookstore/01: Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | Stand the whole thing up (skim the GitOps/DR sections) |
+| 1 | [00.01 Why Kubernetes](../00-foundations/01-why-kubernetes.md) | The problem it solves; declarative vs imperative |
+| 2 | [00.03 Architecture overview](../00-foundations/03-architecture-overview.md) | The parts you'll talk to (skip 04/05 deep dives for now) |
+| 3 | [00.06 The declarative API model](../00-foundations/06-declarative-api-model.md) | The one mental model everything else is a variation of |
+| 4 | [00.07 Local cluster setup](../00-foundations/07-local-cluster-setup.md) | A real local cluster + the everyday `kubectl` verbs |
+| 5 | [01.01 Pods](../01-core-workloads/01-pods.md) | The unit you actually run |
+| 6 | [01.02 Health and lifecycle](../01-core-workloads/02-health-and-lifecycle.md) | Probes: without these nothing is production-real |
+| 7 | [01.04 ReplicaSets and Deployments](../01-core-workloads/04-replicasets-and-deployments.md) | Self-healing, rolling updates, rollback |
+| 8 | [02.02 Services](../02-networking/02-services.md) | Stable in-cluster endpoints |
+| 9 | [02.04 Ingress](../02-networking/04-ingress.md) | Reach the app from outside |
+| 10 | [03.01 ConfigMaps](../03-config-and-storage/01-configmaps.md) | Externalize config |
+| 11 | [03.02 Secrets](../03-config-and-storage/02-secrets.md) | Credentials (and why base64 ≠ encryption) |
+| 12 | [03.04 Persistent storage](../03-config-and-storage/04-persistent-storage.md) | The app's database needs durable storage |
+| 13 | [08.03 Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) | When it breaks: the method + `kubectl debug` |
+| 14 | [09.01 Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | Stand the whole thing up (skim the GitOps/DR sections) |
 
 **Why this order:** model → real cluster → run a workload → expose it →
 configure it → persist data → debug it → see it whole. **Skips (be honest):**
@@ -65,44 +66,32 @@ upgrades/backup-DR/multi-tenancy/operators are skipped). Do the full arc
 
 Parts 00→09 in order. This is how the guide is meant to be read: the Bookstore
 manifests are cumulative, each chapter adds one field/primitive to the *same*
-app. Nothing is skipped. Time estimates assume the hands-on is actually run on a
-local cluster.
+app. Nothing is skipped. The hours are a range:
+[how they are counted](../how-to-use.md#how-the-hours-are-counted).
 
-| Part | Chapters | Est. | Why this order |
+| Part | Chapters | Hours | Why this order |
 |---|---|---|---|
-| **00 Foundations** | [01](../00-foundations/01-why-kubernetes.md) · [02](../00-foundations/02-containers-and-images.md) · [03](../00-foundations/03-architecture-overview.md) · [04](../00-foundations/04-control-plane-deep-dive.md) · [05](../00-foundations/05-node-components.md) · [06](../00-foundations/06-declarative-api-model.md) · [07](../00-foundations/07-local-cluster-setup.md) · [08](../00-foundations/08-security-foundations.md) | 6–9 h | Containers → architecture → internals → the declarative model → a real cluster, before any workload |
-| **01 Core Workloads** | [01](../01-core-workloads/01-pods.md) · [02](../01-core-workloads/02-health-and-lifecycle.md) · [03](../01-core-workloads/03-resources-and-qos.md) · [04](../01-core-workloads/04-replicasets-and-deployments.md) · [05](../01-core-workloads/05-statefulsets.md) · [06](../01-core-workloads/06-daemonsets.md) · [07](../01-core-workloads/07-jobs-and-cronjobs.md) · [08](../01-core-workloads/08-deployment-strategies.md) | 8–12 h | Pod → health → resources → controllers; stateful/daemon/batch; how to roll changes |
-| **02 Networking** | [01](../02-networking/01-networking-model.md) · [02](../02-networking/02-services.md) · [03](../02-networking/03-dns-and-discovery.md) · [04](../02-networking/04-ingress.md) · [05](../02-networking/05-gateway-api.md) · [06](../02-networking/06-network-policies.md) · [07](../02-networking/07-service-data-path.md) · [08](../02-networking/08-grpc-streaming-and-gateway-resilience.md) | 6–9 h | Model → Services → DNS → edge (Ingress/Gateway) → segmentation → the Service data path → gRPC and streams at the gateway |
-| **03 Config & Storage** | [01](../03-config-and-storage/01-configmaps.md) · [02](../03-config-and-storage/02-secrets.md) · [03](../03-config-and-storage/03-volumes.md) · [04](../03-config-and-storage/04-persistent-storage.md) · [05](../03-config-and-storage/05-stateful-data-patterns.md) · [06](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md) | 5–8 h | Config → secrets → volumes → PV/PVC → operating stateful data |
-| **04 Scheduling** | [01](../04-scheduling/01-scheduler-and-nodes.md) · [02](../04-scheduling/02-affinity-taints-topology.md) · [03](../04-scheduling/03-priority-and-preemption.md) · [04](../04-scheduling/04-scheduler-configuration-and-scale-testing.md) | 3–5 h | How placement is decided → steering it → priority/preemption → configuring the scheduler and testing scale |
-| **05 Security** | [05.00](../05-security/00-the-attackers-view.md) · [01](../05-security/01-authn-authz-rbac.md) · [02](../05-security/02-pod-security.md) · [03](../05-security/03-supply-chain.md) · [04](../05-security/04-secrets-and-cluster-hardening.md) · [05.05](../05-security/05-kernel-isolation.md) · [05.06](../05-security/06-control-plane-and-node-hardening.md) · [05.07](../05-security/07-admission-control-and-policy-as-code.md) · [05.08](../05-security/08-audit-detection-and-incident-response.md) · [05.09](../05-security/09-running-security-on-a-platform-team.md) · [05.10](../05-security/10-capstone-attack-and-harden-the-bookstore.md) | 6–9 h (01–04) | Attacker view → identity/RBAC → pod hardening (PSA) → supply chain → secrets → runtime isolation → cluster hardening → admission → detection → vulnerability management → capstone |
-| **06 Production Readiness** | [01](../06-production-readiness/01-observability-metrics.md) · [02](../06-production-readiness/02-logging.md) · [03](../06-production-readiness/03-tracing.md) · [04](../06-production-readiness/04-autoscaling.md) · [05](../06-production-readiness/05-reliability-and-disruptions.md) · [06](../06-production-readiness/06-capacity-and-cost.md) · [07](../06-production-readiness/07-slos-and-error-budgets.md) · [08](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md) | 7–10 h | See it (metrics/logs/traces) → scale it → keep it reliable → afford it → hold it to an SLO → alert on the platform |
-| **07 Delivery** | [01](../07-delivery/01-packaging-helm.md) · [02](../07-delivery/02-packaging-kustomize.md) · [03](../07-delivery/03-cicd-pipeline.md) · [04](../07-delivery/04-gitops-argocd.md) · [05](../07-delivery/05-progressive-delivery.md) · [06](../07-delivery/06-flux-in-practice.md) · [07](../07-delivery/07-preview-environments-and-upgrade-waves.md) · [08](../07-delivery/08-image-builds-and-registry-operations.md) · [09](../07-delivery/09-ci-engines-jenkins-and-gitlab.md) | 7–10 h | Package (Helm/Kustomize) → CI/CD → GitOps → progressive delivery → Flux as the second GitOps engine → previews per pull request and fleet upgrade waves → image builds and a registry in the cluster → Jenkins and GitLab CI |
-| **08 Day-2 Operations** | [01](../08-day-2-operations/01-cluster-lifecycle.md) · [02](../08-day-2-operations/02-backup-and-dr.md) · [03](../08-day-2-operations/03-troubleshooting-playbook.md) · [04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) · [05](../08-day-2-operations/05-operators-and-crds.md) · [06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) · [07](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) · [08](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md) | 6–9 h | Lifecycle/upgrades → backup/DR → troubleshooting → multi-tenancy → operators → restore drills → database recovery → scripts that are safe to run |
-| **09 Capstone** | [01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | 2–4 h | Compose every part: GitOps up, observed, autoscaled, hardened, DR-drilled |
+| **00 Foundations** | [01](../00-foundations/01-why-kubernetes.md) · [02](../00-foundations/02-containers-and-images.md) · [03](../00-foundations/03-architecture-overview.md) · [04](../00-foundations/04-control-plane-deep-dive.md) · [05](../00-foundations/05-node-components.md) · [06](../00-foundations/06-declarative-api-model.md) · [07](../00-foundations/07-local-cluster-setup.md) · [08](../00-foundations/08-security-foundations.md) | <!-- size:part-00 -->5 to 30<!-- /size --> | Containers → architecture → internals → the declarative model → a real cluster, before any workload |
+| **01 Core Workloads** | [01](../01-core-workloads/01-pods.md) · [02](../01-core-workloads/02-health-and-lifecycle.md) · [03](../01-core-workloads/03-resources-and-qos.md) · [04](../01-core-workloads/04-replicasets-and-deployments.md) · [05](../01-core-workloads/05-statefulsets.md) · [06](../01-core-workloads/06-daemonsets.md) · [07](../01-core-workloads/07-jobs-and-cronjobs.md) · [08](../01-core-workloads/08-deployment-strategies.md) | <!-- size:part-01 -->8 to 30<!-- /size --> | Pod → health → resources → controllers; stateful/daemon/batch; how to roll changes |
+| **02 Networking** | [01](../02-networking/01-networking-model.md) · [02](../02-networking/02-services.md) · [03](../02-networking/03-dns-and-discovery.md) · [04](../02-networking/04-ingress.md) · [05](../02-networking/05-gateway-api.md) · [06](../02-networking/06-network-policies.md) · [07](../02-networking/07-service-data-path.md) · [08](../02-networking/08-grpc-streaming-and-gateway-resilience.md) | <!-- size:part-02 -->8 to 50<!-- /size --> | Model → Services → DNS → edge (Ingress/Gateway) → segmentation → the Service data path → gRPC and streams at the gateway |
+| **03 Config & Storage** | [01](../03-config-and-storage/01-configmaps.md) · [02](../03-config-and-storage/02-secrets.md) · [03](../03-config-and-storage/03-volumes.md) · [04](../03-config-and-storage/04-persistent-storage.md) · [05](../03-config-and-storage/05-stateful-data-patterns.md) · [06](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md) | <!-- size:part-03 -->7 to 35<!-- /size --> | Config → secrets → volumes → PV/PVC → operating stateful data |
+| **04 Scheduling** | [01](../04-scheduling/01-scheduler-and-nodes.md) · [02](../04-scheduling/02-affinity-taints-topology.md) · [03](../04-scheduling/03-priority-and-preemption.md) · [04](../04-scheduling/04-scheduler-configuration-and-scale-testing.md) · [05](../04-scheduling/05-a-scheduler-plugin-in-go-and-native-gangs.md) | <!-- size:part-04 -->6 to 25<!-- /size --> | How placement is decided → steering it → priority/preemption → configuring the scheduler and testing scale → a plugin in Go and native gangs |
+| **05 Security** | [05.00](../05-security/00-the-attackers-view.md) · [01](../05-security/01-authn-authz-rbac.md) · [02](../05-security/02-pod-security.md) · [03](../05-security/03-supply-chain.md) · [04](../05-security/04-secrets-and-cluster-hardening.md) · [05.05](../05-security/05-kernel-isolation.md) · [05.06](../05-security/06-control-plane-and-node-hardening.md) · [05.07](../05-security/07-admission-control-and-policy-as-code.md) · [05.08](../05-security/08-audit-detection-and-incident-response.md) · [05.09](../05-security/09-running-security-on-a-platform-team.md) · [05.10](../05-security/10-capstone-attack-and-harden-the-bookstore.md) | <!-- size:part-05 -->15 to 60<!-- /size --> | Attacker view → identity/RBAC → pod hardening (PSA) → supply chain → secrets → runtime isolation → cluster hardening → admission → detection → vulnerability management → capstone |
+| **06 Production Readiness** | [01](../06-production-readiness/01-observability-metrics.md) · [02](../06-production-readiness/02-logging.md) · [03](../06-production-readiness/03-tracing.md) · [04](../06-production-readiness/04-autoscaling.md) · [05](../06-production-readiness/05-reliability-and-disruptions.md) · [06](../06-production-readiness/06-capacity-and-cost.md) · [07](../06-production-readiness/07-slos-and-error-budgets.md) · [08](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md) | <!-- size:part-06 -->15 to 70<!-- /size --> | See it (metrics/logs/traces) → scale it → keep it reliable → afford it → hold it to an SLO → alert on the platform |
+| **07 Delivery** | [01](../07-delivery/01-packaging-helm.md) · [02](../07-delivery/02-packaging-kustomize.md) · [03](../07-delivery/03-cicd-pipeline.md) · [04](../07-delivery/04-gitops-argocd.md) · [05](../07-delivery/05-progressive-delivery.md) · [06](../07-delivery/06-flux-in-practice.md) · [07](../07-delivery/07-preview-environments-and-upgrade-waves.md) · [08](../07-delivery/08-image-builds-and-registry-operations.md) · [09](../07-delivery/09-ci-engines-jenkins-and-gitlab.md) | <!-- size:part-07 -->20 to 85<!-- /size --> | Package (Helm/Kustomize) → CI/CD → GitOps → progressive delivery → Flux as the second GitOps engine → previews per pull request and fleet upgrade waves → image builds and a registry in the cluster → Jenkins and GitLab CI |
+| **08 Day-2 Operations** | [01](../08-day-2-operations/01-cluster-lifecycle.md) · [02](../08-day-2-operations/02-backup-and-dr.md) · [03](../08-day-2-operations/03-troubleshooting-playbook.md) · [04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) · [05](../08-day-2-operations/05-operators-and-crds.md) · [06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) · [07](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) · [08](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md) | <!-- size:part-08 -->15 to 65<!-- /size --> | Lifecycle/upgrades → backup/DR → troubleshooting → multi-tenancy → operators → restore drills → database recovery → scripts that are safe to run |
+| **09 Capstone** | [01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | <!-- size:part-09 -->5 to 7<!-- /size --> | Compose every part: GitOps up, observed, autoscaled, hardened, DR-drilled |
 
 **Why this order:** it is the dependency order of the system itself; you cannot
 secure or deliver a workload you cannot yet run, observe, or place. **Skips:**
-nothing. This is the complete path. Total ≈ **56–85 hours** of focused,
-hands-on study, not counting [05.00](../05-security/00-the-attackers-view.md)
-and [05.05](../05-security/05-kernel-isolation.md) to
-[05.10](../05-security/10-capstone-attack-and-harden-the-bookstore.md),
-[02.07](../02-networking/07-service-data-path.md),
-[02.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md),
-[03.06](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md),
-[04.04](../04-scheduling/04-scheduler-configuration-and-scale-testing.md),
-[06.07](../06-production-readiness/07-slos-and-error-budgets.md),
-[06.08](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md),
-[07.06](../07-delivery/06-flux-in-practice.md),
-[07.07](../07-delivery/07-preview-environments-and-upgrade-waves.md),
-[07.08](../07-delivery/08-image-builds-and-registry-operations.md),
-[07.09](../07-delivery/09-ci-engines-jenkins-and-gitlab.md),
-[08.06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md),
-[08.07](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) and
-[08.08](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md),
-which are not timed yet (less if you skip the under-the-hood and
+nothing from Parts 00 to 09. The whole path is
+<!-- size:production -->72 chapters, about 100 to 460 hours<!-- /size -->, less if you skip the under-the-hood and
 `In production:` sections; those are the production-relevant parts, so don't
-skip them if you're going to production). 07.07 lists
+skip them if you're going to production. 04.05 lists
+[05.01](../05-security/01-authn-authz-rbac.md) and
+[05.07](../05-security/07-admission-control-and-policy-as-code.md) as
+prerequisites, and enough Go to read a table test, so take it after
+Part 05. 07.07 lists
 [11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md) as a
 prerequisite, for the cluster generator and a hand-written cluster Secret.
 This path reaches 07.07 before Part 11, so read 11.06 first for 07.07's second
@@ -121,7 +110,7 @@ for the hash-pinned client install and the Go 409 retry. This path reaches
 For engineers who already run apps and need the *operate-at-scale* skills:
 scheduling, security posture, observability, delivery automation, and day-2.
 Assumes Parts 00–03 fluency (skim them; do not skip
-[00-foundations/06](../00-foundations/06-declarative-api-model.md): SSA/GitOps
+[00.06](../00-foundations/06-declarative-api-model.md): SSA/GitOps
 hangs off it). The three chapters from Parts 02 and 03 that the table lists,
 02.07, 02.08 and 03.06, are the operate-side ones: how a Service reaches a
 Pod, what a gateway does to streams and retries, and the storage failures.
@@ -136,74 +125,76 @@ does not list:
 [12.08](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md)
 and
 [12.09](../12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md).
-Read those first, or skip the fifteen.
+Read those first, or skip the fifteen. The track is
+<!-- size:platform -->64 chapters, about 95 to 535 hours<!-- /size -->
+([how they are counted](../how-to-use.md#how-the-hours-are-counted)).
 
 | # | Chapter | Why here |
 |---|---|---|
-| 1 | [00-foundations/04: Control plane deep dive](../00-foundations/04-control-plane-deep-dive.md) | You operate these components; know them cold |
-| 2 | [00-foundations/05: Node components](../00-foundations/05-node-components.md) | kubelet/CRI/CNI: where node incidents live |
-| 3 | [02-networking/07: The Service data path](../02-networking/07-service-data-path.md) | kube-proxy, nftables and conntrack: where a Service incident lives |
-| 4 | [02-networking/08: gRPC, streaming and a retry storm at the gateway](../02-networking/08-grpc-streaming-and-gateway-resilience.md) | What a gateway does to long streams, and how retries multiply load |
-| 5 | [03-config-and-storage/06: CSI in practice](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md) | Snapshots, clones, expansion and the storage failures you get paged for |
-| 6 | [04-scheduling/01: Scheduler and nodes](../04-scheduling/01-scheduler-and-nodes.md) | Placement is a platform lever |
-| 7 | [04-scheduling/02: Affinity, taints, topology](../04-scheduling/02-affinity-taints-topology.md) | Spread, isolation, node pools |
-| 8 | [04-scheduling/03: Priority and preemption](../04-scheduling/03-priority-and-preemption.md) | Capacity contention policy |
-| 9 | [04-scheduling/04: Scheduler configuration and scale testing](../04-scheduling/04-scheduler-configuration-and-scale-testing.md) | A second scheduler profile, and scale tested with fake nodes |
-| 10 | [05-security/01: Authn, authz, RBAC](../05-security/01-authn-authz-rbac.md) | Least-privilege is platform table stakes |
-| 11 | [05-security/02: Pod security](../05-security/02-pod-security.md) | PSA `restricted` as the cluster floor |
-| 12 | [05-security/04: Secrets at rest and in use](../05-security/04-secrets-and-cluster-hardening.md) | Encryption at rest and KMS |
-| 13 | [05.06](../05-security/06-control-plane-and-node-hardening.md): Control plane and node hardening | CIS benchmarks on the nodes you run |
-| 14 | [05.07](../05-security/07-admission-control-and-policy-as-code.md): Admission control and policy as code | Policy as code, enforced for every team |
-| 15 | [05.08](../05-security/08-audit-detection-and-incident-response.md): Audit logs, runtime detection and incident response | What the platform records and alerts on |
-| 16 | [06-production-readiness/01 - Observability: metrics](../06-production-readiness/01-observability-metrics.md) | You cannot operate what you cannot see |
-| 17 | [06-production-readiness/02 - Logging](../06-production-readiness/02-logging.md) | Centralized logs |
-| 18 | [06-production-readiness/03 - Tracing](../06-production-readiness/03-tracing.md) | Cross-service latency/failure |
-| 19 | [06-production-readiness/04 - Autoscaling](../06-production-readiness/04-autoscaling.md) | HPA/VPA/KEDA/Cluster Autoscaler |
-| 20 | [06-production-readiness/05 - Reliability and disruptions](../06-production-readiness/05-reliability-and-disruptions.md) | PDBs, SLOs, disruption budgets |
-| 21 | [06-production-readiness/06 - Capacity and cost](../06-production-readiness/06-capacity-and-cost.md) | Right-sizing, bin-packing, FinOps |
-| 22 | [06-production-readiness/07 - SLOs and error budgets](../06-production-readiness/07-slos-and-error-budgets.md) | Turn reliability into a number you can alert on and plan with |
-| 23 | [06-production-readiness/08 - Platform alerting and Prometheus at scale](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md) | The alert baseline a cluster needs, and Prometheus under a bad release |
-| 24 | [07-delivery/01 - Packaging with Helm](../07-delivery/01-packaging-helm.md) | The platform's release unit |
-| 25 | [07-delivery/02 - Packaging with Kustomize](../07-delivery/02-packaging-kustomize.md) | Env overlays without a DSL |
-| 26 | [07-delivery/03 - CI/CD pipeline](../07-delivery/03-cicd-pipeline.md) | Build→scan→push→deploy |
-| 27 | [07-delivery/04 - GitOps with Argo CD](../07-delivery/04-gitops-argocd.md) | The cluster *is* the repo |
-| 28 | [07-delivery/05 - Progressive delivery](../07-delivery/05-progressive-delivery.md) | Metric-gated rollouts |
-| 29 | [07-delivery/06 - Flux in practice](../07-delivery/06-flux-in-practice.md) | The second GitOps engine: signed OCI artifacts, a HelmRelease that rolls back, and tenant lockdown |
-| 30 | [07-delivery/07 - Preview environments and fleet upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) | A preview per pull request, and a change rolled through fleet waves that a canary can hold |
-| 31 | [07-delivery/08 - Image builds and registry operations inside the cluster](../07-delivery/08-image-builds-and-registry-operations.md) | Rootless builders against the Pod Security levels, the registry cache, multi-arch builds, and a registry you can mirror and collect garbage from |
-| 32 | [07-delivery/09 - CI engines: Jenkins and GitLab CI](../07-delivery/09-ci-engines-jenkins-and-gitlab.md) | Agents as Pods: the namespace and the ServiceAccount, not the engine, decide what a build may do |
-| 33 | [08-day-2-operations/01 - Cluster lifecycle](../08-day-2-operations/01-cluster-lifecycle.md) | Upgrades, version skew, node maintenance |
-| 34 | [08-day-2-operations/02 - Backup and DR](../08-day-2-operations/02-backup-and-dr.md) | etcd/PV backup, a rehearsed restore |
-| 35 | [08-day-2-operations/03 - Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) | The incident method + distroless debug |
-| 36 | [08-day-2-operations/04 - Multi-tenancy and namespaces](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) | Many teams, one cluster |
-| 37 | [08-day-2-operations/05 - Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) | Automating stateful day-2 |
-| 38 | [08-day-2-operations/06 - Restore drills and cluster migration](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) | A restore you have rehearsed, and a cluster you can move |
-| 39 | [08-day-2-operations/07 - Database recovery with CloudNativePG](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) | Point-in-time recovery, switchover and failover for Postgres |
-| 40 | [08-day-2-operations/08 - Automation scripts that are safe to run](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md) | The small scripts operators run every week, made safe to run twice: dry run, retries, a field manager and a narrow Role |
-| 41 | [19.01: Kubelet configuration and eviction](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md) | The node under the API: its configuration, reservations and eviction |
-| 42 | [19.02: cgroups, throttling and pressure](../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md) | Where a CPU limit becomes latency, and how to see pressure |
-| 43 | [19.03: The Pod start path and node debugging](../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md) | Every step a Pod takes to start, and the tools for a node you can reach |
-| 44 | [19.04: Node maintenance, failure and replacement](../19-running-kubernetes-yourself/04-node-maintenance-and-failure.md) | Drain, a dead node, a reboot with a lock, a replaced node |
-| 45 | [19.05: Control-plane failure drills](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md) | If you run the control plane: triage when `kubectl` does not answer |
-| 46 | [19.06: etcd backup, restore and rebuild](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md) | If you run the control plane: the state you cannot lose |
-| 47 | [19.07: Upgrades you run](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md) | If you run the control plane: kubeadm, certificates, skew, removed APIs |
-| 48 | [19.08: Clusters as objects](../19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md) | Cluster API and ClusterClass: a version bump by one edit, and a stopped worker replaced through objects |
-| 49 | [12.11: Dynamic Resource Allocation in depth and the device plugin API](../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md) | What the kubelet does with a device registration, and what a node driver is trusted to do |
-| 50 | [12.12: GPU fleet operations](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md) | Find a faulty GPU node, take it out of scheduling, and attach a second network |
-| 51 | [12.13: Operating an inference engine](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md) | An engine's metrics under load, and a load test that is not the outage |
-| 52 | [12.14: Autoscaling and cold start for inference](../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md) | Scale on the queue, scale to zero, and time a cold start by phase |
-| 53 | [12.15: Inference routing and multi-host serving](../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md) | Routing by queue and cache, the picker's failure mode, and a model that spans Pods |
-| 54 | [12.16: Sharing a GPU fleet](../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md) | Cohorts, fair sharing, admission checks and a second cluster |
-| 55 | [12.17: Serving a model on several GPUs](../12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md) | What fits on each card, which splits a set of cards can run, and which memory failed when a replica dies |
-| 56 | [12.18: Releasing and metering an LLM service](../12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md) | A gated rollout, adapters pinned by digest, and a token budget per tenant |
-| 57 | [12.19: Planning an LLM serving fleet](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) | From a knee, an SLO and a forecast to replicas, GPUs, regions and a bill |
-| 58 | [12.20: Bringing a GPU node into service](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md) | A node takes no work until a gate passes it, and shared GPUs are accounted |
-| 59 | [12.21: Training that survives failure](../12-kubernetes-for-machine-learning/21-training-that-survives-failure.md) | What a failure restarts and what it costs, a checkpoint a torn save cannot corrupt, and the Young and Daly interval |
-| 60 | [12.22: Collectives, parallelism and the GPU fabric](../12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md) | The bytes a collective sends, memory by ZeRO stage and MFU, and the Pod Security level a fabric Pod needs |
-| 61 | [12.23: Ray on Kubernetes](../12-kubernetes-for-machine-learning/23-ray-on-kubernetes.md) | The Ray autoscaler inside a Kueue quota, a RayJob preempted, and a job API closed with a NetworkPolicy |
-| 62 | [12.24: Observing training and GPU efficiency](../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md) | Step time per rank, a slow node told from a hang, and what a GPU utilisation figure measures |
-| 63 | [12.25: Placing and feeding large training jobs](../12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md) | A gang placed by topology, hot swap after a lost node, and a data path that keeps the GPUs fed |
-| 64 | [09-end-to-end-bookstore/01 - Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | The whole platform exercised: GitOps + observe + scale + harden + DR |
+| 1 | [00.04 Control plane deep dive](../00-foundations/04-control-plane-deep-dive.md) | You operate these components; know them cold |
+| 2 | [00.05 Node components](../00-foundations/05-node-components.md) | kubelet/CRI/CNI: where node incidents live |
+| 3 | [02.07 The Service data path](../02-networking/07-service-data-path.md) | kube-proxy, nftables and conntrack: where a Service incident lives |
+| 4 | [02.08 gRPC, streaming and a retry storm at the gateway](../02-networking/08-grpc-streaming-and-gateway-resilience.md) | What a gateway does to long streams, and how retries multiply load |
+| 5 | [03.06 CSI in practice](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md) | Snapshots, clones, expansion and the storage failures you get paged for |
+| 6 | [04.01 Scheduler and nodes](../04-scheduling/01-scheduler-and-nodes.md) | Placement is a platform lever |
+| 7 | [04.02 Affinity, taints, topology](../04-scheduling/02-affinity-taints-topology.md) | Spread, isolation, node pools |
+| 8 | [04.03 Priority and preemption](../04-scheduling/03-priority-and-preemption.md) | Capacity contention policy |
+| 9 | [04.04 Scheduler configuration and scale testing](../04-scheduling/04-scheduler-configuration-and-scale-testing.md) | A second scheduler profile, and scale tested with fake nodes |
+| 10 | [05.01 Authn, authz, RBAC](../05-security/01-authn-authz-rbac.md) | Least-privilege is platform table stakes |
+| 11 | [05.02 Pod security](../05-security/02-pod-security.md) | PSA `restricted` as the cluster floor |
+| 12 | [05.04 Secrets at rest and in use](../05-security/04-secrets-and-cluster-hardening.md) | Encryption at rest and KMS |
+| 13 | [05.06 Control plane and node hardening](../05-security/06-control-plane-and-node-hardening.md) | CIS benchmarks on the nodes you run |
+| 14 | [05.07 Admission control and policy as code](../05-security/07-admission-control-and-policy-as-code.md) | Policy as code, enforced for every team |
+| 15 | [05.08 Audit logs, runtime detection and incident response](../05-security/08-audit-detection-and-incident-response.md) | What the platform records and alerts on |
+| 16 | [06.01 Observability: metrics](../06-production-readiness/01-observability-metrics.md) | You cannot operate what you cannot see |
+| 17 | [06.02 Logging](../06-production-readiness/02-logging.md) | Centralized logs |
+| 18 | [06.03 Tracing](../06-production-readiness/03-tracing.md) | Cross-service latency/failure |
+| 19 | [06.04 Autoscaling](../06-production-readiness/04-autoscaling.md) | HPA/VPA/KEDA/Cluster Autoscaler |
+| 20 | [06.05 Reliability and disruptions](../06-production-readiness/05-reliability-and-disruptions.md) | PDBs, SLOs, disruption budgets |
+| 21 | [06.06 Capacity and cost](../06-production-readiness/06-capacity-and-cost.md) | Right-sizing, bin-packing, FinOps |
+| 22 | [06.07 SLOs and error budgets](../06-production-readiness/07-slos-and-error-budgets.md) | Turn reliability into a number you can alert on and plan with |
+| 23 | [06.08 Platform alerting and Prometheus at scale](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md) | The alert baseline a cluster needs, and Prometheus under a bad release |
+| 24 | [07.01 Packaging with Helm](../07-delivery/01-packaging-helm.md) | The platform's release unit |
+| 25 | [07.02 Packaging with Kustomize](../07-delivery/02-packaging-kustomize.md) | Env overlays without a DSL |
+| 26 | [07.03 CI/CD pipeline](../07-delivery/03-cicd-pipeline.md) | Build→scan→push→deploy |
+| 27 | [07.04 GitOps with Argo CD](../07-delivery/04-gitops-argocd.md) | The cluster *is* the repo |
+| 28 | [07.05 Progressive delivery](../07-delivery/05-progressive-delivery.md) | Metric-gated rollouts |
+| 29 | [07.06 Flux in practice](../07-delivery/06-flux-in-practice.md) | The second GitOps engine: signed OCI artifacts, a HelmRelease that rolls back, and tenant lockdown |
+| 30 | [07.07 Preview environments and fleet upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) | A preview per pull request, and a change rolled through fleet waves that a canary can hold |
+| 31 | [07.08 Image builds and registry operations inside the cluster](../07-delivery/08-image-builds-and-registry-operations.md) | Rootless builders against the Pod Security levels, the registry cache, multi-arch builds, and a registry you can mirror and collect garbage from |
+| 32 | [07.09 CI engines: Jenkins and GitLab CI](../07-delivery/09-ci-engines-jenkins-and-gitlab.md) | Agents as Pods: the namespace and the ServiceAccount, not the engine, decide what a build may do |
+| 33 | [08.01 Cluster lifecycle](../08-day-2-operations/01-cluster-lifecycle.md) | Upgrades, version skew, node maintenance |
+| 34 | [08.02 Backup and DR](../08-day-2-operations/02-backup-and-dr.md) | etcd/PV backup, a rehearsed restore |
+| 35 | [08.03 Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) | The incident method + distroless debug |
+| 36 | [08.04 Multi-tenancy and namespaces](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) | Many teams, one cluster |
+| 37 | [08.05 Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) | Automating stateful day-2 |
+| 38 | [08.06 Restore drills and cluster migration](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) | A restore you have rehearsed, and a cluster you can move |
+| 39 | [08.07 Database recovery with CloudNativePG](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) | Point-in-time recovery, switchover and failover for Postgres |
+| 40 | [08.08 Automation scripts that are safe to run](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md) | The small scripts operators run every week, made safe to run twice: dry run, retries, a field manager and a narrow Role |
+| 41 | [19.01 Kubelet configuration and eviction](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md) | The node under the API: its configuration, reservations and eviction |
+| 42 | [19.02 cgroups, throttling and pressure](../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md) | Where a CPU limit becomes latency, and how to see pressure |
+| 43 | [19.03 The Pod start path and node debugging](../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md) | Every step a Pod takes to start, and the tools for a node you can reach |
+| 44 | [19.04 Node maintenance, failure and replacement](../19-running-kubernetes-yourself/04-node-maintenance-and-failure.md) | Drain, a dead node, a reboot with a lock, a replaced node |
+| 45 | [19.05 Control-plane failure drills](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md) | If you run the control plane: triage when `kubectl` does not answer |
+| 46 | [19.06 etcd backup, restore and rebuild](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md) | If you run the control plane: the state you cannot lose |
+| 47 | [19.07 Upgrades you run](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md) | If you run the control plane: kubeadm, certificates, skew, removed APIs |
+| 48 | [19.08 Clusters as objects](../19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md) | Cluster API and ClusterClass: a version bump by one edit, and a stopped worker replaced through objects |
+| 49 | [12.11 Dynamic Resource Allocation in depth and the device plugin API](../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md) | What the kubelet does with a device registration, and what a node driver is trusted to do |
+| 50 | [12.12 GPU fleet operations](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md) | Find a faulty GPU node, take it out of scheduling, and attach a second network |
+| 51 | [12.13 Operating an inference engine](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md) | An engine's metrics under load, and a load test that is not the outage |
+| 52 | [12.14 Autoscaling and cold start for inference](../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md) | Scale on the queue, scale to zero, and time a cold start by phase |
+| 53 | [12.15 Inference routing and multi-host serving](../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md) | Routing by queue and cache, the picker's failure mode, and a model that spans Pods |
+| 54 | [12.16 Sharing a GPU fleet](../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md) | Cohorts, fair sharing, admission checks and a second cluster |
+| 55 | [12.17 Serving a model on several GPUs](../12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md) | What fits on each card, which splits a set of cards can run, and which memory failed when a replica dies |
+| 56 | [12.18 Releasing and metering an LLM service](../12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md) | A gated rollout, adapters pinned by digest, and a token budget per tenant |
+| 57 | [12.19 Planning an LLM serving fleet](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) | From a knee, an SLO and a forecast to replicas, GPUs, regions and a bill |
+| 58 | [12.20 Bringing a GPU node into service](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md) | A node takes no work until a gate passes it, and shared GPUs are accounted |
+| 59 | [12.21 Training that survives failure](../12-kubernetes-for-machine-learning/21-training-that-survives-failure.md) | What a failure restarts and what it costs, a checkpoint a torn save cannot corrupt, and the Young and Daly interval |
+| 60 | [12.22 Collectives, parallelism and the GPU fabric](../12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md) | The bytes a collective sends, memory by ZeRO stage and MFU, and the Pod Security level a fabric Pod needs |
+| 61 | [12.23 Ray on Kubernetes](../12-kubernetes-for-machine-learning/23-ray-on-kubernetes.md) | The Ray autoscaler inside a Kueue quota, a RayJob preempted, and a job API closed with a NetworkPolicy |
+| 62 | [12.24 Observing training and GPU efficiency](../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md) | Step time per rank, a slow node told from a hang, and what a GPU utilisation figure measures |
+| 63 | [12.25 Placing and feeding large training jobs](../12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md) | A gang placed by topology, hot swap after a lost node, and a data path that keeps the GPUs fed |
+| 64 | [09.01 Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | The whole platform exercised: GitOps + observe + scale + harden + DR |
 
 **Why this order:** internals and the Service path → storage failures →
 placement → security floor → observability, SLOs and alerting →

@@ -2,7 +2,7 @@
 
 Learn Kubernetes by building, shipping, securing and running one small online
 bookstore, from your first container to a platform in three regions. You need
-a command line and Docker, no Kubernetes knowledge and no cloud account.
+a command line, Git and Docker, no Kubernetes knowledge and no cloud account.
 
 <div class="start-here" markdown>
 
@@ -21,40 +21,44 @@ a command line and Docker, no Kubernetes knowledge and no cloud account.
     Deploy an app, reach it from outside, keep its data, and find out why it
     breaks.
 
-    <!-- size:first-app -->14 chapters, about 19 hours<!-- /size -->
+    <!-- size:first-app -->14 chapters, about 20 to 60 hours<!-- /size -->
 
 -   **[Run it safely in production](appendix/E-learning-paths.md#path-2)**
 
     The full course, Parts 00 to 09: secure, observe, scale, deliver and
     recover the app.
 
-    <!-- size:production -->71 chapters, about 101 hours<!-- /size -->
+    <!-- size:production -->72 chapters, about 100 to 460 hours<!-- /size -->
 
 -   **[Build and run a platform](appendix/E-learning-paths.md#path-3)**
 
     For engineers who run clusters for other teams: policy, delivery, day-2
-    work, nodes and GPUs.
+    work, nodes and GPUs. Assumes Parts 00 to 03, and six more chapters of
+    Part 12 for its last fifteen.
 
-    <!-- size:platform -->64 chapters, about 94 hours<!-- /size -->
+    <!-- size:platform -->64 chapters, about 95 to 535 hours<!-- /size -->
 
 -   **[Serve ML and LLM workloads](appendix/G-mastery-path.md#s9-the-gpu-inference-platform)**
 
     From GPUs and queues to an LLM service with its own scaling, routing and
-    budget. No GPU needed.
+    budget. No GPU needed. Builds on stages S0 to S8,
+    <!-- size:before-models -->86 chapters<!-- /size -->.
 
-    <!-- size:models -->28 chapters, about 49 hours<!-- /size -->
+    <!-- size:models -->28 chapters, about 50 to 225 hours<!-- /size -->
 
 -   **[Practise fixing broken clusters](appendix/G-mastery-path.md#the-troubleshooting-gauntlet)**
 
     Learn how [nodes](appendix/G-mastery-path.md#s4-the-node-broken-on-purpose)
     and the [control plane](appendix/G-mastery-path.md#s5-the-control-plane-broken-on-purpose)
-    fail, then repair clusters against the clock.
+    fail, then repair clusters against the clock. Builds on stages S0 to S3,
+    <!-- size:before-repair -->34 chapters<!-- /size -->.
 
-    <!-- size:repair -->11 chapters, about 17 hours<!-- /size -->, then <!-- size:scenarios -->46 broken clusters, about 15 hours<!-- /size -->
+    <!-- size:repair -->11 chapters, about 15 to 95 hours<!-- /size -->, then <!-- size:scenarios -->14 of the 46 broken clusters, about 4 hours<!-- /size -->
 
 </div>
 
-The hours add up the reading and hands-on time that each chapter gives; <!-- size:not-counted -->6 chapters give no such time and count as zero (02.08, 19.07, 20.02, 20.03, 20.04, 20.05)<!-- /size -->.
+The low end of the hours adds up the times that the chapters give. The high end
+is for reading every line and running every lab.
 [How the hours are counted](how-to-use.md#how-the-hours-are-counted).
 
 ## What you can do after each Part

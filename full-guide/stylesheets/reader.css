@@ -55,7 +55,18 @@
   font-size: .7rem;
 }
 
+/* A column that only counts its rows. Material gives it 5rem, a quarter of a
+   phone. */
+.md-typeset table:not([class]) th.count {
+  min-width: 0;
+}
+
 /* 2. Search results --------------------------------------------------------- */
+
+/* A long question ends before the two buttons on it, not under them. */
+.md-search__form .md-search__input {
+  padding-right: 4.2rem;
+}
 
 /* The Part above the chapter, and the word that was looked for instead. */
 .md-search-result__part,

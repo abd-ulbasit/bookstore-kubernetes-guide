@@ -66,21 +66,38 @@ class Hours(unittest.TestCase):
 
 
 class StartPage(unittest.TestCase):
-    page = (GUIDE / start_page.PAGE).read_text(encoding="utf-8")
+    pages = {name: (GUIDE / name).read_text(encoding="utf-8") for name in start_page.PAGES}
+    page = pages["README.md"]
+    sizes = start_page.sizes()
 
     def test_numbers_are_the_ones_of_the_chapters(self):
-        self.assertEqual(start_page.fill(self.page, start_page.sizes()), self.page, "run `make start-page`")
+        for name, page in self.pages.items():
+            self.assertEqual(start_page.fill(page, self.sizes), page, f"{name}: run `make start-page`")
 
     def test_a_changed_chapter_changes_the_page(self):
         stale = self.page.replace("chapters, about ", "chapters, about 1", 1)
         self.assertNotEqual(stale, self.page)
-        self.assertEqual(start_page.fill(stale, start_page.sizes()), self.page)
+        self.assertEqual(start_page.fill(stale, self.sizes), self.page)
 
     def test_every_number_is_used(self):
-        self.assertEqual({slot[2] for slot in start_page.SLOT.finditer(self.page)}, set(start_page.sizes()))
+        used = {slot[2] for page in self.pages.values() for slot in start_page.SLOT.finditer(page)}
+        self.assertEqual(used, set(self.sizes))
 
     def test_no_hours_typed_by_hand(self):
         self.assertNotRegex(start_page.SLOT.sub("", self.page), r"\d+ (?:hours|chapters)\b")
+
+    def test_hours_are_whole_and_rough(self):
+        self.assertEqual([start_page.rough(hours) for hours in (1.2, 6.5, 16.5, 97.2, 223.7)], [1, 6, 15, 95, 225])
+
+    def test_the_high_end_is_the_pace_of_appendix_g(self):
+        """Appendix G is worked out by hand, so it may lag behind an edited chapter a little."""
+        said = re.search(r"about ([\d.]+) hours", start_page.section(self.pages["appendix/G-mastery-path.md"], "### S9"))
+        high = re.search(r"to (\d+) hours", self.sizes["models"])
+        self.assertAlmostEqual(float(said[1]), int(high[1]), delta=10)
+
+    def test_the_full_course_leaves_no_chapter_out(self):
+        table = start_page.section(self.pages["appendix/E-learning-paths.md"], "## Path 2")
+        self.assertEqual(start_page.from_table(table), [code for code in hours.chapters(GUIDE) if code < "10"])
 
     def test_a_path_is_read_from_its_table(self):
         text = "| 1 | [A](../01-core/02-b.md) |\nSee [C](../01-core/03-c.md)\n| 2 | [B](../02-net/01-d.md#x) |\n"
