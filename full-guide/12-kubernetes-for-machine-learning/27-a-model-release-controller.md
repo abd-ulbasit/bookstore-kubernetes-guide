@@ -5,8 +5,8 @@
 > traffic. This chapter builds the controller that runs both gates and moves or
 > takes back the traffic, then breaks the gate, the model and the controller.
 
-**Estimated time:** ~50 min read, ~40 min hands-on (the lab is scripted; the
-recorded run's script took about 38 minutes on the runner)
+**Estimated time:** ~50 min read, ~50 min hands-on (the lab is scripted; the
+recorded run's script took about 49 minutes on the runner)
 
 **Tier:** A (kind). Run it only against clusters you own.
 
@@ -19,6 +19,7 @@ recorded run's script took about 38 minutes on the runner)
 - [11.19][c1119]: a controller that is killed in every phase
 - a local Docker engine, `curl`, `jq`, `tar`, `gcc`, `base64`, `patch` and
   `python3`
+- Go 1.26 (for [Rebuild it](#rebuild-it))
 
 **You'll know after this:**
 
@@ -130,8 +131,9 @@ stateDiagram-v2
     Shifting --> Released: last step passed
     Shifting --> RolledBack: TooSlow, TooManyErrors, NotReady
     Shifting --> Rejected: NeverReady
+    Evaluating --> NeedsPerson: UnknownServer
     Shifting --> NeedsPerson: TooFewRequests, RouteTaken
-    Shifting --> NeedsPerson: UnknownServer, NoPassedEvaluation
+    Shifting --> NeedsPerson: UnknownServer, BaselineGone, NoPassedEvaluation
 ```
 
 What moves where:
@@ -191,20 +193,21 @@ left out.
   standard.
 - **Go 1.26.12**, Prometheus 3.16.0 (`promtool`).
 
-The job took 40 minutes including creating the cluster. At its end:
+The job took 51 minutes including creating the cluster. At its end:
 
 <!-- gate: output -->
 ```text
-bookstore-control-plane 1.49GiB / 15.61GiB
-3741814784
-some avg10=0.00 avg60=0.00 avg300=0.00 total=307167
-full avg10=0.00 avg60=0.00 avg300=0.00 total=269658
+bookstore-control-plane 1.376GiB / 15.61GiB
+3773976576
+some avg10=0.00 avg60=0.00 avg300=0.00 total=359670
+full avg10=0.00 avg60=0.00 avg300=0.00 total=321470
 ```
 
 The first line is the kind node container as `docker stats` reports it, and the
 second its cgroup peak in bytes (about 3.5 GiB, page cache included). The
-other two say no process waited for memory. An evaluation engine used 135 to
-140 MB (step 10). The containers of step 8, outside the cluster, were not
+other two are the kernel's memory pressure lines: the recent averages are zero,
+and the totals since boot are about 0.3 s of stall. An evaluation engine used
+136 to 141 MB (step 10). The containers of step 8, outside the cluster, were not
 measured. Downloads are about 560 MB of weights and several gigabytes of
 images; allow 15 GB of free disk. That figure is an allowance, not a
 measurement.
@@ -225,13 +228,16 @@ measurement.
   The controller now reserves 500m, and the load starts when shifting starts.
 - A copy slowed to 0.1 CPU was rolled back for errors (504), not for slowness.
 
-The controller also refuses to carry on when the serving copy has no ready Pod.
-That guard was added by reasoning, not from a failed run. Unit tests cover it
-and the cluster lab never triggers it.
+The controller also rolls back when the candidate has no ready Pod. It asks for
+a person when the release it compares with is deleted, or when that release's
+slot is not ready and running it. A first copy that is not ready by the deadline
+is `Rejected`. These guards were added by reasoning and in review, not from a
+failed cluster run. Unit tests cover them and the cluster lab never triggers
+them.
 
 ### Part A: the program, with no cluster
 
-Without tests the module is 1,799 lines of Go, and its tests are 1,041 more
+Without tests the module is 1,854 lines of Go, and its tests are 1,085 more
 (step 2). Read it in this order: [`api/v1alpha1/types.go`][ftypes],
 [`internal/release/controller.go`][fctl], [`judge.go`][fjudge],
 [`jobname.go`][fjob], then [`internal/gate/compare.go`][fcmp] and
@@ -359,6 +365,9 @@ ok      bookstore.example/model-release/internal/gate
 --- PASS: TestAProxyRestartStartsTheStepAgain (Ns)
 --- PASS: TestLostResultsAreEvaluatedAgain (Ns)
 --- PASS: TestAServerNoReleaseNames (Ns)
+--- PASS: TestTheBaselineIsDeletedAfterARollback (Ns)
+--- PASS: TestTheServingReleaseIsDeleted (Ns)
+--- PASS: TestAFirstReleaseThatNeverStarts (Ns)
 --- PASS: TestShiftingWithoutAScore (Ns)
 --- PASS: TestVerifyEnds (Ns)
 --- PASS: TestANameUsedAgainInheritsNothing (Ns)
@@ -419,10 +428,10 @@ the generated name to the status, so the next controller knew of no Job.
         controller_test.go:52: got  v1=Released/FirstRelease v2=Released weights blue=0 green=100
             want v1=Released/FirstRelease v2=NeedsPerson/TooFewRequests weights blue=100 green=0
 --- FAIL: TestJudge (Ns)
-    controller_test.go:299: judge({Total:0 Errors:0 Slow:0}) = Healthy, want TooFewRequests
-    controller_test.go:299: judge({Total:19 Errors:0 Slow:0}) = Healthy, want TooFewRequests
+    controller_test.go:333: judge({Total:0 Errors:0 Slow:0}) = Healthy, want TooFewRequests
+    controller_test.go:333: judge({Total:19 Errors:0 Slow:0}) = Healthy, want TooFewRequests
 FAIL
-FAIL    bookstore.example/model-release/internal/release    0.015s
+FAIL    bookstore.example/model-release/internal/release    0.021s
 FAIL
 ```
 
@@ -903,6 +912,10 @@ spec:
   ports: [{port: 19001}]
 ```
 
+Envoy Gateway v1.10.1 leaves the proxy's root filesystem writable, because
+Envoy writes a log file and a socket there
+([`resource.go`][egproxy]); the rest of the Pod met `restricted`.
+
 The controller's account, rights, Deployment and network rules. Replace
 `192.0.2.1`, a documentation address, with your API server endpoint before you
 apply it (the script does this with `sed`):
@@ -1007,8 +1020,9 @@ spec:
 ```
 
 `resourceNames` limits `patch` to one HTTPRoute and two Deployments. The
-controller has no `create` on either, and no access to Secrets. The one Pod that
-mounts a token is the controller's.
+controller has no `create` on either, and no access to Secrets. Of the Pods this
+chapter's manifests and Jobs create, only the controller's mounts a token. Envoy
+Gateway's own control plane has its own.
 
 That Role is narrow and not harmless. A stolen controller token can patch the
 image of either Deployment, and can create any `restricted` Job in the
@@ -1135,7 +1149,7 @@ kubectl -n p12-27-eval delete pod $(kubectl -n p12-27-eval get pods --field-sele
 
 <!-- gate: output -->
 ```text
-pod "v1-evaluate-6118d605-0-dlslf" deleted from p12-27-eval namespace
+pod "v1-evaluate-755b1980-0-z2pjj" deleted from p12-27-eval namespace
 ```
 
 The evaluation is an [Indexed Job][indexed] of 4 shards, 2 at a time. Each shard
@@ -1190,12 +1204,12 @@ Memory inside the node while two shards ran:
 
 <!-- gate: output -->
 ```text
-controller   13.39MB
-engine       139.7MB
-engine       135.4MB
-envoy        16.99MB
-score        4.837MB
-score        7.75MB
+score        7.492MB
+score        8.008MB
+controller   13.11MB
+engine       135.7MB
+envoy        17.44MB
+engine       140.6MB
 ```
 
 The controller merges the shards and writes them once into an immutable
@@ -1205,18 +1219,18 @@ takes five characters and each short answer one.
 <!-- gate: output -->
 ```text
 t+  0s  Evaluating weight=0 
-t+ 97s  Shifting weight=0 
-t+ 99s  Released weight=0 FirstRelease
+t+156s  Shifting weight=0 
+t+160s  Released weight=0 FirstRelease
 status: nothing served before it
 # ...
 JOB                    SUCCEEDED   FAILED
-v1-evaluate-6118d605   4           1
-v1-verify-6118d605     1           <none>
+v1-evaluate-755b1980   4           1
+v1-verify-755b1980     1           <none>
 immutable: true, 1818 characters of results
 {"accuracyDrop":0,"agreement":1000,"baseline":"","containsDrop":0,"goldProbabilityDrop":0,"model":"9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e","pass":true}
 NAME        READY   UP-TO-DATE   AVAILABLE   AGE
-llm-blue    1/1     1            1           3m20s
-llm-green   0/0     0            0           3m20s
+llm-blue    1/1     1            1           4m23s
+llm-green   0/0     0            0           4m23s
 llm-blue 100, llm-green 0
 ```
 
@@ -1236,13 +1250,13 @@ the slow copy?
 ```text
 t+  0s  Verifying weight=0 
 t+  4s  Evaluating weight=0 
-t+162s  Shifting weight=0 
+t+214s  Shifting weight=0 
 status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
 two clients start calling:
 t+  0s  Shifting weight=0 
 t+  7s  Shifting weight=10 
-t+ 89s  RolledBack weight=0 TooSlow
-status: at 10 percent: 20 requests, 0 errors, 18 slower than 2500 ms
+t+122s  RolledBack weight=0 TooSlow
+status: at 10 percent: 20 requests, 0 errors, 19 slower than 2500 ms
 ```
 
 ```bash
@@ -1255,18 +1269,18 @@ weights
 <!-- gate: output -->
 ```text
 {"accuracyDrop":0,"agreement":1000,"baseline":"v1","containsDrop":0,"goldProbabilityDrop":0,"model":"9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e","pass":true}
-{"errors":0,"slow":18,"total":20}
-blue     134 requests, 0 not 200, 0 slower than 2.5 s, mean 0.29 s
-green     20 requests, 0 not 200, 20 slower than 2.5 s, mean 5.24 s
+{"errors":0,"slow":19,"total":20}
+blue     195 requests, 0 not 200, 0 slower than 2.5 s, mean 0.33 s
+green     20 requests, 0 not 200, 20 slower than 2.5 s, mean 6.60 s
 llm-blue 100, llm-green 0
 ```
 
 The quality gate saw the same file and reported no drop and every choice the
 same. It cannot see speed: the evaluation engine does not run under the serving
 copy's CPU limit, and the gate reads answers, not times. At 10 percent the
-gateway had counted 20 requests, 18 of them slower than 2.5 s, and the
+gateway had counted 20 requests, 19 of them slower than 2.5 s, and the
 controller set the weight to 0. The clients saw
-20 requests on green, all slower than 2.5 s, against 134 on blue with none
+20 requests on green, all slower than 2.5 s, against 195 on blue with none
 slow. That is the cost of finding a slow copy this way: about twenty requests
 met it.
 
@@ -1301,8 +1315,8 @@ score move?
 ```text
 t+  0s  Verifying weight=0 
 t+  4s  Evaluating weight=0 
-t+169s  Rejected weight=0 WorseAccuracy
-status: against "v1", drop in thousandths: accuracy 267, probability 241, answers 487; same choice 366
+t+223s  Rejected weight=0 WorseAccuracy
+status: against "v1", drop in thousandths: accuracy 270, probability 241, answers 487; same choice 363
 ```
 
 ```bash
@@ -1312,13 +1326,13 @@ evalsize v1; evalsize v4-bitflip; scorer compare out/v1.json out/v4-bitflip.json
 
 <!-- gate: output -->
 ```text
-{"accuracyDrop":267,"agreement":366,"baseline":"v1","containsDrop":487,"goldProbabilityDrop":241,"model":"6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45","pass":false}
+{"accuracyDrop":270,"agreement":363,"baseline":"v1","containsDrop":487,"goldProbabilityDrop":241,"model":"6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45","pass":false}
 release   right 161 of 300, probability of the right choice 0.501, answers that hold a right answer 146 of 300
-candidate right 81 of 300, probability of the right choice 0.260, answers that hold a right answer 0 of 300
-drop in thousandths: accuracy 267, probability 241, answers 487; same choice 366: BLOCK WorseAccuracy
+candidate right 80 of 300, probability of the right choice 0.260, answers that hold a right answer 0 of 300
+drop in thousandths: accuracy 270, probability 241, answers 487; same choice 363: BLOCK WorseAccuracy
 ```
 
-One flipped bit in one value was enough. Accuracy fell from 161 to 81 of
+One flipped bit in one value was enough. Accuracy fell from 161 to 80 of
 300, and no short answer out of 300 held a right answer. The file loaded, the
 server started and it would have answered 200. No traffic reached it.
 
@@ -1333,11 +1347,11 @@ do at 10 percent if nobody sends a request?
 
 <!-- gate: output -->
 ```text
-t+  0s  Verifying weight=0 
+t+  1s  Verifying weight=0 
 t+  5s  Evaluating weight=0 
-t+156s  Shifting weight=0 
-t+161s  Shifting weight=10 
-t+257s  NeedsPerson weight=0 TooFewRequests
+t+225s  Shifting weight=0 
+t+229s  Shifting weight=10 
+t+320s  NeedsPerson weight=0 TooFewRequests
 status: at 10 percent: 0 requests, 0 errors, 0 slower than 2500 ms
 ```
 
@@ -1350,16 +1364,16 @@ weights
 <!-- gate: output -->
 ```text
 release   right 161 of 300, probability of the right choice 0.501, answers that hold a right answer 146 of 300
-candidate right 159 of 300, probability of the right choice 0.495, answers that hold a right answer 147 of 300
-drop in thousandths: accuracy 7, probability 6, answers -3; same choice 966: pass
+candidate right 162 of 300, probability of the right choice 0.498, answers that hold a right answer 144 of 300
+drop in thousandths: accuracy -3, probability 4, answers 7; same choice 956: pass
 {"errors":0,"slow":0,"total":0}
 llm-blue 100, llm-green 0
 ```
 
-It passes: 2 questions fewer, one short answer more, and the same choice on
-290 of 300 (966 thousandths, at least 950 needed). The margin is not large. In
-a rehearsal on another runner the same kind of copy scored agreement 956 with
-drops of 7, 7 and 17 thousandths ([run][reh956]). In a separate experiment the
+It passes: one question more, 2 short answers fewer, and the same choice on
+287 of 300 (956 thousandths, at least 950 needed). The margin is not large. In
+a rehearsal on another runner the same kind of copy also scored agreement 956,
+with drops of 7, 7 and 17 thousandths ([run][reh956]). In a separate experiment the
 16-bit file gave identical choices on every runner tried, so expect a quantised
 copy to answer a little differently on another CPU, and judge it against
 results from the same kind of machine. The cause was not tested.
@@ -1379,7 +1393,7 @@ it?
 ```text
 t+  0s  Verifying weight=0 
 t+  4s  Evaluating weight=0 
-t+163s  Shifting weight=0 
+t+214s  Shifting weight=0 
 status: against "v1", drop in thousandths: accuracy 10, probability 14, answers 27; same choice 953
 ```
 
@@ -1414,7 +1428,7 @@ candidate out by hand:
 
 <!-- gate: output -->
 ```text
-t+  5s  Shifting weight=10 
+t+  2s  Shifting weight=10 
 status: against "v1", drop in thousandths: accuracy 10, probability 14, answers 27; same choice 953
 a person takes the candidate out by hand:
 ```
@@ -1521,13 +1535,13 @@ the running candidate of CPU.
 <!-- gate: output -->
 ```text
 t+  0s  Verifying weight=0 
-t+  4s  Evaluating weight=0 
-t+163s  Shifting weight=0 
+t+  5s  Evaluating weight=0 
+t+215s  Shifting weight=0 
 status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
 t+  0s  Shifting weight=0 
-t+  4s  Shifting weight=10 
+t+  2s  Shifting weight=10 
 status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
-(deliberate) t+167s from the apply: delete the controller's Pod
+(deliberate) t+217s from the apply: delete the controller's Pod
 ```
 
 ```bash
@@ -1538,12 +1552,12 @@ kubectl -n p12-27-system delete pod -l app=model-release
 <!-- gate: output -->
 ```text
 last line: phase Shifting 
-pod "model-release-57d7b89cc8-b8pxw" deleted from p12-27-system namespace
+pod "model-release-57d7b89cc8-25wzw" deleted from p12-27-system namespace
 # ...
 t+  0s  Shifting weight=10 
-t+ 40s  Shifting weight=50 
-status: at 10 percent: 21 requests, 0 errors, 0 slower than 2500 ms
-(deliberate) t+208s: someone resizes the running candidate, llm-green, down to 0.15 of a CPU
+t+ 99s  Shifting weight=50 
+status: at 10 percent: 20 requests, 0 errors, 0 slower than 2500 ms
+(deliberate) t+317s: someone resizes the running candidate, llm-green, down to 0.15 of a CPU
 ```
 
 A new controller Pod carried on at 10 percent from the status: the counters at
@@ -1557,12 +1571,12 @@ kubectl -n p12-27-serve patch $(kubectl -n p12-27-serve get pod -l app=llm-$(get
 
 <!-- gate: output -->
 ```text
-pod/llm-green-6bd97cdf64-hxkx7 patched
+pod/llm-green-6bd97cdf64-kt6rz patched
 # ...
 t+  0s  Shifting weight=50 
-t+ 62s  RolledBack weight=0 TooSlow
-status: at 50 percent: 21 requests, 0 errors, 16 slower than 2500 ms
-t+270s: rolled back
+t+ 65s  RolledBack weight=0 TooManyErrors
+status: at 50 percent: 20 requests, 1 errors, 16 slower than 2500 ms
+t+382s: rolled back
 ```
 
 ```bash
@@ -1574,65 +1588,67 @@ weights
 
 <!-- gate: output -->
 ```text
-18:18:10 phase Verifying  
-18:18:14 phase Evaluating  
-18:20:52 phase Shifting  
-18:21:37 step passed   at 10 percent: 21 requests, 0 errors, 0 slower than 2500 ms
-18:22:40 step failed  TooSlow at 50 percent: 21 requests, 0 errors, 16 slower than 2500 ms
-18:22:40 phase RolledBack TooSlow 
-{"seen":{"errors":0,"slow":16,"total":21},"weight":0}
-blue     233 requests, 0 not 200, 0 slower than 2.5 s, mean 0.29 s
-green     44 requests, 2 not 200, 18 slower than 2.5 s, mean 2.62 s
+19:38:02 phase Verifying  
+19:38:06 phase Evaluating  
+19:41:35 phase Shifting  
+19:43:18 step passed   at 10 percent: 20 requests, 0 errors, 0 slower than 2500 ms
+19:44:22 step failed  TooManyErrors at 50 percent: 20 requests, 1 errors, 16 slower than 2500 ms
+19:44:22 phase RolledBack TooManyErrors 
+{"seen":{"errors":1,"slow":16,"total":20},"weight":0}
+blue     434 requests, 0 not 200, 0 slower than 2.5 s, mean 0.31 s
+green     41 requests, 2 not 200, 17 slower than 2.5 s, mean 2.86 s
 status 503: 2
 llm-blue 100, llm-green 0
 ```
 
 The controller does not know about the resize. It saw what clients would see:
-16 of 21 requests at 50 percent took longer than 2.5 s. It set the weight to 0
-and blue kept the traffic. Blue answered 233 requests with none slow; green
-answered 44, of which 2 were 503. The controller stops the candidate's Pod
-right after it writes the weight 0, without waiting for the gateway to apply
-it, which would explain the 503s. The cause was not tested.
+at 50 percent, 1 error in 20 requests and 16 slower than 2.5 s. Errors are
+judged before latency, so the reason is `TooManyErrors`, although the step was
+also too slow. It set the weight to 0 and blue kept the traffic. Blue answered
+434 requests with none slow; green answered 41, of which 2 were 503. At least
+one of those came before the decision, because the controller counted it. The
+controller also stops the candidate's Pod right after it writes the weight 0,
+without waiting for the gateway to apply it, which could explain an error after
+the decision. That was not tested.
 
 #### Postmortem
 
 One page, in the shape of [15.10][c1510], from the numbers above (times are
 from the controller's log).
 
-**Summary.** Release `v7` was rolled back at 50 percent because the candidate
-became slow. The serving release was unaffected.
+**Summary.** Release `v7` was rolled back at 50 percent because the starved
+candidate became slow and returned an error. The serving release was unaffected.
 
-**Impact.** 44 requests went to the candidate in the whole release. 18 took
-longer than 2.5 s and 2 returned 503. The 233 requests to the serving copy had
+**Impact.** 41 requests went to the candidate in the whole release. 17 took
+longer than 2.5 s and 2 returned 503. The 434 requests to the serving copy had
 no error and none slow.
 
 **Timeline.**
 
 | Time | Event |
 |---|---|
-| 18:18:10 | Release applied, `Verifying` |
-| 18:18:14 | `Evaluating` |
-| 18:20:52 | `Shifting` |
-| t+167s | Controller Pod deleted (deliberate); the new one carried on |
-| 18:21:37 | 10 percent passed: 21 requests, 0 errors, 0 slow |
-| t+208s | Candidate resized to 0.15 CPU (deliberate) |
-| 18:22:40 | 50 percent failed `TooSlow`; rolled back |
+| 19:38:02 | Release applied, `Verifying` |
+| 19:38:06 | `Evaluating` |
+| 19:41:35 | `Shifting` |
+| t+217s | Controller Pod deleted (deliberate); the new one carried on |
+| 19:43:18 | 10 percent passed: 20 requests, 0 errors, 0 slow |
+| t+317s | Candidate resized to 0.15 CPU (deliberate) |
+| 19:44:22 | 50 percent failed `TooManyErrors`; rolled back |
 
 `t+` times count from the apply.
 
 **Cause.** The candidate's CPU was cut while it served.
 
-**What went well.** The restart of the controller lost nothing. The latency
-check caught the slowness within the same step, and no person was needed.
+**What went well.** The restart of the controller lost nothing. The step check
+caught the starved copy within the same step, and no person was needed.
 
-**What went badly.** Two requests returned 503 around the rollback. A resize of
-a serving Pod was possible at all.
+**What went badly.** Two requests to the candidate returned 503; the load log
+has no times. A resize of a serving Pod was possible at all.
 
 **Actions.**
 
 1. After writing weight 0, wait until the gateway has applied it before
-   stopping the candidate. The 503s are consistent with this gap; the cause was
-   not tested.
+   stopping the candidate. Whether the gap caused an error here was not tested.
 2. Restrict who may patch `pods/resize` in the serving namespace.
 
 #### What is left, and cleanup
@@ -1645,27 +1661,27 @@ kubectl -n p12-27-eval get job -o custom-columns=JOB:.metadata.name,SUCCEEDED:.s
 <!-- gate: output -->
 ```text
 NAME          PHASE         REASON           WEIGHT   AGE
-v1            Released      FirstRelease              22m
-v2-slow       RolledBack    TooSlow                   19m
-v3-swapped    Rejected      DigestMismatch            15m
-v4-bitflip    Rejected      WorseAccuracy             15m
-v5-8bit       NeedsPerson   TooFewRequests            12m
-v6-zerorows   NeedsPerson   RouteTaken       10       8m2s
-v7            RolledBack    TooSlow                   4m48s
+v1            Released      FirstRelease              29m
+v2-slow       RolledBack    TooSlow                   25m
+v3-swapped    Rejected      DigestMismatch            19m
+v4-bitflip    Rejected      WorseAccuracy             19m
+v5-8bit       NeedsPerson   TooFewRequests            16m
+v6-zerorows   NeedsPerson   RouteTaken       10       10m
+v7            RolledBack    TooManyErrors             6m40s
 JOB                             SUCCEEDED   FAILED
-v1-evaluate-6118d605            4           1
-v1-verify-6118d605              1           <none>
-v2-slow-evaluate-e9268f61       4           <none>
-v2-slow-verify-e9268f61         1           <none>
-v3-swapped-verify-cf03afce      <none>      1
-v4-bitflip-evaluate-23bd0844    4           <none>
-v4-bitflip-verify-23bd0844      1           <none>
-v5-8bit-evaluate-7698e081       4           <none>
-v5-8bit-verify-7698e081         1           <none>
-v6-zerorows-evaluate-b01130c2   4           <none>
-v6-zerorows-verify-b01130c2     1           <none>
-v7-evaluate-ace9c23e            4           <none>
-v7-verify-ace9c23e              1           <none>
+v1-evaluate-755b1980            4           1
+v1-verify-755b1980              1           <none>
+v2-slow-evaluate-43f6855c       4           <none>
+v2-slow-verify-43f6855c         1           <none>
+v3-swapped-verify-27142612      <none>      1
+v4-bitflip-evaluate-240003f7    4           <none>
+v4-bitflip-verify-240003f7      1           <none>
+v5-8bit-evaluate-d5e0c2a8       4           <none>
+v5-8bit-verify-d5e0c2a8         1           <none>
+v6-zerorows-evaluate-58eff932   4           <none>
+v6-zerorows-verify-58eff932     1           <none>
+v7-evaluate-e5f28909            4           <none>
+v7-verify-e5f28909              1           <none>
 ```
 
 Seven releases, and no release has two evaluation Jobs. `v3-swapped` never got
@@ -1684,8 +1700,8 @@ modelrelease_info{phase="NeedsPerson",reason="TooFewRequests",release="v5-8bit"}
 modelrelease_info{phase="Rejected",reason="DigestMismatch",release="v3-swapped"} 1
 modelrelease_info{phase="Rejected",reason="WorseAccuracy",release="v4-bitflip"} 1
 modelrelease_info{phase="Released",reason="FirstRelease",release="v1"} 1
+modelrelease_info{phase="RolledBack",reason="TooManyErrors",release="v7"} 1
 modelrelease_info{phase="RolledBack",reason="TooSlow",release="v2-slow"} 1
-modelrelease_info{phase="RolledBack",reason="TooSlow",release="v7"} 1
 ```
 
 The script's exit removes the namespaces, the volumes, the CRDs (its own and
@@ -1758,8 +1774,16 @@ only. When the controller's Pod is deleted, as in step 17, its replacement can
 start while the old one is still ending ([Deployments][recreate]). Leader
 election would close that gap, and this lab does not have it.
 
+**A first release has a deadline too.** A first copy that is not ready within
+`deadlineSeconds` is stopped and `Rejected` with `NeverReady`, so it does not
+hold the route for ever.
+
 **Which release serves** is not stored anywhere else: it is the `Released`
-object with the latest `releasedAt`.
+object with the latest `releasedAt`. Before it compares with that release, and
+before it starts a candidate, the controller checks that its slot is ready and
+that the Pod template there names it. If not, the release stops at `NeedsPerson`
+with `UnknownServer`. If the compared release is deleted during a shift, the
+reason is `BaselineGone`. In both cases no weight is written.
 
 ## Production notes
 
@@ -1783,9 +1807,14 @@ object with the latest `releasedAt`.
 - **Keep a reference per kind of runner** for quantised copies.
 - **A released candidate is final.** The old Deployment is stopped at once, so
   going back means a new release of the old file, which is evaluated again.
-- **Keep the baseline.** If the `Released` object is deleted while its copy
-  runs, the next release finds a server that no object names and stops at
-  `NeedsPerson` with `UnknownServer`.
+- **Keep the baseline.** If the serving release's object is deleted, the next
+  release stops at `NeedsPerson` with `UnknownServer`, whether or not older
+  `Released` objects remain. If it is deleted while a candidate is shifting, the
+  candidate stops at `NeedsPerson` with `BaselineGone` and the weights stay where
+  they are, even after a rollback was decided, so set them yourself.
+- **Let Prometheus in.** `default-deny` blocks ingress to the controller's port
+  8080. Add an ingress rule from your Prometheus namespace to that port, or the
+  alerts see no series. The lab reads the metrics through a port-forward.
 - **The engine is trusted to report honestly.** Pin the allowed images by
   admission policy.
 - **GPUs.** Nothing here ran on one. Two copies need two GPUs or slices, and
@@ -1799,7 +1828,7 @@ kubectl -n p12-27-serve get mr v2-slow -o json | jq -c .status.scores
 kubectl -n p12-27-serve get mr v2-slow -o jsonpath='{.status.message}'
 # who owns the route's rules
 kubectl -n p12-27-serve get httproute llm -o json --show-managed-fields \
-  | jq -r '.metadata.managedFields[] | "\(.manager) \(.operation)"'
+  | jq -r '[.metadata.managedFields[] | select(.subresource == null and .fieldsV1."f:spec"."f:rules") | .manager] | join(" and ")'
 # compare two recorded result files by hand
 scorer compare release.json candidate.json
 scorer compare -same-model release.json candidate.json
@@ -1908,7 +1937,7 @@ In the recorded run, four of the pause tests failed with the code as shipped:
 --- FAIL: TestPauseHoldsTheFirstRelease (Ns)
     zz_pause_test.go:83: a paused first release took traffic: v1=Released/FirstRelease weights blue=100 green=0
 FAIL
-FAIL    bookstore.example/model-release/internal/release    0.018s
+FAIL    bookstore.example/model-release/internal/release    0.024s
 FAIL
 exit=1
 ```
@@ -1954,7 +1983,7 @@ rebuild: PASS
 [check]: ../examples/model-release/rebuild/check.sh
 [script]: ../examples/security-lab/labs/12-27.sh
 [transcript]: ../examples/security-lab/evidence/12-27.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51637006224
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51647906725
 [reh956]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51603342571
 [reh504]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51608056979
 [proberun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51556924342
@@ -1972,6 +2001,7 @@ rebuild: PASS
 [pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
 [egmetrics]: https://gateway.envoyproxy.io/docs/tasks/observability/proxy-metric/
 [egxds]: https://github.com/envoyproxy/gateway/blob/v1.10.1/internal/ir/xds.go
+[egproxy]: https://github.com/envoyproxy/gateway/blob/v1.10.1/internal/infrastructure/kubernetes/proxy/resource.go
 [httproute]: https://github.com/kubernetes-sigs/gateway-api/blob/v1.7.0/apis/v1/httproute_types.go
 [indexed]: https://kubernetes.io/docs/concepts/workloads/controllers/job/#completion-mode
 [sidecar]: https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/

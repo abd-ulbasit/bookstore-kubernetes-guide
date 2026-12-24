@@ -30,7 +30,7 @@
 # Downloads, all pinned and checked: about 560 MB of weights, two small question
 # sets (CC BY-SA 4.0: allenai/ai2_arc and rajpurkar/squad), the llama.cpp
 # images (about 5 GB unpacked) and tools. Allow 15 GB of free disk and about
-# 45 minutes; most of it is the model scoring questions on the CPU.
+# an hour; most of it is the model scoring questions on the CPU.
 #
 # LAB_ONLY="10 12" runs only those steps and what they need (for rehearsals).
 # Steps that break something are labelled "deliberate". The exit status says
