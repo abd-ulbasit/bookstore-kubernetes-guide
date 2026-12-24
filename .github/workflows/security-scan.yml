@@ -38,6 +38,7 @@ on:
       - '.github/scripts/trivy-counts.py'
       - '.github/scripts/ci_run.py'
       - '.github/scripts/ci_shard.py'
+      - '.github/scripts/gates/scanner_registry.py'
       - '.github/workflows/security-scan.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -47,6 +48,7 @@ on:
       - '.github/scripts/trivy-counts.py'
       - '.github/scripts/ci_run.py'
       - '.github/scripts/ci_shard.py'
+      - '.github/scripts/gates/scanner_registry.py'
       - '.github/workflows/security-scan.yml'
 
 permissions:
@@ -492,6 +494,10 @@ jobs:
       # database (sum.golang.org) make a version pin a content pin: the same
       # version can never resolve to different source.
       - run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+      # ci_run.py reads the exceptions registry, which is YAML.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.12' }
+      - run: pip install "pyyaml==6.0.3"
       - name: govulncheck, each module
         env:
           ITEMS: ${{ toJSON(matrix.modules) }}

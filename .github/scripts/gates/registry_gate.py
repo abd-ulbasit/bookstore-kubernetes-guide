@@ -20,6 +20,9 @@ Scanner findings (`.trivyignore.yaml`, see scanner_registry.py):
     read the way the static gate reads them (chapter blocks, example files,
     rendered charts and overlays) and then from `trivy fs`; the other sections
     come from `trivy fs`;
+  * a `GO-` entry under `vulnerabilities` is govulncheck's. Its paths must be
+    Go module directories that job scans, and the job, not Trivy, proves that
+    its finding is still there (ci_run.py);
   * no Trivy ignore file other than the registry exists, so no finding is
     suppressed outside it. (An inline `trivy:ignore` comment in a manifest the
     static gate reads is a failure there.)
@@ -2142,6 +2145,8 @@ def stale_entries(entries, gate_view, scan, trivy: str = "trivy") -> list[sr.Ent
     for entry in entries:
         if not entry.id or not entry.paths:
             continue  # unsound; reported as such
+        if sr.is_govulncheck(entry):
+            continue  # ci_run.py proves it is used
         if entry.section == sr.MISCONFIGURATIONS:
             if view is None:
                 view = gate_view() if callable(gate_view) else gate_view
@@ -2172,7 +2177,9 @@ def stray_ignore_files(scan_paths, registry_path: Path) -> list[str]:
     return problems
 
 
-def scanner_problems(registry: sr.Registry, view, scan, trivy: str, failed_renders: list[str]) -> list[str]:
+def scanner_problems(
+    registry: sr.Registry, view, scan, trivy: str, failed_renders: list[str], root: Path = Path("full-guide")
+) -> list[str]:
     """Return what is wrong with the scanner registry.
 
     `view` fills `failed_renders` when it is called. While a render failed, a
@@ -2182,7 +2189,8 @@ def scanner_problems(registry: sr.Registry, view, scan, trivy: str, failed_rende
     """
     problems = [f"{registry.path}: {p}" for p in registry.problems]
     for entry in registry.entries:
-        problems += [f"{registry.path}: {entry.section} {entry.id or '(no id)'}: {p}" for p in entry.problems]
+        found = [*entry.problems, *(sr.module_problems(entry, root) if sr.is_govulncheck(entry) else [])]
+        problems += [f"{registry.path}: {entry.section} {entry.id or '(no id)'}: {p}" for p in found]
     stale = stale_entries(registry.entries, view, scan, trivy)
     if any(entry.section == sr.MISCONFIGURATIONS for entry in stale):
         problems += [f"{r}; its findings could not be read" for r in failed_renders]
@@ -2251,6 +2259,7 @@ def run(args: argparse.Namespace, today: date) -> int:
             scan_paths,
             args.trivy,
             failed_renders,
+            args.root,
         )
         problems += stray_ignore_files(scan_paths, scanner_path)
 

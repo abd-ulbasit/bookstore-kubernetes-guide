@@ -1320,12 +1320,78 @@ class ScannerRegistryCliTests(unittest.TestCase):
         self.assertIn("--config", seen["cmd"])
 
 
+class GovulncheckEntryTests(unittest.TestCase):
+    """A GO- entry: G5 judges it and its paths, and the govulncheck job its use."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve() / "guide"
+        self.module = self.root / "examples/plugin"
+        for module in (self.module, self.root / "examples/ci/fixtures/bad", self.root / "examples/vendor/dep",
+                       self.root / "other"):
+            write(module, "go.mod", "module x\n")
+
+    def problems(self, *items):
+        path = self.root / "i.yaml"
+        path.write_text(registry_text(*items), encoding="utf-8")
+        registry = sr.load(path, TODAY)
+        with mock.patch.object(rg, "trivy_fs_findings", return_value=[]):
+            return rg.scanner_problems(registry, lambda: [], ["."], "trivy", [], self.root)
+
+    def go_entry(self, path=None, **over):
+        return entry("GO-2025-1", [str(path or self.module)], section="vulnerabilities", **over)
+
+    def test_a_sound_entry_is_not_called_stale_by_trivy(self):
+        self.assertEqual(self.problems(self.go_entry()), [])
+
+    def test_the_entry_still_has_to_be_sound_and_unexpired(self):
+        (problem,) = self.problems(self.go_entry(expired_at=TODAY - timedelta(days=1)))
+        self.assertIn("expired", problem)
+        (problem,) = self.problems(self.go_entry(expired_at=sr.add_months(TODAY, 13)))
+        self.assertIn("more than 12 months", problem)
+        (problem,) = self.problems(self.go_entry(statement=""))
+        self.assertIn("statement", problem)
+
+    def test_a_path_that_is_not_a_scanned_module_directory_fails(self):
+        examples = self.root / "examples"
+        for path in (examples, self.module / "go.mod", f"{examples}/*", examples / "gone", self.root / "other",
+                     f"{examples}/./plugin", f"{examples}/plugin/../plugin", examples / "ci/fixtures/bad",
+                     examples / "vendor/dep"):
+            with self.subTest(path=str(path)):
+                (problem,) = self.problems(self.go_entry(path))
+                self.assertIn("is not a Go module directory", problem)
+
+    def test_a_go_id_in_another_section_is_still_matched_against_trivy(self):
+        (problem,) = self.problems(entry("GO-2025-1", ["a.yaml"]))
+        self.assertIn("matches no finding", problem)
+
+    def test_the_command_judges_the_paths_against_its_root(self):
+        write(self.root, "01-core/01-a.md", LAB_CHAPTER)
+        namespaces = self.root / "ns.yaml"
+        namespaces.write_text(ns_registry_text(ns_entry()), encoding="utf-8")
+        scanner = self.root / "i.yaml"
+        scanner.write_text(registry_text(self.go_entry()), encoding="utf-8")
+        argv = ["--root", str(self.root), "--namespace-registry", str(namespaces), "--scanner-registry", str(scanner),
+                "--scan", str(self.root / "other")]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = rg.main(argv)
+        self.assertEqual(code, 0, out.getvalue())
+
+
 class MakefileTests(unittest.TestCase):
     def test_the_makefile_exposes_the_registry_check(self):
         makefile = (Path(__file__).resolve().parents[3] / "Makefile").read_text(encoding="utf-8")
         self.assertIn("\ngates-registry:", makefile)
         recipe = makefile.split("\ngates-registry:")[1].split("\n\n")[0]
         self.assertIn("registry_gate.py", recipe)
+
+    def test_scan_go_runs_the_function_that_ci_runs(self):
+        makefile = (Path(__file__).resolve().parents[3] / "Makefile").read_text(encoding="utf-8")
+        recipe = makefile.split("\nscan-go:")[1].split("\n##@")[0]
+        self.assertIn("ci_run.py govulncheck", recipe)
+        self.assertNotIn("govulncheck ./...", recipe)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,11 @@ the enforcement to Trivy.
 An entry is honoured only when it is sound: an id, at least one path, a
 non-empty statement, and an `expired_at` date that is still in the future and
 no more than 12 months out. An unsound entry grants nothing.
+
+A `vulnerabilities` entry whose id starts with `GO-` is for govulncheck, not
+for Trivy. Its paths are the Go module directories it covers, written out in
+full. ci_run.py enforces it on each of them: the finding must be called there,
+and every other called finding fails.
 """
 
 from __future__ import annotations
@@ -38,6 +43,9 @@ SECTIONS = ("vulnerabilities", "misconfigurations", "secrets", "licenses")
 MISCONFIGURATIONS = "misconfigurations"
 MAX_MONTHS = 12
 DEFAULT_PATH = Path(".trivyignore.yaml")
+# The govulncheck job's module list leaves these out (security-scan.yml), so an
+# entry for a module below one of them would never be checked.
+UNSCANNED = ("/vendor/", "/.terraform/", "/ci/fixtures/")
 
 
 class RegistryError(Exception):
@@ -212,6 +220,34 @@ def _entry(section: str, item: dict, today: date) -> Entry:
     if "purls" in item:
         problems.append("purls are not supported here: name the files with paths")
     return Entry(section, ident, tuple(p.strip() for p in paths), statement, as_date(when), tuple(problems))
+
+
+def is_govulncheck(entry: Entry) -> bool:
+    """True for an entry that the govulncheck job enforces, and Trivy does not."""
+    return entry.section == "vulnerabilities" and entry.id.startswith("GO-")
+
+
+def module_problems(entry: Entry, root: Path = Path("full-guide")) -> list[str]:
+    """Return why a path of a GO- entry is not a module directory that govulncheck scans.
+
+    ci_run.py matches a module by its exact directory, so a glob, a file or a
+    directory the job never scans would leave an entry that nothing checks.
+    """
+    examples = norm_path(str(Path(root) / "examples")) + "/"
+    problems = []
+    for path in entry.paths:
+        module = norm_path(path)
+        if (
+            not module.startswith(examples)
+            or {".", ".."} & set(module.split("/")[1:])
+            or any(part in f"/{module}/" for part in UNSCANNED)
+            or not Path(module, "go.mod").is_file()
+        ):
+            problems.append(
+                f"{path!r} is not a Go module directory that govulncheck scans: name the directory "
+                f"under {examples} that holds go.mod, with no glob"
+            )
+    return problems
 
 
 def load(path: Path, today: date, missing_ok: bool = False) -> Registry:
