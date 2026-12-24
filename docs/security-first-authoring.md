@@ -282,7 +282,10 @@ needs a reason and a date that is still ahead and no more than 12 months out.
 Every `pod-security.kubernetes.io/{enforce,audit,warn}` label set to
 `baseline` or `privileged`, in a chapter or an example tree, needs an entry
 at that level, and every entry must still be in use. A scanner entry must
-still match a finding when Trivy runs without the ignore file. Trivy v0.76.1
+still match a finding when Trivy runs without the ignore file. A `GO-` entry
+under `vulnerabilities` is the exception: it names Go module directories, and
+the govulncheck job (`ci_run.py`, `make scan-go`) fails it when the finding is
+no longer called there. Trivy v0.76.1
 does not load `.trivyignore.yaml` on its own, so `make gates-static` reads it
 and drops a finding only for a sound, unexpired entry; an unsound entry
 grants nothing. An inline `trivy:ignore` comment, or any other Trivy ignore

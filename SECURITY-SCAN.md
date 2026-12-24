@@ -86,7 +86,8 @@ alone, and an exception that is not in a file is not an exception.
   `baseline` or `privileged`, in a chapter or an example tree, has an entry at
   that level, and every entry is still in use;
 * every scanner entry still matches a finding when Trivy runs without the
-  ignore file, so a fixed finding leaves a stale entry that fails the build;
+  ignore file, so a fixed finding leaves a stale entry that fails the build (a
+  `GO-` entry is govulncheck's, and its job makes this check: section 3);
 * every entry has a reason and a date that is still ahead and no more than 12
   months out;
 * an inline `trivy:ignore` comment, or any other Trivy ignore file, is a
@@ -525,7 +526,8 @@ was not run.
 ## 3) Go vulnerabilities: govulncheck, and the two images
 
 Scanner: `govulncheck ./...` per module, run in CI from
-[`security-scan.yml`](.github/workflows/security-scan.yml).
+[`security-scan.yml`](.github/workflows/security-scan.yml) by
+[`ci_run.py`](.github/scripts/ci_run.py).
 
 The module list is **discovered** (`find full-guide/examples -name go.mod`,
 minus the pipeline's vulnerable fixture), not hardcoded, and the
@@ -536,12 +538,36 @@ it discovers **17 modules**.
 Findings surface as a failed `govulncheck` shard, whose log and run summary
 list the failing modules. They do not produce a SARIF upload: govulncheck's SARIF output is not wired up, and an earlier version of this
 page wrongly claimed it was. Trivy is what populates the Security tab for Go
-modules. Local equivalent: `make scan-go`, which uses the same discovery.
+modules. Local equivalent: `make scan-go`, which runs the same function over
+the same discovery, plus the pipeline's vulnerable fixture, which fails there.
 
 The overlap with section 1.1 is the same set of vulnerabilities seen two ways.
 Trivy reports any vulnerable dependency, govulncheck reports the ones whose
 vulnerable symbols are reachable from the service's own code. That
 distinction is what made GO-2026-5004 urgent rather than theoretical.
+
+**Accepting a govulncheck finding (2026-12-24).** A `GO-` entry under
+`vulnerabilities` in the registry names the module directories it covers. For
+such a module the verdict comes from govulncheck's JSON, by the rule its text
+mode uses: a finding fails when its trace reaches a symbol. Every called
+finding needs an entry for that module, an entry whose finding is gone fails,
+and an unsound or expired entry grants nothing. Each accepted finding is
+printed with its reason and date.
+
+The two entries today are for
+[`examples/scheduler-plugin`](full-guide/examples/scheduler-plugin), which has
+to import `k8s.io/kubernetes`.
+[GO-2025-3547](https://pkg.go.dev/vuln/GO-2025-3547) and
+[GO-2025-3521](https://pkg.go.dev/vuln/GO-2025-3521) are listed against every
+version of that module with no package or symbol, so importing any of it
+counts as a call. The reviewed GitHub advisories
+([GHSA-r56h-j38w-hrqq](https://github.com/advisories/GHSA-r56h-j38w-hrqq),
+[GHSA-3wgm-2gw2-vh5m](https://github.com/advisories/GHSA-3wgm-2gw2-vh5m))
+list no version above 1.32.3. That alone would not be enough, because the
+Kubernetes announcements give no upper version. What decides it is
+`go list -deps ./cmd/gpu-scheduler`: the program holds no kube-apiserver, no
+kubelet and no volume plugin. Check that again if the program's imports change.
+The entries end on 2027-06-30.
 
 **Images.** The `image-scan` jobs build every Dockerfile under
 `full-guide/examples` on the runner, scan each with `trivy image` and keep a
