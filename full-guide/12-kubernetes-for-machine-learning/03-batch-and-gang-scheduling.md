@@ -1414,37 +1414,14 @@ one that suits a tool that must reconcile at scale, is in 11.14's
   [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md) /
   [ch.02](02-gpus-and-accelerators.md) "keep the expensive GPU busy" loop).
 
-**Core workload-aware scheduling.** Kubernetes is building its own gang
-primitive. The
-[feature gates page](https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/)
-lists `GenericWorkload` as beta in 1.37, with a default of `false`. The core
-`Workload` and `PodGroup` types have `scheduling.k8s.io/v1beta1` reference
-pages. On a 1.37 lab cluster, that API group lists only PriorityClass:
-
-<!-- gate: output -->
-```
-NAME              SHORTNAMES   APIVERSION             NAMESPACED   KIND
-priorityclasses   pc           scheduling.k8s.io/v1   false        PriorityClass
-```
-
-Built-in gang scheduling on 1.37 needs two things, and both are off by
-default: the `GenericWorkload` feature gate and the `scheduling.k8s.io/v1beta1`
-API group
-([1.37 PodGroup docs](https://v1-37.docs.kubernetes.io/docs/concepts/workloads/podgroup-api/),
-checked 2026-12-23). Unless an administrator enables both, the default
-scheduler still places Pods independently, and this chapter's Kueue path does
-not change.
-
-As of 2026-12-23: in 1.38, topology-aware scheduling, the CompositePodGroup
-API and the Job integration are Beta. The gates and the `v1beta1` API group
-are still off by default. General Availability for the Workload and PodGroup
-APIs and gang scheduling is now aimed at 1.39, with topology-aware scheduling
-and CompositePodGroup to follow later
-([1.38 workload-aware scheduling post](https://kubernetes.io/blog/2026/12/17/kubernetes-v1-38-workload-aware-scheduling/),
-2026-12-17). The labs here run 1.37, because no 1.38 kind node image exists
-yet. The core
-`Workload` shares its name with Kueue's, which is why this chapter's commands
-spell Kueue's as `workloads.kueue.x-k8s.io`.
+**Core workload-aware scheduling.** Kubernetes has its own gang primitive,
+`Workload` and `PodGroup`: beta since 1.37, off by default, and it needs both
+the `GenericWorkload` gate and the `scheduling.k8s.io/v1beta1` API group.
+[04.05](../04-scheduling/05-a-scheduler-plugin-in-go-and-native-gangs.md)
+switches both on, runs two gangs and gives the state in 1.38. This chapter's
+clusters leave both off, so its Kueue path does not change. The core `Workload`
+shares its name with Kueue's, which is why this chapter's commands spell
+Kueue's as `workloads.kueue.x-k8s.io`.
 
 ## Production notes
 

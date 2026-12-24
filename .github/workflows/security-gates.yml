@@ -315,6 +315,8 @@ jobs:
           version: v0.33.0
           node_image: ${{ env.KIND_NODE_IMAGE }}
           cluster_name: gates
+          # Turns on the API group and feature gate chapter 04.05 needs.
+          config: .github/scripts/gates/kind-gates.yaml
       - name: G1+G3, every manifest against a restricted namespace
         id: gate
         run: |
