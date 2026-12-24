@@ -86,14 +86,14 @@ jobs:
         run: make diagrams-test
       - name: No link-later marker for a chapter that exists
         run: python .github/scripts/check_link_later.py full-guide
-      # The start page's hours come from the chapters, never from a hand; the
+      # The hours of the goals and paths come from the chapters, never from a hand; the
       # rest are the unit tests of search records and glossary marks.
       - name: Start page numbers, search records and glossary marks
         run: make reader-test
       - name: Install the search indexer
         run: make site-search
       - run: mkdocs build --strict
-      # 92 questions with the chapter a reader should get, asked of the index
+      # 152 questions with the chapter a reader should get, asked of the index
       # that was just built, and the site in the runner's own Chrome.
       - name: Search, menu, start page and meanings on the built site
         run: make reader-test-site

@@ -140,13 +140,18 @@ in [ADR 0013](docs/adr/0013-search-menu-and-meanings.md).
   folder place it. A new Part needs a `.pages` file with its title, a place in
   `full-guide/.pages`, a line on the start page and a section in
   `full-guide/contents.md`.
-* **Hours are never typed.** If you change an "Estimated time" line, or a path
-  in Appendix E or G, run `make start-page`. CI fails while the start page
-  shows other numbers.
+* **Hours are never typed.** The start page and Appendix E give them as a range:
+  the "Estimated time" lines of the chapters, and the pace of Appendix G by
+  their length. If you change a chapter's estimate, its length by a lot, or a
+  path in Appendix E or G, run `make start-page`. CI fails while a page shows
+  other numbers.
 * **Search questions** are in
   [`tools/reader/search-questions.json`](tools/reader/search-questions.json).
   For a new chapter, add what a reader would type to find it. If a question
   fails, mend the ranking or the chapter. Do not change the question to fit.
+  When readers use words that the right section has no reason to say, such as
+  the full text of an error, add them for that section to
+  [`tools/reader/search-terms.json`](tools/reader/search-terms.json).
 * **A glossary term** is defined in Appendix B and nowhere else. The build marks
   its first use in every chapter except the ones that its last column names. If
   the term is also an ordinary word, or has a second meaning, give it a rule in

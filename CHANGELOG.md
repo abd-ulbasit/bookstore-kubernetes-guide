@@ -68,14 +68,16 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shows its definition and the chapter that covers it. Appendix B stays the only
   source, and each of its rows now has an address of its own.
 - A start page with one start and five goals, each with its number of chapters
-  and hours. `make start-page` reads both from the paths in Appendices E and G
-  and from the chapters' "Estimated time" lines, and CI checks them. The full
+  and its hours as a range: the times that the chapters give, and the slower
+  pace of Appendix G. `make start-page` reads both from the chapters and from
+  the paths in Appendices E and G, writes them there too, and CI checks them.
+  Path 2 of Appendix E now lists 04.05. The full
   table of contents, the description of the Bookstore and the instructions
   that were on that page are now [contents](full-guide/contents.md),
   [the Bookstore](full-guide/the-bookstore.md) and
   [how to use this guide](full-guide/how-to-use.md). Old links into the page
   still work.
-- `tools/reader`: 92 search questions with the chapter each should lead to, and
+- `tools/reader`: 152 search questions with the chapter each should lead to, and
   tests of the search, the menu, the start page and the meanings, which CI runs
   on the built site (`make reader-test`, `make reader-test-site`). See
   [ADR 0013](docs/adr/0013-search-menu-and-meanings.md).
