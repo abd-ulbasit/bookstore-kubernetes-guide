@@ -16,8 +16,9 @@ brokers you own.
   work, deduplication by key
 - [Part 06 ch.04][c0604]: autoscaling
 - [Part 02 ch.08][c0208]: retry budgets
-- Chapter 20.01 <!-- link-later: 20.01 --> and chapter 20.02
-  <!-- link-later: 20.02 --> (shutdown and idempotent writes)
+- [Chapter 20.01](01-a-go-service-that-survives-production.md) and
+  [chapter 20.02](02-writes-that-stay-correct.md) (shutdown and idempotent
+  writes)
 - a local Docker engine and `openssl`
 
 **You'll know after this:**
@@ -949,8 +950,8 @@ it.
 
 In Kubernetes, `terminationGracePeriodSeconds` has to be longer than the drain
 time plus the commit, or the kubelet ends the drain with SIGKILL
-([01.02](../01-core-workloads/02-health-and-lifecycle.md), and chapter 20.01
-<!-- link-later: 20.01 -->).
+([01.02](../01-core-workloads/02-health-and-lifecycle.md), and
+[chapter 20.01](01-a-go-service-that-survives-production.md)).
 
 ### Cited, not run
 
