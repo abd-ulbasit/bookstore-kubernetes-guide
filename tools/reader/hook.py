@@ -1,4 +1,4 @@
-"""MkDocs hook for finding things on the site: search and menu.
+"""MkDocs hook for finding things on the site: search, menu and meanings.
 
 Search. Material's own index holds the full text of every page in one file,
 which a browser fetches on every page. Here the pages stay out of that index,
@@ -8,10 +8,15 @@ replaced (full-guide/javascripts/search-worker.js).
 
 Menu. Which Part is under which tab is in full-guide/.pages. The labels of the
 chapters and the order of "Next" are made here.
+
+Meanings. The first use of a glossary term in a chapter shows its definition
+(meanings.py). They are added after the search records are cut, so search finds
+a definition once, in Appendix B.
 """
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import logging
@@ -24,8 +29,10 @@ from html import escape
 from pathlib import Path
 
 from mkdocs.exceptions import PluginError
+from mkdocs.utils import get_relative_url
 
 import glossary
+import meanings
 import records
 from sections import cut
 
@@ -51,6 +58,10 @@ class Build:
         self.entries = glossary.parse((docs / glossary.SOURCE).read_text(encoding="utf-8"))
         self.terms = records.terms_by_page(self.entries)
         self.records: list[dict] = []
+        self.book = meanings.Book(self.entries)
+        self.uses: dict[str, tuple[str, list[meanings.Use]]] = {}     # with the text they are in
+        self.chapters_using: dict[glossary.Entry, int] = {}
+        self.names: dict[str, str] = {}
         self.search = ""
         self.tag = ""
 
@@ -94,6 +105,8 @@ def on_page_content(html, page, **_):
         title = escape(records.plain_title(sections[0].title), quote=False)
         page.meta["title"] = f"{number} {title}"      # the browser's tab
         page.title = label(number, title)
+        build.uses[path] = html, meanings.scan(html, path, build.book)
+    build.names[path] = page.meta.get("title") or escape(str(page.title), quote=False)
     if path == "README.md":
         page.meta["hide"] = ["navigation"]            # the page is the menu
 
@@ -107,6 +120,22 @@ def on_page_content(html, page, **_):
 def on_env(env, **_):
     build.search = records.dump(build.records)
     build.tag = hashlib.sha256(build.search.encode()).hexdigest()[:10]
+    build.chapters_using = collections.Counter(
+        entry for _, uses in build.uses.values() for entry in {use.entry for use in uses})
+
+
+def on_page_context(context, page, **_):
+    path = page.file.src_uri
+    if path in build.uses:
+        html, uses = build.uses[path]
+        if html != page.content:                      # another hook changed the page since
+            uses = meanings.scan(page.content, path, build.book)
+        uses = meanings.choose(uses, build.chapters_using)
+        root = get_relative_url("", page.url).rstrip("/") + "/"
+        page.content = meanings.mark(page.content, uses, root, build.names)
+    elif path == glossary.SOURCE:
+        page.content = meanings.anchor_rows(page.content, build.entries)
+    return context
 
 
 def use_worker(output: str, where: str) -> str:
