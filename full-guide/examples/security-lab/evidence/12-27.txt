@@ -1,0 +1,457 @@
+# Runner recording for 12-kubernetes-for-machine-learning/27-a-model-release-controller.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51616069820 (attempt 1)
+# Commit: 31dd51b3d8cf10cadc17a14198a8052933ca4822
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/12-27.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: tools, each at a pinned release and checked against its SHA-256
+kind: sha256 aee6151561422756... matches the pin
+kubectl: sha256 c04487523e7aa7d1... matches the pin
+helm.tgz: sha256 896cf63684a42a72... matches the pin
+prometheus-3.16.0.linux-amd64.tar.gz: sha256 68727009472a2c02... matches the pin
+go.tgz: sha256 625e6b3f71708766... matches the pin
+go1.26.12 unpacked
+
+## step 2: the controller and its tests under the race detector
+$ (cd src && find . -name '*.go' ! -name '*_test.go' ! -path './rebuild/*' | xargs wc -l | tail -n 1; find . -name '*_test.go' | xargs wc -l | tail -n 1)
+ 1739 total
+  848 total
+
+$ (cd src && go vet ./... && CGO_ENABLED=1 go test -race -count=1 -v ./internal/... 2>&1 | grep -E '^(--- |ok|FAIL)|takes [0-9]+ writes|kill points|where the walks' | tidy)
+--- PASS: TestCompareRules (Ns)
+--- PASS: TestMergeKeepsQuestionOrderAndRefusesAGap (Ns)
+--- PASS: TestContains (Ns)
+--- PASS: TestCheckFile (Ns)
+--- PASS: TestShardsAddUpToTheWholeSet (Ns)
+ok      bookstore.example/model-release/internal/gate
+--- PASS: TestDecisions (Ns)
+    controller_test.go:79: a good release takes 19 writes
+    controller_test.go:79: a worse model takes 6 writes
+    controller_test.go:79: a slow copy takes 15 writes
+    controller_test.go:79: a failing copy takes 15 writes
+    controller_test.go:79: a copy that goes away at 50 percent takes 18 writes
+    controller_test.go:79: nobody calls takes 15 writes
+    controller_test.go:79: a person holds the route takes 8 writes
+    controller_test.go:82: 96 kill points in all
+--- PASS: TestKilledAfterEveryWrite (Ns)
+    controller_test.go:138: where the walks ended: NeedsPerson  297
+    controller_test.go:138: where the walks ended: Rejected     920
+    controller_test.go:138: where the walks ended: Released     178
+    controller_test.go:138: where the walks ended: RolledBack   205
+--- PASS: TestRandomWalk (Ns)
+--- PASS: TestJudge (Ns)
+--- PASS: TestParse (Ns)
+--- SKIP: TestAgainstAnAPIServer (Ns)
+ok      bookstore.example/model-release/internal/release
+
+## step 3: (deliberate) two broken builds: a generated Job name, and a health check that divides by zero requests
+$ (cd src && go test -tags genname -count=1 -run 'TestKilledAfterEveryWrite' ./internal/release/ 2>&1 | grep -vE '^=== ' | head -n 6 | tidy)
+--- FAIL: TestKilledAfterEveryWrite (Ns)
+    --- FAIL: TestKilledAfterEveryWrite/a_good_release (Ns)
+        controller_test.go:76: killed after write 5 of 21:
+            got  v1=Released/FirstRelease v2=Released weights blue=0 green=100
+            want v1=Released/FirstRelease v2=Released weights blue=0 green=100
+            v2 was evaluated 2 times
+
+$ (cd src && go test -tags zerodiv -count=1 -run 'TestDecisions|TestJudge' ./internal/release/ 2>&1 | grep -vE '^=== ' | tidy)
+--- FAIL: TestDecisions (Ns)
+    --- FAIL: TestDecisions/nobody_calls (Ns)
+        controller_test.go:52: got  v1=Released/FirstRelease v2=Released weights blue=0 green=100
+            want v1=Released/FirstRelease v2=NeedsPerson/TooFewRequests weights blue=100 green=0
+--- FAIL: TestJudge (Ns)
+    controller_test.go:160: judge({Total:0 Errors:0 Slow:0}) = Healthy, want TooFewRequests
+    controller_test.go:160: judge({Total:19 Errors:0 Slow:0}) = Healthy, want TooFewRequests
+FAIL
+FAIL    bookstore.example/model-release/internal/release    0.014s
+FAIL
+
+## step 4: a real API server (envtest): the CRD's rules, and apply against a person's patch
+gateway-api.yaml: sha256 4e2602c4cbe1afbc... matches the pin
+$ (cd src && go test -count=1 -v -run TestAgainstAnAPIServer ./internal/release/ 2>&1 | grep -E '^(--- |ok|FAIL)|envtest_test' | tidy)
+    envtest_test.go:61: changing the model is refused
+    envtest_test.go:82: the controller changed its own weights twice
+    envtest_test.go:92: after a person's patch: the route was changed by someone else: Apply failed with 1 conflict: conflict with "kubectl-patch" using gateway.networking.k8s.io/v1: .spec.rules
+    envtest_test.go:96: managedFields: model-release by Apply
+    envtest_test.go:96: managedFields: kubectl-patch by Update
+    envtest_test.go:105: after a forced apply of the same values: still a conflict
+    envtest_test.go:110: after a forced apply of a different value: the controller writes again
+--- PASS: TestAgainstAnAPIServer (Ns)
+ok      bookstore.example/model-release/internal/release
+
+## step 5: the three alert rules, checked and tested with promtool
+$ (cd src/deploy && promtool check rules alerts.rules.yml && promtool test rules alerts.test.yaml)
+Checking alerts.rules.yml
+  SUCCESS: 3 rules found
+
+Processing test file: alerts.test.yaml
+  SUCCESS
+
+
+## step 6: rebuild it: pause and resume. The checks fail as shipped and pass with the sealed answer
+$ (cd src && bash rebuild/check.sh . 2>&1 | grep -vE '^=== ' | cut -c1-150 | tidy; echo "exit=${PIPESTATUS[0]}")
+--- FAIL: TestPauseHoldsTheWeights (Ns)
+    zz_pause_test.go:38: paused, yet: v1=Released/FirstRelease v2=Released weights blue=0 green=100
+--- FAIL: TestPauseIsNotJudged (Ns)
+    zz_pause_test.go:58: judged on what happened during the pause: v1=Released/FirstRelease v2=RolledBack/TooManyErrors weights blue=100 green=0 at 10
+--- FAIL: TestPauseBeforeTheFirstStep (Ns)
+    zz_pause_test.go:73: a paused release took traffic: v1=Released/FirstRelease v2=Released weights blue=0 green=100
+FAIL
+FAIL    bookstore.example/model-release/internal/release    0.017s
+FAIL
+exit=1
+
+$ (cd rebuilt && patch -p1 < ../pause.patch && bash rebuild/check.sh . 2>&1 | tidy)
+patching file internal/release/controller.go
+ok      bookstore.example/model-release/internal/release
+ok      bookstore.example/model-release/internal/gate
+ok      bookstore.example/model-release/internal/release
+rebuild: PASS
+
+## step 7: the weights and the question sets by revision and checksum; conversion; three changed copies
+16 weight and tokenizer files match their pinned SHA-256
+arc-easy-test.parquet: sha256 4160597d618ae851... matches the pin
+squad-validation.parquet: sha256 8c6646d36bd5a950... matches the pin
+
+600 multiple choice, 300 short answer
+the gate's set: 300 multiple choice, 300 short answers, sha256 c9a06a823986a678...
+flip-exp: 1 of 272 tensors changed
+zero-rows: 1 of 272 tensors changed
+instruct    270885824 bytes  sha256 9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e
+base        270885376 bytes  sha256 5de662506c54cb7f75cbbf8b7788f2d3f290409b21bd9975447afedd9ec92418
+flip-exp    270885824 bytes  sha256 6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45
+zero-rows   270885824 bytes  sha256 890d2cd0555260d6c287f6ba77289b2ee0d9f42881a0ba4c54d4136e4643c5ef
+q8          144815776 bytes  sha256 11c96269e7e63e6e85f610e6bc7fbc77bc3c729fc637252193f129a2a6f6b1ab
+
+## step 8: 300 multiple choice questions on the raw prompt and through the chat template
+(deliberate) the instruct model served with a chat template that is not its own
+$ for m in instruct base wrongtemplate; do for p in raw chat; do printf '%-14s %-5s ' $m $p; scorer show out/$m-$p.json; done; done
+instruct       raw   right 171 of 300 (0.570), probability of the right choice 0.534
+instruct       chat  right 161 of 300 (0.537), probability of the right choice 0.501
+base           raw   right 205 of 300 (0.683), probability of the right choice 0.620
+base           chat  right 139 of 300 (0.463), probability of the right choice 0.416
+wrongtemplate  raw   right 171 of 300 (0.570), probability of the right choice 0.534
+wrongtemplate  chat  right 129 of 300 (0.430), probability of the right choice 0.417
+
+$ scorer spread out/instruct-chat.json 50,100,300
+  50 questions drawn: accuracy 0.400 to 0.680 (95 percent of 2000 draws)
+ 100 questions drawn: accuracy 0.440 to 0.630 (95 percent of 2000 draws)
+ 300 questions drawn: accuracy 0.483 to 0.590 (95 percent of 2000 draws)
+
+## step 9: Envoy Gateway, the controller with least RBAC, two empty slots and the route
+gateway-helm v1.10.1: chart digest matches the pin
+$ kubectl apply -f src/deploy/crd.yaml && kubectl wait --for=condition=Established crd/modelreleases.release.bookstore.example --timeout=60s
+kubectl apply -f src/deploy/base.yaml -f src/deploy/serving.yaml -f src/deploy/gateway.yaml -f controller.yaml
+customresourcedefinition.apiextensions.k8s.io/modelreleases.release.bookstore.example created
+customresourcedefinition.apiextensions.k8s.io/modelreleases.release.bookstore.example condition met
+namespace/p12-27-system created
+namespace/p12-27-eval created
+namespace/p12-27-serve created
+persistentvolume/p12-27-models-eval created
+persistentvolume/p12-27-models-serve created
+persistentvolumeclaim/models created
+persistentvolumeclaim/models created
+networkpolicy.networking.k8s.io/nothing created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/gateway-to-models created
+deployment.apps/llm-blue created
+deployment.apps/llm-green created
+service/llm-blue created
+service/llm-green created
+envoyproxy.gateway.envoyproxy.io/p12-27-proxy created
+gatewayclass.gateway.networking.k8s.io/p12-27 created
+gateway.gateway.networking.k8s.io/llm created
+service/proxy-stats created
+serviceaccount/model-release created
+role.rbac.authorization.k8s.io/model-release created
+role.rbac.authorization.k8s.io/model-release created
+rolebinding.rbac.authorization.k8s.io/model-release created
+rolebinding.rbac.authorization.k8s.io/model-release created
+deployment.apps/model-release created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/controller-egress created
+
+$ kubectl apply -n p12-27-serve --server-side --field-manager=model-release -f route.json
+kubectl -n p12-27-system rollout status deploy/model-release --timeout=240s
+kubectl -n p12-27-serve wait --for=condition=Programmed gateway/llm --timeout=300s
+kubectl get pods -n envoy-gateway-system -o json | jq -r '.items[] | .metadata.name as $p | .spec.containers[] | "\(.name) \(.image | sub("@sha256:(?<d>.{12}).*"; "@sha256:\(.d)..."))"'
+A=system:serviceaccount:p12-27-system:model-release
+printf 'patch httproute llm: ';   kubectl auth can-i patch httproutes/llm -n p12-27-serve --as=$A 2>/dev/null
+printf 'patch any httproute: ';   kubectl auth can-i patch httproutes -n p12-27-serve --as=$A 2>/dev/null
+printf 'create deployments: ';    kubectl auth can-i create deployments -n p12-27-serve --as=$A 2>/dev/null
+printf 'read secrets: ';          kubectl auth can-i get secrets -n p12-27-serve --as=$A 2>/dev/null
+httproute.gateway.networking.k8s.io/llm serverside-applied
+Waiting for deployment "model-release" rollout to finish: 0 of 1 updated replicas are available...
+deployment "model-release" successfully rolled out
+gateway.gateway.networking.k8s.io/llm condition met
+envoy-gateway-certgen docker.io/envoyproxy/gateway:v1.10.1@sha256:2a44052a88f0...
+envoy-gateway docker.io/envoyproxy/gateway:v1.10.1@sha256:2a44052a88f0...
+envoy docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a6...
+shutdown-manager docker.io/envoyproxy/gateway:v1.10.1@sha256:2a44052a88f0...
+patch httproute llm: yes
+patch any httproute: no
+create deployments: no
+read secrets: no
+
+## step 10: the first release, and a shard of its evaluation killed on the way
+$ kubectl apply -f v1.yaml   # model 9dcbcfb77603..., sameModel false, cpu 2
+modelrelease.release.bookstore.example/v1 created
+$ cat v1.yaml
+apiVersion: release.bookstore.example/v1alpha1
+kind: ModelRelease
+metadata: {name: v1, namespace: p12-27-serve}
+spec:
+  route: llm
+  model: 9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e
+  image: ghcr.io/ggml-org/llama.cpp@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca
+  questions: c9a06a823986a67836708e137d02aac21996676ca4947002736ed6aeeeedb0d7
+  sameModel: false
+  cpu: "2"
+  margins: {accuracy: 30, goldProbability: 20, contains: 30, agreement: 950}
+  traffic:
+    steps: [10, 50, 100]
+    holdSeconds: 30
+    deadlineSeconds: 240
+    minRequests: 20
+    latencyLimitMs: 2500
+    maxSlowPercent: 5
+    maxErrorPercent: 2
+
+(deliberate) delete one of the two running evaluation Pods
+$ kubectl -n p12-27-eval delete pod $(kubectl -n p12-27-eval get pods --field-selector=status.phase=Running -o name | grep evaluate | head -n 1 | cut -d/ -f2) --wait=false
+pod "v1-evaluate-9dcbcfb7-0-6tz95" deleted from p12-27-eval namespace
+
+$ kubectl -n p12-27-eval get pods -o json | jq -r '[.items[] | select(.status.phase=="Running")][0] | "token mounted: \(.spec.automountServiceAccountToken), model volume read-only: \(.spec.volumes[0].persistentVolumeClaim.readOnly), containers: \([.spec.initContainers[].name, .spec.containers[].name] | join(" "))"'
+token mounted: false, model volume read-only: true, containers: verify engine score
+
+the same Pod in the evaluation namespace and in one with no NetworkPolicy:
+$ for ns in p12-27-eval default; do kubectl -n $ns apply -f probe.yaml >/dev/null; done
+for ns in p12-27-eval default; do kubectl -n $ns wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe --timeout=120s >/dev/null; printf '%-12s ' $ns; kubectl -n $ns logs probe; kubectl -n $ns delete pod probe >/dev/null; done
+p12-27-eval  no route out
+default      the internet answers
+
+$ docker exec $(kind get nodes --name "$CLUSTER" | head -n 1) crictl stats 2>/dev/null | awk '/ (engine|score|envoy|llama|controller) / {printf "%-12s %s\n", $2, $4}'
+engine       140.6MB
+engine       143.6MB
+controller   12.84MB
+envoy        16.91MB
+score        7.782MB
+score        8.397MB
+
+t+  0s  Evaluating weight=0 
+t+ 59s  Shifting weight=0 
+t+ 63s  Released weight=0 FirstRelease
+status: nothing served before it
+$ kubectl -n p12-27-eval get job -o custom-columns=JOB:.metadata.name,SUCCEEDED:.status.succeeded,FAILED:.status.failed
+kubectl -n p12-27-eval get configmap v1-results -o json | jq -r '"immutable: \(.immutable), \(.data.results | length) characters of results"'
+kubectl -n p12-27-serve get mr v1 -o json | jq -c .status.scores
+kubectl -n p12-27-serve get deploy llm-blue llm-green; kubectl -n p12-27-serve get httproute llm -o json | jq -r '.spec.rules[0].backendRefs | map("\(.name) \(.weight)") | join(", ")'
+JOB                    SUCCEEDED   FAILED
+v1-evaluate-9dcbcfb7   4           1
+v1-verify-9dcbcfb7     1           <none>
+immutable: true, 1818 characters of results
+{"accuracyDrop":0,"agreement":1000,"baseline":"","containsDrop":0,"goldProbabilityDrop":0,"model":"9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e","pass":true}
+NAME        READY   UP-TO-DATE   AVAILABLE   AGE
+llm-blue    1/1     1            1           2m43s
+llm-green   0/0     0            0           2m43s
+llm-blue 100, llm-green 0
+
+## step 12: (deliberate) the same file, served on 0.15 of a CPU: good answers, bad speed
+$ kubectl apply -f v2-slow.yaml   # model 9dcbcfb77603..., sameModel true, cpu 150m
+modelrelease.release.bookstore.example/v2-slow created
+t+  0s  Verifying weight=0 
+t+  4s  Evaluating weight=0 
+t+120s  Shifting weight=0 
+status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
+two clients start calling:
+t+  0s  Shifting weight=0 
+t+  7s  Shifting weight=10 
+t+ 89s  RolledBack weight=0 TooSlow
+status: at 10 percent: 20 requests, 0 errors, 18 slower than 2500 ms
+$ kubectl -n p12-27-serve get mr v2-slow -o json | jq -c .status.scores
+kubectl -n p12-27-serve get mr v2-slow -o json | jq -c .status.seen
+load_summary
+weights
+{"accuracyDrop":0,"agreement":1000,"baseline":"v1","containsDrop":0,"goldProbabilityDrop":0,"model":"9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e","pass":true}
+{"errors":0,"slow":18,"total":20}
+blue     191 requests, 0 not 200, 0 slower than 2.5 s, mean 0.23 s
+green     21 requests, 1 not 200, 20 slower than 2.5 s, mean 4.18 s
+status 503: 1
+llm-blue 100, llm-green 0
+
+## step 13: (deliberate) the file under the release's name is not the file it names
+$ kubectl apply -f v3-swapped.yaml   # model 11c96269e7e6..., sameModel true, cpu 2
+modelrelease.release.bookstore.example/v3-swapped created
+t+  0s  Verifying weight=0 
+t+  6s  Rejected weight=0 DigestMismatch
+status: verify: /models/11c96269e7e63e6e85f610e6bc7fbc77bc3c729fc637252193f129a2a6f6b1ab.gguf: sha256 is 6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45, the release names 11c96269e7e63e6e85f610e6bc7fbc77bc3c729fc637252193f129a2a6f6b1ab
+## step 14: (deliberate) one flipped bit, released under its own digest
+$ kubectl apply -f v4-bitflip.yaml   # model 6bf0bbab5651..., sameModel false, cpu 2
+modelrelease.release.bookstore.example/v4-bitflip created
+t+  0s  Verifying weight=0 
+t+  4s  Evaluating weight=0 
+t+126s  Rejected weight=0 WorseAccuracy
+status: against "v1", drop in thousandths: accuracy 267, probability 241, answers 487; same choice 366
+$ kubectl -n p12-27-serve get mr v4-bitflip -o json | jq -c .status.scores
+evalsize v1; evalsize v4-bitflip; scorer compare out/v1.json out/v4-bitflip.json
+{"accuracyDrop":267,"agreement":366,"baseline":"v1","containsDrop":487,"goldProbabilityDrop":241,"model":"6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45","pass":false}
+release   right 161 of 300, probability of the right choice 0.501, answers that hold a right answer 146 of 300
+candidate right 81 of 300, probability of the right choice 0.260, answers that hold a right answer 0 of 300
+drop in thousandths: accuracy 267, probability 241, answers 487; same choice 366: BLOCK WorseAccuracy
+
+## step 15: an 8-bit copy as the same model, with no clients calling
+$ kubectl apply -f v5-8bit.yaml   # model 11c96269e7e6..., sameModel true, cpu 2
+modelrelease.release.bookstore.example/v5-8bit created
+t+  0s  Verifying weight=0 
+t+  4s  Evaluating weight=0 
+t+151s  Shifting weight=0 
+t+155s  Shifting weight=10 
+t+248s  NeedsPerson weight=0 TooFewRequests
+status: at 10 percent: 0 requests, 0 errors, 0 slower than 2500 ms
+$ evalsize v1; evalsize v5-8bit; scorer compare -same-model out/v1.json out/v5-8bit.json
+kubectl -n p12-27-serve get mr v5-8bit -o json | jq -c .status.seen
+weights
+release   right 161 of 300, probability of the right choice 0.501, answers that hold a right answer 146 of 300
+candidate right 159 of 300, probability of the right choice 0.496, answers that hold a right answer 145 of 300
+drop in thousandths: accuracy 7, probability 5, answers 3; same choice 970: pass
+{"errors":0,"slow":0,"total":0}
+llm-blue 100, llm-green 0
+
+## step 16: (deliberate) 1 percent of the embedding rows zeroed passes; then a person edits the weights
+$ kubectl apply -f v6-zerorows.yaml   # model 890d2cd05552..., sameModel false, cpu 2
+modelrelease.release.bookstore.example/v6-zerorows created
+t+  0s  Verifying weight=0 
+t+  4s  Evaluating weight=0 
+t+124s  Shifting weight=0 
+status: against "v1", drop in thousandths: accuracy 10, probability 14, answers 27; same choice 953
+t+  0s  Shifting weight=0 
+t+  5s  Shifting weight=10 
+status: against "v1", drop in thousandths: accuracy 10, probability 14, answers 27; same choice 953
+a person takes the candidate out by hand:
+$ kubectl -n p12-27-serve patch httproute llm --type=json -p '[{"op":"replace","path":"/spec/rules/0/backendRefs/0/weight","value":100},{"op":"replace","path":"/spec/rules/0/backendRefs/1/weight","value":0}]'
+httproute.gateway.networking.k8s.io/llm patched
+
+t+  0s  Shifting weight=10 
+t+  2s  NeedsPerson weight=10 RouteTaken
+status: the route was changed by someone else: Apply failed with 1 conflict: conflict with "kubectl-patch" using gateway.networking.k8s.io/v1: .spec.rules
+$ evalsize v1; evalsize v6-zerorows; scorer compare out/v1.json out/v6-zerorows.json
+weights
+kubectl -n p12-27-serve get httproute llm -o json --show-managed-fields | jq -r '.metadata.managedFields[] | "\(.manager) \(.operation) \(.subresource // "spec"): \(.fieldsV1 | (."f:spec" // {}) | keys | join(" "))"'
+release   right 161 of 300, probability of the right choice 0.501, answers that hold a right answer 146 of 300
+candidate right 158 of 300, probability of the right choice 0.487, answers that hold a right answer 138 of 300
+drop in thousandths: accuracy 10, probability 14, answers 27; same choice 953: pass
+llm-blue 100, llm-green 0
+model-release Apply spec: f:parentRefs
+envoy-gateway Update status: 
+kubectl-patch Update spec: f:rules
+
+the person hands the route back. First try: apply what is there, with force
+$ kubectl apply -n p12-27-serve --server-side --force-conflicts --field-manager=model-release -f route.json
+owners
+httproute.gateway.networking.k8s.io/llm serverside-applied
+owners of spec.rules: model-release and kubectl-patch
+
+applying equal values only shares them. A different value that splits traffic the same way moves them:
+$ jq '.spec.rules[0].backendRefs[0].weight = 1' route.json | kubectl apply -n p12-27-serve --server-side --force-conflicts --field-manager=model-release -f -
+owners; weights
+kubectl -n p12-27-serve scale deploy llm-green --replicas=0
+httproute.gateway.networking.k8s.io/llm serverside-applied
+owners of spec.rules: model-release
+llm-blue 1, llm-green 0
+deployment.apps/llm-green scaled
+
+## step 17: one release end to end: the controller killed at 10 percent, the candidate starved at 50
+$ kubectl apply -f v7.yaml   # model 9dcbcfb77603..., sameModel true, cpu 2
+modelrelease.release.bookstore.example/v7 created
+t+  0s  Verifying weight=0 
+t+  4s  Evaluating weight=0 
+t+125s  Shifting weight=0 
+status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
+t+  0s  Shifting weight=0 
+t+  4s  Shifting weight=10 
+status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
+(deliberate) t+129s from the apply: delete the controller's Pod
+$ kubectl -n p12-27-system logs deploy/model-release | grep '"release":"v7"' > v7-first.log; tail -n 1 v7-first.log | jq -r '"last line: \(.msg) \(.phase // "") \(.result // "")"'
+kubectl -n p12-27-system delete pod -l app=model-release
+last line: phase Shifting 
+pod "model-release-57d7b89cc8-rwxkq" deleted from p12-27-system namespace
+
+t+  0s  Shifting weight=10 
+t+ 51s  Shifting weight=50 
+status: at 10 percent: 20 requests, 0 errors, 0 slower than 2500 ms
+(deliberate) t+180s: someone resizes the running candidate, llm-green, down to 0.15 of a CPU
+$ kubectl -n p12-27-serve patch $(kubectl -n p12-27-serve get pod -l app=llm-$(get v7 .status.slot) -o name) --subresource resize -p '{"spec":{"containers":[{"name":"llama","resources":{"requests":{"cpu":"150m"},"limits":{"cpu":"150m"}}}]}}'
+pod/llm-green-6bd97cdf64-kwdrl patched
+
+t+  0s  Shifting weight=50 
+t+ 53s  RolledBack weight=0 TooSlow
+status: at 50 percent: 20 requests, 0 errors, 18 slower than 2500 ms
+t+234s: rolled back
+$ { cat v7-first.log; kubectl -n p12-27-system logs deploy/model-release | grep '"release":"v7"'; } | jq -r 'select(.msg=="phase" or (.msg|startswith("step"))) | "\(.time[11:19]) \(.msg) \(.phase // "") \(.why // .reason // "") \(.result // "")"'
+kubectl -n p12-27-serve get mr v7 -o json | jq -c '{seen: .status.seen, weight: (.status.weight // 0)}'
+load_summary
+weights
+16:04:22 phase Verifying  
+16:04:26 phase Evaluating  
+16:06:26 phase Shifting  
+16:07:20 step passed   at 10 percent: 20 requests, 0 errors, 0 slower than 2500 ms
+16:08:15 step failed  TooSlow at 50 percent: 20 requests, 0 errors, 18 slower than 2500 ms
+16:08:15 phase RolledBack TooSlow 
+{"seen":{"errors":0,"slow":18,"total":20},"weight":0}
+blue     290 requests, 0 not 200, 0 slower than 2.5 s, mean 0.25 s
+green     42 requests, 2 not 200, 18 slower than 2.5 s, mean 2.41 s
+status 503: 2
+llm-blue 100, llm-green 0
+
+## step 18: what is left: every release, one evaluation each, the metrics, the footprint
+$ kubectl -n p12-27-serve get mr
+kubectl -n p12-27-eval get job -o custom-columns=JOB:.metadata.name,SUCCEEDED:.status.succeeded,FAILED:.status.failed
+NAME          PHASE         REASON           WEIGHT   AGE
+v1            Released      FirstRelease              19m
+v2-slow       RolledBack    TooSlow                   16m
+v3-swapped    Rejected      DigestMismatch            13m
+v4-bitflip    Rejected      WorseAccuracy             13m
+v5-8bit       NeedsPerson   TooFewRequests            10m
+v6-zerorows   NeedsPerson   RouteTaken       10       6m47s
+v7            RolledBack    TooSlow                   4m12s
+JOB                             SUCCEEDED   FAILED
+v1-evaluate-9dcbcfb7            4           1
+v1-verify-9dcbcfb7              1           <none>
+v2-slow-evaluate-9dcbcfb7       4           <none>
+v2-slow-verify-9dcbcfb7         1           <none>
+v3-swapped-verify-11c96269      <none>      1
+v4-bitflip-evaluate-6bf0bbab    4           <none>
+v4-bitflip-verify-6bf0bbab      1           <none>
+v5-8bit-evaluate-11c96269       4           <none>
+v5-8bit-verify-11c96269         1           <none>
+v6-zerorows-evaluate-890d2cd0   4           <none>
+v6-zerorows-verify-890d2cd0     1           <none>
+v7-evaluate-9dcbcfb7            4           <none>
+v7-verify-9dcbcfb7              1           <none>
+
+$ curl -fsS http://127.0.0.1:18090/metrics | grep -E '^modelrelease_info'
+modelrelease_info{phase="NeedsPerson",reason="RouteTaken",release="v6-zerorows"} 1
+modelrelease_info{phase="NeedsPerson",reason="TooFewRequests",release="v5-8bit"} 1
+modelrelease_info{phase="Rejected",reason="DigestMismatch",release="v3-swapped"} 1
+modelrelease_info{phase="Rejected",reason="WorseAccuracy",release="v4-bitflip"} 1
+modelrelease_info{phase="Released",reason="FirstRelease",release="v1"} 1
+modelrelease_info{phase="RolledBack",reason="TooSlow",release="v2-slow"} 1
+modelrelease_info{phase="RolledBack",reason="TooSlow",release="v7"} 1
+
+$ for n in $(kind get nodes --name "$CLUSTER"); do docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' $n; docker exec $n cat /sys/fs/cgroup/memory.peak; done
+cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory here'
+kubectl get pods -A --no-headers | awk '$5>0' | awk '{print "restarts:", $1, $2, $5}'
+bookstore-control-plane 1.497GiB / 15.61GiB
+3631837184
+some avg10=0.00 avg60=0.00 avg300=0.00 total=269481
+full avg10=0.00 avg60=0.00 avg300=0.00 total=241950
+
+lab 12-27 reached its end

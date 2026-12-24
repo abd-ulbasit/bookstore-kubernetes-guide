@@ -1,0 +1,76 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: modelreleases.release.bookstore.example
+spec:
+  group: release.bookstore.example
+  scope: Namespaced
+  names: {kind: ModelRelease, listKind: ModelReleaseList, plural: modelreleases, singular: modelrelease, shortNames: [mr]}
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Reason, type: string, jsonPath: .status.reason}
+        - {name: Weight, type: integer, jsonPath: .status.weight}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            metadata:
+              type: object
+              properties:
+                # Job names are built from it.
+                name: {type: string, maxLength: 40}
+            spec:
+              type: object
+              required: [route, model, image, questions, sameModel, cpu, margins, traffic]
+              # What was evaluated is what is released. Only paused may change.
+              x-kubernetes-validations:
+                - rule: >-
+                    self.route == oldSelf.route && self.model == oldSelf.model && self.image == oldSelf.image &&
+                    self.questions == oldSelf.questions && self.sameModel == oldSelf.sameModel &&
+                    self.cpu == oldSelf.cpu && self.margins == oldSelf.margins && self.traffic == oldSelf.traffic
+                  message: "spec is immutable, except paused: make a new ModelRelease"
+              properties:
+                route: {type: string, minLength: 1, maxLength: 253}
+                model: {type: string, pattern: "^[0-9a-f]{64}$"}
+                image: {type: string, maxLength: 512, pattern: "@sha256:[0-9a-f]{64}$"}
+                questions: {type: string, pattern: "^[0-9a-f]{64}$"}
+                sameModel: {type: boolean}
+                cpu: {type: string, pattern: "^[0-9]+m?$"}
+                paused: {type: boolean}
+                margins:
+                  type: object
+                  required: [accuracy, goldProbability, contains, agreement]
+                  properties:
+                    accuracy: {type: integer, minimum: 0, maximum: 1000}
+                    goldProbability: {type: integer, minimum: 0, maximum: 1000}
+                    contains: {type: integer, minimum: 0, maximum: 1000}
+                    agreement: {type: integer, minimum: 0, maximum: 1000}
+                traffic:
+                  type: object
+                  required: [steps, holdSeconds, deadlineSeconds, minRequests, latencyLimitMs, maxSlowPercent, maxErrorPercent]
+                  properties:
+                    steps:
+                      type: array
+                      minItems: 1
+                      maxItems: 10
+                      items: {type: integer, minimum: 1, maximum: 100}
+                      x-kubernetes-validations:
+                        - {rule: "self[size(self) - 1] == 100", message: "the last step is 100"}
+                    holdSeconds: {type: integer, minimum: 1, maximum: 86400}
+                    deadlineSeconds: {type: integer, minimum: 1, maximum: 86400}
+                    minRequests: {type: integer, minimum: 1}
+                    # A bucket edge of the gateway's histogram, so that slow
+                    # requests are counted and never estimated.
+                    latencyLimitMs: {type: integer, enum: [500, 1000, 2500, 5000, 10000]}
+                    maxSlowPercent: {type: integer, minimum: 0, maximum: 100}
+                    maxErrorPercent: {type: integer, minimum: 0, maximum: 100}
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true

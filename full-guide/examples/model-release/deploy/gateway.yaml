@@ -1,0 +1,38 @@
+# One Envoy Gateway proxy in front of the two slots. The HTTPRoute is created
+# separately, under the controller's field manager.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata: {name: p12-27-proxy, namespace: envoy-gateway-system}
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 1
+        container:
+          # docker.io/envoyproxy/envoy:distroless-v1.40.2, the default of Envoy Gateway v1.10.1
+          image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+      envoyService: {type: ClusterIP}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata: {name: p12-27}
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef: {group: gateway.envoyproxy.io, kind: EnvoyProxy, name: p12-27-proxy, namespace: envoy-gateway-system}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: llm, namespace: p12-27-serve}
+spec:
+  gatewayClassName: p12-27
+  listeners: [{name: http, port: 80, protocol: HTTP}]
+---
+# The proxy's counters, which are where the controller reads errors and latency.
+apiVersion: v1
+kind: Service
+metadata: {name: proxy-stats, namespace: envoy-gateway-system}
+spec:
+  selector: {gateway.envoyproxy.io/owning-gateway-name: llm}
+  ports: [{port: 19001}]

@@ -1,0 +1,95 @@
+# The controller and the least it can work with: one named route, two named
+# Deployments, Jobs and results in one namespace. It reads no Secret, creates
+# no Deployment and cannot create a route.
+# 192.0.2.1, a documentation address, stands for the address of the cluster's
+# API server endpoint. Replace it before you apply this file.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: model-release, namespace: p12-27-system}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: model-release, namespace: p12-27-serve}
+rules:
+  - apiGroups: [release.bookstore.example]
+    resources: [modelreleases]
+    verbs: [get, list, watch]
+  - apiGroups: [release.bookstore.example]
+    resources: [modelreleases/status]
+    verbs: [update]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    resourceNames: [llm]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [llm-blue, llm-green]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: model-release, namespace: p12-27-eval}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, create, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: model-release, namespace: p12-27-serve}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: model-release}
+subjects: [{kind: ServiceAccount, name: model-release, namespace: p12-27-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: model-release, namespace: p12-27-eval}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: model-release}
+subjects: [{kind: ServiceAccount, name: model-release, namespace: p12-27-system}]
+---
+# One replica, and Recreate: two controllers could both find the route free.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: model-release, namespace: p12-27-system}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: model-release}}
+  template:
+    metadata: {labels: {app: model-release}}
+    spec:
+      serviceAccountName: model-release
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: controller
+          image: p12-27/model-release:v1
+          ports: [{name: metrics, containerPort: 8080}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: p12-27-system}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: controller-egress, namespace: p12-27-system}
+spec:
+  podSelector: {matchLabels: {app: model-release}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: 192.0.2.1/32}}]
+      ports: [{port: 6443, protocol: TCP}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}}]
+      ports: [{port: 19001, protocol: TCP}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]

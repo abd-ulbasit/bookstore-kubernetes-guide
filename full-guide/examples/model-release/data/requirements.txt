@@ -1,0 +1,6 @@
+# pyarrow reads the two parquet files of the question sets, in a python:3.12
+# container. Hashes are the SHA-256 PyPI publishes for the cp312 manylinux
+# wheels on x86_64 and aarch64.
+pyarrow==27.0.0 \
+  --hash=sha256:b7c4215d1230d7af4f53c88010bd94a30d91c5b6fc75b4e2dbc49dd366e9fd69 \
+  --hash=sha256:445cf09ebd76cd75afa74d1950ad77b6cd74b3be6a0daa8eb454a186d0989001
