@@ -17,7 +17,8 @@ on:
     paths:
       - 'full-guide/**'
       - 'mkdocs.yml'
-      - 'overrides/**'
+      - 'tools/diagrams/**'
+      - 'Makefile'
       - 'requirements.txt'
       - '.github/workflows/docs.yml'
       - '.github/scripts/**'
@@ -27,14 +28,15 @@ on:
     paths:
       - 'full-guide/**'
       - 'mkdocs.yml'
-      - 'overrides/**'
+      - 'tools/diagrams/**'
+      - 'Makefile'
       - 'requirements.txt'
       - '.github/workflows/docs.yml'
       - '.github/scripts/**'
 
 # Workflow-level default is read-only. Each job is granted only what it
-# needs: `build` runs PR content (markdown, mkdocs plugins, the mermaid
-# validator's npm dependencies) and gets no write scope at all; only
+# needs: `build` runs PR content (markdown, mkdocs plugins, the diagram tool
+# and its npm dependencies) and gets no write scope at all; only
 # `deploy`, which runs on main and never checks out code, can write Pages
 # and mint an OIDC token; only `rolling-failure-issue` can write issues.
 permissions:
@@ -58,49 +60,44 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Validate every ```mermaid block actually parses under the same parser
-      # version the site renders with. mkdocs build does NOT catch
-      # mermaid syntax errors — they only show up in the reader's browser as
-      # "Syntax error in text". Failing fast here keeps broken diagrams from
-      # ever being deployed.
+      # The site shows drawings, not Mermaid: tools/diagrams turns every
+      # ```mermaid block into an SVG here, and tools/diagrams/hook.py puts it
+      # into its page (docs/adr/0012). A block that does not parse or cannot be
+      # drawn fails this step with its file and line.
       # Node 24 LTS. Node 20 reached end-of-life on 2026-04-30.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: Validate mermaid diagrams
-        # Dependencies come from .github/scripts/package-lock.json, not from
-        # whatever `npm install jsdom` resolves on the day: `npm ci` installs
-        # exactly the locked tree and fails if package.json and the lock
-        # disagree. --ignore-scripts because this job runs PR content and
-        # no package in the tree needs an install script. ESM bare-import
-        # resolution walks up from the script file, so node_modules next to
-        # the script is found first. The site then serves that same mermaid,
-        # so what readers get is what was validated, and no CDN is involved.
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund --prefix .github/scripts
-          node .github/scripts/validate-mermaid.mjs full-guide
-          make site-mermaid
+      - name: Draw every diagram
+        # The packages come from tools/diagrams/package-lock.json: `npm ci`
+        # installs exactly the locked tree and fails if package.json and the
+        # lock disagree. It runs with --ignore-scripts because this job runs PR
+        # content and no package in the tree needs an install script.
+        run: make diagrams
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
           cache: 'pip'
       - run: pip install -r requirements.txt
+      - name: Test the drawings and the MkDocs hook
+        run: make diagrams-test
       - name: No link-later marker for a chapter that exists
         run: python .github/scripts/check_link_later.py full-guide
       - run: mkdocs build --strict
-      # Without the script tag, Material fetches an unpinned mermaid from a CDN
-      # and the diagrams still draw, so nobody would notice. See
-      # overrides/main.html.
-      - name: Every page with a diagram loads the pinned Mermaid
+      # The hook fails the build when a drawing is missing. This also catches a
+      # hook that is not loaded, or a block that MkDocs shows some other way.
+      - name: The site has one drawing for every Mermaid block
         run: |
-          test -s site/javascripts/vendor/mermaid.min.js
-          pages=$(grep -rl --include='*.html' 'class="mermaid"' site)
-          without=$(printf '%s\n' "$pages" | tr '\n' '\0' | xargs -0 grep -L 'javascripts/vendor/mermaid.min.js' || true)
-          echo "pages with a diagram: $(printf '%s\n' "$pages" | wc -l)"
-          if [ -n "$without" ]; then
-            echo "::error::these pages have a diagram but not the pinned Mermaid:"
-            printf '%s\n' "$without"
+          blocks=$(grep -c '"id"' tools/diagrams/.cache/index.json)
+          drawings=$(grep -rho --include='*.html' '<figure class="dg' site | wc -l)
+          echo "Mermaid blocks: $blocks, drawings in the site: $drawings"
+          if [ "$blocks" -ne "$drawings" ]; then
+            echo "::error::the site has $drawings drawings for $blocks Mermaid blocks"
+            exit 1
+          fi
+          if grep -rl --include='*.html' 'class="mermaid"' site; then
+            echo "::error::the pages above still hold a Mermaid block that is not drawn"
             exit 1
           fi
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
@@ -161,7 +158,7 @@ jobs:
               `Reproduce locally:`,
               '```',
               `pip install -r requirements.txt`,
-              `mkdocs build --strict`,
+              `make build    # needs Node 24 for the diagrams`,
               '```',
             ].join('\n');
             const existing = await github.rest.issues.listForRepo({
