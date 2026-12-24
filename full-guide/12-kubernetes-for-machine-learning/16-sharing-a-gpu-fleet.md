@@ -410,30 +410,17 @@ whether a Workload may start. It belongs here because it is the other gate a
 Workload meets, and the one that catches admitted Workloads whose nodes never
 come.
 
-### Native PodGroup gang scheduling, a dated box
+### Native PodGroup gang scheduling
 
-> **As of 2026-12-23.** Kubernetes 1.37 ships the PodGroup API at beta, and it
-> is disabled by default. To use it, enable both the `GenericWorkload` feature
-> gate and the `scheduling.k8s.io/v1beta1` API group. A gang is declared with
-> `spec.schedulingPolicy.gang.minCount`. The 1.37 post of 2026-09-08 lists the
-> Workload and PodGroup APIs among the features that graduate to beta.
->
-> In 1.38, topology-aware scheduling, the CompositePodGroup API and the Job
-> integration move to beta. The gates and the API group stay off by default.
-> General Availability for the Workload and PodGroup APIs and gang scheduling
-> is now aimed at 1.39, with topology-aware scheduling and CompositePodGroup to
-> follow later
-> ([1.38 post](https://kubernetes.io/blog/2026/12/17/kubernetes-v1-38-workload-aware-scheduling/),
-> 2026-12-17).
->
-> Sources: the [1.37 PodGroup docs](https://v1-37.docs.kubernetes.io/docs/concepts/workloads/podgroup-api/),
-> [PodGroup API][pg-api] and the
-> [1.37 post on workload-aware scheduling][pg-post].
->
-> The lab clusters run Kubernetes 1.37.0 with the gate off, so this chapter
-> does not run PodGroup. The pages checked for this box do not say how Kueue
-> and PodGroup relate, so the box does not say either. Read the Kueue docs
-> before you rely on both at once.
+Kubernetes has its own gang primitive, `Workload` and `PodGroup`: beta since
+1.37, off by default, and it needs both the `GenericWorkload` gate and the
+`scheduling.k8s.io/v1beta1` API group. [04.05][c04-05] switches both on, runs
+two gangs and gives the state in 1.38.
+
+The lab clusters of this chapter run Kubernetes 1.37.0 with the gate off, so
+this chapter does not run PodGroup. The pages checked do not say how Kueue and
+PodGroup relate, so this section does not say either. Read the Kueue docs
+before you rely on both at once.
 
 ## MultiKueue: one queue, several clusters
 
@@ -1655,10 +1642,8 @@ details there.
 - **A real autoscaler answering a ProvisioningRequest.** A status patch stood
   in for it. Sources: the [Kueue page][kq-pr], and for GKE flex-start with
   queued provisioning the [concept page][gke-dws] and the [how-to][gke-pr].
-- **Native PodGroup gang scheduling.** Beta since Kubernetes 1.37, with the
-  `GenericWorkload` gate and the `scheduling.k8s.io/v1beta1` API group off by
-  default. Sources: the [PodGroup page][pg-api]
-  and the [1.37 post][pg-post].
+- **Native PodGroup gang scheduling.** Not run in this chapter. [04.05][c04-05]
+  runs it.
 - **Karmada and Open Cluster Management against real member clusters.**
   [11.06][c11-06] shows a `PropagationPolicy` by dry run only. Sources:
   [Karmada's graduation][karmada] (2026-09-08) and the [OCM page][ocm]
@@ -1924,6 +1909,7 @@ measure the behaviour on your own installation.
 [c01-01]: ../01-core-workloads/01-pods.md#baseline
 [c04-03]: ../04-scheduling/03-priority-and-preemption.md
 [c04-04]: ../04-scheduling/04-scheduler-configuration-and-scale-testing.md
+[c04-05]: ../04-scheduling/05-a-scheduler-plugin-in-go-and-native-gangs.md
 [c05-01]: ../05-security/01-authn-authz-rbac.md
 [c05-02]: ../05-security/02-pod-security.md
 [c05-07]: ../05-security/07-admission-control-and-policy-as-code.md

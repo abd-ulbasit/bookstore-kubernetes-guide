@@ -446,7 +446,7 @@ when `check N` prints `scenario N: fixed`.
 Extend the API with webhooks, CRDs and operators, and test the controllers
 that run them, including under partitions.
 
-9 chapters, 24,849 lines, 9 labs, about 80.0 hours.
+10 chapters, 26,900 lines, 10 labs, about 86.9 hours.
 
 - [11.01 Admission webhooks][c11.01]. Admission webhooks, and when not to
   write one.
@@ -462,6 +462,8 @@ that run them, including under partitions.
   systems with slow, rate-limited APIs.
 - [11.18 A stateful operator: membership, quorum and upgrades][c11.18]. Uses
   the member commands of 11.08. It ends the controller work of this stage.
+- [04.05 A scheduler plugin in Go, and native gangs][c04.05]. Extends the
+  scheduler itself, after 04.04 in S7 has shown how far configuration goes.
 - [11.10 Platform engineering][c11.10]. Golden paths, Backstage and DORA.
   11.15 names it as a prerequisite.
 - [11.15 The platform API: compositions, kro and self-service
@@ -4764,6 +4766,7 @@ than 1,000 pages while the table still has its history.
 [c04.02]: ../04-scheduling/02-affinity-taints-topology.md
 [c04.03]: ../04-scheduling/03-priority-and-preemption.md
 [c04.04]: ../04-scheduling/04-scheduler-configuration-and-scale-testing.md
+[c04.05]: ../04-scheduling/05-a-scheduler-plugin-in-go-and-native-gangs.md
 [c05.00]: ../05-security/00-the-attackers-view.md
 [c05.01]: ../05-security/01-authn-authz-rbac.md
 [c05.02]: ../05-security/02-pod-security.md

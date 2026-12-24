@@ -25,7 +25,7 @@
 # Never set it on a cluster whose data you need.
 #
 # Run it with bash; the file is not marked executable. It needs a local Docker
-# engine, curl, python3 and about 4.4 GiB of free memory. LAB_ONLY="pack requeue"
+# engine, curl and python3. LAB_ONLY="pack requeue"
 # runs the named steps with the set-up they need; unset runs everything.
 # The steps that fail on purpose are labelled "deliberate".
 set +e
@@ -113,7 +113,7 @@ step_build() {
 gorun 'go mod download' && echo "modules downloaded"
 CMD
   run <<'CMD'
-gorun 'start=$SECONDS; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/gpu-scheduler ./cmd/gpu-scheduler; echo "go build: $((SECONDS-start)) s on $(nproc) CPUs"; echo "peak memory of the build container (limit 3072 MiB), page cache included: $(($(cat /sys/fs/cgroup/memory.peak)/1048576)) MiB"; ls -l /tmp/gpu-scheduler | awk "{print \"binary: \" int(\$5/1048576) \" MiB\"}"; echo "go.mod modules in the binary: $(go version -m /tmp/gpu-scheduler | grep -c "	dep	")"'
+gorun 'start=$SECONDS; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/gpu-scheduler ./cmd/gpu-scheduler; echo "go build: $((SECONDS-start)) s on $(nproc) CPUs"; echo "peak memory of the build container (limit 3072 MiB), page cache included: $(($(cat /sys/fs/cgroup/memory.peak)/1048576)) MiB"; ls -l /tmp/gpu-scheduler | awk "{print \"binary: \" int(\$5/1048576) \" MiB\"}"; echo "go.mod modules in the binary: $(go version -m /tmp/gpu-scheduler | grep -cE "^[[:space:]]+dep[[:space:]]")"'
 CMD
   echo '## step 3: format, vet, tests under the race detector, and staticcheck'
   run <<'CMD'
@@ -414,7 +414,7 @@ kind: ClusterRole
 metadata: {name: p04-05-lab-watch-all}
 rules:
   - {apiGroups: [""], resources: [persistentvolumes, persistentvolumeclaims], verbs: [get, list, watch]}
-  - {apiGroups: [storage.k8s.io], resources: [storageclasses, csidrivers, csistoragecapacities, volumeattachments], verbs: [get, list, watch]}
+  - {apiGroups: [storage.k8s.io], resources: [storageclasses, csidrivers, csistoragecapacities], verbs: [get, list, watch]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -710,11 +710,13 @@ YAML
   { gang_yaml a 6; gang_yaml b 6; } >"$work/podgroups.yaml"
   run <<'CMD'
 kubectl apply -f "$work/workload.yaml" -f "$work/podgroups.yaml"
-member a-1 | grep -E 'schedulingGroup'
 CMD
   local i g
   for i in 1 2 3 4 5 6; do for g in a b; do member "$g-$i" | kubectl apply -f - >/dev/null; done; done
   sleep 20
+  run <<'CMD'
+kubectl -n p04-05-gpu get pod a-1 -o jsonpath='schedulingGroup on the server: {.spec.schedulingGroup}{"\n"}'
+CMD
   run <<'CMD'
 gang_count a; gang_count b
 pg_status a

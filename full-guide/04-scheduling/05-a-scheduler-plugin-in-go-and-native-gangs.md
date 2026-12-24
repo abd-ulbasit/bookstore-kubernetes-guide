@@ -5,8 +5,8 @@
 > configuration alone does, makes the mistake that leaves a Pod Pending for
 > five minutes, and then turns on the built-in gang scheduling.
 
-**Estimated time:** ~35 min read, ~25 min hands-on (the lab is scripted; the
-recorded run took 1396 s)
+**Estimated time:** ~35 min read, ~30 min hands-on (the lab is scripted; the
+recorded run took 1725 s)
 
 **Prerequisites:**
 
@@ -85,11 +85,11 @@ Three consequences follow.
 | A node labels itself as burnt in | Use a label prefix that kubelets may not set | [05.06](../05-security/06-control-plane-and-node-hardening.md) |
 | Two schedulers fill the same node | One scheduler with profiles, or separate node pools | this chapter, step 7 |
 
-The two middle rows matter most for this plugin. Its burn-in rule runs only
-for Pods that name `gpu-scheduler`. A Pod that names the default scheduler, or
-sets `spec.nodeName`, never meets it (the lab itself uses `nodeName` to place
-a resident Pod). Treat the Filter as placement logic. To keep work off an
-untested node, taint the node until the test passes.
+The fourth and fifth rows matter most for this plugin. Its burn-in rule runs
+only for Pods that name `gpu-scheduler`. A Pod that names the default
+scheduler, or sets `spec.nodeName`, never meets it (the lab itself uses
+`nodeName` to place a resident Pod). Treat the Filter as placement logic. To
+keep work off an untested node, taint the node until the test passes.
 
 The lab's label is `gpu.bookstore.example/burn-in`. The NodeRestriction
 admission plugin reserves the `node-restriction.kubernetes.io/` prefix so that
@@ -140,8 +140,7 @@ running.
 
 ### The module, and what importing k8s.io/kubernetes costs
 
-The code is in
-[examples/scheduler-plugin](../examples/scheduler-plugin/cmd/gpu-scheduler/main.go).
+The code is in [examples/scheduler-plugin][module].
 A scheduler with a plugin is `kube-scheduler`'s own command with your factory
 registered:
 
@@ -178,8 +177,9 @@ Part of the surface is published properly. `k8s.io/kube-scheduler` carries
 `framework/` (the plugin interfaces), `config/` (the
 `KubeSchedulerConfiguration` types) and `extender/`
 ([kube-scheduler][ks-repo]). The plugin code imports the interfaces from there.
-Only the command and the test helpers come from `k8s.io/kubernetes`. Before
-you start, also look at [kubernetes-sigs/scheduler-plugins][sig-plugins], which
+The command, the plugin registry type (`pkg/scheduler/framework/runtime`, in
+`variants.go`) and the test helpers come from `k8s.io/kubernetes`. Before you
+start, also look at [kubernetes-sigs/scheduler-plugins][sig-plugins], which
 holds maintained out-of-tree plugins, coscheduling among them.
 
 Step 1 of the lab measures the build.
@@ -300,8 +300,9 @@ func (*Plugin) NormalizeScore(_ context.Context, _ fwk.CycleState, _ *v1.Pod, sc
 
 ### Testing it
 
-There are two layers of unit test. Table tests call `Filter`, `cost` and the
-queueing hint directly. One test builds a real framework with the helpers in
+There are two layers of unit test. Table tests call `Filter` and `cost`
+directly, and take the queueing hint from `EventsToRegister`. One test builds
+a real framework with the helpers in
 `k8s.io/kubernetes/pkg/scheduler/testing/framework`, so PreScore, Score,
 NormalizeScore and the weight run as the scheduler runs them:
 
@@ -365,8 +366,8 @@ The module has no integration test. The lab below is the integration check.
 **Tier A** (kind). Run it only against clusters you own. The recorded run was
 on a GitHub-hosted runner, not on a laptop: Ubuntu 26.04.1, 4 vCPU, about
 16 GiB, Docker 29.4.2 ([run][run]). Versions: Kubernetes 1.37.0, kind v0.33.0,
-kubectl v1.37.2, KWOK v0.8.0, staticcheck v0.8.2 and Go 1.26.12. Kubernetes
-1.38.0 is out, but kind published no 1.38 node image at this date
+kubectl v1.37.2, KWOK v0.8.0, staticcheck v0.8.2 and Go 1.26.12. As of
+2026-12-24, Kubernetes 1.38.0 is out, but kind has published no 1.38 node image
 ([kind v0.33.0][kind-rel]), so the lab stays on 1.37.0.
 
 ```sh
@@ -379,12 +380,13 @@ image when it exits. `LAB_ONLY="pack requeue"` runs only the named steps with
 their set-up. The names are `build`, `policy`, `pack`, `requeue`, `race`,
 `gang_before`, `footprint_a` and `gang_native`.
 
-It needs about 4.4 GiB of free memory. The Go build container is held to
-3 GiB and reached that limit (page cache included), `go build` took 115 s and
-`docker build`, which was not memory-limited, 133 s. The node containers used
-about 832 MiB (the first cluster) and 615 MiB (the second), and the host's
-memory pressure averages read 0.00. The clusters run etcd with
-`unsafe-no-fsync`, which is for disposable clusters only.
+The lab did not measure its total memory need. The Go build container is held
+to 3 GiB and reached that limit (page cache included); in a rehearsal without
+the limit it reached 4957 MiB, page cache included. `docker build` is not
+limited. In the recorded run, `go build` took 170 s and `docker build` 183 s.
+The node containers used 840 MiB (the first cluster) and about 613 MiB (the
+second), and the host's memory pressure averages read 0.00. The clusters run
+etcd with `unsafe-no-fsync`, which is for disposable clusters only.
 
 The lab applies **no NetworkPolicy**. In a real cluster, give the scheduler's
 namespace a default deny and allow egress to the API server only
@@ -395,7 +397,7 @@ transcript:
 
 - the Go image digest had the wrong length
 - staticcheck flagged `fwk.MaxNodeScore` as deprecated
-- the first role missed the DRA and CSINode watches, and nothing scheduled
+- the first role missed the `DeviceTaintRule` watch, and nothing scheduled
 - a profile with a plugin that has no `EnqueueExtensions` needed five more
 - with the feature gate alone, the second cluster's node never became Ready
 - a 1-GPU fake node sized exactly to its Pod had no room next to the DaemonSet
@@ -432,7 +434,8 @@ nodes:
 KWOK is installed as in
 [chapter 04.04](04-scheduler-configuration-and-scale-testing.md), in the
 `restricted` namespace `p04-05-kwok`. Its files and overlay are in the lab
-script.
+script. The KWOK installation, the namespace `p04-05-other` and the repeated
+nodes and Pods are script-only.
 
 ### 1. Build, test and measure
 
@@ -442,18 +445,24 @@ module mounted read-only. From the repository root:
 ```bash
 MOD="$PWD/full-guide/examples/scheduler-plugin"
 STATICCHECK_V=v0.8.2
+GOLANG_IMG=golang:1.26.12-bookworm@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0
+IMG=bookstore/gpu-scheduler:lab
+work=$(mktemp -d)
+bad() { echo "check: $1: FAILED"; }
 # gorun CMD: run CMD in the pinned Go container, the module mounted read-only,
 # held to 3 GiB so that a pass here means it fits a small machine.
 gorun() { docker run --rm --memory=3g --memory-swap=3g -v "$MOD:/src:ro" -v p04-05-gomod:/go/pkg/mod -v p04-05-gocache:/root/.cache/go-build -w /src -e GOTOOLCHAIN=local "$GOLANG_IMG" bash -ec "$1"; }
 ```
 
+The script keeps its generated manifests in a temporary directory, `$work`.
+
 ```bash
-gorun 'start=$SECONDS; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/gpu-scheduler ./cmd/gpu-scheduler; echo "go build: $((SECONDS-start)) s on $(nproc) CPUs"; echo "peak memory of the build container (limit 3072 MiB), page cache included: $(($(cat /sys/fs/cgroup/memory.peak)/1048576)) MiB"; ls -l /tmp/gpu-scheduler | awk "{print \"binary: \" int(\$5/1048576) \" MiB\"}"; echo "go.mod modules in the binary: $(go version -m /tmp/gpu-scheduler | grep -c "  dep ")"'
+gorun 'start=$SECONDS; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/gpu-scheduler ./cmd/gpu-scheduler; echo "go build: $((SECONDS-start)) s on $(nproc) CPUs"; echo "peak memory of the build container (limit 3072 MiB), page cache included: $(($(cat /sys/fs/cgroup/memory.peak)/1048576)) MiB"; ls -l /tmp/gpu-scheduler | awk "{print \"binary: \" int(\$5/1048576) \" MiB\"}"; echo "go.mod modules in the binary: $(go version -m /tmp/gpu-scheduler | grep -cE "^[[:space:]]+dep[[:space:]]")"'
 ```
 
 <!-- gate: output -->
 ```text
-go build: 115 s on 4 CPUs
+go build: 170 s on 4 CPUs
 peak memory of the build container (limit 3072 MiB), page cache included: 3072 MiB
 binary: 77 MiB
 go.mod modules in the binary: 113
@@ -482,7 +491,7 @@ go vet: clean
 --- PASS: TestQueueingHint (0.00s)
 --- PASS: TestVariants (0.00s)
 PASS
-ok      bookstore.example/scheduler-plugin/internal/gpuwhole    1.164s
+ok      bookstore.example/scheduler-plugin/internal/gpuwhole    1.230s
 # ...
 staticcheck: clean
 ```
@@ -500,7 +509,7 @@ docker image ls "$IMG" --format '{{.Repository}}:{{.Tag}} {{.Size}}'; docker ima
 
 <!-- gate: output -->
 ```text
-docker build: 133 s
+docker build: 183 s
 # ...
 bookstore/gpu-scheduler:lab 104MB
 runs as 65532:65532, entrypoint [/app]
@@ -673,8 +682,9 @@ Three choices in it are not obvious.
   stays unready, so a bad rollout stops and the old Pod keeps scheduling.
 - **`--authentication-skip-lookup` and `--cert-dir=`.** The first avoids
   reading a ConfigMap in `kube-system`, which would need another role there.
-  The second is empty so that no certificate is written to disk, which the
-  read-only root filesystem would refuse.
+  The second states kube-scheduler's default, an empty directory: the serving
+  certificate is made in memory, so nothing is written to the read-only root
+  filesystem.
 - **The token is mounted** on this Pod only, because it calls the API, and it
   has its own ServiceAccount. The
   [baseline](../01-core-workloads/01-pods.md) turns it off everywhere else.
@@ -752,6 +762,9 @@ spec:
   policyName: p04-05-gpu-scheduler-namespace
   validationActions: [Deny]
 ```
+
+The script first loads the image into the node:
+`kind load docker-image bookstore/gpu-scheduler:lab --name p04-05-sched`.
 
 ```bash
 kubectl apply -f "$MOD/deploy/scheduler.yaml"
@@ -836,8 +849,8 @@ kubectl -n kube-system get lease kube-scheduler -o jsonpath='{.metadata.namespac
 POD       SCHEDULER       NODE
 probe-1   gpu-scheduler   probe-1
 0
-p04-05-sched/gpu-scheduler held by gpu-scheduler-5c56cfc59f-5997q_0c0ba726-e3f2-4a95-9ae0-
-kube-system/kube-scheduler held by p04-05-sched-control-plane_0e689645-0d76-4e55-a8c9-0d3e
+p04-05-sched/gpu-scheduler held by gpu-scheduler-5c56cfc59f-7s4c6_1481338a-4ee1-49c4-928a-
+kube-system/kube-scheduler held by p04-05-sched-control-plane_3ed11201-5cd0-4260-b81b-674e
 ```
 
 The Pod was bound, nothing was refused, and each scheduler holds its own
@@ -962,13 +975,13 @@ forbidden "$new"
 
 <!-- gate: output -->
 ```text
-NAME                            READY   STATUS    RESTARTS   AGE
-gpu-scheduler-955d9546d-mp249   1/1     Running   0          63s
-gpu-scheduler-bf8456f4d-nggfh   0/1     Running   0          61s
+NAME                             READY   STATUS    RESTARTS   AGE
+gpu-scheduler-85c646dfc7-d29tz   0/1     Running   0          60s
+gpu-scheduler-955d9546d-7j478    1/1     Running   0          63s
       6 failed to list *v1.CSIDriver
       6 failed to list *v1.CSIStorageCapacity
       6 failed to list *v1.PersistentVolume
-      6 failed to list *v1.PersistentVolumeClaim
+      7 failed to list *v1.PersistentVolumeClaim
       6 failed to list *v1.StorageClass
 ```
 
@@ -986,8 +999,9 @@ probe-2   probe-1
 
 Five resource types appeared that no enabled plugin reads. The cause is the
 profile whose plugin does not implement `EnqueueExtensions`. The framework
-cannot know which events such a plugin cares about, so it registers all of
-them ([framework.go][fw-src]), and the scheduler then watches every resource.
+cannot know which events such a plugin cares about, so it registers nearly all
+of them ([framework.go][fw-src]), and the scheduler then watches those resource
+types too.
 That attribution comes from the source. The lab added all the extra profiles
 at once, so the run does not isolate it.
 
@@ -1000,7 +1014,7 @@ kind: ClusterRole
 metadata: {name: p04-05-lab-watch-all}
 rules:
   - {apiGroups: [""], resources: [persistentvolumes, persistentvolumeclaims], verbs: [get, list, watch]}
-  - {apiGroups: [storage.k8s.io], resources: [storageclasses, csidrivers, csistoragecapacities, volumeattachments], verbs: [get, list, watch]}
+  - {apiGroups: [storage.k8s.io], resources: [storageclasses, csidrivers, csistoragecapacities], verbs: [get, list, watch]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -1031,10 +1045,11 @@ slog | grep -c 'is forbidden'
 ```text
 POD       NODE
 probe-3   probe-1
-30
+31
 ```
 
-The 30 is the earlier refusals still in the log, six for each of five types.
+The 31 is the earlier refusals still in the log: six each for four of the
+types and seven for `PersistentVolumeClaim`.
 
 #### Compare the role with kube-scheduler's
 
@@ -1102,8 +1117,7 @@ copy in namespace `p04-05-other`, which is labelled like `p04-05-gpu`:
 sed "s/namespace: p04-05-gpu/namespace: p04-05-other/" "$work/job.yaml" >"$work/job-other.yaml"
 ```
 
-Here `$work` is the script's temporary directory. The first apply below is a
-deliberate denial:
+The first apply below is a deliberate denial:
 
 ```bash
 kubectl apply -f "$work/job-other.yaml"
@@ -1149,7 +1163,7 @@ default-scheduler: uni-1=8/8 uni-2=6/8 uni-3=6/8 uni-4=6/8 uni-5=6/8 uni-6=8/8
 default-scheduler: whole 8-GPU Pods that then ran: 0 of 3
 gpu-mostallocated: uni-1=8/8 uni-2=8/8 uni-3=8/8 uni-4=8/8 uni-5=8/8 uni-6=0/8 
 gpu-mostallocated: whole 8-GPU Pods that then ran: 1 of 3
-gpu-ratio: uni-1=8/8 uni-2=8/8 uni-3=8/8 uni-4=0/8 uni-5=8/8 uni-6=8/8 
+gpu-ratio: uni-1=8/8 uni-2=8/8 uni-3=8/8 uni-4=8/8 uni-5=8/8 uni-6=0/8 
 gpu-ratio: whole 8-GPU Pods that then ran: 1 of 3
 gpu-scheduler: uni-1=8/8 uni-2=8/8 uni-3=8/8 uni-4=8/8 uni-5=8/8 uni-6=0/8 
 gpu-scheduler: whole 8-GPU Pods that then ran: 1 of 3
@@ -1171,7 +1185,7 @@ gpu-mostallocated: mix4-1=4/4 mix4-2=0/4 mix4-3=4/4 mix4-4=4/4 mix8-1=0/8 mix8-2
 gpu-mostallocated: then ran: 1 of 4 whole 4-GPU Pods, 3 of 3 whole 8-GPU Pods
 gpu-ratio: mix4-1=4/4 mix4-2=0/4 mix4-3=4/4 mix4-4=4/4 mix8-1=0/8 mix8-2=0/8 mix8-3=0/8 
 gpu-ratio: then ran: 1 of 4 whole 4-GPU Pods, 3 of 3 whole 8-GPU Pods
-gpu-scheduler: mix4-1=4/4 mix4-2=4/4 mix4-3=4/4 mix4-4=0/4 mix8-1=0/8 mix8-2=0/8 mix8-3=0/8 
+gpu-scheduler: mix4-1=4/4 mix4-2=0/4 mix4-3=4/4 mix4-4=4/4 mix8-1=0/8 mix8-2=0/8 mix8-3=0/8 
 gpu-scheduler: then ran: 1 of 4 whole 4-GPU Pods, 3 of 3 whole 8-GPU Pods
 ```
 
@@ -1373,14 +1387,18 @@ node/rq-nointerface labeled
 # ...
 r-scheduler: scheduled 0 s after the label
 r-nointerface: scheduled 0 s after the label
-r-noevents: scheduled 300 s after the label
-r-skips: scheduled 300 s after the label
+r-noevents: scheduled 307 s after the label
+r-skips: scheduled 307 s after the label
 ```
 
-Two woke at once and two took 300 s. The 300 s is not a retry that the plugin
+Two woke at once and two took 307 s. That delay is not a retry that the plugin
 asked for. The scheduler moves any Pod that has sat unschedulable for more
 than 5 minutes back to a queue, as a safety net
 (`DefaultPodMaxInUnschedulablePodsDuration`, [scheduling queue][queue-src]).
+The clock starts at the Pod's last attempt, not at the label, and the queue is
+swept every 30 s. These Pods had been parked for over 20 s when the label
+arrived, so 307 s is this run's figure. After a fix, the wait can be anything
+up to about five and a half minutes.
 
 The result is narrower than the usual warning. Leaving the interface out did
 **not** strand the Pod: the framework then wakes it on every event. You pay in
@@ -1391,8 +1409,9 @@ events tells the scheduler that no cluster event can move the Pod
 ([scheduler.go][sched-go]).
 
 So test the hint like the Filter: a table of old and new objects, with the
-expected answer for each. [Chapter 04.04][p-hints] covers how hints are used
-by the queue.
+expected answer for each. The table must take the hint from what
+`EventsToRegister` returns, so the event list is tested too.
+[Chapter 04.04][p-hints] covers how hints are used by the queue.
 
 ### 7. Two schedulers, one pool
 
@@ -1401,12 +1420,12 @@ the same moment, 16 one-GPU Pods each: 32 Pods for 16 GPUs.
 
 <!-- gate: output -->
 ```text
-trial 1: race-1=8/8 race-2=9/8  default-scheduler placed 9 of 16, gpu-scheduler placed 8 of 16
+trial 1: race-1=8/8 race-2=8/8  default-scheduler placed 8 of 16, gpu-scheduler placed 8 of 16
 trial 2: race-1=8/8 race-2=8/8  default-scheduler placed 8 of 16, gpu-scheduler placed 8 of 16
-trial 3: race-1=8/8 race-2=8/8  default-scheduler placed 8 of 16, gpu-scheduler placed 8 of 16
+trial 3: race-1=8/8 race-2=9/8  default-scheduler placed 8 of 16, gpu-scheduler placed 9 of 16
 ```
 
-In trial 1 the two placed 17 Pods on 16 GPUs: `race-2` holds 9 of 8. Each
+In trial 3 the two placed 17 Pods on 16 GPUs: `race-2` holds 9 of 8. Each
 scheduler keeps its own view of what is used and learns of the other's binding
 only from a watch event, after the fact. The API server does not check node
 capacity on a binding.
@@ -1423,9 +1442,10 @@ Avoid the race by design:
 - give each scheduler its own nodes, with a taint that only its Pods tolerate
   and a selector that keeps them there, or
 - run one scheduler with several profiles, which share one cache and one queue
-  (the four profiles in step 5 are one process).
+  (the three `gpu-*` profiles in step 5 are one process; `default-scheduler`
+  is another).
 
-The count of refused watches in the log is still the 30 from step 3, so there
+The count of refused watches in the log is still the 31 from step 3, so there
 has been none since the lab role was bound:
 
 ```bash
@@ -1434,7 +1454,7 @@ slog | grep -ci forbidden
 
 <!-- gate: output -->
 ```text
-30
+31
 ```
 
 ## Rebuild it
@@ -1461,7 +1481,7 @@ gorun 'bash rebuild/check.sh 2>&1 | grep -E "^\s+reservation|^(--- FAIL|FAIL|ok|
     reservation_rebuild_test.go:59: reservation removed: got QueueSkip, <nil>; want Queue
     reservation_rebuild_test.go:59: handed to the Pod's namespace: got QueueSkip, <nil>; want Queue
 FAIL
-FAIL    bookstore.example/scheduler-plugin/internal/gpuwhole    0.025s
+FAIL    bookstore.example/scheduler-plugin/internal/gpuwhole    0.036s
 FAIL
 exit=1
 ```
@@ -1476,8 +1496,8 @@ gorun 'cp -r /src /tmp/copy; cd /tmp/copy; base64 -d rebuild/answer/reservation.
 
 <!-- gate: output -->
 ```text
-ok      bookstore.example/scheduler-plugin/internal/gpuwhole    0.025s
-ok      bookstore.example/scheduler-plugin/internal/gpuwhole    0.025s
+ok      bookstore.example/scheduler-plugin/internal/gpuwhole    0.035s
+ok      bookstore.example/scheduler-plugin/internal/gpuwhole    0.036s
 rebuild: PASS
 exit=0
 ```
@@ -1494,11 +1514,10 @@ gang fits, two do not. The Pods are created alternately, `a-1`, `b-1`, `a-2`
 and so on, all for the default scheduler. The failure is deliberate.
 
 ```bash
+k() { kubectl -n p04-05-gpu "$@"; }
 placed() { k get pods -l app="$1" -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | grep -c .; }
 gang_count() { echo "gang $1: $(placed "$1") of $(k get pods -l app="$1" -o name | grep -c .) Pods on a node"; }
 ```
-
-`k` in these helpers is `kubectl -n p04-05-gpu`.
 
 ```bash
 gang_count a; gang_count b
@@ -1557,7 +1576,7 @@ kubectl -n p04-05-gpu get pod s-1 -o jsonpath='schedulingGroup on the server: "{
 <!-- gate: output -->
 ```text
 priorityclasses.scheduling.k8s.io
-error: resource mapping not found for name: "gang-a" namespace: "p04-05-gpu" from "/tmp/tmp.btkRrhLEGy/pg.yaml": no matches for kind "PodGroup" in version "scheduling.k8s.io/v1beta1"
+error: resource mapping not found for name: "gang-a" namespace: "p04-05-gpu" from "/tmp/tmp.7WwN9CNRti/pg.yaml": no matches for kind "PodGroup" in version "scheduling.k8s.io/v1beta1"
 ensure CRDs are installed first
   schedulingGroup: {podGroupName: gang-a}
 pod/s-1 created
@@ -1590,20 +1609,20 @@ kubectl -n kube-system logs kube-scheduler-p04-05-gang-control-plane | grep -i '
 Server Version: v1.37.0
 priorityclasses.scheduling.k8s.io
 NAME                        STATUS     ROLES           AGE   VERSION
-p04-05-gang-control-plane   NotReady   control-plane   94s   v1.37.0
+p04-05-gang-control-plane   NotReady   control-plane   95s   v1.37.0
 POD                                                 PHASE     NODE
-coredns-559f6c778d-khshm                            Pending   <none>
-coredns-559f6c778d-xpv46                            Pending   <none>
+coredns-559f6c778d-5lmrg                            Pending   <none>
+coredns-559f6c778d-csjml                            Pending   <none>
 etcd-p04-05-gang-control-plane                      Running   p04-05-gang-control-plane
-kindnet-8slgv                                       Pending   <none>
+kindnet-khfwl                                       Pending   <none>
 kube-apiserver-p04-05-gang-control-plane            Running   p04-05-gang-control-plane
 kube-controller-manager-p04-05-gang-control-plane   Running   p04-05-gang-control-plane
-kube-proxy-xrzgq                                    Pending   <none>
+kube-proxy-jlhmt                                    Pending   <none>
 kube-scheduler-p04-05-gang-control-plane            Running   p04-05-gang-control-plane
 7
-E1224 10:11:18.232077       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
-E1224 10:11:36.645485       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
-E1224 10:12:12.146435       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
+E1224 12:25:08.984804       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
+E1224 12:25:26.328143       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
+E1224 12:25:57.299146       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
 ```
 
 The node is `NotReady` and `kube-proxy`, `kindnet` and `coredns` are Pending.
@@ -1637,7 +1656,7 @@ podgroups                      scheduling.k8s.io/v1beta1   true         PodGroup
 priorityclasses   pc           scheduling.k8s.io/v1        false        PriorityClass   create,delete,deleteco
 workloads                      scheduling.k8s.io/v1beta1   true         Workload        create,delete,deleteco
 # ...
-the node became Ready 19 s after podgroups were served
+the node became Ready 50 s after podgroups were served
 ```
 
 ```bash
@@ -1646,8 +1665,8 @@ kubectl get nodes
 
 <!-- gate: output -->
 ```text
-NAME                        STATUS   ROLES           AGE     VERSION
-p04-05-gang-control-plane   Ready    control-plane   2m36s   v1.37.0
+NAME                        STATUS   ROLES           AGE    VERSION
+p04-05-gang-control-plane   Ready    control-plane   3m7s   v1.37.0
 ```
 
 The version is `v1beta1`, read from the running server. Read it from yours
@@ -1720,7 +1739,6 @@ pg_status() { k get podgroup "gang-$1" -o jsonpath='{range .status.conditions[*]
 
 ```bash
 kubectl apply -f "$work/workload.yaml" -f "$work/podgroups.yaml"
-member a-1 | grep -E 'schedulingGroup'
 ```
 
 <!-- gate: output -->
@@ -1728,11 +1746,21 @@ member a-1 | grep -E 'schedulingGroup'
 workload.scheduling.k8s.io/training created
 podgroup.scheduling.k8s.io/gang-a created
 podgroup.scheduling.k8s.io/gang-b created
-  schedulingGroup: {podGroupName: gang-a}
 ```
 
-The field survived this time. The other eleven Pods follow, alternating as
-before, and the lab waits 20 s:
+The twelve Pods follow, alternating as before, and the lab waits 20 s. Then
+read a member back:
+
+```bash
+kubectl -n p04-05-gpu get pod a-1 -o jsonpath='schedulingGroup on the server: {.spec.schedulingGroup}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+schedulingGroup on the server: {"podGroupName":"gang-a"}
+```
+
+The server kept the field this time.
 
 ```bash
 gang_count a; gang_count b
@@ -1836,10 +1864,10 @@ on 1.38.
 
 **What gangs do not do.** A gang is all-or-nothing placement. It has no quota,
 no queue order between teams and no fair sharing. Those are Kueue's job
-([chapter 12.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md),
-[chapter 12.16](../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md)).
+([chapter 12.03][p-1203],
+[chapter 12.16][p-1216]).
 Placing a gang inside one rack or block is
-[chapter 12.25](../12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md),
+[chapter 12.25][p-1225],
 and Volcano is compared in 12.03.
 
 ## Production notes
@@ -1858,6 +1886,10 @@ and Volcano is compared in 12.03.
   wait, and the default scheduler does not take them over.
 - **Review plugin code as control-plane code.** A panic or a slow Filter
   affects every Pod that names the scheduler.
+- **Packing on a large pool.** From 100 nodes up, the scheduler scores only a
+  sample of the feasible nodes, so the best-packed node may not be in it. Set
+  `percentageOfNodesToScore: 100` on the profile and measure the cost
+  ([11.09][p-1109]). The lab's fleets were too small to show it.
 - **For gangs**, turn on the gate and the API group together, check that the
   field survives on a read-back, and keep quota in Kueue.
 
@@ -1918,13 +1950,14 @@ Plugin checklist:
 
    </details>
 
-2. **A Pod your plugin rejected runs exactly five minutes after the node was
-   fixed. What is wrong?**
+2. **A Pod your plugin rejected stays Pending after the node is fixed, then
+   runs by itself some minutes later, with no other change. What is wrong?**
    <details><summary>Show answer</summary>
 
    The registration. Either `EventsToRegister` returns no matching event, or
    the hint answers `QueueSkip` for that change, and only the periodic flush
-   rescued the Pod. Write a hint table test with the old and new node.
+   rescued the Pod. Write a table test that looks the hint up in
+   `EventsToRegister` and gives it the old and new node.
 
    </details>
 
@@ -1980,11 +2013,16 @@ Plugin checklist:
 - Related chapters:
   [04.04](04-scheduler-configuration-and-scale-testing.md),
   [04.03](03-priority-and-preemption.md),
-  [12.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md).
+  [12.03][p-1203].
 
 [p-0507]: ../05-security/07-admission-control-and-policy-as-code.md
+[module]: ../examples/scheduler-plugin/cmd/gpu-scheduler/main.go
+[p-1109]: ../11-advanced-production-patterns/09-performance-and-scalability.md
+[p-1203]: ../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md
+[p-1216]: ../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md
+[p-1225]: ../12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md
 [p-hints]: 04-scheduler-configuration-and-scale-testing.md#queues-and-queueinghint
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51559427989
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51574851355
 [framework]: https://kubernetes.io/docs/concepts/scheduling-eviction/scheduling-framework/
 [binpacking]: https://kubernetes.io/docs/concepts/scheduling-eviction/resource-bin-packing/
 [noderestriction]: https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/#noderestriction

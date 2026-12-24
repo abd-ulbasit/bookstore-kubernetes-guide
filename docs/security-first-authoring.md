@@ -103,6 +103,10 @@ every manifest that teaches a control or a placement are shown in full.
 11.19 does the same for its KWOK installation: the two pinned files, the
 kustomization and the loop that writes the twenty Nodes are in `labs/11-19.sh`,
 and Part C says so.
+04.05 does the same for its KWOK installation (the two pinned files, the config
+patch and the kustomization), the namespace `p04-05-other`, the fake nodes and
+Pods that repeat the one Node and one Pod it shows, and the PodGroup `gang-c`:
+they are in `labs/04-05.sh`, and the chapter's lab section says so.
 
 ## 3. Markers
 
@@ -237,7 +241,7 @@ interpreter. `SCOPE=` takes chapters or chapter directories relative to
 | `make gates-test` | the gate scripts' unit tests | Trivy, Helm and kubectl, so their tests cannot skip |
 | `make gates-static SCOPE=...` | G1, G2: five core checks | Trivy 0.76.1; Helm and kubectl for a whole-guide run |
 | `make gates-registry` | G5: the exceptions registry, both ways | Helm and kubectl; Trivy once a scanner entry exists |
-| `make gates-admission SCOPE=...` | G1, G3: `restricted` dry-run | kind v0.33.0 cluster, kubectl v1.37.2 |
+| `make gates-admission SCOPE=...` | G1, G3: `restricted` dry-run | kind v0.33.0 cluster from `.github/scripts/gates/kind-gates.yaml`, kubectl v1.37.2 |
 | `python .github/scripts/gates/evidence_gate.py --chapter C --transcript T` | G7 | the lab transcript |
 | `python .github/scripts/check-runasnonroot.py` | existing check | |
 | `mkdocs build --strict` | existing check | |

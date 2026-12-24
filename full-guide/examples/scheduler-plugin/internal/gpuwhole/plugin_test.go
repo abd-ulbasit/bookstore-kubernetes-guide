@@ -121,6 +121,10 @@ func TestFilter(t *testing.T) {
 		if status.IsSuccess() != tc.ok {
 			t.Errorf("%s: got %v, want success=%v", tc.name, status, tc.ok)
 		}
+		// Unschedulable alone would let preemption try the node.
+		if !tc.ok && status.Code() != fwk.UnschedulableAndUnresolvable {
+			t.Errorf("%s: code %v, want UnschedulableAndUnresolvable", tc.name, status.Code())
+		}
 	}
 }
 
@@ -141,7 +145,11 @@ func TestQueueingHint(t *testing.T) {
 		{"was ready already", ready, ready, fwk.QueueSkip},
 		{"label removed", ready, bare, fwk.QueueSkip},
 	} {
-		got, err := (&Plugin{}).afterNodeChange(logger, gpuPod("p", "1"), tc.old, tc.new)
+		action := fwk.UpdateNodeLabel
+		if tc.old == nil {
+			action = fwk.Add
+		}
+		got, err := registeredHint(t, action)(logger, gpuPod("p", "1"), tc.old, tc.new)
 		if err != nil || got != tc.want {
 			t.Errorf("%s: got %v, %v; want %v", tc.name, got, err, tc.want)
 		}
@@ -149,6 +157,23 @@ func TestQueueingHint(t *testing.T) {
 	if got, err := (&Plugin{}).afterNodeChange(logger, gpuPod("p", "1"), nil, "not a node"); err == nil || got != fwk.Queue {
 		t.Errorf("wrong object type: got %v, %v; want Queue and an error", got, err)
 	}
+}
+
+// registeredHint returns the hint the plugin registers for a Node action, so the
+// table also fails when the event list or the wiring is wrong.
+func registeredHint(t *testing.T, action fwk.ActionType) fwk.QueueingHintFn {
+	t.Helper()
+	events, err := (&Plugin{}).EventsToRegister(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if e.Event.Resource == fwk.Node && e.Event.ActionType&action != 0 {
+			return e.QueueingHintFn
+		}
+	}
+	t.Fatalf("no Node event registered for action %v", action)
+	return nil
 }
 
 // The wrong variants must stay wrong, or the lab measures nothing.

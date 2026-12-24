@@ -1,0 +1,16 @@
+# The cluster the admission gate (G1, G3) runs against, in CI and locally:
+#
+#   kind create cluster --name gates --config .github/scripts/gates/kind-gates.yaml
+#
+# It is a stock Kubernetes 1.37.0 node with the two switches chapter 04.05
+# needs: PodGroup and Workload are built-in kinds that the API server serves
+# only with both on. Without them the dry run reports those blocks as errors.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+featureGates:
+  GenericWorkload: true
+runtimeConfig:
+  "scheduling.k8s.io/v1beta1": "true"
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5

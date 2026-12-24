@@ -1,7 +1,7 @@
 # Runner recording for 04-scheduling/05-a-scheduler-plugin-in-go-and-native-gangs.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51559427989 (attempt 1)
-# Commit: 9da888138c3a03ba70882f8b2dd728825739f9c0
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51574851355 (attempt 1)
+# Commit: d13fe2df64bdc8c85b23874eb27b2164c350608f
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -20,35 +20,35 @@ kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin
 $ gorun 'go mod download' && echo "modules downloaded"
 Unable to find image 'golang:1.26.12-bookworm@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0' locally
 docker.io/library/golang@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0: Pulling from library/golang
-7a0f09ed50fc: Pulling fs layer
-ed3691e25b33: Pulling fs layer
-f7503ebfc5ce: Pulling fs layer
-4f4fb700ef54: Pulling fs layer
 947a1ddac059: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
 c47c3303b136: Pulling fs layer
+f7503ebfc5ce: Pulling fs layer
 317e66841d14: Pulling fs layer
+ed3691e25b33: Pulling fs layer
+7a0f09ed50fc: Pulling fs layer
+8732730313ca: Download complete
 4f4fb700ef54: Already exists
 317e66841d14: Download complete
-8732730313ca: Download complete
 04a7727de0a4: Download complete
 947a1ddac059: Download complete
-ed3691e25b33: Download complete
 7a0f09ed50fc: Download complete
+ed3691e25b33: Download complete
 c47c3303b136: Download complete
 f7503ebfc5ce: Download complete
 7a0f09ed50fc: Pull complete
 947a1ddac059: Pull complete
 ed3691e25b33: Pull complete
 f7503ebfc5ce: Pull complete
-c47c3303b136: Pull complete
 4f4fb700ef54: Pull complete
 317e66841d14: Pull complete
+c47c3303b136: Pull complete
 Digest: sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0
 Status: Downloaded newer image for golang@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0
 modules downloaded
 
-$ gorun 'start=$SECONDS; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/gpu-scheduler ./cmd/gpu-scheduler; echo "go build: $((SECONDS-start)) s on $(nproc) CPUs"; echo "peak memory of the build container (limit 3072 MiB), page cache included: $(($(cat /sys/fs/cgroup/memory.peak)/1048576)) MiB"; ls -l /tmp/gpu-scheduler | awk "{print \"binary: \" int(\$5/1048576) \" MiB\"}"; echo "go.mod modules in the binary: $(go version -m /tmp/gpu-scheduler | grep -c "  dep ")"'
-go build: 115 s on 4 CPUs
+$ gorun 'start=$SECONDS; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/gpu-scheduler ./cmd/gpu-scheduler; echo "go build: $((SECONDS-start)) s on $(nproc) CPUs"; echo "peak memory of the build container (limit 3072 MiB), page cache included: $(($(cat /sys/fs/cgroup/memory.peak)/1048576)) MiB"; ls -l /tmp/gpu-scheduler | awk "{print \"binary: \" int(\$5/1048576) \" MiB\"}"; echo "go.mod modules in the binary: $(go version -m /tmp/gpu-scheduler | grep -cE "^[[:space:]]+dep[[:space:]]")"'
+go build: 170 s on 4 CPUs
 peak memory of the build container (limit 3072 MiB), page cache included: 3072 MiB
 binary: 77 MiB
 go.mod modules in the binary: 113
@@ -68,7 +68,7 @@ $ gorun 'go test -race -count=1 -v ./internal/... 2>&1 | grep -E "^(=== RUN|--- 
 --- PASS: TestQueueingHint (0.00s)
 --- PASS: TestVariants (0.00s)
 PASS
-ok      bookstore.example/scheduler-plugin/internal/gpuwhole    1.164s
+ok      bookstore.example/scheduler-plugin/internal/gpuwhole    1.230s
 
 $ gorun "go run honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_V ./... && echo 'staticcheck: clean'" || bad "staticcheck"
 go: downloading honnef.co/go/tools v0.8.2
@@ -76,8 +76,8 @@ go: downloading golang.org/x/tools v0.51.0
 go: downloading golang.org/x/exp/typeparams v0.0.0-20231108232855-2478ac86f678
 go: downloading github.com/BurntSushi/toml v1.4.1-0.20240526193622-a339e1f7089c
 go: downloading golang.org/x/sync v0.23.0
-go: downloading golang.org/x/mod v0.41.0
 go: downloading golang.org/x/exp v0.0.0-20231110203233-9a3e6036ecaa
+go: downloading golang.org/x/mod v0.41.0
 staticcheck: clean
 
 ## step 4: rebuild it. The reservation checks fail as shipped (deliberate), then pass with the sealed answer
@@ -88,18 +88,18 @@ $ gorun 'bash rebuild/check.sh 2>&1 | grep -E "^\s+reservation|^(--- FAIL|FAIL|o
     reservation_rebuild_test.go:59: reservation removed: got QueueSkip, <nil>; want Queue
     reservation_rebuild_test.go:59: handed to the Pod's namespace: got QueueSkip, <nil>; want Queue
 FAIL
-FAIL    bookstore.example/scheduler-plugin/internal/gpuwhole    0.025s
+FAIL    bookstore.example/scheduler-plugin/internal/gpuwhole    0.036s
 FAIL
 exit=1
 
 $ gorun 'cp -r /src /tmp/copy; cd /tmp/copy; base64 -d rebuild/answer/reservation.patch.b64 | git apply; bash rebuild/check.sh; echo "exit=$?"'
-ok      bookstore.example/scheduler-plugin/internal/gpuwhole    0.025s
-ok      bookstore.example/scheduler-plugin/internal/gpuwhole    0.025s
+ok      bookstore.example/scheduler-plugin/internal/gpuwhole    0.035s
+ok      bookstore.example/scheduler-plugin/internal/gpuwhole    0.036s
 rebuild: PASS
 exit=0
 
 ## step 5: the image, from the module Dockerfile
-docker build: 133 s
+docker build: 183 s
 $ docker image ls "$IMG" --format '{{.Repository}}:{{.Tag}} {{.Size}}'; docker image inspect "$IMG" --format 'runs as {{.Config.User}}, entrypoint {{.Config.Entrypoint}}'
 bookstore/gpu-scheduler:lab 104MB
 runs as 65532:65532, entrypoint [/app]
@@ -133,8 +133,8 @@ kubectl -n kube-system get lease kube-scheduler -o jsonpath='{.metadata.namespac
 POD       SCHEDULER       NODE
 probe-1   gpu-scheduler   probe-1
 0
-p04-05-sched/gpu-scheduler held by gpu-scheduler-5c56cfc59f-5997q_0c0ba726-e3f2-4a95-9ae0-
-kube-system/kube-scheduler held by p04-05-sched-control-plane_0e689645-0d76-4e55-a8c9-0d3e
+p04-05-sched/gpu-scheduler held by gpu-scheduler-5c56cfc59f-7s4c6_1481338a-4ee1-49c4-928a-
+kube-system/kube-scheduler held by p04-05-sched-control-plane_3ed11201-5cd0-4260-b81b-674e
 
 ## add the lab profiles, one of which has no EnqueueExtensions (deliberate: the role is now too small)
 $ kubectl apply -f "$work/lab-config.yaml"
@@ -148,13 +148,13 @@ error: timed out waiting for the condition
 
 $ kubectl -n p04-05-sched get pods
 forbidden "$new"
-NAME                            READY   STATUS    RESTARTS   AGE
-gpu-scheduler-955d9546d-mp249   1/1     Running   0          63s
-gpu-scheduler-bf8456f4d-nggfh   0/1     Running   0          61s
+NAME                             READY   STATUS    RESTARTS   AGE
+gpu-scheduler-85c646dfc7-d29tz   0/1     Running   0          60s
+gpu-scheduler-955d9546d-7j478    1/1     Running   0          63s
       6 failed to list *v1.CSIDriver
       6 failed to list *v1.CSIStorageCapacity
       6 failed to list *v1.PersistentVolume
-      6 failed to list *v1.PersistentVolumeClaim
+      7 failed to list *v1.PersistentVolumeClaim
       6 failed to list *v1.StorageClass
 
 $ kubectl -n p04-05-gpu get pod probe-2 -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName
@@ -170,7 +170,7 @@ $ kubectl -n p04-05-gpu get pod probe-3 -o custom-columns=POD:.metadata.name,NOD
 slog | grep -c 'is forbidden'
 POD       NODE
 probe-3   probe-1
-30
+31
 
 ## step 7: what the second scheduler may do, compared with kube-scheduler
 $ printf 'system:kube-scheduler and system:volume-scheduler: '; rules system:kube-scheduler system:volume-scheduler
@@ -201,7 +201,7 @@ default-scheduler: uni-1=8/8 uni-2=6/8 uni-3=6/8 uni-4=6/8 uni-5=6/8 uni-6=8/8
 default-scheduler: whole 8-GPU Pods that then ran: 0 of 3
 gpu-mostallocated: uni-1=8/8 uni-2=8/8 uni-3=8/8 uni-4=8/8 uni-5=8/8 uni-6=0/8 
 gpu-mostallocated: whole 8-GPU Pods that then ran: 1 of 3
-gpu-ratio: uni-1=8/8 uni-2=8/8 uni-3=8/8 uni-4=0/8 uni-5=8/8 uni-6=8/8 
+gpu-ratio: uni-1=8/8 uni-2=8/8 uni-3=8/8 uni-4=8/8 uni-5=8/8 uni-6=0/8 
 gpu-ratio: whole 8-GPU Pods that then ran: 1 of 3
 gpu-scheduler: uni-1=8/8 uni-2=8/8 uni-3=8/8 uni-4=8/8 uni-5=8/8 uni-6=0/8 
 gpu-scheduler: whole 8-GPU Pods that then ran: 1 of 3
@@ -214,7 +214,7 @@ gpu-mostallocated: mix4-1=4/4 mix4-2=0/4 mix4-3=4/4 mix4-4=4/4 mix8-1=0/8 mix8-2
 gpu-mostallocated: then ran: 1 of 4 whole 4-GPU Pods, 3 of 3 whole 8-GPU Pods
 gpu-ratio: mix4-1=4/4 mix4-2=0/4 mix4-3=4/4 mix4-4=4/4 mix8-1=0/8 mix8-2=0/8 mix8-3=0/8 
 gpu-ratio: then ran: 1 of 4 whole 4-GPU Pods, 3 of 3 whole 8-GPU Pods
-gpu-scheduler: mix4-1=4/4 mix4-2=4/4 mix4-3=4/4 mix4-4=0/4 mix8-1=0/8 mix8-2=0/8 mix8-3=0/8 
+gpu-scheduler: mix4-1=4/4 mix4-2=0/4 mix4-3=4/4 mix4-4=4/4 mix8-1=0/8 mix8-2=0/8 mix8-3=0/8 
 gpu-scheduler: then ran: 1 of 4 whole 4-GPU Pods, 3 of 3 whole 8-GPU Pods
 
 ## step 11: mixed sizes with one 1-GPU Pod already on mix8-1, then three 2-GPU Pods (three trials each)
@@ -277,20 +277,20 @@ node/rq-nointerface labeled
 
 r-scheduler: scheduled 0 s after the label
 r-nointerface: scheduled 0 s after the label
-r-noevents: scheduled 300 s after the label
-r-skips: scheduled 300 s after the label
+r-noevents: scheduled 307 s after the label
+r-skips: scheduled 307 s after the label
 check: the right registration wakes the Pod at once: ok
 check: no interface: woken at once: ok
 check: no events: left to the periodic flush: ok
 check: a hint that skips: left to the periodic flush: ok
 ## step 14: two schedulers fill the same two 8-GPU nodes at once, 16 one-GPU Pods each
-trial 1: race-1=8/8 race-2=9/8  default-scheduler placed 9 of 16, gpu-scheduler placed 8 of 16
+trial 1: race-1=8/8 race-2=8/8  default-scheduler placed 8 of 16, gpu-scheduler placed 8 of 16
 trial 2: race-1=8/8 race-2=8/8  default-scheduler placed 8 of 16, gpu-scheduler placed 8 of 16
-trial 3: race-1=8/8 race-2=8/8  default-scheduler placed 8 of 16, gpu-scheduler placed 8 of 16
+trial 3: race-1=8/8 race-2=9/8  default-scheduler placed 8 of 16, gpu-scheduler placed 9 of 16
 
 ## refused watches in this Pod's log: the same count as before the lab role was bound, so none since
 $ slog | grep -ci forbidden
-30
+31
 
 ## step 15: two gangs of six one-GPU Pods, eight GPUs, the default scheduler (deliberate: neither completes)
 $ gang_count a; gang_count b
@@ -304,20 +304,20 @@ grep schedulingGroup "$work/sg.yaml"
 kubectl apply -f "$work/sg.yaml"
 kubectl -n p04-05-gpu get pod s-1 -o jsonpath='schedulingGroup on the server: "{.spec.schedulingGroup}"{"\n"}'
 priorityclasses.scheduling.k8s.io
-error: resource mapping not found for name: "gang-a" namespace: "p04-05-gpu" from "/tmp/tmp.btkRrhLEGy/pg.yaml": no matches for kind "PodGroup" in version "scheduling.k8s.io/v1beta1"
+error: resource mapping not found for name: "gang-a" namespace: "p04-05-gpu" from "/tmp/tmp.7WwN9CNRti/pg.yaml": no matches for kind "PodGroup" in version "scheduling.k8s.io/v1beta1"
 ensure CRDs are installed first
   schedulingGroup: {podGroupName: gang-a}
 pod/s-1 created
 schedulingGroup on the server: ""
 
 ## step 17: footprint of cluster A
-p04-05-sched-control-plane: 831.8MiB / 15.61GiB
-PSI memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=166747
+p04-05-sched-control-plane: 840MiB / 15.61GiB
+PSI memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=260796
 $ docker exec p04-05-sched-control-plane crictl stats 2>/dev/null | grep -E 'MEM|scheduler|kwok' | cut -c1-100
 CONTAINER           NAME                      CPU %               MEM                 DISK   
-72568b14fe0e2       kwok-controller           0.00                17.94MB             36.86kB       
-c44c41eb4fbb0       scheduler                 0.40                27.11MB             57.34kB       
-fa28c3404b292       kube-scheduler            0.40                28.09MB             20.48kB       
+2940142bd3653       kwok-controller           0.00                18.73MB             36.86kB       
+6282f853a90aa       scheduler                 0.28                27.28MB             57.34kB       
+aee706af8ab71       kube-scheduler            0.50                27.3MB              20.48kB       
 
 ## step 18: cluster B with the GenericWorkload feature gate, and not yet the API group
 $ kubectl version 2>/dev/null | grep Server
@@ -329,20 +329,20 @@ kubectl -n kube-system logs kube-scheduler-p04-05-gang-control-plane | grep -i '
 Server Version: v1.37.0
 priorityclasses.scheduling.k8s.io
 NAME                        STATUS     ROLES           AGE   VERSION
-p04-05-gang-control-plane   NotReady   control-plane   94s   v1.37.0
+p04-05-gang-control-plane   NotReady   control-plane   95s   v1.37.0
 POD                                                 PHASE     NODE
-coredns-559f6c778d-khshm                            Pending   <none>
-coredns-559f6c778d-xpv46                            Pending   <none>
+coredns-559f6c778d-5lmrg                            Pending   <none>
+coredns-559f6c778d-csjml                            Pending   <none>
 etcd-p04-05-gang-control-plane                      Running   p04-05-gang-control-plane
-kindnet-8slgv                                       Pending   <none>
+kindnet-khfwl                                       Pending   <none>
 kube-apiserver-p04-05-gang-control-plane            Running   p04-05-gang-control-plane
 kube-controller-manager-p04-05-gang-control-plane   Running   p04-05-gang-control-plane
-kube-proxy-xrzgq                                    Pending   <none>
+kube-proxy-jlhmt                                    Pending   <none>
 kube-scheduler-p04-05-gang-control-plane            Running   p04-05-gang-control-plane
 7
-E1224 10:11:18.232077       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
-E1224 10:11:36.645485       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
-E1224 10:12:12.146435       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
+E1224 12:25:08.984804       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
+E1224 12:25:26.328143       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
+E1224 12:25:57.299146       1 reflector.go:227] "Failed to watch" err="failed to list *v1beta1.PodGroup: the server could not find the requested resource" logger="UnhandledError" reflector="k8s.io/client-go/informers/fac
 
 ## step 19: add --runtime-config to the API server
 $ docker exec p04-05-gang-control-plane sh -c "sed -i -e '/--runtime-config=/d' -e 's|^\( *\)- kube-apiserver\$|&\n\1- --runtime-config=scheduling.k8s.io/v1beta1=true|' /etc/kubernetes/manifests/kube-apiserver.yaml && grep -E 'runtime-config|feature-gates' /etc/kubernetes/manifests/kube-apiserver.yaml"
@@ -355,21 +355,22 @@ podgroups                      scheduling.k8s.io/v1beta1   true         PodGroup
 priorityclasses   pc           scheduling.k8s.io/v1        false        PriorityClass   create,delete,deleteco
 workloads                      scheduling.k8s.io/v1beta1   true         Workload        create,delete,deleteco
 
-the node became Ready 19 s after podgroups were served
+the node became Ready 50 s after podgroups were served
 $ kubectl get nodes
-NAME                        STATUS   ROLES           AGE     VERSION
-p04-05-gang-control-plane   Ready    control-plane   2m36s   v1.37.0
+NAME                        STATUS   ROLES           AGE    VERSION
+p04-05-gang-control-plane   Ready    control-plane   3m7s   v1.37.0
 
 kwok.yaml v0.8.0: sha256 a4c16e6431e382dc... matches the pin
 stage-fast.yaml v0.8.0: sha256 2f28d95564ec4305... matches the pin
 KWOK v0.8.0 is running in p04-05-kwok
 ## step 20: the same two gangs, now as PodGroups with minCount 6
 $ kubectl apply -f "$work/workload.yaml" -f "$work/podgroups.yaml"
-member a-1 | grep -E 'schedulingGroup'
 workload.scheduling.k8s.io/training created
 podgroup.scheduling.k8s.io/gang-a created
 podgroup.scheduling.k8s.io/gang-b created
-  schedulingGroup: {podGroupName: gang-a}
+
+$ kubectl -n p04-05-gpu get pod a-1 -o jsonpath='schedulingGroup on the server: {.spec.schedulingGroup}{"\n"}'
+schedulingGroup on the server: {"podGroupName":"gang-a"}
 
 $ gang_count a; gang_count b
 pg_status a
@@ -403,6 +404,6 @@ $ gang_count c
 gang c: 4 of 4 Pods on a node
 
 ## step 23: footprint of cluster B
-p04-05-gang-control-plane: 614.9MiB / 15.61GiB
-PSI memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=166749
-lab 04-05 finished after 1396 seconds, failed checks: 0
+p04-05-gang-control-plane: 613.1MiB / 15.61GiB
+PSI memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=260804
+lab 04-05 finished after 1725 seconds, failed checks: 0
