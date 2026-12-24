@@ -133,8 +133,8 @@ the `bookstore` namespace, the Services from [ch.02](02-services.md)
 in `bookstore` (created in [ch.04](04-ingress.md) step 4, reused as-is).
 
 **Start here directly.** From the repository root, `make lab-start CH=02.05`
-brings a local kind cluster to step 1, with the Traefik
-and the Secret of ch.04 but without its Ingress
+brings a local kind cluster to step 1, with the Traefik and the Secret of ch.04
+but without its Ingress
 ([how it works](../examples/labs/README.md)).
 
 > **Alternative, not addition: apply the Gateway API stack or the Ingress

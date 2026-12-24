@@ -285,7 +285,7 @@ port from DNS.
 
 Without the dot, a name with fewer than five dots goes through the search list
 first (step 3). That list ends with the search domains of your host. This lab
-also ran on a CI machine whose DNS proxy gives an empty reply to every name
+also ran on a CI machine whose DNS proxy sends an empty reply for a cluster name
 under the host's domain. The lookup stopped at that reply:
 `nslookup catalog.bookstore.svc.cluster.local` reported `No answer`, and `curl`
 in an Alpine image could not resolve the name. With the dot, `nslookup` found it
