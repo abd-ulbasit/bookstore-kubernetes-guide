@@ -13,6 +13,7 @@ docs_dir: full-guide
 # Extra stylesheets layered AFTER the Material theme. Paths are relative to
 # docs_dir (full-guide/).
 extra_css:
+  - stylesheets/paper-theme.css
   - stylesheets/code-overflow.css
 
 theme:
@@ -31,18 +32,20 @@ theme:
     - content.code.annotate
     - content.tabs.link
     - toc.integrate
+  # The colours are in stylesheets/paper-theme.css; `custom` tells Material not
+  # to apply a palette of its own on top of them.
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: indigo
-      accent: indigo
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: indigo
-      accent: indigo
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode

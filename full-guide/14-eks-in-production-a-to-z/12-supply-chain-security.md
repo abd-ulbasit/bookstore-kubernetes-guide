@@ -15,9 +15,19 @@
 > run from L0 to L3, and most teams realistically land at L2.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 05 ch.03](../05-security/03-supply-chain.md): four-stage trust chain (scan and SBOM, pin, sign and attest, admit) on kind · [07.03](../07-delivery/03-cicd-pipeline.md): the pipeline that signs and attests the images this chapter verifies · [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): admission policy rollout pattern
 
-**You'll know after this:** • configure ECR enhanced scanning for continuous CVE tracking, and price it · • lock tags with ECR immutability and pin deployments by digest · • generate SBOMs with `syft` and bind them to image digests as a build artifact · • implement cosign keyless signing in GitHub Actions (OIDC → Fulcio → Rekor) with no long-lived keys · • enforce signatures at admission with Kyverno `ClusterPolicy.verifyImages` in Audit→Enforce rollout · • choose a realistic SLSA Build level (SLSA v1.2 defines L0 to L3)
+**You'll know after this:**
+
+- configure ECR enhanced scanning for continuous CVE tracking, and price it
+- lock tags with ECR immutability and pin deployments by digest
+- generate SBOMs with `syft` and bind them to image digests as a build artifact
+- implement cosign keyless signing in GitHub Actions (OIDC → Fulcio → Rekor)
+  with no long-lived keys
+- enforce signatures at admission with Kyverno `ClusterPolicy.verifyImages` in
+  Audit→Enforce rollout
+- choose a realistic SLSA Build level (SLSA v1.2 defines L0 to L3)
 
 <!-- tags: supply-chain, security, cosign, ci-cd, cloud -->
 
@@ -249,9 +259,6 @@ flowchart LR
     verify -- "yes (Enforce)" --> admit
     verify -- "no (Enforce)" --> reject
     verify -- "Audit mode" --> admit
-
-    style sign fill:#e8f4f8
-    style admission fill:#fef4e8
 ```
 
 ### Diagram B: Trust chain + SLSA level alignment (ASCII)

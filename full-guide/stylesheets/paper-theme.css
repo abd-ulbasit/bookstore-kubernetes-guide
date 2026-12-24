@@ -1,0 +1,258 @@
+/* ============================================================================
+ * paper-theme.css: a warm, low-glare look for long reading, in light and dark.
+ *
+ * How it works:
+ *   Section 1 holds every colour, once per scheme, as a --paper-* value.
+ *   Section 2 hands those values to the variables Material for MkDocs reads.
+ *   Section 3 is the small set of rules a variable cannot express.
+ *   To change a colour, change it in section 1 only.
+ *
+ * Contrast:
+ *   Text, links and every code colour are at least 4.5:1 on the background
+ *   they sit on (WCAG 2 level AA). Keep it so when changing a colour.
+ *
+ * mkdocs.yml sets `primary: custom` and `accent: custom`, so none of Material's
+ * own palette rules compete with this file.
+ * ============================================================================ */
+
+/* 1. Colours ---------------------------------------------------------------- */
+
+[data-md-color-scheme] {
+  --paper-bg: #faf6ee;
+  --paper-bar: #f3ecdf;          /* header, tabs, footer */
+  --paper-raise: #f3ecdf;        /* table heads, diagram boxes, search box */
+  --paper-code-bg: #f4eee2;
+  --paper-tint: #f3ebda;         /* quotes, marks */
+  --paper-line: #e4dac7;
+  --paper-text: #3f3b35;
+  --paper-head: #2f2b26;
+  --paper-muted: #6e6659;
+  --paper-faint: #a89e8d;        /* decoration only, never text */
+  --paper-link: #92502b;
+  --paper-link-hover: #743c1d;
+  --paper-code-text: #443f38;
+  --paper-code-keyword: #8a4b62;
+  --paper-code-string: #5b6b2c;
+  --paper-code-number: #9a5a1f;
+  --paper-code-name: #2f6670;
+  --paper-code-comment: #71685a;
+}
+
+/* On screen only: a page printed from dark mode uses the light colours. */
+@media screen {
+  [data-md-color-scheme="slate"] {
+    --paper-bg: #1f1d1a;
+    --paper-bar: #26231f;
+    --paper-raise: #2b2823;
+    --paper-code-bg: #26231f;
+    --paper-tint: #2c2720;
+    --paper-line: #3a352d;
+    --paper-text: #d8d1c4;
+    --paper-head: #ebe4d6;
+    --paper-muted: #a89f8f;
+    --paper-faint: #6d665a;
+    --paper-link: #dba774;
+    --paper-link-hover: #efc397;
+    --paper-code-text: #d3cbbd;
+    --paper-code-keyword: #d79aa9;
+    --paper-code-string: #b3bd7d;
+    --paper-code-number: #dba774;
+    --paper-code-name: #8fbcc0;
+    --paper-code-comment: #998f7f;
+  }
+}
+
+/* 2. Material's variables --------------------------------------------------- */
+
+[data-md-color-scheme][data-md-color-primary] {
+  --md-default-bg-color: var(--paper-bg);
+  --md-default-fg-color: var(--paper-text);
+  --md-default-fg-color--light: var(--paper-muted);
+  --md-default-fg-color--lighter: var(--paper-faint);
+  --md-default-fg-color--lightest: var(--paper-line);
+
+  --md-primary-fg-color: var(--paper-bar);
+  --md-primary-fg-color--light: var(--paper-bar);
+  --md-primary-fg-color--dark: var(--paper-bar);
+  --md-primary-bg-color: var(--paper-text);
+  --md-primary-bg-color--light: var(--paper-muted);
+  --md-accent-fg-color: var(--paper-link-hover);
+  --md-accent-fg-color--transparent: var(--paper-tint);
+  --md-accent-bg-color: var(--paper-bg);
+  --md-accent-bg-color--light: var(--paper-bg);
+
+  --md-typeset-color: var(--paper-text);
+  --md-typeset-a-color: var(--paper-link);
+  --md-typeset-mark-color: var(--paper-tint);
+  --md-typeset-kbd-color: var(--paper-raise);
+  --md-typeset-table-color: var(--paper-line);
+  --md-typeset-table-color--light: var(--paper-raise);
+
+  --md-code-bg-color: var(--paper-code-bg);
+  --md-code-fg-color: var(--paper-code-text);
+  --md-code-hl-color: var(--paper-link);
+  --md-code-hl-color--light: var(--paper-tint);
+  --md-code-hl-keyword-color: var(--paper-code-keyword);
+  --md-code-hl-string-color: var(--paper-code-string);
+  --md-code-hl-number-color: var(--paper-code-number);
+  --md-code-hl-constant-color: var(--paper-code-number);
+  --md-code-hl-function-color: var(--paper-code-name);
+  --md-code-hl-special-color: var(--paper-code-name);
+  --md-code-hl-variable-color: var(--paper-code-name);
+  --md-code-hl-name-color: var(--paper-code-text);
+  --md-code-hl-operator-color: var(--paper-muted);
+  --md-code-hl-punctuation-color: var(--paper-muted);
+  --md-code-hl-generic-color: var(--paper-muted);
+  --md-code-hl-comment-color: var(--paper-code-comment);
+
+  --md-mermaid-node-bg-color: var(--paper-raise);
+  --md-mermaid-node-fg-color: var(--paper-link);
+  --md-mermaid-label-bg-color: var(--paper-bg);
+  --md-mermaid-label-fg-color: var(--paper-text);
+  --md-mermaid-edge-color: var(--paper-muted);
+  --md-mermaid-sequence-number-bg-color: var(--paper-link);
+  --md-mermaid-sequence-number-fg-color: var(--paper-bg);
+
+  --md-footer-bg-color: var(--paper-bar);
+  --md-footer-bg-color--dark: var(--paper-code-bg);
+  --md-footer-fg-color: var(--paper-text);
+  --md-footer-fg-color--light: var(--paper-muted);
+  --md-footer-fg-color--lighter: var(--paper-muted);
+
+  --md-shadow-z1: none;
+  --md-shadow-z2: 0 .2rem .8rem rgba(0, 0, 0, .12);
+}
+
+/* 3. Rules ------------------------------------------------------------------ */
+
+/* Header and tabs: a thin line instead of a shadow. */
+.md-header,
+.md-tabs {
+  box-shadow: none;
+}
+.md-header--shadow,
+.md-tabs {
+  border-bottom: .05rem solid var(--paper-line);
+}
+.md-tabs__link {
+  color: var(--paper-muted);
+  opacity: 1;                    /* Material fades these below 4.5:1 */
+}
+.md-tabs__link:hover,
+.md-tabs__link:focus {
+  color: var(--paper-text);
+}
+.md-tabs__item--active .md-tabs__link {
+  color: var(--paper-link);
+  font-weight: 600;
+}
+.md-search__form {
+  background-color: var(--paper-raise);
+  border-radius: .3rem;
+}
+.md-search__input::placeholder,
+.md-search__input + .md-search__icon {
+  color: var(--paper-muted);
+}
+.md-search__suggest {
+  color: var(--paper-muted);
+}
+.md-search-result__meta {
+  background-color: var(--paper-raise);
+}
+.md-search-result__link:focus {
+  box-shadow: inset .2rem 0 0 var(--paper-link);
+}
+.md-nav__link--active,
+.md-nav__item--active > .md-nav__link {
+  font-weight: 600;
+}
+/* The section titles in the menu drawer on phones. */
+@media screen and (max-width: 76.234375em) {
+  .md-nav--primary .md-nav__title {
+    background-color: var(--paper-raise);
+  }
+}
+
+/* Footer links and the "copied" message */
+.md-footer__direction,
+.md-footer__link:hover,
+.md-footer__link:focus {
+  opacity: 1;
+}
+.md-footer__link:hover .md-footer__title,
+.md-footer__link:focus .md-footer__title {
+  color: var(--paper-link);
+}
+.md-dialog {
+  background-color: var(--paper-raise);
+  border: .05rem solid var(--paper-line);
+}
+.md-dialog__inner {
+  color: var(--paper-text);
+}
+
+/* Text */
+::selection {
+  color: var(--paper-head);
+  background-color: color-mix(in srgb, var(--paper-link) 28%, var(--paper-bg));
+}
+.md-typeset {
+  line-height: 1.7;
+}
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3,
+.md-typeset h4 {
+  color: var(--paper-head);
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+.md-typeset h2 {
+  padding-bottom: .25rem;
+  border-bottom: .05rem solid var(--paper-line);
+}
+.md-typeset a:not(.md-button):not(.headerlink):hover {
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
+/* Quotes: the guide uses them for summaries and warnings, so they read as
+ * panels. [dir] matches the weight of Material's own border rule. */
+[dir] .md-typeset blockquote {
+  padding: .5rem .9rem;
+  color: var(--paper-text);
+  background-color: var(--paper-tint);
+  border-color: var(--paper-link);
+  border-radius: 0 .3rem .3rem 0;
+}
+.md-typeset blockquote > :first-child {
+  margin-top: 0;
+}
+.md-typeset blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* Code and tables */
+.md-typeset code {
+  border-radius: .2rem;
+}
+.md-typeset pre > code {
+  border: .05rem solid var(--paper-line);
+  border-radius: .35rem;
+}
+.md-typeset blockquote :not(pre) > code,
+.md-typeset th code {
+  background-color: var(--paper-bg);
+}
+.md-code__nav {
+  background-color: transparent;
+}
+.md-typeset table:not([class]) {
+  border-color: var(--paper-line);
+  border-radius: .35rem;
+}
+.md-typeset table:not([class]) th {
+  color: var(--paper-head);
+  background-color: var(--paper-raise);
+}

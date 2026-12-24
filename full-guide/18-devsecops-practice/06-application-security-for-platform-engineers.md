@@ -9,6 +9,7 @@
 
 **Estimated time:** ~40 min read · ~25 min hands-on (the lab is scripted; the
 script itself ran in about 2 minutes on a 4 vCPU runner)
+
 **Prerequisites:** [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md): the
 pipeline that runs Semgrep, gosec, CodeQL and ZAP ·
 [Part 02 ch.06](../02-networking/06-network-policies.md): default-deny egress
@@ -169,10 +170,10 @@ flowchart LR
     fix2["Fix 2: resolved-address check<br/>before the connection"]:::fix --- fetcher
     fix3["Fix 3: egress NetworkPolicy<br/>default deny, explicit allows"]:::fix --- meta
     fix3 --- api
-    classDef fix fill:#e8f5e9,stroke:#2e7d32;
+    classDef fix stroke-width:3px;
 ```
 
-Legend. The three green nodes are the fix layers.
+Legend. The three nodes with a thick border are the fix layers.
 
 - **Fix 1, the host allow-list,** stops a URL that names a host you did not
   intend to reach. It is the first check and the cheapest one.
