@@ -346,8 +346,21 @@ def took(seconds: float) -> str:
 class Progress:
     """One line per stage, with the time it took. The commands' output goes to a log."""
 
-    def __init__(self, log: Path):
-        self.log, self.env = log, None
+    def __init__(self, name: str):
+        self.name, self.log, self.env = name, None, None
+
+    def note(self, text: str) -> None:
+        if self.log is None:  # made with the first line, readable by the user alone
+            handle, path = tempfile.mkstemp(prefix=f"{self.name}-", suffix=".log")
+            os.close(handle)
+            self.log = Path(path)
+        with self.log.open("a", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def done(self) -> None:
+        """The log is for a step that failed."""
+        if self.log:
+            self.log.unlink()
 
     def do(self, label: str, args: list[str], tolerate=None) -> str:
         label = label if len(label) <= 88 else label[:85] + "..."
@@ -356,8 +369,7 @@ class Progress:
             print(f"  ...    {label}", end="\r", flush=True)
         result = run(args, env=self.env)
         output = result.stdout + result.stderr
-        with self.log.open("a", encoding="utf-8") as handle:
-            handle.write(f"\n== {label}\n{output}")
+        self.note(f"\n== {label}\n{output}")
         if result.returncode and not (tolerate and tolerate(result.stderr)):
             print(f"  failed {label}")
             tail = "\n".join("    " + line for line in output.splitlines()[-15:])
@@ -448,9 +460,7 @@ def start(chapter_id: str) -> int:
     if lab.options.get("measured"):
         print(f"Expect about {lab.options['measured']}.")
     began = time.monotonic()
-    handle, log = tempfile.mkstemp(prefix=f"lab-start-{lab.id}-", suffix=".log")
-    os.close(handle)
-    progress = Progress(Path(log))
+    progress = Progress(f"lab-start-{lab.id}")
 
     fresh = lab.cluster not in kind_clusters()
     if not fresh and lab.options.get("fresh"):
@@ -504,7 +514,7 @@ def start(chapter_id: str) -> int:
         print(f"  also running: {', '.join(others)} (to delete one: kind delete cluster --name NAME)")
     if files:
         print(f"Written to full-guide/, where the chapter expects them: {', '.join(files)}")
-    progress.log.unlink()  # kept only when a step fails
+    progress.done()
     print(f"\nWork in full-guide/. Begin at \"{lab.begin}\"\n  in full-guide/{lab.options['chapter']}")
     if lab.options.get("note"):
         print("  " + " ".join(lab.options["note"].split()))
@@ -527,8 +537,7 @@ def clean(lab: Lab, progress: Progress) -> None:
         if script.startswith("kubectl delete "):
             script = script.rstrip("\n") + " --ignore-not-found\n"
         result = run(["bash", "-c", "set -eo pipefail\n" + script], env=progress.env)
-        with progress.log.open("a", encoding="utf-8") as handle:
-            handle.write(f"\n== clean {lab.id}: {step.label}\n{result.stdout}{result.stderr}")
+        progress.note(f"\n== clean {lab.id}: {step.label}\n{result.stdout}{result.stderr}")
         if result.returncode and not nothing_there(result.stderr):
             raise Stop(f"{result.stderr.strip()}\nCould not remove what {lab.id} left: {step.label}")
         for line in result.stdout.splitlines():

@@ -240,6 +240,38 @@ class Requests(unittest.TestCase):
         self.assertEqual(lab.query_args("pods -n a"), ["pods", "-n", "a"])
 
 
+class TheLog(unittest.TestCase):
+    """It is there to explain a step that failed, and at no other time."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        patch = mock.patch.object(lab.tempfile, "tempdir", folder.name)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def progress(self, code):
+        result = subprocess.CompletedProcess(["x"], code, "", "what went wrong\n")
+        progress = lab.Progress("lab-start-02.03")
+        self.assertEqual(list(self.folder.iterdir()), [])  # a refusal comes before the first step
+        with mock.patch.object(lab, "run", lambda *_, **__: result), contextlib.redirect_stdout(io.StringIO()):
+            progress.do("a step", ["x"])
+        progress.done()
+
+    def test_a_start_that_works_leaves_none(self):
+        self.progress(0)
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_a_failed_step_names_it(self):
+        with self.assertRaises(lab.Stop) as stopped:
+            self.progress(1)
+        log, = self.folder.iterdir()
+        self.assertIn(str(log), str(stopped.exception))
+        self.assertIn("what went wrong", log.read_text(encoding="utf-8"))
+        self.assertEqual(log.stat().st_mode & 0o077, 0)
+
+
 class AnUnfinishedLab(unittest.TestCase):
     """What a check says when the thing it asks about is not there yet."""
 
