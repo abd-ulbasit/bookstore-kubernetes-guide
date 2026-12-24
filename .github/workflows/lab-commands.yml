@@ -30,9 +30,6 @@ on:
       - '.github/scripts/ci_scope.py'
       - '.github/workflows/lab-commands.yml'
       - 'Makefile'
-  # Before a pull request exists.
-  push:
-    branches: ['labs/**']
   workflow_dispatch: {}
 
 permissions: {}
