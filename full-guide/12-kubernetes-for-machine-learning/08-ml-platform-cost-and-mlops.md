@@ -31,7 +31,7 @@
 > is meant to create a new ML project namespace + Kueue queue + Argo WorkflowTemplate
 > scaffold: cross-ref to [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md)
 > and [`examples/bookstore/platform/`](../examples/bookstore/platform/));
-> the **capstone exercise** end-to-end on kind (not run); an honest **"what we
+> where the recorded release path is (12.27); an honest **"what we
 > did not build"** list (DVC/LakeFS, Feast/Tecton, Alibi-Explain, FedML, mesh
 > for inference, multi-cluster training), closing Part 12 and the through-
 > line of the whole guide.
@@ -91,8 +91,8 @@ three jobs at once:
    *assembles* them into a FinOps story and points at OpenCost/Kubecost
    for the visibility layer.
 3. **It closes the loop honestly.** The Bookstore now has every
-   chapter's slice. The capstone exercise puts them in one
-   end-to-end sequence for kind (not run), and then names, with deliberate
+   chapter's slice. The chapter points to the recorded release path in
+   [12.27](27-a-model-release-controller.md), and then names, with deliberate
    honesty, the **things this guide did not build** (data versioning, feature
    stores, explainability platforms, federated learning, ML-aware service
    mesh, multi-cluster training topologies). The point is not to ship
@@ -331,9 +331,7 @@ flowchart TB
 
 **Assumed working directory: the guide repo root (`full-guide/`).** All
 prereqs are the namespaces and images from earlier Part 12 chapters; this
-chapter installs the *cost* and *tracking* slices and adds the spend caps,
-then walks the
-capstone exercise that composes every piece together.
+chapter installs the *cost* and *tracking* slices and adds the spend caps.
 
 ### Lab header
 
@@ -1648,92 +1646,17 @@ change). The chapter calls this out **without** mutating the existing
 `ml/pipeline/recommender-workflow.yaml`: the swap is a deliberate next
 step that the platform team would land as a separate PR.
 
-### 4. The capstone exercise: the Bookstore ML platform end-to-end on kind (not run)
+### 4. The capstone exercise: from a model to served traffic
 
-**Not run.** There is no recorded run of this sequence, and the lab header
-above covers sections 1 to 3 only. The steps put the pieces from the
-chapters in one order against a kind cluster. Treat them as a plan to try,
-not as a tested result.
+An end-to-end sequence for the Bookstore recommender was listed here and never
+run, so it is gone. Its pieces are in [ch.03](03-batch-and-gang-scheduling.md),
+[ch.04](04-distributed-training.md), [ch.06](06-model-serving-and-inference.md)
+and [ch.07](07-ml-pipelines-and-workflows.md).
 
-```sh
-# A. Cluster + namespace (the cluster from Part 00 ch.07)
-kind create cluster --name bookstore \
-  --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5  # if not already up
-kubectl create namespace bookstore-ml
-kubectl label namespace bookstore-ml \
-  app.kubernetes.io/part-of=bookstore-ml \
-  pod-security.kubernetes.io/enforce=restricted \
-  pod-security.kubernetes.io/enforce-version=latest \
-  pod-security.kubernetes.io/audit=restricted \
-  pod-security.kubernetes.io/warn=restricted --overwrite
-
-# B. The Bookstore app (dev overlay -> 45 objects; staging -> 49; prod -> 48).
-kubectl apply -k examples/bookstore/kustomize/overlays/dev
-
-# C. Batch scheduling layer (ch.03): run its install commands first, which
-#    pin both charts and set the queue-label control in kueue-values.yaml
-kubectl apply -f examples/bookstore/ml/batch/kueue-resourceflavor.yaml
-kubectl apply -f examples/bookstore/ml/batch/kueue-clusterqueue.yaml
-kubectl apply -f examples/bookstore/ml/batch/kueue-localqueue.yaml
-
-# D. Training image + Job (ch.04)
-docker build -t bookstore/recommender-train:dev examples/bookstore/ml/train
-kind load docker-image bookstore/recommender-train:dev
-kubectl apply -f examples/bookstore/ml/train/recommender-train-job.yaml
-kubectl wait --for=condition=complete job/recommender-train \
-  -n bookstore-ml --timeout=300s
-
-# E. Serving image + Deployment (ch.06 -- kind path, no KServe)
-docker build -t bookstore/recommender-serve:dev examples/bookstore/ml/serve
-kind load docker-image bookstore/recommender-serve:dev
-kubectl apply -f examples/bookstore/ml/serve/recommender-security.yaml
-kubectl create secret generic recommender-caller-token -n bookstore-ml \
-  --from-literal=token="$(openssl rand -hex 32)"
-kubectl apply -f examples/bookstore/ml/serve/recommender-deployment.yaml
-kubectl apply -f examples/bookstore/ml/serve/recommender-service.yaml
-kubectl rollout status deploy/recommender -n bookstore-ml --timeout=120s
-
-# F. The pipeline (ch.07): its namespaces first, then the pinned charts with
-#    their values files, then the pipeline and its step egress
-kubectl apply -f examples/bookstore/ml/pipeline/namespaces.yaml
-helm repo add argo https://argoproj.github.io/argo-helm
-helm install argo-workflows argo/argo-workflows --version 2.0.15 \
-  -n argo -f examples/bookstore/ml/pipeline/argo-workflows-values.yaml --wait
-kubectl apply -f examples/bookstore/ml/pipeline/recommender-workflow.yaml
-kubectl apply -f examples/bookstore/ml/pipeline/workflow-egress.yaml
-kubectl apply -f examples/bookstore/ml/pipeline/recommender-cronworkflow.yaml
-argo submit --from workflowtemplate/recommender-pipeline -n bookstore-ml --watch
-
-# G. The end-to-end check: the caller sends the token the predictor checks
-kubectl port-forward -n bookstore-ml svc/recommender 8080:8080 &
-TOKEN=$(kubectl get secret recommender-caller-token -n bookstore-ml \
-  -o jsonpath='{.data.token}' | base64 -d)
-curl -s -H "Authorization: Bearer $TOKEN" "http://localhost:8080/recommend?book_id=1&k=3"
-#   {"book_id":1,"k":3,"recommendations":[...]}
-# Inspect the registry stamp the pipeline wrote:
-kubectl get configmap -n bookstore-ml \
-  -l app.kubernetes.io/component=recommender-model-registry
-```
-
-That sequence is the design of the **L2 Bookstore ML platform** on kind,
-with a step for each layer the guide built. Add **cost visibility** by
-installing OpenCost (step 1 of this chapter); add **scale-to-zero serving** by
-installing KServe + Knative ([ch.06](06-model-serving-and-inference.md)) and
-switching to `recommender-inferenceservice.yaml`; add **GitOps** by installing
-Argo CD ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md)) and pointing it
-at the manifests in Git; add **event-driven retraining** by installing Argo
-Events ([ch.07](07-ml-pipelines-and-workflows.md)) and applying the
-EventSource + Sensor. Each addition is one pinned-Helm install and one set of
-manifests; no migration.
-
-> **In real life everything above is a `git push`.** The platform team
-> commits the manifests; Argo CD reconciles the cluster; Argo Workflows
-> reconciles the pipeline runs; Karpenter reconciles the nodes; KServe
-> reconciles the model traffic split. **All the Argos of the guide
-> finally collaborate.** In the design of section 5, a new ML team requests a
-> `bookstore-ml`-shaped namespace via the Backstage scaffolder ([Part 11
-> ch.10](../11-advanced-production-patterns/10-platform-engineering.md));
-> the scaffolder publishes a repository; the loop closes by itself.
+The recorded path from a model file to served traffic is
+[12.27, a model release controller](27-a-model-release-controller.md): a
+quality gate, weighted traffic and rollback. It releases a small LLM, not the
+recommender.
 
 ### 5. The IDP touch-point: a Backstage template for "create a new ML project"
 
@@ -2134,31 +2057,6 @@ kubectl create secret generic mlflow-auth -n mlflow \
   --from-file=backend-store-uri=./backend-store-uri \
   --from-literal=flask-secret-key="$(openssl rand -hex 32)"
 rm basic_auth.ini backend-store-uri
-
-# The full capstone sequence from section 4 (not run as one sequence). Name the
-# files: the batch directory also holds Helm values and deliberate-denial probes.
-kubectl apply -k examples/bookstore/kustomize/overlays/dev
-kubectl apply -f examples/bookstore/ml/batch/kueue-resourceflavor.yaml  # ch.03
-kubectl apply -f examples/bookstore/ml/batch/kueue-clusterqueue.yaml
-kubectl apply -f examples/bookstore/ml/batch/kueue-localqueue.yaml
-kubectl apply -f examples/bookstore/ml/train/recommender-train-job.yaml  # ch.04
-kubectl wait --for=condition=complete job/recommender-train -n bookstore-ml --timeout=300s
-kubectl apply -f examples/bookstore/ml/serve/recommender-security.yaml   # ch.06
-kubectl create secret generic recommender-caller-token -n bookstore-ml \
-  --from-literal=token="$(openssl rand -hex 32)"
-kubectl apply -f examples/bookstore/ml/serve/recommender-deployment.yaml
-kubectl apply -f examples/bookstore/ml/serve/recommender-service.yaml
-kubectl apply -f examples/bookstore/ml/pipeline/recommender-workflow.yaml  # ch.07
-kubectl apply -f examples/bookstore/ml/pipeline/workflow-egress.yaml
-argo submit --from workflowtemplate/recommender-pipeline -n bookstore-ml --watch
-
-# Verify, with the caller token
-kubectl port-forward -n bookstore-ml svc/recommender 8080:8080 &
-TOKEN=$(kubectl get secret recommender-caller-token -n bookstore-ml \
-  -o jsonpath='{.data.token}' | base64 -d)
-curl -s -H "Authorization: Bearer $TOKEN" "http://localhost:8080/recommend?book_id=1&k=3"
-kubectl get configmap -n bookstore-ml \
-  -l app.kubernetes.io/component=recommender-model-registry
 ```
 
 ```sh

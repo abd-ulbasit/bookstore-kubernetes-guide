@@ -489,6 +489,9 @@ At this point all traffic goes to v1. The weight of v2 is 0.
 
 #### Why Argo Rollouts is not in this lab
 
+[12.27](27-a-model-release-controller.md) does this job with a controller of
+its own, on one real small model, with a quality gate before any traffic.
+
 Argo Rollouts, with its Gateway API traffic-router plugin, is one way to run a
 canary on Gateway API. [07.05][d705] covers how Rollouts and AnalysisTemplates
 work. This lab does not use them. Nothing was installed and nothing was tried:
@@ -2232,8 +2235,9 @@ tested result.
   vLLM's [LoRA documentation][vllm-lora] describes the load and unload
   endpoints and that variable. No real vLLM server was called.
 - **A golden-prompt scorer and any measure of model quality.** Step 9 runs the
-  method over canned simulator output. A scorer would grade the answers of a
-  real model, and the lab has none.
+  method over canned simulator output. A scorer grades the answers of a real
+  model, and this lab has none.
+  [12.27](27-a-model-release-controller.md) builds and runs one.
 - **Signed adapters and provenance.** The lab pins adapter files by SHA-256
   and nothing more. Signing, signers and what they prove are
   [12.09][c09]'s subject.

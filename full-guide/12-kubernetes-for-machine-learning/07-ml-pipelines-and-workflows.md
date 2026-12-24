@@ -979,6 +979,8 @@ tomorrow.
 > KServe shifts traffic ([Part 12 ch.06](06-model-serving-and-inference.md)).
 > The kind-runnable proxy in this tree restarts the Deployment for
 > illustration; it is a step's image change to swap.
+> [12.27](27-a-model-release-controller.md) runs a release with a scored gate
+> on a real model, weighted traffic and rollback.
 
 > **In production:** **scheduled retraining belongs to the pipeline, not
 > a CronJob**. A `CronWorkflow` runs the whole DAG (train + eval +
