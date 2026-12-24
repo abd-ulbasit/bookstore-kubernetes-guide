@@ -89,9 +89,10 @@ both just work. Config: [`.devcontainer/`](.devcontainer/).
 | `full-guide/examples/bookstore-platform/` | Platform v2: multi-tenant, GitOps, Keycloak + IRSA + Istio (Parts 12–13) |
 | `full-guide/examples/bookstore-platform/terraform/` | EKS infrastructure as Terraform: **live-smoke-tested** on AWS EKS 1.35 in `ap-south-1` on 2026-05-20; now defaults to EKS 1.37 with Karpenter 1.15.1, smoke test not yet re-run (Part 14) |
 | `full-guide/examples/bookstore-platform/terraform-account-baseline/` | AWS-account-wide guardrails (CloudTrail, Security Hub, GuardDuty, IAM Access Analyzer) |
+| [`tools/diagrams/`](tools/diagrams/) | Draws the Mermaid diagrams of the chapters as SVG when the site is built ([ADR 0012](docs/adr/0012-diagrams-drawn-when-the-site-is-built.md)) |
 | [`docs/adr/`](docs/adr/) | Architecture Decision Records: the load-bearing technical decisions, why they were made, and the trade-offs |
 | [`docs/lessons-from-smoke-test.md`](docs/lessons-from-smoke-test.md) | Post-mortem of running this guide's Terraform against real EKS: what broke, why, and the five fixes that became Tier-1 defaults |
-| `.github/workflows/` | `docs` (builds + deploys the site, validates every mermaid block) + `example-trees-check` (Helm/Kustomize counts, Terraform fmt+validate, host-path hygiene) + `secret-scan` (gitleaks over the full history, every PR) + `link-check` (external URL rot) + `security-scan` (Trivy incl. every Terraform root, govulncheck over every discovered Go module; triage in [`SECURITY-SCAN.md`](SECURITY-SCAN.md)) + `security-gates` (the baseline, registry, evidence and runtime gates on every chapter and example; a chapter that fails a gate fails the job, except the outlines in `.github/security-gates-report-only.txt`) + `bookstore-pipeline` (the reusable Bookstore delivery pipeline of Part 07 ch.03) + `bookstore-pipeline-check` (runs that pipeline on every service change and plants a flaw for each scanner) + `bookstore-release` (publishes one service by hand) |
+| `.github/workflows/` | `docs` (draws every diagram, builds + deploys the site) + `example-trees-check` (Helm/Kustomize counts, Terraform fmt+validate, host-path hygiene) + `secret-scan` (gitleaks over the full history, every PR) + `link-check` (external URL rot) + `security-scan` (Trivy incl. every Terraform root, govulncheck over every discovered Go module; triage in [`SECURITY-SCAN.md`](SECURITY-SCAN.md)) + `security-gates` (the baseline, registry, evidence and runtime gates on every chapter and example; a chapter that fails a gate fails the job, except the outlines in `.github/security-gates-report-only.txt`) + `bookstore-pipeline` (the reusable Bookstore delivery pipeline of Part 07 ch.03) + `bookstore-pipeline-check` (runs that pipeline on every service change and plants a flaw for each scanner) + `bookstore-release` (publishes one service by hand) |
 
 ## Reading paths by role
 
@@ -129,7 +130,7 @@ the chapters most relevant to a specific role first:
 
 - **Online (recommended):** <https://k8s-guide.basit.engineer/>
 - **In Obsidian / your editor:** clone the repo and open `full-guide/`
-- **Locally as a site:** `pip install -r requirements.txt && make serve` (needs Node for the
+- **Locally as a site:** `pip install -r requirements.txt && make serve` (needs Node 24 for the
   diagrams)
 
 ## How to run the examples
@@ -152,8 +153,9 @@ checks the result. `make lab-list` shows the chapters that have both, and
 Every commit to `main` runs:
 
 - `mkdocs build --strict`: no broken internal links, no missing nav refs
-- **`mermaid.parse()` against every diagram**: catches "Syntax error in text"
-  before the site deploys (with the same Mermaid the site serves)
+- **Every diagram is drawn and tested**: a Mermaid block that does not parse
+  fails the build, and so does a drawing with overlapping boxes, text outside
+  its box, or a missing word or arrow
 - Helm/Kustomize/Terraform shape checks (nightly + on PR)
 - gitleaks secret scan over the full git history (every PR + nightly)
 - External link-check (weekly)
