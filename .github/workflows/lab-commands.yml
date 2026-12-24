@@ -90,24 +90,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # harden-runner puts a DNS proxy on the runner. It answers a name under the
+      # runner's own search domain with an empty reply, or with a record that has
+      # another name. Pods inherit that domain through kind, and lookups in them
+      # stop at such an answer: `pip install` in the Pods of 02.08 failed with the
+      # domain and works without it. A reader's machine has no such proxy.
+      # dns-check.sh does the same for lab-on-runner.yml, inside the nodes.
       - name: Drop the runner's own DNS search domain
         run: |
-          set -uo pipefail
-          FILE=/run/systemd/resolve/resolv.conf
-          cat "${FILE}"
-          DOMAIN=$(awk '$1 == "search" {print $2}' "${FILE}")
-          for server in $(awk '$1 == "nameserver" {print $2}' "${FILE}") 168.63.129.16; do
-            for name in pypi.org catalog.bookstore.svc.cluster.local; do
-              echo "--- ${name}.${DOMAIN} asked of ${server}"
-              dig +noall +comments +answer +time=3 +tries=1 "@${server}" "${name}.${DOMAIN}" || true
-            done
-          done
-          resolvectl domain
+          set -euo pipefail
           for link in $(resolvectl domain | sed -n 's/^Link [0-9]* (\([^)]*\)): ..*/\1/p'); do
             sudo resolvectl domain "${link}" ""
           done
           sleep 1
-          cat "${FILE}"
+          grep -E '^(nameserver|search)' /run/systemd/resolve/resolv.conf
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: 'v3.22.1'

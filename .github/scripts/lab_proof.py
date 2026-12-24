@@ -115,6 +115,12 @@ class Proof:
         self.title(f"break one thing: {lab.proof['break']}")
         self.bash(lab.proof["break"])
         code, missing = self.check()
+        for _ in range(3):
+            if missing:
+                break
+            print("Nothing fails yet. A gateway needs a moment to learn of a change, so check once more.", flush=True)
+            time.sleep(10)
+            code, missing = self.check()
         wanted = labs.lines(lab.proof["fails"])
         self.held("exactly the matching line fails when one thing is broken", code == 1 and missing == wanted,
                   ", ".join(missing) or "nothing failed")
