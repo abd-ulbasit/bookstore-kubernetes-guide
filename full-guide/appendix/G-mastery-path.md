@@ -2,7 +2,7 @@
 
 > A route through the guide for someone who wants to run, debug, extend and
 > scale Kubernetes as a platform engineer, a Kubernetes engineer or an SRE,
-> with GPU inference as the specialism. It places every one of the guide's 197
+> with GPU inference as the specialism. It places every one of the guide's 198
 > chapters in a stage and says why it sits there. Each stage says what you
 > should be able to show when you finish it and gives drills to practise on. A
 > troubleshooting gauntlet of 46 faults, public postmortems and design reviews
@@ -820,8 +820,8 @@ For readers who want to know how a replicated service fails under partitions
 and pauses, and how to build the controllers that run such a service. It takes
 the foundation stages, then the chapters from other stages that the extension
 chapters need: 02.06, 05.02, 06.05, 08.05 and 11.07. It then takes the
-control-plane failure and etcd chapters, the extension stage with 11.16 to
-11.18, and ends with 13.03 and 13.06. 11.16 needs 02.06 and 11.07. 11.17 needs
+control-plane failure and etcd chapters, the Part 11 chapters of the extension
+stage, and ends with 13.03 and 13.06. 11.16 needs 02.06 and 11.07. 11.17 needs
 05.02 and 08.05. 06.05 is on the route for disruption budgets, which 11.18
 needs to keep a quorum through a drain. 11.15 uses 12.16, which is not on this
 route: read that section when 11.15 asks. 13.06 covers payments and event

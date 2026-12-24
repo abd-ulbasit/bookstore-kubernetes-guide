@@ -22,6 +22,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   base.
 
 ### Added
+- Chapter 04.05, a scheduler plugin in Go and native gangs, with
+  `examples/scheduler-plugin` and `labs/04-05.sh`: Filter and Score measured
+  against configuration alone, a queueing hint, a second scheduler with its own
+  role, two schedulers on one pool, and gang scheduling with PodGroups. The lab
+  ran on a GitHub runner against KWOK fake nodes; no GPU is involved. The guide
+  is 198 chapters, 171 of them in Parts 00 to 15.
 - Chapter 12.26, an LLM gateway in Go, with `examples/llm-gateway` and
   `labs/12-26.sh`: streaming without buffering, cancellation, three clocks and
   write deadlines, queues per tenant by token cost, a reserved token budget and

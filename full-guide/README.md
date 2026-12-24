@@ -283,6 +283,7 @@ Markdown source is authoritative.
 - [02: Affinity, taints, and topology](04-scheduling/02-affinity-taints-topology.md)
 - [03: Priority and preemption](04-scheduling/03-priority-and-preemption.md)
 - [04: Configuring the scheduler and testing scale with fake nodes](04-scheduling/04-scheduler-configuration-and-scale-testing.md)
+- [05: A scheduler plugin in Go, and native gangs](04-scheduling/05-a-scheduler-plugin-in-go-and-native-gangs.md): a plugin that keeps whole GPU nodes free, measured against configuration alone, the queueing hint that stops a Pod waiting five minutes, a second scheduler with its own role, and built-in gang scheduling with PodGroups
 
 ### Part 05: Security
 - [00 - The attacker's view](05-security/00-the-attackers-view.md)
