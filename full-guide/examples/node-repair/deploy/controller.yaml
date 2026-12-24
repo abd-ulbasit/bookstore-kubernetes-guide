@@ -1,5 +1,6 @@
 # The controller, the stand-in repair service and the acceptance Job's template.
-# APISERVER_IP is replaced by the address of the cluster's API server endpoint.
+# 192.0.2.1, a documentation address, stands for the address of the cluster's
+# API server endpoint. Replace it before you apply this file.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -58,7 +59,7 @@ spec:
   podSelector: {matchLabels: {app: node-repair}}
   policyTypes: [Egress]
   egress:
-    - to: [{ipBlock: {cidr: APISERVER_IP/32}}]
+    - to: [{ipBlock: {cidr: 192.0.2.1/32}}]
       ports: [{protocol: TCP, port: 6443}]
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}

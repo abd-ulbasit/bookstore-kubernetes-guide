@@ -227,7 +227,7 @@ s8() {
   echo '## step 8: the CRD, the controller with least RBAC, the repair stand-in, and a workload with a budget'
   local api
   api=$(kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].endpoints[0].addresses[0]}')
-  sed "s#APISERVER_IP#$api#" src/deploy/controller.yaml >controller.yaml
+  sed "s#192\.0\.2\.1/32#$api/32#" src/deploy/controller.yaml >controller.yaml
   run <<'CMD'
 kubectl apply -f src/deploy/crd.yaml && kubectl wait --for=condition=Established crd/noderepairs.repair.bookstore.example --timeout=60s
 kubectl apply -f controller.yaml
