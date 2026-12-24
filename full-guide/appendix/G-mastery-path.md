@@ -2,7 +2,7 @@
 
 > A route through the guide for someone who wants to run, debug, extend and
 > scale Kubernetes as a platform engineer, a Kubernetes engineer or an SRE,
-> with GPU inference as the specialism. It places every one of the guide's 187
+> with GPU inference as the specialism. It places every one of the guide's 194
 > chapters in a stage and says why it sits there. Each stage says what you
 > should be able to show when you finish it and gives drills to practise on. A
 > troubleshooting gauntlet of 40 faults, public postmortems and design reviews
@@ -12,10 +12,11 @@
 
 Production depth comes first. The main route, S0 to S9, is built for the
 reader above. S10 holds the electives, which sit outside the main route and
-are read as your work needs them. Three role routes, for Kubernetes DevOps,
-Kubernetes cloud and distributed-systems work on Kubernetes, draw on the same
-chapters with a different selection. Keep [Appendix
-A](A-kubectl-cheatsheet.md), the kubectl cheatsheet, open from S0 on.
+are read as your work needs them. Four role routes, for Kubernetes DevOps,
+Kubernetes cloud, distributed-systems work on Kubernetes and Go services on
+the platform, draw on the same chapters with a different selection. Keep
+[Appendix A](A-kubectl-cheatsheet.md), the kubectl cheatsheet, open from S0
+on.
 
 A stage lists its chapters in reading order, each with a line on why it sits
 there. S10 groups its chapters and gives one line per group. A **checkpoint**
@@ -107,7 +108,7 @@ chapter.
 
 The model, the components and the workload objects, read as one piece.
 
-15 chapters, 14,925 lines, 14 labs, about 56.6 hours.
+15 chapters, 14,941 lines, 14 labs, about 56.7 hours.
 
 - [00.01 Why Kubernetes][c00.01]. Names the problem Kubernetes solves before
   any command runs.
@@ -245,7 +246,7 @@ chapter.
 
 Open up the node and break it on purpose.
 
-5 chapters, 15,602 lines, 5 labs, about 49.6 hours.
+5 chapters, 16,083 lines, 5 labs, about 51.0 hours.
 
 - [19.01 Kubelet configuration, eviction and node resource managers][c19.01].
   Which Pod is evicted first, and why.
@@ -282,7 +283,7 @@ when `check N` prints `scenario N: fixed`.
 
 Open up the control plane and break it on purpose.
 
-6 chapters, 13,995 lines, 6 labs, about 46.0 hours.
+6 chapters, 14,026 lines, 6 labs, about 46.1 hours.
 
 - [11.08 HA control plane and etcd][c11.08]. Three-container quorum drills,
   NOSPACE and member loss.
@@ -319,7 +320,7 @@ when `check N` prints `scenario N: fixed`.
 Measure production with metrics, logs and traces, then learn the autoscaling,
 disruption, capacity and recovery work that depends on them.
 
-19 chapters, 47,756 lines, 19 labs, about 155.4 hours.
+19 chapters, 48,651 lines, 19 labs, about 158.0 hours.
 
 - [06.01 Observability: metrics][c06.01]. Prometheus metrics. Every later
   alert and SLO depends on it.
@@ -394,7 +395,7 @@ when `check N` prints `scenario N: fixed`.
 Package and deliver changes, roll them out with GitOps and progressive
 delivery, and move them across clusters in waves.
 
-12 chapters, 33,962 lines, 12 labs, about 109.0 hours.
+12 chapters, 34,866 lines, 12 labs, about 111.6 hours.
 
 - [07.01 Packaging with Helm][c07.01]. Releases, verified charts and the
   rollback vocabulary.
@@ -484,7 +485,7 @@ when `check N` prints `scenario N: fixed`.
 Run GPU inference on Kubernetes, from the device layer and the fleet to
 serving, then the training block at the end.
 
-25 chapters, 62,422 lines, 25 labs, about 203.3 hours.
+25 chapters, 62,822 lines, 25 labs, about 204.5 hours.
 
 - [12.01 Why ML on Kubernetes][c12.01]. The ML workload types, mapped to
   Kubernetes primitives.
@@ -580,9 +581,10 @@ when `check N` prints `scenario N: fixed`.
 
 Electives, read as your route or your interest needs them. The DevOps route
 takes 10.02, 10.07, 10.09, 11.12 and Part 15. The cloud route takes Part 10
-and Part 14.
+and Part 14. The Go services route takes 05.04, 11.12, 13.06, 15.07, 18.06,
+18.07 and Part 20.
 
-77 chapters, 126,710 lines, 51 labs, about 413.0 hours.
+84 chapters, 139,975 lines, 58 labs, about 457.9 hours.
 
 Security depth, secrets and identity. Read these when security is your
 specialism. 05.00 shows the cluster from the attacker's side.
@@ -701,6 +703,24 @@ DevSecOps practice (Part 18).
 - [18.11 Posture and compliance as code][c18.11]
 - [18.12 Detection engineering and response drills][c18.12]
 
+Services behind the platform (Part 20). Read these when you write the Go
+services that run on the cluster, and the queries behind them.
+
+- [20.01 A Go service that survives production][c20.01]. Deadlines, pools,
+  load limits and shutdown in one service. Later chapters here build on it.
+- [20.02 Writes that stay correct][c20.02]. A request can arrive twice and two
+  writers can meet, so idempotency keys and isolation come next.
+- [20.03 PostgreSQL for the person who writes the queries][c20.03]. A correct
+  query can still be slow: plans, indexes, statistics and vacuum.
+- [20.04 A streaming service with gRPC and client certificates][c20.04]. The
+  service that holds streams open and knows its callers by certificate.
+- [20.05 Make it faster and prove it][c20.05]. A method for finding where the
+  time goes, and for showing that a change helped.
+- [20.06 Changing and reviewing code you did not write][c20.06]. Much of the
+  work is in code that someone else, or an agent, wrote.
+- [20.07 Running a message pipeline from the consumer side][c20.07]. The other
+  end of a published event: lag, bad messages, replay and shutdown.
+
 **Checkpoint.**
 
 - Run 09.01 end to end.
@@ -717,9 +737,10 @@ when `check N` prints `scenario N: fixed`.
 
 ## Role routes
 
-Three routes sit beside the main one. Each takes the same chapters with a
+Four routes sit beside the main one. Each takes the same chapters with a
 different selection, for readers who will do Kubernetes DevOps, Kubernetes
-cloud or distributed-systems work on Kubernetes. A route is a list of chapters
+cloud or distributed-systems work on Kubernetes, or who will write Go services
+on the platform. A route is a list of chapters
 in reading order. Titles and the reason each chapter sits where it does are in
 the stages above. The chapters are in reading order, and "A to B" means every
 chapter from A to B in the guide, read one after the other. Each route has a
@@ -752,7 +773,7 @@ Prerequisites the route omits: 05.04, 05.08, 05.09, 10.01, 10.03, 10.08, 11.04,
 11.05, 11.10, 11.14, 13.02, 13.12, 14.01, 14.05, 14.06, 14.07, 14.10, 14.12,
 14.13, 14.14, 14.17, 19.04, 19.06, 19.07.
 
-81 chapters, 148,622 lines, 72 labs, about 496.6 hours. Design review: a
+81 chapters, 150,955 lines, 72 labs, about 503.3 hours. Design review: a
 delivery platform for many teams.
 
 ### Kubernetes cloud
@@ -772,7 +793,7 @@ Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to
 Prerequisites the route omits: 02.07, 05.09, 07.03, 07.04, 07.05, 11.04,
 11.10, 11.14, 13.01, 13.02, 13.03, 13.11, 13.12, 15.10, 19.06.
 
-82 chapters, 131,439 lines, 63 labs, about 438.5 hours. Design review: a
+82 chapters, 132,558 lines, 63 labs, about 441.7 hours. Design review: a
 multi-account EKS or GKE estate: cluster provisioning, identity and
 networking.
 
@@ -798,8 +819,30 @@ Prerequisites the route omits: 02.01, 02.02, 02.04, 02.05, 03.05, 04.02,
 05.01, 05.03, 05.04, 05.07, 06.01, 07.03, 08.01, 08.02, 08.03, 09.01, 11.05,
 11.06, 12.16, 13.02.
 
-38 chapters, 67,200 lines, 37 labs, about 229.0 hours. Design review: a
+38 chapters, 67,280 lines, 37 labs, about 229.2 hours. Design review: a
 replicated service's failure behaviour under partitions and pauses.
+
+### Go services on the platform
+
+For readers who write the services and controllers that run on the cluster. It
+takes the foundations, then the security, observability and capacity chapters
+a service rests on, the data path under gRPC, operators and controllers,
+certificates, and the event, schema-change and application security chapters.
+It ends with all of Part 20. 05.01 to 05.04 and 05.07 are there because later
+chapters on the route name them, 19.02 is there because 20.05 reads throttling
+and pressure, and 19.01 because 19.02 names it. 20.03 sends you to 08.07 for
+running PostgreSQL. 02.08 names 11.04: read that section when it asks.
+
+Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
+05.01 to 05.04, 05.07, 06.01 to 06.06, 02.07, 02.08, 08.05, 08.07, 11.01,
+11.02, 11.13, 11.14, 11.12, 19.01, 19.02, 13.06, 15.07, 18.06, 18.07, 20.01 to
+20.07.
+
+Prerequisites the route omits: 03.06, 05.09, 07.03, 08.02, 08.06, 09.01, 11.04,
+11.05, 13.04, 14.14, 15.06.
+
+63 chapters, 111,573 lines, 62 labs, about 380.8 hours. Design review: a price
+service in front of a shared database.
 
 ## Hours
 
@@ -818,35 +861,37 @@ Three assumptions sit behind it.
 - Rough figures. Treat each total as a planning number, not a promise.
 
 Lines are the `wc -l` of each chapter file on the main branch (commit
-0c1ca7a1). A chapter counts as one lab when it has a transcript in the guide's
+10b424ff). A chapter counts as one lab when it has a transcript in the guide's
 evidence folder, and as none otherwise.
 
 | Stage | Chapters | Lines | Labs | Hours |
 |---|---|---|---|---|
 | S0 Set up the lab | 1 | 1,030 | 1 | 3.9 |
-| S1 Foundations | 15 | 14,925 | 14 | 56.6 |
+| S1 Foundations | 15 | 14,941 | 14 | 56.7 |
 | S2 Networking and storage | 11 | 13,978 | 11 | 50.9 |
 | S3 Scheduling and the security baseline | 7 | 10,820 | 7 | 37.9 |
-| S4 The node, broken on purpose | 5 | 15,602 | 5 | 49.6 |
-| S5 The control plane, broken on purpose | 6 | 13,995 | 6 | 46.0 |
-| S6 Production readiness and recovery | 19 | 47,756 | 19 | 155.4 |
-| S7 Delivery and fleets | 12 | 33,962 | 12 | 109.0 |
+| S4 The node, broken on purpose | 5 | 16,083 | 5 | 51.0 |
+| S5 The control plane, broken on purpose | 6 | 14,026 | 6 | 46.1 |
+| S6 Production readiness and recovery | 19 | 48,651 | 19 | 158.0 |
+| S7 Delivery and fleets | 12 | 34,866 | 12 | 111.6 |
 | S8 Extending Kubernetes | 9 | 24,849 | 9 | 80.0 |
-| S9 The GPU inference platform | 25 | 62,422 | 25 | 203.3 |
-| S10 Electives | 77 | 126,710 | 51 | 413.0 |
+| S9 The GPU inference platform | 25 | 62,822 | 25 | 204.5 |
+| S10 Electives | 84 | 139,975 | 58 | 457.9 |
 
-The main route, S0 to S9, is 110 chapters, 239,339 lines and 109 labs: about
-792.8 hours. The electives, S10, are 77 chapters, 126,710 lines and 51 labs:
-about 413.0 hours. The whole guide is 187 chapters, 366,049 lines and 160
-labs: about 1,205.9 hours. A column may not add up to the total beside it,
+The main route, S0 to S9, is 110 chapters, 242,066 lines and 109 labs: about
+800.6 hours. The electives, S10, are 84 chapters, 139,975 lines and 58 labs:
+about 457.9 hours. The whole guide is 194 chapters, 382,041 lines and 167
+labs: about 1,258.5 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
 
-- Kubernetes DevOps: 81 chapters, 148,622 lines, 72 labs, about 496.6 hours.
-- Kubernetes cloud: 82 chapters, 131,439 lines, 63 labs, about 438.5 hours.
-- Distributed systems on Kubernetes: 38 chapters, 67,200 lines, 37 labs, about
-  229.0 hours.
+- Kubernetes DevOps: 81 chapters, 150,955 lines, 72 labs, about 503.3 hours.
+- Kubernetes cloud: 82 chapters, 132,558 lines, 63 labs, about 441.7 hours.
+- Distributed systems on Kubernetes: 38 chapters, 67,280 lines, 37 labs, about
+  229.2 hours.
+- Go services on the platform: 63 chapters, 111,573 lines, 62 labs, about
+  380.8 hours.
 
 The gauntlet is counted apart. The 38 scenarios of the core, gpu, data and
 delivery packs have time boxes that add up to 715 minutes, and the two training
@@ -2263,11 +2308,15 @@ again.
 
 ## Design reviews and the distributed-systems reading map
 
-This section has two parts. The first is eight design reviews, written the way
+This section has two parts. The first is nine design reviews, written the way
 a platform team would hold them. The second is a reading map for the
 distributed-systems material that lies beyond this guide.
 
 ### How to run a design review
+
+If you have not written a design page before,
+[How to write a one-page design](#how-to-write-a-one-page-design) shows its
+parts and a filled example.
 
 Each review gives you a situation and the numbers you start from. Write a
 design of one to two pages in answer. Before you draw anything, write down the
@@ -2294,6 +2343,123 @@ Every review uses the same rubric:
 The appendix does not give a model answer. After each prompt, a collapsed list
 shows what a strong review covers. Use it to check your draft, not to replace
 your own thinking.
+
+### How to write a one-page design
+
+Write it before you build a service, while changing your mind still costs
+nothing. One page is enough when one team builds one service and can undo the
+choice by shipping another version. Write an ADR, from the [ADR
+template][adr-template], when a decision outlives the design, is costly to
+reverse or binds people outside the team: one ADR for each such decision,
+linked from the page. To have the page read critically, use [How to run a
+design review](#how-to-run-a-design-review).
+
+The page has these parts, in this order:
+
+1. **The problem, with its numbers.** What goes wrong today, how often, and
+   at what load. Mark each number as measured, forecast or assumed.
+2. **Goals.** What must be true when you finish, written so a command or a
+   query can check it.
+3. **Non-goals.** What a reader might expect and will not get.
+4. **Constraints.** What you cannot change: the database, the clients, the
+   limits already in force.
+5. **Options.** Two or three that could work, each with what it costs.
+6. **Choice.** Which one, and why the costs of the others are worse here.
+7. **Failure modes.** For each, what the caller or user sees.
+8. **Rollout and undo.** The order of the steps, and how each is reversed.
+9. **What will be measured**, and what result would prove the choice wrong.
+
+#### A filled example: reserving stock for an order
+
+This page is for the service of [chapter 20.02][c20.02]. It was written after
+that chapter's lab, so its numbers are measurements from the recorded run. In
+your own design, many of them would be forecasts.
+
+**Problem.** `POST /orders` takes copies out of stock. A build that reads the
+count and then writes it, and ignores the idempotency key, was [given 4,000
+orders][dp-proof], 32 at a time, for 10 books of 300 copies each. Every 7th
+answer was lost and every 10th request was sent twice at once. It stored 4,126
+orders, sold 2,407 units beyond the stock, and left 324 requests holding two
+different order ids. It returned no 5xx, so an error rate would not have shown
+any of this. The counts move from run to run.
+
+**Goals.**
+
+- No book is sold below zero.
+- One purchase, sent any number of times within the key's life, stores one
+  order and gets one answer.
+- Stock taken, units in order lines and units in the answers that clients hold
+  are equal for every book.
+
+**Non-goals.** Payment, delivery of an event to another system, and reads that
+are exact across replicas. The service's cache is per process.
+
+**Constraints.** PostgreSQL 16 at its default isolation level, Read Committed.
+Callers retry. Tenants share tables. The service has a 5 s deadline for each
+request, 3 s for each statement and [a pool of at most 16
+connections][dp-lab].
+
+**Options.** Each stores the key in the same transaction as the order. They
+differ in how they protect the count. The times are for the same 4,000 orders,
+[one run each on one runner][dp-evidence], so they rank nothing closely.
+
+| Option | What it does | Cost seen in the run |
+|---|---|---|
+| A. Conditional `UPDATE` | The `WHERE` clause holds the stock check | 5 s, no retries, no 5xx. The rule must fit one statement |
+| B. Version column | Read, decide, write only if the version is unchanged | 7 s, 2,977 retries, 50 answers with a 5xx |
+| C. `SERIALIZABLE` | The database refuses unsafe interleavings | 9 s, 5,383 retries, 226 answers with a 5xx |
+
+**Choice.** A. The rule here concerns one row for each book, so
+[one statement can check and change it][dp-buyers]. B and C pay in retries on
+exactly the books that sell most. C would be the choice if a rule were read
+over rows that another transaction changes (write skew). Two details come with
+A. An order for several books takes its row locks in book id order, or two
+orders can [deadlock][dp-deadlock]. A `CHECK` keeps stock from going negative
+as a backstop, but it does not stop a lost update.
+
+The key is scoped to a tenant and stored with a fingerprint of the request.
+Only committed successes are stored. They are meant to be kept for 24 hours;
+the service has no job that deletes them yet (rollout step 4).
+
+**Failure modes.** The status codes are those of the [status
+contract][dp-contract]; the other rows come from the crash, retention and cache
+sections of the chapter:
+
+| What happens | What the caller sees |
+|---|---|
+| The answer is lost after the commit | The retry with the same key gets 201 and `Idempotent-Replayed: true` |
+| The process dies before the commit | No answer. The retry creates the order |
+| The database is slow or unreachable | 500 or 503: the outcome is unknown, retry with the same key |
+| Too few copies | 409, nothing stored |
+| A key is reused for another request | 422 |
+| A retry arrives after the key was deleted | A second order. Nothing reports an error |
+| Another replica's cache is behind | An old stock count until its entry expires |
+
+**Rollout and undo.** The lab did not run a rollout, so this is a plan.
+
+1. Add the keys table. Add the `CHECK` as [`NOT VALID`, then
+   validate][dp-schema], after counting the rows that already break it.
+2. Release code that honours a key and still accepts a request without one.
+   Count the keyless requests.
+3. Require the key only when that count stays at zero, because requiring it is
+   a breaking change for a caller.
+4. Run a job that deletes keys older than 24 hours. The lab ran the `DELETE`
+   by hand and no job.
+
+To undo steps 2 and 3, ship the previous image and leave the new table and
+constraint in place. While the old code runs, retries can create duplicates
+again, and undoing the code does not remove the duplicate orders.
+
+**Measure.** For each book, on a schedule, compare stock taken with the units
+in order lines. Count replays, 422s, retries, 5xx answers, keyless requests and
+the age of the oldest key. The third figure in the goals, what clients hold, is
+visible only to a test client, so the [load audit][dp-proof] stays in the test
+suite.
+
+**This choice is wrong if** any audit finds a difference; if a new rule needs
+a read of rows the `UPDATE` does not change; or if waits on the row of one
+popular book push requests past the 3 s statement deadline. The last one has
+not been measured: the lab recorded no lock wait times.
 
 ### Prompt 1: A shared GPU inference platform for many teams
 
@@ -2729,6 +2895,59 @@ budgets][c06.07].
 - Rollback: a deleted checkpoint cannot be recovered. A checkpoint moved to
   the slow tier must be moved back before the job can use the fast path, and
   the review gives the time that takes.
+
+</details>
+
+### Prompt 9: A price service in front of a shared database
+
+A Go service answers price lookups for a shop and streams price changes to its
+partners, who connect with client certificates. Prices live in one PostgreSQL
+database that other services share. An import job replaces part of the catalogue
+every night, while lookups continue.
+
+Numbers you start from:
+
+- At peak the service takes 2,000 lookups a second. The target is a 99th
+  percentile under 200 ms.
+- One lookup that reaches the database takes 5 ms on a normal day.
+- The database allows 100 connections. Other services and the import need 10.
+- The service runs 12 replicas and a rollout may add 3 more.
+- 600 partners hold a stream open.
+- The nightly import changes 1.8 million prices and has 30 minutes.
+
+Write the design for the lookup path and its limits, the connection budget, the
+import and any schema change it needs, the stream and its identities, and the
+rollout. Say what a lookup returns when the database is slow, and what a partner
+that reads too slowly gets.
+
+Draws on: [20.01: A Go service that survives production][c20.01], [20.02:
+Writes that stay correct][c20.02], [20.03: PostgreSQL for the person who writes
+the queries][c20.03], [20.04: A streaming service with gRPC and client
+certificates][c20.04], [06.06: Capacity and cost][c06.06], [15.07: Rollback
+playbook][c15.07].
+
+<details markdown="1">
+<summary>What a strong review covers</summary>
+
+- Questions first: how stale a price may be, what a wrong price costs, how the
+  lookups spread over the catalogue, and whether a partner may miss a change.
+- Failure domains: the one database and everything that shares it, the import
+  job, the certificate authority, and all the streams of a replica that stops.
+- Arithmetic: 15 Pods share 90 connections, so each gets at most 6. At 5 ms,
+  2,000 lookups a second keep 10 connections busy. At 100 ms they would need
+  200, more than the 90 there are, so the review says what is refused and how.
+  The import writes 1,000 rows a second. If each change goes to every partner,
+  that is 600,000 messages a second.
+- Trade-offs: a cache spares the database and serves older prices. A larger
+  pool hides a slow query for longer and takes connections from other services.
+  Sending every change is simple. Sending only what a partner asked for costs
+  state in the service.
+- What to measure: the 99th percentile at the offered load, time spent waiting
+  for a pool connection, refused requests, the lag of the slowest stream, and
+  the import's finish time.
+- Rollback: the service can be rolled back in minutes. A price already sent to
+  a partner cannot be recalled, and a bad import needs the previous values kept
+  somewhere.
 
 </details>
 
@@ -4230,6 +4449,13 @@ only just under the alert line does not count as fixed.
 [c19.06]: ../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md
 [c19.07]: ../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md
 [c19.08]: ../19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md
+[c20.01]: ../20-services-behind-the-platform/01-a-go-service-that-survives-production.md
+[c20.02]: ../20-services-behind-the-platform/02-writes-that-stay-correct.md
+[c20.03]: ../20-services-behind-the-platform/03-postgresql-for-the-person-who-writes-the-queries.md
+[c20.04]: ../20-services-behind-the-platform/04-a-streaming-service-with-grpc-and-client-certificates.md
+[c20.05]: ../20-services-behind-the-platform/05-make-it-faster-and-prove-it.md
+[c20.06]: ../20-services-behind-the-platform/06-changing-and-reviewing-code-you-did-not-write.md
+[c20.07]: ../20-services-behind-the-platform/07-running-a-message-pipeline-from-the-consumer-side.md
 [ref2]: ../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md#3-the-gang-scheduled-2-worker-training-jobset-cpu-on-kind
 [ref3]: ../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md#part-1-cohorts-borrowing-and-the-preemption-policies
 [ref4]: ../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md#6f-a-claim-that-cannot-be-allocated-stays-pending
@@ -4324,3 +4550,11 @@ only just under the alert line does not count as fixed.
 [c02.08-step-5-deliberate-one]: ../02-networking/08-grpc-streaming-and-gateway-resilience.md#step-5-deliberate-one-channel-against-a-clusterip
 [c02.08-step-8-maxconnectionag]: ../02-networking/08-grpc-streaming-and-gateway-resilience.md#step-8-maxconnectionage-and-goaway
 [c08.03-s8]: ../08-day-2-operations/03-troubleshooting-playbook.md#8-verify-the-cluster-is-back-to-known-good-the-discipline-check
+[adr-template]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/docs/adr/_template.md
+[dp-lab]: ../20-services-behind-the-platform/02-writes-that-stay-correct.md#the-program
+[dp-proof]: ../20-services-behind-the-platform/02-writes-that-stay-correct.md#the-proof
+[dp-evidence]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/examples/security-lab/evidence/20-02.txt
+[dp-buyers]: ../20-services-behind-the-platform/02-writes-that-stay-correct.md#two-buyers-one-copy
+[dp-deadlock]: ../20-services-behind-the-platform/02-writes-that-stay-correct.md#two-orders-two-books-a-deadlock
+[dp-contract]: ../20-services-behind-the-platform/02-writes-that-stay-correct.md#the-contract-what-each-status-tells-a-caller
+[dp-schema]: ../15-day-to-day-production-ops/07-rollback-playbook.md#5a-to-5l-online-schema-migrations-on-a-live-table-run
