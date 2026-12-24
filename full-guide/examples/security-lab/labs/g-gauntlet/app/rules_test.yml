@@ -20,6 +20,7 @@ tests:
       - {eval_time: 3m, alertname: BooksErrorRatioHigh, exp_alerts: []}
       - {eval_time: 3m, alertname: OrdersLatencyHigh, exp_alerts: []}
       - {eval_time: 3m, alertname: OrdersTrafficMissing, exp_alerts: []}
+      - {eval_time: 3m, alertname: BookReadRateHigh, exp_alerts: []}
   # One order in five fails and the rest are slow: the error and latency
   # alerts fire after their hold time, and not before it.
   - interval: 5s
@@ -77,3 +78,22 @@ tests:
             exp_annotations:
               summary: The orders service answers almost no requests
               runbook_url: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+  # Book reads at four times the usual rate, every one answered: the rule on
+  # the rate fires after its hold time and nothing else does.
+  - interval: 5s
+    input_series:
+      - series: 'http_request_duration_seconds_count{job="orders",route="GET /books/{id}",code="200"}'
+        values: '0+600x40'
+      - series: 'http_request_duration_seconds_count{job="orders",route="POST /orders",code="201"}'
+        values: '0+300x40'
+    alert_rule_test:
+      - {eval_time: 30s, alertname: BookReadRateHigh, exp_alerts: []}
+      - eval_time: 2m
+        alertname: BookReadRateHigh
+        exp_alerts:
+          - exp_labels: {severity: page, service: orders, namespace: g-app}
+            exp_annotations:
+              summary: GET /books is being asked for more than twice as often as usual
+              runbook_url: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+      - {eval_time: 2m, alertname: BooksErrorRatioHigh, exp_alerts: []}
+      - {eval_time: 2m, alertname: OrdersErrorRatioHigh, exp_alerts: []}

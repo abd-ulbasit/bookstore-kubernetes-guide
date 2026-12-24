@@ -3,7 +3,8 @@
 //
 //	depot stock              the stock service: TLS on :8443, plain HTTP for
 //	                         metrics and test controls on :9000
-//	depot load               steady traffic for the orders service, metrics on :9000
+//	depot load               steady traffic for the orders service, metrics on :9000,
+//	                         and GET /surge there for extra book reads for a while
 //	depot verify URL CAFILE  one verified TLS request, and the certificate's end date
 //	depot get URL            print the body of a plain HTTP GET
 //	depot certs DIR          write a throwaway CA and server certificates
@@ -176,6 +177,27 @@ func load() error {
 		Transport: &http.Transport{MaxIdleConns: 500, MaxIdleConnsPerHost: 500}}
 	slots := make(chan struct{}, 500)
 
+	// fire starts one request and does not wait for it.
+	fire := func(route string, send func() (*http.Response, error)) {
+		select {
+		case slots <- struct{}{}:
+		default:
+			total.WithLabelValues(route, "not_sent").Inc()
+			return
+		}
+		go func() {
+			defer func() { <-slots }()
+			start := time.Now()
+			code := "no_answer"
+			if resp, err := send(); err == nil {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+				code = strconv.Itoa(resp.StatusCode)
+			}
+			took.WithLabelValues(route).Observe(time.Since(start).Seconds())
+			total.WithLabelValues(route, code).Inc()
+		}()
+	}
 	// Open loop: a request starts on time whether or not earlier ones ended.
 	run := func(route, rateVar, def string, send func() (*http.Response, error)) {
 		rate, err := strconv.Atoi(env(rateVar, def))
@@ -183,36 +205,65 @@ func load() error {
 			return
 		}
 		for range time.Tick(time.Second / time.Duration(rate)) {
-			select {
-			case slots <- struct{}{}:
-			default:
-				total.WithLabelValues(route, "not_sent").Inc()
-				continue
-			}
-			go func() {
-				defer func() { <-slots }()
-				start := time.Now()
-				code := "no_answer"
-				if resp, err := send(); err == nil {
-					_, _ = io.Copy(io.Discard, resp.Body)
-					_ = resp.Body.Close()
-					code = strconv.Itoa(resp.StatusCode)
-				}
-				took.WithLabelValues(route).Observe(time.Since(start).Seconds())
-				total.WithLabelValues(route, code).Inc()
-			}()
+			fire(route, send)
 		}
 	}
-	go run("orders", "ORDER_RATE", "60", func() (*http.Response, error) {
+	order := func() (*http.Response, error) {
 		return client.Post(base+"/orders", "application/json",
 			strings.NewReader(fmt.Sprintf(`{"book_id":%d,"qty":1}`, 1+mrand.IntN(100))))
-	})
-	go run("books", "BOOK_RATE", "30", func() (*http.Response, error) {
+	}
+	book := func() (*http.Response, error) {
 		return client.Get(base + "/books/" + strconv.Itoa(1+mrand.IntN(100)))
-	})
+	}
+	go run("orders", "ORDER_RATE", "60", order)
+	go run("books", "BOOK_RATE", "30", book)
+	// A surge is extra reads of five books that stop by themselves. So few
+	// books are read from the cache nearly every time.
+	popular := func() (*http.Response, error) {
+		return client.Get(base + "/books/" + strconv.Itoa(1+mrand.IntN(5)))
+	}
+	var extra surge
+	go func() {
+		for range time.Tick(100 * time.Millisecond) {
+			for range extra.current() / 10 {
+				fire("books", popular)
+			}
+		}
+	}()
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	mux.HandleFunc("GET /surge", extra.handle)
 	return (&http.Server{Addr: env("LISTEN", ":9000"), Handler: mux, ReadHeaderTimeout: 5 * time.Second}).ListenAndServe()
+}
+
+// surge is the extra book reads a second that are asked for, and until when.
+type surge struct {
+	mu    sync.Mutex
+	rate  int
+	until time.Time
+}
+
+func (s *surge) current() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if time.Now().After(s.until) {
+		return 0
+	}
+	return s.rate
+}
+
+// handle serves /surge?books=90&for=5m.
+func (s *surge) handle(w http.ResponseWriter, r *http.Request) {
+	rate, errRate := strconv.Atoi(r.URL.Query().Get("books"))
+	length, errFor := time.ParseDuration(r.URL.Query().Get("for"))
+	if errRate != nil || errFor != nil || rate < 0 || rate > 500 {
+		http.Error(w, "want books=0..500 and for=DURATION", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rate, s.until = rate, time.Now().Add(length)
+	fmt.Fprintln(w, "ok")
 }
 
 // --- small tools ------------------------------------------------------------------

@@ -15,6 +15,7 @@
 #                  It reserves stock over TLS before it stores an order.
 #          stock   the stock service (app/depot), TLS on 8443, metrics on 9000
 #          load    steady traffic: 60 orders and 30 book reads a second
+#                  (shift.sh can ask it for more book reads for a while)
 #   g-mon  prometheus     a plain Prometheus with app/rules.yml, no operator
 #          alertmanager   one Alertmanager, with no receiver
 # No scenario has a namespace of its own, so an alert does not say which
@@ -46,10 +47,7 @@ readonly APP_HISTORY=2000000
 app_build() {
   local d src=$here/../../services/orders ctx
   d=$(app_dir); ctx=$d/ctx
-  rm -rf "$ctx"; mkdir -p "$ctx/cmd/depot" "$d/certs" || return 1
-  cp -R "$src"/. "$ctx"/ && cp "$here"/g-gauntlet/app/*.go "$ctx"/ && cp "$here/g-gauntlet/app/depot/main.go" "$ctx/cmd/depot/" && cp "$here/g-gauntlet/app/orders-app.dockerfile" "$ctx/Dockerfile" || return 1
-  awk '{print} /^\ts := newServer\(cfg, log, db\)$/ {print "\tappInstall(s, db, log)"; n++} END {exit n != 1}' "$src/main.go" > "$ctx/main.go" ||
-    { echo "g-gauntlet: examples/services/orders/main.go no longer has the line the pack adds to" >&2; return 1; }
+  mkdir -p "$d/certs" && bash "$here/g-gauntlet/app/assemble.sh" "$src" "$ctx" || return 1
   docker build -q -t "$APP_IMAGE" "$ctx" >/dev/null || return 1
   docker run --rm --user "$(id -u):$(id -g)" -v "$d/certs:/out" --entrypoint /depot "$APP_IMAGE" certs /out || return 1
   kind load docker-image "$APP_IMAGE" --name "$G_CLUSTER" >/dev/null 2>&1
