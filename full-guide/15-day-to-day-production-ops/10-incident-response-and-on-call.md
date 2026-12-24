@@ -816,6 +816,10 @@ GitHub auth is the on-call's existing GitHub identity; the repo sits
 outside your cluster, so a cluster outage does not take the runbook down
 with it.
 
+For an alert that says requests are slow or failing, [the reading order in
+appendix G](../appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time)
+goes through the layers from the caller to the disk.
+
 ### The inhibit rules: suppressing the cascade
 
 When a region goes down, every service in that region trips its own
