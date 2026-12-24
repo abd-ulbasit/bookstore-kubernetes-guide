@@ -22,7 +22,12 @@ Bookstore images, and applies what the earlier chapters applied. It waits until
 that runs, prints what is in the cluster, and names the step to begin with.
 
 - **It always returns to the first step.** Run it again to start over: it
-  removes what this lab and later ones left, and says what it removed.
+  removes what this lab and later ones left, and says what it removed. For
+  chapters 02.01 and 02.02 that includes the Bookstore's database. It also
+  removes what an earlier lab left and this one must not find, such as the
+  Ingress of chapter 02.04 when you start 02.05. Only the definitions (CRDs)
+  that chapters 02.04 and 02.05 install stay in the cluster, with the admission
+  policy that comes with those of the Gateway API: other work may depend on them.
 - **It applies the chapters' own files and commands.** Nothing is copied, so
   the state is the one the text describes.
 - **It never touches another cluster.** Its commands run with a kubeconfig that
@@ -69,6 +74,10 @@ match is repeated for 15 seconds, because a cluster needs a moment to settle.
 The exit code is 0 only if every point passed. `make` turns any other result
 into its own exit code 2.
 
+A check reads the state at the end. Where a step puts something back, or ends
+where it began, its check also passes before you do that step. So `passed` means
+that the result is there, not that you ran the step.
+
 Some steps are one script that checks itself and cleans up, such as steps 6a to
 6h of chapter 02.06. `lab-check` does not cover those.
 
@@ -83,16 +92,16 @@ and the unit tests fail when that is no longer true.
 |---|---|
 | `[lab]` | `chapter`: the file under `full-guide/`. `begin`: how the heading of the first step starts. `after`: the lab whose result this one starts from. `images`: Bookstore services to build and load. `cluster`, `kind-config`, `fresh = yes`: for a lab with a cluster of its own. `note`: one thing to know before beginning. `measured`: how long lab-start took, and where. |
 | `[files]` | A file that the chapter tells the reader to save, and a text from its YAML block. Several texts are joined into one file. |
-| `[steps]` | `start`: the last steps before the lab begins. `leaves`: what later labs need from this one. `clean`: how to remove what it leaves. |
+| `[steps]` | `start`: the last steps before the lab begins. `leaves`: what later labs need from this one. `clean`: how to remove what no later lab needs; every start does it. `undo`: how to remove the rest, for a start of this lab or of one that does not build on it. |
 | `[values]` | A name for something read from the cluster, used as `{name}` in a check. |
 | `[check ...]` | One line of `lab-check`. |
 | `[proof]` | How CI proves the file: `walk`, the chapter's commands; `break`, one command that spoils the result; `fails`, the checks that must then fail. |
 
-The lines of `start`, `leaves`, `clean` and `walk`:
+The lines of `start`, `leaves`, `clean`, `undo` and `walk`:
 
 | Line | Does |
 |---|---|
-| `kubectl ARGS` | runs it; in `clean`, a missing object is fine |
+| `kubectl ARGS` | runs it; in `clean` and `undo`, a missing object is fine |
 | `block "TEXT"` | runs the chapter's shell block that holds TEXT; `block 02.01 "TEXT"` takes it from another lab's chapter |
 | `save FILE ...` | writes files that `[files]` names to `full-guide/` |
 | `sections "1." "4."` | every shell block from step 1 to the end of step 4 |
@@ -123,7 +132,10 @@ python3 .github/scripts/lab_proof.py 02.03
 
 It starts the lab, sees `lab-check` fail, starts it again, runs the chapter's
 commands, sees `lab-check` pass, breaks one thing, sees exactly the named checks
-fail, and starts once more. In a pull request the
+fail, and starts once more. Then it does the lab before this one and starts this
+one again. After each start, the cluster must hold the same objects as after the
+first. A chapter command that fails stops the proof only when a check depends on
+it, so read the log too. In a pull request the
 `lab-commands` workflow does it for each chapter that the change affects, and
 for all of them once the pull request is ready. A Part that gets its first file
 also needs a line under `paths` in `.github/workflows/lab-commands.yml`, and the

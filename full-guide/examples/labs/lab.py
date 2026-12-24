@@ -133,7 +133,7 @@ class Chapter:
 # --- The lab files. ----------------------------------------------------------
 
 LAB_KEYS = {"chapter", "after", "cluster", "kind-config", "fresh", "images", "begin", "measured", "note"}
-STEP_KEYS = {"start", "leaves", "clean"}
+STEP_KEYS = {"start", "leaves", "clean", "undo"}
 CHECK_KEYS = {"step", "hint", "expect", "get", "lookup", "request", "from", "labels", "node", "body", "distinct",
               "resolve", "ca", "insecure", "repeat", "parallel", "reuse", "grpc", "pad", "timeout"}
 PROOF_KEYS = {"walk", "directory", "break", "fails"}
@@ -278,7 +278,7 @@ class Step:
 
 
 def compile_steps(lab: Lab, text: str) -> list[Step]:
-    """Turn the lines of start, leaves, clean and walk into commands.
+    """Turn the lines of start, leaves, clean, undo and walk into commands.
 
     kubectl ARGS            the command as written
     block [CH] "TEXT"       the chapter's shell block that holds TEXT
@@ -490,10 +490,8 @@ def start(chapter_id: str) -> int:
             guard(lab.cluster, env, {other.cluster for other in everyone})
         progress.env = env
         if not fresh:
-            kept = {member.id for member in chain[:-1]}
-            for other in reversed(everyone):
-                if other.cluster == lab.cluster and other.id not in kept:
-                    clean(other, progress)
+            for other, step in to_remove(lab, chain, everyone):
+                remove(other, step, progress)
         images = list(dict.fromkeys(name for member in chain for name in member.images))
         for name in images:
             progress.do(f"build bookstore/{name}:dev", ["docker", "build", "-t", f"bookstore/{name}:dev", f"{APP}/{name}"])
@@ -530,19 +528,30 @@ def in_use(env: dict) -> list[str]:
     return sorted({name.split("/")[-1] for name in names} - new)
 
 
-def clean(lab: Lab, progress: Progress) -> None:
-    """Remove what a lab leaves behind, so that another start finds the state it expects."""
-    for step in compile_steps(lab, lab.steps.get("clean", "")):
-        script = step.script
-        if script.startswith("kubectl delete "):
-            script = script.rstrip("\n") + " --ignore-not-found\n"
-        result = run(["bash", "-c", "set -eo pipefail\n" + script], env=progress.env)
-        progress.note(f"\n== clean {lab.id}: {step.label}\n{result.stdout}{result.stderr}")
-        if result.returncode and not nothing_there(result.stderr):
-            raise Stop(f"{result.stderr.strip()}\nCould not remove what {lab.id} left: {step.label}")
-        for line in result.stdout.splitlines():
-            if " deleted" in line or line.startswith("release ") or line.endswith(" unlabeled"):
-                print(f"         removed, left by {lab.id}: {line.replace(' deleted', '')}")
+def to_remove(lab: Lab, chain: list[Lab], everyone: list[Lab]) -> list[tuple[Lab, Step]]:
+    """What a start removes from a cluster that has been used, the last lab first.
+
+    Every lab on the cluster loses what only that lab needs (`clean`), also the
+    ones before this one: the Ingress of 02.04 must not be there in 02.05. The
+    labs before this one keep the rest, and all others lose that too (`undo`).
+    """
+    kept = {member.id for member in chain if member.id != lab.id}
+    return [(other, step) for other in reversed(everyone) if other.cluster == lab.cluster
+            for part in (("clean",) if other.id in kept else ("clean", "undo"))
+            for step in compile_steps(other, other.steps.get(part, ""))]
+
+
+def remove(lab: Lab, step: Step, progress: Progress) -> None:
+    script = step.script
+    if script.startswith("kubectl delete "):
+        script = script.rstrip("\n") + " --ignore-not-found\n"
+    result = run(["bash", "-c", "set -eo pipefail\n" + script], env=progress.env)
+    progress.note(f"\n== remove what {lab.id} left: {step.label}\n{result.stdout}{result.stderr}")
+    if result.returncode and not nothing_there(result.stderr):
+        raise Stop(f"{result.stderr.strip()}\nCould not remove what {lab.id} left: {step.label}")
+    for line in result.stdout.splitlines():
+        if " deleted" in line or line.startswith("release ") or line.endswith(" unlabeled"):
+            print(f"         removed, left by {lab.id}: {line.replace(' deleted', '')}")
 
 
 def inventory(env: dict) -> str:

@@ -184,6 +184,39 @@ class Steps(WithFolder):
                 self.assertStops("02.02.ini", self.steps, line)
 
 
+class StartingAgain(unittest.TestCase):
+    """What lab-start removes from a cluster on which any of the labs was done."""
+
+    def removed(self, chapter_id):
+        one = lab.load(chapter_id)
+        everyone = [lab.load(i) for i in lab.lab_ids()]
+        steps = lab.to_remove(one, [*lab.ancestors(one), one], everyone)
+        return [f"{other.id} {step.script}" for other, step in steps]
+
+    def assertRemoves(self, chapter_id, *texts, keeps=()):
+        script = "".join(self.removed(chapter_id))
+        for text in texts:
+            self.assertIn(text, script)
+        for text in keeps:
+            self.assertNotIn(text, script)
+
+    def test_a_lab_loses_everything_it_made(self):
+        self.assertRemoves("02.02", "pod/client", "40-services.yaml", "statefulset/postgres", "job/db-migrate",
+                           "persistentvolumeclaim/data-postgres-0", "deployment/catalog", "helm uninstall traefik")
+
+    def test_an_earlier_lab_keeps_what_this_one_starts_from_and_loses_the_rest(self):
+        self.assertRemoves("02.03", "pod/client", "namespace netdemo", keeps=("postgres", "40-services.yaml", "deployment/"))
+        self.assertRemoves("02.05", "ingress/bookstore", "rewrite-api-prefix", "p02-traefik2",
+                           keeps=("helm uninstall", "secret/bookstore-tls", "postgres", "deployment/"))
+
+    def test_the_last_lab_goes_first(self):
+        order = [line.split()[0] for line in self.removed("02.01")]
+        self.assertEqual(order, sorted(order, reverse=True))
+
+    def test_a_lab_with_its_own_cluster_touches_no_other(self):
+        self.assertEqual({line.split()[0] for line in self.removed("02.07")} - {"02.07"}, set())
+
+
 class Requests(unittest.TestCase):
     def check(self, **options):
         return lab.Check("A", {"request": "http://a/", "expect": "200", **options})
