@@ -26,7 +26,7 @@ per-tenant flows through the BookstoreTenant API (13.02) so tenant lifecycle
 kubectl apply -f examples/bookstore-platform/platform-base/00-namespaces.yaml
 kubectl apply -f examples/bookstore-platform/platform-base/01-rbac.yaml
 kubectl apply -f examples/bookstore-platform/platform-base/02-priorityclasses.yaml
-# 03-kueue-clusterqueue.yaml requires Kueue installed (Part 12 ch.03);
+# 03-kueue-clusterqueue.yaml requires Kueue 0.21.2 (13.02, Hands-on);
 # CRD-intrinsic dry-run before install — expected and documented.
 ```
 
