@@ -74,7 +74,7 @@ sudo install /tmp/yq /usr/local/bin/yq
 rm /tmp/yq
 
 # --- MkDocs Material + plugins ------------------------------------------
-# So `mkdocs serve` works for live-previewing the docs site at :8000.
+# So `make serve` works for live-previewing the docs site at :8000.
 log "installing mkdocs + plugins"
 pip install --user --quiet -r requirements.txt
 
@@ -106,12 +106,12 @@ Start a local cluster:
   kind create cluster --name bookstore
 
 Preview the docs site (port 8000 is auto-forwarded by Codespaces):
-  mkdocs serve -a 0.0.0.0:8000
+  make serve
 
 Deploy the canonical Bookstore example into your kind cluster:
   helm install bookstore full-guide/examples/bookstore/helm/bookstore
 
 Live site:
-  https://abd-ulbasit.github.io/bookstore-kubernetes-guide/
+  https://k8s-guide.basit.engineer/
 
 EOF

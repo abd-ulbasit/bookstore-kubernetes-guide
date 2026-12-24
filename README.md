@@ -8,7 +8,7 @@
 [![Helm](https://img.shields.io/badge/helm-3.22-0F1689?logo=helm&logoColor=white)](https://helm.sh)
 [![GitHub last commit](https://img.shields.io/github/last-commit/abd-ulbasit/bookstore-kubernetes-guide?logo=github)](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/commits/main)
 
-**Live site:** **<https://abd-ulbasit.github.io/bookstore-kubernetes-guide/>**
+**Live site:** **<https://k8s-guide.basit.engineer/>**
 
 A standalone, hands-on Kubernetes learning guide that takes you from container
 fundamentals to running multi-region production platforms across
@@ -127,9 +127,10 @@ the chapters most relevant to a specific role first:
 
 ## How to read it
 
-- **Online (recommended):** <https://abd-ulbasit.github.io/bookstore-kubernetes-guide/>
+- **Online (recommended):** <https://k8s-guide.basit.engineer/>
 - **In Obsidian / your editor:** clone the repo and open `full-guide/`
-- **Locally as a site:** `pip install -r requirements.txt && mkdocs serve`
+- **Locally as a site:** `pip install -r requirements.txt && make serve` (needs Node for the
+  diagrams)
 
 ## How to run the examples
 

@@ -201,7 +201,7 @@ This guide is authored as plain Markdown: that is the source of truth, and
 the GitHub repository tree is the canonical reading experience. The same
 content is also published as a rendered **MkDocs Material** site:
 
-- **Live site:** <https://abd-ulbasit.github.io/bookstore-kubernetes-guide/>
+- **Live site:** <https://k8s-guide.basit.engineer/>
   (the URL is set in `mkdocs.yml` at the project root; every push to `main`
   rebuilds and redeploys the site via the `.github/workflows/docs.yml`
   workflow).
@@ -209,9 +209,9 @@ content is also published as a rendered **MkDocs Material** site:
 
   ```sh
   pip install -r requirements.txt
-  mkdocs serve            # http://127.0.0.1:8000
+  make serve              # http://127.0.0.1:8000, needs Node for the diagrams
   # or one-shot build:
-  mkdocs build            # writes a static site/ tree
+  make build              # writes a static site/ tree
   ```
 
   Python 3.10+ is recommended. The rendered site adds full-text search,

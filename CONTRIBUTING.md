@@ -8,7 +8,7 @@ arbiter of truth.
 ## Quick orientation
 
 - **Where to read first:** [`README.md`](README.md) for the lay of the land,
-  then the [live site](https://abd-ulbasit.github.io/bookstore-kubernetes-guide/)
+  then the [live site](https://k8s-guide.basit.engineer/)
   for the actual reading experience.
 - **Where the design rationale lives:** [`docs/adr/`](docs/adr/) for the
   load-bearing decisions.
