@@ -60,6 +60,9 @@ covers the parts that a platform team has to decide before traffic arrives.
 Those are who is refused when the pool is full, what a picker outage does to
 the traffic, and how a model that does not fit in one host is run.
 
+[12.26](26-an-llm-gateway-in-go.md) writes a small gateway in Go by hand, to
+show what the program in front of the model servers has to get right.
+
 Each of these is also a security question. Priority decides which tenant is
 refused first, so it is a policy with a victim. A fail mode
 decides whether a broken component is a slow path or an outage. A group

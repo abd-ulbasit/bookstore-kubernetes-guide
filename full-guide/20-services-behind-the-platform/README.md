@@ -1,9 +1,9 @@
 # Part 20: Services behind the platform
 
-Read this Part any time after [Part 06][part06]. Chapter 12.26
-<!-- link-later: 12.26 -->, not yet written, and the controllers after it will
-build on 20.01. The number only says it was added last, and the site's
-navigation sorts it after Part 19.
+Read this Part any time after [Part 06][part06].
+[Chapter 12.26](../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md)
+and the controllers after it build on 20.01. The number only says it was added
+last, and the site's navigation sorts it after Part 19.
 
 Parts 00 to 19 run services. This Part writes them, queries them, speeds them
 up and reviews them. It is for you if you are a platform or backend engineer
