@@ -70,6 +70,10 @@ class Rules(ScopeCase):
                                "requirements.txt", "full-guide/stylesheets/extra.css",
                                "full-guide/javascripts/diagrams.js", "tools/diagrams/lib/flow.mjs"))
 
+    def test_the_search_and_menu_tools_run_nothing_scoped(self):
+        self.assertOnly(decide("tools/reader/hook.py", "tools/reader/test/search.test.mjs",
+                               "tools/reader/package-lock.json"))
+
     def test_registries_and_gate_lists_run_the_manifest_gates(self):
         for path in (".trivyignore.yaml", "security/namespace-exceptions.yaml",
                      ".github/security-gates-enforced.txt", ".github/security-gates-report-only.txt"):

@@ -96,6 +96,8 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     # Read by no scoped job (the docs build, links and host paths always run).
     (r"(README|CHANGELOG|CONTRIBUTING|SECURITY|SECURITY-SCAN)\.md$|LICENSE$|CODEOWNERS$", ()),
     (r"docs/|mkdocs\.yml$|requirements\.txt$|tools/diagrams/|full-guide/(stylesheets|javascripts)/", ()),
+    # Search, menu and meanings: only the docs build and its tests use them.
+    (r"tools/reader/", ()),
     (r"\.github/(ISSUE_TEMPLATE/|PULL_REQUEST_TEMPLATE\.md$)", ()),
     # G1 to G3 and G5: chapters, example trees and the two registries.
     (r"full-guide/(?!examples/|stylesheets/|javascripts/)", ("gates",)),

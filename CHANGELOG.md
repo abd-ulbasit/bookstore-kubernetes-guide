@@ -63,6 +63,22 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Chapter 12.10, step 11: a passage on the agent-sandbox API
   (kubernetes-sigs/agent-sandbox v1.0.15), what it offers in place of the
   hand-built Pod and which controls stay with you. Not run.
+- Meanings in the text. The first use of a glossary term in a chapter has a
+  dotted underline, and pointing at it, moving to it with Tab or tapping it
+  shows its definition and the chapter that covers it. Appendix B stays the only
+  source, and each of its rows now has an address of its own.
+- A start page with one start and five goals, each with its number of chapters
+  and hours. `make start-page` reads both from the paths in Appendices E and G
+  and from the chapters' "Estimated time" lines, and CI checks them. The full
+  table of contents, the description of the Bookstore and the instructions
+  that were on that page are now [contents](full-guide/contents.md),
+  [the Bookstore](full-guide/the-bookstore.md) and
+  [how to use this guide](full-guide/how-to-use.md). Old links into the page
+  still work.
+- `tools/reader`: 92 search questions with the chapter each should lead to, and
+  tests of the search, the menu, the start page and the meanings, which CI runs
+  on the built site (`make reader-test`, `make reader-test-site`). See
+  [ADR 0013](docs/adr/0013-search-menu-and-meanings.md).
 - Chapter 04.05, a scheduler plugin in Go and native gangs, with
   `examples/scheduler-plugin` and `labs/04-05.sh`: Filter and Score measured
   against configuration alone, a queueing hint, a second scheduler with its own
@@ -1052,6 +1068,22 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   blocks, and GitHub draws them as before. `make diagrams` draws, and
   `make serve` and `make build` run it first; `make site-mermaid`,
   `make validate-mermaid` and `validate-mermaid.mjs` are gone.
+- Search. Opening a page no longer loads the search index, which had grown to
+  6.0 MB compressed. The index is now made with Pagefind in small pieces that
+  are loaded when somebody types. Chapters come before example files and
+  runbooks, a result names its Part, chapter and section, and misspelt words
+  are corrected. Of 62 test questions, 59 have the right chapter in the first
+  three results; before it was 41. A full build of the site now needs Node for
+  this, too.
+- The menu has seven tabs instead of one per Part, with the Parts' names instead
+  of their folders' names, and the left column shows the Parts of the open tab.
+  No address changed.
+- Diagrams are drawn by one pinned Mermaid that the site serves itself, 11.17.2
+  from `.github/scripts/package-lock.json`, the copy CI validates them with.
+  Until now Material fetched an unpinned `mermaid@11` from unpkg while CI
+  validated with 10.9.8 (ADR 0003, update of 2026-12-25). Labels keep their
+  line breaks again, and the branch titles, lifelines and arrowheads of
+  sequence diagrams follow the theme in light and dark.
 - The guide's address is <https://k8s-guide.basit.engineer/>. The old GitHub
   Pages address redirects there. `site_url` and the documents that name the
   address follow, which mends the sitemap and the styling of the "not found"
@@ -1366,6 +1398,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Heavy labs in Parts 05 and 06 (05.05, 05.07, 05.08, 06.01, 06.04) run for real on a three-node kind cluster, with captured output in place of the not-run labels, and the catalog, storefront and payments-worker spreads honour node taints (`nodeTaintsPolicy: Honor`).
 
 ### Fixed
+- Appendix B: four definitions. An EndpointSlice lists the endpoints that are not
+  ready, too (02.07), so a failing readiness probe marks an endpoint instead of
+  removing it (06.05). OIDC identifies workloads to a cloud and not only people
+  to the API server (10.03). Beta API versions are off by default unless they
+  came before v1.22 (19.07).
 - Chapters 00.04, 11.08, 11.09 and the glossary: from 1.38 the API server
   answers consistent single reads from its watch cache by default
   (`ConsistentGetFromCache`, Beta), except for resources encrypted at rest. The

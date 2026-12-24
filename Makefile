@@ -57,21 +57,46 @@ diagrams-test: diagrams ## Test the diagram tool on every diagram, and the MkDoc
 
 # While serving, tools/diagrams/hook.py draws an edited diagram again with $NODE.
 .PHONY: serve
-serve: diagrams ## Serve the site locally at http://localhost:8000 with live-reload.
+serve: diagrams site-search ## Serve the site locally at http://localhost:8000 with live-reload.
 	NODE="$(NODE)" $(MKDOCS) serve -a 0.0.0.0:8000
 
 .PHONY: build
-build: diagrams ## Build the static site into ./site (mkdocs --strict, fails on any warning).
-	$(MKDOCS) build --strict
+build: diagrams site-search ## Build the static site into ./site (mkdocs --strict, fails on any warning).
+	NODE="$(NODE)" $(MKDOCS) build --strict
+
+# Finding things on the site: search, the start page, the menu and the meanings
+# of terms (tools/reader, docs/adr/0013). While building, tools/reader/hook.py
+# makes the search index with $NODE and the locked Pagefind installed here.
+READER_INSTALL := tools/reader/node_modules/.package-lock.json
+$(READER_INSTALL): tools/reader/package-lock.json
+	@command -v $(NODE) >/dev/null || (echo "node not found; install Node 24" && exit 1)
+	$(NPM) ci --ignore-scripts --no-audit --no-fund --prefix tools/reader
+	@touch $@
+
+.PHONY: site-search
+site-search: $(READER_INSTALL) ## Install the pinned search indexer (needs Node; serve and build run it).
+
+.PHONY: start-page
+start-page: ## Write the chapter counts and hours of the start page from the chapters.
+	$(PY) tools/reader/start_page.py
+
+.PHONY: reader-test
+reader-test: ## Test the start page's numbers, the search records and the glossary marks (Python only, seconds).
+	$(PY) tools/reader/start_page.py --check
+	$(PY) -m unittest discover -s tools/reader/test
+
+.PHONY: reader-test-site
+reader-test-site: $(READER_INSTALL) ## Test ./site: 92 search questions in Node, menu and meanings in Chrome (after make build).
+	$(NODE) --test --test-concurrency=1 tools/reader/test/*.test.mjs
 
 .PHONY: clean
 clean: ## Remove build outputs, drawings and node_modules.
-	rm -rf site/ node_modules/ tools/diagrams/node_modules/ tools/diagrams/.cache/ /tmp/mkdocs-venv
+	rm -rf site/ node_modules/ tools/diagrams/node_modules/ tools/diagrams/.cache/ tools/reader/node_modules/ /tmp/mkdocs-venv
 
 ##@ Validation
 
 .PHONY: validate
-validate: diagrams-test validate-helm validate-kustomize validate-terraform validate-go validate-links ## Run every validator.
+validate: reader-test diagrams-test validate-helm validate-kustomize validate-terraform validate-go validate-links ## Run every validator.
 
 .PHONY: validate-helm
 validate-helm: ## helm lint + asserts the canonical Bookstore chart renders 49 manifests.
@@ -110,7 +135,7 @@ validate-go: ## go vet + go build on every service that has a go.mod.
 .PHONY: validate-links
 validate-links: diagrams ## mkdocs build --strict, and no link-later marker whose chapter now exists.
 	$(PY) .github/scripts/check_link_later.py full-guide
-	$(MKDOCS) build --strict
+	NODE="$(NODE)" $(MKDOCS) build --strict
 
 ##@ Security
 
