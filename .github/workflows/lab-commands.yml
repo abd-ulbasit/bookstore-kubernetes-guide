@@ -4,9 +4,11 @@ name: lab-commands
 # in full-guide/examples/labs, each on a runner and a kind cluster of its own.
 # One job follows one chapter as a reader would: start, check (it must fail),
 # start again, run the chapter's own commands, check (it must pass), break one
-# thing (exactly the matching line must fail), start once more. The steps are in
-# .github/scripts/lab_proof.py, and the chapter's commands come from the
-# chapter, so a change that breaks a lab's text fails here too.
+# thing (exactly the matching line must fail), start once more, and start after
+# the lab before this one was done. Every start must leave the same objects in
+# the cluster. The steps are in .github/scripts/lab_proof.py. The chapter's
+# commands come from the chapter, so a change that breaks what lab-check reads
+# fails here too. A command that no check depends on can fail unnoticed.
 #
 # A draft proves only the chapters its files affect; a ready pull request that
 # changes one of the paths below proves all of them. The unit tests of the

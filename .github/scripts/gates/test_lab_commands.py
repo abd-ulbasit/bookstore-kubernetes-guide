@@ -217,6 +217,25 @@ class StartingAgain(unittest.TestCase):
         self.assertEqual({line.split()[0] for line in self.removed("02.07")} - {"02.07"}, set())
 
 
+class TheProofComparesTheCluster(unittest.TestCase):
+    def test_only_objects_that_someone_applied_count(self):
+        self.assertEqual(lab_proof.rows("""
+Pod          bookstore   client                          <none>
+Pod          bookstore   catalog-5d9c7b8d4-x2x7k         ReplicaSet
+Namespace    <none>      netdemo                         <none>
+Secret       traefik     sh.helm.release.v1.traefik.v1   <none>
+Secret       traefik     sh.helm.release.v1.traefik.v3   <none>
+Pod          local-path-storage   helper-pod-create-pvc-1   <none>
+"""), {"Pod client in bookstore", "Namespace netdemo", "Secret sh.helm.release.v1.traefik in traefik"})
+
+    def test_what_is_too_much_and_what_is_missing(self):
+        before = {"Service catalog in bookstore", "Job db-migrate in bookstore"}
+        self.assertEqual(lab_proof.difference(before, {"Service catalog in bookstore"}), [])
+        self.assertEqual(lab_proof.difference({"Service catalog in bookstore"}, before),
+                         ["too much: Job db-migrate in bookstore"])
+        self.assertEqual(lab_proof.difference(before, set()), ["missing: Service catalog in bookstore"])
+
+
 class Requests(unittest.TestCase):
     def check(self, **options):
         return lab.Check("A", {"request": "http://a/", "expect": "200", **options})
