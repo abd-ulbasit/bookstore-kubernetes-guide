@@ -37,6 +37,7 @@ jobs:
       kustomize: ${{ steps.decide.outputs.kustomize }}
       terraform: ${{ steps.decide.outputs.terraform }}
       go_services: ${{ steps.decide.outputs.go_services }}
+      gauntlet: ${{ steps.decide.outputs.gauntlet }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,7 +118,7 @@ jobs:
   # spec marks for later.
   go-services:
     needs: scope
-    if: needs.scope.outputs.go_services != '[]'
+    if: needs.scope.outputs.go_services != '[]' || needs.scope.outputs.gauntlet == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -149,9 +150,26 @@ jobs:
           key: go-services-1.26.12-${{ hashFiles('full-guide/examples/**/go.sum') }}
           restore-keys: go-services-1.26.12-
       - name: go vet and go build, each service
+        if: needs.scope.outputs.go_services != '[]'
         env:
           ITEMS: ${{ needs.scope.outputs.go_services }}
         run: python3 .github/scripts/ci_run.py go-services
+      # The program of the gauntlet's app pack (appendix G), put together by the
+      # script that builds its image. The orders service needs a newer Go than
+      # the services above, and its go.mod says which.
+      - name: gofmt, go vet and go build, the gauntlet app pack
+        if: ${{ !cancelled() && needs.scope.outputs.gauntlet == 'true' }}
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          set -eu
+          app="$RUNNER_TEMP/gauntlet-app"
+          bash full-guide/examples/security-lab/labs/g-gauntlet/app/assemble.sh full-guide/examples/services/orders "$app"
+          cd "$app"
+          unformatted=$(gofmt -l .)
+          [ -z "$unformatted" ] || { echo "gofmt is needed: $unformatted"; exit 1; }
+          go vet ./...
+          go build ./...
       - name: Save the Go caches (runs on main only)
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') && steps.gocache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
