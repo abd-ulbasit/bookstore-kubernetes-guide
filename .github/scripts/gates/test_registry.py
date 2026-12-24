@@ -1345,6 +1345,13 @@ class GovulncheckEntryTests(unittest.TestCase):
     def test_a_sound_entry_is_not_called_stale_by_trivy(self):
         self.assertEqual(self.problems(self.go_entry()), [])
 
+    def test_a_second_entry_for_the_same_id_and_module_fails(self):
+        (problem,) = self.problems(self.go_entry(), self.go_entry(f"{self.module}/"))
+        self.assertIn("a second entry", problem)
+        other = self.root / "examples/other"
+        write(other, "go.mod", "module y\n")
+        self.assertEqual(self.problems(self.go_entry(), self.go_entry(other)), [])
+
     def test_the_entry_still_has_to_be_sound_and_unexpired(self):
         (problem,) = self.problems(self.go_entry(expired_at=TODAY - timedelta(days=1)))
         self.assertIn("expired", problem)

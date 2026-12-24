@@ -453,7 +453,7 @@ vulnerabilities:
     statement: "No fixed release: on 2026-12-23 Pillow 13.0.0 was the newest version on PyPI, and GHSA-rr9w-vmjp-9cg9 (ImageMath integer division and modulo can trigger a hardware exception) listed no patched version."
     expired_at: 2027-03-31
   # The scheduler plugin of chapter 04.05 imports k8s.io/kubernetes. The Go
-  # database lists these two against every version of that module and names no
+  # database lists these two for that module with no fixed version and names no
   # package or symbol, so any import counts as a call (SECURITY-SCAN.md 3).
   - id: GO-2025-3547
     paths:

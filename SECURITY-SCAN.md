@@ -549,18 +549,19 @@ distinction is what made GO-2026-5004 urgent rather than theoretical.
 **Accepting a govulncheck finding (2026-12-24).** A `GO-` entry under
 `vulnerabilities` in the registry names the module directories it covers. For
 such a module the verdict comes from govulncheck's JSON, by the rule its text
-mode uses: a finding fails when its trace reaches a symbol. Every called
-finding needs an entry for that module, an entry whose finding is gone fails,
-and an unsound or expired entry grants nothing. Each accepted finding is
-printed with its reason and date.
+mode uses: a finding fails when its trace reaches a symbol. The plain run has
+to list the same findings. Every called finding needs an entry for that module,
+an entry whose finding is gone fails, and an unsound or expired entry grants
+nothing. Each accepted finding is printed with its reason and date.
 
 The two entries today are for
 [`examples/scheduler-plugin`](full-guide/examples/scheduler-plugin), which has
 to import `k8s.io/kubernetes`.
 [GO-2025-3547](https://pkg.go.dev/vuln/GO-2025-3547) and
-[GO-2025-3521](https://pkg.go.dev/vuln/GO-2025-3521) are listed against every
-version of that module with no package or symbol, so importing any of it
-counts as a call. The reviewed GitHub advisories
+[GO-2025-3521](https://pkg.go.dev/vuln/GO-2025-3521) are listed for that module
+with no fixed version (the first from 1.3.0, the second from the first release)
+and with no package or symbol, so importing any of it counts as a call. The
+reviewed GitHub advisories
 ([GHSA-r56h-j38w-hrqq](https://github.com/advisories/GHSA-r56h-j38w-hrqq),
 [GHSA-3wgm-2gw2-vh5m](https://github.com/advisories/GHSA-3wgm-2gw2-vh5m))
 list no version above 1.32.3. That alone would not be enough, because the

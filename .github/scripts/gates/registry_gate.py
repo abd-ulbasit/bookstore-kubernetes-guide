@@ -2188,8 +2188,14 @@ def scanner_problems(
     what could not be read.
     """
     problems = [f"{registry.path}: {p}" for p in registry.problems]
+    accepted: set[tuple[str, str]] = set()
     for entry in registry.entries:
         found = [*entry.problems, *(sr.module_problems(entry, root) if sr.is_govulncheck(entry) else [])]
+        if sr.is_govulncheck(entry):
+            # govulncheck would read only one of the two, so the other's date and statement count for nothing.
+            keys = {(entry.id, sr.norm_path(path)) for path in entry.paths}
+            found += [f"a second entry for {path}: keep one" for _, path in sorted(keys & accepted)]
+            accepted |= keys
         problems += [f"{registry.path}: {entry.section} {entry.id or '(no id)'}: {p}" for p in found]
     stale = stale_entries(registry.entries, view, scan, trivy)
     if any(entry.section == sr.MISCONFIGURATIONS for entry in stale):
