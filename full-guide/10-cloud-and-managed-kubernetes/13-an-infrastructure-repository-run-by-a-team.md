@@ -589,8 +589,12 @@ made-up-lab-password-1013
 object it manages, and to plan it must read the state. `list` on Secrets
 reveals their contents just as `get` does ([RBAC good practices][rbacgp]), and
 a Role grants it for a whole namespace. So the state lives in a namespace that
-holds nothing else, one per environment. `resourceNames` would not save the
-apply identity either, because it cannot restrict `create`
+holds nothing else, one per environment. In the app namespace the grant here
+is wider than the provider needs: it reads these three types by name, so a plan
+Role with `get` only and `resourceNames` (`settings`, `db`, `orders`) would
+keep it from other Secrets, at the price of editing the Role when a resource is
+added. The lab did not run that narrower Role. The state namespace still needs
+`list`, and `resourceNames` cannot narrow the apply identity's `create`
 ([RBAC][rbacref]).
 
 That separation is what keeps prod out of reach. This is deliberate:
@@ -1429,8 +1433,10 @@ volume: deleted
 ```
 
 The order is gone. Keep `prevent_destroy` for the early, readable error, and
-put the check on the plan JSON in the apply job, where a pull request cannot
-remove it along with the resource.
+put the check on the plan JSON in the apply job. A pull request can edit that
+too if it lives in the same repository, so require a code owner's review for
+the wrapper and the workflow ([CODEOWNERS][ghowners]), or keep them in a
+repository the pull request cannot change.
 
 ### Step 8: what a saved plan file holds
 
@@ -1472,7 +1478,7 @@ tfstate-prev: 1 line(s) with the password
 ```
 
 `sensitive = true` hides a value from the screen, not from the file
-([sensitive data][sensitive]).
+([sensitive data][manage]).
 
 The CI token can get in as well. Here the backend is given the plan identity's
 token with `-backend-config`:
@@ -1502,7 +1508,9 @@ it and delete it after the apply.
 #### Write-only values
 
 A [write-only argument][manage] is sent to the provider and not stored, and an
-ephemeral variable is never written to plan or state. The script marks
+ephemeral variable is never written to plan or state. [10.07][c1007]
+introduces both; this step shows what switching an existing Secret leaves
+behind. The script marks
 `db_password` as `ephemeral = true` in the module and the root, and changes
 the Secret:
 
@@ -1697,7 +1705,9 @@ persistentvolumeclaim/orders
 state is gzip-compressed in its `tfstate` key, which is why step 1 pipes it
 through `gunzip`. The backend updates that Secret in place
 ([client source][client]): it keeps **no earlier versions**. A state too large
-for one Secret is split into several ([backend][backend]).
+for one Secret is split into several ([backend][backend]). When a split state
+shrinks, the backend deletes the extra Secrets ([client source][client]), and
+the apply Role here has no `delete`; a state that large needs it.
 
 **The lock.** A Lease named `lock-` plus the Secret name. Its
 `holderIdentity` is the lock ID, and the details are JSON in the annotation
@@ -1726,6 +1736,7 @@ state, the configuration, the lock file and the backend settings from
   [14.07][c1407] and attacks on the pipeline in [18.08][c1808].
 - **Plan and apply as separate jobs**, with the plan file passed as an
   artifact. Here they are functions of one run.
+- **A narrower plan Role** in the app namespace (`get` with `resourceNames`).
 - **A lock held from a second machine.** Both applies ran on one runner.
 - **Large state split into several Secrets** ([backend][backend]).
 - **Recovery from object versioning** on a cloud bucket. [14.01][c1401] owns
@@ -1888,7 +1899,6 @@ passed all fourteen.
 [lifecycle]: https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle
 [jsonfmt]: https://developer.hashicorp.com/terraform/internals/json-format
 [manage]: https://developer.hashicorp.com/terraform/language/manage-sensitive-data
-[sensitive]: https://developer.hashicorp.com/terraform/language/state/sensitive-data
 [external]: https://registry.terraform.io/providers/hashicorp/external/latest/docs/data-sources/external
 [client]: https://github.com/hashicorp/terraform/blob/v1.14.8/internal/backend/remote-state/kubernetes/client.go
 [bstate]: https://github.com/hashicorp/terraform/blob/v1.14.8/internal/backend/remote-state/kubernetes/backend_state.go
