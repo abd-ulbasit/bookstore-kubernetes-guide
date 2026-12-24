@@ -446,7 +446,7 @@ when `check N` prints `scenario N: fixed`.
 Extend the API with webhooks, CRDs and operators, and test the controllers
 that run them, including under partitions.
 
-10 chapters, 26,946 lines, 10 labs, about 87.0 hours.
+10 chapters, 26,954 lines, 10 labs, about 87.0 hours.
 
 - [11.01 Admission webhooks][c11.01]. Admission webhooks, and when not to
   write one.
@@ -895,13 +895,13 @@ evidence folder, and as none otherwise.
 | S5 The control plane, broken on purpose | 6 | 14,026 | 6 | 46.1 |
 | S6 Production readiness and recovery | 19 | 48,651 | 19 | 158.0 |
 | S7 Delivery and fleets | 12 | 34,866 | 12 | 111.6 |
-| S8 Extending Kubernetes | 10 | 26,946 | 10 | 87.0 |
+| S8 Extending Kubernetes | 10 | 26,954 | 10 | 87.0 |
 | S9 The GPU inference platform | 27 | 66,496 | 27 | 217.0 |
 | S10 Electives | 85 | 141,915 | 59 | 464.5 |
 
-The main route, S0 to S9, is 113 chapters, 247,837 lines and 112 labs: about
+The main route, S0 to S9, is 113 chapters, 247,845 lines and 112 labs: about
 820.1 hours. The electives, S10, are 85 chapters, 141,915 lines and 59 labs:
-about 464.5 hours. The whole guide is 198 chapters, 389,752 lines and 171
+about 464.5 hours. The whole guide is 198 chapters, 389,760 lines and 171
 labs: about 1,284.6 hours. A column may not add up to the total beside it,
 because of rounding.
 
