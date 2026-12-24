@@ -2,12 +2,13 @@
 
 This is *The Bookstore Guide*, a hands-on Kubernetes learning resource that
 takes a reader from container fundamentals to running multi-region
-production platforms across 18 Parts and 187 chapters, anchored on one
+production platforms across 19 Parts and 194 chapters, anchored on one
 evolving microservices application called *Bookstore*. Concepts compound
 instead of resetting per topic: every chapter's hands-on section advances
-the *same* app. Part 18 covers DevSecOps practice, and Part 19 works on the
-nodes and the control plane. Two more Parts, 16 and 17 on GKE, are outlines,
-parked until their labs have run.
+the *same* app. Part 18 covers DevSecOps practice, Part 19 works on the
+nodes and the control plane, and Part 20 writes, queries, speeds up and
+reviews the Go services that run on the platform. Two more Parts, 16 and 17
+on GKE, are outlines, parked until their labs have run.
 
 ## Author
 

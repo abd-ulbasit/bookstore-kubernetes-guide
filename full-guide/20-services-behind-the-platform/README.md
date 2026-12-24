@@ -1,9 +1,9 @@
 # Part 20: Services behind the platform
 
 Read this Part any time after [Part 06][part06]. Chapter 12.26
-<!-- link-later: 12.26 --> and the controllers planned after it build on
-20.01. The number only says it was added last, and the site's navigation
-sorts it after Part 19.
+<!-- link-later: 12.26 -->, not yet written, and the controllers after it will
+build on 20.01. The number only says it was added last, and the site's
+navigation sorts it after Part 19.
 
 Parts 00 to 19 run services. This Part writes them, queries them, speeds them
 up and reviews them. It is for you if you are a platform or backend engineer
@@ -29,9 +29,7 @@ It links to the chapters that already cover these, and does not repeat them.
 ## Chapter plan
 
 Each line gives the number, the title and what the chapter is for. The
-chapters are numbered in reading order. A chapter that has not landed is named
-in plain text with a marker, and the marker turns into a link in the pull
-request that adds the chapter.
+chapters are numbered in reading order.
 
 - **[20.01 A Go service that survives production: deadlines, pools, load
   limits, shutdown and its own traces][ch2001].** What a
@@ -75,7 +73,7 @@ for every chapter.
 
 The code for a chapter is one small Go module under
 `full-guide/examples/services/<name>/`, unless the chapter extends an earlier
-module. Those directories arrive with their chapters. The original Bookstore
+module. Each module sits in the tree beside its chapter. The original Bookstore
 services stay as they are, because other chapters quote them.
 
 Each chapter names the tools and versions its lab ran, taken from the

@@ -26,7 +26,7 @@ rewriting them to show these faults would change those chapters too.
 1. **It owns the service code and its queries**: a Go service under load,
    correct writes, PostgreSQL from the query side, a streaming service,
    performance work, review of code you did not write, and the consumer side
-   of a message pipeline. Its README lists the seven planned chapters.
+   of a message pipeline. Its README lists its seven chapters.
 
 2. **It leaves the rest to the chapters that have it**, and links to them: Go
    basics for controllers (11.02), retries and deadlines between services
@@ -51,9 +51,9 @@ rewriting them to show these faults would change those chapters too.
 * **Bad:** the guide has one more Part and more Go modules to build, test and
   scan.
 * **Follow-ups:**
-  * Add `20-services-behind-the-platform/` to
-    `.github/security-gates-enforced.txt` when the first chapter with a
-    manifest lands.
+  * Done: `20-services-behind-the-platform/` is in
+    `.github/security-gates-enforced.txt`, added by the pull request that
+    landed 20.01, the first chapter with a manifest.
 
 ## Alternatives considered
 
