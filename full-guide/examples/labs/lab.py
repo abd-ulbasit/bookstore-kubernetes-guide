@@ -830,6 +830,9 @@ def main(argv: list[str]) -> int:
     except Stop as exc:
         print(exc, file=sys.stderr)
         return 2
+    except BrokenPipeError:  # the reader of a pipe, such as `head`, has seen enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 141
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return 130

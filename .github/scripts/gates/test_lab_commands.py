@@ -431,6 +431,12 @@ class EveryLabFile(unittest.TestCase):
             for command in ("lab-start", "lab-check"):
                 self.assertIn(f"`make {command} CH={one.id}`", text)
 
+    def test_a_closed_pipe_is_not_an_error_report(self):
+        result = subprocess.run(["bash", "-c", '"$0" "$1" list | true; echo "${PIPESTATUS[0]}"', sys.executable,
+                                 str(LABS / "lab.py")], stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+        self.assertIn(result.stdout.strip(), ("0", "141"))  # 0 when it was done before the pipe closed
+        self.assertEqual(result.stderr, "")
+
     def test_the_list_and_the_makefile(self):
         result = subprocess.run(["make", "--no-print-directory", "lab-list", f"PY={sys.executable}"], cwd=REPO, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
