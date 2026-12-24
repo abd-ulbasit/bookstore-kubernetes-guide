@@ -818,7 +818,10 @@ with it.
 
 For an alert that says requests are slow or failing, [the reading order in
 appendix G](../appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time)
-goes through the layers from the caller to the disk.
+goes through the layers from the caller to the disk. To practise being paged,
+the same appendix has a [shift on a small
+service](../appendix/G-mastery-path.md#shift-mode): hidden faults, an alert that
+needs no action, and a report with a hand-over at the end.
 
 ### The inhibit rules: suppressing the cascade
 

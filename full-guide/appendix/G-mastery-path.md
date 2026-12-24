@@ -5,8 +5,9 @@
 > with GPU inference as the specialism. It places every one of the guide's 198
 > chapters in a stage and says why it sits there. Each stage says what you
 > should be able to show when you finish it and gives drills to practise on. A
-> troubleshooting gauntlet of 46 faults, public postmortems and design reviews
-> follow. It is a route to follow, and nothing in it is graded.
+> troubleshooting gauntlet of 46 faults, with an on-call shift on one of its
+> packs, public postmortems and design reviews follow. It is a route to follow,
+> and nothing in it is graded.
 
 ## How to read this appendix
 
@@ -592,7 +593,7 @@ takes 10.02, 10.07, 10.09, 10.13, 11.12 and Part 15. The cloud route takes
 Part 10 and Part 14. The Go services route takes 05.04, 11.12, 13.06, 15.07,
 18.06, 18.07 and Part 20.
 
-85 chapters, 141,915 lines, 59 labs, about 464.5 hours.
+85 chapters, 141,918 lines, 59 labs, about 464.5 hours.
 
 Security depth, secrets and identity. Read these when security is your
 specialism. 05.00 shows the cluster from the attacker's side.
@@ -790,7 +791,7 @@ Prerequisites the route omits: 05.04, 05.08, 05.09, 10.01, 10.03, 10.08, 11.04,
 11.05, 11.10, 11.14, 13.02, 13.12, 14.01, 14.05, 14.06, 14.07, 14.10, 14.12,
 14.13, 14.14, 14.17, 19.04, 19.06, 19.07.
 
-82 chapters, 152,877 lines, 73 labs, about 509.8 hours. Design review: a
+82 chapters, 152,880 lines, 73 labs, about 509.8 hours. Design review: a
 delivery platform for many teams.
 
 ### Kubernetes cloud
@@ -881,9 +882,9 @@ Three assumptions sit behind it.
   tool versions and the commit, but not how long the run took.
 - Rough figures. Treat each total as a planning number, not a promise.
 
-Lines are the `wc -l` of each chapter file on the main branch (commit
-10b424ff). A chapter counts as one lab when it has a transcript in the guide's
-evidence folder, and as none otherwise.
+Lines are the `wc -l` of each chapter file in the repository. A chapter counts
+as one lab when it has a transcript in the guide's evidence folder, and as none
+otherwise.
 
 | Stage | Chapters | Lines | Labs | Hours |
 |---|---|---|---|---|
@@ -897,17 +898,17 @@ evidence folder, and as none otherwise.
 | S7 Delivery and fleets | 12 | 34,866 | 12 | 111.6 |
 | S8 Extending Kubernetes | 10 | 26,954 | 10 | 87.0 |
 | S9 The GPU inference platform | 27 | 66,496 | 27 | 217.0 |
-| S10 Electives | 85 | 141,915 | 59 | 464.5 |
+| S10 Electives | 85 | 141,918 | 59 | 464.5 |
 
 The main route, S0 to S9, is 113 chapters, 247,845 lines and 112 labs: about
-820.1 hours. The electives, S10, are 85 chapters, 141,915 lines and 59 labs:
-about 464.5 hours. The whole guide is 198 chapters, 389,760 lines and 171
+820.1 hours. The electives, S10, are 85 chapters, 141,918 lines and 59 labs:
+about 464.5 hours. The whole guide is 198 chapters, 389,763 lines and 171
 labs: about 1,284.6 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
 
-- Kubernetes DevOps: 82 chapters, 152,877 lines, 73 labs, about 509.8 hours.
+- Kubernetes DevOps: 82 chapters, 152,880 lines, 73 labs, about 509.8 hours.
 - Kubernetes cloud: 83 chapters, 134,476 lines, 64 labs, about 448.2 hours.
 - Distributed systems on Kubernetes: 38 chapters, 67,280 lines, 37 labs, about
   229.2 hours.
@@ -918,7 +919,8 @@ The gauntlet is counted apart. The 44 scenarios of the core, gpu, data,
 delivery and app packs have time boxes that add up to 860 minutes, and the two
 training scenarios add 45 more. Each of the 6 packs (core, gpu, data,
 delivery, training and app) is allowed about 15 minutes to build its cluster,
-which is 90 minutes. The estimate is (860 + 45 + 90) / 60, or about 16.6
+which is 90 minutes. One [shift](#shift-mode) on the app pack runs for up to
+90 minutes more. The estimate is (860 + 45 + 90 + 90) / 60, or about 18.1
 hours. It is an estimate of the time boxes, not of how long you will take.
 Design reviews are not counted.
 
@@ -929,7 +931,8 @@ cluster, breaks it in one specific way and shows you the symptom. You find the
 fault with the tools this guide teaches, fix it, and ask the harness whether
 the cluster is fixed. There are 46 scenarios, numbered 1 to 46. Each one is a
 failure that a chapter of the guide teaches, and its answer names that chapter
-and section.
+and section. [Shift mode](#shift-mode) on the app pack is the exception to one
+break at a time: it breaks the cluster twice and does not say how or when.
 
 The gauntlet is practice. No score is kept. `check` says only whether the
 cluster is fixed, not why. Each scenario has a fair-after stage: the stage you
@@ -1006,9 +1009,9 @@ commands:
   `KUBECONFIG` and `PATH` lines to run in your shell.
 - `list [all]` shows the scenarios prepared in this cluster, with their time
   boxes and titles. `list all` shows every scenario of every pack.
-- `inject N` breaks scenario N and prints its symptom and time box. Only one
-  scenario is injected at a time. In the app pack the symptom is an alert
-  page, and `inject` returns only once the alert is firing.
+- `inject N` breaks scenario N and prints its symptom and time box. `inject`
+  and `blind` keep to one scenario at a time. In the app pack the symptom is
+  an alert page, and `inject` returns only once the alert is firing.
 - `check [N]` tests the injected scenario, or scenario N. It prints one line
   per condition, then `scenario N: fixed` or `scenario N: not fixed`. It never
   changes the fault or its fix. Checks 9, 23, 29, 30 and 31 send load, and
@@ -1022,6 +1025,9 @@ commands:
   time box, not its number. Run `check` with no number to test it. `check`
   with a number is refused while a blind scenario is injected. In a blind
   round, `check` prints only the verdict, not the condition lines.
+- `shift start|note|close|check|end|review` runs [a shift](#shift-mode) on
+  the app pack. While one runs, `inject`, `blind` and `check` are refused, and
+  `reset` gives the shift up.
 - `teardown` deletes the cluster and everything the harness made, including
   its state directory. Run it before you set up a different pack.
 - `help` prints the list of commands. It prints no fault and no fix.
@@ -1039,10 +1045,10 @@ bash g-gauntlet.sh teardown
 
 The state directory is `~/.local/state/g-gauntlet` unless you set `G_HOME`. It
 sits under your home directory because VM-based Docker engines on a Mac share
-only that directory with their virtual machine. `G_SEED` and `G_VARIANT` are
-for the recording runs, and you can ignore them. To play the training pack,
-tear down any other pack first and run `bash g-gauntlet.sh setup training 39
-40`.
+only that directory with their virtual machine. `G_SEED`, `G_VARIANT` and
+`G_SHIFT_MINUTE` are for the recording runs, and you can ignore them. To play
+the training pack, tear down any other pack first and run `bash g-gauntlet.sh
+setup training 39 40`.
 
 ### The rules
 
@@ -1062,17 +1068,20 @@ tear down any other pack first and run `bash g-gauntlet.sh setup training 39
    alert is firing.
 4. **Check says whether, not why.** A check tests conditions and does not
    explain them. Read the condition that fails, then find out why it fails.
+   `shift check` says less: it never says which cause is left.
 5. **Blind play is on your honour.** The harness hides the number from its own
    output, not from the cluster. The namespace is `g-sNN` and every object
    carries the label `gauntlet.example/scenario`, as a person on call would
    see them. The app pack has no namespace for each scenario: all six share
    `g-app` and `g-mon`, and an alert carries no number. Do not look up the
-   number.
+   number. A shift is on your honour too: its schedule is in files in the
+   state directory, which you should leave unread.
 6. **Try before you read.** The fixes live in the recording scripts,
    `g-gauntlet-<pack>.sh`, and in the answers at the end of this appendix.
    Read either only after you have tried the fault. In the app pack,
    `app-base.sh`, `app-a.sh`, `app-b.sh` and `app/depot/main.go` also give
-   answers away.
+   answers away, and so do `shift.sh`, the `g-gauntlet-shift*.sh` scripts and
+   the transcript `evidence/ap-G.txt`.
 7. **Time boxes pace you, they do not score you.** When a box runs out, read
    the answer, keep going, or reset and move on.
 
@@ -1089,11 +1098,12 @@ summary line of each block names only the scenario number.
 All six scenarios break the same small system. The namespace `g-app` holds
 PostgreSQL 16, the orders service of [20.01][c20.01] with a few additions, a
 stock service that it calls over TLS to reserve each order, and a load
-generator that sends 60 orders and 30 book reads a second. The namespace
-`g-mon` holds Prometheus and Alertmanager. The pack's code, its alert rules
-and the unit tests of the rules are in `labs/g-gauntlet/app/`. Read
-`app/app_gauntlet.go` as you would the code of a service you are on call for,
-and leave the rest of those files until you have tried a fault.
+generator whose steady traffic is 60 orders and 30 book reads a second. The
+namespace `g-mon` holds Prometheus and Alertmanager. The pack's code, its
+alert rules and the unit tests of the rules are in `labs/g-gauntlet/app/`.
+Read `app/app_gauntlet.go` as you would the code of a service you are on call
+for, and leave the rest of those files until you have tried a fault or played
+a shift.
 
 `inject` prints what the person on call gets: each firing alert with its name,
 labels, summary, start time and runbook link, read from Alertmanager. The
@@ -1104,18 +1114,130 @@ request](#where-does-a-slow-request-spend-its-time). To query the metrics:
 kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'ALERTS'
 ```
 
-Every `check` of the pack has the same three lines. The service meets its
-target under load for 45 seconds: at least 50 orders a second offered, 99% of
-orders and of book reads succeed, and the 95th percentile of orders is under
-half a second. No alert is firing. The harness's own test says that the cause
-is gone. That test reads the program or the database directly, so a fix unlike
-the recorded one may be judged not fixed; the fixes in the recording scripts
-are the ones known to pass. In the recordings a restart of every service never
-passed, and nor did the changes tried that only quietened the alerts.
+Every scenario's `check` in the pack has the same three lines. The service
+meets its target under load for 45 seconds: at least 50 orders a second
+offered, 99% of orders and of book reads succeed, and the 95th percentile of
+orders is under half a second. No alert is firing. The harness's own test says
+that the cause is gone. That test reads the program or the database directly,
+so a fix unlike the recorded one may be judged not fixed; the fixes in the
+recording scripts are the ones known to pass. In the recordings a restart of
+every service never passed, and nor did the changes tried that only quietened
+the alerts.
 
 The pack was recorded on x86_64 runners and not on an arm64 host. How badly a
 fault hurts depends partly on the CPU the services get. On a much faster
 machine `inject` may give up after about five minutes without an alert.
+
+### Shift mode
+
+A scenario starts with one fault that you asked for. A shift is closer to being
+on call. In up to 90 minutes the app pack's service is broken twice, on a
+schedule you are not shown, and one alert fires that needs no action. The
+second fault can arrive while you are still working on the first. The six
+scenarios are fair after S10, and so is a shift.
+
+It takes two terminals. Set the pack up with every scenario (`setup app`, no
+numbers). Terminal one is the pager: it stays in the foreground, makes the
+changes when they are due, prints each alert as it fires and resolves, and
+writes the timeline. Terminal two is where you work, with the `KUBECONFIG` and
+`PATH` lines that the pager prints.
+
+```bash
+# terminal one
+bash g-gauntlet.sh shift start
+
+# terminal two
+bash g-gauntlet.sh shift note "paged, reading the callers first"
+bash g-gauntlet.sh shift close ALERT "why it needs no action"
+bash g-gauntlet.sh shift check
+bash g-gauntlet.sh shift end
+bash g-gauntlet.sh shift review FILE
+bash g-gauntlet.sh reset
+```
+
+The first fault comes within 10 minutes and the second 10 to 30 minutes after
+the first page, repaired or not. By about 50 minutes everything has happened,
+but nothing tells you so: a `check` that says fixed does not end the shift.
+`Ctrl-C` stops the pager only, and `shift start` resumes the same shift. A
+change that fell due meanwhile is made then. While the pager is stopped
+nothing is recorded: an alert that resolves then is written down when the
+pager is back, and one that comes and goes, or fires again, is missed. Until
+the shift ends, leave the `shift` and `work` directories of the state
+directory unread: they say what was done.
+
+`shift check` takes about two minutes. It wants the service on target, then no
+alert firing (one you closed does not count), and only then tests both causes.
+If the target or the alerts fail, it says so and stops. After the cause tests
+it prints how many of the four conditions hold, not which cause is left. A
+check that gets that far disturbs the service for some seconds, so errors or
+slow calls right after it can be its own.
+
+These lines are from a recorded shift on a runner, shortened so that a minute
+of the schedule lasted 20 seconds. The first page:
+
+<!-- gate: output -->
+```text
+16:29:08Z  FIRING    BooksErrorRatioHigh  More than 5% of GET /books answers are 5xx
+16:29:08Z  FIRING    OrdersLatencyHigh  The 95th percentile of POST /orders is over 500 ms
+16:29:08Z  FIRING    OrdersErrorRatioHigh  More than 5% of POST /orders answers are 5xx
+```
+
+A note, then a check after one repair:
+
+<!-- gate: output -->
+```text
+$ g-gauntlet.sh shift note "paged; looking at the callers, then at the logs of orders"
+noted
+# ...
+$ g-gauntlet.sh shift check
+watching the service for about two minutes ...
+measured over 45s: 60 orders/s offered, 0.650 of orders and 0.953 of book reads ok, p95 of orders 0.96s
+not fixed: the service does not meet its target. The causes are not tested until it does.
+```
+
+`shift end` ends the shift whether or not it is fixed, so use `check` to test.
+It makes the last check, which does not wait for the alert that needs no
+action, prints the numbers, names the two scenarios so that you can open their
+answers, and writes a report. The first of its numbers:
+
+<!-- gate: output -->
+```text
+g-gauntlet: the shift has ended: fixed
+
+shift length: 22m 22s
+first fault: injected to page 0m 57s
+  page to your first note: 0m 23s
+  page to no alert firing: not before the second fault
+second fault: no new page, an alert was already firing
+  injection to your first note: 1m 20s
+  injection to no alert firing: 4m 36s
+orders that failed over the shift: 33.78% (a 99% target allows 1%; this is 33.8 times that)
+# ...
+```
+
+Read them with care. A fault need not raise a page of its own, as the second
+did not here. "First note" is when you wrote, not when you understood. "No
+alert firing" comes some time after a repair, because an alert resolves late.
+The failed share covers every order from the start to `shift end`, so quiet
+minutes lower it, and it says nothing about a month. Your own checks are in it
+too: each one that gets as far as the causes can make orders fail for some
+seconds. A last line says what you did about the alert that needed no action.
+It counts as repaired only if you changed the source of what set it off; a
+change made elsewhere for it is not seen. None of this is a score.
+
+The report is Markdown with the timeline filled in, and ends in a hand-over of
+five lines: the state of the service, open risks, what you changed by hand,
+what to watch, and the next step. It is written in the state directory, so
+copy it before `teardown`. `shift review` checks that no placeholder is left,
+that no section is empty, that a severity and a name are given, that each
+fault has a cause and an impact with a number, that one action has a person
+and a test that would show it works, and that the hand-over is filled in. No
+program can judge whether your diagnosis was reasoned or your action is the
+right one.
+
+A shift draws its two faults from a list of pairs in
+`labs/g-gauntlet/shift.sh`, each played on a runner with both orders of repair.
+The list gives answers away, so read it afterwards.
 
 ### The scenario table
 

@@ -34,6 +34,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an EndpointSlice informer, each measured against its absence. The lab ran on
   a GitHub runner against model simulators; no GPU or model is involved. The
   guide is 197 chapters, 170 of them in Parts 00 to 15.
+- Appendix G: shift mode for the gauntlet's app pack (`g-gauntlet.sh shift`).
+  In a shift of up to 90 minutes the service is broken twice on a hidden
+  schedule and one alert fires that needs no action. It ends with timings read
+  from the alerts, the share of failed orders, and a report with a hand-over
+  that a program checks for completeness, not for quality. CI now formats,
+  vets and builds the pack's Go program. Recorded on GitHub-hosted runners.
+  15.10 points to it.
 - Chapter 11.19, a node repair controller, with `examples/node-repair` and
   `labs/11-19.sh`: from a node condition to a taint, a drain, a repair request,
   an acceptance Job and a return, with a hold time, a fleet limit and a
