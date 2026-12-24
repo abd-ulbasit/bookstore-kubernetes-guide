@@ -115,7 +115,7 @@ scan-trivy: ## Trivy filesystem scan (vulnerabilities + secrets + misconfigs).
 	@command -v trivy >/dev/null || (echo "trivy not found; brew install trivy" && exit 1)
 	trivy fs --severity HIGH,CRITICAL --scanners vuln,secret,misconfig --skip-dirs '**/.terraform' .
 
-# The five Terraform roots, one report each. CI does not run this separately:
+# The seven Terraform roots, one report each. CI does not run this separately:
 # `scan-trivy` (and the CI trivy job) already evaluates every root as part of
 # the whole-repo misconfig scan. This target exists so a per-tree report is
 # one command away when you are working on one tree. It replaced a tfsec
@@ -125,7 +125,9 @@ TF_ROOTS := \
 	full-guide/examples/bookstore-platform/terraform-account-baseline \
 	full-guide/examples/bookstore-platform/terraform/multi-region \
 	full-guide/examples/gke/terraform \
-	full-guide/examples/aks/terraform
+	full-guide/examples/aks/terraform \
+	full-guide/examples/infra-repo/envs/dev \
+	full-guide/examples/infra-repo/envs/prod
 
 .PHONY: scan-terraform
 scan-terraform: ## Trivy misconfig scan of each Terraform root separately.
