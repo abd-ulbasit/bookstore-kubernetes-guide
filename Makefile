@@ -77,16 +77,16 @@ $(READER_INSTALL): tools/reader/package-lock.json
 site-search: $(READER_INSTALL) ## Install the pinned search indexer (needs Node; serve and build run it).
 
 .PHONY: start-page
-start-page: ## Write the chapter counts and hours of the start page from the chapters.
+start-page: ## Write the chapter counts and hours of the start page and Appendices E and G from the chapters.
 	$(PY) tools/reader/start_page.py
 
 .PHONY: reader-test
-reader-test: ## Test the start page's numbers, the search records and the glossary marks (Python only, seconds).
+reader-test: ## Test the numbers of the start page and Appendices E and G, the search records and the glossary marks (Python only, seconds).
 	$(PY) tools/reader/start_page.py --check
 	$(PY) -m unittest discover -s tools/reader/test
 
 .PHONY: reader-test-site
-reader-test-site: $(READER_INSTALL) ## Test ./site: 92 search questions in Node, menu and meanings in Chrome (after make build).
+reader-test-site: $(READER_INSTALL) ## Test ./site: 152 search questions in Node, menu and meanings in Chrome (after make build).
 	$(NODE) --test --test-concurrency=1 tools/reader/test/*.test.mjs
 
 .PHONY: clean

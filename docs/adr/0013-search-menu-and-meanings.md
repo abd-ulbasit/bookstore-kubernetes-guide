@@ -32,22 +32,33 @@ glossary meanings in the text, all with one MkDocs hook in `tools/reader/`.**
    still draws the box and the results. Only its worker is replaced, by
    `javascripts/search-worker.js`, which speaks the same messages. A title
    counts more than a heading, a heading more than text, text more than code,
-   and a chapter more than an example file or a runbook. The question of a
-   self-test is in the index and its answer is not. The planted faults of the
+   and a chapter more than an example file or a runbook. A term counts for the
+   section that Appendix B names for it, by each of its names, and
+   `search-terms.json` adds what readers type and the guide does not say. When
+   few sections have every word, as with a pasted message, the ones with most
+   of the words come too, and a result says which words it misses. The question
+   of a self-test is in the index and its answer is not. The planted faults of the
    review exercise (`examples/services/unfamiliar`) are not either.
-2. **Questions decide.** `search-questions.json` holds 62 questions for tuning
-   and 30 that were held back, written with the chapter they should lead to
-   before any tuning. CI asks them of every new index and fails under 90
-   percent in the first three results.
+2. **Questions decide.** `search-questions.json` holds the questions, each with
+   the chapter it should lead to. 62 for tuning and 30 held back were written
+   before any tuning. A review of the first version added 18 of its own, of
+   which 11 had the right chapter in the first three results, and 42 more were
+   written after that. Five held-out questions moved to the tuning list when
+   terms were added for them, so it is now 85 for tuning and 67 held back. CI
+   asks them of every new index. It fails when fewer than 90 percent of the
+   first or 85 percent of the second have the right chapter in the first three
+   results.
 3. **Menu.** `full-guide/.pages` lists the tabs. No address depends on it: an
    address is the folder and file of a page, and a test compares them.
    "Next" follows the numbers of the chapters, across tabs.
 4. **Start page.** `full-guide/README.md` has two sentences, one start, five
    goals and a line per Part. The chapters of a goal are the ones that its path
-   in Appendix E or G lists, and the hours add up their "Estimated time" lines.
-   `make start-page` writes them and CI checks them. What the page held before
-   is in `how-to-use.md`, `contents.md`, `the-bookstore.md` and `about.md`, and
-   the old anchors still lead there.
+   in Appendix E or G lists. The guide counted hours in two ways that lie far
+   apart, so they are a range: the sum of the chapters' "Estimated time" lines,
+   and the pace of Appendix G by length and labs. `make start-page` writes the
+   numbers, there and in both appendices, and CI checks them. What the page held
+   before is in `how-to-use.md`, `contents.md`, `the-bookstore.md` and
+   `about.md`, and the old anchors still lead there.
 5. **Meanings.** Appendix B stays the only source. The build marks the first
    use of a term in a chapter, at most three under a heading and the rarer
    ones first. A mark is a link to the row in Appendix B, so it works without
@@ -59,8 +70,9 @@ glossary meanings in the text, all with one MkDocs hook in `tools/reader/`.**
 
 * **Good:** opening a page loads 5 KB for search instead of 6.0 MB. The first
   results come after about 0.9 seconds at 10 Mbit/s and 40 ms, with 0.4 MB
-  loaded. 59 of the 62 questions and 29 of the 30 held back have the right
-  chapter in the first three results.
+  loaded. All 85 questions of the tuning list and 60 of the 67 held back have
+  the right chapter in the first three results. The second figure is the one to
+  expect for a new question.
 * **Good:** a reader who meets "PodDisruptionBudget" in Part 12 gets its
   meaning without leaving the page.
 * **Bad:** a full build needs Node, for the index as well as for the diagrams.
@@ -70,7 +82,12 @@ glossary meanings in the text, all with one MkDocs hook in `tools/reader/`.**
   which are not a public interface. The hook fails the build if the worker's
   file name changes, and the browser tests fail if the messages do.
 * **Bad:** marks are chosen by rules, so a wrong one can appear when a new text
-  uses a term in another sense. The cure is a rule in `meanings.py`.
+  uses a term in another sense. The cure is a rule in `meanings.py`. In a random
+  sample of 130 marks of the less common terms, two were wrong, and both have a
+  rule now.
+* **Bad:** a few held-out questions sit between the third and the fourth place.
+  They cross with the order of the questions and with small changes to a
+  chapter, which is why that list has the lower limit.
 * **Follow-ups:** on a slow phone connection (1.6 Mbit/s, 150 ms) the first
   results take about 3 seconds. Browsers without `import()` in workers, such as
   Firefox before 114, get the link to the table of contents.

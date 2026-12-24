@@ -157,7 +157,7 @@ Every commit to `main` runs:
 - **Every diagram is drawn and tested**: a Mermaid block that does not parse
   fails the build, and so does a drawing with overlapping boxes, text outside
   its box, a line through a title, or a missing label or arrow
-- 92 search questions, each with the chapter a reader should get, asked of the
+- 152 search questions, each with the chapter a reader should get, asked of the
   index that was just built, and the menu, the start page and the glossary
   meanings in Chrome. See [ADR 0013](docs/adr/0013-search-menu-and-meanings.md)
 - Helm/Kustomize/Terraform shape checks (nightly + on PR)
