@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1 "bookstore.example/model-release/api/v1alpha1"
+	"bookstore.example/model-release/internal/gate"
 )
 
 // Manager is the field manager of everything the controller applies.
@@ -94,7 +95,12 @@ func (k *Kube) job(r *v1.ModelRelease, kind string) *batchv1.Job {
 	spec := batchv1.JobSpec{BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline,
 		Completions: &one, Parallelism: &one}
 	if kind == "verify" {
-		backoff = 0 // a wrong digest does not become right on a second try
+		// An evicted or killed Pod is tried again. A wrong digest is not: it
+		// does not become right on a second try.
+		spec.PodFailurePolicy = &batchv1.PodFailurePolicy{Rules: []batchv1.PodFailurePolicyRule{{
+			Action: batchv1.PodFailurePolicyActionFailJob,
+			OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{ContainerName: &verify.Name,
+				Operator: batchv1.PodFailurePolicyOnExitCodesOpIn, Values: []int32{gate.MismatchExit}}}}}
 	} else {
 		n, p, indexed := int32(shards), int32(parallel), batchv1.IndexedCompletion
 		spec.Completions, spec.Parallelism, spec.CompletionMode = &n, &p, &indexed
@@ -141,7 +147,11 @@ func (k *Kube) Job(ctx context.Context, r *v1.ModelRelease, kind, name string) (
 		case batchv1.JobComplete:
 			return name, JobSucceeded, "", nil
 		case batchv1.JobFailed:
-			return name, JobFailed, k.why(ctx, name, c.Message), nil
+			state := JobFailed
+			if c.Reason == batchv1.JobReasonPodFailurePolicy {
+				state = JobMismatch
+			}
+			return name, state, k.why(ctx, name, c.Message), nil
 		}
 	}
 	return name, JobRunning, "", nil
@@ -190,12 +200,14 @@ func (k *Kube) DeleteJob(ctx context.Context, job string) error {
 	return client.IgnoreNotFound(k.Client.Delete(ctx, j, client.PropagationPolicy(metav1.DeletePropagationBackground)))
 }
 
+func resultsName(r *v1.ModelRelease) string { return r.Name + "-results-" + key(r) }
+
 // Record writes the results into an immutable ConfigMap. A ConfigMap holds
 // 1 MiB; these take five bytes a multiple choice question and one a short one.
-func (k *Kube) Record(ctx context.Context, release, results string) error {
+func (k *Kube) Record(ctx context.Context, r *v1.ModelRelease, results string) error {
 	yes := true
 	err := k.Client.Create(ctx, &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Namespace: k.EvalNS, Name: release + "-results"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: k.EvalNS, Name: resultsName(r)},
 		Immutable:  &yes, Data: map[string]string{resultsKey: results}})
 	if apierrors.IsAlreadyExists(err) {
 		return nil
@@ -203,9 +215,9 @@ func (k *Kube) Record(ctx context.Context, release, results string) error {
 	return err
 }
 
-func (k *Kube) Recorded(ctx context.Context, release string) (string, bool, error) {
+func (k *Kube) Recorded(ctx context.Context, r *v1.ModelRelease) (string, bool, error) {
 	var m corev1.ConfigMap
-	err := k.Client.Get(ctx, client.ObjectKey{Namespace: k.EvalNS, Name: release + "-results"}, &m)
+	err := k.Client.Get(ctx, client.ObjectKey{Namespace: k.EvalNS, Name: resultsName(r)}, &m)
 	if apierrors.IsNotFound(err) {
 		return "", false, nil
 	}

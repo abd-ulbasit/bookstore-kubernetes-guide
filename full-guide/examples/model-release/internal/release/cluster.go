@@ -14,6 +14,8 @@ const (
 	JobRunning JobState = iota
 	JobSucceeded
 	JobFailed
+	// JobMismatch is a verify Job that read the file and found another digest.
+	JobMismatch
 )
 
 // ErrTaken means somebody else now owns the route's weights.
@@ -32,8 +34,9 @@ type Cluster interface {
 	Shards(ctx context.Context, job string) ([]string, error)
 	DeleteJob(ctx context.Context, job string) error
 	// Record keeps a release's results. They are written once and never changed.
-	Record(ctx context.Context, release, results string) error
-	Recorded(ctx context.Context, release string) (string, bool, error)
+	// They belong to the object, not to its name.
+	Record(ctx context.Context, r *v1.ModelRelease, results string) error
+	Recorded(ctx context.Context, r *v1.ModelRelease) (string, bool, error)
 
 	// A slot is one of two fixed Deployments, blue and green.
 	Deploy(ctx context.Context, slot string, r *v1.ModelRelease) error
@@ -48,6 +51,13 @@ const (
 	Blue  = "blue"
 	Green = "green"
 )
+
+// key names what belongs to one release object. A release that is deleted and
+// made again under the same name has another UID, and so inherits nothing.
+func key(r *v1.ModelRelease) string {
+	uid := string(r.UID)
+	return uid[:min(8, len(uid))]
+}
 
 func other(slot string) string {
 	if slot == Blue {

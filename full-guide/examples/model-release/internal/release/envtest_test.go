@@ -51,6 +51,12 @@ func TestAgainstAnAPIServer(t *testing.T) {
 	if err := c.Create(ctx, bad); err == nil {
 		t.Fatal("an image without a digest was accepted")
 	}
+	wide := r.DeepCopy()
+	wide.Name, wide.Spec.Margins.Accuracy = "wide", 1000
+	if err := c.Create(ctx, wide); err == nil {
+		t.Fatal("margins that switch the gate off were accepted")
+	}
+	t.Log("a margin of 1000 is refused")
 	must(t, c.Create(ctx, r))
 	changed := r.DeepCopy()
 	changed.Spec.Model = digest("b")

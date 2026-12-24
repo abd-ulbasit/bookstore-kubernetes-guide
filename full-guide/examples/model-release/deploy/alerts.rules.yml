@@ -2,14 +2,22 @@ groups:
   - name: model-release
     rules:
       - alert: ModelReleaseNeedsPerson
-        expr: sum by (release, reason) (modelrelease_info{phase="NeedsPerson"}) > 0
+        # Finished objects stay, so only the last day's are reported.
+        expr: >-
+          sum by (release, reason) (modelrelease_info{phase="NeedsPerson"}) > 0
+          and on (release) (time() - modelrelease_phase_start_seconds < 86400)
         for: 5m
         labels: {severity: ticket}
         annotations: {summary: "release {{ $labels.release }} is stopped: {{ $labels.reason }}"}
       - alert: ModelReleaseRolledBack
-        expr: sum by (release, reason) (modelrelease_info{phase="RolledBack"}) > 0
+        # Finished objects stay, so only the last day's are reported.
+        expr: >-
+          sum by (release, reason) (modelrelease_info{phase="RolledBack"}) > 0
+          and on (release) (time() - modelrelease_phase_start_seconds < 86400)
         labels: {severity: ticket}
         annotations: {summary: "release {{ $labels.release }} was rolled back: {{ $labels.reason }}"}
+      # Counted from the start of the phase. Keep it above the time your
+      # slowest healthy release spends shifting, all steps together.
       - alert: ModelReleaseStuck
         expr: time() - modelrelease_phase_start_seconds{phase=~"Verifying|Evaluating|Shifting"} > 1800
         labels: {severity: page}

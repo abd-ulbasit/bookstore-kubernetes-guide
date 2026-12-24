@@ -10,6 +10,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	v1 "bookstore.example/model-release/api/v1alpha1"
 	"bookstore.example/model-release/internal/gate"
@@ -36,6 +37,13 @@ type world struct {
 	traffic int  // requests per second that reach the route
 	taken   bool // a person owns the route
 
+	startup int            // how many times a new copy says it is not ready
+	warm    map[string]int // what is left of that, per slot
+	verify  JobState       // how a verify Job ends
+	lose    bool           // the next read of the shards finds one gone
+	lost    int            // evaluations that had to run again for that
+	made    int            // objects created, for their UIDs
+
 	writes, killAt int
 	failed         map[string]bool // releases whose traffic check has failed
 	problems       []string
@@ -47,7 +55,7 @@ func newWorld(t *testing.T) *world {
 	return &world{t: t, now: time.Unix(1_800_000_000, 0), jobs: map[string]bool{}, evals: map[string]int{},
 		records: map[string]string{}, slots: map[string]string{}, weights: map[string]int{},
 		totals: map[string]*v1.Counters{Blue: {}, Green: {}}, score: map[string]gate.Result{},
-		errors: map[string]int{}, slowPct: map[string]int{}, dies: map[string]bool{}, down: map[string]bool{}, traffic: 10, failed: map[string]bool{}}
+		errors: map[string]int{}, slowPct: map[string]int{}, warm: map[string]int{}, verify: JobSucceeded, dies: map[string]bool{}, down: map[string]bool{}, traffic: 10, failed: map[string]bool{}}
 }
 
 func result(right int) gate.Result {
@@ -56,12 +64,18 @@ func result(right int) gate.Result {
 
 func digest(c string) string { return strings.Repeat(c, 64) }
 
+// uid is new for every object, as the API server's is.
+func (w *world) uid() types.UID {
+	w.made++
+	return types.UID(fmt.Sprintf("%08d-uid", w.made))
+}
+
 // add creates a release of the model c, with that many right answers.
 func (w *world) add(name, c string, right int) {
 	w.score[digest(c)] = result(right)
 	w.now = w.now.Add(time.Second)
 	w.releases = append(w.releases, v1.ModelRelease{
-		ObjectMeta: metav1.ObjectMeta{Name: name, CreationTimestamp: metav1.NewTime(w.now)},
+		ObjectMeta: metav1.ObjectMeta{Name: name, UID: w.uid(), CreationTimestamp: metav1.NewTime(w.now)},
 		Spec: v1.Spec{Route: "llm", Model: digest(c), Image: "engine@sha256:x", Questions: digest("9"), CPU: "1",
 			Margins: v1.Margins{Accuracy: 30, GoldProbability: 20, Contains: 30, Agreement: 950},
 			Traffic: v1.Traffic{Steps: []int{10, 50, 100}, HoldSeconds: 10, DeadlineSeconds: 60,
@@ -99,7 +113,7 @@ func (w *world) check() {
 		if r.Status.Phase == v1.Shifting {
 			shifting++
 		}
-		if w.evals[r.Name] > 1 {
+		if w.evals[r.Name] > 1+w.lost {
 			bad("%s was evaluated %d times", r.Name, w.evals[r.Name])
 		}
 	}
@@ -178,6 +192,9 @@ func (w *world) Job(_ context.Context, r *v1.ModelRelease, kind, name string) (s
 	if !done {
 		return name, JobRunning, "", nil
 	}
+	if kind == "verify" {
+		return name, w.verify, "", nil
+	}
 	return name, JobSucceeded, "", nil
 }
 
@@ -206,6 +223,10 @@ func (w *world) tick() {
 func (w *world) Shards(_ context.Context, job string) ([]string, error) {
 	name, _, _ := strings.Cut(job, "-evaluate-")
 	s, err := w.score[w.get(name).Spec.Model].Encode()
+	if w.lose {
+		w.lose, w.lost = false, w.lost+1
+		return []string{""}, err
+	}
 	return []string{s}, err
 }
 func (w *world) DeleteJob(_ context.Context, job string) error {
@@ -213,15 +234,15 @@ func (w *world) DeleteJob(_ context.Context, job string) error {
 	w.wrote()
 	return nil
 }
-func (w *world) Record(_ context.Context, release, data string) error {
-	if _, ok := w.records[release]; !ok {
-		w.records[release] = data
+func (w *world) Record(_ context.Context, r *v1.ModelRelease, data string) error {
+	if _, ok := w.records[r.Name+"/"+key(r)]; !ok {
+		w.records[r.Name+"/"+key(r)] = data
 		w.wrote()
 	}
 	return nil
 }
-func (w *world) Recorded(_ context.Context, release string) (string, bool, error) {
-	d, ok := w.records[release]
+func (w *world) Recorded(_ context.Context, r *v1.ModelRelease) (string, bool, error) {
+	d, ok := w.records[r.Name+"/"+key(r)]
 	return d, ok, nil
 }
 func (w *world) Deploy(_ context.Context, slot string, r *v1.ModelRelease) error {
@@ -229,15 +250,22 @@ func (w *world) Deploy(_ context.Context, slot string, r *v1.ModelRelease) error
 		if w.weights[slot] > 0 && w.slots[slot] != "" {
 			w.problems = append(w.problems, "slot "+slot+" was replaced while it served")
 		}
-		w.slots[slot] = r.Spec.Model
+		w.slots[slot], w.warm[slot] = r.Spec.Model, w.startup
 		w.wrote()
 	}
 	return nil
 }
 func (w *world) Ready(_ context.Context, slot string) (bool, error) {
+	if w.slots[slot] != "" && w.warm[slot] > 0 {
+		w.warm[slot]--
+		return false, nil
+	}
 	return w.slots[slot] != "" && !w.down[w.slots[slot]], nil
 }
 func (w *world) Stop(_ context.Context, slot string) error {
+	if w.weights[slot] > 0 {
+		w.problems = append(w.problems, "slot "+slot+" was stopped while it had traffic")
+	}
 	if w.slots[slot] != "" {
 		delete(w.slots, slot)
 		w.wrote()
@@ -261,7 +289,7 @@ func (w *world) step() {
 				}
 			}()
 			c := &Controller{Cluster: w, Now: func() time.Time { return w.now }}
-			if err := c.Reconcile(context.Background(), w.releases[i].Name); err != nil {
+			if _, err := c.Reconcile(context.Background(), w.releases[i].Name); err != nil {
 				w.t.Fatalf("reconcile: %v", err)
 			}
 		}()

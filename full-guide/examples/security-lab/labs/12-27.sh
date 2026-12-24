@@ -14,12 +14,17 @@
 #
 # What it creates. In the kind cluster your context points at (make one from
 # examples/security-lab/kind/cluster-restricted-default.yaml): the namespaces
-# p12-27-system, p12-27-eval, p12-27-serve and envoy-gateway-system, all
-# labelled restricted, two PersistentVolumes, a CRD and a GatewayClass, and
-# files under /models on the node. Docker images p12-27/model-release:* and a
-# container p12-27-engine. It removes all of it on exit. It refuses to run if
-# one of its namespaces exists, or if the context is not a kind cluster. Nothing
-# reaches a cloud. A lab cluster may run etcd with unsafe-no-fsync; never set
+# p12-27-system, p12-27-eval, p12-27-serve, p12-27-open (for one control probe)
+# and envoy-gateway-system, all labelled restricted, two PersistentVolumes, a
+# CRD, a GatewayClass, the Gateway API and Envoy Gateway CRDs of the chart, and
+# files under /models on the node. A Docker image p12-27/model-release:v1 and a
+# container p12-27-engine. It removes all of those on exit. The pulled
+# llama.cpp, python and busybox images stay on your Docker host. Before the
+# first long step it refuses to run if the context is not a kind cluster, or if
+# one of its namespaces or a Gateway API or Envoy Gateway CRD exists, and it
+# then works on a private copy of that context, so that a later
+# "kubectl config use-context" of yours does not move it. Nothing reaches a
+# cloud. A lab cluster may run etcd with unsafe-no-fsync; never set
 # that on a cluster whose data you need.
 #
 # Downloads, all pinned and checked: about 560 MB of weights, two small question
@@ -54,7 +59,8 @@ SQUAD_SHA=8c6646d36bd5a95061e076788cf3161d11f6f3e7d625dac7a83bbed0a49f69f7
 QUESTIONS_SHA=5b5286e2ddba8d7afc864e8324a3bbb2de06645bcd4dbef597465e38f0b19d32
 SET_SHA=c9a06a823986a67836708e137d02aac21996676ca4947002736ed6aeeeedb0d7
 IMG=p12-27/model-release:v1
-SYS=p12-27-system EVAL=p12-27-eval SERVE=p12-27-serve GW=envoy-gateway-system
+SYS=p12-27-system EVAL=p12-27-eval SERVE=p12-27-serve OPEN=p12-27-open GW=envoy-gateway-system
+GW_CRDS='\.(gateway\.networking\.k8s\.io|gateway\.networking\.x-k8s\.io|gateway\.envoyproxy\.io)$'
 
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 EX="$REPO/full-guide/examples/model-release"
@@ -62,7 +68,7 @@ EX="$REPO/full-guide/examples/model-release"
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
-for t in curl jq tar gcc base64 patch; do command -v $t >/dev/null 2>&1 || { echo "$t is needed" >&2; exit 2; }; done
+for t in curl jq tar gcc base64 patch python3; do command -v $t >/dev/null 2>&1 || { echo "$t is needed" >&2; exit 2; }; done
 
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
@@ -85,12 +91,18 @@ cleanup() {
   rm -f load.on
   [ -n "$PIDS" ] && kill $PIDS 2>/dev/null
   if [ "$made_cluster_objects" = 1 ]; then
-    kubectl delete ns $SERVE $EVAL $SYS --ignore-not-found --timeout=120s >/dev/null 2>&1
+    kubectl delete ns $SERVE $EVAL $SYS $OPEN --ignore-not-found --timeout=120s >/dev/null 2>&1
     kubectl delete gatewayclass p12-27 --ignore-not-found >/dev/null 2>&1
     helm uninstall eg -n $GW >/dev/null 2>&1
     kubectl delete ns $GW --ignore-not-found --timeout=120s >/dev/null 2>&1
     kubectl delete pv p12-27-models-eval p12-27-models-serve --ignore-not-found >/dev/null 2>&1
     kubectl delete crd modelreleases.release.bookstore.example --ignore-not-found >/dev/null 2>&1
+    # helm uninstall keeps a chart's CRDs. There were none before this run.
+    local crds
+    crds=$(kubectl get crd -o name 2>/dev/null | grep -E "$GW_CRDS")
+    [ -n "$crds" ] && kubectl delete $crds --timeout=120s >/dev/null 2>&1
+    kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy safe-upgrades.gateway.networking.k8s.io --ignore-not-found >/dev/null 2>&1
+    echo "cleanup: $(kubectl get crd -o name | grep -cE "$GW_CRDS") gateway CRDs left" >&2
     for n in $(kind get nodes --name "$CLUSTER" 2>/dev/null); do docker exec "$n" rm -rf /models >/dev/null 2>&1; done
   fi
   docker rm -f p12-27-engine >/dev/null 2>&1
@@ -127,6 +139,18 @@ s1() {
   echo
 }
 ensure_tools() { [ -n "$have_tools" ] || { have_tools=1; s1; }; }
+
+# The checks on the cluster come before anything slow, and pin the context.
+preflight() {
+  local ctx n
+  ctx=$(kubectl config current-context)
+  case "$ctx" in kind-*) CLUSTER=${ctx#kind-} ;; *) fail "the kubectl context is $ctx, not a kind cluster" ;; esac
+  kubectl config view --minify --flatten --raw > "$work/kubeconfig" || fail "cannot copy the context $ctx"
+  chmod 600 "$work/kubeconfig"; export KUBECONFIG="$work/kubeconfig"
+  kubectl get ns default >/dev/null || fail "cannot reach the cluster of $ctx"
+  for n in $SYS $EVAL $SERVE $OPEN $GW; do kubectl get ns "$n" >/dev/null 2>&1 && fail "namespace $n exists; this lab makes its own"; done
+  kubectl get crd -o name | grep -qE "$GW_CRDS" && fail "Gateway API or Envoy Gateway CRDs exist; use a fresh kind cluster (the lab installs and deletes its own)"
+}
 
 s2() {
   ensure_tools
@@ -267,10 +291,7 @@ CMD
 s9() {
   ensure_models
   step 9 "Envoy Gateway, the controller with least RBAC, two empty slots and the route"
-  local ctx; ctx=$(kubectl config current-context)
-  case "$ctx" in kind-*) CLUSTER=${ctx#kind-} ;; *) fail "the kubectl context is $ctx, not a kind cluster" ;; esac
   local n f
-  for n in $SYS $EVAL $SERVE $GW; do kubectl get ns "$n" >/dev/null 2>&1 && fail "namespace $n exists; this lab makes its own"; done
   made_cluster_objects=1
   DOCKER_BUILDKIT=1 docker build -q -t $IMG src >/dev/null 2>build.log || { tail -20 build.log; fail "docker build"; }
   kind load docker-image --name "$CLUSTER" $IMG >load.log 2>&1 || { tail -5 load.log; fail "kind load"; }
@@ -412,10 +433,12 @@ spec:
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
       resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 32Mi}}
 YAML
+  kubectl create namespace $OPEN >/dev/null
+  kubectl label namespace $OPEN pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted >/dev/null
   echo 'the same Pod in the evaluation namespace and in one with no NetworkPolicy:'
   run <<'CMD'
-for ns in p12-27-eval default; do kubectl -n $ns apply -f probe.yaml >/dev/null; done
-for ns in p12-27-eval default; do kubectl -n $ns wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe --timeout=120s >/dev/null; printf '%-12s ' $ns; kubectl -n $ns logs probe; kubectl -n $ns delete pod probe >/dev/null; done
+for ns in p12-27-eval p12-27-open; do kubectl -n $ns apply -f probe.yaml >/dev/null; done
+for ns in p12-27-eval p12-27-open; do kubectl -n $ns wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe --timeout=120s >/dev/null; printf '%-13s ' $ns; kubectl -n $ns logs probe; kubectl -n $ns delete pod probe >/dev/null; done
 CMD
   run <<'CMD'
 docker exec $(kind get nodes --name "$CLUSTER" | head -n 1) crictl stats 2>/dev/null | awk '/ (engine|score|envoy|llama|controller) / {printf "%-12s %s\n", $2, $4}'
@@ -424,13 +447,15 @@ CMD
   [ "$(get v1 .status.phase)" = Released ] || fail "the first release did not happen; nothing later can be compared with it"
   run <<'CMD'
 kubectl -n p12-27-eval get job -o custom-columns=JOB:.metadata.name,SUCCEEDED:.status.succeeded,FAILED:.status.failed
-kubectl -n p12-27-eval get configmap v1-results -o json | jq -r '"immutable: \(.immutable), \(.data.results | length) characters of results"'
+uid=$(kubectl -n p12-27-serve get mr v1 -o jsonpath='{.metadata.uid}')
+kubectl -n p12-27-eval get configmap v1-results-${uid:0:8} -o json | jq -r '"immutable: \(.immutable), \(.data.results | length) characters of results"'
 kubectl -n p12-27-serve get mr v1 -o json | jq -c .status.scores
 kubectl -n p12-27-serve get deploy llm-blue llm-green; kubectl -n p12-27-serve get httproute llm -o json | jq -r '.spec.rules[0].backendRefs | map("\(.name) \(.weight)") | join(", ")'
 CMD
 }
 ensure_cluster() { [ -n "$have_cluster" ] || { have_cluster=1; s9; s10; }; }
-evalsize() { kubectl -n $EVAL get configmap "$1-results" -o jsonpath='{.data.results}' > "out/$1.json"; }
+# Results belong to the release object: its name and the start of its UID.
+evalsize() { local uid; uid=$(get "$1" .metadata.uid); kubectl -n $EVAL get configmap "$1-results-${uid:0:8}" -o jsonpath='{.data.results}' > "out/$1.json"; }
 
 s12() {
   ensure_cluster
@@ -570,6 +595,7 @@ CMD
 ALL="1 2 3 4 5 6 7 8 9 10 12 13 14 15 16 17 18"
 if [ -z "${LAB_ONLY:-}" ]; then
   s1; have_tools=1
+  preflight
   s2; s3; s4; s5; s6
   s7; have_models=1
   s8
@@ -578,6 +604,11 @@ if [ -z "${LAB_ONLY:-}" ]; then
 else
   for i in $LAB_ONLY; do
     case " $ALL " in *" $i "*) ;; *) fail "no step $i" ;; esac
+  done
+  for i in $LAB_ONLY; do
+    [ "$i" -ge 9 ] && { ensure_tools; preflight; break; }
+  done
+  for i in $LAB_ONLY; do
     case $i in 1) ensure_tools ;; 7) ensure_models ;; 9|10) ensure_cluster ;; *) "s$i" ;; esac
   done
 fi

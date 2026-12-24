@@ -539,6 +539,9 @@ serving, then the training block at the end.
 - [12.26 An LLM gateway in Go][c12.26]. The program in front of the model
   servers, written by hand. It needs 12.06, 12.15 and 12.18, and 20.01 and
   02.08 for the Go and the streaming.
+- [12.27 A model release controller][c12.27]. A quality gate and a traffic
+  gate around one model release, in a controller you break. It needs 12.18,
+  12.13, 12.09, 11.14 and 11.19.
 - [12.10 Securing agents and MCP servers][c12.10]. Follows 12.09, for agents
   and MCP servers.
 - [12.20 Bringing a GPU node into service: drivers, toolkit, acceptance and
@@ -846,8 +849,9 @@ For readers who write the services and controllers that run on the cluster. It
 takes the foundations, then the security, observability and capacity chapters
 a service rests on, the data path under gRPC, operators and controllers,
 certificates, and the event, schema-change and application security chapters.
-It then takes all of Part 20, and ends with 12.26, an LLM gateway in Go, and
-the serving chapters it needs: 12.06, 12.15 and 12.18. 05.01 to 05.04 and
+It then takes all of Part 20, and ends with 12.26, an LLM gateway in Go, 12.27,
+a model release controller, and the serving chapters they need: 12.06, 12.15
+and 12.18. 05.01 to 05.04 and
 05.07 are there because later chapters on the route name them, 19.02 is there
 because 20.05 reads throttling and pressure, and 19.01 because 19.02 names it.
 20.03 sends you to 08.07 for running PostgreSQL. 02.08 names 11.04: read that
@@ -858,10 +862,10 @@ six scenarios start from an alert and use what 02.08, 06.01 to 06.03, 06.06,
 Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
 05.01 to 05.04, 05.07, 06.01 to 06.06, 02.07, 02.08, 08.05, 08.07, 11.01,
 11.02, 11.13, 11.14, 11.12, 19.01, 19.02, 13.06, 15.07, 18.06, 18.07, 20.01 to
-20.07, 12.06, 12.15, 12.18, 12.26.
+20.07, 12.06, 12.15, 12.18, 12.26, 12.27.
 
 Prerequisites the route omits: 03.06, 05.09, 07.03, 07.05, 08.02, 08.06,
-09.01, 11.04, 11.05, 12.04, 12.09, 12.13, 13.04, 14.14, 15.06.
+09.01, 11.04, 11.05, 11.19, 12.04, 12.09, 12.13, 13.04, 14.14, 15.06.
 
 67 chapters, 122,541 lines, 66 labs, about 416.1 hours. Design review: a price
 service in front of a shared database.
@@ -4984,6 +4988,7 @@ than 1,000 pages while the table still has its history.
 [c12.24]: ../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md
 [c12.25]: ../12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md
 [c12.26]: ../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md
+[c12.27]: ../12-kubernetes-for-machine-learning/27-a-model-release-controller.md
 [c13.01]: ../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md
 [c13.02]: ../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md
 [c13.03]: ../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md

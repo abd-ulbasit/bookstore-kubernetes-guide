@@ -44,14 +44,16 @@ spec:
                 sameModel: {type: boolean}
                 cpu: {type: string, pattern: "^[0-9]+m?$"}
                 paused: {type: boolean}
+                # The creator writes these, so they are bounded: no release
+                # can switch a gate off.
                 margins:
                   type: object
                   required: [accuracy, goldProbability, contains, agreement]
                   properties:
-                    accuracy: {type: integer, minimum: 0, maximum: 1000}
-                    goldProbability: {type: integer, minimum: 0, maximum: 1000}
-                    contains: {type: integer, minimum: 0, maximum: 1000}
-                    agreement: {type: integer, minimum: 0, maximum: 1000}
+                    accuracy: {type: integer, minimum: 0, maximum: 100}
+                    goldProbability: {type: integer, minimum: 0, maximum: 100}
+                    contains: {type: integer, minimum: 0, maximum: 100}
+                    agreement: {type: integer, minimum: 900, maximum: 1000}
                 traffic:
                   type: object
                   required: [steps, holdSeconds, deadlineSeconds, minRequests, latencyLimitMs, maxSlowPercent, maxErrorPercent]
@@ -65,12 +67,12 @@ spec:
                         - {rule: "self[size(self) - 1] == 100", message: "the last step is 100"}
                     holdSeconds: {type: integer, minimum: 1, maximum: 86400}
                     deadlineSeconds: {type: integer, minimum: 1, maximum: 86400}
-                    minRequests: {type: integer, minimum: 1}
+                    minRequests: {type: integer, minimum: 20}
                     # A bucket edge of the gateway's histogram, so that slow
                     # requests are counted and never estimated.
                     latencyLimitMs: {type: integer, enum: [500, 1000, 2500, 5000, 10000]}
-                    maxSlowPercent: {type: integer, minimum: 0, maximum: 100}
-                    maxErrorPercent: {type: integer, minimum: 0, maximum: 100}
+                    maxSlowPercent: {type: integer, minimum: 0, maximum: 10}
+                    maxErrorPercent: {type: integer, minimum: 0, maximum: 10}
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true

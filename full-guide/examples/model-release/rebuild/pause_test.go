@@ -24,13 +24,6 @@ func halfway(t *testing.T) *world {
 	return nil
 }
 
-func run(w *world, n int) {
-	for range n {
-		w.step()
-		w.tick()
-	}
-}
-
 func TestPauseHoldsTheWeights(t *testing.T) {
 	w := halfway(t)
 	run(w, 200) // every step is a new controller, so this is also a restart
@@ -71,6 +64,28 @@ func TestPauseBeforeTheFirstStep(t *testing.T) {
 	run(w, 100)
 	if w.weights[Green] != 0 {
 		t.Fatalf("a paused release took traffic: %s", w.outcome())
+	}
+	// Resumed long after the deadline, its copy takes a few rounds to be ready.
+	w.startup = 3
+	w.get("v2").Spec.Paused = false
+	w.settle()
+	if got, want := w.outcome(), "v1=Released/FirstRelease v2=Released weights blue=0 green=100"; got != want {
+		t.Fatalf("after resume: %s", got)
+	}
+}
+
+func TestPauseHoldsTheFirstRelease(t *testing.T) {
+	w := newWorld(t)
+	w.add("v1", "a", 60)
+	w.get("v1").Spec.Paused = true
+	run(w, 100)
+	if w.weights[Blue] != 0 {
+		t.Fatalf("a paused first release took traffic: %s", w.outcome())
+	}
+	w.get("v1").Spec.Paused = false
+	w.settle()
+	if got, want := w.outcome(), "v1=Released/FirstRelease weights blue=100 green=0"; got != want {
+		t.Fatalf("after resume: %s", got)
 	}
 }
 
