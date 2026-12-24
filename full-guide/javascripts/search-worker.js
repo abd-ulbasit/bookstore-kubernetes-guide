@@ -19,6 +19,7 @@ const INDEX = new URL("../pagefind/", self.location.href).href
 
 const PAUSE = 100          // ms without a new letter before a question is asked
 const SHORTEST = 2         // letters
+const FIELD = 28           // letters that the field shows on a phone
 const RECORDS = 30         // sections read for one question
 const SECOND = 0.3         // what further sections of one page add to its first
 const FEW_PAGES = 8        // with fewer than this, take sections that miss some of the words
@@ -280,8 +281,11 @@ function item(page, words, note) {
   return entry.score >= page.score ? [entry, ...sections] : [...sections, entry]
 }
 
-/* The rest of the word being typed, for Material's grey suggestion. */
+/* The rest of the word being typed, for Material's grey suggestion. That is a
+   second text under the field, and it does not scroll with it, so a question
+   that may be wider than the field on a phone gets none. */
 function suggest(question, { words }) {
+  if (question.length > FIELD) return []
   const typed = question.toLowerCase().split(/[\s-]+/)
   const last = typed.pop()
   const whole = last.length > 2 && words.find(word => word.startsWith(last))
