@@ -15,10 +15,20 @@ docs_dir: full-guide
 extra_css:
   - stylesheets/paper-theme.css
   - stylesheets/code-overflow.css
+  - stylesheets/diagrams.css
+
+# The buttons under a drawn diagram. Every diagram is complete without them.
+extra_javascript:
+  - path: javascripts/diagrams.js
+    defer: true
+
+# Puts the drawing of each ```mermaid block into its page. `make diagrams`
+# draws them first (docs/adr/0012-diagrams-drawn-when-the-site-is-built.md).
+hooks:
+  - tools/diagrams/hook.py
 
 theme:
   name: material
-  custom_dir: overrides
   features:
     - navigation.tabs
     - navigation.sections
@@ -64,13 +74,7 @@ plugins:
 markdown_extensions:
   - admonition
   - pymdownx.details
-  - pymdownx.superfences:
-      custom_fences:
-        - name: mermaid
-          class: mermaid
-          # This one escapes the block, so a <br/> in a label reaches Mermaid.
-          # Which Mermaid, and how it loads: overrides/main.html.
-          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.superfences    # ```mermaid blocks go to tools/diagrams/hook.py
   - pymdownx.tabbed:
       alternate_style: true
   - pymdownx.tasklist:

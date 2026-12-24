@@ -20,7 +20,7 @@
 [data-md-color-scheme] {
   --paper-bg: #faf6ee;
   --paper-bar: #f3ecdf;          /* header, tabs, footer */
-  --paper-raise: #f3ecdf;        /* table heads, diagram boxes, search box */
+  --paper-raise: #f3ecdf;        /* table heads, search box */
   --paper-code-bg: #f4eee2;
   --paper-tint: #f3ebda;         /* quotes, marks */
   --paper-line: #e4dac7;
@@ -104,13 +104,6 @@
   --md-code-hl-punctuation-color: var(--paper-muted);
   --md-code-hl-generic-color: var(--paper-muted);
   --md-code-hl-comment-color: var(--paper-code-comment);
-
-  --md-mermaid-node-bg-color: var(--paper-raise);
-  --md-mermaid-node-fg-color: var(--paper-link);
-  --md-mermaid-label-bg-color: var(--paper-bg);
-  --md-mermaid-label-fg-color: var(--paper-text);
-  --md-mermaid-edge-color: var(--paper-muted);
-  --md-mermaid-sequence-actor-line-color: var(--paper-muted);
 
   --md-footer-bg-color: var(--paper-bar);
   --md-footer-bg-color--dark: var(--paper-code-bg);
