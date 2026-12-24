@@ -486,7 +486,7 @@ when `check N` prints `scenario N: fixed`.
 Run GPU inference on Kubernetes, from the device layer and the fleet to
 serving, then the training block at the end.
 
-25 chapters, 62,822 lines, 25 labs, about 204.5 hours.
+26 chapters, 64,870 lines, 26 labs, about 211.3 hours.
 
 - [12.01 Why ML on Kubernetes][c12.01]. The ML workload types, mapped to
   Kubernetes primitives.
@@ -881,13 +881,13 @@ evidence folder, and as none otherwise.
 | S6 Production readiness and recovery | 19 | 48,651 | 19 | 158.0 |
 | S7 Delivery and fleets | 12 | 34,866 | 12 | 111.6 |
 | S8 Extending Kubernetes | 9 | 24,849 | 9 | 80.0 |
-| S9 The GPU inference platform | 25 | 62,822 | 25 | 204.5 |
+| S9 The GPU inference platform | 26 | 64,870 | 26 | 211.3 |
 | S10 Electives | 85 | 141,910 | 59 | 464.5 |
 
-The main route, S0 to S9, is 110 chapters, 242,066 lines and 109 labs: about
-800.6 hours. The electives, S10, are 85 chapters, 141,910 lines and 59 labs:
-about 464.5 hours. The whole guide is 195 chapters, 383,976 lines and 168
-labs: about 1,265.1 hours. A column may not add up to the total beside it,
+The main route, S0 to S9, is 111 chapters, 244,114 lines and 110 labs: about
+807.5 hours. The electives, S10, are 85 chapters, 141,910 lines and 59 labs:
+about 464.5 hours. The whole guide is 196 chapters, 386,024 lines and 169
+labs: about 1,271.9 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
