@@ -4,7 +4,7 @@
 > This chapter teaches the query writer to find the statement that costs the
 > most, read its plan, and fix the query or the schema.
 
-**Estimated time:** the recorded lab run took 456 seconds, plus reading
+**Estimated time:** the recorded lab run took 612 seconds, plus reading
 
 **Tier:** A (containers only, no cluster). Run it only against machines and
 databases you own.
@@ -123,19 +123,16 @@ LAB_KEEP=1 bash full-guide/examples/security-lab/labs/20-03.sh
   (`sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93`).
   The 16 branch is supported until 2028-11-09 ([versioning policy][ver]). The
   client is built with Go 1.26.12 and pgx 5.13.0 and runs in a distroless
-  image. The recording used `gcr.io/distroless/cc-debian12:nonroot`, the
-  Dockerfile now uses `cc-debian13:nonroot`, and the lab was
-  [run again on it][rerun]. Another rerun drew no report query in step 6,
-  which the weights allow in about one run in eight.
-- **Where:** a GitHub-hosted runner with 4 vCPU and about 15 GiB of memory,
-  Docker 29.4.2, in [run 51418891928][run]. The [transcript][transcript]
+  image built on `gcr.io/distroless/cc-debian13:nonroot`.
+- **Where:** a GitHub-hosted runner with 4 vCPU and about 16 GiB of memory,
+  Docker 29.4.2, in [run 51670540682][run]. The [transcript][transcript]
   header speaks of a kind cluster of 0 nodes: no cluster was used.
 - **Memory:** the database container is capped at 1.5 GiB and the client at
   1 GiB. The database's cgroup peak was 1536 MiB, which is the cap, because
   page cache counts toward it. Go build memory was not measured.
 - **Disk:** the script asks for about 5 GB. At the end the data volume was
   1.822 GB, the database 1017 MB, the PostgreSQL image 435 MB and the client
-  image 89.5 MB. The script does not remove the PostgreSQL image or the build
+  image 95.3 MB. The script does not remove the PostgreSQL image or the build
   cache.
 - **Local engine only.** The script refuses a remote Docker engine.
 - **Throwaway settings.** `synchronous_commit` is off, so a crash can lose the
@@ -298,25 +295,25 @@ plan "SELECT b.title, i.qty FROM inventory i JOIN books b ON b.id = 'book-' || t
 
 <!-- gate: output -->
 ```text
- Nested Loop  (cost=0.72..10.50 rows=3 width=17) (actual time=0.266..0.274 rows=3 loops=1)
-   Buffers: shared hit=11 read=4 written=4
+ Nested Loop  (cost=0.72..10.50 rows=3 width=17) (actual time=0.642..0.655 rows=3 loops=1)
+   Buffers: shared hit=11 read=4
 # ...
-   ->  Index Scan using inventory_pkey on inventory i  (cost=0.29..2.54 rows=3 width=8) (actual time=0.006..0.007 rows=3 loops=1)
+   ->  Index Scan using inventory_pkey on inventory i  (cost=0.29..2.54 rows=3 width=8) (actual time=0.007..0.010 rows=3 loops=1)
          Index Cond: (book_no <= 3)
          Buffers: shared hit=3
-   ->  Index Scan using books_pkey on books b  (cost=0.43..2.65 rows=1 width=26) (actual time=0.085..0.085 rows=1 loops=3)
+   ->  Index Scan using books_pkey on books b  (cost=0.43..2.65 rows=1 width=26) (actual time=0.210..0.210 rows=1 loops=3)
          Index Cond: (id = ('book-'::text || to_char(i.book_no, 'FM0000000'::text)))
-         Buffers: shared hit=8 read=4 written=4
+         Buffers: shared hit=8 read=4
 # ...
- Execution Time: 0.316 ms
+ Execution Time: 0.716 ms
 ```
 
 1. Start at a deepest node. The Index Scan on `inventory_pkey` returns
    `rows=3` against an estimate of `rows=3`, so the guess was right.
 2. Read the inner side, the Index Scan on `books_pkey`. It shows `loops=3`: it
    ran once for each inventory row.
-3. Multiply by the loops. Each run returned one row in 0.085 ms, so three rows
-   in about 0.26 ms.
+3. Multiply by the loops. Each run returned one row in 0.210 ms, so three rows
+   in about 0.63 ms.
 4. Read the top node last. Its `shared hit=11 read=4` is the sum of its
    children: `hit=3` from the outer scan, `hit=8 read=4` from the inner.
 
@@ -342,11 +339,11 @@ sql app "SELECT total_cents FROM orders WHERE id = 1"
 # ...
          101
 # ...
- Update on orders (actual time=0.092..0.093 rows=0 loops=1)
-   ->  Index Scan using orders_pkey on orders (actual time=0.032..0.033 rows=1 loops=1)
+ Update on orders (actual time=0.114..0.114 rows=0 loops=1)
+   ->  Index Scan using orders_pkey on orders (actual time=0.040..0.041 rows=1 loops=1)
          Index Cond: (id = 1)
- Planning Time: 0.303 ms
- Execution Time: 0.160 ms
+ Planning Time: 0.419 ms
+ Execution Time: 0.198 ms
 # ...
  total_cents 
 # ...
@@ -365,13 +362,13 @@ sql postgres "SELECT last_value FROM orders_id_seq"
 
 <!-- gate: output -->
 ```text
- Update on orders (actual time=0.059..0.060 rows=0 loops=1)
+ Update on orders (actual time=0.069..0.070 rows=0 loops=1)
    Buffers: shared hit=9
-   ->  Index Scan using orders_pkey on orders (actual time=0.033..0.033 rows=1 loops=1)
+   ->  Index Scan using orders_pkey on orders (actual time=0.041..0.041 rows=1 loops=1)
          Index Cond: (id = 1)
          Buffers: shared hit=7
 # ...
- Execution Time: 0.133 ms
+ Execution Time: 0.148 ms
 # ...
  total_cents 
 # ...
@@ -381,10 +378,10 @@ sql postgres "SELECT last_value FROM orders_id_seq"
 # ...
     5000000
 # ...
- Insert on orders (actual time=0.214..0.215 rows=0 loops=1)
-   ->  Result (actual time=0.058..0.058 rows=1 loops=1)
- Planning Time: 0.051 ms
- Execution Time: 0.245 ms
+ Insert on orders (actual time=0.292..0.292 rows=0 loops=1)
+   ->  Result (actual time=0.076..0.076 rows=1 loops=1)
+ Planning Time: 0.060 ms
+ Execution Time: 0.417 ms
 # ...
  last_value 
 # ...
@@ -399,9 +396,10 @@ table.
 
 ### Step 4: find the costly statement by total time
 
-The lab resets the statistics, then runs three statements together for 20
-seconds with pgbench: a book by key very often, a customer's order count often
-and a report rarely. `pg_stat_statements` records calls and timings for each.
+The lab resets the statistics, then runs three statements for 20 seconds with
+pgbench. Four clients mix a book by key, very often, with a customer's order
+count, often: weights 5000 and 60. A fifth client runs a report exactly twice
+in that time. `pg_stat_statements` records calls and timings for each.
 It needs the preload from step 1, which takes a restart to add, and a `CREATE
 EXTENSION` in the database ([pg_stat_statements][pgss]).
 
@@ -415,25 +413,25 @@ sql plan_reader "SELECT calls, round(total_exec_time) AS total_ms, round(mean_ex
 
 <!-- gate: output -->
 ```text
- calls | total_ms | mean_ms | max_ms |                             query                              
--------+----------+---------+--------+----------------------------------------------------------------
-     4 |    36968 | 9241.89 |  11508 | SELECT status, count(DISTINCT customer_id), sum(total_cents) F
-   106 |    39181 |  369.63 |    561 | SELECT count(*) FROM orders WHERE customer_id = $1
-  9954 |     3820 |    0.38 |    210 | SELECT title FROM books WHERE id = $1 || lpad($2::text, $3, $4
+ calls | total_ms | mean_ms  | max_ms |                             query                              
+-------+----------+----------+--------+----------------------------------------------------------------
+     2 |    21986 | 10992.81 |  11519 | SELECT status, count(DISTINCT customer_id), sum(total_cents) F
+   145 |    69749 |   481.03 |    699 | SELECT count(*) FROM orders WHERE customer_id = $1
+ 11615 |     7080 |     0.61 |    125 | SELECT title FROM books WHERE id = $1 || lpad($2::text, $3, $4
 (3 rows)
 
- calls | total_ms | mean_ms | max_ms |                             query                              
--------+----------+---------+--------+----------------------------------------------------------------
-   106 |    39181 |  369.63 |    561 | SELECT count(*) FROM orders WHERE customer_id = $1
-     4 |    36968 | 9241.89 |  11508 | SELECT status, count(DISTINCT customer_id), sum(total_cents) F
-  9954 |     3820 |    0.38 |    210 | SELECT title FROM books WHERE id = $1 || lpad($2::text, $3, $4
+ calls | total_ms | mean_ms  | max_ms |                             query                              
+-------+----------+----------+--------+----------------------------------------------------------------
+   145 |    69749 |   481.03 |    699 | SELECT count(*) FROM orders WHERE customer_id = $1
+     2 |    21986 | 10992.81 |  11519 | SELECT status, count(DISTINCT customer_id), sum(total_cents) F
+ 11615 |     7080 |     0.61 |    125 | SELECT title FROM books WHERE id = $1 || lpad($2::text, $3, $4
 (3 rows)
 ```
 
-- By `max_exec_time` the report comes first: 4 calls, the slowest 11508 ms.
-- By `total_exec_time` the customer count comes first: 106 calls, 39181 ms in
-  total against 36968 ms for the report.
-- The book lookup is last in both, at 0.38 ms a call, but it ran 9954 times.
+- By `max_exec_time` the report comes first: 2 calls, the slowest 11519 ms.
+- By `total_exec_time` the customer count comes first: 145 calls, 69749 ms in
+  total against 21986 ms for the report.
+- The book lookup is last in both, at 0.61 ms a call, but it ran 11615 times.
 
 Start with total time, because that is what the database spent. The query text
 shows `$1` and not the value. Step 14 shows where that stops being true.
@@ -459,33 +457,33 @@ spread "SELECT id, title, author, isbn FROM books ORDER BY id LIMIT 50 OFFSET 19
 
 <!-- gate: output -->
 ```text
- Limit  (cost=0.43..1.90 rows=50 width=49) (actual time=0.029..0.036 rows=50 loops=1)
-   Buffers: shared hit=4
+ Limit  (cost=0.43..1.90 rows=50 width=49) (actual time=0.041..0.049 rows=50 loops=1)
+   Buffers: shared hit=2 read=2
 # ...
-   ->  Index Scan using books_pkey on books  (cost=0.43..58979.83 rows=2000000 width=49) (actual time=0.027..0.032 rows=50 loops=1)
-         Buffers: shared hit=4
+   ->  Index Scan using books_pkey on books  (cost=0.43..58979.83 rows=2000000 width=49) (actual time=0.040..0.045 rows=50 loops=1)
+         Buffers: shared hit=2 read=2
 # ...
- Execution Time: 0.057 ms
+ Execution Time: 0.082 ms
 # ...
- Limit  (cost=56030.86..56032.33 rows=50 width=49) (actual time=390.233..390.240 rows=50 loops=1)
-   Buffers: shared hit=1778 read=24979 written=18784
+ Limit  (cost=56030.86..56032.33 rows=50 width=49) (actual time=471.499..471.507 rows=50 loops=1)
+   Buffers: shared hit=872 read=25885 written=18328
 # ...
-   ->  Index Scan using books_pkey on books  (cost=0.43..58979.83 rows=2000000 width=49) (actual time=0.032..332.588 rows=1900050 loops=1)
-         Buffers: shared hit=1778 read=24979 written=18784
+   ->  Index Scan using books_pkey on books  (cost=0.43..58979.83 rows=2000000 width=49) (actual time=0.024..408.502 rows=1900050 loops=1)
+         Buffers: shared hit=872 read=25885 written=18328
 # ...
- Execution Time: 390.275 ms
+ Execution Time: 471.548 ms
 # ...
-execution time, 3 runs: min 0.048 ms, median 0.050 ms, max 0.055 ms
-execution time, 3 runs: min 102.992 ms, median 103.478 ms, max 105.120 ms
+execution time, 3 runs: min 0.052 ms, median 0.053 ms, max 0.053 ms
+execution time, 3 runs: min 133.489 ms, median 134.074 ms, max 135.384 ms
 ```
 
-Page 1 takes 0.050 ms at the median and the deep page 103.478 ms, about 2000
+Page 1 takes 0.053 ms at the median and the deep page 134.074 ms, about 2500
 times as long. The deep plan's Index Scan shows `rows=1900050`: the server
 produces 1,900,050 rows, discards 1,900,000 and returns 50. The Limit node
 says `rows=50` and hides that. Rows skipped by OFFSET are still computed
 ([LIMIT and OFFSET][limit]).
 
-The single `plan` run of the deep page took 390.275 ms, and it read 24979
+The single `plan` run of the deep page took 471.548 ms, and it read 25885
 pages from outside shared buffers. `spread` comes after a warm-up and leaves
 out per-node timing, so compare its figures with each other.
 
@@ -500,18 +498,18 @@ spread "SELECT id, title, author, isbn FROM books WHERE id > 'book-1900000' ORDE
 
 <!-- gate: output -->
 ```text
- Limit  (cost=0.43..2.03 rows=50 width=49) (actual time=0.030..0.037 rows=50 loops=1)
+ Limit  (cost=0.43..2.03 rows=50 width=49) (actual time=0.031..0.040 rows=50 loops=1)
    Buffers: shared hit=4
-   ->  Index Scan using books_pkey on books  (cost=0.43..2579.50 rows=80564 width=49) (actual time=0.029..0.032 rows=50 loops=1)
+   ->  Index Scan using books_pkey on books  (cost=0.43..3201.32 rows=100011 width=49) (actual time=0.030..0.035 rows=50 loops=1)
          Index Cond: (id > 'book-1900000'::text)
          Buffers: shared hit=4
 # ...
- Execution Time: 0.058 ms
+ Execution Time: 0.064 ms
 # ...
-execution time, 3 runs: min 0.054 ms, median 0.055 ms, max 0.061 ms
+execution time, 3 runs: min 0.058 ms, median 0.065 ms, max 0.066 ms
 ```
 
-The cursor touches 4 buffers and its median is 0.055 ms. It gives up two
+The cursor touches 4 buffers and its median is 0.065 ms. It gives up two
 things:
 
 - It cannot jump to page N. The client needs the last key of the page before.
@@ -532,17 +530,17 @@ client plans -dsn "$DSN" page
 --- PASS: TestSpread (0.00s)
 --- PASS: TestQuantile (0.00s)
 --- PASS: TestKeysetReturnsTheSamePageAsOffset (0.03s)
---- PASS: TestDeleteBetweenPages (0.02s)
+--- PASS: TestDeleteBetweenPages (0.03s)
 --- PASS: TestBusyPoolFailsAFastQuery (0.12s)
---- PASS: TestLoadSeparatePoolKeepsLookupsAlive (2.05s)
+--- PASS: TestLoadSeparatePoolKeepsLookupsAlive (2.07s)
 PASS
-page 1, OFFSET 0                   first id book-0000001  min 300µs  median 310µs  max 340µs
-deep page, OFFSET 1900000          first id book-1900001  min 88.39ms  median 88.41ms  max 89.94ms
-deep page, cursor book-1900000     first id book-1900001  min 340µs  median 380µs  max 390µs
+page 1, OFFSET 0                   first id book-0000001  min 420µs  median 430µs  max 490µs
+deep page, OFFSET 1900000          first id book-1900001  min 114.54ms  median 114.62ms  max 115.33ms
+deep page, cursor book-1900000     first id book-1900001  min 460µs  median 580µs  max 600µs
 ```
 
-The medians are 310 µs for page 1, 88.41 ms for the deep OFFSET page and
-380 µs for the cursor. `TestKeysetReturnsTheSamePageAsOffset` checks that both
+The medians are 430 µs for page 1, 114.62 ms for the deep OFFSET page and
+580 µs for the cursor. `TestKeysetReturnsTheSamePageAsOffset` checks that both
 forms return the same page. `TestDeleteBetweenPages` deletes a row on page 1
 between two requests: OFFSET then skips `b011`, and the cursor does not.
 
@@ -562,26 +560,26 @@ spread "$LATEST"
 
 <!-- gate: output -->
 ```text
- Limit  (cost=136731.04..136731.09 rows=20 width=20) (actual time=252.280..252.283 rows=20 loops=1)
-   Buffers: shared hit=3961 read=57771
+ Limit  (cost=136731.04..136731.09 rows=20 width=20) (actual time=296.041..296.045 rows=20 loops=1)
+   Buffers: shared hit=4002 read=57730
 # ...
-   ->  Sort  (cost=136731.04..136731.16 rows=49 width=20) (actual time=252.277..252.279 rows=20 loops=1)
+   ->  Sort  (cost=136731.04..136731.16 rows=49 width=20) (actual time=296.039..296.041 rows=20 loops=1)
          Sort Key: created_at DESC
          Sort Method: top-N heapsort  Memory: 27kB
-         Buffers: shared hit=3961 read=57771
+         Buffers: shared hit=4002 read=57730
 # ...
-         ->  Seq Scan on orders  (cost=0.00..136729.73 rows=49 width=20) (actual time=1.134..252.203 rows=47 loops=1)
+         ->  Seq Scan on orders  (cost=0.00..136729.73 rows=49 width=20) (actual time=5.540..295.967 rows=47 loops=1)
                Filter: ((customer_id = 1234) AND (status = 'paid'::text))
                Rows Removed by Filter: 4999953
-               Buffers: shared hit=3958 read=57771
+               Buffers: shared hit=3999 read=57730
 # ...
- Execution Time: 252.338 ms
+ Execution Time: 296.100 ms
 # ...
-execution time, 3 runs: min 244.184 ms, median 245.689 ms, max 249.810 ms
+execution time, 3 runs: min 287.941 ms, median 288.581 ms, max 289.333 ms
 ```
 
 The sequential scan reads every row, keeps 47 and removes 4999953, and a top-N
-sort picks 20. The median is 245.689 ms. The sort is cheap. The scan is the
+sort picks 20. The median is 288.581 ms. The sort is cheap. The scan is the
 cost.
 
 First try an index that starts with the sort column. Predict whether the plan
@@ -595,20 +593,20 @@ spread "$LATEST"
 
 <!-- gate: output -->
 ```text
- Limit  (cost=0.43..23950.27 rows=20 width=20) (actual time=3.364..42.641 rows=20 loops=1)
+ Limit  (cost=0.43..23950.47 rows=20 width=20) (actual time=4.389..50.719 rows=20 loops=1)
    Buffers: shared hit=21 read=8595 written=23
 # ...
-   ->  Index Scan Backward using orders_created_customer on orders  (cost=0.43..58677.53 rows=49 width=20) (actual time=3.362..42.627 rows=20 loops=1)
+   ->  Index Scan Backward using orders_created_customer on orders  (cost=0.43..58678.02 rows=49 width=20) (actual time=4.388..50.708 rows=20 loops=1)
          Index Cond: (customer_id = 1234)
          Filter: (status = 'paid'::text)
          Buffers: shared hit=21 read=8595 written=23
 # ...
- Execution Time: 42.673 ms
+ Execution Time: 50.763 ms
 # ...
-execution time, 3 runs: min 20.099 ms, median 22.348 ms, max 22.679 ms
+execution time, 3 runs: min 24.166 ms, median 24.386 ms, max 24.745 ms
 ```
 
-The median fell to 22.348 ms, and that is still poor. The scan walks the index
+The median fell to 24.386 ms, and that is still poor. The scan walks the index
 in `created_at` order and checks `customer_id` inside the index as it goes. It
 cannot jump to the customer's entries, because `customer_id` is not the leading
 column. `status` is not in the index at all, so it is checked on the row. The
@@ -624,21 +622,21 @@ spread "$LATEST"
 
 <!-- gate: output -->
 ```text
- Limit  (cost=0.43..23.28 rows=20 width=20) (actual time=0.030..0.102 rows=20 loops=1)
+ Limit  (cost=0.43..23.28 rows=20 width=20) (actual time=0.035..0.107 rows=20 loops=1)
    Buffers: shared hit=20 read=3
 # ...
-   ->  Index Scan using orders_customer_status_created on orders  (cost=0.43..56.41 rows=49 width=20) (actual time=0.028..0.099 rows=20 loops=1)
+   ->  Index Scan using orders_customer_status_created on orders  (cost=0.43..56.41 rows=49 width=20) (actual time=0.034..0.104 rows=20 loops=1)
          Index Cond: ((customer_id = 1234) AND (status = 'paid'::text))
          Buffers: shared hit=20 read=3
 # ...
- Execution Time: 0.122 ms
+ Execution Time: 0.137 ms
 # ...
-execution time, 3 runs: min 0.098 ms, median 0.102 ms, max 0.103 ms
+execution time, 3 runs: min 0.115 ms, median 0.125 ms, max 0.127 ms
 ```
 
 There is no Sort node. Both conditions are in the Index Cond, the entries are
 already in `created_at` order, and the scan stops after 20 rows. It touches 23
-buffers, and the median is 0.102 ms.
+buffers, and the median is 0.125 ms.
 
 ### Step 7: partial and covering indexes
 
@@ -664,26 +662,26 @@ spread "$PENDING"
 
 <!-- gate: output -->
 ```text
- Limit  (cost=101086.23..101086.35 rows=50 width=20) (actual time=317.341..317.347 rows=50 loops=1)
-   Buffers: shared hit=50 read=74586 written=17
+ Limit  (cost=104320.28..104320.40 rows=50 width=20) (actual time=374.775..374.782 rows=50 loops=1)
+   Buffers: shared hit=21 read=74615 written=18
 # ...
-   ->  Sort  (cost=101086.23..101200.40 rows=45667 width=20) (actual time=317.339..317.341 rows=50 loops=1)
+   ->  Sort  (cost=104320.28..104449.03 rows=51500 width=20) (actual time=374.773..374.776 rows=50 loops=1)
          Sort Key: created_at
          Sort Method: top-N heapsort  Memory: 28kB
-         Buffers: shared hit=50 read=74586 written=17
+         Buffers: shared hit=21 read=74615 written=18
 # ...
-         ->  Bitmap Heap Scan on orders  (cost=64777.55..99569.20 rows=45667 width=20) (actual time=154.052..312.720 rows=50000 loops=1)
+         ->  Bitmap Heap Scan on orders  (cost=64779.01..102609.49 rows=51500 width=20) (actual time=202.065..369.222 rows=50000 loops=1)
                Recheck Cond: (status = 'pending'::text)
                Heap Blocks: exact=50000
-               Buffers: shared hit=47 read=74586 written=17
+               Buffers: shared hit=18 read=74615 written=18
 # ...
-               ->  Bitmap Index Scan on orders_customer_status_created  (cost=0.00..64766.13 rows=45667 width=0) (actual time=147.664..147.665 rows=50000 loops=1)
+               ->  Bitmap Index Scan on orders_customer_status_created  (cost=0.00..64766.13 rows=51500 width=0) (actual time=193.936..193.936 rows=50000 loops=1)
                      Index Cond: (status = 'pending'::text)
                      Buffers: shared hit=2 read=24631
 # ...
- Execution Time: 317.577 ms
+ Execution Time: 375.019 ms
 # ...
-execution time, 3 runs: min 297.220 ms, median 299.436 ms, max 300.703 ms
+execution time, 3 runs: min 376.128 ms, median 381.432 ms, max 383.956 ms
           indexrelname          |  size   
 --------------------------------+---------
  orders_customer_status_created | 194 MB
@@ -691,21 +689,21 @@ execution time, 3 runs: min 297.220 ms, median 299.436 ms, max 300.703 ms
  orders_pkey                    | 107 MB
  orders_pending_created         | 1112 kB
 # ...
- Limit  (cost=0.29..1.81 rows=50 width=20) (actual time=0.235..0.444 rows=50 loops=1)
+ Limit  (cost=0.29..1.80 rows=50 width=20) (actual time=0.230..0.496 rows=50 loops=1)
    Buffers: shared read=52
 # ...
-   ->  Index Scan using orders_pending_created on orders  (cost=0.29..1389.09 rows=45667 width=20) (actual time=0.234..0.433 rows=50 loops=1)
+   ->  Index Scan using orders_pending_created on orders  (cost=0.29..1554.29 rows=51500 width=20) (actual time=0.229..0.491 rows=50 loops=1)
          Buffers: shared read=52
 # ...
- Execution Time: 0.466 ms
+ Execution Time: 0.523 ms
 # ...
-execution time, 3 runs: min 0.073 ms, median 0.080 ms, max 0.086 ms
+execution time, 3 runs: min 0.083 ms, median 0.083 ms, max 0.090 ms
 ```
 
 Before the new index, the planner used the step 6 index with `status` as its
-second column, read 50000 rows from the table and sorted them: 299.436 ms at
+second column, read 50000 rows from the table and sorted them: 381.432 ms at
 the median. The partial index is 1112 kB and the full one 153 MB. With the
-partial index the scan stops after 50 rows, at 0.080 ms.
+partial index the scan stops after 50 rows, at 0.083 ms.
 
 A partial index is used only when the query's WHERE implies the index's
 condition. PostgreSQL recognizes simple inequality implications. Otherwise the
@@ -731,39 +729,39 @@ spread "$TOTAL"
 
 <!-- gate: output -->
 ```text
- Aggregate  (cost=57966.13..57966.14 rows=1 width=16) (actual time=235.574..235.576 rows=1 loops=1)
-   Buffers: shared hit=178 read=62045
+ Aggregate  (cost=57966.13..57966.14 rows=1 width=16) (actual time=318.100..318.101 rows=1 loops=1)
+   Buffers: shared hit=52 read=62171
 # ...
-   ->  Bitmap Heap Scan on orders  (cost=1294.53..57476.13 rows=98000 width=4) (actual time=20.660..229.754 rows=100060 loops=1)
+   ->  Bitmap Heap Scan on orders  (cost=1294.53..57476.13 rows=98000 width=4) (actual time=26.327..310.779 rows=100060 loops=1)
          Recheck Cond: (customer_id = 42)
          Heap Blocks: exact=61728
-         Buffers: shared hit=178 read=62045
+         Buffers: shared hit=52 read=62171
 # ...
-         ->  Bitmap Index Scan on orders_customer_status_created  (cost=0.00..1270.03 rows=98000 width=0) (actual time=12.093..12.094 rows=100060 loops=1)
+         ->  Bitmap Index Scan on orders_customer_status_created  (cost=0.00..1270.03 rows=98000 width=0) (actual time=15.322..15.322 rows=100060 loops=1)
                Index Cond: (customer_id = 42)
                Buffers: shared read=495
 # ...
- Execution Time: 236.028 ms
+ Execution Time: 318.541 ms
 # ...
-execution time, 3 runs: min 230.956 ms, median 234.891 ms, max 239.779 ms
+execution time, 3 runs: min 275.995 ms, median 278.352 ms, max 279.012 ms
 # ...
- Aggregate  (cost=2504.63..2504.64 rows=1 width=16) (actual time=11.973..11.974 rows=1 loops=1)
-   Buffers: shared hit=3 read=277 written=208
+ Aggregate  (cost=2504.63..2504.64 rows=1 width=16) (actual time=13.757..13.758 rows=1 loops=1)
+   Buffers: shared hit=3 read=277
 # ...
-   ->  Index Only Scan using orders_customer_total on orders  (cost=0.43..2014.63 rows=98000 width=4) (actual time=0.048..7.827 rows=100060 loops=1)
+   ->  Index Only Scan using orders_customer_total on orders  (cost=0.43..2014.63 rows=98000 width=4) (actual time=0.047..9.061 rows=100060 loops=1)
          Index Cond: (customer_id = 42)
          Heap Fetches: 4
-         Buffers: shared hit=3 read=277 written=208
+         Buffers: shared hit=3 read=277
 # ...
- Execution Time: 12.060 ms
+ Execution Time: 13.830 ms
 # ...
-execution time, 3 runs: min 5.821 ms, median 5.890 ms, max 5.890 ms
+execution time, 3 runs: min 7.954 ms, median 8.012 ms, max 8.069 ms
 ```
 
 The first plan finds the rows through an index, then visits 61728 table pages to
 fetch `total_cents`. With the column included, the plan is an
-Index Only Scan with `Heap Fetches: 4`, and the median falls from 234.891 ms
-to 5.890 ms. An index-only scan can skip the table only for pages that the
+Index Only Scan with `Heap Fetches: 4`, and the median falls from 278.352 ms
+to 8.012 ms. An index-only scan can skip the table only for pages that the
 visibility map marks all-visible ([index-only scans][ios]).
 
 ### Step 8: what the indexes cost on write
@@ -782,30 +780,30 @@ sql postgres "ALTER TABLE orders RESET (autovacuum_enabled)"
 
 <!-- gate: output -->
 ```text
- Aggregate  (cost=3856.86..3856.87 rows=1 width=16) (actual time=2620.222..2620.223 rows=1 loops=1)
-   Buffers: shared hit=272 read=63326 dirtied=63114 written=62553
-   I/O Timings: shared read=75.929 write=155.110
-   ->  Index Only Scan using orders_customer_total on orders  (cost=0.43..3356.27 rows=100118 width=4) (actual time=0.047..2616.027 rows=100060 loops=1)
+ Aggregate  (cost=3856.86..3856.87 rows=1 width=16) (actual time=777.765..777.766 rows=1 loops=1)
+   Buffers: shared hit=273 read=63325 dirtied=63113 written=62452
+   I/O Timings: shared read=93.392 write=171.276
+   ->  Index Only Scan using orders_customer_total on orders  (cost=0.43..3356.27 rows=100118 width=4) (actual time=0.048..772.973 rows=100060 loops=1)
          Index Cond: (customer_id = 42)
          Heap Fetches: 200119
-         Buffers: shared hit=272 read=63326 dirtied=63114 written=62553
-         I/O Timings: shared read=75.929 write=155.110
+         Buffers: shared hit=273 read=63325 dirtied=63113 written=62452
+         I/O Timings: shared read=93.392 write=171.276
 # ...
- Execution Time: 2620.292 ms
+ Execution Time: 777.845 ms
 # ...
- Aggregate  (cost=2507.93..2507.94 rows=1 width=16) (actual time=11.265..11.266 rows=1 loops=1)
-   Buffers: shared hit=264
+ Aggregate  (cost=2507.93..2507.94 rows=1 width=16) (actual time=12.892..12.893 rows=1 loops=1)
+   Buffers: shared hit=263 read=1
 # ...
-   ->  Index Only Scan using orders_customer_total on orders  (cost=0.43..2017.93 rows=98000 width=4) (actual time=0.027..7.146 rows=100060 loops=1)
+   ->  Index Only Scan using orders_customer_total on orders  (cost=0.43..2017.93 rows=98000 width=4) (actual time=0.031..8.215 rows=100060 loops=1)
          Index Cond: (customer_id = 42)
          Heap Fetches: 0
-         Buffers: shared hit=264
+         Buffers: shared hit=263 read=1
 # ...
- Execution Time: 11.329 ms
+ Execution Time: 12.990 ms
 ```
 
 Right after the update the scan made 200119 heap fetches, because the changed
-pages were no longer marked all-visible. After VACUUM it made 0. The 2620 ms
+pages were no longer marked all-visible. After VACUUM it made 0. The 778 ms
 of the first plan is one run that also dirtied and wrote over 60000 pages, so
 read the heap fetches and not the clock.
 
@@ -856,22 +854,22 @@ sql postgres "SELECT relname, n_tup_upd AS updates, n_tup_hot_upd AS hot_updates
 
 <!-- gate: output -->
 ```text
-orders_plain run 1: 206 bytes of WAL per transaction, 3 full-page images, 16724 tps
-orders_plain run 2: 206 bytes of WAL per transaction, 3 full-page images, 16573 tps
-orders_plain run 3: 206 bytes of WAL per transaction, 4 full-page images, 16557 tps
-orders_indexed run 1: 1810 bytes of WAL per transaction, 7514 full-page images, 16072 tps
-orders_indexed run 2: 1919 bytes of WAL per transaction, 7554 full-page images, 16110 tps
-orders_indexed run 3: 2321 bytes of WAL per transaction, 8060 full-page images, 15797 tps
-orders_plain run 1: 3143 bytes of WAL per transaction, 14590 full-page images, 15474 tps
-orders_plain run 2: 2692 bytes of WAL per transaction, 12479 full-page images, 16034 tps
-orders_plain run 3: 2679 bytes of WAL per transaction, 12396 full-page images, 16186 tps
-orders_indexed run 1: 5066 bytes of WAL per transaction, 27351 full-page images, 13743 tps
-orders_indexed run 2: 5030 bytes of WAL per transaction, 29296 full-page images, 15295 tps
-orders_indexed run 3: 5073 bytes of WAL per transaction, 29663 full-page images, 15382 tps
+orders_plain run 1: 206 bytes of WAL per transaction, 3 full-page images, 10556 tps
+orders_plain run 2: 206 bytes of WAL per transaction, 3 full-page images, 10663 tps
+orders_plain run 3: 206 bytes of WAL per transaction, 4 full-page images, 10615 tps
+orders_indexed run 1: 1809 bytes of WAL per transaction, 7512 full-page images, 10191 tps
+orders_indexed run 2: 1922 bytes of WAL per transaction, 7555 full-page images, 10214 tps
+orders_indexed run 3: 2324 bytes of WAL per transaction, 8102 full-page images, 10101 tps
+orders_plain run 1: 3141 bytes of WAL per transaction, 14583 full-page images, 8943 tps
+orders_plain run 2: 2701 bytes of WAL per transaction, 12523 full-page images, 10268 tps
+orders_plain run 3: 2682 bytes of WAL per transaction, 12408 full-page images, 10169 tps
+orders_indexed run 1: 5066 bytes of WAL per transaction, 27376 full-page images, 7799 tps
+orders_indexed run 2: 5026 bytes of WAL per transaction, 29287 full-page images, 9879 tps
+orders_indexed run 3: 5071 bytes of WAL per transaction, 29631 full-page images, 9801 tps
     relname     | updates | hot_updates | indexes 
 ----------------+---------+-------------+---------
  orders_indexed |  120000 |           0 | 146 MB
- orders_plain   |  120000 |      107066 | 24 MB
+ orders_plain   |  120000 |      107117 | 24 MB
 (2 rows)
 ```
 
@@ -886,26 +884,26 @@ write_cost orders_indexed "$UPDATE" between
 
 <!-- gate: output -->
 ```text
-orders_plain run 1: 206 bytes of WAL per transaction, 1 full-page images, 16428 tps
-orders_plain run 2: 206 bytes of WAL per transaction, 0 full-page images, 16653 tps
-orders_plain run 3: 206 bytes of WAL per transaction, 0 full-page images, 16504 tps
-orders_indexed run 1: 435 bytes of WAL per transaction, 158 full-page images, 16071 tps
-orders_indexed run 2: 417 bytes of WAL per transaction, 1 full-page images, 16054 tps
-orders_indexed run 3: 417 bytes of WAL per transaction, 0 full-page images, 16114 tps
-orders_plain run 1: 499 bytes of WAL per transaction, 1585 full-page images, 15948 tps
-orders_plain run 2: 229 bytes of WAL per transaction, 191 full-page images, 16123 tps
-orders_plain run 3: 191 bytes of WAL per transaction, 19 full-page images, 16163 tps
-orders_indexed run 1: 519 bytes of WAL per transaction, 626 full-page images, 15506 tps
-orders_indexed run 2: 408 bytes of WAL per transaction, 20 full-page images, 15458 tps
-orders_indexed run 3: 402 bytes of WAL per transaction, 4 full-page images, 15397 tps
+orders_plain run 1: 206 bytes of WAL per transaction, 1 full-page images, 10571 tps
+orders_plain run 2: 206 bytes of WAL per transaction, 0 full-page images, 10704 tps
+orders_plain run 3: 206 bytes of WAL per transaction, 0 full-page images, 10533 tps
+orders_indexed run 1: 435 bytes of WAL per transaction, 156 full-page images, 10296 tps
+orders_indexed run 2: 417 bytes of WAL per transaction, 4 full-page images, 10253 tps
+orders_indexed run 3: 417 bytes of WAL per transaction, 3 full-page images, 10274 tps
+orders_plain run 1: 480 bytes of WAL per transaction, 1487 full-page images, 10297 tps
+orders_plain run 2: 236 bytes of WAL per transaction, 221 full-page images, 10180 tps
+orders_plain run 3: 190 bytes of WAL per transaction, 13 full-page images, 10273 tps
+orders_indexed run 1: 527 bytes of WAL per transaction, 670 full-page images, 9678 tps
+orders_indexed run 2: 407 bytes of WAL per transaction, 16 full-page images, 9989 tps
+orders_indexed run 3: 400 bytes of WAL per transaction, 2 full-page images, 9813 tps
 ```
 
 | WAL bytes per transaction | `orders_plain` | `orders_indexed` |
 |---|---|---|
-| INSERT, right after a checkpoint | 206 | 1810 to 2321 |
-| UPDATE, right after a checkpoint | 2679 to 3143 | 5030 to 5073 |
+| INSERT, right after a checkpoint | 206 | 1809 to 2324 |
+| UPDATE, right after a checkpoint | 2682 to 3141 | 5026 to 5071 |
 | INSERT, between checkpoints | 206 | 417 to 435 |
-| UPDATE, between checkpoints | 191 to 499 | 402 to 519 |
+| UPDATE, between checkpoints | 190 to 480 | 400 to 527 |
 
 The first series starts each run right after a CHECKPOINT. The first change to
 a page after a checkpoint writes the whole page to WAL
@@ -916,7 +914,7 @@ twice the plain one, not nine to eleven times. The plain UPDATE was still
 falling at the third run, as fewer pages were left to image.
 
 The rate figures move from run to run, so treat the WAL figures as the result.
-In the first series the plain table made 107066 of its 120000 updates as
+In the first series the plain table made 107117 of its 120000 updates as
 heap-only tuple (HOT) updates, and the indexed table made none. A HOT update
 puts the new version on the same page and adds no index entries. It needs free
 room on the page and no change to a column that an index refers to
@@ -949,51 +947,51 @@ spread "$JOIN"
 
 <!-- gate: output -->
 ```text
- Aggregate  (cost=10224.84..10224.85 rows=1 width=8) (actual time=16669.364..16669.366 rows=1 loops=1)
+ Aggregate  (cost=10224.84..10224.85 rows=1 width=8) (actual time=22062.768..22062.770 rows=1 loops=1)
    Buffers: shared hit=2675337
-   ->  Nested Loop  (cost=0.00..10224.84 rows=1 width=0) (actual time=23.494..16668.227 rows=2000 loops=1)
+   ->  Nested Loop  (cost=0.00..10224.84 rows=1 width=0) (actual time=32.040..22061.799 rows=2000 loops=1)
          Join Filter: (s.order_no = c.order_no)
          Rows Removed by Join Filter: 3998000
          Buffers: shared hit=2675337
-         ->  Seq Scan on shipments s  (cost=0.00..5112.41 rows=1 width=4) (actual time=11.825..12.431 rows=2000 loops=1)
+         ->  Seq Scan on shipments s  (cost=0.00..5112.41 rows=1 width=4) (actual time=16.117..16.688 rows=2000 loops=1)
                Filter: (batch = 31)
                Rows Removed by Filter: 300000
                Buffers: shared hit=1337
-         ->  Seq Scan on scans c  (cost=0.00..5112.41 rows=1 width=4) (actual time=8.135..8.245 rows=2000 loops=2000)
+         ->  Seq Scan on scans c  (cost=0.00..5112.41 rows=1 width=4) (actual time=10.805..10.931 rows=2000 loops=2000)
                Filter: (batch = 31)
                Rows Removed by Filter: 300000
                Buffers: shared hit=2674000
 # ...
- Execution Time: 16669.465 ms
+ Execution Time: 22062.883 ms
 # ...
-execution time, 3 runs: min 16253.560 ms, median 16261.909 ms, max 16294.127 ms
+execution time, 3 runs: min 21788.425 ms, median 21895.260 ms, max 22002.015 ms
 # ...
- Aggregate  (cost=10253.47..10253.48 rows=1 width=8) (actual time=18.618..18.619 rows=1 loops=1)
+ Aggregate  (cost=10254.45..10254.46 rows=1 width=8) (actual time=26.298..26.300 rows=1 loops=1)
    Buffers: shared hit=2674
-   ->  Hash Join  (cost=5133.01..10253.44 rows=12 width=0) (actual time=18.212..18.538 rows=2000 loops=1)
-         Hash Cond: (s.order_no = c.order_no)
+   ->  Hash Join  (cost=5135.27..10254.42 rows=12 width=0) (actual time=25.577..26.152 rows=2000 loops=1)
+         Hash Cond: (c.order_no = s.order_no)
          Buffers: shared hit=2674
-         ->  Seq Scan on shipments s  (cost=0.00..5112.00 rows=2215 width=4) (actual time=9.201..9.312 rows=2000 loops=1)
+         ->  Seq Scan on scans c  (cost=0.00..5112.00 rows=1872 width=4) (actual time=12.912..13.107 rows=2000 loops=1)
                Filter: (batch = 31)
                Rows Removed by Filter: 300000
                Buffers: shared hit=1337
-         ->  Hash  (cost=5112.00..5112.00 rows=1681 width=4) (actual time=8.987..8.987 rows=2000 loops=1)
+         ->  Hash  (cost=5112.00..5112.00 rows=1862 width=4) (actual time=12.619..12.620 rows=2000 loops=1)
                Buckets: 2048  Batches: 1  Memory Usage: 87kB
                Buffers: shared hit=1337
-               ->  Seq Scan on scans c  (cost=0.00..5112.00 rows=1681 width=4) (actual time=8.708..8.826 rows=2000 loops=1)
+               ->  Seq Scan on shipments s  (cost=0.00..5112.00 rows=1862 width=4) (actual time=12.247..12.400 rows=2000 loops=1)
                      Filter: (batch = 31)
                      Rows Removed by Filter: 300000
                      Buffers: shared hit=1337
 # ...
- Execution Time: 18.692 ms
+ Execution Time: 26.456 ms
 # ...
-execution time, 3 runs: min 18.285 ms, median 18.302 ms, max 18.364 ms
+execution time, 3 runs: min 24.859 ms, median 24.861 ms, max 25.037 ms
 ```
 
 The planner expects 1 row from each `batch = 31` filter and gets 2000. It picks
 a nested loop, so the inner scan runs 2000 times and the join removes 3998000
-rows. The median is 16261.909 ms. After ANALYZE it is a hash join that reads
-each table once: 18.302 ms at the median, and 2674 buffers against 2675337.
+rows. The median is 21895.260 ms. After ANALYZE it is a hash join that reads
+each table once: 24.861 ms at the median, and 2674 buffers against 2675337.
 
 The join estimate is still wrong: 12 rows expected, 2000 found. The planner
 treats the batch filter as telling it nothing about which `order_no` values
@@ -1022,22 +1020,22 @@ sql app "EXPLAIN (ANALYZE, TIMING OFF) $CITY"
 
 <!-- gate: output -->
 ```text
- Seq Scan on addresses  (cost=0.00..21370.00 rows=552 width=17) (actual rows=10000 loops=1)
+ Seq Scan on addresses  (cost=0.00..21370.00 rows=515 width=17) (actual rows=10000 loops=1)
    Filter: ((country = 'country-7'::text) AND (city = 'city-47'::text))
    Rows Removed by Filter: 990000
- Planning Time: 0.230 ms
- Execution Time: 53.474 ms
+ Planning Time: 0.344 ms
+ Execution Time: 75.053 ms
 # ...
- Seq Scan on addresses  (cost=0.00..21370.00 rows=9400 width=17) (actual rows=10000 loops=1)
+ Seq Scan on addresses  (cost=0.00..21370.00 rows=10600 width=17) (actual rows=10000 loops=1)
    Filter: ((country = 'country-7'::text) AND (city = 'city-47'::text))
    Rows Removed by Filter: 990000
- Planning Time: 0.408 ms
- Execution Time: 53.148 ms
+ Planning Time: 0.559 ms
+ Execution Time: 73.609 ms
 ```
 
-The estimate moved from 552 to 9400 rows against 10000 real ones. The plan is
-the same sequential scan, and the time barely moved: 53.474 ms before and
-53.148 ms after, one run each. A better estimate matters when it changes a
+The estimate moved from 515 to 10600 rows against 10000 real ones. The plan is
+the same sequential scan, and the time barely moved: 75.053 ms before and
+73.609 ms after, one run each. A better estimate matters when it changes a
 join, an index choice or a memory size.
 
 A statistics object covers columns of one table, so it would not repair the
@@ -1069,13 +1067,13 @@ plan "$ONE"
 ------------+------------
  12 MB      | 2208 kB
 # ...
-execution time, 3 runs: min 4.386 ms, median 4.387 ms, max 4.435 ms
+execution time, 3 runs: min 5.822 ms, median 5.847 ms, max 6.382 ms
 # ...
- Index Scan using inventory_pkey on inventory  (cost=0.29..2.51 rows=1 width=4) (actual time=0.217..0.218 rows=1 loops=1)
+ Index Scan using inventory_pkey on inventory  (cost=0.29..2.51 rows=1 width=4) (actual time=0.546..0.547 rows=1 loops=1)
    Index Cond: (book_no = 500)
    Buffers: shared hit=1 read=2
 # ...
- Execution Time: 0.249 ms
+ Execution Time: 0.594 ms
 ```
 
 This step is deliberate. The script then opens two sessions that stay idle
@@ -1103,24 +1101,24 @@ plan "$ONE"
 <!-- gate: output -->
 ```text
 number of transactions actually processed: 400000/400000
-tps = 16636.811216 (without initial connection time)
+tps = 10073.912548 (without initial connection time)
 tuples: 0 removed, 500000 remain, 400000 are dead but not yet removable
-removable cutoff: 1120853, which was 400004 XIDs old when operation ended
+removable cutoff: 1120854, which was 400008 XIDs old when operation ended
  table_size | index_size 
 ------------+------------
  60 MB      | 8784 kB
 # ...
-execution time, 3 runs: min 14.472 ms, median 15.739 ms, max 16.023 ms
+execution time, 3 runs: min 18.497 ms, median 18.876 ms, max 18.882 ms
 # ...
- Index Scan using inventory_pkey on inventory  (cost=0.42..2.64 rows=1 width=4) (actual time=0.041..0.041 rows=1 loops=1)
+ Index Scan using inventory_pkey on inventory  (cost=0.42..2.64 rows=1 width=4) (actual time=0.067..0.068 rows=1 loops=1)
    Index Cond: (book_no = 500)
    Buffers: shared hit=10
 # ...
- Execution Time: 0.089 ms
+ Execution Time: 0.114 ms
 ```
 
 VACUUM removed nothing: 400000 dead row versions are not yet removable. The
-table grew from 12 MB to 60 MB, the sum went from 4.387 ms to 15.739 ms at the
+table grew from 12 MB to 60 MB, the sum went from 5.847 ms to 18.876 ms at the
 median, and the one-row lookup now touches 10 buffers where it touched 3.
 
 To find the holder, sort sessions by the age of `backend_xmin`, the oldest
@@ -1142,8 +1140,8 @@ spread "$READ_ALL"
 ```text
   application_name   |        state        | xmin_age | xid_age | open_for 
 ---------------------+---------------------+----------+---------+----------
- nightly-report      | idle in transaction |   400004 |         | 00:00:27
- idle-read-committed | idle in transaction |          |         | 00:00:27
+ nightly-report      | idle in transaction |   400008 |         | 00:00:43
+ idle-read-committed | idle in transaction |          |         | 00:00:43
 (2 rows)
 
  prepared_transactions | replication_slots 
@@ -1157,16 +1155,16 @@ spread "$READ_ALL"
 (1 row)
 
 tuples: 400000 removed, 100000 remain, 0 are dead but not yet removable
-removable cutoff: 1520857, which was 0 XIDs old when operation ended
+removable cutoff: 1520862, which was 0 XIDs old when operation ended
  table_size | index_size 
 ------------+------------
  60 MB      | 8784 kB
 (1 row)
 
-execution time, 3 runs: min 8.017 ms, median 8.892 ms, max 9.116 ms
+execution time, 3 runs: min 12.993 ms, median 12.996 ms, max 13.155 ms
 ```
 
-Only `nightly-report` has an `xmin_age`, 400004. A READ COMMITTED transaction
+Only `nightly-report` has an `xmin_age`, 400008. A READ COMMITTED transaction
 takes a snapshot per statement and holds none here between them, so "idle in
 transaction" alone does not name the holder.
 
@@ -1198,7 +1196,7 @@ spread "$READ_ALL"
  12 MB      | 2208 kB
 (1 row)
 
-execution time, 3 runs: min 4.934 ms, median 4.977 ms, max 5.007 ms
+execution time, 3 runs: min 6.935 ms, median 6.938 ms, max 6.991 ms
 ```
 
 The guard against a repeat is `idle_in_transaction_session_timeout`, which ends
@@ -1237,7 +1235,7 @@ churn_small
 
  n_dead_tup | autovacuum_count 
 ------------+------------------
-       3088 |                0
+       3076 |                0
 (1 row)
 
  n_dead_tup | autovacuum_count 
@@ -1246,9 +1244,9 @@ churn_small
 (1 row)
 ```
 
-With the defaults autovacuum did not run. Only 3088 dead rows are counted after
+With the defaults autovacuum did not run. Only 3076 dead rows are counted after
 10000 updates, because HOT page pruning can remove old versions during normal
-work ([HOT][hot]). Do not read 3088 as a rule. With the lower setting
+work ([HOT][hot]). Do not read 3076 as a rule. With the lower setting
 autovacuum ran once and the count is 0. No setting helps while a holder exists,
 so end the holder first.
 
@@ -1291,8 +1289,8 @@ docker stats --no-stream --format '{{.Name}} cpu {{.CPUPerc}}' p20-03-db
  Title 1
 (1 row)
 
-Time: 0.644 ms
-p20-03-db cpu 0.33%
+Time: 1.060 ms
+p20-03-db cpu 0.45%
 ```
 
 ```bash
@@ -1302,16 +1300,16 @@ cat "$work/pool.out"
 <!-- gate: output -->
 ```text
 phase: lookups alone
-  ok 500  failed 0  p50 240µs  p99 560µs  acquires that waited 0  acquires given up 0  most connections in use 0
+  ok 499  failed 0  p50 320µs  p99 480µs  acquires that waited 0  acquires given up 0  most connections in use 0
 phase: slow statement shares the pool of 8
-  ok 24  failed 476  p50 500.47ms  p99 501.07ms  acquires that waited 63  acquires given up 484  most connections in use 8
+  ok 22  failed 478  p50 500.44ms  p99 501.08ms  acquires that waited 62  acquires given up 485  most connections in use 8
 phase: slow statement has its own pool of 2
-  ok 500  failed 0  p50 240µs  p99 420µs  acquires that waited 0  acquires given up 0  most connections in use 0
+  ok 500  failed 0  p50 300µs  p99 430µs  acquires that waited 0  acquires given up 0  most connections in use 0
 ```
 
 The server has room: 8 sessions in `PgSleep`, `max_connections` 100, CPU at
-0.33%, and a psql lookup in 0.644 ms. The application is failing anyway. When
-the slow statement shares the pool, 24 lookups succeed and 476 fail, with p99
+0.45%, and a psql lookup in 1.060 ms. The application is failing anyway. When
+the slow statement shares the pool, 22 lookups succeed and 478 fail, with p99
 at the 500 ms deadline. With its own pool of 2, 500 succeed and none fail.
 
 The `acquires` counts belong to the pool, so in the second phase they include
@@ -1375,7 +1373,7 @@ sql plan_reader "SET statement_timeout = 0" "SELECT pg_sleep(6)" "SELECT 'finish
 ERROR:  canceling statement due to statement timeout
  pg_sleep 
 ----------
- 
+
 (1 row)
 
                     result                     
@@ -1597,13 +1595,13 @@ Checklist:
 
    </details>
 
-3. **Loops.** A node reads `actual time=0.085..0.085 rows=1 loops=3`. How many
+3. **Loops.** A node reads `actual time=0.210..0.210 rows=1 loops=3`. How many
    rows did it return, and how much time did it take?
 
    <details>
    <summary>Answer</summary>
 
-   Three rows, and about 0.255 ms. Both figures are averages per loop.
+   Three rows, and about 0.63 ms. Both figures are averages per loop.
 
    </details>
 
@@ -1698,8 +1696,7 @@ exit=0
 [load]: ../examples/services/postgres-plans/load.go
 [check]: ../examples/services/postgres-plans/rebuild/check.sh
 [transcript]: ../examples/security-lab/evidence/20-03.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51418891928
-[rerun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51496217982
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51670540682
 [first]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51403610493
 [ver]: https://www.postgresql.org/support/versioning/
 [using]: https://www.postgresql.org/docs/16/using-explain.html
