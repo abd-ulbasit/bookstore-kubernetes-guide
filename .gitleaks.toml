@@ -358,3 +358,22 @@ regexTarget = "line"
 regexes = [
   '''(?m)^`visibility\.kueue\.x-k8s\.io`, which the researcher's Role above does not cover\.$''',
 ]
+
+[[allowlists]]
+description = """04.05 and its lab list the resources of the public Kubernetes \
+API group scheduling.k8s.io with kubectl api-resources --api-group. \
+generic-api-key reads the group name after --api-group= as a key. It is a public \
+API group name, not a secret. Pinned to the rule, the chapter, the lab script, \
+its transcript and the exact lines."""
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^full-guide/04-scheduling/05-a-scheduler-plugin-in-go-and-native-gangs\.md$''',
+  '''^full-guide/examples/security-lab/labs/04-05\.sh$''',
+  '''^full-guide/examples/security-lab/evidence/04-05\.txt$''',
+]
+regexTarget = "line"
+regexes = [
+  '''(?m)^(\$ )?kubectl api-resources --api-group=scheduling\.k8s\.io( -o name| -o wide \| cut -c1-110)?$''',
+  '''(?m)^served\(\) \{ kubectl api-resources --api-group=scheduling\.k8s\.io -o name \| grep -q '\^podgroups\\\.'; \}$''',
+]
