@@ -12,8 +12,10 @@
 # training add-ons are installed by their scenarios' prep functions, never
 # here, so one cluster holds one pack (the training pack never shares a cluster
 # with the gpu pack).
+# The app pack defines base_app, and known_good_app (more conditions for the
+# known-good check), in app-base.sh.
 
-G_PACKS="core gpu data delivery training"
+G_PACKS="core gpu data delivery training app"
 
 g_pack_valid() { case " $G_PACKS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
@@ -213,6 +215,9 @@ g_known_good() {
     g_kg 'the CNI directory, the registry directory and the kubelet configs are as at set-up' 60 g_kg_node_files
     g_kg 'etcd has no alarm and its database is under half the quota' 60 g_kg_etcd
   fi
+  local pack_kg
+  pack_kg=known_good_$(g_state_get pack)
+  if type "$pack_kg" >/dev/null 2>&1; then "$pack_kg"; fi
   if [ "$G_KG_BAD" -eq 0 ]; then echo "known-good: ok"; return 0; fi
   return 1
 }

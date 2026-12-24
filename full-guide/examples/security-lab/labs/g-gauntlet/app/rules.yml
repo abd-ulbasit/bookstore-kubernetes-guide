@@ -1,0 +1,39 @@
+# The app pack's alert rules. They name symptoms only: what a caller of the
+# orders service feels. rules_test.yml holds their unit tests (promtool).
+groups:
+  - name: orders
+    rules:
+      - alert: OrdersErrorRatioHigh
+        expr: |
+          sum(rate(http_request_duration_seconds_count{job="orders",route="POST /orders",code=~"5.."}[30s]))
+            / sum(rate(http_request_duration_seconds_count{job="orders",route="POST /orders"}[30s])) > 0.05
+        for: 45s
+        labels: {severity: page, service: orders, namespace: g-app}
+        annotations:
+          summary: More than 5% of POST /orders answers are 5xx
+          runbook_url: &runbook https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+      - alert: BooksErrorRatioHigh
+        expr: |
+          sum(rate(http_request_duration_seconds_count{job="orders",route="GET /books/{id}",code=~"5.."}[30s]))
+            / sum(rate(http_request_duration_seconds_count{job="orders",route="GET /books/{id}"}[30s])) > 0.05
+        for: 45s
+        labels: {severity: page, service: orders, namespace: g-app}
+        annotations:
+          summary: More than 5% of GET /books answers are 5xx
+          runbook_url: *runbook
+      - alert: OrdersLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="orders",route="POST /orders"}[30s]))) > 0.5
+        for: 45s
+        labels: {severity: page, service: orders, namespace: g-app}
+        annotations:
+          summary: The 95th percentile of POST /orders is over 500 ms
+          runbook_url: *runbook
+      - alert: OrdersTrafficMissing
+        expr: |
+          (sum(rate(http_request_duration_seconds_count{job="orders"}[30s])) or vector(0)) < 1
+        for: 45s
+        labels: {severity: page, service: orders, namespace: g-app}
+        annotations:
+          summary: The orders service answers almost no requests
+          runbook_url: *runbook

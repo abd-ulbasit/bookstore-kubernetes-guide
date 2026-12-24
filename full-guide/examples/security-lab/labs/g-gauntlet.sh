@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Appendix G: the troubleshooting gauntlet. Tier A (kind).
 #
-#   g-gauntlet.sh setup core|gpu|data|delivery|training [N ...]
+#   g-gauntlet.sh setup core|gpu|data|delivery|training|app [N ...]
 #   g-gauntlet.sh list [all]
 #   g-gauntlet.sh inject N
 #   g-gauntlet.sh check [N]
@@ -26,13 +26,18 @@
 # "check" never changes the fault or its fix, but it can act on the cluster to
 # test it: checks 9, 23, 29, 30 and 31 send load, and check 23 restarts the web
 # Deployment (it asks the Pods to roll, to see whether requests are dropped).
+# In the app pack the symptom is an alert, read from the pack's Alertmanager.
+# Its service is under load all the time; a check there watches it for about a
+# minute and then tests the cause, for some seconds with a slower or failing
+# dependency.
 #
 # What it creates. Only the cluster pg-gauntlet and a state directory (G_HOME,
 # by default under your home directory, because VM-based Docker engines share
 # only the home directory into the VM). The cluster's namespaces are g-base and
 # g-sNN (or g-sNN-WORD) for scenario NN, each at Pod Security restricted, each
 # with a ServiceAccount "app" that mounts no token and a default-deny
-# NetworkPolicy with an allow for DNS and one for the namespace itself. A
+# NetworkPolicy with an allow for DNS and one for the namespace itself. The app
+# pack uses g-app and g-mon for all of its scenarios. A
 # scenario that needs open traffic or a privileged namespace says so in its
 # file. Workloads carry the baseline of the guide (docs/security-first-authoring
 # section 1) unless the scenario's fault is that very setting. Every object
@@ -62,14 +67,15 @@ usage() {
   cat <<'TXT'
 usage: g-gauntlet.sh COMMAND
 
-  setup PACK [N ...]  build the cluster for one pack (core, gpu, data, delivery
-                      or training) and prepare the listed scenarios (default:
-                      all of the pack)
+  setup PACK [N ...]  build the cluster for one pack (core, gpu, data, delivery,
+                      training or app) and prepare the listed scenarios
+                      (default: all of the pack)
   list [all]          the prepared scenarios: number, time box, title
   inject N            break the cluster as scenario N and show the symptom
   check [N]           test whether the injected scenario is fixed (it never changes
                       the fault or its fix; checks 9, 23, 29, 30 and 31 send load,
-                      and 23 restarts the web Deployment)
+                      and 23 restarts the web Deployment; in the app pack every
+                      check takes over a minute and disturbs the service briefly)
   reset               return to the known-good state, and verify it
   blind               inject a random prepared scenario; show only its symptom
   teardown            delete the cluster and everything the harness made
@@ -136,7 +142,7 @@ in_prepped() { grep -qx "$1" "$G_HOME/prepped" 2>/dev/null; }
 cmd_setup() {
   local pack=$1 n nn nums="" t
   [ -n "$pack" ] || { usage >&2; exit 2; }
-  g_pack_valid "$pack" || refuse "unknown pack '$pack' (core, gpu, data, delivery or training)"
+  g_pack_valid "$pack" || refuse "unknown pack '$pack' (core, gpu, data, delivery, training or app)"
   shift
   # Every host tool a pack or a fix needs is checked here, before the cluster is built.
   for t in docker curl tar awk sed grep python3 openssl; do command -v "$t" >/dev/null 2>&1 || refuse "$t is not installed"; done

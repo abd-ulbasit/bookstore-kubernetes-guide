@@ -1,0 +1,79 @@
+# promtool test rules rules_test.yml
+rule_files: [rules.yml]
+evaluation_interval: 5s
+tests:
+  # A healthy service: nothing fires.
+  - interval: 5s
+    input_series:
+      - series: 'http_request_duration_seconds_count{job="orders",route="POST /orders",code="201"}'
+        values: '0+300x40'
+      - series: 'http_request_duration_seconds_count{job="orders",route="GET /books/{id}",code="200"}'
+        values: '0+150x40'
+      - series: 'http_request_duration_seconds_bucket{job="orders",route="POST /orders",le="0.25"}'
+        values: '0+300x40'
+      - series: 'http_request_duration_seconds_bucket{job="orders",route="POST /orders",le="0.5"}'
+        values: '0+300x40'
+      - series: 'http_request_duration_seconds_bucket{job="orders",route="POST /orders",le="+Inf"}'
+        values: '0+300x40'
+    alert_rule_test:
+      - {eval_time: 3m, alertname: OrdersErrorRatioHigh, exp_alerts: []}
+      - {eval_time: 3m, alertname: BooksErrorRatioHigh, exp_alerts: []}
+      - {eval_time: 3m, alertname: OrdersLatencyHigh, exp_alerts: []}
+      - {eval_time: 3m, alertname: OrdersTrafficMissing, exp_alerts: []}
+  # One order in five fails and the rest are slow: the error and latency
+  # alerts fire after their hold time, and not before it.
+  - interval: 5s
+    input_series:
+      - series: 'http_request_duration_seconds_count{job="orders",route="POST /orders",code="201"}'
+        values: '0+240x40'
+      - series: 'http_request_duration_seconds_count{job="orders",route="POST /orders",code="503"}'
+        values: '0+60x40'
+      - series: 'http_request_duration_seconds_bucket{job="orders",route="POST /orders",le="0.5"}'
+        values: '0+30x40'
+      - series: 'http_request_duration_seconds_bucket{job="orders",route="POST /orders",le="1"}'
+        values: '0+300x40'
+      - series: 'http_request_duration_seconds_bucket{job="orders",route="POST /orders",le="+Inf"}'
+        values: '0+300x40'
+    alert_rule_test:
+      - {eval_time: 30s, alertname: OrdersErrorRatioHigh, exp_alerts: []}
+      - eval_time: 2m
+        alertname: OrdersErrorRatioHigh
+        exp_alerts:
+          - exp_labels: {severity: page, service: orders, namespace: g-app}
+            exp_annotations:
+              summary: More than 5% of POST /orders answers are 5xx
+              runbook_url: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+      - eval_time: 2m
+        alertname: OrdersLatencyHigh
+        exp_alerts:
+          - exp_labels: {severity: page, service: orders, namespace: g-app}
+            exp_annotations:
+              summary: The 95th percentile of POST /orders is over 500 ms
+              runbook_url: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+      - {eval_time: 2m, alertname: BooksErrorRatioHigh, exp_alerts: []}
+  # Book reads fail.
+  - interval: 5s
+    input_series:
+      - series: 'http_request_duration_seconds_count{job="orders",route="GET /books/{id}",code="503"}'
+        values: '0+150x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: BooksErrorRatioHigh
+        exp_alerts:
+          - exp_labels: {severity: page, service: orders, namespace: g-app}
+            exp_annotations:
+              summary: More than 5% of GET /books answers are 5xx
+              runbook_url: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+  # Nothing arrives at all.
+  - interval: 5s
+    input_series:
+      - series: 'up{job="orders"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OrdersTrafficMissing
+        exp_alerts:
+          - exp_labels: {severity: page, service: orders, namespace: g-app}
+            exp_annotations:
+              summary: The orders service answers almost no requests
+              runbook_url: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
