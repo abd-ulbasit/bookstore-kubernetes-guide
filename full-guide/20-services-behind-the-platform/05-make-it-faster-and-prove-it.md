@@ -119,7 +119,13 @@ down before you read the output.
   7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2. The
   transcript header speaks of a kind cluster of 0 nodes: no cluster was used.
 - **What ran:** Go 1.27.5 and Python 3.15.3, from images pinned by digest.
-  The Python service uses the standard library only.
+  The Python service uses the standard library only. The recording built the
+  Go image on `golang:1.27.5-bookworm`, the Dockerfile now uses
+  `golang:1.27.5-trixie` (and the Python Dockerfile removes pip), and the
+  lab was [run again on them][rerun]; an [earlier rerun][earlier-rerun] on
+  another runner met the reservation target under `narrow` in only one of
+  three rounds and under `sharded` in none, and its step 11b missed it too
+  (p99 59.2 ms).
 - **Memory:** peak use was 381 MiB for the Go server, in the run with
   `GOMEMLIMIT=400MiB`, and 35 MiB for the scoring service. One snapshot of a
   load generator showed about 7 MiB. Build memory was not measured.
@@ -1870,6 +1876,8 @@ The sealed answer passed in the recorded run. It is base64 encoded under
 [regress]: ../examples/services/faster/regress_test.go
 [export]: ../examples/services/faster/rebuild/export.go
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51449849211
+[rerun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51496301354
+[earlier-rerun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51493890617
 [b-loop]: https://pkg.go.dev/testing#B.Loop
 [go126]: https://go.dev/doc/go1.26
 [go127]: https://go.dev/doc/go1.27

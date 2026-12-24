@@ -1,8 +1,7 @@
 # Formats, vets and tests with the race detector, then copies one static binary
 # into an image with no shell. go.sum verifies every module. No credential is in
 # any stage.
-# golang 1.26.12-bookworm
-FROM golang@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0 AS source
+FROM golang:1.26.12-bookworm@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0 AS source
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

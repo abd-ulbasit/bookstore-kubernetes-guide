@@ -291,15 +291,35 @@ and `payments-worker` images built on `golang:1.22-alpine` (end of life) and
 which is at or above every current stdlib fix version") was wrong on both
 counts: 1.26.5 was already behind the fixes in 1.26.6 to 1.26.9, and it was
 not the toolchain that built the shipped binaries. Now CI (`GO_VERSION` in
-`security-scan.yml`) and every Dockerfile builder are `1.26.12`, and the
-`go-toolchain-matches-scan` check fails if they drift apart. Trivy's `fs` scan
-cannot catch this class: it reads `go.mod`, not the toolchain inside a builder
-image. Only a `trivy image` scan of the built image, which reads the Go
-version embedded in the binary, would have seen it (section 6).
+`security-scan.yml`) and every Dockerfile builder are `1.26.12`, except the
+Part 20 services listed below and the 19.02 lab image, and the
+`go-toolchain-matches-scan` check fails if they drift apart. Trivy's `fs`
+scan cannot catch this class: it reads `go.mod`, not the toolchain inside a
+builder image. Only a `trivy image` scan of the built image, which reads the
+Go version embedded in the binary, would have seen it (section 6).
 
-One module is on a newer release. Chapter 20.01's orders service needs Go
-1.27.5 for the goroutine leak profile, so CI scans that module with
-`ORDERS_GO_VERSION` and the same job holds its Dockerfile to that release.
+Some of Part 20's modules are on a newer release: `orders`, `stock`,
+`stockwatch`, `faster` and `unfamiliar` (with its tools). Chapter 20.01's
+orders service needs Go 1.27.5 for the goroutine leak profile, and 20.02,
+20.04, 20.05 and 20.06 ran on the same release. `postgres-plans` (20.03) and
+`consumer` (20.07) stay on `1.26.12`. CI scans the newer modules in one shard
+with `SERVICES_GO_VERSION`; `SERVICES_TOOLCHAIN` in
+[`ci_shard.py`](.github/scripts/ci_shard.py) lists them. The same list drives
+the builder check: a listed directory on another release fails, so does an
+unlisted one on this release, and so does a Go builder with no tag, because a
+digest alone names no release to compare.
+
+#### Base image triage, 2026-12-24
+
+Fifteen HIGH image alerts with a fix available were open on the Part 20
+services. After the changes, each rebuilt image (linux/arm64) had no HIGH or
+CRITICAL finding with a fixed version under Trivy v0.76.1.
+
+| Alerts | Package | Where | Status |
+|---|---|---|---|
+| 4 | `libc6`, `libssl3` | `services/stock`, `services/postgres-plans` | **Fixed**, distroless `cc-debian12` to `cc-debian13`. |
+| 10 | `libexpat1` | `services/faster`, `services/unfamiliar/tools` | **Fixed**, `golang:1.27.5-bookworm` to `-trixie`. |
+| 1 | `setuptools` 70.3.0 | `services/faster/py` | **Fixed**, pip, which carries that copy, is removed after the tests. |
 
 #### Dependency and base image triage, 2026-12-23
 
@@ -592,7 +612,7 @@ spot, and the blind spots are where this repo has actually been wrong.
 | **Trivy `fs`** (vuln + secret + misconfig) | No (`exit-code: 0`, report-only) | Anything inside a built image: base-image OS packages, and the Go toolchain compiled into a binary. It reads `go.mod`, not the builder image, so it could not have caught the `golang:1.22` builders (section 1.1). It also omits npm/yarn/pnpm devDependencies unless run with `--include-dev-deps`. It reports any vulnerable module, reachable or not, which is why it does not gate. The Security tab shows only its CRITICAL and HIGH findings that the registry does not accept. |
 | **Trivy `image`** + CycloneDX SBOM (`security-scan.yml`) | No (report-only) | The Security tab omits anything below HIGH or without a fixed version; the run artifacts keep it. The scan covers only what the example Dockerfiles build. Images readers pull from elsewhere (Helm chart dependencies, operators, the `kubectl` image the ML pipeline's register and promote steps run) are not scanned. On 2026-10-29 those steps moved from `bitnami/kubectl:1.31.1`, which Docker Hub no longer serves, to a digest-pinned `cgr.dev/chainguard/kubectl:latest-dev`; the new image is not scanned either. |
 | **Trivy misconfig on Terraform** | No | Your `*.tfvars` (never committed), so it judges the defaults. That is why the findings of section 2.1 fire. The EKS and VPC findings are raised against upstream `terraform-aws-modules` source, not this repo's files. It cannot tell whether a control is correctly scoped: it does not know whether an IAM statement is too broad for its purpose. |
-| **govulncheck** | **Yes** (the only vulnerability gate for dependencies) | Non-Go code (Python ML images, nginx, npm). Its standard-library verdict is about `GO_VERSION` only; `go-toolchain-matches-scan` ties that to the shipped images. |
+| **govulncheck** | **Yes** (the only vulnerability gate for dependencies) | Non-Go code (Python ML images, nginx, npm). Its standard-library verdict is about `GO_VERSION` (`SERVICES_GO_VERSION` for the modules in `SERVICES_TOOLCHAIN`) only; `go-toolchain-matches-scan` ties that to the shipped images. |
 | **gitleaks** (`secret-scan.yml`) | **Yes** | Credentials that match no rule (a plain-word demo password is invisible to it), and anything outside git: issues, PR comments, Actions logs, artifacts. It reads history but cannot unpublish it. A file deleted in a later commit, such as the generation specs removed in `d21571d`, is still in history and still public ([ADR 0002](docs/adr/0002-multi-agent-fix-loop.md)). |
 | **host-path-scan** | Yes | Not a secret scanner. It catches workstation traces in prose and nothing else. |
 | **`runAsNonRoot` acceptance** (`check-runasnonroot.py`) | Yes | Only `runAsNonRoot`, and only in the example trees. The gates below check the rest of the baseline. It still runs. The design (`docs/design/2026-10-29-security-first-rewrite.md`) has G5 replace it. |

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -71,16 +72,21 @@ class Plans(unittest.TestCase):
         self.assertEqual(orders["category"], "image-bookstore-app-orders")
         self.assertEqual(orders["env"], {"dir": f"{EXAMPLES}/bookstore/app/orders"})
 
-    def test_a_module_on_its_own_go_release_has_its_own_shard(self):
-        orders = f"{EXAMPLES}/services/orders"
-        self.assertTrue((REPO / orders / "go.mod").is_file())
-        shards = ci_shard.plan("govulncheck", ["a", orders, "b", "c"])
-        self.assertEqual([s["modules"] for s in shards if s["toolchain"] == "orders"], [[orders]])
+    def test_the_services_modules_share_one_shard_on_their_release(self):
+        # box.sh runs services/unfamiliar in the unfamiliar/tools image, so the
+        # builder check alone would not miss it if it left the list.
+        self.assertIn("services/unfamiliar", ci_shard.SERVICES_TOOLCHAIN)
+        services = [f"{EXAMPLES}/{name}" for name in sorted(ci_shard.SERVICES_TOOLCHAIN)]
+        for directory in services:
+            self.assertTrue((REPO / directory / "go.mod").is_file(), directory)
+        shards = ci_shard.plan("govulncheck", ["a", *services, "b", "c"])
+        self.assertEqual([s["modules"] for s in shards if s["toolchain"] == "services"], [services])
         self.assertEqual(sorted(m for s in shards if not s["toolchain"] for m in s["modules"]), ["a", "b", "c"])
         self.assertEqual([s["shard"] for s in shards], list(range(1, len(shards) + 1)))
-        self.assertEqual([s["toolchain"] for s in ci_shard.plan("govulncheck", [orders])], ["orders"])
+        self.assertEqual([s["toolchain"] for s in ci_shard.plan("govulncheck", services[:1])], ["services"])
+        self.assertEqual([s["toolchain"] for s in ci_shard.plan("govulncheck", ["a"])], [""])
         workflow = (REPO / ".github/workflows/security-scan.yml").read_text(encoding="utf-8")
-        self.assertIn("matrix.toolchain == 'orders' && env.ORDERS_GO_VERSION || matrix.toolchain == 'stock' && env.STOCK_GO_VERSION || matrix.toolchain == 'stockwatch' && env.STOCKWATCH_GO_VERSION || env.GO_VERSION", workflow)
+        self.assertIn("matrix.toolchain == 'services' && env.SERVICES_GO_VERSION || env.GO_VERSION", workflow)
 
     def test_modules(self):
         shards = ci_shard.plan("govulncheck", ["b", "a", "c"])
@@ -101,6 +107,64 @@ class Plans(unittest.TestCase):
             self.assertTrue((REPO / EXAMPLES / path / "Dockerfile").is_file(), path)
         for name in ci_shard.WEIGHTS["govulncheck"]:
             self.assertTrue((REPO / EXAMPLES / name / "go.mod").is_file(), name)
+
+
+class Builders(unittest.TestCase):
+    DIGEST = "@sha256:" + "a" * 64
+
+    def check(self, changes=None):
+        """Run the check on a small tree: every listed directory, and one other."""
+        lines = {d: f"FROM golang:2.0.0-bookworm{self.DIGEST} AS build"
+                 for d in ci_shard.SERVICES_TOOLCHAIN.values()}
+        lines["app"] = "FROM golang:1.0.0-alpine AS build"
+        lines.update(changes or {})
+        with tempfile.TemporaryDirectory() as tmp:
+            for directory, line in lines.items():
+                path = Path(tmp, EXAMPLES, directory)
+                path.mkdir(parents=True)
+                (path / "Dockerfile").write_text(line + "\n", encoding="utf-8")
+            return ci_shard.check_builders(tmp, "1.0.0", "2.0.0")[1]
+
+    def assert_one_failure(self, directory, line):
+        failures = self.check({directory: line})
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn(f"{directory}/Dockerfile", failures[0])
+
+    def test_a_matching_tree_passes(self):
+        self.assertEqual(self.check(), [])
+
+    def test_a_listed_module_on_another_release(self):
+        self.assert_one_failure("services/stock", f"FROM golang:1.0.0-bookworm{self.DIGEST} AS build")
+
+    def test_an_unlisted_module_on_the_services_release(self):
+        self.assert_one_failure("app", "FROM golang:2.0.0-alpine AS build")
+        self.assert_one_failure("services/consumer", f"FROM golang:2.0.0-bookworm{self.DIGEST} AS build")
+
+    def test_a_builder_with_no_tag(self):
+        self.assert_one_failure("app", f"FROM golang{self.DIGEST} AS build")
+        self.assert_one_failure("app", f"FROM --platform=$BUILDPLATFORM docker.io/library/golang{self.DIGEST}")
+        self.assert_one_failure("app", "FROM golang AS build")
+
+    def test_only_alpine_outside_services(self):
+        self.assert_one_failure("app", f"FROM golang:1.0.0-bookworm{self.DIGEST} AS build")
+        self.assertEqual(self.check({"security-lab/fake-device-plugin":
+                                     f"FROM golang:1.0.0-trixie{self.DIGEST} AS build"}), [])
+
+    def test_a_services_builder_with_no_digest(self):
+        self.assert_one_failure("services/orders", "FROM golang:2.0.0-alpine AS build")
+
+    def test_a_listed_directory_that_no_longer_starts_from_golang(self):
+        failures = self.check({"services/faster": "FROM scratch"})
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("services/faster", failures[0])
+
+    def test_the_tree_passes_on_the_workflow_releases(self):
+        workflow = (REPO / ".github/workflows/security-scan.yml").read_text(encoding="utf-8")
+        go, services = (re.search(rf"^  {name}: '([0-9.]+)'$", workflow, re.M).group(1)
+                        for name in ("GO_VERSION", "SERVICES_GO_VERSION"))
+        seen, failures = ci_shard.check_builders(REPO, go, services)
+        self.assertEqual(failures, [])
+        self.assertTrue(seen)
 
 
 class Command(unittest.TestCase):

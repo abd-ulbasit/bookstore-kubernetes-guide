@@ -123,7 +123,10 @@ LAB_KEEP=1 bash full-guide/examples/security-lab/labs/20-03.sh
   (`sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93`).
   The 16 branch is supported until 2028-11-09 ([versioning policy][ver]). The
   client is built with Go 1.26.12 and pgx 5.13.0 and runs in a distroless
-  image.
+  image. The recording used `gcr.io/distroless/cc-debian12:nonroot`, the
+  Dockerfile now uses `cc-debian13:nonroot`, and the lab was
+  [run again on it][rerun]. Another rerun drew no report query in step 6,
+  which the weights allow in about one run in eight.
 - **Where:** a GitHub-hosted runner with 4 vCPU and about 15 GiB of memory,
   Docker 29.4.2, in [run 51418891928][run]. The [transcript][transcript]
   header speaks of a kind cluster of 0 nodes: no cluster was used.
@@ -1696,6 +1699,7 @@ exit=0
 [check]: ../examples/services/postgres-plans/rebuild/check.sh
 [transcript]: ../examples/security-lab/evidence/20-03.txt
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51418891928
+[rerun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51496217982
 [first]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51403610493
 [ver]: https://www.postgresql.org/support/versioning/
 [using]: https://www.postgresql.org/docs/16/using-explain.html

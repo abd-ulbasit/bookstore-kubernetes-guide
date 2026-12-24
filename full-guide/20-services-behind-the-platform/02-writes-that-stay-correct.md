@@ -159,8 +159,9 @@ and watch the proof fail.
   ([PostgreSQL versioning
   policy][ver]).
 - **Service.** Go 1.27.5, pgx 5.13.0, golang-jwt 5.4.0 and staticcheck 0.8.2.
-  The runtime image is distroless cc, `gcr.io/distroless/cc-debian12:nonroot`,
-  pinned by digest.
+  The runtime image is distroless cc, pinned by digest. The recording used
+  `gcr.io/distroless/cc-debian12:nonroot`, the Dockerfile now uses
+  `cc-debian13:nonroot`, and the lab was [run again on it][rerun].
 - **Host.** A GitHub-hosted runner with 4 vCPU, about 16 GiB of memory and
   Docker 29.4.2. The run took 356 s: [run
   51443492910][run].
@@ -1803,6 +1804,7 @@ exit=0
 [transfer]: ../examples/services/stock/rebuild/transfer.sql
 [check]: ../examples/services/stock/rebuild/check.sh
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51443492910
+[rerun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51493837501
 [ver]: https://www.postgresql.org/support/versioning/
 [iso]: https://www.postgresql.org/docs/16/transaction-iso.html
 [explicit]: https://www.postgresql.org/docs/16/explicit-locking.html
