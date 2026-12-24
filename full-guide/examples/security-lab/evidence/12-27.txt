@@ -1,7 +1,7 @@
 # Runner recording for 12-kubernetes-for-machine-learning/27-a-model-release-controller.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51637006224 (attempt 1)
-# Commit: 80e5e480ebbb7d5990cc46dcbdf6dc91fb0a8c2b
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51647906725 (attempt 1)
+# Commit: d440b24ab802c0d8cd2c84c8372dd0b73bf2eb87
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -23,8 +23,8 @@ go1.26.12 unpacked
 
 ## step 2: the controller and its tests under the race detector
 $ (cd src && find . -name '*.go' ! -name '*_test.go' ! -path './rebuild/*' | xargs wc -l | tail -n 1; find . -name '*_test.go' | xargs wc -l | tail -n 1)
- 1799 total
- 1041 total
+ 1854 total
+ 1085 total
 
 $ (cd src && go vet ./... && CGO_ENABLED=1 go test -race -count=1 -v ./internal/... 2>&1 | grep -E '^(--- |ok|FAIL)|takes [0-9]+ writes|kill points|where the walks' | tidy)
 --- PASS: TestCompareRules (Ns)
@@ -53,6 +53,9 @@ ok      bookstore.example/model-release/internal/gate
 --- PASS: TestAProxyRestartStartsTheStepAgain (Ns)
 --- PASS: TestLostResultsAreEvaluatedAgain (Ns)
 --- PASS: TestAServerNoReleaseNames (Ns)
+--- PASS: TestTheBaselineIsDeletedAfterARollback (Ns)
+--- PASS: TestTheServingReleaseIsDeleted (Ns)
+--- PASS: TestAFirstReleaseThatNeverStarts (Ns)
 --- PASS: TestShiftingWithoutAScore (Ns)
 --- PASS: TestVerifyEnds (Ns)
 --- PASS: TestANameUsedAgainInheritsNothing (Ns)
@@ -76,10 +79,10 @@ $ (cd src && go test -tags zerodiv -count=1 -run 'TestDecisions|TestJudge' ./int
         controller_test.go:52: got  v1=Released/FirstRelease v2=Released weights blue=0 green=100
             want v1=Released/FirstRelease v2=NeedsPerson/TooFewRequests weights blue=100 green=0
 --- FAIL: TestJudge (Ns)
-    controller_test.go:299: judge({Total:0 Errors:0 Slow:0}) = Healthy, want TooFewRequests
-    controller_test.go:299: judge({Total:19 Errors:0 Slow:0}) = Healthy, want TooFewRequests
+    controller_test.go:333: judge({Total:0 Errors:0 Slow:0}) = Healthy, want TooFewRequests
+    controller_test.go:333: judge({Total:19 Errors:0 Slow:0}) = Healthy, want TooFewRequests
 FAIL
-FAIL    bookstore.example/model-release/internal/release    0.015s
+FAIL    bookstore.example/model-release/internal/release    0.021s
 FAIL
 
 ## step 4: a real API server (envtest): the CRD's rules, and apply against a person's patch
@@ -116,7 +119,7 @@ $ (cd src && bash rebuild/check.sh . 2>&1 | grep -vE '^=== ' | cut -c1-150 | tid
 --- FAIL: TestPauseHoldsTheFirstRelease (Ns)
     zz_pause_test.go:83: a paused first release took traffic: v1=Released/FirstRelease weights blue=100 green=0
 FAIL
-FAIL    bookstore.example/model-release/internal/release    0.018s
+FAIL    bookstore.example/model-release/internal/release    0.024s
 FAIL
 exit=1
 
@@ -238,7 +241,7 @@ spec:
 
 (deliberate) delete one of the two running evaluation Pods
 $ kubectl -n p12-27-eval delete pod $(kubectl -n p12-27-eval get pods --field-selector=status.phase=Running -o name | grep evaluate | head -n 1 | cut -d/ -f2) --wait=false
-pod "v1-evaluate-6118d605-0-dlslf" deleted from p12-27-eval namespace
+pod "v1-evaluate-755b1980-0-z2pjj" deleted from p12-27-eval namespace
 
 $ kubectl -n p12-27-eval get pods -o json | jq -r '[.items[] | select(.status.phase=="Running")][0] | "token mounted: \(.spec.automountServiceAccountToken), model volume read-only: \(.spec.volumes[0].persistentVolumeClaim.readOnly), containers: \([.spec.initContainers[].name, .spec.containers[].name] | join(" "))"'
 token mounted: false, model volume read-only: true, containers: verify engine score
@@ -250,16 +253,16 @@ p12-27-eval   no route out
 p12-27-open   the internet answers
 
 $ docker exec $(kind get nodes --name "$CLUSTER" | head -n 1) crictl stats 2>/dev/null | awk '/ (engine|score|envoy|llama|controller) / {printf "%-12s %s\n", $2, $4}'
-controller   13.39MB
-engine       139.7MB
-engine       135.4MB
-envoy        16.99MB
-score        4.837MB
-score        7.75MB
+score        7.492MB
+score        8.008MB
+controller   13.11MB
+engine       135.7MB
+envoy        17.44MB
+engine       140.6MB
 
 t+  0s  Evaluating weight=0 
-t+ 97s  Shifting weight=0 
-t+ 99s  Released weight=0 FirstRelease
+t+156s  Shifting weight=0 
+t+160s  Released weight=0 FirstRelease
 status: nothing served before it
 $ kubectl -n p12-27-eval get job -o custom-columns=JOB:.metadata.name,SUCCEEDED:.status.succeeded,FAILED:.status.failed
 uid=$(kubectl -n p12-27-serve get mr v1 -o jsonpath='{.metadata.uid}')
@@ -267,13 +270,13 @@ kubectl -n p12-27-eval get configmap v1-results-${uid:0:8} -o json | jq -r '"imm
 kubectl -n p12-27-serve get mr v1 -o json | jq -c .status.scores
 kubectl -n p12-27-serve get deploy llm-blue llm-green; kubectl -n p12-27-serve get httproute llm -o json | jq -r '.spec.rules[0].backendRefs | map("\(.name) \(.weight)") | join(", ")'
 JOB                    SUCCEEDED   FAILED
-v1-evaluate-6118d605   4           1
-v1-verify-6118d605     1           <none>
+v1-evaluate-755b1980   4           1
+v1-verify-755b1980     1           <none>
 immutable: true, 1818 characters of results
 {"accuracyDrop":0,"agreement":1000,"baseline":"","containsDrop":0,"goldProbabilityDrop":0,"model":"9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e","pass":true}
 NAME        READY   UP-TO-DATE   AVAILABLE   AGE
-llm-blue    1/1     1            1           3m20s
-llm-green   0/0     0            0           3m20s
+llm-blue    1/1     1            1           4m23s
+llm-green   0/0     0            0           4m23s
 llm-blue 100, llm-green 0
 
 ## step 12: (deliberate) the same file, served on 0.15 of a CPU: good answers, bad speed
@@ -281,21 +284,21 @@ $ kubectl apply -f v2-slow.yaml   # model 9dcbcfb77603..., sameModel true, cpu 1
 modelrelease.release.bookstore.example/v2-slow created
 t+  0s  Verifying weight=0 
 t+  4s  Evaluating weight=0 
-t+162s  Shifting weight=0 
+t+214s  Shifting weight=0 
 status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
 two clients start calling:
 t+  0s  Shifting weight=0 
 t+  7s  Shifting weight=10 
-t+ 89s  RolledBack weight=0 TooSlow
-status: at 10 percent: 20 requests, 0 errors, 18 slower than 2500 ms
+t+122s  RolledBack weight=0 TooSlow
+status: at 10 percent: 20 requests, 0 errors, 19 slower than 2500 ms
 $ kubectl -n p12-27-serve get mr v2-slow -o json | jq -c .status.scores
 kubectl -n p12-27-serve get mr v2-slow -o json | jq -c .status.seen
 load_summary
 weights
 {"accuracyDrop":0,"agreement":1000,"baseline":"v1","containsDrop":0,"goldProbabilityDrop":0,"model":"9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e","pass":true}
-{"errors":0,"slow":18,"total":20}
-blue     134 requests, 0 not 200, 0 slower than 2.5 s, mean 0.29 s
-green     20 requests, 0 not 200, 20 slower than 2.5 s, mean 5.24 s
+{"errors":0,"slow":19,"total":20}
+blue     195 requests, 0 not 200, 0 slower than 2.5 s, mean 0.33 s
+green     20 requests, 0 not 200, 20 slower than 2.5 s, mean 6.60 s
 llm-blue 100, llm-green 0
 
 ## step 13: (deliberate) the file under the release's name is not the file it names
@@ -309,30 +312,30 @@ $ kubectl apply -f v4-bitflip.yaml   # model 6bf0bbab5651..., sameModel false, c
 modelrelease.release.bookstore.example/v4-bitflip created
 t+  0s  Verifying weight=0 
 t+  4s  Evaluating weight=0 
-t+169s  Rejected weight=0 WorseAccuracy
-status: against "v1", drop in thousandths: accuracy 267, probability 241, answers 487; same choice 366
+t+223s  Rejected weight=0 WorseAccuracy
+status: against "v1", drop in thousandths: accuracy 270, probability 241, answers 487; same choice 363
 $ kubectl -n p12-27-serve get mr v4-bitflip -o json | jq -c .status.scores
 evalsize v1; evalsize v4-bitflip; scorer compare out/v1.json out/v4-bitflip.json
-{"accuracyDrop":267,"agreement":366,"baseline":"v1","containsDrop":487,"goldProbabilityDrop":241,"model":"6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45","pass":false}
+{"accuracyDrop":270,"agreement":363,"baseline":"v1","containsDrop":487,"goldProbabilityDrop":241,"model":"6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45","pass":false}
 release   right 161 of 300, probability of the right choice 0.501, answers that hold a right answer 146 of 300
-candidate right 81 of 300, probability of the right choice 0.260, answers that hold a right answer 0 of 300
-drop in thousandths: accuracy 267, probability 241, answers 487; same choice 366: BLOCK WorseAccuracy
+candidate right 80 of 300, probability of the right choice 0.260, answers that hold a right answer 0 of 300
+drop in thousandths: accuracy 270, probability 241, answers 487; same choice 363: BLOCK WorseAccuracy
 
 ## step 15: an 8-bit copy as the same model, with no clients calling
 $ kubectl apply -f v5-8bit.yaml   # model 11c96269e7e6..., sameModel true, cpu 2
 modelrelease.release.bookstore.example/v5-8bit created
-t+  0s  Verifying weight=0 
+t+  1s  Verifying weight=0 
 t+  5s  Evaluating weight=0 
-t+156s  Shifting weight=0 
-t+161s  Shifting weight=10 
-t+257s  NeedsPerson weight=0 TooFewRequests
+t+225s  Shifting weight=0 
+t+229s  Shifting weight=10 
+t+320s  NeedsPerson weight=0 TooFewRequests
 status: at 10 percent: 0 requests, 0 errors, 0 slower than 2500 ms
 $ evalsize v1; evalsize v5-8bit; scorer compare -same-model out/v1.json out/v5-8bit.json
 kubectl -n p12-27-serve get mr v5-8bit -o json | jq -c .status.seen
 weights
 release   right 161 of 300, probability of the right choice 0.501, answers that hold a right answer 146 of 300
-candidate right 159 of 300, probability of the right choice 0.495, answers that hold a right answer 147 of 300
-drop in thousandths: accuracy 7, probability 6, answers -3; same choice 966: pass
+candidate right 162 of 300, probability of the right choice 0.498, answers that hold a right answer 144 of 300
+drop in thousandths: accuracy -3, probability 4, answers 7; same choice 956: pass
 {"errors":0,"slow":0,"total":0}
 llm-blue 100, llm-green 0
 
@@ -341,10 +344,10 @@ $ kubectl apply -f v6-zerorows.yaml   # model 890d2cd05552..., sameModel false, 
 modelrelease.release.bookstore.example/v6-zerorows created
 t+  0s  Verifying weight=0 
 t+  4s  Evaluating weight=0 
-t+163s  Shifting weight=0 
+t+214s  Shifting weight=0 
 status: against "v1", drop in thousandths: accuracy 10, probability 14, answers 27; same choice 953
 t+  0s  Shifting weight=0 
-t+  5s  Shifting weight=10 
+t+  2s  Shifting weight=10 
 status: against "v1", drop in thousandths: accuracy 10, probability 14, answers 27; same choice 953
 a person takes the candidate out by hand:
 $ kubectl -n p12-27-serve patch httproute llm --type=json -p '[{"op":"replace","path":"/spec/rules/0/backendRefs/0/weight","value":100},{"op":"replace","path":"/spec/rules/0/backendRefs/1/weight","value":0}]'
@@ -383,42 +386,42 @@ deployment.apps/llm-green scaled
 $ kubectl apply -f v7.yaml   # model 9dcbcfb77603..., sameModel true, cpu 2
 modelrelease.release.bookstore.example/v7 created
 t+  0s  Verifying weight=0 
-t+  4s  Evaluating weight=0 
-t+163s  Shifting weight=0 
+t+  5s  Evaluating weight=0 
+t+215s  Shifting weight=0 
 status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
 t+  0s  Shifting weight=0 
-t+  4s  Shifting weight=10 
+t+  2s  Shifting weight=10 
 status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
-(deliberate) t+167s from the apply: delete the controller's Pod
+(deliberate) t+217s from the apply: delete the controller's Pod
 $ kubectl -n p12-27-system logs deploy/model-release | grep '"release":"v7"' > v7-first.log; tail -n 1 v7-first.log | jq -r '"last line: \(.msg) \(.phase // "") \(.result // "")"'
 kubectl -n p12-27-system delete pod -l app=model-release
 last line: phase Shifting 
-pod "model-release-57d7b89cc8-b8pxw" deleted from p12-27-system namespace
+pod "model-release-57d7b89cc8-25wzw" deleted from p12-27-system namespace
 
 t+  0s  Shifting weight=10 
-t+ 40s  Shifting weight=50 
-status: at 10 percent: 21 requests, 0 errors, 0 slower than 2500 ms
-(deliberate) t+208s: someone resizes the running candidate, llm-green, down to 0.15 of a CPU
+t+ 99s  Shifting weight=50 
+status: at 10 percent: 20 requests, 0 errors, 0 slower than 2500 ms
+(deliberate) t+317s: someone resizes the running candidate, llm-green, down to 0.15 of a CPU
 $ kubectl -n p12-27-serve patch $(kubectl -n p12-27-serve get pod -l app=llm-$(get v7 .status.slot) -o name) --subresource resize -p '{"spec":{"containers":[{"name":"llama","resources":{"requests":{"cpu":"150m"},"limits":{"cpu":"150m"}}}]}}'
-pod/llm-green-6bd97cdf64-hxkx7 patched
+pod/llm-green-6bd97cdf64-kt6rz patched
 
 t+  0s  Shifting weight=50 
-t+ 62s  RolledBack weight=0 TooSlow
-status: at 50 percent: 21 requests, 0 errors, 16 slower than 2500 ms
-t+270s: rolled back
+t+ 65s  RolledBack weight=0 TooManyErrors
+status: at 50 percent: 20 requests, 1 errors, 16 slower than 2500 ms
+t+382s: rolled back
 $ { cat v7-first.log; kubectl -n p12-27-system logs deploy/model-release | grep '"release":"v7"'; } | jq -r 'select(.msg=="phase" or (.msg|startswith("step"))) | "\(.time[11:19]) \(.msg) \(.phase // "") \(.why // .reason // "") \(.result // "")"'
 kubectl -n p12-27-serve get mr v7 -o json | jq -c '{seen: .status.seen, weight: (.status.weight // 0)}'
 load_summary
 weights
-18:18:10 phase Verifying  
-18:18:14 phase Evaluating  
-18:20:52 phase Shifting  
-18:21:37 step passed   at 10 percent: 21 requests, 0 errors, 0 slower than 2500 ms
-18:22:40 step failed  TooSlow at 50 percent: 21 requests, 0 errors, 16 slower than 2500 ms
-18:22:40 phase RolledBack TooSlow 
-{"seen":{"errors":0,"slow":16,"total":21},"weight":0}
-blue     233 requests, 0 not 200, 0 slower than 2.5 s, mean 0.29 s
-green     44 requests, 2 not 200, 18 slower than 2.5 s, mean 2.62 s
+19:38:02 phase Verifying  
+19:38:06 phase Evaluating  
+19:41:35 phase Shifting  
+19:43:18 step passed   at 10 percent: 20 requests, 0 errors, 0 slower than 2500 ms
+19:44:22 step failed  TooManyErrors at 50 percent: 20 requests, 1 errors, 16 slower than 2500 ms
+19:44:22 phase RolledBack TooManyErrors 
+{"seen":{"errors":1,"slow":16,"total":20},"weight":0}
+blue     434 requests, 0 not 200, 0 slower than 2.5 s, mean 0.31 s
+green     41 requests, 2 not 200, 17 slower than 2.5 s, mean 2.86 s
 status 503: 2
 llm-blue 100, llm-green 0
 
@@ -426,27 +429,27 @@ llm-blue 100, llm-green 0
 $ kubectl -n p12-27-serve get mr
 kubectl -n p12-27-eval get job -o custom-columns=JOB:.metadata.name,SUCCEEDED:.status.succeeded,FAILED:.status.failed
 NAME          PHASE         REASON           WEIGHT   AGE
-v1            Released      FirstRelease              22m
-v2-slow       RolledBack    TooSlow                   19m
-v3-swapped    Rejected      DigestMismatch            15m
-v4-bitflip    Rejected      WorseAccuracy             15m
-v5-8bit       NeedsPerson   TooFewRequests            12m
-v6-zerorows   NeedsPerson   RouteTaken       10       8m2s
-v7            RolledBack    TooSlow                   4m48s
+v1            Released      FirstRelease              29m
+v2-slow       RolledBack    TooSlow                   25m
+v3-swapped    Rejected      DigestMismatch            19m
+v4-bitflip    Rejected      WorseAccuracy             19m
+v5-8bit       NeedsPerson   TooFewRequests            16m
+v6-zerorows   NeedsPerson   RouteTaken       10       10m
+v7            RolledBack    TooManyErrors             6m40s
 JOB                             SUCCEEDED   FAILED
-v1-evaluate-6118d605            4           1
-v1-verify-6118d605              1           <none>
-v2-slow-evaluate-e9268f61       4           <none>
-v2-slow-verify-e9268f61         1           <none>
-v3-swapped-verify-cf03afce      <none>      1
-v4-bitflip-evaluate-23bd0844    4           <none>
-v4-bitflip-verify-23bd0844      1           <none>
-v5-8bit-evaluate-7698e081       4           <none>
-v5-8bit-verify-7698e081         1           <none>
-v6-zerorows-evaluate-b01130c2   4           <none>
-v6-zerorows-verify-b01130c2     1           <none>
-v7-evaluate-ace9c23e            4           <none>
-v7-verify-ace9c23e              1           <none>
+v1-evaluate-755b1980            4           1
+v1-verify-755b1980              1           <none>
+v2-slow-evaluate-43f6855c       4           <none>
+v2-slow-verify-43f6855c         1           <none>
+v3-swapped-verify-27142612      <none>      1
+v4-bitflip-evaluate-240003f7    4           <none>
+v4-bitflip-verify-240003f7      1           <none>
+v5-8bit-evaluate-d5e0c2a8       4           <none>
+v5-8bit-verify-d5e0c2a8         1           <none>
+v6-zerorows-evaluate-58eff932   4           <none>
+v6-zerorows-verify-58eff932     1           <none>
+v7-evaluate-e5f28909            4           <none>
+v7-verify-e5f28909              1           <none>
 
 $ curl -fsS http://127.0.0.1:18090/metrics | grep -E '^modelrelease_info'
 modelrelease_info{phase="NeedsPerson",reason="RouteTaken",release="v6-zerorows"} 1
@@ -454,15 +457,15 @@ modelrelease_info{phase="NeedsPerson",reason="TooFewRequests",release="v5-8bit"}
 modelrelease_info{phase="Rejected",reason="DigestMismatch",release="v3-swapped"} 1
 modelrelease_info{phase="Rejected",reason="WorseAccuracy",release="v4-bitflip"} 1
 modelrelease_info{phase="Released",reason="FirstRelease",release="v1"} 1
+modelrelease_info{phase="RolledBack",reason="TooManyErrors",release="v7"} 1
 modelrelease_info{phase="RolledBack",reason="TooSlow",release="v2-slow"} 1
-modelrelease_info{phase="RolledBack",reason="TooSlow",release="v7"} 1
 
 $ for n in $(kind get nodes --name "$CLUSTER"); do docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' $n; docker exec $n cat /sys/fs/cgroup/memory.peak; done
 cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory here'
 kubectl get pods -A --no-headers | awk '$5>0' | awk '{print "restarts:", $1, $2, $5}'
-bookstore-control-plane 1.49GiB / 15.61GiB
-3741814784
-some avg10=0.00 avg60=0.00 avg300=0.00 total=307167
-full avg10=0.00 avg60=0.00 avg300=0.00 total=269658
+bookstore-control-plane 1.376GiB / 15.61GiB
+3773976576
+some avg10=0.00 avg60=0.00 avg300=0.00 total=359670
+full avg10=0.00 avg60=0.00 avg300=0.00 total=321470
 
 lab 12-27 reached its end
