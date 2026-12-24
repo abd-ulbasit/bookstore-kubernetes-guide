@@ -2,7 +2,9 @@
 # ValidatingAdmissionPolicy. The provider ClusterRole (13.02 section 1) is
 # bound cluster-wide, so on its own it lets the provider create a RoleBinding
 # to bookstore-platform-tenant-admin in ANY namespace, kube-system included,
-# and then read Secrets there. This policy adds the missing scope:
+# for any subject, which could then run Pods there. This policy adds the
+# missing scope. It does not limit reads: Crossplane's RBAC manager grants the
+# provider every Secret (13.02 section 1).
 #
 #   - RoleBindings may be created or changed only in a tenant namespace (one
 #     carrying the bookstore-platform.example.com/tenant label, which the
