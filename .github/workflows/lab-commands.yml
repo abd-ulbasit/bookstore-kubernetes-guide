@@ -90,6 +90,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Drop the runner's own DNS search domain
+        run: |
+          set -uo pipefail
+          FILE=/run/systemd/resolve/resolv.conf
+          cat "${FILE}"
+          DOMAIN=$(awk '$1 == "search" {print $2}' "${FILE}")
+          for server in $(awk '$1 == "nameserver" {print $2}' "${FILE}") 168.63.129.16; do
+            for name in pypi.org catalog.bookstore.svc.cluster.local; do
+              echo "--- ${name}.${DOMAIN} asked of ${server}"
+              dig +noall +comments +answer +time=3 +tries=1 "@${server}" "${name}.${DOMAIN}" || true
+            done
+          done
+          resolvectl domain
+          for link in $(resolvectl domain | sed -n 's/^Link [0-9]* (\([^)]*\)): ..*/\1/p'); do
+            sudo resolvectl domain "${link}" ""
+          done
+          sleep 1
+          cat "${FILE}"
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: 'v3.22.1'
