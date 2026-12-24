@@ -303,7 +303,7 @@ partition=3 committed=744 end=744 lag=0
 partition=2 committed=1445 end=3748 lag=2303
 ```
 
-Partition 2 holds 3774 of the 6000 events. Its committed offset moves, so the
+Partition 2 holds 3748 of the 6000 events. Its committed offset moves, so the
 consumer works; it gets more than it can do. Kafka's own tool, run a moment
 later, shows the same partition with 100 more done. It shows messages and no
 seconds.
