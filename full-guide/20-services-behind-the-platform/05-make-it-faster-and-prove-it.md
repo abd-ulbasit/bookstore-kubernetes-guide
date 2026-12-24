@@ -208,7 +208,7 @@ and each section closes against its own.
 Why not the mean? A mean is one number for a mixed group. In step 2 the open
 client's mean is 41 to 45 ms, its median about 1 ms and its p99 about 471 ms.
 The mean suggests everything is a little slow. In fact most requests are
-fast. About one in seven arrives during a stall and waits up to half a
+fast. About one in six arrives during a stall and waits up to half a
 second.
 
 ### Two clients, two different answers (step 2)
@@ -701,6 +701,9 @@ In every pair the p99 is 4.6 to 4.7 ms for maps and 1.5 to 1.6 ms for structs.
 Both are inside the 50 ms budget. The collector's share falls from 13% to 8 or
 9%. Three runs do not pin an exact p99, so read the gap, not the decimal.
 
+The p99 moved more than the mean: the mean halved, from 2.0 to 1.0 ms, and
+the p99 fell to about a third.
+
 #### GOGC and GOMEMLIMIT are a trade (step 7)
 
 The collector's knobs look like a fix for the tail. They trade memory for
@@ -712,7 +715,8 @@ live + (live + GC roots) * GOGC/100, so doubling GOGC doubles the heap
 overhead and roughly halves the collector's CPU. `GOMEMLIMIT` is a soft limit
 on the memory the runtime uses.
 
-Predict first: which setting gives the lowest p99, and what does it cost?
+Predict first: what does each setting cost in memory and in collector CPU,
+and which one hurts p99?
 
 The lab restarts the old maps code under each setting and offers the same 300
 requests a second. Each row is one 10 second run, read from the transcript.
@@ -725,6 +729,11 @@ requests a second. Each row is one 10 second run, read from the transcript.
 | `GOGC=off`, `GOMEMLIMIT=400MiB` | 380 MiB | 1% | 2.8 ms |
 | `GOGC=off`, `GOMEMLIMIT=64MiB` | 61 MiB | 28% | 5.4 ms |
 | `GOGC=off`, `GOMEMLIMIT=40MiB` | 46 MiB | 48% | 15.5 ms |
+
+These are single runs. The default setting gave 4.1 to 4.7 ms across this
+recording (steps 4, 6 and 7), so do not rank `GOGC=400` against the 400 MiB
+limit (3.1 and 2.8 ms). The GC share and the memory figures show the trade.
+The 15.5 ms at 40 MiB is far outside that spread.
 
 This is a trade, not a fix. A larger GOGC uses more memory and gives a shorter
 tail. A tight limit keeps memory low and pays in collector CPU and in p99. At
@@ -749,8 +758,9 @@ work at every GOGC setting. Tune the collector after the allocations are fixed.
 
 The first cause was allocation. The second is a lock and what it covers.
 These are the parts of `examples/services/faster/ledger.go` that set how
-long the lock is held and who waits for the disk. The stock check is left
-out.
+long the lock is held and who waits for the disk. The checks at the top of
+each function are left out, including the `broken` check that `take` repeats
+under the lock.
 
 ```go
 // Reserve takes qty copies of sku and returns how many are left.
