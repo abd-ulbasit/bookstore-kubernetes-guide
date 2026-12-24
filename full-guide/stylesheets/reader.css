@@ -6,6 +6,55 @@
  * follow, and text keeps the contrast that file promises.
  * ============================================================================ */
 
+/* 1. Start page ------------------------------------------------------------- */
+
+.md-typeset .start-here a {
+  display: inline-block;
+  padding: .55rem 1rem;
+  color: var(--paper-bg);
+  font-weight: 600;
+  background-color: var(--paper-link);
+  border-radius: .3rem;
+}
+.md-typeset .start-here a:hover,
+.md-typeset .start-here a:focus-visible {
+  background-color: var(--paper-link-hover);
+}
+/* Three goals beside each other, then two. Material lays the grid on the
+   wrapper; the list inside it has no box of its own. */
+@media screen and (min-width: 60em) {
+  .md-typeset .grid.goals {
+    grid-template-columns: repeat(6, 1fr);
+  }
+  .md-typeset .grid.goals > ul > li {
+    grid-column: span 2;
+  }
+  .md-typeset .grid.goals > ul > li:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}
+.md-typeset .grid.goals > ul > li {
+  padding: .7rem .9rem;
+  background-color: var(--paper-raise);
+  border-color: var(--paper-line);
+  border-radius: .35rem;
+}
+.md-typeset .grid.goals > ul > li:hover {
+  border-color: var(--paper-link);
+  box-shadow: none;
+}
+.md-typeset .grid.goals p {
+  margin: .3rem 0 0;
+}
+.md-typeset .grid.goals p:first-child {
+  margin: 0;
+  font-size: .85rem;
+}
+.md-typeset .grid.goals p:last-child {
+  color: var(--paper-muted);
+  font-size: .7rem;
+}
+
 /* 2. Search results --------------------------------------------------------- */
 
 /* The Part above the chapter, and the word that was looked for instead. */

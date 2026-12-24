@@ -27,8 +27,6 @@ theme:
   name: material
   features:
     - navigation.tabs
-    - navigation.sections
-    - navigation.expand
     - navigation.top
     - navigation.indexes
     - navigation.footer
@@ -92,16 +90,9 @@ markdown_extensions:
       permalink: true
       toc_depth: 3
 
-# Navigation is generated automatically by mkdocs-awesome-pages-plugin from the
-# file tree under `docs_dir` (full-guide/). Part directories are NN-named so
-# they sort in chapter order. Per-Part chapter ordering can be customized later
-# by adding `.pages` files to individual directories — for example:
+# The menu comes from full-guide/.pages (which Part is under which tab) and the
+# .pages file in each folder (its name), read by mkdocs-awesome-pages-plugin.
+# Chapters sort by their file names. tools/reader/hook.py writes the chapters'
+# labels and lets "Next" follow the numbers across tabs.
 #
-#   # full-guide/00-foundations/.pages
-#   title: "Part 00 — Foundations"
-#   nav:
-#     - 01-why-kubernetes.md
-#     - 02-containers-and-images.md
-#     - ...
-#
-# The Home page is full-guide/README.md (auto-detected as the index).
+# The start page is full-guide/README.md.

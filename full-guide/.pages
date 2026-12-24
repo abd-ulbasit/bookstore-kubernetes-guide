@@ -1,0 +1,39 @@
+# The menu of the site: one tab per entry, at most seven, short enough to fit at
+# 1280 px. The name of a Part is the `title` in the .pages file of its folder.
+# Moving a Part to another tab changes no address: that is its folder and file.
+nav:
+  - Start: README.md
+  - Basics:
+      - 00-foundations
+      - 01-core-workloads
+      - 02-networking
+      - 03-config-and-storage
+      - 04-scheduling
+  - Production:
+      - 05-security
+      - 06-production-readiness
+      - 07-delivery
+      - 08-day-2-operations
+      - 09-end-to-end-bookstore
+      - 15-day-to-day-production-ops
+      - 18-devsecops-practice
+  - Platform:
+      - 11-advanced-production-patterns
+      - 13-grand-capstone-bookstore-platform
+      - 19-running-kubernetes-yourself
+      - 20-services-behind-the-platform
+  - Cloud:
+      - 10-cloud-and-managed-kubernetes
+      - 14-eks-in-production-a-to-z
+      - 16-gke-in-production-a-to-z
+  - ML and LLM:
+      - 12-kubernetes-for-machine-learning
+      - 17-ml-platform-on-gke
+  - Reference:
+      - About the guide:
+          - how-to-use.md
+          - contents.md
+          - the-bookstore.md
+          - about.md
+      - appendix
+      - examples

@@ -1,8 +1,7 @@
 # Part 19: Running Kubernetes yourself
 
 Read this Part after [Part 08][part08]. The number only says it was added
-last, and the site's navigation sorts it after Part 18. Nothing in Parts 09 to
-18 depends on it.
+later. Nothing in Parts 09 to 18 depends on it.
 
 Parts 00 to 18 work at the API. You ask the API server for objects, and the
 cluster does the rest. [Chapter 08.03][ch0803] stops at the same line: it
