@@ -95,7 +95,7 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     (r"\.github/(workflows|scripts)/|Makefile$", (EVERYTHING,)),
     # Read by no scoped job (the docs build, links and host paths always run).
     (r"(README|CHANGELOG|CONTRIBUTING|SECURITY|SECURITY-SCAN)\.md$|LICENSE$|CODEOWNERS$", ()),
-    (r"docs/|mkdocs\.yml$|requirements\.txt$|overrides/|full-guide/(stylesheets|javascripts)/", ()),
+    (r"docs/|mkdocs\.yml$|requirements\.txt$|tools/diagrams/|full-guide/(stylesheets|javascripts)/", ()),
     (r"\.github/(ISSUE_TEMPLATE/|PULL_REQUEST_TEMPLATE\.md$)", ()),
     # G1 to G3 and G5: chapters, example trees and the two registries.
     (r"full-guide/(?!examples/|stylesheets/|javascripts/)", ("gates",)),

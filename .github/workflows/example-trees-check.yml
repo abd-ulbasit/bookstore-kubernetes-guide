@@ -224,10 +224,8 @@ jobs:
           PY
 
   # The mermaid-validity job that used to live here was a weak header-and-
-  # keyword regex check. It has been superseded by the real mermaid.parse()
-  # validation step in docs.yml, which loads the same mermaid the site
-  # serves and fails the build on any block that
-  # doesn't actually parse. See .github/scripts/validate-mermaid.mjs.
+  # keyword regex check. docs.yml now parses and draws every block with
+  # tools/diagrams, and fails on one that does not parse or cannot be drawn.
       # Authoring hygiene, NOT secret scanning. Secret scanning is gitleaks, in
       # secret-scan.yml, over every file and the full history. This check only
       # catches traces of the author's workstation in published prose: a home

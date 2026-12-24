@@ -68,7 +68,7 @@ class Rules(ScopeCase):
     def test_documents_outside_the_guide_run_nothing_scoped(self):
         self.assertOnly(decide("README.md", "CHANGELOG.md", "docs/adr/README.md", "mkdocs.yml",
                                "requirements.txt", "full-guide/stylesheets/extra.css",
-                               "full-guide/javascripts/mermaid-theme.js", "overrides/main.html"))
+                               "full-guide/javascripts/diagrams.js", "tools/diagrams/lib/flow.mjs"))
 
     def test_registries_and_gate_lists_run_the_manifest_gates(self):
         for path in (".trivyignore.yaml", "security/namespace-exceptions.yaml",

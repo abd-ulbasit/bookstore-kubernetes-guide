@@ -26,11 +26,13 @@ updates:
     commit-message:
       prefix: ci
 
-  # The mermaid validator's lockfile (.github/scripts/package-lock.json). The
-  # site serves the same mermaid, so one bump moves both. A new major is held:
-  # Material's diagram styles are written for the 11 line.
+  # The diagram tool (tools/diagrams/package-lock.json). It is not under
+  # .github/: there, every npm update failed with "invalid or unauthorized
+  # changes" (dependabot/dependabot-core issue 15721; observed here too, not
+  # documented by GitHub). A new major of mermaid is held: the tool reads the
+  # parsed diagram through functions of the 11 line that are not a public API.
   - package-ecosystem: npm
-    directory: /.github/scripts
+    directory: /tools/diagrams
     schedule:
       interval: weekly
       day: monday
@@ -38,7 +40,7 @@ updates:
       - dependency-name: mermaid
         update-types: ['version-update:semver-major']
     groups:
-      validator:
+      diagrams:
         patterns: ['*']
     commit-message:
       prefix: ci
