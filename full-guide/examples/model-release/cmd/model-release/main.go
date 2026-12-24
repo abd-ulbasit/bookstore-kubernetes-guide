@@ -78,7 +78,12 @@ func run(k *release.Kube) error {
 	err = ctrl.NewControllerManagedBy(mgr).For(&v1.ModelRelease{}).
 		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
 		Complete(reconcile.Func(func(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-			return reconcile.Result{RequeueAfter: 2 * time.Second}, c.Reconcile(ctx, req.Name)
+			done, err := c.Reconcile(ctx, req.Name)
+			if done {
+				// A change to the object still wakes the controller.
+				return reconcile.Result{}, err
+			}
+			return reconcile.Result{RequeueAfter: 2 * time.Second}, err
 		}))
 	if err != nil {
 		return err

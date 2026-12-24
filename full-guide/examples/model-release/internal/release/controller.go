@@ -23,10 +23,12 @@ type Controller struct {
 }
 
 // Reconcile takes one release as far as it can get without waiting.
-func (c *Controller) Reconcile(ctx context.Context, name string) error {
+// The result says whether the release has nothing more to do, so that the
+// caller stops coming back to it.
+func (c *Controller) Reconcile(ctx context.Context, name string) (done bool, err error) {
 	all, err := c.Cluster.Releases(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	Observe(all)
 	var r *v1.ModelRelease
@@ -36,8 +38,13 @@ func (c *Controller) Reconcile(ctx context.Context, name string) error {
 		}
 	}
 	if r == nil || r.Status.Phase.Done() {
-		return nil
+		return true, nil
 	}
+	err = c.advance(ctx, r, all)
+	return r.Status.Phase.Done(), err
+}
+
+func (c *Controller) advance(ctx context.Context, r *v1.ModelRelease, all []v1.ModelRelease) error {
 	switch r.Status.Phase {
 	case "", v1.Pending:
 		return c.pending(ctx, r, all)
@@ -88,8 +95,11 @@ func (c *Controller) verifying(ctx context.Context, r *v1.ModelRelease) error {
 	switch {
 	case err != nil || state == JobRunning:
 		return err
-	case state == JobFailed:
+	case state == JobMismatch:
 		return c.move(ctx, r, v1.Rejected, "DigestMismatch", message)
+	case state == JobFailed:
+		// The file was not read to the end, so nothing is known about it.
+		return c.move(ctx, r, v1.Rejected, "VerifyFailed", message)
 	}
 	r.Status.Job = ""
 	return c.move(ctx, r, v1.Evaluating, "", "")
@@ -112,7 +122,7 @@ func stable(all []v1.ModelRelease, route string) *v1.ModelRelease {
 
 func (c *Controller) evaluating(ctx context.Context, r *v1.ModelRelease, all []v1.ModelRelease) error {
 	// Results that were recorded are the evaluation. It is not run again.
-	data, found, err := c.Cluster.Recorded(ctx, r.Name)
+	data, found, err := c.Cluster.Recorded(ctx, r)
 	if err != nil {
 		return err
 	}
@@ -138,7 +148,7 @@ func (c *Controller) evaluating(ctx context.Context, r *v1.ModelRelease, all []v
 		if data, err = merged.Encode(); err != nil {
 			return err
 		}
-		return c.Cluster.Record(ctx, r.Name, data)
+		return c.Cluster.Record(ctx, r, data)
 	}
 	scores, why, err := c.judgeScores(ctx, r, all, data)
 	if err != nil {
@@ -167,7 +177,7 @@ func (c *Controller) judgeScores(ctx context.Context, r *v1.ModelRelease, all []
 	if base.Spec.Questions != r.Spec.Questions {
 		return s, "OtherQuestionSet", nil
 	}
-	old, found, err := c.Cluster.Recorded(ctx, base.Name)
+	old, found, err := c.Cluster.Recorded(ctx, base)
 	if err != nil || !found {
 		return s, "", errors.Join(err, fmt.Errorf("the results of %s are gone", base.Name))
 	}
@@ -219,6 +229,17 @@ func (c *Controller) shifting(ctx context.Context, r *v1.ModelRelease, all []v1.
 		s.Weight = 0
 		return c.move(ctx, r, end, s.Rollback, s.Message)
 	}
+	// The last step was passed. The decision is in the status, so a controller
+	// killed here stops the old copy and does not judge the step again.
+	if s.Promote {
+		if stop, err := c.weights(ctx, r, slot, s.Weight); stop {
+			return err
+		}
+		if err := c.Cluster.Stop(ctx, other(slot)); err != nil {
+			return err
+		}
+		return c.move(ctx, r, v1.Released, "", s.Message)
+	}
 	if s.Weight == 0 {
 		return c.prepare(ctx, r, slot)
 	}
@@ -267,11 +288,8 @@ func (c *Controller) shifting(ctx context.Context, r *v1.ModelRelease, all []v1.
 			s.Weight, s.Start, s.Seen, s.Message = t.Steps[s.Step], nil, &seen, said
 			return c.Cluster.SaveStatus(ctx, r)
 		}
-		if err := c.Cluster.Stop(ctx, other(slot)); err != nil {
-			return err
-		}
-		s.Seen = &seen
-		return c.move(ctx, r, v1.Released, "", said)
+		s.Promote, s.Seen, s.Message = true, &seen, said
+		return c.Cluster.SaveStatus(ctx, r)
 	default:
 		slog.Info("step failed", "release", r.Name, "why", verdict, "result", said)
 		s.Rollback, s.Seen, s.Message = string(verdict), &seen, said

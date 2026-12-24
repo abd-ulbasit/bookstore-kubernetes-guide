@@ -54,6 +54,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: model-release}
 subjects: [{kind: ServiceAccount, name: model-release, namespace: p12-27-system}]
 ---
 # One replica, and Recreate: two controllers could both find the route free.
+# Recreate covers rollouts only; there is no leader election here.
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: model-release, namespace: p12-27-system}

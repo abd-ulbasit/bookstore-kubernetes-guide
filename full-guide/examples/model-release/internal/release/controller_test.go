@@ -144,6 +144,145 @@ func TestRandomWalk(t *testing.T) {
 	}
 }
 
+// run moves the world on by n rounds.
+func run(w *world, n int) {
+	for range n {
+		w.step()
+		w.tick()
+	}
+}
+
+// until runs the world until cond holds.
+func until(t *testing.T, w *world, cond func() bool) {
+	t.Helper()
+	for range 200 {
+		if cond() {
+			return
+		}
+		w.step()
+		w.tick()
+	}
+	t.Fatalf("never got there: %s", w.outcome())
+}
+
+func want(t *testing.T, w *world, outcome string) {
+	t.Helper()
+	if got := w.outcome(); got != outcome || len(w.problems) > 0 {
+		t.Fatalf("got  %s\nwant %s\n%s", got, outcome, strings.Join(w.problems, "\n"))
+	}
+}
+
+// TestTurnsBadAfterAKill kills the controller after each write of a good
+// release, and then makes the candidate fail. Whatever was decided before the
+// kill, traffic must go to a copy that runs.
+func TestTurnsBadAfterAKill(t *testing.T) {
+	for k := 1; ; k++ {
+		w := served(t)
+		w.add("v2", "b", 60)
+		w.killAt = w.writes + k
+		for range 200 {
+			if w.writes >= w.killAt || w.get("v2").Status.Phase.Done() {
+				break
+			}
+			w.step()
+			w.tick()
+		}
+		if w.writes < w.killAt {
+			return // past the last write
+		}
+		w.errors[digest("b")] = 50
+		w.settle()
+		for slot, p := range w.weights {
+			if p > 0 && w.slots[slot] == "" {
+				t.Fatalf("killed after write %d: nothing runs behind the traffic: %s", k, w.outcome())
+			}
+		}
+		if len(w.problems) > 0 {
+			t.Fatalf("killed after write %d: %s %v", k, w.outcome(), w.problems)
+		}
+	}
+}
+
+func TestAPersonTakesTheRouteAfterTheLastStep(t *testing.T) {
+	w := served(t)
+	w.add("v2", "b", 60)
+	until(t, w, func() bool { return w.get("v2").Status.Promote })
+	w.taken = true
+	w.settle()
+	want(t, w, "v1=Released/FirstRelease v2=NeedsPerson/RouteTaken weights blue=0 green=100")
+	if w.slots[Blue] == "" {
+		t.Fatal("the old copy was stopped on a route a person holds")
+	}
+}
+
+func TestAProxyRestartStartsTheStepAgain(t *testing.T) {
+	w := served(t)
+	w.add("v2", "b", 60)
+	until(t, w, func() bool { s := w.get("v2").Status; return w.weights[Green] == 50 && s.Start != nil })
+	before := w.get("v2").Status.StepSince.Time
+	run(w, 2)
+	w.totals[Green] = &v1.Counters{}
+	run(w, 1)
+	s := w.get("v2").Status
+	if !s.StepSince.Time.After(before) || s.Start.Total > 10 || s.Rollback != "" {
+		t.Fatalf("the step went on over a restart: %+v", s)
+	}
+	w.settle()
+	want(t, w, "v1=Released/FirstRelease v2=Released weights blue=0 green=100")
+}
+
+func TestLostResultsAreEvaluatedAgain(t *testing.T) {
+	w := served(t)
+	w.add("v2", "b", 60)
+	w.lose = true
+	w.settle()
+	want(t, w, "v1=Released/FirstRelease v2=Released weights blue=0 green=100")
+	if w.evals["v2"] != 2 {
+		t.Fatalf("v2 was evaluated %d times", w.evals["v2"])
+	}
+}
+
+func TestAServerNoReleaseNames(t *testing.T) {
+	w := served(t)
+	w.releases = nil // somebody deleted the Released object
+	w.add("v2", "b", 60)
+	w.settle()
+	want(t, w, "v2=NeedsPerson/UnknownServer weights blue=100 green=0")
+}
+
+func TestShiftingWithoutAScore(t *testing.T) {
+	w := served(t)
+	w.add("v2", "b", 60)
+	w.get("v2").Status.Phase = v1.Shifting
+	w.settle()
+	want(t, w, "v1=Released/FirstRelease v2=NeedsPerson/NoPassedEvaluation weights blue=100 green=0")
+}
+
+func TestVerifyEnds(t *testing.T) {
+	for state, reason := range map[JobState]string{JobMismatch: "DigestMismatch", JobFailed: "VerifyFailed"} {
+		w := served(t)
+		w.verify = state
+		w.add("v2", "b", 60)
+		w.settle()
+		want(t, w, "v1=Released/FirstRelease v2=Rejected/"+reason+" weights blue=100 green=0")
+	}
+}
+
+// A release name can be used again. What the first object scored says nothing
+// about the second.
+func TestANameUsedAgainInheritsNothing(t *testing.T) {
+	w := served(t)
+	w.add("v2", "b", 60)
+	w.traffic = 0 // v2 passes its evaluation and ends without a release
+	w.settle()
+	w.releases = w.releases[:1]
+	w.traffic = 10
+	w.add("v2", "c", 0)
+	w.lost = 1 // the count of evaluations is by name
+	w.settle()
+	want(t, w, "v1=Released/FirstRelease v2=Rejected/WorseAccuracy weights blue=100 green=0")
+}
+
 func TestJudge(t *testing.T) {
 	tr := v1.Traffic{MinRequests: 20, MaxSlowPercent: 5, MaxErrorPercent: 2}
 	for _, c := range []struct {

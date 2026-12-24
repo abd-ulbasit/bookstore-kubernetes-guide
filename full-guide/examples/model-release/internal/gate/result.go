@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -82,6 +83,13 @@ func (r Result) question(i int) (pick byte, hit bool, gold float64) {
 	return q[0], q[1] == '1', float64(v) / 4095
 }
 
+// MismatchExit is the scorer's exit code for a file that has another digest, and
+// for nothing else. A file that cannot be read is an ordinary failure.
+const MismatchExit = 3
+
+// ErrMismatch is what CheckFile wraps when the digest is wrong.
+var ErrMismatch = errors.New("sha256 mismatch")
+
 // CheckFile fails unless the file has this SHA-256.
 func CheckFile(path, want string) error {
 	f, err := os.Open(path)
@@ -94,7 +102,7 @@ func CheckFile(path, want string) error {
 		return err
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		return fmt.Errorf("%s: sha256 is %s, the release names %s", path, got, want)
+		return fmt.Errorf("%w: %s: sha256 is %s, the release names %s", ErrMismatch, path, got, want)
 	}
 	return nil
 }

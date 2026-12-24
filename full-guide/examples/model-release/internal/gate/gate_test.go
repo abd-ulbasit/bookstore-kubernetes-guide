@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -83,8 +84,12 @@ func TestCheckFile(t *testing.T) {
 	if err := CheckFile(p, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"); err != nil {
 		t.Fatal(err)
 	}
-	if CheckFile(p, strings.Repeat("0", 64)) == nil {
-		t.Fatal("a wrong digest passed")
+	if err := CheckFile(p, strings.Repeat("0", 64)); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("a wrong digest: %v", err)
+	}
+	// A missing file is not a mismatch: the Job tries it again.
+	if err := CheckFile(p+".gone", strings.Repeat("0", 64)); err == nil || errors.Is(err, ErrMismatch) {
+		t.Fatalf("a missing file: %v", err)
 	}
 }
 

@@ -104,7 +104,10 @@ type Status struct {
 	Seen      *Counters    `json:"seen,omitempty"`  // requests met since then
 	// Rollback is the decision to go back. It is saved before anything is
 	// changed, so a restart cannot forget it.
-	Rollback   string            `json:"rollback,omitempty"`
+	Rollback string `json:"rollback,omitempty"`
+	// Promote is the decision that the last step passed. It too is saved before
+	// the old copy is stopped.
+	Promote    bool              `json:"promote,omitempty"`
 	ReleasedAt *metav1.MicroTime `json:"releasedAt,omitempty"`
 }
 

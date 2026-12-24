@@ -5,8 +5,8 @@
 > traffic. This chapter builds the controller that runs both gates and moves or
 > takes back the traffic, then breaks the gate, the model and the controller.
 
-**Estimated time:** ~50 min read, ~35 min hands-on (the lab is scripted; the
-recorded run's script took about 32 minutes on the runner)
+**Estimated time:** ~50 min read, ~40 min hands-on (the lab is scripted; the
+recorded run's script took about 38 minutes on the runner)
 
 **Tier:** A (kind). Run it only against clusters you own.
 
@@ -17,7 +17,8 @@ recorded run's script took about 32 minutes on the runner)
 - [12.09][c1209]: model files, digests and signatures
 - [11.14][c1114]: testing a controller without a cluster
 - [11.19][c1119]: a controller that is killed in every phase
-- a local Docker engine, `curl`, `jq`, `tar`, `gcc`, `base64` and `patch`
+- a local Docker engine, `curl`, `jq`, `tar`, `gcc`, `base64`, `patch` and
+  `python3`
 
 **You'll know after this:**
 
@@ -107,6 +108,12 @@ engine can report any probability it likes and pass. Grant `create` on
 `modelreleases` as you would grant the right to deploy, and add an admission
 rule for the images allowed (not built here).
 
+The same person writes the margins and the traffic limits. Values wide enough
+would switch both gates off, so the CRD bounds them: a margin of at most 100
+thousandths, agreement of at least 900, at most 10 percent slow or failed and
+at least 20 requests a step. Those bounds are loose. Tighten them for your
+service, in the schema or in an admission policy.
+
 ## Diagrams
 
 The phases. Every arrow is one status write.
@@ -117,13 +124,14 @@ stateDiagram-v2
     [*] --> Verifying
     Pending --> Verifying: route free
     Verifying --> Evaluating: digests match
-    Verifying --> Rejected: DigestMismatch
+    Verifying --> Rejected: DigestMismatch, VerifyFailed
     Evaluating --> Shifting: scores pass
-    Evaluating --> Rejected: Worse*, NotTheSameModel, EvaluationFailed
+    Evaluating --> Rejected: Worse*, NotTheSameModel, EvaluationFailed, OtherQuestionSet
     Shifting --> Released: last step passed
     Shifting --> RolledBack: TooSlow, TooManyErrors, NotReady
     Shifting --> Rejected: NeverReady
     Shifting --> NeedsPerson: TooFewRequests, RouteTaken
+    Shifting --> NeedsPerson: UnknownServer, NoPassedEvaluation
 ```
 
 What moves where:
@@ -157,9 +165,11 @@ bash examples/security-lab/labs/12-27.sh
 
 It creates the namespaces `p12-27-system`, `p12-27-eval`, `p12-27-serve` and
 `envoy-gateway-system`, all labelled `restricted`, two PersistentVolumes, a
-CRD, a GatewayClass and files under `/models` on the node. It removes them when
-it exits, and it refuses to run if the context is not a kind cluster or a
-namespace of its own exists. `LAB_ONLY="10 12"` runs only those steps and what
+CRD, a GatewayClass and files under `/models` on the node. It also makes
+`p12-27-open` for one control probe, and the Envoy Gateway chart installs CRDs.
+It removes all of these when it exits. It refuses to run if the context is not
+a kind cluster, or if one of its namespaces or a Gateway API or Envoy Gateway
+CRD already exists. `LAB_ONLY="10 12"` runs only those steps and what
 they need. Steps are numbered 1 to 10 and 12 to 18; there is no step 11.
 
 The command blocks are what the script runs. Names such as `tidy`, `scorer`,
@@ -176,22 +186,25 @@ left out.
 - **llama.cpp v1.2.0** server, **SmolLM2-135M-Instruct** converted to f16
   GGUF (Apache 2.0, [model card][smol]).
 - **Envoy Gateway v1.10.1** with its default proxy, Envoy v1.40.2.
-- **Gateway API v1.7.0**, **Go 1.26.12**, Prometheus 3.16.0 (`promtool`).
+- **Gateway API**: on the cluster, the v1.6.1 experimental-channel CRDs that
+  the Envoy Gateway v1.10.1 chart installs; in the envtest of step 4, v1.7.0
+  standard.
+- **Go 1.26.12**, Prometheus 3.16.0 (`promtool`).
 
-The job took 34 minutes including creating the cluster. At its end:
+The job took 40 minutes including creating the cluster. At its end:
 
 <!-- gate: output -->
 ```text
-bookstore-control-plane 1.497GiB / 15.61GiB
-3631837184
-some avg10=0.00 avg60=0.00 avg300=0.00 total=269481
-full avg10=0.00 avg60=0.00 avg300=0.00 total=241950
+bookstore-control-plane 1.49GiB / 15.61GiB
+3741814784
+some avg10=0.00 avg60=0.00 avg300=0.00 total=307167
+full avg10=0.00 avg60=0.00 avg300=0.00 total=269658
 ```
 
 The first line is the kind node container as `docker stats` reports it, and the
-second its cgroup peak in bytes (about 3.4 GiB, page cache included). The
-other two say no process waited for memory. An evaluation engine used 141 to
-144 MB (step 10). The containers of step 8, outside the cluster, were not
+second its cgroup peak in bytes (about 3.5 GiB, page cache included). The
+other two say no process waited for memory. An evaluation engine used 135 to
+140 MB (step 10). The containers of step 8, outside the cluster, were not
 measured. Downloads are about 560 MB of weights and several gigabytes of
 images; allow 15 GB of free disk. That figure is an allowance, not a
 measurement.
@@ -218,7 +231,7 @@ and the cluster lab never triggers it.
 
 ### Part A: the program, with no cluster
 
-Without tests the module is 1,739 lines of Go, and its tests are 848 more
+Without tests the module is 1,799 lines of Go, and its tests are 1,041 more
 (step 2). Read it in this order: [`api/v1alpha1/types.go`][ftypes],
 [`internal/release/controller.go`][fctl], [`judge.go`][fjudge],
 [`jobname.go`][fjob], then [`internal/gate/compare.go`][fcmp] and
@@ -238,8 +251,9 @@ type Cluster interface {
 	Shards(ctx context.Context, job string) ([]string, error)
 	DeleteJob(ctx context.Context, job string) error
 	// Record keeps a release's results. They are written once and never changed.
-	Record(ctx context.Context, release, results string) error
-	Recorded(ctx context.Context, release string) (string, bool, error)
+	// They belong to the object, not to its name.
+	Record(ctx context.Context, r *v1.ModelRelease, results string) error
+	Recorded(ctx context.Context, r *v1.ModelRelease) (string, bool, error)
 
 	// A slot is one of two fixed Deployments, blue and green.
 	Deploy(ctx context.Context, slot string, r *v1.ModelRelease) error
@@ -268,15 +282,16 @@ func judge(seen v1.Counters, t v1.Traffic) verdict {
 }
 ```
 
-Jobs are named from the release and the file's digest, so a restarted
-controller finds the Job it made:
+Jobs are named from the release and its UID, so a restarted controller finds
+the Job it made, and a release deleted and made again under the same name
+finds nothing of the old one:
 
 ```go
-// ensureJob names the Job after the release and the file's digest. A controller
-// that was killed after creating it finds the same Job again, so there is one
-// evaluation per release however often it restarts.
+// ensureJob names the Job after the release and its UID. A controller that was
+// killed after creating it finds the same Job again, so there is one evaluation
+// per release however often it restarts.
 func (c *Controller) ensureJob(ctx context.Context, r *v1.ModelRelease, kind string) (JobState, string, error) {
-	name, state, message, err := c.Cluster.Job(ctx, r, kind, r.Name+"-"+kind+"-"+r.Spec.Model[:8])
+	name, state, message, err := c.Cluster.Job(ctx, r, kind, r.Name+"-"+kind+"-"+key(r))
 	r.Status.Job = name
 	return state, message, err
 }
@@ -325,20 +340,28 @@ go1.26.12 unpacked
 --- PASS: TestShardsAddUpToTheWholeSet (Ns)
 ok      bookstore.example/model-release/internal/gate
 --- PASS: TestDecisions (Ns)
-    controller_test.go:79: a good release takes 19 writes
+    controller_test.go:79: a good release takes 20 writes
     controller_test.go:79: a worse model takes 6 writes
     controller_test.go:79: a slow copy takes 15 writes
     controller_test.go:79: a failing copy takes 15 writes
     controller_test.go:79: a copy that goes away at 50 percent takes 18 writes
     controller_test.go:79: nobody calls takes 15 writes
     controller_test.go:79: a person holds the route takes 8 writes
-    controller_test.go:82: 96 kill points in all
+    controller_test.go:82: 97 kill points in all
 --- PASS: TestKilledAfterEveryWrite (Ns)
-    controller_test.go:138: where the walks ended: NeedsPerson  297
+    controller_test.go:138: where the walks ended: NeedsPerson  298
     controller_test.go:138: where the walks ended: Rejected     920
-    controller_test.go:138: where the walks ended: Released     178
+    controller_test.go:138: where the walks ended: Released     177
     controller_test.go:138: where the walks ended: RolledBack   205
 --- PASS: TestRandomWalk (Ns)
+--- PASS: TestTurnsBadAfterAKill (Ns)
+--- PASS: TestAPersonTakesTheRouteAfterTheLastStep (Ns)
+--- PASS: TestAProxyRestartStartsTheStepAgain (Ns)
+--- PASS: TestLostResultsAreEvaluatedAgain (Ns)
+--- PASS: TestAServerNoReleaseNames (Ns)
+--- PASS: TestShiftingWithoutAScore (Ns)
+--- PASS: TestVerifyEnds (Ns)
+--- PASS: TestANameUsedAgainInheritsNothing (Ns)
 --- PASS: TestJudge (Ns)
 --- PASS: TestParse (Ns)
 --- SKIP: TestAgainstAnAPIServer (Ns)
@@ -346,10 +369,12 @@ ok      bookstore.example/model-release/internal/release
 ```
 
 `TestKilledAfterEveryWrite` runs seven scenarios. For each, it stops the
-controller after write 1, then after write 2 and so on, 96 kill points in all,
-and compares the end state with an uninterrupted run. `TestRandomWalk` then
-drives 1,600 seeded walks to their ends (the four counts above add up to
-that). The tests hold five invariants:
+controller after write 1, then after write 2 and so on, 97 kill points in all,
+and compares the end state with an uninterrupted run. `TestTurnsBadAfterAKill`
+also makes the candidate fail after the restart, and asks that the traffic
+still goes to a copy that runs. `TestRandomWalk` then drives 400 seeded walks
+of four releases each to their ends (the four counts above add up to the 1,600
+releases). The tests hold five invariants:
 
 - no traffic before a passed evaluation of this digest;
 - weights never go up after a failed check;
@@ -357,8 +382,8 @@ that). The tests hold five invariants:
 - a rollback that was decided is finished;
 - at most one release shifts at a time per route.
 
-The last comes from the `Pending` phase and from running one worker: a release
-waits while another one for the same route is working.
+The last comes from the `Pending` phase and from running one controller with
+one worker: a release waits while another one for the same route is working.
 
 #### Step 3: two broken builds
 
@@ -373,7 +398,7 @@ health check that divides errors by requests. Which tests fail?
 ```text
 --- FAIL: TestKilledAfterEveryWrite (Ns)
     --- FAIL: TestKilledAfterEveryWrite/a_good_release (Ns)
-        controller_test.go:76: killed after write 5 of 21:
+        controller_test.go:76: killed after write 5 of 22:
             got  v1=Released/FirstRelease v2=Released weights blue=0 green=100
             want v1=Released/FirstRelease v2=Released weights blue=0 green=100
             v2 was evaluated 2 times
@@ -394,10 +419,10 @@ the generated name to the status, so the next controller knew of no Job.
         controller_test.go:52: got  v1=Released/FirstRelease v2=Released weights blue=0 green=100
             want v1=Released/FirstRelease v2=NeedsPerson/TooFewRequests weights blue=100 green=0
 --- FAIL: TestJudge (Ns)
-    controller_test.go:160: judge({Total:0 Errors:0 Slow:0}) = Healthy, want TooFewRequests
-    controller_test.go:160: judge({Total:19 Errors:0 Slow:0}) = Healthy, want TooFewRequests
+    controller_test.go:299: judge({Total:0 Errors:0 Slow:0}) = Healthy, want TooFewRequests
+    controller_test.go:299: judge({Total:19 Errors:0 Slow:0}) = Healthy, want TooFewRequests
 FAIL
-FAIL    bookstore.example/model-release/internal/release    0.014s
+FAIL    bookstore.example/model-release/internal/release    0.015s
 FAIL
 ```
 
@@ -408,8 +433,10 @@ spec's 20.
 
 #### Step 4: a real API server
 
-A fake client does not evaluate CEL or track field ownership. envtest runs a
-real `kube-apiserver` ([11.14][c1114]).
+This module's fake is a set of maps: it evaluates no CEL and tracks no field
+ownership. The fake client of controller-runtime does track ownership, but
+still runs no CEL and no CRD schema. envtest runs a real `kube-apiserver`
+([11.14][c1114]).
 
 ```bash
 (cd src && go test -count=1 -v -run TestAgainstAnAPIServer ./internal/release/ 2>&1 | grep -E '^(--- |ok|FAIL)|envtest_test' | tidy)
@@ -417,28 +444,30 @@ real `kube-apiserver` ([11.14][c1114]).
 
 <!-- gate: output -->
 ```text
-    envtest_test.go:61: changing the model is refused
-    envtest_test.go:82: the controller changed its own weights twice
-    envtest_test.go:92: after a person's patch: the route was changed by someone else: Apply failed with 1 conflict: conflict with "kubectl-patch" using gateway.networking.k8s.io/v1: .spec.rules
-    envtest_test.go:96: managedFields: model-release by Apply
-    envtest_test.go:96: managedFields: kubectl-patch by Update
-    envtest_test.go:105: after a forced apply of the same values: still a conflict
-    envtest_test.go:110: after a forced apply of a different value: the controller writes again
+    envtest_test.go:59: a margin of 1000 is refused
+    envtest_test.go:67: changing the model is refused
+    envtest_test.go:88: the controller changed its own weights twice
+    envtest_test.go:98: after a person's patch: the route was changed by someone else: Apply failed with 1 conflict: conflict with "kubectl-patch" using gateway.networking.k8s.io/v1: .spec.rules
+    envtest_test.go:102: managedFields: model-release by Apply
+    envtest_test.go:102: managedFields: kubectl-patch by Update
+    envtest_test.go:111: after a forced apply of the same values: still a conflict
+    envtest_test.go:116: after a forced apply of a different value: the controller writes again
 --- PASS: TestAgainstAnAPIServer (Ns)
 ok      bookstore.example/model-release/internal/release
 ```
 
 `kubectl-patch` is the manager name the test's simulated person writes under.
-The line from `envtest_test.go:105` is the important one: a forced apply of
+The line from `envtest_test.go:111` is the important one: a forced apply of
 the **same** value does not move ownership, it shares it, so the controller
 still conflicts ([server-side apply][ssa]). Part C shows this on a cluster.
 
 #### Step 5: three alerts
 
 The controller exports `modelrelease_info`, the start time of each phase and
-the candidate's weight. Three rules page or ticket a person: a release stopped
-for a person, one that was rolled back, and one stuck in a working phase for 30
-minutes ([`alerts.rules.yml`][alerts]). `promtool` tests them with made-up
+the candidate's weight. Three rules page or ticket a person: a release that
+stopped for a person in the last day, one rolled back in the last day, and one
+stuck in a working phase for 30 minutes
+([`alerts.rules.yml`][alerts]). `promtool` tests them with made-up
 series; they were never fired by a live Prometheus
 ([unit testing rules][promtest]).
 
@@ -548,7 +577,9 @@ scorer spread out/instruct-chat.json 50,100,300
 Draws of 50 questions from the same answers range from 0.400 to 0.680. An
 absolute threshold ("block below 0.50") therefore judges the questions more
 than the model. The gate compares the candidate with the serving release
-**question by question on the same set**, so the luck of the draw cancels.
+**question by question on the same set**, so the luck both models share cancels.
+What is left is the questions they answer differently, and there the set still
+decides.
 
 The rules, in [`compare.go`][fcmp]:
 
@@ -629,14 +660,16 @@ spec:
                 sameModel: {type: boolean}
                 cpu: {type: string, pattern: "^[0-9]+m?$"}
                 paused: {type: boolean}
+                # The creator writes these, so they are bounded: no release
+                # can switch a gate off.
                 margins:
                   type: object
                   required: [accuracy, goldProbability, contains, agreement]
                   properties:
-                    accuracy: {type: integer, minimum: 0, maximum: 1000}
-                    goldProbability: {type: integer, minimum: 0, maximum: 1000}
-                    contains: {type: integer, minimum: 0, maximum: 1000}
-                    agreement: {type: integer, minimum: 0, maximum: 1000}
+                    accuracy: {type: integer, minimum: 0, maximum: 100}
+                    goldProbability: {type: integer, minimum: 0, maximum: 100}
+                    contains: {type: integer, minimum: 0, maximum: 100}
+                    agreement: {type: integer, minimum: 900, maximum: 1000}
                 traffic:
                   type: object
                   required: [steps, holdSeconds, deadlineSeconds, minRequests, latencyLimitMs, maxSlowPercent, maxErrorPercent]
@@ -650,12 +683,12 @@ spec:
                         - {rule: "self[size(self) - 1] == 100", message: "the last step is 100"}
                     holdSeconds: {type: integer, minimum: 1, maximum: 86400}
                     deadlineSeconds: {type: integer, minimum: 1, maximum: 86400}
-                    minRequests: {type: integer, minimum: 1}
+                    minRequests: {type: integer, minimum: 20}
                     # A bucket edge of the gateway's histogram, so that slow
                     # requests are counted and never estimated.
                     latencyLimitMs: {type: integer, enum: [500, 1000, 2500, 5000, 10000]}
-                    maxSlowPercent: {type: integer, minimum: 0, maximum: 100}
-                    maxErrorPercent: {type: integer, minimum: 0, maximum: 100}
+                    maxSlowPercent: {type: integer, minimum: 0, maximum: 10}
+                    maxErrorPercent: {type: integer, minimum: 0, maximum: 10}
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true
@@ -931,6 +964,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: model-release}
 subjects: [{kind: ServiceAccount, name: model-release, namespace: p12-27-system}]
 ---
 # One replica, and Recreate: two controllers could both find the route free.
+# Recreate covers rollouts only; there is no leader election here.
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: model-release, namespace: p12-27-system}
@@ -1000,8 +1034,32 @@ networkpolicy.networking.k8s.io/default-deny created
 networkpolicy.networking.k8s.io/controller-egress created
 ```
 
-The HTTPRoute is not in those files. The controller binary prints it, and the
-script applies it under the controller's field manager:
+The HTTPRoute is not in those files. `model-release --print-route llm` prints
+it as JSON, and the script applies that under the controller's field manager.
+It is this object, written here as YAML:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: llm, namespace: p12-27-serve}
+spec:
+  parentRefs: [{group: gateway.networking.k8s.io, kind: Gateway, name: llm}]
+  rules:
+    - matches: [{path: {type: PathPrefix, value: /}}]
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: llm-blue
+          port: 8080
+          weight: 100
+          filters: [{type: ResponseHeaderModifier, responseHeaderModifier: {set: [{name: x-model-slot, value: blue}]}}]
+        - group: ""
+          kind: Service
+          name: llm-green
+          port: 8080
+          weight: 0
+          filters: [{type: ResponseHeaderModifier, responseHeaderModifier: {set: [{name: x-model-slot, value: green}]}}]
+```
 
 ```bash
 kubectl apply -n p12-27-serve --server-side --field-manager=model-release -f route.json
@@ -1061,6 +1119,11 @@ spec:
     maxErrorPercent: 2
 ```
 
+20 requests a step is a lab number. With it one error fails the step, and a
+copy that fails 5 percent of its requests still shows no error in about a third
+of steps (0.95^20 = 0.36). To check a 2 percent limit, ask for several hundred
+requests a step.
+
 `latencyLimitMs` must be one of the gateway histogram's bucket edges (the CRD
 allows 500, 1000, 2500, 5000 and 10000), so that slow requests are counted and
 never estimated. While two shards run, the script deletes one Pod, a
@@ -1072,7 +1135,7 @@ kubectl -n p12-27-eval delete pod $(kubectl -n p12-27-eval get pods --field-sele
 
 <!-- gate: output -->
 ```text
-pod "v1-evaluate-9dcbcfb7-0-6tz95" deleted from p12-27-eval namespace
+pod "v1-evaluate-6118d605-0-dlslf" deleted from p12-27-eval namespace
 ```
 
 The evaluation is an [Indexed Job][indexed] of 4 shards, 2 at a time. Each shard
@@ -1091,31 +1154,48 @@ kubectl -n p12-27-eval get pods -o json | jq -r '[.items[] | select(.status.phas
 token mounted: false, model volume read-only: true, containers: verify engine score
 ```
 
-The same small probe Pod runs in the evaluation namespace and in `default`,
-where no NetworkPolicy applies. The second run is the control that proves the
-probe can succeed:
+The same small probe Pod runs in the evaluation namespace and in
+`p12-27-open`, a `restricted` namespace that the script makes with no
+NetworkPolicy. The second run is the control that proves the probe can succeed.
+The script writes the Pod to `probe.yaml`:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata: {name: probe}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # busybox 1.36
+      command: [sh, -c, "sleep 5; wget -S --spider -T 8 http://1.1.1.1 2>&1 | grep -q 'HTTP/' && echo the internet answers || echo no route out"]
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+      resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 32Mi}}
+```
 
 ```bash
-for ns in p12-27-eval default; do kubectl -n $ns apply -f probe.yaml >/dev/null; done
-for ns in p12-27-eval default; do kubectl -n $ns wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe --timeout=120s >/dev/null; printf '%-12s ' $ns; kubectl -n $ns logs probe; kubectl -n $ns delete pod probe >/dev/null; done
+for ns in p12-27-eval p12-27-open; do kubectl -n $ns apply -f probe.yaml >/dev/null; done
+for ns in p12-27-eval p12-27-open; do kubectl -n $ns wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe --timeout=120s >/dev/null; printf '%-13s ' $ns; kubectl -n $ns logs probe; kubectl -n $ns delete pod probe >/dev/null; done
 ```
 
 <!-- gate: output -->
 ```text
-p12-27-eval  no route out
-default      the internet answers
+p12-27-eval   no route out
+p12-27-open   the internet answers
 ```
 
 Memory inside the node while two shards ran:
 
 <!-- gate: output -->
 ```text
-engine       140.6MB
-engine       143.6MB
-controller   12.84MB
-envoy        16.91MB
-score        7.782MB
-score        8.397MB
+controller   13.39MB
+engine       139.7MB
+engine       135.4MB
+envoy        16.99MB
+score        4.837MB
+score        7.75MB
 ```
 
 The controller merges the shards and writes them once into an immutable
@@ -1125,18 +1205,18 @@ takes five characters and each short answer one.
 <!-- gate: output -->
 ```text
 t+  0s  Evaluating weight=0 
-t+ 59s  Shifting weight=0 
-t+ 63s  Released weight=0 FirstRelease
+t+ 97s  Shifting weight=0 
+t+ 99s  Released weight=0 FirstRelease
 status: nothing served before it
 # ...
 JOB                    SUCCEEDED   FAILED
-v1-evaluate-9dcbcfb7   4           1
-v1-verify-9dcbcfb7     1           <none>
+v1-evaluate-6118d605   4           1
+v1-verify-6118d605     1           <none>
 immutable: true, 1818 characters of results
 {"accuracyDrop":0,"agreement":1000,"baseline":"","containsDrop":0,"goldProbabilityDrop":0,"model":"9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e","pass":true}
 NAME        READY   UP-TO-DATE   AVAILABLE   AGE
-llm-blue    1/1     1            1           2m43s
-llm-green   0/0     0            0           2m43s
+llm-blue    1/1     1            1           3m20s
+llm-green   0/0     0            0           3m20s
 llm-blue 100, llm-green 0
 ```
 
@@ -1156,7 +1236,7 @@ the slow copy?
 ```text
 t+  0s  Verifying weight=0 
 t+  4s  Evaluating weight=0 
-t+120s  Shifting weight=0 
+t+162s  Shifting weight=0 
 status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
 two clients start calling:
 t+  0s  Shifting weight=0 
@@ -1176,9 +1256,8 @@ weights
 ```text
 {"accuracyDrop":0,"agreement":1000,"baseline":"v1","containsDrop":0,"goldProbabilityDrop":0,"model":"9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e","pass":true}
 {"errors":0,"slow":18,"total":20}
-blue     191 requests, 0 not 200, 0 slower than 2.5 s, mean 0.23 s
-green     21 requests, 1 not 200, 20 slower than 2.5 s, mean 4.18 s
-status 503: 1
+blue     134 requests, 0 not 200, 0 slower than 2.5 s, mean 0.29 s
+green     20 requests, 0 not 200, 20 slower than 2.5 s, mean 5.24 s
 llm-blue 100, llm-green 0
 ```
 
@@ -1187,15 +1266,11 @@ same. It cannot see speed: the evaluation engine does not run under the serving
 copy's CPU limit, and the gate reads answers, not times. At 10 percent the
 gateway had counted 20 requests, 18 of them slower than 2.5 s, and the
 controller set the weight to 0. The clients saw
-21 requests on green, 20 slower than 2.5 s and one answered 503, against 191 on
-blue with none slow. That is the cost of finding a slow copy this way: about
-twenty requests met it.
+20 requests on green, all slower than 2.5 s, against 134 on blue with none
+slow. That is the cost of finding a slow copy this way: about twenty requests
+met it.
 
 This is why there are two gates. Each passes what the other one stops.
-
-The 503 came from a client request to green. The controller stops the
-candidate's Pod right after it writes the weight 0, without waiting for the
-gateway to apply it, which would explain it. The cause was not tested.
 
 #### Steps 13 and 14: the wrong file, and one flipped bit
 
@@ -1209,7 +1284,7 @@ a deliberate tampering:
 ```text
 t+  0s  Verifying weight=0 
 t+  6s  Rejected weight=0 DigestMismatch
-status: verify: /models/11c96269e7e63e6e85f610e6bc7fbc77bc3c729fc637252193f129a2a6f6b1ab.gguf: sha256 is 6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45, the release names 11c96269e7e63e6e85f610e6bc7fbc77bc3c729fc637252193f129a2a6f6b1ab
+status: verify: sha256 mismatch: /models/11c96269e7e63e6e85f610e6bc7fbc77bc3c729fc637252193f129a2a6f6b1ab.gguf: sha256 is 6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45, the release names 11c96269e7e63e6e85f610e6bc7fbc77bc3c729fc637252193f129a2a6f6b1ab
 ```
 
 `Verifying` hashed the file before any engine parsed it. The serving Pod has the
@@ -1226,7 +1301,7 @@ score move?
 ```text
 t+  0s  Verifying weight=0 
 t+  4s  Evaluating weight=0 
-t+126s  Rejected weight=0 WorseAccuracy
+t+169s  Rejected weight=0 WorseAccuracy
 status: against "v1", drop in thousandths: accuracy 267, probability 241, answers 487; same choice 366
 ```
 
@@ -1259,10 +1334,10 @@ do at 10 percent if nobody sends a request?
 <!-- gate: output -->
 ```text
 t+  0s  Verifying weight=0 
-t+  4s  Evaluating weight=0 
-t+151s  Shifting weight=0 
-t+155s  Shifting weight=10 
-t+248s  NeedsPerson weight=0 TooFewRequests
+t+  5s  Evaluating weight=0 
+t+156s  Shifting weight=0 
+t+161s  Shifting weight=10 
+t+257s  NeedsPerson weight=0 TooFewRequests
 status: at 10 percent: 0 requests, 0 errors, 0 slower than 2500 ms
 ```
 
@@ -1275,14 +1350,14 @@ weights
 <!-- gate: output -->
 ```text
 release   right 161 of 300, probability of the right choice 0.501, answers that hold a right answer 146 of 300
-candidate right 159 of 300, probability of the right choice 0.496, answers that hold a right answer 145 of 300
-drop in thousandths: accuracy 7, probability 5, answers 3; same choice 970: pass
+candidate right 159 of 300, probability of the right choice 0.495, answers that hold a right answer 147 of 300
+drop in thousandths: accuracy 7, probability 6, answers -3; same choice 966: pass
 {"errors":0,"slow":0,"total":0}
 llm-blue 100, llm-green 0
 ```
 
-It passes: 2 questions fewer, one short answer fewer, and the same choice on
-291 of 300 (970 thousandths, at least 950 needed). The margin is not large. In
+It passes: 2 questions fewer, one short answer more, and the same choice on
+290 of 300 (966 thousandths, at least 950 needed). The margin is not large. In
 a rehearsal on another runner the same kind of copy scored agreement 956 with
 drops of 7, 7 and 17 thousandths ([run][reh956]). In a separate experiment the
 16-bit file gave identical choices on every runner tried, so expect a quantised
@@ -1304,7 +1379,7 @@ it?
 ```text
 t+  0s  Verifying weight=0 
 t+  4s  Evaluating weight=0 
-t+124s  Shifting weight=0 
+t+163s  Shifting weight=0 
 status: against "v1", drop in thousandths: accuracy 10, probability 14, answers 27; same choice 953
 ```
 
@@ -1315,6 +1390,13 @@ and 30, and it was released as a new model, not as a copy. With
 vectors. The likely reason for the small drop is that these science and reading
 questions seldom use them; that was not tested.
 
+A result this near a margin is not a verdict. In a separate experiment on the
+same kind of runner, redrawing the questions (300 multiple choice and 150 short
+answers) made the same rules block this copy in about half of the draws, and
+the 8-bit copy in about a quarter ([one of the scoring runs][probe2]). Use more
+questions, above all for a retrained model, which differs from the old one on
+many of them.
+
 A separate experiment on the same kind of runner tried 22 damaged copies of
 this model ([one of the scoring runs][probe2]). The recommended rules blocked
 16, or 18 with agreement. Among the misses were one flipped sign bit, one
@@ -1324,7 +1406,8 @@ damage that only shows in long answers.
 
 The margins are a **policy choice**: how much worse you accept. They cannot be
 derived from repeat noise, because on the same file that noise was about zero
-in the experiment. What the gate does is catch large damage cheaply.
+in the experiment. The noise that matters is the spread over which questions
+were drawn. What the gate does is catch large damage cheaply.
 
 While this release is at 10 percent with load running, a person takes the
 candidate out by hand:
@@ -1439,12 +1522,12 @@ the running candidate of CPU.
 ```text
 t+  0s  Verifying weight=0 
 t+  4s  Evaluating weight=0 
-t+125s  Shifting weight=0 
+t+163s  Shifting weight=0 
 status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
 t+  0s  Shifting weight=0 
 t+  4s  Shifting weight=10 
 status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
-(deliberate) t+129s from the apply: delete the controller's Pod
+(deliberate) t+167s from the apply: delete the controller's Pod
 ```
 
 ```bash
@@ -1455,12 +1538,12 @@ kubectl -n p12-27-system delete pod -l app=model-release
 <!-- gate: output -->
 ```text
 last line: phase Shifting 
-pod "model-release-57d7b89cc8-rwxkq" deleted from p12-27-system namespace
+pod "model-release-57d7b89cc8-b8pxw" deleted from p12-27-system namespace
 # ...
 t+  0s  Shifting weight=10 
-t+ 51s  Shifting weight=50 
-status: at 10 percent: 20 requests, 0 errors, 0 slower than 2500 ms
-(deliberate) t+180s: someone resizes the running candidate, llm-green, down to 0.15 of a CPU
+t+ 40s  Shifting weight=50 
+status: at 10 percent: 21 requests, 0 errors, 0 slower than 2500 ms
+(deliberate) t+208s: someone resizes the running candidate, llm-green, down to 0.15 of a CPU
 ```
 
 A new controller Pod carried on at 10 percent from the status: the counters at
@@ -1474,12 +1557,12 @@ kubectl -n p12-27-serve patch $(kubectl -n p12-27-serve get pod -l app=llm-$(get
 
 <!-- gate: output -->
 ```text
-pod/llm-green-6bd97cdf64-kwdrl patched
+pod/llm-green-6bd97cdf64-hxkx7 patched
 # ...
 t+  0s  Shifting weight=50 
-t+ 53s  RolledBack weight=0 TooSlow
-status: at 50 percent: 20 requests, 0 errors, 18 slower than 2500 ms
-t+234s: rolled back
+t+ 62s  RolledBack weight=0 TooSlow
+status: at 50 percent: 21 requests, 0 errors, 16 slower than 2500 ms
+t+270s: rolled back
 ```
 
 ```bash
@@ -1491,23 +1574,25 @@ weights
 
 <!-- gate: output -->
 ```text
-16:04:22 phase Verifying  
-16:04:26 phase Evaluating  
-16:06:26 phase Shifting  
-16:07:20 step passed   at 10 percent: 20 requests, 0 errors, 0 slower than 2500 ms
-16:08:15 step failed  TooSlow at 50 percent: 20 requests, 0 errors, 18 slower than 2500 ms
-16:08:15 phase RolledBack TooSlow 
-{"seen":{"errors":0,"slow":18,"total":20},"weight":0}
-blue     290 requests, 0 not 200, 0 slower than 2.5 s, mean 0.25 s
-green     42 requests, 2 not 200, 18 slower than 2.5 s, mean 2.41 s
+18:18:10 phase Verifying  
+18:18:14 phase Evaluating  
+18:20:52 phase Shifting  
+18:21:37 step passed   at 10 percent: 21 requests, 0 errors, 0 slower than 2500 ms
+18:22:40 step failed  TooSlow at 50 percent: 21 requests, 0 errors, 16 slower than 2500 ms
+18:22:40 phase RolledBack TooSlow 
+{"seen":{"errors":0,"slow":16,"total":21},"weight":0}
+blue     233 requests, 0 not 200, 0 slower than 2.5 s, mean 0.29 s
+green     44 requests, 2 not 200, 18 slower than 2.5 s, mean 2.62 s
 status 503: 2
 llm-blue 100, llm-green 0
 ```
 
 The controller does not know about the resize. It saw what clients would see:
-18 of 20 requests at 50 percent took longer than 2.5 s. It set the weight to 0
-and blue kept the traffic. Blue answered 290 requests with none slow; green
-answered 42, of which 2 were 503.
+16 of 21 requests at 50 percent took longer than 2.5 s. It set the weight to 0
+and blue kept the traffic. Blue answered 233 requests with none slow; green
+answered 44, of which 2 were 503. The controller stops the candidate's Pod
+right after it writes the weight 0, without waiting for the gateway to apply
+it, which would explain the 503s. The cause was not tested.
 
 #### Postmortem
 
@@ -1517,21 +1602,21 @@ from the controller's log).
 **Summary.** Release `v7` was rolled back at 50 percent because the candidate
 became slow. The serving release was unaffected.
 
-**Impact.** 42 requests went to the candidate in the whole release. 18 took
-longer than 2.5 s and 2 returned 503. The 290 requests to the serving copy had
+**Impact.** 44 requests went to the candidate in the whole release. 18 took
+longer than 2.5 s and 2 returned 503. The 233 requests to the serving copy had
 no error and none slow.
 
 **Timeline.**
 
 | Time | Event |
 |---|---|
-| 16:04:22 | Release applied, `Verifying` |
-| 16:04:26 | `Evaluating` |
-| 16:06:26 | `Shifting` |
-| t+129s | Controller Pod deleted (deliberate); the new one carried on |
-| 16:07:20 | 10 percent passed: 20 requests, 0 errors, 0 slow |
-| t+180s | Candidate resized to 0.15 CPU (deliberate) |
-| 16:08:15 | 50 percent failed `TooSlow`; rolled back |
+| 18:18:10 | Release applied, `Verifying` |
+| 18:18:14 | `Evaluating` |
+| 18:20:52 | `Shifting` |
+| t+167s | Controller Pod deleted (deliberate); the new one carried on |
+| 18:21:37 | 10 percent passed: 21 requests, 0 errors, 0 slow |
+| t+208s | Candidate resized to 0.15 CPU (deliberate) |
+| 18:22:40 | 50 percent failed `TooSlow`; rolled back |
 
 `t+` times count from the apply.
 
@@ -1560,27 +1645,27 @@ kubectl -n p12-27-eval get job -o custom-columns=JOB:.metadata.name,SUCCEEDED:.s
 <!-- gate: output -->
 ```text
 NAME          PHASE         REASON           WEIGHT   AGE
-v1            Released      FirstRelease              19m
-v2-slow       RolledBack    TooSlow                   16m
-v3-swapped    Rejected      DigestMismatch            13m
-v4-bitflip    Rejected      WorseAccuracy             13m
-v5-8bit       NeedsPerson   TooFewRequests            10m
-v6-zerorows   NeedsPerson   RouteTaken       10       6m47s
-v7            RolledBack    TooSlow                   4m12s
+v1            Released      FirstRelease              22m
+v2-slow       RolledBack    TooSlow                   19m
+v3-swapped    Rejected      DigestMismatch            15m
+v4-bitflip    Rejected      WorseAccuracy             15m
+v5-8bit       NeedsPerson   TooFewRequests            12m
+v6-zerorows   NeedsPerson   RouteTaken       10       8m2s
+v7            RolledBack    TooSlow                   4m48s
 JOB                             SUCCEEDED   FAILED
-v1-evaluate-9dcbcfb7            4           1
-v1-verify-9dcbcfb7              1           <none>
-v2-slow-evaluate-9dcbcfb7       4           <none>
-v2-slow-verify-9dcbcfb7         1           <none>
-v3-swapped-verify-11c96269      <none>      1
-v4-bitflip-evaluate-6bf0bbab    4           <none>
-v4-bitflip-verify-6bf0bbab      1           <none>
-v5-8bit-evaluate-11c96269       4           <none>
-v5-8bit-verify-11c96269         1           <none>
-v6-zerorows-evaluate-890d2cd0   4           <none>
-v6-zerorows-verify-890d2cd0     1           <none>
-v7-evaluate-9dcbcfb7            4           <none>
-v7-verify-9dcbcfb7              1           <none>
+v1-evaluate-6118d605            4           1
+v1-verify-6118d605              1           <none>
+v2-slow-evaluate-e9268f61       4           <none>
+v2-slow-verify-e9268f61         1           <none>
+v3-swapped-verify-cf03afce      <none>      1
+v4-bitflip-evaluate-23bd0844    4           <none>
+v4-bitflip-verify-23bd0844      1           <none>
+v5-8bit-evaluate-7698e081       4           <none>
+v5-8bit-verify-7698e081         1           <none>
+v6-zerorows-evaluate-b01130c2   4           <none>
+v6-zerorows-verify-b01130c2     1           <none>
+v7-evaluate-ace9c23e            4           <none>
+v7-verify-ace9c23e              1           <none>
 ```
 
 Seven releases, and no release has two evaluation Jobs. `v3-swapped` never got
@@ -1603,9 +1688,17 @@ modelrelease_info{phase="RolledBack",reason="TooSlow",release="v2-slow"} 1
 modelrelease_info{phase="RolledBack",reason="TooSlow",release="v7"} 1
 ```
 
-The script's exit removes the namespaces, the volumes, the CRD, the
-GatewayClass, the images it built and its work directory. Delete the cluster
-with `kind delete cluster --name bookstore`.
+The script's exit removes the namespaces, the volumes, the CRDs (its own and
+the chart's), the GatewayClass, the image it built and its work directory. The
+pulled images stay on your Docker host, about 5 GB of them llama.cpp. Delete
+the cluster with `kind delete cluster --name bookstore`, and the llama.cpp
+images with:
+
+```bash
+docker image rm \
+  ghcr.io/ggml-org/llama.cpp@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca \
+  ghcr.io/ggml-org/llama.cpp@sha256:e3db2e54fd94373e50a1a2b225a6b910a34006e5f670b37ab509bc90944ce1a7
+```
 
 ## Cited, not run
 
@@ -1622,20 +1715,31 @@ with `kind delete cluster --name bookstore`.
 - **A candidate that loses its ready Pod while shifting** (`NotReady`). Unit
   tests only.
 - **The darwin-arm64 tool pins in the script.** The recording is linux-amd64.
-- **Deleting a release and creating it again under the same name.** Read from
-  the code, not run; see Production notes.
+- **Deleting a release and creating it again under the same name**, on a
+  cluster. Unit tests only.
+- **A verify Pod that is evicted or killed** and tried again. The policy is
+  accepted by a real API server (step 4) and the two endings are unit tested.
 
 ## How it works under the hood
 
 **Names make writes repeatable.** The verify and evaluate Jobs are named
-`<release>-<kind>-<first 8 of the digest>`. Creating one that exists is not an
-error. Results go into `<release>-results`, created once and immutable. If a
+`<release>-<kind>-<first 8 of the object's UID>`. Creating one that exists is
+not an error. Results go into `<release>-results-<first 8 of the UID>`, created
+once and immutable. If a
 succeeded Pod vanished before its results were read, the controller deletes the
 Job and runs it again, and does not judge part of a set.
 
 **Decide, then act.** A rollback is first saved as `status.rollback`, and only
-then are the weight and the Deployment changed. A controller killed in between
-finds the decision and finishes it.
+then are the weight and the Deployment changed. The pass of the last step is
+saved as `status.promote`, and only then is the old copy stopped. A controller
+killed in between finds the decision and finishes it. Without the second one it
+would judge the step again, and could roll back to a copy it had already
+stopped.
+
+**A wrong digest is told apart.** The scorer exits with code 3 for a file with
+another digest, and a [Pod failure policy][podfail] fails the verify Job at
+once: `DigestMismatch`. Any other failed verify Pod, evicted or killed for
+memory, is tried twice more, and then the reason is `VerifyFailed`.
 
 **Counters are differences.** Envoy's totals only grow. The controller stores
 the totals at the start of a step and judges `now - start`. If the total went
@@ -1649,22 +1753,25 @@ counted at all, and nothing counted looks quiet.
 
 **One at a time.** A release waits in `Pending` with reason `RouteBusy` while
 another for the same route works, and the oldest goes first. With one worker,
-two releases cannot find the route free at once, and `Recreate` avoids two
-controllers during a rollout.
+two releases cannot find the route free at once. `Recreate` covers rollouts
+only. When the controller's Pod is deleted, as in step 17, its replacement can
+start while the old one is still ending ([Deployments][recreate]). Leader
+election would close that gap, and this lab does not have it.
 
 **Which release serves** is not stored anywhere else: it is the `Released`
 object with the latest `releasedAt`.
 
 ## Production notes
 
-- **A release name must not be reused.** The results ConfigMap is named after
-  the release alone, has no owner and is never deleted. By reading the code (not
-  run): delete a release and create another with the same name and another
-  file, and the controller judges the new file by the **old results**. The
-  digest check still passes, because it checks the new file. Until the name
-  includes the digest or the object's UID, forbid reuse and delete the old
-  `<release>-results` first. This breaks the "no traffic before an evaluation of
-  this digest" invariant, which the tests do not cover for this case.
+- **Old results pile up.** The results ConfigMap has no owner and is never
+  deleted. A reused name cannot pick it up, but you have to remove it.
+- **One question set per route.** This controller compares only results from
+  one set. A release with another set is `Rejected` with `OtherQuestionSet`, so
+  changing the set needs a step it does not have: scoring the serving file on
+  the new set.
+- **Alerts read finished objects.** The first two alerts report releases that
+  ended in the last day. The third counts from the start of a phase, so raise
+  its 30 minutes above the time your slowest healthy release spends shifting.
 - **Keep the set private and rotate it.** ARC and SQuAD are public, so a model
   may have seen them in training, which makes its score say less. In this lab
   the set also lies beside the model files, so the engine under test and the
@@ -1731,9 +1838,10 @@ which needs neither.
 
 <details><summary>Answer</summary>
 
-The right to move all traffic of a route, and to choose the engine image that
-serves it and computes its own evaluation. Treat it as the right to deploy, and
-limit images by admission.
+The right to move all traffic of a route, to choose the engine image that
+serves it and computes its own evaluation, and to set the margins and traffic
+limits within the CRD's bounds. Treat it as the right to deploy, limit images
+by admission and keep the bounds tight.
 
 </details>
 
@@ -1773,7 +1881,8 @@ ignores it. Make it work. Requirements:
 - a paused release holds its weights where they are, across restarts;
 - nothing that happens during a pause is held against the next step, and a
   pause longer than the deadline is not silence;
-- a release paused before its first step takes no traffic;
+- a release paused before its first step takes no traffic, the first release of
+  a route too, and its deadline starts again when it is resumed;
 - a rollback that was already decided still finishes.
 
 The checks are [`rebuild/check.sh`][check], run from the repository root:
@@ -1782,7 +1891,7 @@ The checks are [`rebuild/check.sh`][check], run from the repository root:
 bash full-guide/examples/model-release/rebuild/check.sh
 ```
 
-In the recorded run, three of the pause tests failed with the code as shipped:
+In the recorded run, four of the pause tests failed with the code as shipped:
 
 ```bash
 (cd src && bash rebuild/check.sh . 2>&1 | grep -vE '^=== ' | cut -c1-150 | tidy; echo "exit=${PIPESTATUS[0]}")
@@ -1791,13 +1900,15 @@ In the recorded run, three of the pause tests failed with the code as shipped:
 <!-- gate: output -->
 ```text
 --- FAIL: TestPauseHoldsTheWeights (Ns)
-    zz_pause_test.go:38: paused, yet: v1=Released/FirstRelease v2=Released weights blue=0 green=100
+    zz_pause_test.go:31: paused, yet: v1=Released/FirstRelease v2=Released weights blue=0 green=100
 --- FAIL: TestPauseIsNotJudged (Ns)
-    zz_pause_test.go:58: judged on what happened during the pause: v1=Released/FirstRelease v2=RolledBack/TooManyErrors weights blue=100 green=0 at 10
+    zz_pause_test.go:51: judged on what happened during the pause: v1=Released/FirstRelease v2=RolledBack/TooManyErrors weights blue=100 green=0 at 10
 --- FAIL: TestPauseBeforeTheFirstStep (Ns)
-    zz_pause_test.go:73: a paused release took traffic: v1=Released/FirstRelease v2=Released weights blue=0 green=100
+    zz_pause_test.go:66: a paused release took traffic: v1=Released/FirstRelease v2=Released weights blue=0 green=100
+--- FAIL: TestPauseHoldsTheFirstRelease (Ns)
+    zz_pause_test.go:83: a paused first release took traffic: v1=Released/FirstRelease weights blue=100 green=0
 FAIL
-FAIL    bookstore.example/model-release/internal/release    0.017s
+FAIL    bookstore.example/model-release/internal/release    0.018s
 FAIL
 exit=1
 ```
@@ -1843,7 +1954,7 @@ rebuild: PASS
 [check]: ../examples/model-release/rebuild/check.sh
 [script]: ../examples/security-lab/labs/12-27.sh
 [transcript]: ../examples/security-lab/evidence/12-27.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51616069820
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51637006224
 [reh956]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51603342571
 [reh504]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51608056979
 [proberun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51556924342
@@ -1866,6 +1977,8 @@ rebuild: PASS
 [sidecar]: https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
 [termmsg]: https://kubernetes.io/docs/tasks/debug/debug-application/determine-reason-pod-failure/
 [cm]: https://kubernetes.io/docs/concepts/configuration/configmap/
+[podfail]: https://kubernetes.io/docs/concepts/workloads/controllers/job/#pod-failure-policy
+[recreate]: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment
 [resize]: https://github.com/kubernetes/website/blob/main/content/en/docs/reference/command-line-tools-reference/feature-gates/InPlacePodVerticalScaling.md
 [vap]: https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
 [giex]: https://gateway-api-inference-extension.sigs.k8s.io/

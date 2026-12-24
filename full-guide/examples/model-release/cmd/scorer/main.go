@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -22,6 +23,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "scorer:", err)
 		// A container's termination message is where the controller looks.
 		_ = os.WriteFile("/dev/termination-log", []byte(err.Error()), 0o644)
+		if errors.Is(err, gate.ErrMismatch) {
+			os.Exit(gate.MismatchExit)
+		}
 		os.Exit(1)
 	}
 }
