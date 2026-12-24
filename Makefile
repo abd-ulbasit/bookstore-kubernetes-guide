@@ -38,39 +38,40 @@ help: ## Print this help.
 install: ## Install MkDocs Material + plugins (run once per machine).
 	$(PY) -m pip install -r requirements.txt
 
-# The locked Mermaid. Reinstalled when the lockfile is newer than the install, so
-# an old checkout cannot validate with, or serve, an old version.
-MERMAID_INSTALL := .github/scripts/node_modules/.package-lock.json
-$(MERMAID_INSTALL): .github/scripts/package-lock.json
-	$(NPM) ci --ignore-scripts --no-audit --no-fund --prefix .github/scripts
+# The locked packages of the diagram tool. Installed again when the lockfile is
+# newer than the install, so an old checkout cannot draw with old versions.
+DIAGRAMS_INSTALL := tools/diagrams/node_modules/.package-lock.json
+$(DIAGRAMS_INSTALL): tools/diagrams/package-lock.json
+	@command -v $(NODE) >/dev/null || (echo "node not found; install Node 24" && exit 1)
+	$(NPM) ci --ignore-scripts --no-audit --no-fund --prefix tools/diagrams
 	@touch $@
 
-.PHONY: site-mermaid
-site-mermaid: $(MERMAID_INSTALL) ## Copy the pinned Mermaid into the site's scripts (needs Node; serve and build run it).
-	@mkdir -p full-guide/javascripts/vendor
-	cp .github/scripts/node_modules/mermaid/dist/mermaid.min.js full-guide/javascripts/vendor/
+.PHONY: diagrams
+diagrams: $(DIAGRAMS_INSTALL) ## Draw every ```mermaid block, and fail on one that is broken (needs Node 24; serve and build run it).
+	$(NODE) tools/diagrams/draw.mjs
 
+.PHONY: diagrams-test
+diagrams-test: diagrams ## Test the diagram tool on every diagram, and the MkDocs hook that places them.
+	cd tools/diagrams && $(NODE) --test
+	NODE="$(NODE)" $(PY) -m unittest discover -s tools/diagrams/test
+
+# While serving, tools/diagrams/hook.py draws an edited diagram again with $NODE.
 .PHONY: serve
-serve: site-mermaid ## Serve the site locally at http://localhost:8000 with live-reload.
-	$(MKDOCS) serve -a 0.0.0.0:8000
+serve: diagrams ## Serve the site locally at http://localhost:8000 with live-reload.
+	NODE="$(NODE)" $(MKDOCS) serve -a 0.0.0.0:8000
 
 .PHONY: build
-build: site-mermaid ## Build the static site into ./site (mkdocs --strict, fails on any warning).
+build: diagrams ## Build the static site into ./site (mkdocs --strict, fails on any warning).
 	$(MKDOCS) build --strict
 
 .PHONY: clean
-clean: ## Remove build outputs and node_modules.
-	rm -rf site/ node_modules/ .github/scripts/node_modules/ full-guide/javascripts/vendor/ /tmp/mkdocs-venv
+clean: ## Remove build outputs, drawings and node_modules.
+	rm -rf site/ node_modules/ tools/diagrams/node_modules/ tools/diagrams/.cache/ /tmp/mkdocs-venv
 
 ##@ Validation
 
 .PHONY: validate
-validate: validate-mermaid validate-helm validate-kustomize validate-terraform validate-go validate-links ## Run every validator.
-
-.PHONY: validate-mermaid
-validate-mermaid: $(MERMAID_INSTALL) ## Validate every ```mermaid block with the Mermaid the site serves.
-	@command -v $(NODE) >/dev/null || (echo "node not found; install Node 24+" && exit 1)
-	$(NODE) .github/scripts/validate-mermaid.mjs full-guide
+validate: diagrams-test validate-helm validate-kustomize validate-terraform validate-go validate-links ## Run every validator.
 
 .PHONY: validate-helm
 validate-helm: ## helm lint + asserts the canonical Bookstore chart renders 49 manifests.
@@ -107,7 +108,7 @@ validate-go: ## go vet + go build on every service that has a go.mod.
 	done
 
 .PHONY: validate-links
-validate-links: ## mkdocs build --strict, and no link-later marker whose chapter now exists.
+validate-links: diagrams ## mkdocs build --strict, and no link-later marker whose chapter now exists.
 	$(PY) .github/scripts/check_link_later.py full-guide
 	$(MKDOCS) build --strict
 
