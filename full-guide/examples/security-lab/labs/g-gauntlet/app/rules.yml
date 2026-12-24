@@ -1,5 +1,4 @@
-# The app pack's alert rules. They name symptoms only: what a caller of the
-# orders service feels. rules_test.yml holds their unit tests (promtool).
+# The app pack's alert rules. rules_test.yml holds their unit tests (promtool).
 groups:
   - name: orders
     rules:
@@ -36,4 +35,12 @@ groups:
         labels: {severity: page, service: orders, namespace: g-app}
         annotations:
           summary: The orders service answers almost no requests
+          runbook_url: *runbook
+      - alert: BookReadRateHigh
+        expr: |
+          sum(rate(http_request_duration_seconds_count{job="orders",route="GET /books/{id}"}[30s])) > 60
+        for: 45s
+        labels: {severity: page, service: orders, namespace: g-app}
+        annotations:
+          summary: GET /books is being asked for more than twice as often as usual
           runbook_url: *runbook

@@ -7,6 +7,7 @@
 #   g-gauntlet.sh check [N]
 #   g-gauntlet.sh reset
 #   g-gauntlet.sh blind
+#   g-gauntlet.sh shift start|note|close|check|end|review   (app pack only)
 #   g-gauntlet.sh teardown
 #   g-gauntlet.sh help
 #
@@ -62,6 +63,7 @@ set +e
 
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/g-gauntlet/lib.sh"
+. "$here/g-gauntlet/shift.sh"
 
 usage() {
   cat <<'TXT'
@@ -78,6 +80,8 @@ usage: g-gauntlet.sh COMMAND
                       check takes over a minute and disturbs the service briefly)
   reset               return to the known-good state, and verify it
   blind               inject a random prepared scenario; show only its symptom
+  shift COMMAND       app pack: a shift with hidden faults and a pager
+                      (start, note, close, check, end, review; "shift help")
   teardown            delete the cluster and everything the harness made
   help                this text
 
@@ -87,6 +91,9 @@ TXT
 }
 
 [ "${1:-help}" = help ] || [ "${1:-}" = -h ] || [ "${1:-}" = --help ] && { usage; exit 0; }
+
+# Reading a report needs no cluster and no Docker.
+if [ "${1:-}" = shift ] && [ "${2:-}" = review ]; then shift 2; shift_review "$@"; exit $?; fi
 
 # Refuse a remote Docker engine before the first docker call.
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
@@ -105,7 +112,7 @@ g_load_scenarios() {
   G_REGISTRY=; G_REG_ERR=
   for f in "$here"/g-gauntlet/*.sh; do
     base=$(basename "$f")
-    case "$base" in lib.sh|base.sh) continue ;; esac
+    case "$base" in lib.sh|base.sh|shift.sh) continue ;; esac
     if [ "${G_SMOKE:-}" = 1 ]; then [ "$base" = smoke.sh ] || continue; else [ "$base" != smoke.sh ] || continue; fi
     G_CUR_FILE=$base
     . "$f"
@@ -239,6 +246,7 @@ cmd_inject() {
   local nn
   nn=$(g_pad "${1:-}") || { usage >&2; exit 2; }
   need_cluster
+  shift_guard
   if [ -n "$(g_state_get injected)" ]; then
     if [ "$(g_state_get blind)" = yes ]; then refuse "a scenario is already injected; run reset first"; fi
     refuse "scenario $((10#$(g_state_get injected))) is already injected; run reset first"
@@ -254,6 +262,7 @@ cmd_inject() {
 cmd_blind() {
   local nums count pick idx
   need_cluster
+  shift_guard
   [ -z "$(g_state_get injected)" ] || refuse "a scenario is already injected; run reset first"
   nums=$(sort "$G_HOME/prepped")
   count=$(printf '%s\n' "$nums" | grep -c .)
@@ -277,6 +286,7 @@ cmd_blind() {
 cmd_check() {
   local nn out rc blind total bad
   need_cluster
+  shift_guard
   # While a blind scenario is injected, a number would say which scenario it is (or is not).
   if [ -n "${1:-}" ] && [ "$(g_state_get blind)" = yes ]; then refuse "a blind scenario is injected; run check without a number"; fi
   if [ -n "${1:-}" ]; then nn=$(g_pad "$1") || { usage >&2; exit 2; }; else nn=$(g_state_get injected); fi
@@ -308,6 +318,7 @@ cmd_check() {
 cmd_reset() {
   local nn rc=0 kg=0
   need_cluster
+  shift_giveup || return 1
   nn=$(g_state_get injected)
   if [ -n "$nn" ]; then
     if [ "$(g_state_get blind)" = yes ]; then echo "g-gauntlet: resetting the injected scenario"; else echo "g-gauntlet: resetting scenario $((10#$nn))"; fi
@@ -321,6 +332,7 @@ cmd_reset() {
   g_known_good || kg=1
   if [ "$rc" -eq 0 ] && [ "$kg" -eq 0 ]; then
     g_state_set injected ""; g_state_set injected_at ""; g_state_set variant ""; g_state_set blind ""
+    rm -rf "$G_HOME/shift"
     return 0
   fi
   return 1
@@ -360,7 +372,7 @@ cmd_teardown() {
 # --- dispatch -----------------------------------------------------------------------
 
 cmd=$1; shift
-case "$cmd" in setup|list|inject|check|reset|blind|teardown) ;; *) usage >&2; exit 2 ;; esac
+case "$cmd" in setup|list|inject|check|reset|blind|shift|teardown) ;; *) usage >&2; exit 2 ;; esac
 g_env
 g_load_scenarios || { [ "$cmd" = teardown ] || exit 2; }
 case "$cmd" in
@@ -370,6 +382,7 @@ case "$cmd" in
   check)    cmd_check "$@" ;;
   reset)    cmd_reset ;;
   blind)    cmd_blind ;;
+  shift)    cmd_shift "$@" ;;
   teardown) cmd_teardown ;;
 esac
 exit $?
