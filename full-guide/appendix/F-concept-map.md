@@ -44,7 +44,7 @@ A few practical notes before the rest of the appendix:
   `traefik`) provides zero indexing value; it just points back to that
   one chapter, which the reader can already find through the tag's broader
   parent (`networking`, `bookstore-v2`).
-  Section 3 lists the 183 tags that span 2+ chapters; the 494 single-chapter
+  Section 3 lists the 183 tags that span 2+ chapters; the 497 single-chapter
   tags remain in the chapter headers for future search/grouping but don't
   clutter the human-readable index.
 
