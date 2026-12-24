@@ -217,8 +217,10 @@ content is also published as a rendered **MkDocs Material** site:
   Python 3.10+ is recommended. The rendered site adds full-text search,
   Mermaid diagram rendering, light/dark mode, code-copy buttons, tabbed
   blocks, and admonitions: all powered by the Material theme plus the
-  `awesome-pages`, `mermaid2`, and `git-revision-date-localized` plugins
-  pinned in `requirements.txt`.
+  `awesome-pages` and `git-revision-date-localized` plugins pinned in
+  `requirements.txt`. `make serve` also copies in the Mermaid version that CI
+  validates the diagrams with; plain `mkdocs serve` draws them with whatever
+  Mermaid 11 a CDN has that day.
 
 The site is a **rendered view** of the Markdown under `full-guide/`. Anything
 you read on the site can also be read directly in this directory: chapter

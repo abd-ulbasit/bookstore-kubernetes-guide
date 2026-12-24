@@ -997,6 +997,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `full-guide/examples/services/`.
 
 ### Changed
+- Diagrams are drawn by one pinned Mermaid that the site serves itself, 11.17.2
+  from `.github/scripts/package-lock.json`, the copy CI validates them with.
+  Until now Material fetched an unpinned `mermaid@11` from unpkg while CI
+  validated with 10.9.8 (ADR 0003, update of 2026-12-25). Labels keep their
+  line breaks again, and the branch titles, lifelines and arrowheads of
+  sequence diagrams follow the theme in light and dark.
 - The site has a warm, low-glare look in light and dark, in
   `full-guide/stylesheets/paper-theme.css`: cream and charcoal pages instead of
   white and blue-black, a quiet header, heavier headings, quotes drawn as

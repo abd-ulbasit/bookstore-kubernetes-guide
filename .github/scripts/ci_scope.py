@@ -68,10 +68,10 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     (r"\.github/(workflows|scripts)/|Makefile$", (EVERYTHING,)),
     # Read by no scoped job (the docs build, links and host paths always run).
     (r"(README|CHANGELOG|CONTRIBUTING|SECURITY|SECURITY-SCAN)\.md$|LICENSE$|CODEOWNERS$", ()),
-    (r"docs/|mkdocs\.yml$|requirements\.txt$|full-guide/stylesheets/", ()),
+    (r"docs/|mkdocs\.yml$|requirements\.txt$|overrides/|full-guide/(stylesheets|javascripts)/", ()),
     (r"\.github/(ISSUE_TEMPLATE/|PULL_REQUEST_TEMPLATE\.md$)", ()),
     # G1 to G3 and G5: chapters, example trees and the two registries.
-    (r"full-guide/(?!examples/|stylesheets/)", ("gates",)),
+    (r"full-guide/(?!examples/|stylesheets/|javascripts/)", ("gates",)),
     # The gauntlet's app pack builds a program from the orders service and its
     # own files (app/, and app-base.sh, which builds the image).
     (_E + r"(services/orders/|security-lab/labs/g-gauntlet/app)", ("gauntlet",)),

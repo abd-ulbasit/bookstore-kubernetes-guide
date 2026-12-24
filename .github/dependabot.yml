@@ -26,9 +26,9 @@ updates:
     commit-message:
       prefix: ci
 
-  # The mermaid validator's lockfile (.github/scripts/package-lock.json).
-  # mermaid itself is held: it must match the version mkdocs.yml renders
-  # with, so it is bumped by hand together with mkdocs.yml.
+  # The mermaid validator's lockfile (.github/scripts/package-lock.json). The
+  # site serves the same mermaid, so one bump moves both. A new major is held:
+  # Material's diagram styles are written for the 11 line.
   - package-ecosystem: npm
     directory: /.github/scripts
     schedule:
@@ -36,6 +36,7 @@ updates:
       day: monday
     ignore:
       - dependency-name: mermaid
+        update-types: ['version-update:semver-major']
     groups:
       validator:
         patterns: ['*']

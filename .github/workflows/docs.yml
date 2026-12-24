@@ -17,6 +17,7 @@ on:
     paths:
       - 'full-guide/**'
       - 'mkdocs.yml'
+      - 'overrides/**'
       - 'requirements.txt'
       - '.github/workflows/docs.yml'
       - '.github/scripts/**'
@@ -26,6 +27,7 @@ on:
     paths:
       - 'full-guide/**'
       - 'mkdocs.yml'
+      - 'overrides/**'
       - 'requirements.txt'
       - '.github/workflows/docs.yml'
       - '.github/scripts/**'
@@ -57,7 +59,7 @@ jobs:
           fetch-depth: 0
 
       # Validate every ```mermaid block actually parses under the same parser
-      # version production renders with (10.9.8). mkdocs build does NOT catch
+      # version the site renders with. mkdocs build does NOT catch
       # mermaid syntax errors — they only show up in the reader's browser as
       # "Syntax error in text". Failing fast here keeps broken diagrams from
       # ever being deployed.
@@ -72,18 +74,12 @@ jobs:
         # disagree. --ignore-scripts because this job runs PR content and
         # no package in the tree needs an install script. ESM bare-import
         # resolution walks up from the script file, so node_modules next to
-        # the script is found first. The first check fails the build if the
-        # locked mermaid and the one mkdocs.yml serves to readers differ;
-        # validating against a different parser would prove nothing.
+        # the script is found first. The site then serves that same mermaid,
+        # so what readers get is what was validated, and no CDN is involved.
         run: |
-          site=$(awk '/mermaid2:/{f=1} f && /version:/{print $2; exit}' mkdocs.yml)
-          locked=$(jq -r '.packages["node_modules/mermaid"].version' .github/scripts/package-lock.json)
-          if [ "$site" != "$locked" ]; then
-            echo "::error::mkdocs.yml serves mermaid $site but the validator is locked to $locked"
-            exit 1
-          fi
           npm ci --ignore-scripts --no-audit --no-fund --prefix .github/scripts
           node .github/scripts/validate-mermaid.mjs full-guide
+          make site-mermaid
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -93,6 +89,20 @@ jobs:
       - name: No link-later marker for a chapter that exists
         run: python .github/scripts/check_link_later.py full-guide
       - run: mkdocs build --strict
+      # Without the script tag, Material fetches an unpinned mermaid from a CDN
+      # and the diagrams still draw, so nobody would notice. See
+      # overrides/main.html.
+      - name: Every page with a diagram loads the pinned Mermaid
+        run: |
+          test -s site/javascripts/vendor/mermaid.min.js
+          pages=$(grep -rl --include='*.html' 'class="mermaid"' site)
+          without=$(printf '%s\n' "$pages" | tr '\n' '\0' | xargs -0 grep -L 'javascripts/vendor/mermaid.min.js' || true)
+          echo "pages with a diagram: $(printf '%s\n' "$pages" | wc -l)"
+          if [ -n "$without" ]; then
+            echo "::error::these pages have a diagram but not the pinned Mermaid:"
+            printf '%s\n' "$without"
+            exit 1
+          fi
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.ref == 'refs/heads/main'
         with:

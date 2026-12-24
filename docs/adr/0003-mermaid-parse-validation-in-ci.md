@@ -76,3 +76,13 @@ as the text "\n", not a line break — well-known foot-gun).
   GHSA-c4c3-pg64-4m4v (GitHub advisory database, 2026-10-24). The validator's
   versions now come from `.github/scripts/package-lock.json`, so the two
   cannot drift silently.
+* **2026-12-25.** The claim above was wrong: the site did not render
+  with the version `mkdocs.yml` named. The mermaid2 plugin loaded 10.9.8, but
+  Material did not use it, fetched `mermaid@11` from unpkg (11.17.2
+  that day) and drew every diagram with that. So CI validated one version and
+  readers got another, unpinned one. The mermaid2 plugin is gone. The site now
+  serves the `mermaid.min.js` of the package the validator has locked, copied
+  by `make site-mermaid`, and `docs.yml` fails if a page with a diagram does
+  not load it. The locked version is 11.17.2, the one readers already had. All
+  237 blocks parse with it. The same change stops labels from losing their
+  `<br/>` line breaks, because the block is now escaped in the HTML.
