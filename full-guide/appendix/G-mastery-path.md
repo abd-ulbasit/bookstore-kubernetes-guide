@@ -2,7 +2,7 @@
 
 > A route through the guide for someone who wants to run, debug, extend and
 > scale Kubernetes as a platform engineer, a Kubernetes engineer or an SRE,
-> with GPU inference as the specialism. It places every one of the guide's 198
+> with GPU inference as the specialism. It places every one of the guide's 199
 > chapters in a stage and says why it sits there. Each stage says what you
 > should be able to show when you finish it and gives drills to practise on. A
 > troubleshooting gauntlet of 46 faults, with an on-call shift on one of its
@@ -37,7 +37,7 @@ each chapter's Prerequisites block, are: 02.08 needs 11.04; 03.06 needs 05.09;
 10.13 needs 14.01 and 14.07; 11.03 needs 11.02; 11.05 needs 10.03; 11.06 needs 11.04;
 11.07 needs 07.03; 11.08 needs 08.02; 11.09 needs 06.01; 11.15 needs 12.16;
 12.04 needs 10.03; 12.08 needs 10.06; 12.10 needs 05.05 and 05.08; 12.26 needs
-20.01; 13.09 needs 13.02; 19.02 needs 06.06; 19.03 needs 08.03; 19.04 needs 03.06, 06.05, 08.01
+20.01; 12.27 needs 11.19; 13.09 needs 13.02; 19.02 needs 06.06; 19.03 needs 08.03; 19.04 needs 03.06, 06.05, 08.01
 and 08.03; 19.05 needs 08.03; 19.06 needs 05.04 and 08.02; 19.07 needs 08.01;
 19.08 needs 10.02 and 10.08. Chapter 00.07 also lists 00.02 and 00.06, which
 are in S1, as background for its set-up.
@@ -489,7 +489,7 @@ when `check N` prints `scenario N: fixed`.
 Run GPU inference on Kubernetes, from the device layer and the fleet to
 serving, then the training block at the end.
 
-27 chapters, 66,496 lines, 27 labs, about 217.0 hours.
+28 chapters, 68,415 lines, 28 labs, about 223.5 hours.
 
 - [12.01 Why ML on Kubernetes][c12.01]. The ML workload types, mapped to
   Kubernetes primitives.
@@ -596,7 +596,7 @@ takes 10.02, 10.07, 10.09, 10.13, 11.12 and Part 15. The cloud route takes
 Part 10 and Part 14. The Go services route takes 05.04, 11.12, 13.06, 15.07,
 18.06, 18.07 and Part 20.
 
-85 chapters, 141,918 lines, 59 labs, about 464.5 hours.
+85 chapters, 141,921 lines, 59 labs, about 464.5 hours.
 
 Security depth, secrets and identity. Read these when security is your
 specialism. 05.00 shows the cluster from the attacker's side.
@@ -867,7 +867,7 @@ Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
 Prerequisites the route omits: 03.06, 05.09, 07.03, 07.05, 08.02, 08.06,
 09.01, 11.04, 11.05, 11.19, 12.04, 12.09, 12.13, 13.04, 14.14, 15.06.
 
-67 chapters, 122,541 lines, 66 labs, about 416.1 hours. Design review: a price
+68 chapters, 124,560 lines, 67 labs, about 422.9 hours. Design review: a price
 service in front of a shared database.
 
 ## Hours
@@ -901,13 +901,13 @@ otherwise.
 | S6 Production readiness and recovery | 19 | 48,651 | 19 | 158.0 |
 | S7 Delivery and fleets | 12 | 34,866 | 12 | 111.6 |
 | S8 Extending Kubernetes | 10 | 26,954 | 10 | 87.0 |
-| S9 The GPU inference platform | 27 | 66,496 | 27 | 217.0 |
-| S10 Electives | 85 | 141,918 | 59 | 464.5 |
+| S9 The GPU inference platform | 28 | 68,415 | 28 | 223.5 |
+| S10 Electives | 85 | 141,921 | 59 | 464.5 |
 
-The main route, S0 to S9, is 113 chapters, 247,845 lines and 112 labs: about
-820.1 hours. The electives, S10, are 85 chapters, 141,918 lines and 59 labs:
-about 464.5 hours. The whole guide is 198 chapters, 389,763 lines and 171
-labs: about 1,284.6 hours. A column may not add up to the total beside it,
+The main route, S0 to S9, is 114 chapters, 249,764 lines and 113 labs: about
+826.6 hours. The electives, S10, are 85 chapters, 141,921 lines and 59 labs:
+about 464.5 hours. The whole guide is 199 chapters, 391,685 lines and 172
+labs: about 1,291.1 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
@@ -916,8 +916,8 @@ The role routes, by the same formula:
 - Kubernetes cloud: 83 chapters, 134,476 lines, 64 labs, about 448.2 hours.
 - Distributed systems on Kubernetes: 38 chapters, 67,280 lines, 37 labs, about
   229.2 hours.
-- Go services on the platform: 67 chapters, 122,541 lines, 66 labs, about
-  416.1 hours.
+- Go services on the platform: 68 chapters, 124,560 lines, 67 labs, about
+  422.9 hours.
 
 The gauntlet is counted apart. The 44 scenarios of the core, gpu, data,
 delivery and app packs have time boxes that add up to 860 minutes, and the two

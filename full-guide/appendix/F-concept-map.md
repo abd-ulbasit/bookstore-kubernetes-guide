@@ -1,6 +1,6 @@
 # Appendix F: Concept map, tag index, and reading paths
 
-> 198 chapters is a lot. **This appendix is the index.** It exists so a reader
+> 199 chapters is a lot. **This appendix is the index.** It exists so a reader
 > standing in front of the table of contents doesn't drown.
 
 There are three different ways to navigate the guide and this appendix exposes
@@ -430,7 +430,7 @@ sorted alphabetically.
 
 Tags are shown grouped by first letter for navigation. The number in
 parentheses after each tag is the count of chapters that carry it. Single-
-chapter tags are omitted (494 of them); they remain in chapter headers for
+chapter tags are omitted (497 of them); they remain in chapter headers for
 future tooling but don't help indexing.
 
 #### A

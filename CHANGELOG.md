@@ -31,8 +31,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Chapter 12.27, a model release controller, with `examples/model-release` and
   `labs/12-27.sh`: a quality gate on a fixed question set and a traffic gate
   on the gateway's counters, in a controller that is killed after its writes.
-  The lab ran on a GitHub runner with SmolLM2-135M on CPU. The guide is 198
-  chapters, 171 of them in Parts 00 to 15.
+  The lab ran on a GitHub runner with SmolLM2-135M on CPU. The guide is 199
+  chapters, 172 of them in Parts 00 to 15.
 - Chapter 12.26, an LLM gateway in Go, with `examples/llm-gateway` and
   `labs/12-26.sh`: streaming without buffering, cancellation, three clocks and
   write deadlines, queues per tenant by token cost, a reserved token budget and
