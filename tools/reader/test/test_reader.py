@@ -225,6 +225,35 @@ class Meanings(unittest.TestCase):
         self.assertEqual(self.marked("<p>Then drain the queue.</p>"), [])
         self.assertEqual(self.marked("<p>Then drain the queue.</p><p>A node.</p>"), [], "another paragraph")
 
+    def test_words_of_the_guide_with_another_meaning(self):
+        """Sentences like those in the chapters, with the real glossary."""
+        book = meanings.Book(Glossary.entries)
+        for text, wanted in (
+            ("a kubelet may not change labels on its own Node.", ["Node"]),
+            ("a check of a signature on a local Node 26 run", []),
+            ("ship arm64 builds (Go, Java, Python, Node, Rust)", []),
+            ("the portal is a Node app with a database", []),
+            ("run two replicas with leader election", ["leader election"]),
+            ("etcd needs a quorum for leader election", []),
+            ("in ARP mode, leader election picks the holder of the VIP", []),
+            ("every workload starts at default-deny", ["default-deny"]),
+            ("the 403 is the default-deny behaviour of Istio", []),
+            ("the lab waits for the migration Job", ["Job"]),
+            ("the build is written in Job DSL", []),
+            ("PyTorch has an NCCL flight recorder", []),
+            ("in Go the flight recorder keeps the end of the execution trace", ["flight recorder"]),
+            ("They repeat. Tracing two more changes builds the pattern", []),
+            ("isolated by the Linux kernel (namespaces and cgroups)", []),
+            ("S3 bucket names share a global namespace", []),
+            ("an autoscaling group of virtual machines", []),
+            ("the Cilium BGP control plane", []),
+        ):
+            found = meanings.scan(f"<p>{text}</p>", "00-x/99-x.md", book)
+            words = [text[use.start - 3:use.end - 3] for use in found]
+            wrong = {"Node", "leader election", "default-deny", "Job", "flight recorder", "Tracing", "namespaces",
+                     "namespace", "autoscaling", "control plane"}
+            self.assertEqual([word for word in words if word in wrong - set(wanted) or word in wanted], wanted, text)
+
     def test_part_of_a_word_or_a_path_is_not_a_term(self):
         for text in ("PodSpec", "a/Pod/b", "my-Pod", "Pod-x", "CNIs2", "--CNI=x"):
             self.assertEqual(self.marked(f"<p>use {text} here</p>"), [], text)
