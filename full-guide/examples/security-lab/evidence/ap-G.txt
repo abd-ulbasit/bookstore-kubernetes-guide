@@ -2,7 +2,7 @@
 # recorded one pack at a time on GitHub-hosted runners. Each pack below
 # starts with its own runner header (run URL, commit, host). Packs in order:
 # core-a, core-b, core-c, core-d, gpu-a, gpu-b, data, delivery-a, delivery-b,
-# training-a, app-a, app-b.
+# training-a, app-a, app-b, shift.
 
 # ======== pack core-a ========
 # Runner recording for appendix/G-mastery-path.md.
@@ -5983,6 +5983,538 @@ $ wc -l < "$MEM" | awk '{print $1 " samples, one each ten seconds or so"}'
 
 checks failed: 0
 the lab ran for 25 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
+check: the state directory is gone: ok
+
+# ======== pack shift ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51623580948 (attempt 1)
+# Commit: 0498aa359b7756dea433b558eb0b86b93450a77f
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-shift.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1024-azure x86_64
+
+$ bash --version | head -1
+GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+## step 2: the tests that need no cluster, and the unit tests of the alert rules
+$ bash "$here/g-gauntlet-shift-test.sh" || echo 'FAILED: shift tests'
+g-gauntlet: giving up the shift
+bash 5.3.9(1)-release: 112 of 112 tests passed
+
+$ docker run --rm --network none -v "$here/g-gauntlet/app:/w:ro" -w /w --entrypoint promtool "$PROM" test rules rules_test.yml || echo 'FAILED: rule tests'
+Unable to find image 'quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438' locally
+quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438: Pulling from prometheus/prometheus
+40a98125ba83: Pulling fs layer
+bd967acb2cc4: Pulling fs layer
+9eca71c0f77f: Pulling fs layer
+1af5edfc63ab: Pulling fs layer
+7d12e10ee59f: Pulling fs layer
+6bbab6c6ff5b: Pulling fs layer
+ae21cfdeed2e: Pulling fs layer
+6fa09a2d8ed2: Pulling fs layer
+cba082523f98: Pulling fs layer
+6fa09a2d8ed2: Download complete
+6bbab6c6ff5b: Download complete
+ae21cfdeed2e: Download complete
+e848be34e9f3: Download complete
+9eca71c0f77f: Download complete
+40a98125ba83: Download complete
+cba082523f98: Download complete
+7d12e10ee59f: Download complete
+40a98125ba83: Pull complete
+9eca71c0f77f: Pull complete
+1af5edfc63ab: Download complete
+bd967acb2cc4: Download complete
+bd967acb2cc4: Pull complete
+6fa09a2d8ed2: Pull complete
+6bbab6c6ff5b: Pull complete
+ae21cfdeed2e: Pull complete
+cba082523f98: Pull complete
+7d12e10ee59f: Pull complete
+1af5edfc63ab: Pull complete
+Digest: sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+Status: Downloaded newer image for quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+Processing test file: rules_test.yml
+  SUCCESS
+
+
+## set up the app pack
+$ g-gauntlet.sh setup app
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the app pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the app pack
+g-gauntlet: building the service image and loading it into the cluster
+g-gauntlet: starting the database, the services and monitoring
+g-gauntlet: filling the orders table with its history
+g-gauntlet: preparing scenario 41
+g-gauntlet: preparing scenario 42
+g-gauntlet: preparing scenario 43
+g-gauntlet: preparing scenario 44
+g-gauntlet: preparing scenario 45
+g-gauntlet: preparing scenario 46
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.qeKwXT/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.qeKwXT/bin:$PATH
+(exit 0)
+
+time: setup after 290s
+## step 3: the shift starts (a minute of the shift is 20 seconds in this recording)
+$ g-gauntlet.sh shift start   (terminal one: it stays in the foreground there)
+## the other commands refuse while a shift runs (expected: exit 2 each)
+$ g-gauntlet.sh inject 41
+g-gauntlet: a shift is running; use "shift check", or reset to give it up
+(exit 2)
+
+$ g-gauntlet.sh blind
+g-gauntlet: a shift is running; use "shift check", or reset to give it up
+(exit 2)
+
+$ g-gauntlet.sh check
+g-gauntlet: a shift is running; use "shift check", or reset to give it up
+(exit 2)
+
+--- the pager so far
+g-gauntlet: the shift has started. It runs for up to 90 minutes.
+Terminal two, where you work:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.qeKwXT/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.qeKwXT/bin:$PATH
+  g-gauntlet.sh shift help    (note, close, check, end, review)
+You are on call for the orders service (namespace g-app; Prometheus and
+Alertmanager in g-mon). Alerts appear below. Ctrl-C stops the pager only.
+Until shift end, do not open <home>/.g-gauntlet-rec.qeKwXT/shift or <home>/.g-gauntlet-rec.qeKwXT/work.
+
+16:29:08Z  FIRING    BooksErrorRatioHigh  More than 5% of GET /books answers are 5xx
+16:29:08Z  FIRING    OrdersLatencyHigh  The 95th percentile of POST /orders is over 500 ms
+16:29:08Z  FIRING    OrdersErrorRatioHigh  More than 5% of POST /orders answers are 5xx
+---
+
+$ g-gauntlet.sh shift note "paged; looking at the callers, then at the logs of orders"
+noted
+(exit 0)
+
+$ kubectl -n g-app get pods
+NAME                      READY   STATUS    RESTARTS   AGE
+db-79bcd9957-lfxz9        1/1     Running   0          3m10s
+load-6b55f585f7-kxs7q     1/1     Running   0          2m49s
+orders-674bf44557-tsvsp   1/1     Running   0          2m49s
+stock-587fd64dc9-lxx9s    1/1     Running   0          2m49s
+
+$ kubectl -n g-app logs deploy/orders --since=1m | grep -o '"msg":"[^"]*","[a-z_]*":[^,}]*' | cut -c1-70 | sort | uniq -c | sort -rn | sed -n 1,5p
+   3293 "msg":"insert order","error_class":"pool_busy"
+   1298 "msg":"get book","error_class":"pool_busy"
+      3 "msg":"insert order","error_class":"timeout"
+      1 "msg":"order placed","order_id":2005728
+      1 "msg":"order placed","order_id":2005727
+
+$ kubectl -n g-app logs deploy/db --since=1m | grep -o 'duration: [0-9.]* ms  statement: .\{0,60\}\|duration: [0-9.]* ms  execute [^:]*: .\{0,60\}' | tail -n 3
+duration: 338.322 ms  execute stmtcache_193a93715daee02398d3620a2a77a6705a2223e9ec9f7bbc: SELECT coalesce(sum(qty), 0) FROM orders WHERE book_id = $1 
+duration: 636.029 ms  execute stmtcache_193a93715daee02398d3620a2a77a6705a2223e9ec9f7bbc: SELECT coalesce(sum(qty), 0) FROM orders WHERE book_id = $1 
+duration: 641.667 ms  execute stmtcache_193a93715daee02398d3620a2a77a6705a2223e9ec9f7bbc: SELECT coalesce(sum(qty), 0) FROM orders WHERE book_id = $1 
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "SELECT calls, round(mean_exec_time::numeric, 1) AS mean_ms, left(query, 70) AS query FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 3"
+ calls | mean_ms |                                 query                                  
+-------+---------+------------------------------------------------------------------------
+  1817 |   348.4 | SELECT coalesce(sum(qty), 0) FROM orders WHERE book_id = $1 AND create
+   518 |     6.0 | SELECT id, title FROM books, pg_sleep($2) WHERE id = $1
+   456 |     5.9 | INSERT INTO orders (book_id, qty) SELECT $1::int, $2::int FROM pg_slee
+(3 rows)
+
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "EXPLAIN (ANALYZE, BUFFERS) SELECT coalesce(sum(qty), 0) FROM orders WHERE book_id = 7 AND created_at > now() - interval '1 minute'"
+                                                         QUERY PLAN                                                          
+-----------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=34437.87..34437.88 rows=1 width=8) (actual time=379.311..379.465 rows=1 loops=1)
+   Buffers: shared hit=16192 read=527 written=2
+   ->  Gather  (cost=1000.00..34437.87 rows=2 width=4) (actual time=125.289..379.454 rows=2 loops=1)
+         Workers Planned: 2
+         Workers Launched: 0
+         Buffers: shared hit=16192 read=527 written=2
+         ->  Parallel Seq Scan on orders  (cost=0.00..33437.67 rows=1 width=4) (actual time=122.879..376.889 rows=2 loops=1)
+               Filter: ((book_id = 7) AND (created_at > (now() - '00:01:00'::interval)))
+               Rows Removed by Filter: 2005729
+               Buffers: shared hit=16192 read=527 written=2
+ Planning:
+   Buffers: shared hit=65 read=12
+ Planning Time: 1.025 ms
+ Execution Time: 379.526 ms
+(14 rows)
+
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c '\d orders'
+                                       Table "public.orders"
+   Column   |           Type           | Collation | Nullable |              Default               
+------------+--------------------------+-----------+----------+------------------------------------
+ id         | bigint                   |           | not null | nextval('orders_id_seq'::regclass)
+ book_id    | integer                  |           | not null | 
+ qty        | integer                  |           | not null | 
+ created_at | timestamp with time zone |           | not null | now()
+ status     | text                     |           | not null | 'pending'::text
+Indexes:
+    "orders_pkey" PRIMARY KEY, btree (id)
+
+
+## the shift goes on while the first problem is still open
+(the pager has printed nothing new)
+
+## the first repair
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c 'CREATE INDEX CONCURRENTLY orders_book_created_idx ON orders (book_id, created_at)'
+CREATE INDEX
+
+$ g-gauntlet.sh shift note "first repair applied; watching the alerts"
+noted
+(exit 0)
+
+--- the pager so far
+16:35:05Z  RESOLVED  BooksErrorRatioHigh
+---
+
+## check (expected: not fixed)
+$ g-gauntlet.sh shift check
+watching the service for about two minutes ...
+measured over 45s: 60 orders/s offered, 0.650 of orders and 0.953 of book reads ok, p95 of orders 0.96s
+not fixed: the service does not meet its target. The causes are not tested until it does.
+(exit 1)
+
+## the second problem
+$ g-gauntlet.sh shift note "still not fixed after the first repair; reading again"
+noted
+(exit 0)
+
+$ kubectl -n g-app get pods
+NAME                      READY   STATUS    RESTARTS   AGE
+db-79bcd9957-lfxz9        1/1     Running   0          10m
+load-6b55f585f7-kxs7q     1/1     Running   0          10m
+orders-846599d4ff-7x77r   1/1     Running   0          3m49s
+stock-54d586b4c5-df7bj    1/1     Running   0          3m56s
+
+$ kubectl -n g-app logs deploy/orders --since=1m | grep -o '"msg":"[^"]*","[a-z_]*":[^,}]*' | cut -c1-70 | sort | uniq -c | sort -rn | sed -n 1,5p
+   1259 "msg":"insert order","error_class":"pool_busy"
+     85 "msg":"get book","error_class":"pool_busy"
+      1 "msg":"order placed","order_id":2013106
+      1 "msg":"order placed","order_id":2013105
+      1 "msg":"order placed","order_id":2013104
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'max_over_time(db_pool_acquired_conns[1m]) / db_pool_max_conns'
+{instance="orders-metrics.g-app.svc:8080", job="orders", namespace="g-app"} => 1 @[1798130230.172]
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "SELECT state, wait_event, count(*), max(now() - state_change) AS longest, left(query, 40) AS last_query FROM pg_stat_activity WHERE usename = 'orders' AND pid <> pg_backend_pid() GROUP BY 1, 2, 5 ORDER BY 3 DESC"
+        state        |     wait_event      | count |     longest     |                last_query                
+---------------------+---------------------+-------+-----------------+------------------------------------------
+ idle in transaction | ClientRead          |     8 | 00:00:00.176704 | INSERT INTO orders (book_id, qty) VALUES
+                     | LogicalLauncherMain |     1 |                 | 
+(2 rows)
+
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'histogram_quantile(0.5, sum by (le) (rate(stock_call_duration_seconds_bucket[1m])))'
+{} => 0.175 @[1798130230.444]
+
+$ kubectl -n g-app get configmap orders-config -o jsonpath='{.data.TX_SCOPE}{"\n"}'
+order
+
+## the second repair
+$ kubectl -n g-app patch configmap orders-config --type merge -p '{"data":{"TX_SCOPE":"insert"}}' && kubectl -n g-app rollout restart deployment/orders && kubectl -n g-app rollout status deployment/orders --timeout=180s
+configmap/orders-config patched
+deployment.apps/orders restarted
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+
+$ g-gauntlet.sh shift note "second repair applied"
+noted
+(exit 0)
+
+## the alert that needs no action
+--- the pager so far
+16:37:48Z  RESOLVED  OrdersErrorRatioHigh
+16:37:48Z  RESOLVED  OrdersLatencyHigh
+16:43:13Z  FIRING    BookReadRateHigh  GET /books is being asked for more than twice as often as usual
+---
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'sum by (route, code) (rate(load_requests_total[45s]))'
+{code="200", route="books"} => 120 @[1798130626.345]
+{code="201", route="orders"} => 60 @[1798130626.345]
+{code="no_answer", route="books"} => 0 @[1798130626.345]
+{code="no_answer", route="orders"} => 0 @[1798130626.345]
+{code="503", route="books"} => 0 @[1798130626.345]
+{code="503", route="orders"} => 0 @[1798130626.345]
+{code="500", route="orders"} => 0 @[1798130626.345]
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'histogram_quantile(0.95, sum by (le, route) (rate(load_request_duration_seconds_bucket[45s])))'
+{route="books"} => 0.00909433962264151 @[1798130626.496]
+{route="orders"} => 0.2425 @[1798130626.496]
+
+check: callers are inside the target while the alert fires: ok
+
+$ g-gauntlet.sh shift close BookReadRateHigh "more reads of books; every one is answered, and as fast as before"
+closed BookReadRateHigh as "no action needed"
+(exit 0)
+
+--- the pager so far
+16:45:18Z  RESOLVED  BookReadRateHigh
+---
+
+## check, then end
+$ g-gauntlet.sh shift check
+watching the service for about two minutes ...
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.24s
+fixed: 4 of 4 conditions hold
+a shift can still bring more; it is over when you run: shift end
+(exit 0)
+
+$ g-gauntlet.sh shift end
+watching the service for about two minutes ...
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.24s
+fixed: 4 of 4 conditions hold
+g-gauntlet: the shift has ended: fixed
+
+shift length: 22m 22s
+first fault: injected to page 0m 57s
+  page to your first note: 0m 23s
+  page to no alert firing: not before the second fault
+second fault: no new page, an alert was already firing
+  injection to your first note: 1m 20s
+  injection to no alert firing: 4m 36s
+orders that failed over the shift: 33.78% (a 99% target allows 1%; this is 33.8 times that)
+the false alarm (BookReadRateHigh): you closed it as no action needed
+
+the first fault was scenario 46, "Orders take too long"
+the second fault was scenario 41, "Orders and book lookups are failing"
+their answers are at the end of appendix G; a program cannot judge how you reasoned
+
+report to fill in: <home>/.g-gauntlet-rec.qeKwXT/shift-report-20261224-164932.md
+(teardown deletes it with the rest of <home>/.g-gauntlet-rec.qeKwXT: copy it first if you keep it)
+when it is filled in: g-gauntlet.sh shift review FILE
+to put the cluster back: g-gauntlet.sh reset
+(exit 0)
+
+--- the pager so far
+the shift is over; the pager stops
+---
+
+## the report: reviewed blank, then filled in
+$ cat REPORT
+<!-- shift-report faults=2 -->
+# Postmortem: <fill: a title>
+
+> Blameless. It names systems, not people.
+
+## Metadata
+
+- **Date (UTC):** 2026-12-24
+- **Duration:** 22m 22s
+- **Severity:** <fill: P0, P1 or P2>
+- **On call:** <fill: name>
+- **Alerts that fired:** BookReadRateHigh, BooksErrorRatioHigh, OrdersErrorRatioHigh, OrdersLatencyHigh
+
+## Summary
+
+<fill: two to four sentences: what happened, who felt it, why, what was done>
+
+## Impact
+
+Orders that failed over the shift: 33.78% (a 99% target allows 1%; this is 33.8 times that).
+
+### First fault
+
+- **Impact:** <fill: what callers saw, with a number>
+
+### Second fault
+
+- **Impact:** <fill: what callers saw, with a number>
+
+## Timeline (UTC)
+
+| Time | Event |
+|---|---|
+| 16:27:10 | shift started |
+| 16:28:11 | first fault introduced |
+| 16:29:08 | alert fired: BooksErrorRatioHigh |
+| 16:29:08 | alert fired: OrdersLatencyHigh |
+| 16:29:08 | alert fired: OrdersErrorRatioHigh |
+| 16:29:31 | note: paged; looking at the callers, then at the logs of orders |
+| 16:33:12 | second fault introduced |
+| 16:34:32 | note: first repair applied; watching the alerts |
+| 16:35:05 | alert resolved: BooksErrorRatioHigh |
+| 16:37:09 | shift check: not fixed |
+| 16:37:09 | note: still not fixed after the first repair; reading again |
+| 16:37:18 | note: second repair applied |
+| 16:37:48 | alert resolved: OrdersErrorRatioHigh |
+| 16:37:48 | alert resolved: OrdersLatencyHigh |
+| 16:42:13 | extra traffic behind the false alarm started |
+| 16:43:13 | alert fired: BookReadRateHigh |
+| 16:43:47 | closed as no action needed: BookReadRateHigh: more reads of books; every one is answered, and as fast as before |
+| 16:45:18 | alert resolved: BookReadRateHigh |
+| 16:47:26 | shift check: fixed |
+| 16:49:32 | shift ended: fixed |
+
+## Root cause
+
+### First fault
+
+- **Cause:** <fill: the mechanism, and the reading that showed it>
+- **Why it was not caught earlier:** <fill: the gap>
+
+### Second fault
+
+- **Cause:** <fill: the mechanism, and the reading that showed it>
+- **Why it was not caught earlier:** <fill: the gap>
+
+## What went right
+
+- <fill: something that worked>
+
+## What went wrong
+
+- <fill: a gap in the system, not in a person>
+
+## Action items
+
+| ID | Action | Owner | Test that shows it works | Due |
+|---|---|---|---|---|
+| A1 | <fill: action> | <fill: person> | <fill: test> | <fill: date> |
+
+## Lessons
+
+- <fill: what was learned>
+
+## Hand-over
+
+1. State of the service now: <fill: one line>
+2. Open risks: <fill: one line>
+3. Changed by hand: <fill: one line>
+4. What to watch: <fill: one line>
+5. Next step and who takes it: <fill: one line>
+
+$ g-gauntlet.sh shift review REPORT
+the report is not complete:
+- line 2 still has a placeholder
+- line 10 still has a placeholder
+- line 11 still has a placeholder
+- line 16 still has a placeholder
+- line 24 still has a placeholder
+- line 28 still has a placeholder
+- line 59 still has a placeholder
+- line 60 still has a placeholder
+- line 64 still has a placeholder
+- line 65 still has a placeholder
+- line 69 still has a placeholder
+- line 73 still has a placeholder
+- line 79 still has a placeholder
+- line 83 still has a placeholder
+- line 87 still has a placeholder
+- line 88 still has a placeholder
+- line 89 still has a placeholder
+- line 90 still has a placeholder
+- line 91 still has a placeholder
+- metadata: "Severity" is empty
+- metadata: "On call" is empty
+- nothing is written under "## Summary"
+- nothing is written under "## What went right"
+- nothing is written under "## What went wrong"
+- nothing is written under "## Lessons"
+- root cause, first fault: no cause
+- impact, first fault: no impact with a number
+- root cause, second fault: no cause
+- impact, second fault: no impact with a number
+- action items: none has an action, a person and a test that would show it works
+- hand-over: "State of the service now" is empty
+- hand-over: "Open risks" is empty
+- hand-over: "Changed by hand" is empty
+- hand-over: "What to watch" is empty
+- hand-over: "Next step and who takes it" is empty
+(exit 1)
+
+$ g-gauntlet.sh shift review REPORT
+the report is complete
+nothing here judges whether the diagnosis is right or the actions are the right ones
+(exit 0)
+
+## reset
+$ g-gauntlet.sh reset
+g-gauntlet: putting the pack back after the shift
+known-good: ok
+(exit 0)
+
+## step 4: another shift, interrupted, resumed and given up
+$ g-gauntlet.sh shift start   (terminal one: it stays in the foreground there)
+$ g-gauntlet.sh shift note "paged; taking over from here after a break"
+noted
+(exit 0)
+
+(Ctrl-C in terminal one)
+--- the pager so far
+g-gauntlet: the shift has started. It runs for up to 90 minutes.
+Terminal two, where you work:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.qeKwXT/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.qeKwXT/bin:$PATH
+  g-gauntlet.sh shift help    (note, close, check, end, review)
+You are on call for the orders service (namespace g-app; Prometheus and
+Alertmanager in g-mon). Alerts appear below. Ctrl-C stops the pager only.
+Until shift end, do not open <home>/.g-gauntlet-rec.qeKwXT/shift or <home>/.g-gauntlet-rec.qeKwXT/work.
+
+16:52:13Z  FIRING    OrdersErrorRatioHigh  More than 5% of POST /orders answers are 5xx
+
+pager stopped. The shift is not over: "g-gauntlet.sh shift start" resumes it.
+---
+
+$ g-gauntlet.sh shift start   (terminal one: it stays in the foreground there)
+--- the pager so far
+g-gauntlet: resuming the shift that started at 16:49:53Z
+Terminal two, where you work:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.qeKwXT/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.qeKwXT/bin:$PATH
+  g-gauntlet.sh shift help    (note, close, check, end, review)
+You are on call for the orders service (namespace g-app; Prometheus and
+Alertmanager in g-mon). Alerts appear below. Ctrl-C stops the pager only.
+Until shift end, do not open <home>/.g-gauntlet-rec.qeKwXT/shift or <home>/.g-gauntlet-rec.qeKwXT/work.
+
+16:52:13Z  FIRING    OrdersErrorRatioHigh
+16:52:34Z  note      paged; taking over from here after a break
+---
+
+## given up: reset, with the fault still in place
+$ g-gauntlet.sh reset
+g-gauntlet: giving up the shift
+known-good: ok
+(exit 0)
+
+--- the pager so far
+the shift is over; the pager stops
+---
+
+$ g-gauntlet.sh shift note "nothing to add this to"
+g-gauntlet: no shift is running
+(exit 2)
+
+checks failed: 0
+the lab ran for 33 minutes
 
 $ g-gauntlet.sh teardown
 g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
