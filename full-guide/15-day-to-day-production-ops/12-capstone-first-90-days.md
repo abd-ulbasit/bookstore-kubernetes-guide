@@ -919,7 +919,7 @@ substrate for **operating** the infrastructure and for **changing**
 the application on top of it.
 
 **The HUGE through-line: the whole-guide arc.** Sixteen Parts,
-168 chapters, one platform. The arc, named:
+169 chapters, one platform. The arc, named:
 
 - **Parts 00-09** built a **working Kubernetes application**:
   the original [`examples/bookstore/`](../examples/bookstore/)
@@ -985,7 +985,7 @@ Part 15's analog, closing the guide:
 > structure; the **honesty** is the practice.**
 
 **Pointer forward.** If you have absorbed the full guide (Parts
-00 through 15, all 168 chapters, the working app turned cloud-
+00 through 15, all 169 chapters, the working app turned cloud-
 native turned production-shape turned operable turned owned),
 you have what Google's SRE Book ch.32 describes as the skill set
 of **a senior site-reliability engineer**: someone who can be

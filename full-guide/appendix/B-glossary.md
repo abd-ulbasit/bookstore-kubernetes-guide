@@ -2,7 +2,7 @@
 
 > **Seeded with the original guide; expanded as new Parts shipped.** Every
 > significant term and acronym introduced across the guide (currently
-> **Parts 00–15 and 18–20, 195 chapters**) appears here, with a precise 1–3
+> **Parts 00–15 and 18–20, 196 chapters**) appears here, with a precise 1–3
 > sentence definition and a link to the chapter that defines or most-covers it.
 > Definitions are deliberately brief; the linked chapter has the full
 > treatment and the "why".
@@ -527,6 +527,9 @@ your browser's find for a specific term; **bold** is the headword.
 | **Usage (Crossplane)** | An object (`protection.crossplane.io/v1beta1`) that says another object depends on a resource. A webhook refuses to delete the target while a Usage points at it, and the refusal names the Usage and its reason. | [11.15](../11-advanced-production-patterns/15-platform-api-compositions-and-kro.md#crossplane-usage-is-a-webhook-plus-a-label) |
 | **ResourceGraphDefinition (kro)** | A `kro.run/v1alpha1` object that holds a schema for a new kind and a list of resources. kro generates the CRD, type-checks every CEL expression against the real schemas when you apply it, and orders the resources by the references between them. The API is alpha. | [11.15](../11-advanced-production-patterns/15-platform-api-compositions-and-kro.md#kro-from-a-resourcegraphdefinition-to-a-crd), [11.15](../11-advanced-production-patterns/15-platform-api-compositions-and-kro.md#what-alpha-means-for-adopting-kro) |
 | **Backstage** | A Spotify-originated open-source developer portal: a software catalog + plugin framework + templates for scaffolding services; the canonical IDP UI. (Also see [13 ch.11](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md) for Scaffolder + Software Catalog + TechDocs end-to-end on the v2 platform.) | [11-advanced-production-patterns/10-platform-engineering.md](../11-advanced-production-patterns/10-platform-engineering.md) |
+| **Node remediation** | Taking a node that reports a fault out of service, having it repaired, testing it and returning it. 11.19's controller keeps one `NodeRepair` object per incident and holds the node with its own `NoSchedule` taint, not with `spec.unschedulable`. | [11.19](../11-advanced-production-patterns/19-a-node-repair-controller.md#mental-model) |
+| **Hold time (remediation)** | How long a fault condition must have stayed `True` before anything acts on it, measured from `lastTransitionTime`, which the writer of the condition chooses. | [11.19](../11-advanced-production-patterns/19-a-node-repair-controller.md#mental-model) |
+| **Remediation limit and breaker** | The limit caps how many nodes of a pool may be out at once, whoever took them out. The breaker stops all action when a large share turns bad inside a window, because a common cause is likelier than that many faults. | [11.19](../11-advanced-production-patterns/19-a-node-repair-controller.md#mental-model) |
 
 ---
 

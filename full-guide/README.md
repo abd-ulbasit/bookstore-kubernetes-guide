@@ -390,8 +390,9 @@ Markdown source is authoritative.
 > Building (not just consuming) operators; the admission and APF protections
 > the apiserver gives itself; service mesh, secrets-at-scale, multi-cluster
 > fleets, chaos engineering, HA control plane / etcd ops, performance & scale,
-> and platform engineering; then, in 11.16 to 11.18, testing a distributed
-> system on kind, controllers for external systems, and a stateful operator.
+> and platform engineering; then, in 11.16 to 11.19, testing a distributed
+> system on kind, controllers for external systems, a stateful operator and
+> a node repair controller.
 
 - [01: Admission webhooks](11-advanced-production-patterns/01-admission-webhooks.md): the mutating / validating webhook pipeline, when (and when not) to use Kyverno / ValidatingAdmissionPolicy / a custom webhook.
 - [02: Operator development](11-advanced-production-patterns/02-operator-development.md): **Kubebuilder / controller-runtime** building a real `BookstoreTenant` CRD; finalizers, conversion webhooks, status conditions, envtest; preceded by the Go a controller is written in, run with no cluster.
@@ -424,6 +425,7 @@ Markdown source is authoritative.
   an operator for a three-member etcd that changes membership one learner at a
   time behind a health gate, replaces a member whose volume is gone, upgrades
   with the leader last, and resumes after it is killed mid-scale-up.
+- [19: A node repair controller](11-advanced-production-patterns/19-a-node-repair-controller.md): a node condition turned into a taint, an eviction, a repair request, an acceptance Job and a return, with a hold time, a fleet limit and a breaker, and each rule broken once on kind and KWOK. The repair service is a fake and no GPU is involved.
 
 ### Part 12: Kubernetes for Machine Learning
 

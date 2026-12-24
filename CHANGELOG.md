@@ -22,6 +22,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   base.
 
 ### Added
+- Chapter 11.19, a node repair controller, with `examples/node-repair` and
+  `labs/11-19.sh`: from a node condition to a taint, a drain, a repair request,
+  an acceptance Job and a return, with a hold time, a fleet limit and a
+  breaker, on kind and KWOK. The lab ran on a GitHub runner; the repair service
+  is a fake and no GPU is involved. The guide is 196 chapters, 169 of them in
+  Parts 00 to 15.
 - Chapter 10.13, an infrastructure repository run by a team, with
   `examples/infra-repo` and `labs/10-13.sh`: separate plan and apply
   identities for Terraform on kind, then a stale plan, two applies, a killed

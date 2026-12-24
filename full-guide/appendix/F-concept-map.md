@@ -1,6 +1,6 @@
 # Appendix F: Concept map, tag index, and reading paths
 
-> 195 chapters is a lot. **This appendix is the index.** It exists so a reader
+> 196 chapters is a lot. **This appendix is the index.** It exists so a reader
 > standing in front of the table of contents doesn't drown.
 
 There are three different ways to navigate the guide and this appendix exposes
@@ -44,7 +44,7 @@ A few practical notes before the rest of the appendix:
   `traefik`) provides zero indexing value; it just points back to that
   one chapter, which the reader can already find through the tag's broader
   parent (`networking`, `bookstore-v2`).
-  Section 3 lists the 177 tags that span 2+ chapters; the 488 single-chapter
+  Section 3 lists the 182 tags that span 2+ chapters; the 486 single-chapter
   tags remain in the chapter headers for future search/grouping but don't
   clutter the human-readable index.
 
@@ -430,7 +430,7 @@ sorted alphabetically.
 
 Tags are shown grouped by first letter for navigation. The number in
 parentheses after each tag is the count of chapters that carry it. Single-
-chapter tags are omitted (488 of them); they remain in chapter headers for
+chapter tags are omitted (486 of them); they remain in chapter headers for
 future tooling but don't help indexing.
 
 #### A
@@ -501,7 +501,7 @@ future tooling but don't help indexing.
 
 **`control-plane`** (5) - [00.03 - Architecture overview](../00-foundations/03-architecture-overview.md) · [00.04 - Control plane deep dive](../00-foundations/04-control-plane-deep-dive.md) · [05.06 - Control plane and node hardening](../05-security/06-control-plane-and-node-hardening.md) · [19.05: Control-plane failure drills](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md) · [19.06: etcd and control-plane state: keyspace, backup, restore and rebuild](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md)
 
-**`controller-runtime`** (3): [11.14: Controller engineering: correctness, testing and client tooling](../11-advanced-production-patterns/14-controller-engineering-and-testing.md) · [11.17: Controllers for external systems](../11-advanced-production-patterns/17-controllers-for-external-systems.md) · [11.18: A stateful operator: membership, quorum and upgrades](../11-advanced-production-patterns/18-a-stateful-operator.md)
+**`controller-runtime`** (4): [11.14: Controller engineering: correctness, testing and client tooling](../11-advanced-production-patterns/14-controller-engineering-and-testing.md) · [11.17: Controllers for external systems](../11-advanced-production-patterns/17-controllers-for-external-systems.md) · [11.18: A stateful operator: membership, quorum and upgrades](../11-advanced-production-patterns/18-a-stateful-operator.md) · [11.19: A node repair controller](../11-advanced-production-patterns/19-a-node-repair-controller.md)
 
 **`controllers`** (2): [11.14: Controller engineering: correctness, testing and client tooling](../11-advanced-production-patterns/14-controller-engineering-and-testing.md) · [11.17: Controllers for external systems](../11-advanced-production-patterns/17-controllers-for-external-systems.md)
 
@@ -537,6 +537,8 @@ future tooling but don't help indexing.
 
 **`dra`** (2): [12.02: GPUs and accelerators](../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md) · [12.11: Dynamic Resource Allocation in depth and the device plugin API](../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md)
 
+**`drain`** (2): [04.03: Priority and preemption](../04-scheduling/03-priority-and-preemption.md) · [11.19: A node repair controller](../11-advanced-production-patterns/19-a-node-repair-controller.md)
+
 **`drift`** (5): [07.04: GitOps with Argo CD](../07-delivery/04-gitops-argocd.md) · [08.01: Cluster lifecycle](../08-day-2-operations/01-cluster-lifecycle.md) · [10.13: An infrastructure repository run by a team](../10-cloud-and-managed-kubernetes/13-an-infrastructure-repository-run-by-a-team.md) · [11.17: Controllers for external systems](../11-advanced-production-patterns/17-controllers-for-external-systems.md) · [14.07: Infrastructure CI/CD + drift detection](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md)
 
 #### E
@@ -555,7 +557,7 @@ future tooling but don't help indexing.
 
 **`etcd`** (7) - [00.03 - Architecture overview](../00-foundations/03-architecture-overview.md) · [00.04 - Control plane deep dive](../00-foundations/04-control-plane-deep-dive.md) · [05.06 - Control plane and node hardening](../05-security/06-control-plane-and-node-hardening.md) · [11.16: Partitions, pauses and fencing: testing a distributed system on kind](../11-advanced-production-patterns/16-partitions-pauses-and-fencing.md) · [11.18: A stateful operator: membership, quorum and upgrades](../11-advanced-production-patterns/18-a-stateful-operator.md) · [19.05: Control-plane failure drills](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md) · [19.06: etcd and control-plane state: keyspace, backup, restore and rebuild](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md)
 
-**`eviction`** (3): [04.03: Priority and preemption](../04-scheduling/03-priority-and-preemption.md) · [19.01: Kubelet configuration, eviction and node resource managers](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md) · [19.04: Node maintenance, failure and replacement](../19-running-kubernetes-yourself/04-node-maintenance-and-failure.md)
+**`eviction`** (4): [04.03: Priority and preemption](../04-scheduling/03-priority-and-preemption.md) · [11.19: A node repair controller](../11-advanced-production-patterns/19-a-node-repair-controller.md) · [19.01: Kubelet configuration, eviction and node resource managers](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md) · [19.04: Node maintenance, failure and replacement](../19-running-kubernetes-yourself/04-node-maintenance-and-failure.md)
 
 **`exceptions`** (5) - [00.08 - Security foundations](../00-foundations/08-security-foundations.md) · [01.06 - DaemonSets](../01-core-workloads/06-daemonsets.md) · [05.09 - Running security on a platform team](../05-security/09-running-security-on-a-platform-team.md) · [18.02: The DevSecOps lifecycle and operating model](../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md) · [18.03: Maturity, drivers and metrics](../18-devsecops-practice/03-maturity-drivers-and-metrics.md)
 
@@ -581,7 +583,7 @@ future tooling but don't help indexing.
 
 **`go`** (3): [20.01: A Go service that survives production](../20-services-behind-the-platform/01-a-go-service-that-survives-production.md) · [20.05: Make it faster and prove it](../20-services-behind-the-platform/05-make-it-faster-and-prove-it.md) · [20.06: Changing and reviewing code you did not write](../20-services-behind-the-platform/06-changing-and-reviewing-code-you-did-not-write.md)
 
-**`gpu`** (12): [12.02: GPUs and accelerators](../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md) · [12.04: Distributed training](../12-kubernetes-for-machine-learning/04-distributed-training.md) · [12.05: Notebooks and interactive ML](../12-kubernetes-for-machine-learning/05-notebooks-and-interactive.md) · [12.06: Model serving and inference](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md) · [12.08: ML platform, cost, and MLOps capstone](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) · [12.11: Dynamic Resource Allocation in depth and the device plugin API](../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md) · [12.12: GPU fleet operations: node health, multi-NIC Pods and all-reduce](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md) · [12.16: Sharing a GPU fleet: Kueue fair sharing, preemption and MultiKueue](../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md) · [12.17: Serving a model on several GPUs: memory, parallelism and OOM triage](../12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md) · [12.20: Bringing a GPU node into service: drivers, toolkit, acceptance and sharing](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md) · [12.22: Collectives, parallelism and the GPU fabric: the arithmetic and the Pod](../12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md) · [12.24: Observing training and GPU efficiency: step time, stragglers, hangs and idle GPUs](../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md)
+**`gpu`** (13): [11.19: A node repair controller](../11-advanced-production-patterns/19-a-node-repair-controller.md) · [12.02: GPUs and accelerators](../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md) · [12.04: Distributed training](../12-kubernetes-for-machine-learning/04-distributed-training.md) · [12.05: Notebooks and interactive ML](../12-kubernetes-for-machine-learning/05-notebooks-and-interactive.md) · [12.06: Model serving and inference](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md) · [12.08: ML platform, cost, and MLOps capstone](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) · [12.11: Dynamic Resource Allocation in depth and the device plugin API](../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md) · [12.12: GPU fleet operations: node health, multi-NIC Pods and all-reduce](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md) · [12.16: Sharing a GPU fleet: Kueue fair sharing, preemption and MultiKueue](../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md) · [12.17: Serving a model on several GPUs: memory, parallelism and OOM triage](../12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md) · [12.20: Bringing a GPU node into service: drivers, toolkit, acceptance and sharing](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md) · [12.22: Collectives, parallelism and the GPU fabric: the arithmetic and the Pod](../12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md) · [12.24: Observing training and GPU efficiency: step time, stragglers, hangs and idle GPUs](../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md)
 
 **`graceful-shutdown`** (3): [01.02: Health and lifecycle](../01-core-workloads/02-health-and-lifecycle.md) · [19.04: Node maintenance, failure and replacement](../19-running-kubernetes-yourself/04-node-maintenance-and-failure.md) · [20.01: A Go service that survives production](../20-services-behind-the-platform/01-a-go-service-that-survives-production.md)
 
@@ -643,6 +645,8 @@ future tooling but don't help indexing.
 
 **`kv-cache`** (3): [12.13: Operating an inference engine: vLLM, its metrics and load tests](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md) · [12.17: Serving a model on several GPUs: memory, parallelism and OOM triage](../12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md) · [12.19: Planning an LLM serving fleet: capacity, cost, start-up, engines and disaggregation](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md)
 
+**`kwok`** (2): [04.04: Configuring the scheduler and testing scale with fake nodes](../04-scheduling/04-scheduler-configuration-and-scale-testing.md) · [11.19: A node repair controller](../11-advanced-production-patterns/19-a-node-repair-controller.md)
+
 **`kyverno`** (3): [05.07: Admission control and policy as code](../05-security/07-admission-control-and-policy-as-code.md) · [18.02: The DevSecOps lifecycle and operating model](../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md) · [18.03: Maturity, drivers and metrics](../18-devsecops-practice/03-maturity-drivers-and-metrics.md)
 
 #### L
@@ -688,6 +692,8 @@ future tooling but don't help indexing.
 **`networking`** (14) - [02.01 - The networking model](../02-networking/01-networking-model.md) · [02.02 - Services](../02-networking/02-services.md) · [02.03 - DNS and service discovery](../02-networking/03-dns-and-discovery.md) · [02.04 - Ingress](../02-networking/04-ingress.md) · [02.05 - Gateway API](../02-networking/05-gateway-api.md) · [02.06 - Network policies](../02-networking/06-network-policies.md) · [02.07: The Service data path: kube-proxy, nftables, conntrack and packets](../02-networking/07-service-data-path.md) · [02.08: gRPC, streaming and a retry storm at the gateway](../02-networking/08-grpc-streaming-and-gateway-resilience.md) · [05.00 - The attacker's view](../05-security/00-the-attackers-view.md) · [10.04 - Cloud networking and load balancing](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md) · [11.04 - Service mesh](../11-advanced-production-patterns/04-service-mesh.md) · [13.07 - Edge: Istio Gateway + Coraza WAF + per-tenant rate limiting](../13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md) · [14.08 - VPC endpoints & egress economics](../14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md) · [14.15 - Cilium / eBPF on EKS](../14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md)
 
 **`networkpolicy`** (6): [05.08: Audit logs, runtime detection and incident response](../05-security/08-audit-detection-and-incident-response.md) · [08.07: Database recovery with CloudNativePG](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) · [12.13: Operating an inference engine: vLLM, its metrics and load tests](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md) · [12.19: Planning an LLM serving fleet: capacity, cost, start-up, engines and disaggregation](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) · [12.22: Collectives, parallelism and the GPU fabric: the arithmetic and the Pod](../12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md) · [18.09: Runners and repository governance on Kubernetes](../18-devsecops-practice/09-runners-and-repository-governance.md)
+
+**`node-health`** (2): [11.19: A node repair controller](../11-advanced-production-patterns/19-a-node-repair-controller.md) · [12.12: GPU fleet operations: node health, multi-NIC Pods and all-reduce](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md)
 
 **`nvidia`** (2): [12.12: GPU fleet operations: node health, multi-NIC Pods and all-reduce](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md) · [12.20: Bringing a GPU node into service: drivers, toolkit, acceptance and sharing](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md)
 
@@ -746,6 +752,10 @@ future tooling but don't help indexing.
 **`rate-limiting`** (3): [11.17: Controllers for external systems](../11-advanced-production-patterns/17-controllers-for-external-systems.md) · [12.09: Securing LLM serving and the model supply chain](../12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md) · [13.07: Edge: Istio Gateway + Coraza WAF + per-tenant rate limiting](../13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md)
 
 **`rbac`** (11) - [03.01 - ConfigMaps](../03-config-and-storage/01-configmaps.md) · [03.02 - Secrets](../03-config-and-storage/02-secrets.md) · [03.05 - Stateful data patterns](../03-config-and-storage/05-stateful-data-patterns.md) · [05.00 - The attacker's view](../05-security/00-the-attackers-view.md) · [05.01 - Authentication, authorization, RBAC](../05-security/01-authn-authz-rbac.md) · [05.10 - Capstone: attack and harden the bookstore](../05-security/10-capstone-attack-and-harden-the-bookstore.md) · [07.07: Preview environments and fleet upgrade waves](../07-delivery/07-preview-environments-and-upgrade-waves.md) · [08.06: Restore drills: Velero, data movement and cluster migration](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) · [08.08: Automation scripts that are safe to run](../08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md) · [10.13 - An infrastructure repository run by a team](../10-cloud-and-managed-kubernetes/13-an-infrastructure-repository-run-by-a-team.md) · [19.02: cgroups v2, CPU throttling and pressure stall information](../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md)
+
+**`reliability`** (2): [11.19: A node repair controller](../11-advanced-production-patterns/19-a-node-repair-controller.md) · [20.07: Running a message pipeline from the consumer side](../20-services-behind-the-platform/07-running-a-message-pipeline-from-the-consumer-side.md)
+
+**`remediation`** (2): [11.19: A node repair controller](../11-advanced-production-patterns/19-a-node-repair-controller.md) · [12.12: GPU fleet operations: node health, multi-NIC Pods and all-reduce](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md)
 
 **`restore`** (2): [08.06: Restore drills: Velero, data movement and cluster migration](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) · [19.06: etcd and control-plane state: keyspace, backup, restore and rebuild](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md)
 
