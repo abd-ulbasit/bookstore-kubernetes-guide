@@ -656,11 +656,10 @@ what it only cites:
 
 > *The code the platform runs.* Parts 00 to 19 run services. This one writes
 > them, queries them, speeds them up and reviews them. Read it any time after
-> Part 06: the number only says it was added last. A chapter that has
-> not landed is named in plain text, and each runs its lab before it is
-> written.
+> Part 06: the number only says it was added last. Each of its seven chapters
+> runs its lab before it is written.
 
-- [Part 20 overview](20-services-behind-the-platform/README.md): what the Part is for, the rules its chapters follow, and the seven planned chapters in reading order.
+- [Part 20 overview](20-services-behind-the-platform/README.md): what the Part is for, the rules its chapters follow, and the seven chapters in reading order.
 - [20.01: A Go service that survives production: deadlines, pools, load limits, shutdown and its own traces](20-services-behind-the-platform/01-a-go-service-that-survives-production.md)
 - [20.02: Writes that stay correct: API contracts, idempotency keys, isolation and lost updates](20-services-behind-the-platform/02-writes-that-stay-correct.md)
 - [20.03: PostgreSQL for the person who writes the queries: plans, indexes, statistics and vacuum](20-services-behind-the-platform/03-postgresql-for-the-person-who-writes-the-queries.md)
