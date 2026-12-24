@@ -6,6 +6,9 @@ node_modules/
 package-lock.json
 # ...except the validator's own lockfile, which is what makes `npm ci` exact.
 !.github/scripts/package-lock.json
+# The Mermaid the site serves, copied from the validator's node_modules by
+# `make site-mermaid` and docs.yml.
+/full-guide/javascripts/vendor/
 
 # Pre-build personal study notes (kept locally; not part of the published guide)
 /old/

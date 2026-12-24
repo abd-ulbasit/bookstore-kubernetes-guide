@@ -38,17 +38,23 @@ help: ## Print this help.
 install: ## Install MkDocs Material + plugins (run once per machine).
 	$(PY) -m pip install -r requirements.txt
 
+.PHONY: site-mermaid
+site-mermaid: ## Copy the pinned Mermaid into the site's scripts (needs Node; serve and build run it).
+	@test -d .github/scripts/node_modules/mermaid || $(NPM) ci --ignore-scripts --no-audit --no-fund --prefix .github/scripts
+	@mkdir -p full-guide/javascripts/vendor
+	cp .github/scripts/node_modules/mermaid/dist/mermaid.min.js full-guide/javascripts/vendor/
+
 .PHONY: serve
-serve: ## Serve the site locally at http://localhost:8000 with live-reload.
+serve: site-mermaid ## Serve the site locally at http://localhost:8000 with live-reload.
 	$(MKDOCS) serve -a 0.0.0.0:8000
 
 .PHONY: build
-build: ## Build the static site into ./site (mkdocs --strict — fails on any warning).
+build: site-mermaid ## Build the static site into ./site (mkdocs --strict, fails on any warning).
 	$(MKDOCS) build --strict
 
 .PHONY: clean
 clean: ## Remove build outputs and node_modules.
-	rm -rf site/ node_modules/ .github/scripts/node_modules/ /tmp/mkdocs-venv
+	rm -rf site/ node_modules/ .github/scripts/node_modules/ full-guide/javascripts/vendor/ /tmp/mkdocs-venv
 
 ##@ Validation
 
@@ -56,7 +62,7 @@ clean: ## Remove build outputs and node_modules.
 validate: validate-mermaid validate-helm validate-kustomize validate-terraform validate-go validate-links ## Run every validator.
 
 .PHONY: validate-mermaid
-validate-mermaid: ## Validate every ```mermaid block against the production parser.
+validate-mermaid: ## Validate every ```mermaid block with the Mermaid the site serves.
 	@command -v $(NODE) >/dev/null || (echo "node not found; install Node 24+" && exit 1)
 	@test -d .github/scripts/node_modules/mermaid || $(NPM) ci --ignore-scripts --no-audit --no-fund --prefix .github/scripts
 	$(NODE) .github/scripts/validate-mermaid.mjs full-guide

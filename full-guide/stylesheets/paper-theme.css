@@ -110,6 +110,7 @@
   --md-mermaid-label-bg-color: var(--paper-bg);
   --md-mermaid-label-fg-color: var(--paper-text);
   --md-mermaid-edge-color: var(--paper-muted);
+  --md-mermaid-sequence-actor-line-color: var(--paper-muted);
   --md-mermaid-sequence-number-bg-color: var(--paper-link);
   --md-mermaid-sequence-number-fg-color: var(--paper-bg);
 

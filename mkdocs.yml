@@ -18,6 +18,7 @@ extra_css:
 
 theme:
   name: material
+  custom_dir: overrides
   features:
     - navigation.tabs
     - navigation.sections
@@ -55,8 +56,6 @@ theme:
 plugins:
   - search
   - awesome-pages
-  - mermaid2:
-      version: 10.9.8
   - git-revision-date-localized:
       type: date
       enable_creation_date: true
@@ -69,7 +68,9 @@ markdown_extensions:
       custom_fences:
         - name: mermaid
           class: mermaid
-          format: !!python/name:mermaid2.fence_mermaid_custom
+          # This one escapes the block, so a <br/> in a label reaches Mermaid.
+          # Which Mermaid, and how it loads: overrides/main.html.
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.tabbed:
       alternate_style: true
   - pymdownx.tasklist:

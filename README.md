@@ -147,7 +147,7 @@ Every commit to `main` runs:
 
 - `mkdocs build --strict`: no broken internal links, no missing nav refs
 - **`mermaid.parse()` against every diagram**: catches "Syntax error in text"
-  before the site deploys (using the same parser version production renders with)
+  before the site deploys (with the same Mermaid the site serves)
 - Helm/Kustomize/Terraform shape checks (nightly + on PR)
 - gitleaks secret scan over the full git history (every PR + nightly)
 - External link-check (weekly)
