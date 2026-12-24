@@ -20,6 +20,14 @@ package-lock.json
 # documentation.
 /docs/superpowers/
 
+# Files that a chapter tells the reader to save in full-guide/, and that
+# `make lab-start` writes there: manifests, the lab's throwaway certificate and
+# key, packet captures.
+/full-guide/*.yaml
+/full-guide/tls.crt
+/full-guide/tls.key
+/full-guide/cap-*.txt
+
 # Python
 __pycache__/
 *.py[cod]

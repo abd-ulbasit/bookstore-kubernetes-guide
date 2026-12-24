@@ -237,6 +237,11 @@ Steps 1 to 4 show no failure. The failures the lab hit before its numbers
 settled are listed under "What did not work the first time", after step 4.
 They are history, not steps you run.
 
+**Start here directly.** From the repository root, `make lab-start CH=02.08`
+makes a fresh cluster for this lab, `bookstore-02-08`, and leaves your
+`bookstore` cluster alone ([how it works](../examples/labs/README.md)). Then run
+the script as below, without the two `kind` commands.
+
 **Run it.** The script [`labs/02-08.sh`](../examples/security-lab/labs/02-08.sh)
 runs every step of the lab, and the steps below are its commentary. Make a
 fresh kind cluster with the restricted-default configuration of
@@ -260,6 +265,14 @@ so the machine needs internet access. It deletes what it installed when it
 ends, and you delete the kind cluster yourself. The recording ran the lab
 host's own harness, which builds the cluster with an etcd that skips fsync
 because that disk is slow. That patch is for disposable clusters only.
+
+**Check your work.** To keep the result of the run for a closer look, set
+`LAB_KEEP=1`. The script then skips its cleanup, and from the repository root
+`make lab-check CH=02.08` tells you which points hold and which do not yet:
+
+```bash
+LAB_KEEP=1 bash full-guide/examples/security-lab/labs/02-08.sh
+```
 
 ### Lab header
 

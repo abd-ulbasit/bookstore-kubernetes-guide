@@ -142,6 +142,10 @@ the `bookstore` namespace and the catalog + storefront Deployments
 chapter also adds the **orders** Deployment and minimal **redis** / **rabbitmq**
 so every addressable tier has a real backend to put a Service in front of.
 
+**Start here directly.** From the repository root, `make lab-start CH=02.02`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)).
+
 > **Scaffolding decision: redis & rabbitmq.** They are referenced in the
 > Bookstore narrative but were not yet manifested. Part 02 needs them as
 > concrete **Service/DNS/policy targets**, so this chapter adds deliberately
@@ -595,6 +599,9 @@ DESCRIPTION:
     node with this IP.  A common example is external load-balancers that are not
     part of the Kubernetes system.
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=02.02` tells
+you which points of steps 1 to 5 are done and which are not yet.
 
 ### 6. Address plan, dual-stack and traffic distribution
 

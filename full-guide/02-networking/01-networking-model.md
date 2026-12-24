@@ -173,10 +173,15 @@ chapter adds one client Pod in its own namespace, so there is a second workload
 to make a request from. Everything else observes the model on the running
 Bookstore.
 
+**Start here directly.** From the repository root, `make lab-start CH=02.01`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)).
+
 This needs the `bookstore` namespace and the catalog Deployment from
 [Part 01 ch.04](../01-core-workloads/04-replicasets-and-deployments.md).
-Catalog reads a ServiceAccount, a ConfigMap and a Secret, so apply those first,
-with the `bookstore/catalog:dev` image loaded
+Catalog reads a ServiceAccount, a ConfigMap and a Secret, and its Pods name a
+PriorityClass, so apply those first, with the `bookstore/catalog:dev` image
+loaded
 (`kind load docker-image bookstore/catalog:dev --name bookstore`):
 
 ```sh
@@ -184,6 +189,7 @@ kubectl apply -f examples/bookstore/raw-manifests/00-namespace.yaml
 kubectl apply -f examples/bookstore/raw-manifests/05-serviceaccounts-rbac.yaml
 kubectl apply -f examples/bookstore/raw-manifests/15-catalog-config.yaml
 kubectl apply -f examples/bookstore/raw-manifests/16-db-credentials.yaml
+kubectl apply -f examples/bookstore/raw-manifests/35-priorityclasses.yaml
 kubectl apply -f examples/bookstore/raw-manifests/10-catalog-deploy.yaml
 ```
 
@@ -369,6 +375,9 @@ docker exec bookstore-control-plane sh -c 'ip -br link | awk "/^(cni|br)/{n++} E
 Compare this with the bridge-style diagram above. The packet leaves the client
 through its `eth0`, crosses its veth, and reaches catalog through the node's
 routing table, which sends it to the other veth.
+
+**Check your work.** From the repository root, `make lab-check CH=02.01` tells
+you which points of this lab are done and which are not yet.
 
 > **Lineage note.** Nothing here is saved as a manifest because the networking
 > *model* is not an object you apply. It is a property the CNI guarantees so

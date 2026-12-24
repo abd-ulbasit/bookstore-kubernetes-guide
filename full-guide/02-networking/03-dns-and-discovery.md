@@ -154,6 +154,10 @@ names the Bookstore will be configured with (the actual `DB_DSN`/`REDIS_ADDR`
 wiring lands as Secret-backed env in
 [Part 03 ch.02](../03-config-and-storage/02-secrets.md)).
 
+**Start here directly.** From the repository root, `make lab-start CH=02.03`
+brings a local kind cluster to step 0
+([how it works](../examples/labs/README.md)).
+
 The output blocks were captured on the lab cluster in a namespace named
 `p02-bookstore`, a copy of `bookstore` with only the name changed, so the output
 carries that name. The lab transcript is
@@ -180,8 +184,10 @@ fields are the baseline from [01.01](../01-core-workloads/01-pods.md#baseline).
 The image is pinned by digest, with its tag in a comment. The probe has its own
 ServiceAccount, so it does not run as `default`, and it mounts no token.
 
-```sh
-kubectl apply -n bookstore -f - <<'EOF'
+Save this as `dns-probe.yaml`. It names no namespace, because step 2 applies it
+to a second one:
+
+```yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -228,7 +234,10 @@ spec:
   volumes:
     - name: tmp
       emptyDir: {}
-EOF
+```
+
+```sh
+kubectl apply -n bookstore -f dns-probe.yaml
 kubectl -n bookstore wait --for=condition=Ready pod/dns-probe --timeout=300s
 ```
 
@@ -294,11 +303,13 @@ metadata:
     pod-security.kubernetes.io/warn-version: latest
 ```
 
-Apply it, then run the step 0 apply again with `-n dns-other` in place of
+Apply it, then apply the file from step 0 again with `-n dns-other` in place of
 `-n bookstore`. The probe and its ServiceAccount are created in that namespace.
 
 ```sh
 kubectl apply -f dns-other.yaml
+kubectl apply -n dns-other -f dns-probe.yaml
+kubectl -n dns-other wait --for=condition=Ready pod/dns-probe --timeout=300s
 kubectl -n bookstore exec dns-probe -- cat /etc/resolv.conf
 kubectl -n bookstore exec dns-probe -- nslookup catalog
 kubectl -n dns-other exec dns-probe -- nslookup catalog
@@ -404,6 +415,9 @@ of guessed names learns which Services exist from the answers alone. A Pod that
 can reach CoreDNS can always ask. Egress rules in
 [ch.06](06-network-policies.md) can stop that Pod from reaching port 53 at all,
 on a CNI that enforces them.
+
+**Check your work.** From the repository root, `make lab-check CH=02.03` tells
+you which points of this lab are done and which are not yet. Run it before step 5, which removes the probes.
 
 ### 5. Clean up
 

@@ -132,6 +132,11 @@ the `bookstore` namespace, the Services from [ch.02](02-services.md)
 (`40-services.yaml`) and their Deployments, plus a TLS Secret `bookstore-tls`
 in `bookstore` (created in [ch.04](04-ingress.md) step 4, reused as-is).
 
+**Start here directly.** From the repository root, `make lab-start CH=02.05`
+brings a local kind cluster to step 1, with the Traefik
+and the Secret of ch.04 but without its Ingress
+([how it works](../examples/labs/README.md)).
+
 > **Alternative, not addition: apply the Gateway API stack or the Ingress
 > stack, never both.**
 > [`51-gateway.yaml`](../examples/bookstore/raw-manifests/51-gateway.yaml)
@@ -275,15 +280,19 @@ nodes:
         protocol: TCP
 ```
 
-`listenAddress` keeps the ports on localhost, as in ch.04 step 1.
-
-Without the mapping, forward the Service and send the requests in steps 2 and 4
-to port 8443 on the loopback address:
+`listenAddress` keeps the ports on localhost, as in ch.04 step 1. The requests
+in steps 2 and 4 read the port from a variable:
 
 ```sh
-kubectl port-forward -n traefik svc/traefik 8443:443
-curl -sS --resolve bookstore.localdev.me:8443:127.0.0.1 --cacert tls.crt \
-  https://bookstore.localdev.me:8443/api/books
+PORT=443
+```
+
+Without the mapping, forward the Service instead, and use the port of the
+forward:
+
+```sh
+kubectl port-forward -n traefik svc/traefik 8443:443 &
+PORT=8443
 ```
 
 ### 2. The Gateway and HTTPRoute (same routing as ch.04, typed)
@@ -399,13 +408,15 @@ https: Accepted=True ResolvedRefs=True Programmed=True
 ```
 
 Check TLS with the certificate from [ch.04](04-ingress.md) step 4. Verify
-against `tls.crt` rather than skipping verification with `-k`:
+against `tls.crt` rather than skipping verification with `-k`. As in ch.04, the
+`openssl` that macOS ships has no `-ext`; read the certificate with `-text`
+there:
 
 ```sh
-openssl s_client -connect bookstore.localdev.me:443 -servername bookstore.localdev.me \
+openssl s_client -connect 127.0.0.1:$PORT -servername bookstore.localdev.me \
   </dev/null 2>/dev/null | openssl x509 -noout -subject -ext subjectAltName
-curl -sS --cacert tls.crt https://bookstore.localdev.me/api/books \
-  -w "\nHTTP %{http_code}\n"
+curl -sS --cacert tls.crt --resolve bookstore.localdev.me:$PORT:127.0.0.1 \
+  https://bookstore.localdev.me:$PORT/api/books -w "\nHTTP %{http_code}\n"
 ```
 
 The certificate's subject and SAN come from the listener's Secret, and the
@@ -518,6 +529,12 @@ spec:
           port: 80
 ```
 
+Save it as `team-a.yaml` and apply it:
+
+```sh
+kubectl apply -f team-a.yaml
+```
+
 Its route attaches, and its backend does not resolve yet. Its owner has not
 granted anything (step 4):
 
@@ -566,6 +583,12 @@ spec:
         - name: catalog
           namespace: bookstore
           port: 80
+```
+
+Save it as `team-b.yaml` and apply it:
+
+```sh
+kubectl apply -f team-b.yaml
 ```
 
 The refusal shows in the route's status. Both conditions fail here: the
@@ -619,7 +642,8 @@ kubectl wait httproute team-a-books -n team-a \
   --for=jsonpath='{.status.parents[0].conditions[?(@.type=="ResolvedRefs")].status}'=True \
   --timeout=60s
 kubectl get httproute team-a-books -n team-a -o jsonpath='{range .status.parents[0].conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
-curl -sS --cacert tls.crt https://bookstore.localdev.me/team-a/books -w "\nHTTP %{http_code}\n"
+curl -sS --cacert tls.crt --resolve bookstore.localdev.me:$PORT:127.0.0.1 \
+  https://bookstore.localdev.me:$PORT/team-a/books -w "\nHTTP %{http_code}\n"
 ```
 
 <!-- gate: output -->
@@ -651,6 +675,9 @@ ResolvedRefs=False RefNotPermitted
 The same rule covers TLS. A listener in one namespace that reads a Secret in
 another needs a `ReferenceGrant` in the Secret's namespace, with `from` set to
 the Gateway and `to` set to `Secret`.
+
+**Check your work.** From the repository root, `make lab-check CH=02.05` tells
+you which points of this lab are done and which are not yet.
 
 > **Lineage note.** `51-gateway.yaml` is the **Gateway-API alternative** to
 > the Traefik Ingress from [ch.04](04-ingress.md) step 6. A running cluster

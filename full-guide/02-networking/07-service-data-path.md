@@ -232,6 +232,11 @@ The step numbers in the headings are the step numbers of the lab script and of
 its transcript, so a heading here matches a `## step` line in the evidence
 file. A step with a letter, such as 6a, is a part of the step before it.
 
+**Start here directly.** From the repository root, `make lab-start CH=02.07`
+makes the first of the three clusters, `p02-07-i`, for the steps by hand, and you
+begin at step 3 ([how it works](../examples/labs/README.md)). The script
+`02-07.sh` makes all three itself and does not need it.
+
 ### Lab header
 
 - **Tier A, a runner recording.** The transcript header says "Runner
@@ -749,7 +754,7 @@ spec:
 Apply the file and wait for the Pods:
 
 ```bash
-kubectl apply -f app.yaml | sed 's/ \(created\|configured\)$//' | sort | tr '\n' ' '; echo
+kubectl apply -f app.yaml | sed -E 's/ (created|configured)$//' | sort | tr '\n' ' '; echo
 ```
 
 <!-- gate: output -->
@@ -772,6 +777,23 @@ probe-wk-754457f65b-srhhl   true    p02-07-i-worker          10.244.1.5
 web-56cbdc45ff-2wrvg        true    p02-07-i-worker          10.244.1.2
 web-56cbdc45ff-7fqqw        true    p02-07-i-worker          10.244.1.4
 web-56cbdc45ff-ttwgd        true    p02-07-i-worker          10.244.1.3
+```
+
+The commands from here on use the variables of the lab header. The script sets
+them as it goes. To follow by hand, wait for the Pods and set them in your
+shell:
+
+```bash
+kubectl -n p02-07-app wait --for=condition=Available deploy --all --timeout=180s
+NETSHOOT=nicolaka/netshoot@sha256:b09d9b21381f47a79b3cbcb30da25266dc17186ea00ae65e99fdc51396f48e70   # v0.16
+WK=p02-07-i-worker
+CP=p02-07-i-control-plane
+WKIP=$(docker inspect -f '{{(index .NetworkSettings.Networks "kind").IPAddress}}' $WK)
+CPIP=$(docker inspect -f '{{(index .NetworkSettings.Networks "kind").IPAddress}}' $CP)
+CIP=$(kubectl -n p02-07-app get svc web -o jsonpath='{.spec.clusterIP}')
+UIP=$(kubectl -n p02-07-app get svc web-udp -o jsonpath='{.spec.clusterIP}')
+PROBE=$(kubectl -n p02-07-app get pod -l app=probe-cp -o jsonpath='{.items[0].metadata.name}')
+BIG=$(head -c 6000 /dev/zero | tr '\0' x)
 ```
 
 kind has no load-balancer controller, so `web-lb` never gets an external
@@ -2028,6 +2050,10 @@ large ones stall, check the MTU on every hop with a DF ping, look for repeated
 segments with no ack progress in a capture, and fix the MTU mismatch before
 reaching for an MSS clamp.
 
+**Check your work.** From the repository root, `make lab-check CH=02.07` tells
+you which points of this lab are done and which are not yet.
+Run it before step 11, which deletes the cluster.
+
 #### Step 11: delete the cluster
 
 The script deletes `p02-07-i` before the next cluster starts:
@@ -2085,7 +2111,7 @@ nftables
 Apply the same `app.yaml` and list the Pods:
 
 ```bash
-kubectl apply -f app.yaml | sed 's/ \(created\|configured\)$//' | sort | tr '\n' ' '; echo
+kubectl apply -f app.yaml | sed -E 's/ (created|configured)$//' | sort | tr '\n' ' '; echo
 ```
 
 <!-- gate: output -->
@@ -2593,7 +2619,7 @@ The numbers differ, so the node has its own cgroup namespace.
 Apply the same `app.yaml`:
 
 ```bash
-kubectl apply -f app.yaml | sed 's/ \(created\|configured\)$//' | sort | tr '\n' ' '; echo
+kubectl apply -f app.yaml | sed -E 's/ (created|configured)$//' | sort | tr '\n' ' '; echo
 ```
 
 <!-- gate: output -->
