@@ -755,7 +755,7 @@ Apply the file and wait for the Pods:
 
 ```bash
 kubectl apply -f app.yaml | sed -E 's/ (created|configured)$//' | sort | tr '\n' ' '; echo
-kubectl -n p02-07-app wait --for=condition=Available deploy --all --timeout=180s
+kubectl -n p02-07-app wait --for=condition=Available deploy --all --timeout=600s
 ```
 
 <!-- gate: output -->
