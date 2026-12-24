@@ -173,3 +173,28 @@ func TestReserveRejects(t *testing.T) {
 		}
 	}
 }
+
+// A line written while a Sync runs is not covered by it: its buyer needs a
+// second Sync.
+func TestLateLineNeedsItsOwnSync(t *testing.T) {
+	for _, mode := range []Mode{Narrow, Sharded} {
+		// syncs starts at 1, so that no Sync reports the injected failure.
+		j := &failOnce{inside: make(chan struct{}, 2), release: make(chan struct{}), syncs: 1}
+		l, _ := NewLedger(mode, j, 1, 10)
+		var wg sync.WaitGroup
+		buy := func() {
+			if _, err := l.Reserve(SKU(0), 1); err != nil {
+				t.Errorf("%s: %v", mode, err)
+			}
+		}
+		wg.Go(buy)
+		<-j.inside
+		wg.Go(buy)
+		time.Sleep(50 * time.Millisecond) // let the second line be written
+		close(j.release)
+		wg.Wait()
+		if got := j.syncs - 1; got != 2 {
+			t.Errorf("%s: %d syncs for a line written during the first, want 2", mode, got)
+		}
+	}
+}
