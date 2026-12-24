@@ -60,8 +60,9 @@ def not_yet(output: str) -> list[str]:
 # objects by itself. The last two are different: lab-start leaves definitions
 # alone, because other work may depend on them. An APIService comes with each
 # group of them, and a policy with those of the Gateway API.
-NOT_COMPARED = {"certificatesigningrequests.certificates.k8s.io", "componentstatuses", "endpoints", "events",
-                "events.events.k8s.io", "ipaddresses.networking.k8s.io", "leases.coordination.k8s.io", "persistentvolumes",
+NOT_COMPARED = {"certificatesigningrequests.certificates.k8s.io", "clustertrustbundles.certificates.k8s.io",
+                "componentstatuses", "endpoints", "events", "events.events.k8s.io", "ipaddresses.networking.k8s.io",
+                "leases.coordination.k8s.io", "persistentvolumes",
                 "customresourcedefinitions.apiextensions.k8s.io", "apiservices.apiregistration.k8s.io"}
 LEFT_ALONE = "safe-upgrades.gateway.networking.k8s.io"
 COLUMNS = "KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,OWNER:.metadata.ownerReferences[0].kind"
