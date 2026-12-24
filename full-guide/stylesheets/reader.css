@@ -1,0 +1,33 @@
+/* ============================================================================
+ * reader.css: finding your way. The start page, the search results, and the
+ * meanings of terms in the text.
+ *
+ * Every colour is a --paper-* value of paper-theme.css, so light and dark both
+ * follow, and text keeps the contrast that file promises.
+ * ============================================================================ */
+
+/* 2. Search results --------------------------------------------------------- */
+
+/* The Part above the chapter, and the word that was looked for instead. */
+.md-search-result__part,
+.md-search-result__spelled {
+  display: block;
+  color: var(--paper-muted);
+  font-weight: 400;
+  font-size: .6rem;
+  line-height: 1.6;
+}
+.md-search-result__spelled {
+  font-style: italic;
+}
+.md-search-result .md-typeset {
+  overflow-wrap: anywhere;
+}
+/* The same room under a page that has no "more on this page". */
+.md-search-result__item > .md-search-result__link:last-child .md-search-result__article {
+  padding-bottom: .5rem;
+}
+.md-search-result .md-typeset h2 {
+  padding-bottom: 0;
+  border-bottom: 0;
+}

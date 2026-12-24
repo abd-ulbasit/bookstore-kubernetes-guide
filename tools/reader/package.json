@@ -1,0 +1,15 @@
+{
+  "name": "bookstore-guide-reader",
+  "private": true,
+  "description": "Builds the site's search index when the site is built, and runs the browser tests. Exact versions, locked in package-lock.json.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "pagefind": "1.6.0"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

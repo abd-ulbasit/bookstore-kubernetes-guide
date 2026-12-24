@@ -16,16 +16,12 @@ extra_css:
   - stylesheets/paper-theme.css
   - stylesheets/code-overflow.css
   - stylesheets/diagrams.css
+  - stylesheets/reader.css
 
 # The buttons under a drawn diagram. Every diagram is complete without them.
 extra_javascript:
   - path: javascripts/diagrams.js
     defer: true
-
-# Puts the drawing of each ```mermaid block into its page. `make diagrams`
-# draws them first (docs/adr/0012-diagrams-drawn-when-the-site-is-built.md).
-hooks:
-  - tools/diagrams/hook.py
 
 theme:
   name: material
@@ -70,6 +66,14 @@ plugins:
       type: date
       enable_creation_date: true
       fallback_to_build_date: true
+
+# Two hooks. The first puts the drawing of each ```mermaid block into its page;
+# `make diagrams` draws them first (docs/adr/0012). The second does search, the
+# menu's labels and the meanings of terms (docs/adr/0013). It leaves drawings
+# alone: they are not in the search index, and no term is marked in them.
+hooks:
+  - tools/diagrams/hook.py
+  - tools/reader/hook.py
 
 markdown_extensions:
   - admonition
