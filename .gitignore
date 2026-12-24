@@ -1,14 +1,13 @@
 # MkDocs build output
 /site/
 
-# Node modules (only ever installed locally / in CI for the mermaid validator)
+# Node modules (only ever installed locally / in CI for the diagram tool)
 node_modules/
 package-lock.json
-# ...except the validator's own lockfile, which is what makes `npm ci` exact.
-!.github/scripts/package-lock.json
-# The Mermaid the site serves, copied from the validator's node_modules by
-# `make site-mermaid` and docs.yml.
-/full-guide/javascripts/vendor/
+# ...except the tool's own lockfile, which is what makes `npm ci` exact.
+!tools/diagrams/package-lock.json
+# The drawings that `make diagrams` makes from the ```mermaid blocks.
+/tools/diagrams/.cache/
 
 # Pre-build personal study notes (kept locally; not part of the published guide)
 /old/
