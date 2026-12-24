@@ -3,6 +3,9 @@
 
     ci_shard.py images | govulncheck      directories on stdin; write the job
                                           matrix to GITHUB_OUTPUT
+    ci_shard.py builders                  check every golang builder stage
+                                          against GO_VERSION and
+                                          SERVICES_GO_VERSION (environment)
 
 The split is deterministic: heaviest first, each into the lightest shard that
 has room, ties by name. A new item needs no entry here: it gets the default
@@ -14,7 +17,9 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import sys
+from pathlib import Path
 
 EXAMPLES = "full-guide/examples/"
 # Shards in a full run, and the most items in one. security-scan.yml has one set
@@ -22,10 +27,25 @@ EXAMPLES = "full-guide/examples/"
 # items than SHARDS * SLOTS adds a shard.
 SHARDS = {"images": 6, "govulncheck": 2}
 SLOTS = 5
-# Modules that ship on their own Go release. Each gets a shard of its own, and
-# security-scan.yml picks the release by the shard's `toolchain`.
-OWN_TOOLCHAIN = {"services/orders": "orders", "services/stock": "stock",
-                 "services/stockwatch": "stockwatch"}
+# The Part 20 modules that run on their own Go release, SERVICES_GO_VERSION in
+# security-scan.yml, and for each the directory of the Dockerfile that compiles
+# it. services/unfamiliar has none of its own: box.sh runs its programs in the
+# unfamiliar/tools image. They are scanned together, in one shard.
+SERVICES_TOOLCHAIN = {
+    "services/faster": "services/faster",
+    "services/orders": "services/orders",
+    "services/stock": "services/stock",
+    "services/stockwatch": "services/stockwatch",
+    "services/unfamiliar": "services/unfamiliar/tools",
+    "services/unfamiliar/tools": "services/unfamiliar/tools",
+}
+# A lab image on purpose on a newer release than the module is scanned with:
+# 19.02's Go steps compare runtime defaults and print go1.27.5. No reader ships it.
+EXEMPT_BUILDERS = {"security-lab/labs/19-02-goruntime"}
+# Outside services/, the one builder that is not alpine.
+VARIANT_BUILDERS = {"security-lab/fake-device-plugin"}
+# A FROM line that starts from the official Go image, however it is written.
+GOLANG_FROM = re.compile(r"^\s*FROM\s+(--\S+\s+)*((docker\.io/)?library/)?golang(?=[:@\s]|$)", re.IGNORECASE)
 # Seconds of work, the mean of the full runs of pull requests 245 and 246.
 # An unlisted item is taken to be a slow one.
 DEFAULT = {"images": 100, "govulncheck": 15}
@@ -73,12 +93,15 @@ def plan(kind, dirs):
     """The `include` list of a job matrix."""
     weights = {EXAMPLES + name: weight for name, weight in WEIGHTS[kind].items()}
     limit = SLOTS if kind == "images" else max(1, len(dirs))
-    own = {}
+    own = set()
     if kind == "govulncheck":
-        own = {EXAMPLES + name: release for name, release in OWN_TOOLCHAIN.items()}
+        own = {EXAMPLES + name for name in SERVICES_TOOLCHAIN}
     shards = balance([d for d in dirs if d not in own], weights, DEFAULT[kind], SHARDS[kind], limit)
     if kind == "govulncheck":
-        shards = [(shard, "") for shard in shards] + [([d], own[d]) for d in sorted(set(dirs)) if d in own]
+        shards = [(shard, "") for shard in shards]
+        services = sorted(own.intersection(dirs))
+        if services:
+            shards.append((services, "services"))
         return [{"shard": n, "toolchain": release, "modules": shard} for n, (shard, release) in enumerate(shards, 1)]
     out = []
     for n, shard in enumerate(shards, 1):
@@ -92,7 +115,62 @@ def plan(kind, dirs):
     return out
 
 
+def check_builders(root, go_version, services_version):
+    """(builder lines seen, failures) for the Dockerfiles under root/EXAMPLES.
+
+    govulncheck's verdict on the standard library holds for an image only when
+    the image is built with the release the module was scanned with. This reads
+    the tag, not the digest; Docker uses the digest, so change both together.
+    """
+    examples = Path(root) / EXAMPLES
+    listed = set(SERVICES_TOOLCHAIN.values())
+    seen, failures, built = [], [], set()
+    for path in sorted(examples.rglob("Dockerfile*")):
+        directory = path.parent.relative_to(examples).as_posix()
+        if not path.is_file() or directory in EXEMPT_BUILDERS:
+            continue
+        version = services_version if directory in listed else go_version
+        release = re.escape(version)
+        # Under services/ (and VARIANT_BUILDERS): a digest, on any of three
+        # variants. Everywhere else: alpine, with or without a digest.
+        if directory.startswith("services/") or directory in VARIANT_BUILDERS:
+            shape = rf"FROM golang:{release}-(alpine[0-9.]*|bookworm|trixie)@sha256:[0-9a-f]{{64}}( AS (build|source))?"
+        else:
+            shape = rf"FROM golang:{release}-alpine(@sha256:[0-9a-f]{{64}})? AS build"
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not GOLANG_FROM.match(line):
+                continue
+            where = f"{path.relative_to(root).as_posix()}: {line}"
+            seen.append(where)
+            built.add(directory)
+            if not re.fullmatch(shape, line):
+                failures.append(f"{where}\n    wants golang:{version}-<variant>@sha256:<digest>")
+    for directory in sorted(listed - built):
+        failures.append(f"{EXAMPLES}{directory}: listed in SERVICES_TOOLCHAIN, and no Dockerfile there "
+                        "starts from golang")
+    if not seen:
+        failures.append("no Go builder stages found; refusing to pass an empty check")
+    return seen, failures
+
+
+def builders():
+    go_version, services_version = os.environ.get("GO_VERSION"), os.environ.get("SERVICES_GO_VERSION")
+    if not go_version or not services_version:
+        print("GO_VERSION and SERVICES_GO_VERSION must both be set", file=sys.stderr)
+        return 2
+    seen, failures = check_builders(".", go_version, services_version)
+    print("\n".join(seen))
+    for failure in failures:
+        print(f"FAIL: {failure}")
+    if not failures:
+        print(f"OK: services/ modules in SERVICES_TOOLCHAIN build on {services_version}, "
+              f"every other Go builder on {go_version}")
+    return 1 if failures else 0
+
+
 def main(argv):
+    if argv == ["builders"]:
+        return builders()
     if len(argv) != 1 or argv[0] not in SHARDS:
         print(__doc__, file=sys.stderr)
         return 2

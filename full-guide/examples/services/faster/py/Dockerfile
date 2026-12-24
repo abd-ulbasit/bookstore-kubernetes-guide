@@ -5,5 +5,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY app.py test_app.py ./
 RUN python -m unittest -q
+# The service needs no package installer. Removing it also removes the libraries
+# that pip carries inside it.
+RUN python -m pip uninstall --yes pip
 USER 65532:65532
 CMD ["python", "app.py"]

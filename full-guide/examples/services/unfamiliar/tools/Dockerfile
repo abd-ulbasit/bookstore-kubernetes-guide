@@ -2,8 +2,7 @@
 # warm build cache for the standard library. It is built from this directory
 # only, so no code under review is run while it is built. go.sum verifies every
 # module; a mismatch stops the build.
-# golang 1.27.5-bookworm
-FROM golang@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
 ENV GOTOOLCHAIN=local GOTELEMETRY=off
 WORKDIR /tools
 COPY go.mod go.sum ./

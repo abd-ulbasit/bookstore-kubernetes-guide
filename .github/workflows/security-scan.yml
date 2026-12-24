@@ -59,18 +59,11 @@ env:
   # go-toolchain-matches-scan job below enforces that. Bump this, the
   # Dockerfiles and example-trees-check.yml together.
   GO_VERSION: '1.26.12'
-  # One module ships on a newer toolchain: 20.01's orders service uses the
-  # goroutine leak profile of Go 1.27. It is scanned with this release, and the
-  # builder check below holds its Dockerfile to it.
-  ORDERS_GO_VERSION: '1.27.5'
-  # One module ships on a newer toolchain: 20.02's stock service, whose
-  # chapter ran on this release. It is scanned with it, and the builder check
-  # below holds its Dockerfile to it.
-  STOCK_GO_VERSION: '1.27.5'
-  # One module ships on a newer toolchain: 20.04's stockwatch service, whose
-  # chapter ran on this release. It is scanned with it, and the builder check
-  # below holds its Dockerfile to it.
-  STOCKWATCH_GO_VERSION: '1.27.5'
+  # Some of Part 20's modules ship on a newer release: 20.01 needs the goroutine
+  # leak profile of Go 1.27, and 20.02, 20.04, 20.05 and 20.06 ran on the same
+  # release. ci_shard.py lists the directories (SERVICES_TOOLCHAIN), scans them
+  # with this release, and the builder check below holds their Dockerfiles to it.
+  SERVICES_GO_VERSION: '1.27.5'
 
 # A newer push to a pull request cancels the older run. Draft runs have their
 # own group, so a late or repeated draft run cannot cancel the full run of a
@@ -484,7 +477,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         id: go
         with:
-          go-version: ${{ matrix.toolchain == 'orders' && env.ORDERS_GO_VERSION || matrix.toolchain == 'stock' && env.STOCK_GO_VERSION || matrix.toolchain == 'stockwatch' && env.STOCKWATCH_GO_VERSION || env.GO_VERSION }}
+          go-version: ${{ matrix.toolchain == 'services' && env.SERVICES_GO_VERSION || env.GO_VERSION }}
           cache: false   # restored below, and saved by main only
       - name: Restore the Go caches that main saved
         id: gocache
@@ -535,53 +528,11 @@ jobs:
           persist-credentials: false
       - name: Dockerfile Go builders match GO_VERSION
         id: go-toolchain-matches-scan
-        run: |
-          set -euo pipefail
-          # The tag must match GO_VERSION. A builder may also pin a digest after
-          # the tag (00.02 does, from its first appearance); this check reads the
-          # version, not the digest.
-          want="FROM golang:${GO_VERSION}-alpine"
-          # One lab Dockerfile is exempt on purpose: 19.02's Go steps compare Go
-          # runtime defaults, so they need the newer toolchain that the chapter's
-          # transcript printed (go1.27.5). It builds a throwaway lab image that
-          # a reader never ships.
-          # 20.01's orders service ships on ORDERS_GO_VERSION, the release
-          # govulncheck scans that module with, and is checked on its own.
-          orders=full-guide/examples/services/orders/Dockerfile
-          if ! grep -qE "^FROM golang:${ORDERS_GO_VERSION}-alpine(@sha256:[0-9a-f]{64})? AS build\$" "$orders"; then
-            echo "FAIL: $orders does not build on golang:${ORDERS_GO_VERSION}-alpine."
-            exit 1
-          fi
-          # 20.02's stock service ships on STOCK_GO_VERSION, the release
-          # govulncheck scans that module with, and is checked on its own.
-          stock=full-guide/examples/services/stock/Dockerfile
-          if ! grep -qE "^FROM golang:${STOCK_GO_VERSION}-bookworm@sha256:[0-9a-f]{64} AS build\$" "$stock"; then
-            echo "FAIL: $stock does not build on golang:${STOCK_GO_VERSION}-bookworm."
-            exit 1
-          fi
-          # 20.04's stockwatch service ships on STOCKWATCH_GO_VERSION, the
-          # release govulncheck scans that module with, and is checked on its own.
-          stockwatch=full-guide/examples/services/stockwatch/Dockerfile
-          if ! grep -qE "^FROM golang:${STOCKWATCH_GO_VERSION}-bookworm@sha256:[0-9a-f]{64} AS build\$" "$stockwatch"; then
-            echo "FAIL: $stockwatch does not build on golang:${STOCKWATCH_GO_VERSION}-bookworm."
-            exit 1
-          fi
-          found=$(grep -rnE '^FROM golang:' --include='Dockerfile*' full-guide/examples \
-            | grep -v -e 'security-lab/labs/19-02-goruntime/Dockerfile' -e "^$orders:" -e "^$stock:" -e "^$stockwatch:" || true)
-          if [ -z "$found" ]; then
-            echo "FAIL: no Go builder stages found. The examples moved or the"
-            echo "grep is wrong; refusing to pass an empty check."
-            exit 1
-          fi
-          echo "$found"
-          bad=$(printf '%s\n' "$found" | grep -vE ":${want}(@sha256:[0-9a-f]{64})? AS build\$" || true)
-          if [ -n "$bad" ]; then
-            echo
-            echo "FAIL: these builder stages differ from '${want}[@sha256:<digest>] AS build':"
-            echo "$bad"
-            exit 1
-          fi
-          echo "OK: every Go builder stage uses golang:${GO_VERSION}-alpine"
+        # Every FROM golang line carries the release its module is scanned
+        # with: SERVICES_GO_VERSION for the directories in ci_shard.py's
+        # SERVICES_TOOLCHAIN, GO_VERSION for the rest. A builder with no tag
+        # names no release, so it fails.
+        run: python3 .github/scripts/ci_shard.py builders
 
       # ---- Executable form of the SECURITY-SCAN.md acceptance list ----
       #
@@ -644,7 +595,7 @@ jobs:
             echo "|---|---|---|"
             echo "| trivy (vuln+secret+misconfig) | whole repo (\`fs\`, \`.\`), incl. every Terraform directory | \`${TRIVY_RESULT}\` |"
             echo "| trivy image + CycloneDX SBOM | every Dockerfile under full-guide/examples, built on the runner | \`${IMAGE_RESULT}\` |"
-            echo "| govulncheck (Go ${GO_VERSION}) | every discovered Go module | \`${GOVULN_RESULT}\` |"
+            echo "| govulncheck (Go ${GO_VERSION}, services ${SERVICES_GO_VERSION}) | every discovered Go module | \`${GOVULN_RESULT}\` |"
             echo "| Go builder images == scan toolchain | every Dockerfile under full-guide/examples | \`${TOOLCHAIN_RESULT}\` |"
             echo "| runAsNonRoot acceptance | raw manifests + rendered Helm + Kustomize overlays | \`${NONROOT_RESULT}\` |"
             echo

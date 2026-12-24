@@ -128,7 +128,9 @@ repository.
 The lab runs one container at a time under a 2 GiB limit. The peaks it
 printed were about 260 MiB for the race tests of the module and about 350 MiB
 for the bisect in the recorded run; seven runs gave 247 to 274 and 345 to 395.
-The toolbox image is 1.92 GB on disk.
+The toolbox image is 1.92 GB on disk. The recording built it on
+`golang:1.27.5-bookworm`, the Dockerfile now uses `golang:1.27.5-trixie`, and
+the lab was [run again on it][rerun].
 
 What did not work the first time:
 
@@ -1763,6 +1765,7 @@ culprit, so the answer was still exact.
 [lab]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/examples/security-lab/labs/20-06.sh
 [transcript]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/examples/security-lab/evidence/20-06.txt
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51445509737
+[rerun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51493918302
 [sbx]: #get-the-code-and-the-sandbox
 [green]: #why-a-green-run-is-not-proof
 [gate-s]: #a-gate-on-test-changes-and-protected-paths
