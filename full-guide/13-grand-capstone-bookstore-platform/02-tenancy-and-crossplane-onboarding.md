@@ -153,7 +153,8 @@ not something these chapters deliver.
 | One tenant exhausts the cluster | ResourceQuota and LimitRange composed per tenant | [01.03](../01-core-workloads/03-resources-and-qos.md) |
 | A tenant name lands on a platform namespace | The XRD refuses reserved names (Hands-on section 3) | This chapter |
 | A tenant pod runs privileged | Tenant namespace labelled `restricted` | [05.02](../05-security/02-pod-security.md) |
-| The Crossplane provider credential is stolen or over-used | Provider ServiceAccount with a fixed name, bound to a named ClusterRole, never cluster-admin, and a ValidatingAdmissionPolicy that matches that one identity and confines its RoleBindings to tenant namespaces (Hands-on section 1). Neither limits the Secrets access that Crossplane itself grants the provider | [05.01](../05-security/01-authn-authz-rbac.md) |
+| The Crossplane provider credential is stolen or over-used | Provider ServiceAccount with a fixed name, bound only to two named ClusterRoles that name no Secret, with Crossplane's RBAC manager off. A ValidatingAdmissionPolicy matches that one identity and confines its RoleBindings to tenant namespaces and to the tenant's own admin group, so it cannot give itself the Secret reads of tenant-admin (Hands-on section 1) | [05.01](../05-security/01-authn-authz-rbac.md) |
+| Crossplane's own credential is stolen | Not narrowed here. The chart's ClusterRole gives the `crossplane` ServiceAccount every Secret in the cluster, so control who can create Pods, exec or request tokens in `crossplane-system` (Hands-on section 1) | [05.01](../05-security/01-authn-authz-rbac.md) |
 
 ## Diagrams
 
@@ -263,7 +264,7 @@ kubectl get clusterqueue bookstore-platform-ml-cq \
   -o jsonpath='{.apiVersion} cohortName={.spec.cohortName}{"\n"}'
 ```
 
-The output below is from the [lab run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51670429608), which installed the same chart
+The output below is from the [lab run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51684556671), which installed the same chart
 from the release asset, checked against its SHA-256, with the controller image
 pinned by digest ([transcript](../examples/security-lab/evidence/13-02.txt)):
 
@@ -350,17 +351,11 @@ kubectl label namespace crossplane-system \
 
 helm repo add crossplane-stable https://charts.crossplane.io/stable
 cat > crossplane-values.yaml <<'EOF'
+# The RBAC manager binds each provider to a role with all verbs on Secrets in
+# every namespace. It is off, and this chapter writes the RBAC by hand.
+rbacManager:
+  deploy: false
 securityContextCrossplane:
-  runAsNonRoot: true
-  runAsUser: 65532
-  runAsGroup: 65532
-  allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: true
-  capabilities:
-    drop: ["ALL"]
-  seccompProfile:
-    type: RuntimeDefault
-securityContextRBACManager:
   runAsNonRoot: true
   runAsUser: 65532
   runAsGroup: 65532
@@ -374,14 +369,16 @@ podSecurityContextCrossplane:
   runAsNonRoot: true
   seccompProfile:
     type: RuntimeDefault
-podSecurityContextRBACManager:
-  runAsNonRoot: true
-  seccompProfile:
-    type: RuntimeDefault
 EOF
 helm install crossplane crossplane-stable/crossplane \
   --version "$CROSSPLANE_CHART_VERSION" \
   -n crossplane-system -f crossplane-values.yaml --wait
+
+# With the RBAC manager off, Crossplane and the provider get no rights beyond
+# what is written by hand. This file has Crossplane's rights on the tenant API
+# and on Objects, and what the provider needs to run. Apply it before the
+# Provider, so the provider pod starts with its rights.
+kubectl apply -f examples/bookstore-platform/crossplane/crossplane-rbac.yaml
 
 # provider-kubernetes lets the Composition manage in-cluster objects. The
 # DeploymentRuntimeConfig gives its pod a ServiceAccount with a fixed name; the
@@ -427,19 +424,44 @@ EOF
 
 ```
 
+**Why the RBAC manager is off.** It is a second chart Deployment that writes
+RBAC for every package. For each provider it binds the provider's
+ServiceAccount to a role with all verbs on Secrets, ConfigMaps, Events and
+Leases in every namespace. It adds those for every provider, whatever the
+package asks for
+([`roles.go` at v2.4.3](https://github.com/crossplane/crossplane/blob/v2.4.3/internal/controller/rbac/provider/roles/roles.go)).
+With
+`rbacManager.deploy=false` it is never written, and in exchange you maintain
+these rules by hand
+([Crossplane's RBAC for composed resources](https://docs.crossplane.io/latest/composition/compositions/)):
+
+| You add or change | Write the rule in |
+|---|---|
+| An XRD, or a Composition that composes a new kind directly (not wrapped in an `Object`) | Crossplane's ClusterRole, in [`crossplane-rbac.yaml`](../examples/bookstore-platform/crossplane/crossplane-rbac.yaml) |
+| A new kind inside an `Object` | The provider's tenant-object ClusterRole below, and the policy if it must be scoped |
+| A new provider, or an upgrade that adds a CRD | A ClusterRole for its ServiceAccount, with a fixed name set by a `DeploymentRuntimeConfig` |
+| People who use the new API | Their own roles; nothing aggregates them for you |
+
+A missing rule shows as a `forbidden` error: in the Crossplane or provider log,
+or in the conditions and events of the XR or the `Object`.
+
+On a cluster where Crossplane already ran with the manager on, turning it off
+is not enough: the roles and bindings it wrote stay while the package revision
+exists. List them with `kubectl get clusterrolebinding` and delete the
+`crossplane:provider:...:system` binding after your own rules are in place.
+That switch was not run here; the lab installs with the manager off.
+
 The chart's defaults set the run-as user, no privilege escalation and a
 read-only root filesystem, but no seccomp profile and no dropped capabilities.
-The values file adds those to both chart Deployments, `crossplane` and
-`crossplane-rbac-manager`, and to their pods. Render the two Deployments with
-those values and dry-run them in a namespace labelled `restricted`. The output
-block below is from the lab run:
+The values file adds those to the one chart Deployment left, `crossplane`, and
+to its pod. Render that Deployment with those values and dry-run it in a
+namespace labelled `restricted`. The output block below is from the lab run:
 
 ```sh
 helm template crossplane crossplane-stable/crossplane \
   --version "$CROSSPLANE_CHART_VERSION" -n crossplane-values-check \
   -f crossplane-values.yaml \
-  --show-only templates/deployment.yaml \
-  --show-only templates/rbac-manager-deployment.yaml > crossplane-deployments.yaml
+  --show-only templates/deployment.yaml > crossplane-deployments.yaml
 kubectl create namespace crossplane-values-check
 kubectl label namespace crossplane-values-check \
   pod-security.kubernetes.io/enforce=restricted
@@ -450,7 +472,6 @@ kubectl delete namespace crossplane-values-check
 <!-- gate: output -->
 ```text
 deployment.apps/crossplane created (server dry run)
-deployment.apps/crossplane-rbac-manager created (server dry run)
 ```
 
 `crossplane-system` keeps `enforce=baseline`, with warn and audit at
@@ -488,7 +509,9 @@ provider-kubernetes
 ```
 
 Give that identity the kinds the Composition stamps, then scope where it may
-use them. The ClusterRole below is bound cluster-wide, so a policy has to
+use them. This is its second ClusterRole; the first, in `crossplane-rbac.yaml`,
+covers only the provider's own machinery. The ClusterRole below is bound
+cluster-wide, so a policy has to
 narrow it. The `bind` rule matters. Kubernetes refuses a RoleBinding to a
 ClusterRole unless the creator holds that role's permissions or holds `bind`
 on it. The binding below names that one ServiceAccount and nothing wider.
@@ -533,78 +556,101 @@ kubectl create namespace bookstore-platform-untenanted
 ```
 
 Then ask what the identity can do. These rows test direct grants only, so the
-bind path is tested after the policy below:
+bind path is tested after the policy below. On Secrets the lab asked `get`,
+`list` and `watch` in the tenant namespace, in `kube-system` and cluster-wide.
+All nine answered `no`, and three of the nine are shown:
 
 ```sh
 PROV="system:serviceaccount:crossplane-system:provider-kubernetes"
 kubectl auth can-i create namespaces --as="$PROV"
 kubectl auth can-i create networkpolicies -n bookstore-platform-acme-books --as="$PROV"
 kubectl auth can-i get secrets -n bookstore-platform-acme-books --as="$PROV"
+kubectl auth can-i list secrets -n kube-system --as="$PROV"
+kubectl auth can-i watch secrets -A --as="$PROV"
 kubectl auth can-i create clusterrolebindings --as="$PROV"
 kubectl auth can-i '*' '*' --as="$PROV"
-kubectl auth can-i get secrets -n kube-system --as="$PROV"
 ```
 
 <!-- gate: output -->
 ```text
 Warning: resource 'namespaces' is not namespace scoped
-# ...
+
 yes
 # ...
 yes
 # ...
-yes
+no
+# ...
+no
+# ...
+no
 # ...
 Warning: resource 'clusterrolebindings' is not namespace scoped in group 'rbac.authorization.k8s.io'
-# ...
+
 no
 # ...
 no
-# ...
-yes
 ```
 
-**The provider can read every Secret in the cluster.** The third and last
-`yes` do not come from the ClusterRole above, which names no Secret. They come
-from Crossplane. Its RBAC manager binds each provider's ServiceAccount to a
-system ClusterRole, and that role grants all verbs on Secrets, ConfigMaps,
-Events and Leases cluster-wide
-([`roles.go` at v2.4.3](https://github.com/crossplane/crossplane/blob/v2.4.3/internal/controller/rbac/provider/roles/roles.go)):
+**What each identity holds.** Two controllers act here, and they are not equal:
+
+| ServiceAccount in `crossplane-system` | Bound to | Secrets |
+|---|---|---|
+| `provider-kubernetes` | `bookstore-platform-provider-runtime`: its own `Object`, `ProviderConfig` and usage kinds, CRD reads, events | None |
+| `provider-kubernetes` | `bookstore-platform-provider-kubernetes`: the tenant objects, and `bind` on tenant-admin, scoped by the policy | None |
+| `crossplane` | `bookstore-platform-crossplane-tenants`: the `BookstoreTenant` XR and `Object` | None |
+| `crossplane` | `crossplane`, the chart's own ClusterRole: its package and composition APIs, CRDs, Deployments, Services, ServiceAccounts, webhooks and more | Read and write, every namespace |
 
 ```sh
 kubectl get clusterrolebinding \
   -o custom-columns=NAME:.metadata.name,ROLE:.roleRef.name,SUBJECT:.subjects[*].name \
-  | grep -E '^NAME|provider-kubernetes'
-kubectl get clusterrole -o name \
-  | grep -E 'crossplane:provider:provider-kubernetes-.*:system$' \
-  | xargs kubectl describe | grep -E '^Name:|Resources|secrets'
+  | grep -E '^NAME|crossplane|provider-kubernetes'
+kubectl get clusterrole -o name | grep crossplane
+kubectl auth can-i get secrets -A --as=system:serviceaccount:crossplane-system:crossplane
+kubectl describe clusterrole crossplane | grep -E '^Name:|Resources|secrets'
 ```
 
 <!-- gate: output -->
 ```text
 NAME                                                                    ROLE                                                                    SUBJECT
+bookstore-platform-crossplane-tenants                                   bookstore-platform-crossplane-tenants                                   crossplane
 bookstore-platform-provider-kubernetes                                  bookstore-platform-provider-kubernetes                                  provider-kubernetes
-crossplane:provider:provider-kubernetes-2d25dda0c83d:system             crossplane:provider:provider-kubernetes-2d25dda0c83d:system             provider-kubernetes
+bookstore-platform-provider-runtime                                     bookstore-platform-provider-runtime                                     provider-kubernetes
+crossplane                                                              crossplane                                                              crossplane
 # ...
-Name:         crossplane:provider:provider-kubernetes-2d25dda0c83d:system
+clusterrole.rbac.authorization.k8s.io/bookstore-platform-crossplane-tenants
+clusterrole.rbac.authorization.k8s.io/crossplane
 # ...
-  secrets                                                      []                 []              [*]
+yes
+# ...
+Name:         crossplane
+  Resources                                                     Non-Resource URLs  Resource Names  Verbs
+  secrets                                                       []                 []              [get list watch create update patch delete]
 ```
 
-So a stolen provider token reads and changes every Secret, and neither the
-scoped ClusterRole nor the policy below prevents it: admission does not see
-reads. An earlier recording of this chapter asked before any provider was
-installed, got `no`, and the text said so. That was wrong for a real install.
-Treat `crossplane-system` as holding cluster-admin-grade secrets access:
-restrict who can create pods, exec or request tokens there. Turning the RBAC
-manager off and writing the provider's RBAC by hand is the other route, the one
-[11.10](../11-advanced-production-patterns/10-platform-engineering.md) takes;
-this chapter has not run it.
+No `crossplane:provider:` role exists, because nothing wrote one. The last
+answer is the limit of this chapter. **Crossplane's own ServiceAccount can
+read and change every Secret in the cluster**, with the RBAC manager on or off:
+the chart's own ClusterRole grants it. This chapter does not trim that role. So
+`crossplane-system` still holds cluster-wide Secret access: restrict who can
+create pods, exec or request tokens there.
+
+`can-i` is the API server's answer about a name. The lab also asked with the
+provider's own credential: a token from `kubectl create token`, in a kubeconfig
+that holds nothing else. `auth whoami` named the provider, it could list its
+`Object` resources, and every Secret request was refused. Two of the refusals:
+
+<!-- gate: output -->
+```text
+Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:crossplane-system:provider-kubernetes" cannot list resource "secrets" in API group "" in the namespace "bookstore-platform-acme-books"
+# ...
+Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:crossplane-system:provider-kubernetes" cannot list resource "secrets" in API group "" at the cluster scope
+```
 
 Without the `bind` rule, the provider's RoleBinding step fails. The captured
 run applied the ClusterRole without that rule first and dry-ran the tenant
-RoleBinding as the provider. The refusal lists what the provider lacks, and
-two of its lines are shown:
+RoleBinding as the provider. The refusal lists what the provider lacks, the
+Secret reads of tenant-admin among them, and three of its lines are shown:
 
 ```sh
 kubectl create rolebinding bookstore-tenant-admin -n bookstore-platform-acme-books \
@@ -618,6 +664,7 @@ kubectl create rolebinding bookstore-tenant-admin -n bookstore-platform-acme-boo
 error: failed to create rolebinding: rolebindings.rbac.authorization.k8s.io "bookstore-tenant-admin" is forbidden: user "system:serviceaccount:crossplane-system:provider-kubernetes" (groups=["system:serviceaccounts" "system:serviceaccounts:crossplane-system" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
 # ...
 {APIGroups:[""], Resources:["pods"], Verbs:["get" "list" "watch" "create" "update" "patch" "delete" "deletecollection"]}
+{APIGroups:[""], Resources:["secrets"], Verbs:["get" "list" "watch"]}
 {APIGroups:[""], Resources:["serviceaccounts"], Verbs:["get" "list" "watch" "create" "update" "patch" "delete" "deletecollection"]}
 ```
 
@@ -637,9 +684,12 @@ ClusterRoleBinding, so the grant and the restriction name the same identity.
 The match is an equality test on the full user name, not a pattern. If the
 `DeploymentRuntimeConfig` name ever changes, the binding stops reaching the
 pod and the provider loses its rights; it does not keep them unrestricted. The
-policy allows the provider's RoleBindings only in tenant namespaces, and only
-to `bookstore-platform-tenant-admin`. It also limits its namespace updates and
-deletes to tenant namespaces. The policy file is
+policy allows the provider's RoleBindings only in tenant namespaces, only to
+`bookstore-platform-tenant-admin`, and only for that tenant's own group,
+`oidc:tenant-<TENANT>-admins`. The last rule matters because tenant-admin can
+read Secrets: without it the provider could bind the role to its own
+ServiceAccount and read them one request later. It also limits the provider's
+namespace updates and deletes to tenant namespaces. The policy file is
 [`provider-scope-policy.yaml`](../examples/bookstore-platform/crossplane/provider-scope-policy.yaml).
 
 ```sh
@@ -657,6 +707,9 @@ kubectl create rolebinding bookstore-tenant-admin -n bookstore-platform-untenant
 kubectl create rolebinding bookstore-tenant-admin -n bookstore-platform-acme-books \
   --clusterrole=bookstore-platform-tenant-admin \
   --group=oidc:tenant-acme-books-admins --dry-run=server --as="$PROV"
+kubectl create rolebinding self-grant -n bookstore-platform-acme-books \
+  --clusterrole=bookstore-platform-tenant-admin \
+  --serviceaccount=crossplane-system:provider-kubernetes --dry-run=server --as="$PROV"
 kubectl label namespace bookstore-platform-untenanted probe=1 --dry-run=server --as="$PROV"
 kubectl label namespace bookstore-platform-acme-books probe=1 --dry-run=server --as="$PROV"
 ```
@@ -670,13 +723,15 @@ error: failed to create rolebinding: rolebindings.rbac.authorization.k8s.io "boo
 # ...
 rolebinding.rbac.authorization.k8s.io/bookstore-tenant-admin created (server dry run)
 # ...
+error: failed to create rolebinding: rolebindings.rbac.authorization.k8s.io "self-grant" is forbidden: ValidatingAdmissionPolicy 'bookstore-platform-provider-scope' with binding 'bookstore-platform-provider-scope' denied request: The provider may bind only the tenant's own admin group.
+# ...
 The namespaces "bookstore-platform-untenanted" is invalid: : ValidatingAdmissionPolicy 'bookstore-platform-provider-scope' with binding 'bookstore-platform-provider-scope' denied request: The provider may update or delete only tenant namespaces.
 # ...
 namespace/bookstore-platform-acme-books labeled (server dry run)
 ```
 
-The first and third calls are refused by the policy even though the RBAC rules
-allow them. The second and fourth pass.
+The first, third and fourth calls are refused by the policy even though the
+RBAC rules allow them. The second and fifth pass.
 
 One more check shows why the binding must stay on a single subject. It is a
 deliberate step, not part of the install. It binds the same ClusterRole to two
@@ -761,7 +816,7 @@ kubectl get bookstoretenant acme-books
 <!-- gate: output -->
 ```text
 NAME         SYNCED   READY   COMPOSITION                     AGE
-acme-books   True     True    bookstore-tenant-cluster-only   41s
+acme-books   True     True    bookstore-tenant-cluster-only   32s
 ```
 
 And the per-tenant stack:
@@ -792,16 +847,16 @@ kubectl get localqueue tenant-ml -n bookstore-platform-acme-books \
 <!-- gate: output -->
 ```text
 NAME                             REQUEST                                                 LIMIT                                   AGE
-resourcequota/bookstore-tenant   pods: 0/20, requests.cpu: 0/1, requests.memory: 0/1Gi   limits.cpu: 0/2, limits.memory: 0/2Gi   41s
+resourcequota/bookstore-tenant   pods: 0/20, requests.cpu: 0/1, requests.memory: 0/1Gi   limits.cpu: 0/2, limits.memory: 0/2Gi   32s
 
 NAME                          CREATED AT
-limitrange/bookstore-tenant   2026-12-24T21:33:22Z
+limitrange/bookstore-tenant   2026-12-24T23:17:06Z
 
 NAME                                                           ROLE                                          AGE
-rolebinding.rbac.authorization.k8s.io/bookstore-tenant-admin   ClusterRole/bookstore-platform-tenant-admin   38s
+rolebinding.rbac.authorization.k8s.io/bookstore-tenant-admin   ClusterRole/bookstore-platform-tenant-admin   32s
 
 NAME                                           POD-SELECTOR   AGE
-networkpolicy.networking.k8s.io/default-deny   <none>         41s
+networkpolicy.networking.k8s.io/default-deny   <none>         32s
 
 NAME                                  CLUSTERQUEUE               PENDING WORKLOADS   ADMITTED WORKLOADS
 localqueue.kueue.x-k8s.io/tenant-ml   bookstore-platform-ml-cq   0                   0
@@ -855,10 +910,10 @@ kubectl get networkpolicy -n bookstore-platform-acme-books
 ```text
 networkpolicy.networking.k8s.io "default-deny" deleted from bookstore-platform-acme-books namespace
 # ...
-default-deny present again after 596 seconds (polled every 5)
+default-deny present again after 581 seconds (polled every 5)
 # ...
 NAME           POD-SELECTOR   AGE
-default-deny   <none>         1s
+default-deny   <none>         4s
 ```
 
 The `present again` line is the lab script's own timer. For almost 10
@@ -869,6 +924,12 @@ at the cost of more API calls. An `Object` can also set `spec.watch: true`, an
 that reacts to changes without waiting for the poll. Neither was run. The
 Quota, the RoleBinding and the LimitRange are composed the same way; the lab
 timed only the NetworkPolicy.
+
+By this point, with the tenant up, its Job run and the NetworkPolicy
+restored, neither the Crossplane log nor the provider log held a `forbidden`
+line, and no pod in `crossplane-system` had restarted. The hand-written rules
+cover what this chapter does. They were not tried against features it does not
+use, such as `ObservedObjectCollection` or `Object` references.
 
 ### 5. The Backstage scaffolder hook (Workflow Template; install lives in 13.11)
 
@@ -1038,9 +1099,11 @@ kubectl label namespace crossplane-system \
   pod-security.kubernetes.io/audit=restricted \
   pod-security.kubernetes.io/warn=restricted
 helm repo add crossplane-stable https://charts.crossplane.io/stable
+# crossplane-values.yaml from section 1 sets rbacManager.deploy=false.
 helm install crossplane crossplane-stable/crossplane \
   --version "$CROSSPLANE_CHART_VERSION" -n crossplane-system \
   -f crossplane-values.yaml --wait
+kubectl apply -f examples/bookstore-platform/crossplane/crossplane-rbac.yaml
 kubectl apply -f - <<EOF
 apiVersion: pkg.crossplane.io/v1beta1
 kind: DeploymentRuntimeConfig
@@ -1057,7 +1120,8 @@ spec:
   runtimeConfigRef: { name: provider-kubernetes }
 EOF
 kubectl wait --for=condition=Healthy provider/provider-kubernetes --timeout=300s
-# Then the scoped ClusterRole and binding from section 1 (not cluster-admin).
+# Then the tenant-object ClusterRole and binding from section 1 (not
+# cluster-admin), and provider-scope-policy.yaml.
 kubectl apply -f - <<EOF
 apiVersion: pkg.crossplane.io/v1
 kind: Function
@@ -1126,7 +1190,7 @@ Checklist (a tenant is correctly onboarded when all five are yes):
 2. **A tenant's `BookstoreTenant` XR shows `READY=False` for 10 minutes. What's the diagnostic path?**
    <details><summary>Show answer</summary>
 
-   (1) `kubectl describe bookstoretenant <name>`, read `status.conditions`; look for `Synced=False` (Composition rejected the input) vs `Ready=False` (composed resources exist but aren't healthy). (2) `kubectl get composite -A`, find the composite resource Crossplane created and `describe` it. (3) Check each composed object: `kubectl get rolebinding,networkpolicy,resourcequota,localqueue -n bookstore-platform-<tenant>`. (4) Look at Crossplane logs (`-n crossplane-system`) for reconcile errors. Common causes: a Composition step references a missing field on the XR, the Composition's `patchSets` has a typo, or an admission webhook rejects a composed object.
+   (1) `kubectl describe bookstoretenant <name>`, read `status.conditions`; look for `Synced=False` (Composition rejected the input) vs `Ready=False` (composed resources exist but aren't healthy). (2) `kubectl get composite -A`, find the composite resource Crossplane created and `describe` it. (3) Check each composed object: `kubectl get rolebinding,networkpolicy,resourcequota,localqueue -n bookstore-platform-<tenant>`. (4) Look at Crossplane logs (`-n crossplane-system`) for reconcile errors. Common causes: a missing RBAC rule (the RBAC manager is off, so a `forbidden` in the logs means nobody wrote it), a Composition step references a missing field on the XR, the Composition's `patchSets` has a typo, or an admission webhook rejects a composed object.
 
    </details>
 
@@ -1166,10 +1230,11 @@ Checklist (a tenant is correctly onboarded when all five are yes):
    `crossplane-system:provider-kubernetes`, which the
    `DeploymentRuntimeConfig` fixes. A prefix match on generated names would
    leave any ServiceAccount outside the pattern holding the role without the
-   restriction. Cluster-admin would add every other verb on every namespace,
-   including every verb on every kind. It would not add reads of Secrets: the
-   provider already has those, from the system role that Crossplane's RBAC
-   manager binds to it.
+   restriction. Cluster-admin would add every verb on every kind in every
+   namespace, reads of every Secret included. The provider has none of those
+   reads: its ClusterRoles name no Secret, Crossplane's RBAC manager is off,
+   and the policy lets it bind tenant-admin, which does read Secrets, only to
+   the tenant's own admin group.
 
    </details>
 
