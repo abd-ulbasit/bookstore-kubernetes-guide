@@ -32,7 +32,7 @@ import runtime_gate  # noqa: E402
 EXAMPLES = "full-guide/examples"
 BOOKSTORE = f"{EXAMPLES}/bookstore"
 PLATFORM = f"{EXAMPLES}/bookstore-platform"
-FLAGS = ("gates", "helm", "kustomize", "controls")
+FLAGS = ("gates", "helm", "kustomize", "controls", "gauntlet")
 LISTS = ("pipeline", "images", "runtime", "go_services", "terraform")
 
 
@@ -82,6 +82,17 @@ class Rules(ScopeCase):
     def test_one_bookstore_service_runs_the_whole_runtime_gate(self):
         self.assertOnly(decide(f"{BOOKSTORE}/app/orders/main.go"), gates=True, pipeline=["catalog", "orders"],
                         images=list(cs.SERVICES), runtime=list(cs.VARIANTS))
+
+    def test_the_gauntlet_app_is_compiled_when_it_or_the_orders_service_changes(self):
+        labs = f"{EXAMPLES}/security-lab/labs/g-gauntlet"
+        for path in (f"{labs}/app/app_gauntlet.go", f"{labs}/app/depot/main.go", f"{labs}/app/assemble.sh",
+                     f"{labs}/app-base.sh"):
+            self.assertOnly(decide(path), gates=True, gauntlet=True)
+        self.assertOnly(decide(f"{EXAMPLES}/services/orders/main.go"), gates=True, gauntlet=True)
+        self.assertOnly(decide(f"{EXAMPLES}/services/consumer/main.go"), gates=True)
+        job = (REPO / ".github/workflows/example-trees-check.yml").read_text(encoding="utf-8")
+        self.assertIn("needs.scope.outputs.go_services != '[]' || needs.scope.outputs.gauntlet == 'true'", job)
+        self.assertIn("g-gauntlet/app/assemble.sh", job)
 
     def test_raw_manifests(self):
         self.assertOnly(decide(f"{BOOKSTORE}/raw-manifests/10-x.yaml"), gates=True,

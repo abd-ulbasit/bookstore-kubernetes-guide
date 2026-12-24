@@ -44,7 +44,7 @@ EXAMPLE_DIRS = ("aks", "bookstore", "bookstore-platform", "checkpoint-calc", "co
 # Outputs that are JSON lists, with their full value.
 MATRICES = {"pipeline": SERVICES, "images": SERVICES, "runtime": VARIANTS,
             "go_services": GO_SERVICES, "terraform": TERRAFORM}
-FLAGS = ("gates", "helm", "kustomize", "controls")
+FLAGS = ("gates", "helm", "kustomize", "controls", "gauntlet")
 
 # --- Rules: what a changed path needs in a draft. -----------------------------
 #
@@ -72,6 +72,9 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     (r"\.github/(ISSUE_TEMPLATE/|PULL_REQUEST_TEMPLATE\.md$)", ()),
     # G1 to G3 and G5: chapters, example trees and the two registries.
     (r"full-guide/(?!examples/|stylesheets/)", ("gates",)),
+    # The gauntlet's app pack builds a program from the orders service and its
+    # own files (app/, and app-base.sh, which builds the image).
+    (_E + r"(services/orders/|security-lab/labs/g-gauntlet/app)", ("gauntlet",)),
     (r"full-guide/examples/(%s)/" % "|".join(EXAMPLE_DIRS), ("gates",)),
     (r"\.trivyignore\.yaml$|security/|\.github/security-gates-(enforced|report-only)\.txt$", ("gates",)),
     # G4 deploys every service in each form, so a service change runs all forms.
@@ -97,7 +100,8 @@ UNLISTED = re.compile(_B + r"app/(?!(%s)/)[^/]+/|" % _SVC + _P + r"app/(?!(%s)/)
 # --- Every pull request job: scoped by an output, or always run. --------------
 
 # What the step summary calls a group of steps inside a job.
-STEPS = {"helm": "helm-lint, helm-template-count", "kustomize": "kustomize-counts"}
+STEPS = {"helm": "helm-lint, helm-template-count", "kustomize": "kustomize-counts",
+         "gauntlet": "the gauntlet app pack's program"}
 
 SCOPED = {
     ("security-gates", "static"): "gates",
@@ -226,6 +230,9 @@ def summary(workflow: str, scope: Scope, draft: bool) -> str:
             left = [e for e in MATRICES[output] if e not in scope.values[output]]
             if left:
                 skipped.append(f"{job}: {', '.join(left)}")
+    # A step of the go-services job with a flag of its own.
+    if workflow == "example-trees-check" and not scope.values["gauntlet"]:
+        skipped.append(f"go-services: {STEPS['gauntlet']}")
     if not skipped:
         return "draft: nothing in this workflow was skipped."
     head = "draft: these checks were skipped, the full set runs when the pull request is marked ready"
