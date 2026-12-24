@@ -2,6 +2,7 @@ package repair
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 
@@ -40,6 +41,8 @@ func (r *Reconciler) drain(ctx context.Context, node *corev1.Node, rep *v1.NodeR
 		sort.Strings(names)
 		return r.move(ctx, rep, v1.NeedsPerson, "DrainTimeout", "still on the node: "+strings.Join(names, ", "))
 	}
+	// One Pod's error must not keep the Pods after it from being asked.
+	var errs []error
 	for i := range left {
 		p := &left[i]
 		// A Pod with no controller would be gone for good, so it is not ours to
@@ -50,14 +53,15 @@ func (r *Reconciler) drain(ctx context.Context, node *corev1.Node, rep *v1.NodeR
 		err := r.SubResource("eviction").Create(ctx, p, &policyv1.Eviction{})
 		// 429 is the budget saying not now; the next pass asks again.
 		if err != nil && !apierrors.IsTooManyRequests(err) && !apierrors.IsNotFound(err) {
-			return ctrl.Result{}, err
+			errs = append(errs, err)
 		}
 	}
-	return ctrl.Result{RequeueAfter: r.Cfg.Poll}, nil
+	return ctrl.Result{RequeueAfter: r.Cfg.Poll}, errors.Join(errs...)
 }
 
-// stays reports the Pods a drain leaves behind, as kubectl drain does with
-// --ignore-daemonsets: DaemonSet Pods, mirror Pods and finished Pods.
+// stays reports the Pods this drain leaves behind: DaemonSet and mirror Pods, as
+// kubectl drain does with --ignore-daemonsets, and finished Pods, which kubectl
+// drain would remove.
 func stays(p *corev1.Pod) bool {
 	if o := metav1.GetControllerOf(p); o != nil && o.Kind == "DaemonSet" {
 		return true

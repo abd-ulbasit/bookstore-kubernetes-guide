@@ -179,16 +179,14 @@ cluster and images when it exits. It refuses a remote Docker engine. The lab
 cluster runs etcd with `unsafe-no-fsync`; never set that where the data
 matters.
 
-Command blocks are what the script runs. `tally`, `stats` and `tidy` are shell
-functions defined in it, and `src` is its copy of the module. Output blocks come
+Command blocks are what the script runs. `tally`, `stats`, `taints` and `tidy`
+are shell functions defined in it; `taints` prints the lines that start with
+`{"node":`. The condition is written with `kubectl patch node NODE
+--subresource=status`, in the function `signal`. `src` is the script's copy of
+the module. Output blocks come
 from the [recorded transcript][transcript] of one [run][run] on a
 GitHub-hosted runner. A line `# ...` marks lines left out. Steps that break
 something are marked deliberate.
-
-The KWOK installation in Part C is script-only: the pinned release files, the
-kustomization that moves them into a `restricted` namespace with the
-controller's security context and image digest, and the loop that writes the
-twenty Node objects are in [the script][script].
 
 ### Lab header
 
@@ -451,8 +449,9 @@ func (r *Reconciler) patchNode(ctx context.Context, node *corev1.Node, edit func
 
 The drain asks for an eviction of each Pod that should leave, through the
 [eviction API][kevict]. A 429 means a PodDisruptionBudget refuses for now, and
-the next pass asks again. Nothing is ever deleted. DaemonSet, mirror and
-finished Pods stay, as with `kubectl drain --ignore-daemonsets`. A Pod with no
+the next pass asks again. Nothing is ever deleted. DaemonSet and mirror Pods
+stay, as with `kubectl drain --ignore-daemonsets`. Finished Pods stay too,
+because nothing in them runs; `kubectl drain` would remove those. A Pod with no
 controller would be gone for good, so it is not evicted either; it holds the
 drain open until a person deals with it. `kubectl drain` likewise refuses such
 Pods without [`--force`][kdrain].
@@ -483,6 +482,8 @@ func (r *Reconciler) drain(ctx context.Context, node *corev1.Node, rep *v1.NodeR
 		sort.Strings(names)
 		return r.move(ctx, rep, v1.NeedsPerson, "DrainTimeout", "still on the node: "+strings.Join(names, ", "))
 	}
+	// One Pod's error must not keep the Pods after it from being asked.
+	var errs []error
 	for i := range left {
 		p := &left[i]
 		// A Pod with no controller would be gone for good, so it is not ours to
@@ -493,10 +494,10 @@ func (r *Reconciler) drain(ctx context.Context, node *corev1.Node, rep *v1.NodeR
 		err := r.SubResource("eviction").Create(ctx, p, &policyv1.Eviction{})
 		// 429 is the budget saying not now; the next pass asks again.
 		if err != nil && !apierrors.IsTooManyRequests(err) && !apierrors.IsNotFound(err) {
-			return ctrl.Result{}, err
+			errs = append(errs, err)
 		}
 	}
-	return ctrl.Result{RequeueAfter: r.Cfg.Poll}, nil
+	return ctrl.Result{RequeueAfter: r.Cfg.Poll}, errors.Join(errs...)
 }
 ```
 
@@ -571,6 +572,38 @@ func (r *Reconciler) test(ctx context.Context, node *corev1.Node, rep *v1.NodeRe
 }
 ```
 
+`giveBack` is reached only from `Tested`. It waits while the condition is still
+`True`, removes only the taint with our key, and hands over with
+`SignalStillBad` if the two keep disagreeing. If someone removes our taint in
+an earlier phase, `step` stops the repair with `TaintRemoved`.
+
+```go
+// giveBack is reached only after the acceptance Job passed.
+func (r *Reconciler) giveBack(ctx context.Context, node *corev1.Node, rep *v1.NodeRepair) (ctrl.Result, error) {
+	if tainted(node) {
+		if c := condition(node, r.Cfg.Condition); c != nil && c.Status == corev1.ConditionTrue {
+			if r.late(rep, r.Cfg.TestTimeout) {
+				return r.move(ctx, rep, v1.NeedsPerson, "SignalStillBad", "the test passed but the condition stayed True")
+			}
+			return r.wait(ctx, rep, "Signal", "the test passed; the condition is still True")
+		}
+		if err := r.patchNode(ctx, node, func(n *corev1.Node) {
+			var keep []corev1.Taint
+			for _, t := range n.Spec.Taints {
+				if t.Key != TaintKey {
+					keep = append(keep, t)
+				}
+			}
+			n.Spec.Taints = keep
+			delete(n.Annotations, Annotation)
+		}); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	return r.move(ctx, rep, v1.Returned, "", "")
+}
+```
+
 Now the tests. They run with the race detector:
 
 ```bash
@@ -579,8 +612,8 @@ Now the tests. They run with the race detector:
 
 <!-- gate: output -->
 ```text
-  878 total
-  781 total
+  900 total
+  996 total
 ```
 
 ```bash
@@ -597,27 +630,42 @@ ok      bookstore.example/node-repair/internal/fakerepair
 --- PASS: TestFailedTestGoesToAPerson (Ns)
 --- PASS: TestPersonsCordonSurvives (Ns)
 --- PASS: TestStaleCache (Ns)
+--- PASS: TestSomeoneElsesTaintSurvives (Ns)
+--- PASS: TestStops (Ns)
+--- PASS: TestOneNodeNeverTripsTheBreaker (Ns)
+--- PASS: TestBarePodHoldsTheDrain (Ns)
+--- PASS: TestPodsThatStay (Ns)
+--- PASS: TestOneFailedEvictionDoesNotStopTheRest (Ns)
+--- PASS: TestASecondIncidentIsTestedAgain (Ns)
+--- PASS: TestPatchDoesNotDropANewTaint (Ns)
+--- PASS: TestWindowMustOutlastTheHold (Ns)
 --- SKIP: TestAgainstAnAPIServer (Ns)
-    invariants_test.go:83: the incident takes 11 writes
+    invariants_test.go:82: the incident takes 11 writes
 --- PASS: TestKilledAfterEveryWrite (Ns)
-    invariants_test.go:143: where the walks ended: map[/:39 Cordoned/:5 Drained/:2 NeedsPerson/BreakerOpen:167 NeedsPerson/DrainTimeout:12 NeedsPerson/TestFailed:15 Repaired/:16 Returned/:89 Suspected/Cordoned:231 Suspected/Limit:130 Tested/:4 Tested/Signal:26 repairs started:166]
+    invariants_test.go:142: where the walks stopped, NodeRepairs by phase/reason: map[/:39 Cordoned/:5 Drained/:2 NeedsPerson/BreakerOpen:167 NeedsPerson/DrainTimeout:12 NeedsPerson/TestFailed:15 Repaired/:16 Returned/:89 Suspected/Cordoned:231 Suspected/Limit:130 Tested/:4 Tested/Signal:26 repairs started:166]
 --- PASS: TestRandomWalk (Ns)
 ok      bookstore.example/node-repair/internal/repair
 ```
 
-`TestAgainstAnAPIServer` is skipped here and runs in step 4. Two tests carry the
-rule about being killed. `TestKilledAfterEveryWrite` runs one incident to the
-end once for each of its 11 writes: it kills the controller right after that
-write, starts a new one with nothing in memory, and requires one repair request
-and a returned node. `TestRandomWalk` runs 150 seeded walks of 250 events each:
-signals on and off, cordons by a person, jobs passing and failing, time passing,
-kills. After every write it checks that no node was tainted past the limit,
-none was released without a passed test, and no incident got two repairs. The
-long line shows where the walks ended, so you can see they reach the states
-that matter. These tests use controller-runtime's fake client, which has no
-cache of its own and no real admission.
+`TestAgainstAnAPIServer` is skipped here and runs in step 4. Two tests carry
+the rule about being killed. `TestKilledAfterEveryWrite` runs one incident to
+the end once for each of its 11 writes: it kills the controller right after
+that write, starts a new one with nothing in memory, and requires one repair
+request and a returned node. `TestRandomWalk` runs 150 seeded walks of 250
+events each: signals on and off, cordons by a person, jobs passing and failing,
+time passing, kills. After every write it checks that no node was tainted past
+the limit, none was released without a passed test, and no incident got two
+repairs. The long line counts the `NodeRepair` objects by phase and reason when
+the 150 walks stopped; `/` is one just created, with no phase yet. It shows
+that the walks reach the states that matter. The other tests each hold one
+decision: a deadline, a Pod that stays, a taint added between the read and the
+patch. These tests use controller-runtime's fake client, which has no cache of
+its own and no real admission.
 
 ### Step 3 (deliberate): count the limit from our own objects
+
+**Predict:** a person has cordoned one node, the limit is 1 and another node
+turns bad. What does a controller that counts only its own repairs do?
 
 The obvious way to count "how many are out" is to count your own repairs. The
 build tag `owncount` swaps in that version:
@@ -655,14 +703,15 @@ ago.
 --- FAIL: TestDecisions (Ns)
     --- FAIL: TestDecisions/a_person's_cordon_counts (Ns)
         invariants_test.go:59: write 2: took n0 out, making 2 out, limit 1
-        controller_test.go:72: n0: Repaired/, want Suspected/Limit
+        controller_test.go:77: n0: Repaired/, want Suspected/Limit
 --- FAIL: TestStaleCache (Ns)
     invariants_test.go:59: write 5: took n1 out, making 2 out, limit 1
+    controller_test.go:160: n1: Repaired/, want Suspected/Limit
 --- FAIL: TestRandomWalk (Ns)
     invariants_test.go:59: write 7: took n4 out, making 3 out, limit 2
-    invariants_test.go:136: seed 0
+    invariants_test.go:135: seed 0
 FAIL
-FAIL    bookstore.example/node-repair/internal/repair   0.360s
+FAIL    bookstore.example/node-repair/internal/repair   0.281s
 FAIL
 ```
 
@@ -673,9 +722,10 @@ never shows it a `NodeRepair`, so it shows the second fault every time.
 ### Step 4: a real API server
 
 [envtest][ket] runs a real `kube-apiserver` and etcd with no kubelet, as in
-[11.14][c1114]. The CRD schema, the status subresource, the Pod field selector,
-eviction and the Job are the real ones. The script checks the download against
-a pinned hash first.
+[11.14][c1114]. The CRD schema, the status subresource, the Pod field selector
+and the Job are the real ones. The nodes hold no Pods, so nothing is evicted
+here; eviction meets a real API server in Part B. The script checks the
+download against a pinned hash first.
 
 ```bash
 go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$SETUP_ENVTEST_V 2>&1 | grep -v '^go: downloading'; setup-envtest version
@@ -762,7 +812,7 @@ on the module as shipped, and pass with a sealed answer applied to a copy.
 --- FAIL: TestCancelLeavesAPersonsCordon (Ns)
     cancel_test.go:59: n0: Suspected/Cordoned
 FAIL
-FAIL    bookstore.example/node-repair/internal/repair   0.341s
+FAIL    bookstore.example/node-repair/internal/repair   0.262s
 FAIL
 exit=1
 ```
@@ -774,6 +824,7 @@ exit=1
 <!-- gate: output -->
 ```text
 patching file internal/repair/controller.go
+Hunk #1 succeeded at 106 (offset 10 lines).
 ok      bookstore.example/node-repair/internal/repair
 ok      bookstore.example/node-repair/internal/fakerepair
 ok      bookstore.example/node-repair/internal/repair
@@ -837,10 +888,10 @@ kubectl config current-context; kubectl get nodes -L repair.bookstore.example/po
 ```text
 kind-p11-19-repair
 NAME                          STATUS   ROLES           AGE   VERSION   POOL
-p11-19-repair-control-plane   Ready    control-plane   34s   v1.37.0   
-p11-19-repair-worker          Ready    <none>          19s   v1.37.0   gpu
-p11-19-repair-worker2         Ready    <none>          19s   v1.37.0   gpu
-p11-19-repair-worker3         Ready    <none>          19s   v1.37.0   gpu
+p11-19-repair-control-plane   Ready    control-plane   33s   v1.37.0   
+p11-19-repair-worker          Ready    <none>          18s   v1.37.0   gpu
+p11-19-repair-worker2         Ready    <none>          18s   v1.37.0   gpu
+p11-19-repair-worker3         Ready    <none>          18s   v1.37.0   gpu
 ```
 
 ### Step 8: install, with the least rights that work
@@ -1098,9 +1149,9 @@ printf 'read secrets: '; kubectl auth can-i get secrets -n p11-19-system --as=$A
 <!-- gate: output -->
 ```text
 POD                     NODE                    PHASE
-train-b9dc9778b-9thb7   p11-19-repair-worker3   Running
-train-b9dc9778b-zhtn8   p11-19-repair-worker    Running
-train-b9dc9778b-zqp5p   p11-19-repair-worker2   Running
+train-b9dc9778b-4hl8l   p11-19-repair-worker3   Running
+train-b9dc9778b-j8mff   p11-19-repair-worker2   Running
+train-b9dc9778b-zrgn2   p11-19-repair-worker    Running
 patch nodes: yes
 delete nodes: no
 delete pods: no
@@ -1201,6 +1252,9 @@ needs `spec.unschedulable`.
 
 ### Step 10 (deliberate): no hold time
 
+**Predict:** the condition is `True` for 8 seconds, once, and there is no hold.
+How far does the repair get after the condition has cleared?
+
 With `--hold=0s`, the condition is `True` for 8 seconds, once. A watch records
 every phase:
 
@@ -1219,13 +1273,16 @@ kubectl -n p11-19-apps get events --field-selector reason=Killing --no-headers -
 
 <!-- gate: output -->
 ```text
-Killing   train-b9dc9778b-zhtn8
+Killing   train-b9dc9778b-zrgn2
 ```
 
 Eight seconds of signal cost a full cycle: a drain, a killed training Pod, a
 repair and a test, for a fault that lasted a few seconds.
 
 ### Step 10b: a 20 second hold
+
+**Predict:** with a 20 second hold, how many `NodeRepair` objects do four
+flaps of 8 seconds leave behind?
 
 Now `--hold=20s`, and the condition flaps four times, 8 seconds `True` and 4
 `False`:
@@ -1258,11 +1315,11 @@ kubectl -n p11-19-apps get pods -o custom-columns=POD:.metadata.name,NODE:.spec.
 <!-- gate: output -->
 ```text
 [{"effect":"NoSchedule","key":"repair.bookstore.example/repairing","value":"true"}]
-p11-19-repair-worker-1798087089
+p11-19-repair-worker-1798092010
 POD                     NODE                    PHASE
-train-b9dc9778b-9thb7   p11-19-repair-worker3   Running
-train-b9dc9778b-rdkcg   <none>                  Pending
-train-b9dc9778b-zqp5p   p11-19-repair-worker2   Running
+train-b9dc9778b-4hl8l   p11-19-repair-worker3   Running
+train-b9dc9778b-8jmq4   <none>                  Pending
+train-b9dc9778b-j8mff   p11-19-repair-worker2   Running
 ```
 
 The taint and the annotation are on the node. The evicted Pod is `Pending`:
@@ -1276,7 +1333,7 @@ kubectl -n p11-19-system delete pod -l app=node-repair --grace-period=0 --force 
 
 <!-- gate: output -->
 ```text
-pod "node-repair-5f56d94c6d-66wkk" force deleted from p11-19-system namespace
+pod "node-repair-5f56d94c6d-44h2z" force deleted from p11-19-system namespace
 ```
 
 <!-- gate: output -->
@@ -1297,17 +1354,20 @@ stats
 <!-- gate: output -->
 ```text
 gate: PASS on p11-19-repair-worker
-{"repairs":1,"calls":[{"node":"p11-19-repair-worker","calls":8}]}
+{"repairs":1,"calls":[{"node":"p11-19-repair-worker","calls":9}]}
 
 {"node":"p11-19-repair-worker","unschedulable":false,"taints":[]}
 ```
 
 A new Pod read the object and the Node and finished the job. The fake service
-was called 8 times and holds **one** repair, because every call used the same
+was called 9 times and holds **one** repair, because every call used the same
 key. The node passed its test and its taint is gone. This kills the controller
 in one phase, once. The claim for every write rests on the tests of step 2.
 
 ### Step 12 (deliberate): a drain that cannot finish
+
+**Predict:** no eviction is allowed and the deadline passes. What happens to
+the Pod, the taint and the repair service?
 
 `minAvailable: 3` with three Pods allows no eviction. The drain timeout is
 60 s.
@@ -1329,9 +1389,9 @@ kubectl -n p11-19-apps get pods --field-selector=spec.nodeName=p11-19-repair-wor
 <!-- gate: output -->
 ```text
 PHASE         REASON         MESSAGE
-NeedsPerson   DrainTimeout   still on the node: p11-19-apps/train-b9dc9778b-rdkcg
+NeedsPerson   DrainTimeout   still on the node: p11-19-apps/train-b9dc9778b-8jmq4
 NAME                    READY   STATUS    RESTARTS   AGE
-train-b9dc9778b-rdkcg   1/1     Running   0          104s
+train-b9dc9778b-8jmq4   1/1     Running   0          106s
 ```
 
 ```bash
@@ -1362,7 +1422,7 @@ kubectl delete noderepairs --all
 <!-- gate: output -->
 ```text
 poddisruptionbudget.policy/train patched
-noderepair.repair.bookstore.example "p11-19-repair-worker-1798087143" deleted
+noderepair.repair.bookstore.example "p11-19-repair-worker-1798092066" deleted
 ```
 
 <!-- gate: output -->
@@ -1388,6 +1448,9 @@ therefore means also checking the node, and removing the taint by hand if it is
 fit.
 
 ### Step 13 (deliberate): the test fails
+
+**Predict:** the condition has cleared, but the test fails. Is the node
+returned, and how many Jobs run?
 
 The lab's Job is a stand-in that fails for nodes named in `FAIL_NODES`. The
 real gate runs a device check and an all-reduce ([12.20][c1220]).
@@ -1427,6 +1490,9 @@ condition had cleared. A condition that reads `False` says the detector sees
 nothing; only the test says the node can do its work.
 
 ### Step 14: a person got there first
+
+**Predict:** a person cordons a node before the fault and again during the
+repair. Is the node schedulable at the end?
 
 Someone cordons worker3, then the detector marks it:
 
@@ -1504,6 +1570,11 @@ refuse if it tried.
 
 ## Part C: twenty fake nodes
 
+The KWOK installation in Part C is script-only: the pinned release files, the
+kustomization that moves them into a `restricted` namespace with the
+controller's security context and image digest, and the loop that writes the
+twenty Node objects are in [the script][script].
+
 Three workers cannot show a percentage. [KWOK][kwok] adds Node objects with no
 kubelet, as in [12.25][c1225]: nothing runs on them, so there is nothing to
 drain, and they are good only for counting. The twenty are a second pool,
@@ -1539,6 +1610,9 @@ kubectl get nodes -l type=kwok --no-headers | awk '{print $2}' | sort | uniq -c
 ```
 
 ### Step 16: the limit
+
+**Predict:** the limit is 2, one node is cordoned by a person and five turn
+bad. How many does the controller take?
 
 `--max-out=10%` of 20 nodes is 2. A person cordons one node, then five others
 turn bad:
@@ -1578,6 +1652,9 @@ appears.
 
 ### Step 17 (deliberate): the same events, counted wrongly
 
+**Predict:** the limit is 2, one node is cordoned by a person and five turn
+bad. How many will be out when the controller counts only its own repairs?
+
 The `owncount` image:
 
 ```bash
@@ -1595,6 +1672,9 @@ Three out against a limit of two, because the person's node was not in the
 controller's own list.
 
 ### Step 17b: the lagging cache alone
+
+**Predict:** with no person's cordon, does the count from the cache go past the
+limit in one run?
 
 With no person involved, only the cache could mislead it:
 
@@ -1614,6 +1694,9 @@ node. That is what makes the fault dangerous: it can pass a test on a
 cluster. `TestStaleCache` in step 3 is where it fails every time.
 
 ### Step 18: the breaker
+
+**Predict:** twelve of twenty turn bad together and the breaker is at 30%.
+How many nodes are tainted?
 
 Twelve of twenty nodes turn bad with the same transition time. The breaker is
 30%:
@@ -1655,6 +1738,9 @@ stay stopped until a person deletes them.
 
 ### Step 18b (deliberate): the breaker off
 
+**Predict:** with the breaker off, how many of the twelve are tainted after 25
+seconds?
+
 The same twelve with `--breaker-percent=0`:
 
 ```bash
@@ -1685,21 +1771,21 @@ cat /proc/pressure/memory
 <!-- gate: output -->
 ```text
 NAME                          MEM USAGE / LIMIT     CPU %
-p11-19-repair-control-plane   716.4MiB / 15.61GiB   11.09%
-p11-19-repair-worker3         162.4MiB / 15.61GiB   2.57%
-p11-19-repair-worker2         121.6MiB / 15.61GiB   0.97%
-p11-19-repair-worker          131.8MiB / 15.61GiB   1.21%
-node-repair: 12 MiB
+p11-19-repair-worker2         161.7MiB / 15.61GiB   2.82%
+p11-19-repair-control-plane   721.5MiB / 15.61GiB   16.38%
+p11-19-repair-worker          121.3MiB / 15.61GiB   1.20%
+p11-19-repair-worker3         120.1MiB / 15.61GiB   0.87%
 fakerepair: 2 MiB
-p11-19-repair-control-plane peak: 1447 MiB
-p11-19-repair-worker peak: 426 MiB
-p11-19-repair-worker2 peak: 422 MiB
-p11-19-repair-worker3 peak: 569 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=8448
-full avg10=0.00 avg60=0.00 avg300=0.00 total=7871
+node-repair: 13 MiB
+p11-19-repair-control-plane peak: 1452 MiB
+p11-19-repair-worker peak: 429 MiB
+p11-19-repair-worker2 peak: 572 MiB
+p11-19-repair-worker3 peak: 423 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4654
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4373
 ```
 
-The controller's working set was 12 MiB and the fake service's 2 MiB, on a
+The controller's working set was 13 MiB and the fake service's 2 MiB, on a
 cluster of this size. The pressure lines show almost no time stalled on memory.
 
 ## Cited, not run
@@ -1772,8 +1858,10 @@ that and a faulty node.
 ## Production notes
 
 > **In production:** Set the hold longer than the longest blip your detector
-> has produced, and the breaker's window no shorter than the hold. The
-> program refuses the flags otherwise.
+> has produced, and the breaker's window well above the hold. A node is
+> admitted only once the hold has passed, so the breaker looks back over the
+> window minus the hold; with the two equal, a burst is never seen. The program
+> refuses a window less than a minute longer than the hold.
 
 > **In production:** Choose the limit from what the workload can lose, not from
 > the node count. A rounded-down percentage of a small pool is zero, and then
@@ -1791,6 +1879,24 @@ that and a faulty node.
 
 > **In production:** Decide who owns `NeedsPerson`. It blocks new repairs for
 > its node, and a held node is lost capacity until someone acts.
+
+> **In production:** If the Node object is deleted or loses its pool label
+> during a repair, the `NodeRepair` stays in its phase: `Reconcile` stops before
+> it checks any deadline, and no alert fires. Delete the `NodeRepair` when you
+> replace a node.
+
+> **In production:** The metrics listen on loopback, so Prometheus cannot scrape
+> them as shipped and none of these alerts can fire. Serve them on the Pod's
+> address with `SecureServing: true` and
+> `FilterProvider: filters.WithAuthenticationAndAuthorization`, give the
+> controller the right to create TokenReviews and SubjectAccessReviews, and add
+> a NetworkPolicy that admits Prometheus.
+
+> **In production:** [DaemonSet Pods tolerate a cordon][kds] automatically, but
+> not this taint. Give the device plugin, the detector and your other node
+> agents a toleration for `repair.bookstore.example/repairing`, or a Pod that
+> has to be recreated during the repair stays `Pending` and the acceptance Job
+> never gets its GPU.
 
 A repair that is waiting for the limit, or for a person's cordon to lift, is
 **not** cancelled if the signal clears: once admitted later, it drains a node
@@ -1879,8 +1985,9 @@ Checklist:
 
 As shipped, a repair that is still waiting goes ahead even after its signal has
 cleared. **Cancel** it instead. Change the controller so that a repair whose
-condition is no longer `True`, before the drain starts, ends as `Returned` with
-reason `Cancelled`. Acceptance checks:
+condition has turned `False` before the drain starts ends as `Returned` with
+reason `Cancelled`. A missing or `Unknown` condition does not cancel: it says
+nothing about the node. Acceptance checks:
 
 - a repair waiting for the limit is cancelled, and a later signal on the same
   node opens a new one
@@ -1913,8 +2020,9 @@ base64 encoded under `rebuild/answer/`, so that you do not read it by accident.
 [cancel]: ../examples/node-repair/internal/repair/cancel_test.go
 [script]: ../examples/security-lab/labs/11-19.sh
 [transcript]: ../examples/security-lab/evidence/11-19.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51508910157
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51520957113
 [ktaint]: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+[kds]: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/#taints-and-tolerations
 [kevict]: https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/
 [kdraindoc]: https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/
 [kdrain]: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/

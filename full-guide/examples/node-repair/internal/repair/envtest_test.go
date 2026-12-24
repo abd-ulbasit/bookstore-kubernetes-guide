@@ -21,7 +21,7 @@ import (
 
 // TestAgainstAnAPIServer runs the incident as far as it can without a kubelet,
 // against a real kube-apiserver: the CRD's schema, the status subresource, the
-// Pod field selector, eviction and the Job are the real ones.
+// Pod field selector and the Job are the real ones. The nodes hold no Pods.
 func TestAgainstAnAPIServer(t *testing.T) {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("set KUBEBUILDER_ASSETS (setup-envtest) to run this")

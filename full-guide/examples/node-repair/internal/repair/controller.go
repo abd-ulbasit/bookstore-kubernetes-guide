@@ -4,6 +4,7 @@ package repair
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -34,6 +35,15 @@ type Config struct {
 	TestTimeout    time.Duration
 	Poll           time.Duration
 	Namespace      string // where the acceptance Jobs run
+}
+
+// Check refuses a window that would blind the breaker. A node is admitted only
+// once Hold has passed, so the breaker looks back over Window minus Hold.
+func (c Config) Check() error {
+	if c.Window < c.Hold+time.Minute {
+		return errors.New("--window must be at least a minute longer than --hold")
+	}
+	return nil
 }
 
 // Reconciler works on one node at a time. It must run with one worker and one
