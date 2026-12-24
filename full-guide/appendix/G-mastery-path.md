@@ -5,7 +5,7 @@
 > with GPU inference as the specialism. It places every one of the guide's 196
 > chapters in a stage and says why it sits there. Each stage says what you
 > should be able to show when you finish it and gives drills to practise on. A
-> troubleshooting gauntlet of 40 faults, public postmortems and design reviews
+> troubleshooting gauntlet of 46 faults, public postmortems and design reviews
 > follow. It is a route to follow, and nothing in it is graded.
 
 ## How to read this appendix
@@ -587,7 +587,7 @@ takes 10.02, 10.07, 10.09, 10.13, 11.12 and Part 15. The cloud route takes
 Part 10 and Part 14. The Go services route takes 05.04, 11.12, 13.06, 15.07,
 18.06, 18.07 and Part 20.
 
-85 chapters, 141,910 lines, 59 labs, about 464.5 hours.
+85 chapters, 141,914 lines, 59 labs, about 464.5 hours.
 
 Security depth, secrets and identity. Read these when security is your
 specialism. 05.00 shows the cluster from the attacker's side.
@@ -739,6 +739,12 @@ when `check N` prints `scenario N: fixed`.
   change nobody wrote.
 - Scenario 38, 15 minutes (delivery pack): A cert-manager Certificate that
   never becomes Ready.
+- Scenario 41, 25 minutes (app pack): Orders and book lookups are failing.
+- Scenario 42, 25 minutes (app pack): Orders are slow and failing.
+- Scenario 43, 20 minutes (app pack): Orders are failing.
+- Scenario 44, 25 minutes (app pack): Orders stop going through.
+- Scenario 45, 25 minutes (app pack): Orders hang and then fail.
+- Scenario 46, 25 minutes (app pack): Orders take too long.
 
 ## Role routes
 
@@ -779,7 +785,7 @@ Prerequisites the route omits: 05.04, 05.08, 05.09, 10.01, 10.03, 10.08, 11.04,
 11.05, 11.10, 11.14, 13.02, 13.12, 14.01, 14.05, 14.06, 14.07, 14.10, 14.12,
 14.13, 14.14, 14.17, 19.04, 19.06, 19.07.
 
-82 chapters, 152,873 lines, 73 labs, about 509.8 hours. Design review: a
+82 chapters, 152,877 lines, 73 labs, about 509.8 hours. Design review: a
 delivery platform for many teams.
 
 ### Kubernetes cloud
@@ -837,7 +843,10 @@ certificates, and the event, schema-change and application security chapters.
 It ends with all of Part 20. 05.01 to 05.04 and 05.07 are there because later
 chapters on the route name them, 19.02 is there because 20.05 reads throttling
 and pressure, and 19.01 because 19.02 names it. 20.03 sends you to 08.07 for
-running PostgreSQL. 02.08 names 11.04: read that section when it asks.
+running PostgreSQL. 02.08 names 11.04: read that section when it asks. The
+app pack of the gauntlet belongs to this route. Its six scenarios start from
+an alert and use what 02.08, 06.01 to 06.03, 06.06, 11.12, 15.07, 19.02 and
+20.01 to 20.05 teach. The S10 drills list them.
 
 Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
 05.01 to 05.04, 05.07, 06.01 to 06.06, 02.07, 02.08, 08.05, 08.07, 11.01,
@@ -882,36 +891,37 @@ evidence folder, and as none otherwise.
 | S7 Delivery and fleets | 12 | 34,866 | 12 | 111.6 |
 | S8 Extending Kubernetes | 9 | 24,849 | 9 | 80.0 |
 | S9 The GPU inference platform | 26 | 64,870 | 26 | 211.3 |
-| S10 Electives | 85 | 141,910 | 59 | 464.5 |
+| S10 Electives | 85 | 141,914 | 59 | 464.5 |
 
 The main route, S0 to S9, is 111 chapters, 244,114 lines and 110 labs: about
-807.5 hours. The electives, S10, are 85 chapters, 141,910 lines and 59 labs:
-about 464.5 hours. The whole guide is 196 chapters, 386,024 lines and 169
+807.5 hours. The electives, S10, are 85 chapters, 141,914 lines and 59 labs:
+about 464.5 hours. The whole guide is 196 chapters, 386,028 lines and 169
 labs: about 1,271.9 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
 
-- Kubernetes DevOps: 82 chapters, 152,873 lines, 73 labs, about 509.8 hours.
+- Kubernetes DevOps: 82 chapters, 152,877 lines, 73 labs, about 509.8 hours.
 - Kubernetes cloud: 83 chapters, 134,476 lines, 64 labs, about 448.2 hours.
 - Distributed systems on Kubernetes: 38 chapters, 67,280 lines, 37 labs, about
   229.2 hours.
 - Go services on the platform: 63 chapters, 111,590 lines, 62 labs, about
   380.8 hours.
 
-The gauntlet is counted apart. The 38 scenarios of the core, gpu, data and
-delivery packs have time boxes that add up to 715 minutes, and the two training
-scenarios add 45 more. Each of the 5 packs (core, gpu, data, delivery and training) needs about
-15 minutes to build its cluster, which is 75 minutes. The estimate is (715 +
-45 + 75) / 60, or about 13.9 hours. It is an estimate of the time boxes, not
-of how long you will take. Design reviews are not counted.
+The gauntlet is counted apart. The 44 scenarios of the core, gpu, data,
+delivery and app packs have time boxes that add up to 860 minutes, and the two
+training scenarios add 45 more. Each of the 6 packs (core, gpu, data,
+delivery, training and app) is allowed about 15 minutes to build its cluster,
+which is 90 minutes. The estimate is (860 + 45 + 90) / 60, or about 16.6
+hours. It is an estimate of the time boxes, not of how long you will take.
+Design reviews are not counted.
 
 ## The troubleshooting gauntlet
 
 The gauntlet is a set of broken clusters. The harness builds a small kind
 cluster, breaks it in one specific way and shows you the symptom. You find the
 fault with the tools this guide teaches, fix it, and ask the harness whether
-the cluster is fixed. There are 40 scenarios, numbered 1 to 40. Each one is a
+the cluster is fixed. There are 46 scenarios, numbered 1 to 46. Each one is a
 failure that a chapter of the guide teaches, and its answer names that chapter
 and section.
 
@@ -933,6 +943,7 @@ per cluster, so the add-ons of two packs are never installed together.
 | data | 32 | database recovery |
 | delivery | 33 to 38 | Helm, Kustomize, Terraform, Argo CD, cert-manager |
 | training | 39 and 40 | a hung rank and a straggler in a training job |
+| app | 41 to 46 | a service and its database, started from an alert |
 
 The gpu and training packs are stand-ins, and no scenario needs a GPU. The gpu
 pack uses the fake device plugin of [12.11][c12.11], the DRA example driver,
@@ -968,6 +979,14 @@ CPU backend, so there is no NCCL.
   3.6.0, each checked against a SHA-256. That is why the `PATH` line that
   setup prints matters for scenario 36. It also installs Argo CD 3.5.6 from
   chart 10.11.6 and cert-manager v1.21.3.
+- The app pack builds its service image on your machine from the Go code of
+  the [20.01][c20.01] orders service and the pack's additions, which downloads
+  the Go and distroless base images and the Go modules. It pulls PostgreSQL
+  16.16, Prometheus v3.17.0 and Alertmanager v0.35.1 by digest. The image
+  `gauntlet/app-orders:1` stays in Docker after `teardown`; remove it with
+  `docker image rm`. In the two recordings, with three scenarios prepared in
+  each, the two node containers together peaked at 1,127 and 1,125 MiB, and
+  setup took 148 and 133 seconds on a 4 vCPU runner.
 
 ### The harness
 
@@ -982,12 +1001,14 @@ commands:
 - `list [all]` shows the scenarios prepared in this cluster, with their time
   boxes and titles. `list all` shows every scenario of every pack.
 - `inject N` breaks scenario N and prints its symptom and time box. Only one
-  scenario is injected at a time.
+  scenario is injected at a time. In the app pack the symptom is an alert
+  page, and `inject` returns only once the alert is firing.
 - `check [N]` tests the injected scenario, or scenario N. It prints one line
   per condition, then `scenario N: fixed` or `scenario N: not fixed`. It never
   changes the fault or its fix. Checks 9, 23, 29, 30 and 31 send load, and
   check 23 restarts the `web` Deployment, so expect traffic and a rollout
-  while they run.
+  while they run. A check of the app pack takes over a minute, and in some
+  scenarios it slows or fails a service for some seconds to test your fix.
 - `reset` undoes the injected scenario, whatever state you left it in, and
   checks that the cluster is known-good again. Use it to give up, or before
   the next `inject`.
@@ -1029,16 +1050,23 @@ tear down any other pack first and run `bash g-gauntlet.sh setup training 39
 3. **Known-good means one thing.** Reset returns the cluster to the state that
    section 8 of [08.03][c08.03-s8] defines: every workload Running and Ready,
    rollouts complete, and nothing left from the change. On the core pack,
-   reset also checks the node files and etcd.
+   reset also checks the node files and etcd. On the app pack, reset also
+   puts the services, their settings, the certificates and the database
+   back, deletes the Jobs in `g-app`, and checks that orders arrive and no
+   alert is firing.
 4. **Check says whether, not why.** A check tests conditions and does not
    explain them. Read the condition that fails, then find out why it fails.
 5. **Blind play is on your honour.** The harness hides the number from its own
    output, not from the cluster. The namespace is `g-sNN` and every object
    carries the label `gauntlet.example/scenario`, as a person on call would
-   see them. Do not look up the number.
+   see them. The app pack has no namespace for each scenario: all six share
+   `g-app` and `g-mon`, and an alert carries no number. Do not look up the
+   number.
 6. **Try before you read.** The fixes live in the recording scripts,
    `g-gauntlet-<pack>.sh`, and in the answers at the end of this appendix.
-   Read either only after you have tried the fault.
+   Read either only after you have tried the fault. In the app pack,
+   `app-base.sh`, `app-a.sh`, `app-b.sh` and `app/depot/main.go` also give
+   answers away.
 7. **Time boxes pace you, they do not score you.** When a box runs out, read
    the answer, keep going, or reset and move on.
 
@@ -1049,6 +1077,39 @@ and that output never comes with its answer. The headings carry the title that
 `list` prints, which names the symptom and not the fault. The answers sit
 together at the end of the appendix, one collapsed block per scenario, and the
 summary line of each block names only the scenario number.
+
+### The app pack
+
+All six scenarios break the same small system. The namespace `g-app` holds
+PostgreSQL 16, the orders service of [20.01][c20.01] with a few additions, a
+stock service that it calls over TLS to reserve each order, and a load
+generator that sends 60 orders and 30 book reads a second. The namespace
+`g-mon` holds Prometheus and Alertmanager. The pack's code, its alert rules
+and the unit tests of the rules are in `labs/g-gauntlet/app/`. Read
+`app/app_gauntlet.go` as you would the code of a service you are on call for,
+and leave the rest of those files until you have tried a fault.
+
+`inject` prints what the person on call gets: each firing alert with its name,
+labels, summary, start time and runbook link, read from Alertmanager. The
+runbook link leads to [the reading order for a slow
+request](#where-does-a-slow-request-spend-its-time). To query the metrics:
+
+```bash
+kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'ALERTS'
+```
+
+Every `check` of the pack has the same three lines. The service meets its
+target under load for 45 seconds: at least 50 orders a second offered, 99% of
+orders and of book reads succeed, and the 95th percentile of orders is under
+half a second. No alert is firing. The harness's own test says that the cause
+is gone. That test reads the program or the database directly, so a fix unlike
+the recorded one may be judged not fixed; the fixes in the recording scripts
+are the ones known to pass. In the recordings a restart of every service never
+passed, and nor did the changes tried that only quietened the alerts.
+
+The pack was recorded on x86_64 runners and not on an arm64 host. How badly a
+fault hurts depends partly on the CPU the services get. On a much faster
+machine `inject` may give up after about five minutes without an alert.
 
 ### The scenario table
 
@@ -1097,6 +1158,40 @@ stage. The titles are the ones `list` prints.
 | 38 | A cert-manager Certificate that never becomes Ready | delivery | 15 | S10 |
 | 39 | A training job stops advancing (CPU stand-in) | training | 25 | S9 |
 | 40 | A training job gets slower (CPU stand-in) | training | 20 | S9 |
+| 41 | Orders and book lookups are failing | app | 25 | S10 |
+| 42 | Orders are slow and failing | app | 25 | S10 |
+| 43 | Orders are failing | app | 20 | S10 |
+| 44 | Orders stop going through | app | 25 | S10 |
+| 45 | Orders hang and then fail | app | 25 | S10 |
+| 46 | Orders take too long | app | 25 | S10 |
+
+## Where does a slow request spend its time
+
+A slow or failing request spends its time in one layer, or waiting for the
+next one. Start at the caller and move inwards. At each layer, ask how long
+the request was there and how much of that was waiting on what comes next. The
+first layer whose own share is large is where to look. A layer that only
+waits is not the cause.
+
+| Layer | The reading | Taught in |
+|---|---|---|
+| Client | Its own latency and error rate by route, not the server's. Time one request with `curl -w`. | [20.05, step 2][c20.05-step-2], [06.03, step 10c][c06.03-timing-curl] |
+| Gateway | Time spent upstream, and how many upstream requests one client request became. | [02.08, step 16][c02.08-step-16], [06.03][c06.03] |
+| Service | Duration and status by route, the error class in the logs, the spans of outgoing calls, CPU throttling, and profiles. | [06.01][c06.01], [06.02][c06.02], [19.02][c19.02], [20.05][c20.05] |
+| Pool | Connections in use against the pool's size, and how often a caller waited or gave up. | [20.03, step 13][c20.03-step-13] |
+| Database | `pg_stat_activity` for state, wait event and transaction age; `pg_stat_statements` for total time; `EXPLAIN (ANALYZE, BUFFERS)` for one statement. | [20.03, steps 2 to 4][c20.03-step-4], [step 11][c20.03-step-11], [step 13][c20.03-step-13], [15.07][c15.07] |
+| Disk | Buffers read against buffers hit in the plan, I/O pressure, and the time each `fsync` takes. | [19.02, step 6b][c19.02-psi], [20.05, step 14][c20.05] |
+
+Three habits make the table work. Compare each reading with what it was before
+the alert. Count requests at both ends of a hop, because a layer can be busy
+with work nobody asked for. Treat a restart or a larger limit as a test, not a
+fix: if the symptom goes and you cannot say what was waiting on what, it can
+come back.
+
+The gauntlet's app pack has no gateway, so there the path goes from the load
+generator to the orders service. It also collects no traces, and its
+PostgreSQL runs with `fsync` off (never do that with data you need), so skip
+the span and `fsync` readings there.
 
 ## The scenarios
 
@@ -2090,6 +2185,168 @@ rank 2: 4.8 steps per second
 ```
 
 Run `bash g-gauntlet.sh check 40` when you think it is fixed.
+
+### Scenario 41: Orders and book lookups are failing
+
+Pack: app | Time box: 25 minutes | Fair after: S10
+
+Orders answer with errors and are slow, and some book lookups fail.
+
+<!-- gate: output -->
+```text
+You are on call for the orders service, and this arrived:
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T07:42:18Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+```
+
+Run `bash g-gauntlet.sh check 41` when you think it is fixed.
+
+### Scenario 42: Orders are slow and failing
+
+Pack: app | Time box: 25 minutes | Fair after: S10
+
+Orders are slow, and many of them fail.
+
+<!-- gate: output -->
+```text
+You are on call for the orders service, and this arrived:
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T07:48:53Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersLatencyHigh
+labels   namespace=g-app service=orders severity=page
+summary  The 95th percentile of POST /orders is over 500 ms
+started  2026-12-24T07:48:53Z
+# ...
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+```
+
+Run `bash g-gauntlet.sh check 42` when you think it is fixed.
+
+### Scenario 43: Orders are failing
+
+Pack: app | Time box: 20 minutes | Fair after: S10
+
+Orders come back as errors.
+
+<!-- gate: output -->
+```text
+You are on call for the orders service, and this arrived:
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T07:55:43Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+```
+
+Run `bash g-gauntlet.sh check 43` when you think it is fixed.
+
+### Scenario 44: Orders stop going through
+
+Pack: app | Time box: 25 minutes | Fair after: S10
+
+Orders have stopped going through.
+
+<!-- gate: output -->
+```text
+You are on call for the orders service, and this arrived:
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T08:46:43Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersLatencyHigh
+labels   namespace=g-app service=orders severity=page
+summary  The 95th percentile of POST /orders is over 500 ms
+started  2026-12-24T08:46:43Z
+# ...
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+```
+
+Run `bash g-gauntlet.sh check 44` when you think it is fixed.
+
+### Scenario 45: Orders hang and then fail
+
+Pack: app | Time box: 25 minutes | Fair after: S10
+
+Orders sit for a while and then fail, and book lookups fail with them.
+
+<!-- gate: output -->
+```text
+You are on call for the orders service, and this arrived:
+
+ALERT    BooksErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of GET /books answers are 5xx
+started  2026-12-24T08:53:33Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T08:53:33Z
+# ...
+
+ALERT    OrdersLatencyHigh
+labels   namespace=g-app service=orders severity=page
+summary  The 95th percentile of POST /orders is over 500 ms
+started  2026-12-24T08:53:33Z
+# ...
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+```
+
+Run `bash g-gauntlet.sh check 45` when you think it is fixed.
+
+### Scenario 46: Orders take too long
+
+Pack: app | Time box: 25 minutes | Fair after: S10
+
+Orders take too long, and many requests fail.
+
+<!-- gate: output -->
+```text
+You are on call for the orders service, and this arrived:
+
+ALERT    BooksErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of GET /books answers are 5xx
+started  2026-12-24T08:59:28Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T08:59:28Z
+# ...
+
+ALERT    OrdersLatencyHigh
+labels   namespace=g-app service=orders severity=page
+summary  The 95th percentile of POST /orders is over 500 ms
+started  2026-12-24T08:59:33Z
+# ...
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+```
+
+Run `bash g-gauntlet.sh check 46` when you think it is fixed.
 
 ## Public postmortems
 
@@ -4268,6 +4525,207 @@ only just under the alert line does not count as fixed.
 
 </details>
 
+<details markdown="1">
+<summary>Scenario 41</summary>
+**What was wrong.** The orders service keeps one database transaction open
+across its call to the stock service (`TX_SCOPE` is `order` in the ConfigMap
+`orders-config`). Each order in flight holds a pool connection while the
+database does nothing for it, so the pool of 8 runs out. The stock service
+takes 200 ms to answer in this scenario; that is the setting, not the fault.
+
+**How to find it.** Compare `db_pool_acquired_conns` with
+`db_pool_max_conns`: the pool is full. Then ask the database what those
+sessions do, with `pg_stat_activity` grouped by `state`. They are `idle in
+transaction`, and their last statement is the `INSERT`. The time of one stock
+call, from `stock_call_duration_seconds`, is about what each of them waits.
+
+**The fix.** Set `TX_SCOPE` to `insert` and restart the orders
+Deployment, so that the reservation is made before the transaction starts. The
+price is that a reservation can be left with no order if the insert then
+fails. A larger `POOL_SIZE` is not the fix: at 32 the alerts stop, and `check`
+still fails, because sessions still sit idle in transaction.
+
+**Taught in.** [20.03, step 13][c20.03-step-13] for a pool that is
+full while the database is not busy, and [20.03, step 11][c20.03-step-11] for
+reading `idle in transaction` in `pg_stat_activity`. Neither states that a
+transaction must not stay open across a call to another service. This answer
+adds that step, because the open transaction is what keeps the connection.
+
+**What check tests.** The two common lines, and that, while the stock service
+takes 500 ms, no database session is seen idle in a transaction for more than
+50 ms.
+
+</details>
+
+<details markdown="1">
+<summary>Scenario 42</summary>
+**What was wrong.** The retry settings multiply the load on the stock
+service: 6 attempts for each reservation, 300 ms for each attempt, and no
+retry budget. A call takes 200 ms in this scenario, so it fits inside the
+limit while nothing waits. Once calls are slow for a moment, attempts are
+given up and followed by others, the extra calls queue for the stock
+service's 32 workers, and each call then waits longer than the limit. The
+storm feeds itself: it does not end with the slow spell that `inject` makes,
+or with a restart of every service.
+
+**How to find it.** The orders log has `stock call failed` with `try` up to 6.
+Divide the rate of `stock_calls_total` by the rate of
+`stock_reservations_total`: it is about 6 calls for each reservation. The
+stock service's `reservations_total` by `result` shows no reservation that
+succeeded, only work done for callers that had gone (`nobody_waiting`) and
+calls given up in the queue (`abandoned_in_queue`). Its
+`reservation_duration_seconds` has a median above the 300 ms allowed. Read the
+three `STOCK_` settings in `orders-config`.
+
+**The fix.** Set `STOCK_ATTEMPTS` to 2, `STOCK_TRY_TIMEOUT` to
+`800ms` and `STOCK_RETRY_BUDGET` to `0.1`, and restart the orders Deployment.
+The retries are the cause: in a rehearsal, 2 attempts and the budget alone,
+with the limit left at 300 ms, also passed `check`. A longer timeout alone
+ends the alerts, and `check` still fails, because the next slow spell is
+multiplied again.
+
+**Taught in.** [02.08, steps 16 and 17][c02.08-step-16] for what
+retries add and what a retry budget caps, and [02.08, step
+20e][c02.08-step-20e] for how attempts multiply. The chapter sets these at the
+gateway; here the same three limits are settings of the service. That a storm
+of retries can outlast what started it, and that the time allowed for one
+attempt needs room above the time the call normally takes, are what this
+answer adds.
+
+**What check tests.** The two common lines, and that, while every call to
+the stock service fails for ten seconds, it is called no more than about twice
+for each reservation.
+
+</details>
+
+<details markdown="1">
+<summary>Scenario 43</summary>
+**What was wrong.** The stock service's TLS certificate has expired. The
+CA that signed it is still valid and is still the one the orders service
+trusts.
+
+**How to find it.** Orders fail at once while book reads succeed. The orders
+log has `x509: certificate has expired or is not yet valid`. Decode `tls.crt`
+from the Secret `stock-tls` and read it with `openssl x509 -noout -subject
+-dates`; do the same for `ca.crt` in the Secret `stock-issuer`.
+
+**The fix.** Make a new key and a signing request, sign it with the
+lab CA (its key is in `stock-issuer`, which is a lab convenience) with the
+names `stock`, `stock.g-app.svc` and `stock.g-app.svc.cluster.local` as
+subject alternative names and `serverAuth` as the usage, put the pair in
+`stock-tls`, and restart the stock Deployment, which reads its certificate
+only at start. Delete your copies of the two private keys.
+
+**Taught in.** [20.04, steps 6 and 7][c20.04-step-6] for how an
+expired certificate is refused, [20.04, step 9][c20.04-step-9] for why a
+server that loads its certificate once needs a restart, and [11.12, part
+1][c11.12-part-1] for signing with `openssl` and checking with `openssl
+verify`. The chapter signs its leaves with `openssl ca`; this answer uses
+`openssl x509 -req`, as the same part does for its intermediates.
+
+**What check tests.** The two common lines, and that the stock service's
+certificate verifies, with the CA bundle orders mounts and under the name
+orders calls, and has a day or more left. Turning verification off, or calling
+over plain HTTP, does not pass.
+
+</details>
+
+<details markdown="1">
+<summary>Scenario 44</summary>
+**What was wrong.** The orders service asks the stock service a second
+time when the first answer has not come after 100 ms (`STOCK_HEDGE_AFTER`),
+and takes whichever answers first. Nothing receives the other answer, so its
+goroutine blocks on the send for good and never gives back its place among the
+64 calls allowed (`STOCK_MAX_CALLS`). When the places are gone, no order can
+call stock.
+
+**How to find it.** `go_goroutines` for the orders job is in the thousands.
+Read the goroutine profile from the running Pod, at
+`/debug/pprof/goroutine?debug=1` on port 6060 (the load Pod can fetch it with
+`/depot get URL`): almost all of them are at one line of
+`(*gauntletStore).try`, and 64 more at another line of it. The rate of
+`stock_calls_total` falls to nothing although orders keep arriving: every one
+of the 64 places is held by a goroutine that will never finish.
+
+**The fix.** Set `STOCK_HEDGE_AFTER` to `off` and restart the orders
+Deployment. In the code the fix would be a channel with room for both answers;
+that was not run. Raising `STOCK_MAX_CALLS` quietens the alerts and leaves the
+goroutines piling up.
+
+**Taught in.** [20.01, step 3b][c20.01-step-3b] for a goroutine
+that sends on a channel nobody receives from, and [06.06, tail amplification
+and hedged requests][c06.06-hedge] for what a second request costs. The
+chapter finds the leak with a test and the `goroutineleak` profile. Reading
+the goroutine profile of a running service is the step this answer adds, and
+so is the fix: with no second request there is no answer left without a
+receiver.
+
+**What check tests.** The two common lines, and that, after the stock
+service has been slow for eight seconds, no goroutine of the orders service's
+own code is left blocked on a channel send.
+
+</details>
+
+<details markdown="1">
+<summary>Scenario 45</summary>
+**What was wrong.** A migration Job adds a column and backfills it row by
+row in one transaction. The `ALTER TABLE` takes an `ACCESS EXCLUSIVE` lock on
+`orders`, which is held until the backfill commits. Every read and write of
+the table waits behind it, and the pool fills with the waiting.
+
+**How to find it.** The orders log has `pool_busy` for orders and for book
+reads. In `pg_stat_activity`, the sessions wait on a `Lock` and
+`pg_blocking_pids` names one session, `orders-migrate`, with a transaction far
+older than any other. `pg_locks` shows its `AccessExclusiveLock`.
+`kubectl get jobs` and the ConfigMap `orders-migration` show where it comes
+from.
+
+**The fix.** Delete the Job `orders-migrate`, then check that its
+session is gone and end it with `pg_terminate_backend` if it is not. Ending
+the session alone does not work, because the Job runs again. Then make the
+change in steps that hold no lock for long: add the column with a
+`lock_timeout`, and fill the old rows in batches that each commit. On a live
+system, new rows would be made to fill the column first.
+
+**Taught in.** [15.07, step 5f][c15.07-5f] for what queues behind
+an `ALTER TABLE` and for `lock_timeout`, [15.07, step 5h][c15.07-5h] for the
+backfill in batches and [15.07, step 5j][c15.07-5j] for a migration as a Job.
+[20.03, step 11][c20.03-step-11] shows ending a session.
+
+**What check tests.** The two common lines, and that no session holds or
+waits for a lock on `orders` that stops writers, no Job in `g-app` is left
+unfinished (a suspended Job counts as unfinished), and the table still has its
+history.
+
+</details>
+
+<details markdown="1">
+<summary>Scenario 46</summary>
+**What was wrong.** The index `orders_book_created_idx` on `orders
+(book_id, created_at)` is gone. Before each order the service sums the copies
+of the book ordered in the last minute, and without the index that reads a
+large part of a table with 2,000,000 rows of history.
+
+**How to find it.** The database log shows that sum taking hundreds of
+milliseconds, and it heads `pg_stat_statements` by total time. `EXPLAIN
+(ANALYZE, BUFFERS)` on it shows thousands of buffers and many rows removed by
+a filter. `\d orders` shows no index on `(book_id, created_at)`.
+
+**The fix.** `CREATE INDEX CONCURRENTLY orders_book_created_idx ON
+orders (book_id, created_at)`, which builds without stopping writes. An index
+on `book_id` alone ends the alerts, and `check` still fails, because the
+lookup still reads every order the book ever had.
+
+**Taught in.** [20.03, steps 2 to 4][c20.03-step-4] for reading a
+plan and finding the costly statement, [20.03, step 6][c20.03-step-6] for an
+index whose columns follow what the statement filters and sorts on, and
+[15.07, steps 5c to 5e][c15.07-5d] for building it on a live table.
+
+**What check tests.** The two common lines, and that the lookup reads fewer
+than 1,000 pages while the table still has its history.
+
+</details>
+
 [c00.01]: ../00-foundations/01-why-kubernetes.md
 [c00.02]: ../00-foundations/02-containers-and-images.md
 [c00.03]: ../00-foundations/03-architecture-overview.md
@@ -4566,3 +5024,21 @@ only just under the alert line does not count as fixed.
 [dp-deadlock]: ../20-services-behind-the-platform/02-writes-that-stay-correct.md#two-orders-two-books-a-deadlock
 [dp-contract]: ../20-services-behind-the-platform/02-writes-that-stay-correct.md#the-contract-what-each-status-tells-a-caller
 [dp-schema]: ../15-day-to-day-production-ops/07-rollback-playbook.md#5a-to-5l-online-schema-migrations-on-a-live-table-run
+[c20.05-step-2]: ../20-services-behind-the-platform/05-make-it-faster-and-prove-it.md#two-clients-two-different-answers-step-2
+[c02.08-step-16]: ../02-networking/08-grpc-streaming-and-gateway-resilience.md#step-16-deliberate-three-retries
+[c06.03-timing-curl]: ../06-production-readiness/03-tracing.md#timing-curl
+[c20.03-step-13]: ../20-services-behind-the-platform/03-postgresql-for-the-person-who-writes-the-queries.md#step-13-one-slow-statement-and-a-pool-of-8
+[c20.03-step-4]: ../20-services-behind-the-platform/03-postgresql-for-the-person-who-writes-the-queries.md#step-4-find-the-costly-statement-by-total-time
+[c19.02-psi]: ../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md#pressure-stall-information-files-node-and-kubelet-steps-6b-6c-and-8
+[c20.03-step-11]: ../20-services-behind-the-platform/03-postgresql-for-the-person-who-writes-the-queries.md#step-11-case-4-dead-rows-behind-an-old-transaction
+[c02.08-step-20e]: ../02-networking/08-grpc-streaming-and-gateway-resilience.md#step-20e-deliberate-retries-at-three-layers
+[c20.04-step-6]: ../20-services-behind-the-platform/04-a-streaming-service-with-grpc-and-client-certificates.md#steps-6-and-7-from-server-tls-to-client-certificates
+[c20.04-step-9]: ../20-services-behind-the-platform/04-a-streaming-service-with-grpc-and-client-certificates.md#step-9-renew-certificates-without-a-restart
+[c11.12-part-1]: ../11-advanced-production-patterns/12-pki-and-workload-identity.md#part-1-an-offline-root-an-intermediate-with-constraints-and-a-crl
+[c20.01-step-3b]: ../20-services-behind-the-platform/01-a-go-service-that-survives-production.md#step-3b-a-goroutine-that-can-never-be-woken
+[c06.06-hedge]: ../06-production-readiness/06-capacity-and-cost.md#tail-amplification-and-hedged-requests
+[c15.07-5f]: ../15-day-to-day-production-ops/07-rollback-playbook.md#5f-an-alter-table-queues-behind-a-reader-and-writers-behind-it
+[c15.07-5h]: ../15-day-to-day-production-ops/07-rollback-playbook.md#5h-expand-dual-write-then-a-backfill-in-batches
+[c15.07-5j]: ../15-day-to-day-production-ops/07-rollback-playbook.md#5j-migrations-as-a-job-before-the-rollout
+[c15.07-5d]: ../15-day-to-day-production-ops/07-rollback-playbook.md#5d-and-5e-concurrently-and-what-it-cannot-do
+[c20.03-step-6]: ../20-services-behind-the-platform/03-postgresql-for-the-person-who-writes-the-queries.md#step-6-case-2-a-filter-and-a-sort

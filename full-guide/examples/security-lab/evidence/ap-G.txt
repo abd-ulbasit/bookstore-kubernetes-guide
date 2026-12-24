@@ -2,7 +2,7 @@
 # recorded one pack at a time on GitHub-hosted runners. Each pack below
 # starts with its own runner header (run URL, commit, host). Packs in order:
 # core-a, core-b, core-c, core-d, gpu-a, gpu-b, data, delivery-a, delivery-b,
-# training-a.
+# training-a, app-a, app-b.
 
 # ======== pack core-a ========
 # Runner recording for appendix/G-mastery-path.md.
@@ -4724,4 +4724,1268 @@ g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
 
 check: no pg-gauntlet container is left: ok
 check: the training image is gone: ok
+check: the state directory is gone: ok
+
+# ======== pack app-a ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51537737764 (attempt 1)
+# Commit: 15e089687a61bcc5f6712abe8ac3ca01a87b9247
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-app-a.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1024-azure x86_64
+
+$ getconf _NPROCESSORS_ONLN
+4
+
+$ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
+16 GiB of memory
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+## step 2: the unit tests of the alert rules
+$ docker run --rm --network none -v "$here/g-gauntlet/app:/w:ro" -w /w --entrypoint promtool "$PROM" test rules rules_test.yml || echo 'FAILED: rule tests'
+Unable to find image 'quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438' locally
+quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438: Pulling from prometheus/prometheus
+6fa09a2d8ed2: Pulling fs layer
+9eca71c0f77f: Pulling fs layer
+6bbab6c6ff5b: Pulling fs layer
+ae21cfdeed2e: Pulling fs layer
+bd967acb2cc4: Pulling fs layer
+1af5edfc63ab: Pulling fs layer
+cba082523f98: Pulling fs layer
+40a98125ba83: Pulling fs layer
+7d12e10ee59f: Pulling fs layer
+e848be34e9f3: Download complete
+ae21cfdeed2e: Download complete
+7d12e10ee59f: Download complete
+6fa09a2d8ed2: Download complete
+40a98125ba83: Download complete
+9eca71c0f77f: Download complete
+6bbab6c6ff5b: Download complete
+cba082523f98: Download complete
+40a98125ba83: Pull complete
+9eca71c0f77f: Pull complete
+1af5edfc63ab: Download complete
+bd967acb2cc4: Download complete
+bd967acb2cc4: Pull complete
+cba082523f98: Pull complete
+1af5edfc63ab: Pull complete
+ae21cfdeed2e: Pull complete
+7d12e10ee59f: Pull complete
+6fa09a2d8ed2: Pull complete
+6bbab6c6ff5b: Pull complete
+Digest: sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+Status: Downloaded newer image for quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+Processing test file: rules_test.yml
+  SUCCESS
+
+
+## step 3: set up the app pack with scenarios 41 42 43
+$ g-gauntlet.sh setup app 41 42 43
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the app pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the app pack
+g-gauntlet: building the service image and loading it into the cluster
+g-gauntlet: starting the database, the services and monitoring
+g-gauntlet: filling the orders table with its history
+g-gauntlet: preparing scenario 41
+g-gauntlet: preparing scenario 42
+g-gauntlet: preparing scenario 43
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.NXJcBm/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.NXJcBm/bin:$PATH
+(exit 0)
+
+time: setup after 148s
+## step 4: what runs when nothing is wrong
+$ kubectl config get-contexts -o name
+kind-pg-gauntlet
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE    VERSION
+pg-gauntlet-control-plane   Ready    control-plane   2m2s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          113s   v1.37.0
+
+$ kubectl get pods -n g-app
+NAME                      READY   STATUS    RESTARTS   AGE
+db-79bcd9957-qvmm2        1/1     Running   0          45s
+load-6b55f585f7-rn9qq     1/1     Running   0          28s
+orders-674bf44557-rvhnp   1/1     Running   0          29s
+stock-587fd64dc9-xbjdh    1/1     Running   0          29s
+
+$ kubectl get pods -n g-mon
+NAME                            READY   STATUS    RESTARTS   AGE
+alertmanager-7595958689-xb9zl   1/1     Running   0          26s
+prometheus-778b988cf6-c98pq     1/1     Running   0          26s
+
+$ docker exec pg-gauntlet-worker crictl stats -o table 2>/dev/null | awk 'NR==1 || /db|orders|stock|load|prometheus|alertmanager/' | cut -c1-120
+CONTAINER           NAME                CPU %               MEM                 DISK                INODES       
+2157ab8ee9761       prometheus          0.30                36.05MB             16.38kB             7                   
+32544b7fc71d8       load                2.75                9.552MB             16.38kB             7                   
+516a4e6c1db4c       orders              5.54                13.8MB              20.48kB             8                   
+6ea7125b00286       stock               2.46                8.696MB             20.48kB             8                   
+a0e6ce242d57f       db                  2.60                192.3MB             16.38kB             5                   
+ed26ac26423ff       alertmanager        0.06                13MB                16.38kB             7                   
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'sum by (route, code) (rate(load_requests_total[1m]))'
+{code="200", route="books"} => 7.532 @[1798098086.434]
+{code="201", route="orders"} => 15.038893333333332 @[1798098086.434]
+{code="no_answer", route="books"} => 0 @[1798098086.434]
+{code="no_answer", route="orders"} => 0 @[1798098086.434]
+
+$ g-gauntlet.sh list
+41   25 min  Orders and book lookups are failing
+42   25 min  Orders are slow and failing
+43   20 min  Orders are failing
+(exit 0)
+
+## scenario 41: inject
+$ g-gauntlet.sh inject 41
+g-gauntlet: injecting scenario 41
+You are on call for the orders service, and this arrived:
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T07:42:18Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+time box: 25 minutes
+(exit 0)
+
+time: scenario 41 fault and alert after 78s
+## scenario 41: what there is to read, with the fault as injected
+$ kubectl -n g-app get pods
+NAME                      READY   STATUS    RESTARTS   AGE
+db-79bcd9957-qvmm2        1/1     Running   0          2m4s
+load-6b55f585f7-rn9qq     1/1     Running   0          107s
+orders-6f9d44f48b-x5vlv   1/1     Running   0          69s
+stock-54d586b4c5-29cmr    1/1     Running   0          75s
+
+$ kubectl -n g-app logs deploy/orders --since=1m | grep -o '"msg":"[^"]*","[a-z_]*":[^,}]*' | cut -c1-70 | sort | uniq -c | sort -rn | sed -n 1,5p
+   1249 "msg":"insert order","error_class":"pool_busy"
+     73 "msg":"get book","error_class":"pool_busy"
+      1 "msg":"order placed","order_id":2004579
+      1 "msg":"order placed","order_id":2004578
+      1 "msg":"order placed","order_id":2004577
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'max_over_time(db_pool_acquired_conns[1m]) / db_pool_max_conns'
+{instance="orders-metrics.g-app.svc:8080", job="orders", namespace="g-app"} => 1 @[1798098164.577]
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "SELECT state, wait_event, count(*), max(now() - state_change) AS longest, left(query, 40) AS last_query FROM pg_stat_activity WHERE usename = 'orders' AND pid <> pg_backend_pid() GROUP BY 1, 2, 5 ORDER BY 3 DESC"
+        state        |     wait_event      | count |     longest      |                last_query                
+---------------------+---------------------+-------+------------------+------------------------------------------
+ idle in transaction | ClientRead          |     7 | 00:00:00.155716  | INSERT INTO orders (book_id, qty) VALUES
+ active              |                     |     1 | -00:00:00.005047 | INSERT INTO orders (book_id, qty) VALUES
+                     | LogicalLauncherMain |     1 |                  | 
+(3 rows)
+
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'histogram_quantile(0.5, sum by (le) (rate(stock_call_duration_seconds_bucket[1m])))'
+{} => 0.175 @[1798098164.82]
+
+$ kubectl -n g-app get configmap orders-config -o jsonpath='{.data.TX_SCOPE}{"\n"}'
+order
+
+## scenario 41: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 41
+measured over 45s: 60 orders/s offered, 0.652 of orders and 0.953 of book reads ok, p95 of orders 0.96s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 41: not fixed
+(exit 1)
+
+## scenario 41: a restart of every service, and no fix (expected: not fixed)
+$ kubectl -n g-app rollout restart deployment/orders deployment/stock deployment/load && for d in stock orders load; do kubectl -n g-app rollout status deployment/$d --timeout=180s; done
+deployment.apps/orders restarted
+deployment.apps/stock restarted
+deployment.apps/load restarted
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 of 1 updated replicas are available...
+deployment "stock" successfully rolled out
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+deployment "load" successfully rolled out
+
+$ g-gauntlet.sh check 41
+measured over 45s: 60 orders/s offered, 0.650 of orders and 0.973 of book reads ok, p95 of orders 0.92s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 41: not fixed
+(exit 1)
+
+## scenario 41: a change that hides the symptom and leaves the cause (expected: not fixed)
+$ kubectl -n g-app patch configmap orders-config --type merge -p '{"data":{"POOL_SIZE":"32"}}' && kubectl -n g-app rollout restart deployment/orders && kubectl -n g-app rollout status deployment/orders --timeout=180s
+configmap/orders-config patched
+deployment.apps/orders restarted
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+
+$ g-gauntlet.sh check 41
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.24s
+check: the service meets its target under load for 45 seconds: ok
+check: no alert is firing: ok
+check: the cause is gone (the harness tests it): FAILED
+scenario 41: not fixed
+(exit 1)
+
+## scenario 41: the fix
+$ kubectl -n g-app patch configmap orders-config --type merge -p '{"data":{"TX_SCOPE":"insert"}}' && kubectl -n g-app rollout restart deployment/orders && kubectl -n g-app rollout status deployment/orders --timeout=180s
+configmap/orders-config patched
+deployment.apps/orders restarted
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+
+## scenario 41: check
+$ g-gauntlet.sh check 41
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.24s
+check: the service meets its target under load for 45 seconds: ok
+check: no alert is firing: ok
+check: the cause is gone (the harness tests it): ok
+scenario 41: fixed
+(exit 0)
+
+time: scenario 41 fixed after 73s
+## scenario 41: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 41
+known-good: ok
+(exit 0)
+
+time: scenario 41 reset after 28s
+## scenario 42: inject
+$ g-gauntlet.sh inject 42
+g-gauntlet: injecting scenario 42
+You are on call for the orders service, and this arrived:
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T07:48:53Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersLatencyHigh
+labels   namespace=g-app service=orders severity=page
+summary  The 95th percentile of POST /orders is over 500 ms
+started  2026-12-24T07:48:53Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+time box: 25 minutes
+(exit 0)
+
+time: scenario 42 fault and alert after 84s
+## scenario 42: what there is to read, with the fault as injected
+$ kubectl -n g-app get pods
+NAME                      READY   STATUS    RESTARTS   AGE
+db-79bcd9957-qvmm2        1/1     Running   0          8m39s
+load-6b55f585f7-cld2j     1/1     Running   0          108s
+orders-5dc6794c5b-m66nm   1/1     Running   0          77s
+stock-54d586b4c5-5f46l    1/1     Running   0          84s
+
+$ kubectl -n g-app logs deploy/orders --since=1m | grep -o '"msg":"[^"]*","[a-z_]*":[^,}]*' | cut -c1-70 | sort | uniq -c | sort -rn | sed -n 1,5p
+   2112 "msg":"stock call failed","try":3
+   2111 "msg":"stock call failed","try":2
+   2107 "msg":"stock call failed","try":6
+   2107 "msg":"insert order","error_class":"timeout"
+   2102 "msg":"stock call failed","try":1
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'sum(rate(stock_calls_total[1m])) / sum(rate(stock_reservations_total[1m]))'
+{} => 6.00260281103592 @[1798098559.524]
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'sum by (result) (rate(reservations_total[1m]))'
+{result="reserved"} => 0 @[1798098559.657]
+{result="nobody_waiting"} => 152.36363636363635 @[1798098559.657]
+{result="abandoned_in_queue"} => 57.47272727272727 @[1798098559.657]
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'histogram_quantile(0.5, sum by (le) (rate(reservation_duration_seconds_bucket[1m])))'
+{} => 0.37861059106713024 @[1798098559.791]
+
+$ kubectl -n g-app get configmap orders-config -o jsonpath='{.data.STOCK_ATTEMPTS} attempts, {.data.STOCK_TRY_TIMEOUT} each, budget {.data.STOCK_RETRY_BUDGET}{"\n"}'
+6 attempts, 300ms each, budget off
+
+## scenario 42: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 42
+measured over 45s: 60 orders/s offered, 0.000 of orders and 1.000 of book reads ok, p95 of orders 2.37s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 42: not fixed
+(exit 1)
+
+## scenario 42: a restart of every service, and no fix (expected: not fixed)
+$ kubectl -n g-app rollout restart deployment/orders deployment/stock deployment/load && for d in stock orders load; do kubectl -n g-app rollout status deployment/$d --timeout=180s; done
+deployment.apps/orders restarted
+deployment.apps/stock restarted
+deployment.apps/load restarted
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 of 1 updated replicas are available...
+deployment "stock" successfully rolled out
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+deployment "load" successfully rolled out
+
+$ g-gauntlet.sh check 42
+measured over 45s: 60 orders/s offered, 0.000 of orders and 1.000 of book reads ok, p95 of orders 2.37s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 42: not fixed
+(exit 1)
+
+## scenario 42: a change that hides the symptom and leaves the cause (expected: not fixed)
+$ kubectl -n g-app patch configmap orders-config --type merge -p '{"data":{"STOCK_TRY_TIMEOUT":"800ms"}}' && kubectl -n g-app rollout restart deployment/orders && kubectl -n g-app rollout status deployment/orders --timeout=180s
+configmap/orders-config patched
+deployment.apps/orders restarted
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+
+$ g-gauntlet.sh check 42
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.24s
+check: the service meets its target under load for 45 seconds: ok
+check: no alert is firing: ok
+check: the cause is gone (the harness tests it): FAILED
+scenario 42: not fixed
+(exit 1)
+
+## scenario 42: the fix
+$ kubectl -n g-app patch configmap orders-config --type merge -p '{"data":{"STOCK_ATTEMPTS":"2","STOCK_TRY_TIMEOUT":"800ms","STOCK_RETRY_BUDGET":"0.1"}}' && kubectl -n g-app rollout restart deployment/orders && kubectl -n g-app rollout status deployment/orders --timeout=180s
+configmap/orders-config patched
+deployment.apps/orders restarted
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+
+## scenario 42: check
+$ g-gauntlet.sh check 42
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.24s
+check: the service meets its target under load for 45 seconds: ok
+check: no alert is firing: ok
+check: the cause is gone (the harness tests it): ok
+scenario 42: fixed
+(exit 0)
+
+time: scenario 42 fixed after 79s
+## scenario 42: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 42
+known-good: ok
+(exit 0)
+
+time: scenario 42 reset after 28s
+## scenario 43: inject
+$ g-gauntlet.sh inject 43
+g-gauntlet: injecting scenario 43
+You are on call for the orders service, and this arrived:
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T07:55:43Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+time box: 20 minutes
+(exit 0)
+
+time: scenario 43 fault and alert after 80s
+## scenario 43: what there is to read, with the fault as injected
+$ kubectl -n g-app get pods
+NAME                      READY   STATUS    RESTARTS   AGE
+db-79bcd9957-qvmm2        1/1     Running   0          15m
+load-6b55f585f7-xb44d     1/1     Running   0          104s
+orders-674bf44557-84xd8   1/1     Running   0          104s
+stock-5664b4488d-g7qxv    1/1     Running   0          79s
+
+$ kubectl -n g-app logs deploy/orders --since=1m | grep -o '"msg":"[^"]*","[a-z_]*":[^,}]*' | cut -c1-70 | sort | uniq -c | sort -rn | sed -n 1,5p
+   3612 "msg":"stock call failed","try":1
+   3612 "msg":"insert order","error_class":"network"
+    361 "msg":"stock call failed","try":2
+
+$ kubectl -n g-app logs deploy/orders --since=1m | grep -o 'x509: [^"\\]*' | cut -c1-60 | sort | uniq -c | sed -n 1,3p
+   3969 x509: certificate has expired or is not yet valid: current t
+
+$ kubectl -n g-app get secret stock-tls -o jsonpath='{.data.tls\.crt}' | openssl base64 -d -A | openssl x509 -noout -subject -dates
+subject=CN=stock
+notBefore=Nov 24 07:40:37 2026 GMT
+notAfter=Dec 24 06:40:37 2026 GMT
+
+$ kubectl -n g-app get secret stock-issuer -o jsonpath='{.data.ca\.crt}' | openssl base64 -d -A | openssl x509 -noout -subject -enddate
+subject=CN=gauntlet lab CA
+notAfter=Dec 24 07:40:37 2027 GMT
+
+## scenario 43: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 43
+measured over 45s: 60 orders/s offered, 0.000 of orders and 1.000 of book reads ok, p95 of orders 0.02s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 43: not fixed
+(exit 1)
+
+## scenario 43: a restart of every service, and no fix (expected: not fixed)
+$ kubectl -n g-app rollout restart deployment/orders deployment/stock deployment/load && for d in stock orders load; do kubectl -n g-app rollout status deployment/$d --timeout=180s; done
+deployment.apps/orders restarted
+deployment.apps/stock restarted
+deployment.apps/load restarted
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 of 1 updated replicas are available...
+deployment "stock" successfully rolled out
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+deployment "load" successfully rolled out
+
+$ g-gauntlet.sh check 43
+measured over 45s: 60 orders/s offered, 0.000 of orders and 1.000 of book reads ok, p95 of orders 0.02s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 43: not fixed
+(exit 1)
+
+## scenario 43: the fix
+$ kubectl -n g-app get secret stock-issuer -o jsonpath='{.data.ca\.crt}' | openssl base64 -d -A > "$W/ca.crt"
+
+$ kubectl -n g-app get secret stock-issuer -o jsonpath='{.data.ca\.key}' | openssl base64 -d -A > "$W/ca.key"
+
+$ (umask 077; openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$W/tls.key" -subj /CN=stock -out "$W/tls.csr" 2>/dev/null) && echo "a new key and a signing request"
+a new key and a signing request
+
+$ printf 'subjectAltName=DNS:stock,DNS:stock.g-app.svc,DNS:stock.g-app.svc.cluster.local\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature\n' > "$W/ext.cnf"
+
+$ openssl x509 -req -in "$W/tls.csr" -CA "$W/ca.crt" -CAkey "$W/ca.key" -CAcreateserial -days 30 -sha256 -extfile "$W/ext.cnf" -out "$W/tls.crt" 2>/dev/null && openssl verify -CAfile "$W/ca.crt" "$W/tls.crt" | sed 's/^.*: //'
+OK
+
+$ kubectl -n g-app create secret tls stock-tls --cert="$W/tls.crt" --key="$W/tls.key" --dry-run=client -o yaml | kubectl apply -f -
+secret/stock-tls configured
+
+$ rm -f "$W/ca.key" "$W/tls.key"
+
+$ kubectl -n g-app rollout restart deployment/stock && kubectl -n g-app rollout status deployment/stock --timeout=180s
+deployment.apps/stock restarted
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 of 1 updated replicas are available...
+deployment "stock" successfully rolled out
+
+## scenario 43: check
+$ g-gauntlet.sh check 43
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.05s
+check: the service meets its target under load for 45 seconds: ok
+check: no alert is firing: ok
+check: the cause is gone (the harness tests it): ok
+scenario 43: fixed
+(exit 0)
+
+time: scenario 43 fixed after 58s
+## scenario 43: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 43
+known-good: ok
+(exit 0)
+
+time: scenario 43 reset after 19s
+## a blind round: the harness shows only the alert
+$ g-gauntlet.sh blind
+g-gauntlet: a scenario has been injected, and you are not told which
+You are on call for the orders service, and this arrived:
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T08:00:23Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersLatencyHigh
+labels   namespace=g-app service=orders severity=page
+summary  The 95th percentile of POST /orders is over 500 ms
+started  2026-12-24T08:00:28Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+time box: 25 minutes
+
+when you think it is fixed: g-gauntlet.sh check
+to give up and put the cluster back: g-gauntlet.sh reset
+(exit 0)
+
+time: blind fault and alert after 82s
+(the recording script reads the number from the harness's state directory; the harness does not print it, and in this pack the alert does not carry it)
+$ g-gauntlet.sh check 42
+g-gauntlet: a blind scenario is injected; run check without a number
+(exit 2)
+
+## blind: check before the fix (expected: not fixed, and no description of a condition)
+$ g-gauntlet.sh check
+not fixed: 3 of 3 conditions still fail
+(exit 1)
+
+## blind: the fix
+$ kubectl -n g-app patch configmap orders-config --type merge -p '{"data":{"STOCK_ATTEMPTS":"2","STOCK_TRY_TIMEOUT":"800ms","STOCK_RETRY_BUDGET":"0.1"}}' && kubectl -n g-app rollout restart deployment/orders && kubectl -n g-app rollout status deployment/orders --timeout=180s
+configmap/orders-config patched
+deployment.apps/orders restarted
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+
+## blind: check
+$ g-gauntlet.sh check
+scenario 42: fixed
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting the injected scenario
+known-good: ok
+(exit 0)
+
+## the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
+NAME                        MEM USAGE / LIMIT     CPU %
+pg-gauntlet-control-plane   624.6MiB / 15.61GiB   7.83%
+pg-gauntlet-worker          474.8MiB / 15.61GiB   22.13%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=604
+full avg10=0.00 avg60=0.00 avg300=0.00 total=565
+
+$ sort -n "$MEM" | tail -1 | awk '{print "peak of the two node containers together: " $1 " MiB"}'
+peak of the two node containers together: 1127 MiB
+
+$ wc -l < "$MEM" | awk '{print $1 " samples, one each ten seconds or so"}'
+122 samples, one each ten seconds or so
+
+checks failed: 0
+the lab ran for 24 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
+check: the state directory is gone: ok
+
+# ======== pack app-b ========
+# Runner recording for appendix/G-mastery-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51548014407 (attempt 1)
+# Commit: e4d73409361888e7012e381c2e277b912f5e0a91
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/g-gauntlet-app-b.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the machine
+$ uname -srm
+Linux 7.0.0-1024-azure x86_64
+
+$ getconf _NPROCESSORS_ONLN
+4
+
+$ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
+16 GiB of memory
+
+$ docker version --format 'Docker {{.Server.Version}}'
+Docker 29.4.2
+
+## step 2: the unit tests of the alert rules
+$ docker run --rm --network none -v "$here/g-gauntlet/app:/w:ro" -w /w --entrypoint promtool "$PROM" test rules rules_test.yml || echo 'FAILED: rule tests'
+Unable to find image 'quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438' locally
+quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438: Pulling from prometheus/prometheus
+6fa09a2d8ed2: Pulling fs layer
+7d12e10ee59f: Pulling fs layer
+9eca71c0f77f: Pulling fs layer
+cba082523f98: Pulling fs layer
+bd967acb2cc4: Pulling fs layer
+1af5edfc63ab: Pulling fs layer
+ae21cfdeed2e: Pulling fs layer
+6bbab6c6ff5b: Pulling fs layer
+40a98125ba83: Pulling fs layer
+6fa09a2d8ed2: Download complete
+cba082523f98: Download complete
+6bbab6c6ff5b: Download complete
+7d12e10ee59f: Download complete
+ae21cfdeed2e: Download complete
+40a98125ba83: Download complete
+e848be34e9f3: Download complete
+9eca71c0f77f: Download complete
+40a98125ba83: Pull complete
+9eca71c0f77f: Pull complete
+1af5edfc63ab: Download complete
+bd967acb2cc4: Download complete
+bd967acb2cc4: Pull complete
+cba082523f98: Pull complete
+6bbab6c6ff5b: Pull complete
+1af5edfc63ab: Pull complete
+6fa09a2d8ed2: Pull complete
+7d12e10ee59f: Pull complete
+ae21cfdeed2e: Pull complete
+Digest: sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+Status: Downloaded newer image for quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+Processing test file: rules_test.yml
+  SUCCESS
+
+
+## step 3: set up the app pack with scenarios 44 45 46
+$ g-gauntlet.sh setup app 44 45 46
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+g-gauntlet: creating the kind cluster pg-gauntlet (one control plane, one worker) for the app pack
+Creating cluster "pg-gauntlet" ...
+Set kubectl context to "kind-pg-gauntlet"
+g-gauntlet: base set-up for the app pack
+g-gauntlet: building the service image and loading it into the cluster
+g-gauntlet: starting the database, the services and monitoring
+g-gauntlet: filling the orders table with its history
+g-gauntlet: preparing scenario 44
+g-gauntlet: preparing scenario 45
+g-gauntlet: preparing scenario 46
+known-good: ok
+
+g-gauntlet: ready. In the shell where you work, run:
+  export KUBECONFIG=<home>/.g-gauntlet-rec.EHSb4z/kubeconfig
+  export PATH=<home>/.g-gauntlet-rec.EHSb4z/bin:$PATH
+(exit 0)
+
+time: setup after 133s
+## step 4: what runs when nothing is wrong
+$ kubectl config get-contexts -o name
+kind-pg-gauntlet
+
+$ kubectl get nodes
+NAME                        STATUS   ROLES           AGE    VERSION
+pg-gauntlet-control-plane   Ready    control-plane   110s   v1.37.0
+pg-gauntlet-worker          Ready    <none>          95s    v1.37.0
+
+$ kubectl get pods -n g-app
+NAME                      READY   STATUS    RESTARTS   AGE
+db-79bcd9957-m84pw        1/1     Running   0          35s
+load-6b55f585f7-62bnn     1/1     Running   0          21s
+orders-674bf44557-95gp9   1/1     Running   0          21s
+stock-587fd64dc9-rqjvj    1/1     Running   0          21s
+
+$ kubectl get pods -n g-mon
+NAME                            READY   STATUS    RESTARTS   AGE
+alertmanager-7595958689-lm6nm   1/1     Running   0          19s
+prometheus-778b988cf6-7f6xc     1/1     Running   0          19s
+
+$ docker exec pg-gauntlet-worker crictl stats -o table 2>/dev/null | awk 'NR==1 || /db|orders|stock|load|prometheus|alertmanager/' | cut -c1-120
+CONTAINER           NAME                CPU %               MEM                 DISK                INODES       
+31832c172949e       alertmanager        0.00                12.73MB             16.38kB             7                   
+626224443b3f2       db                  3.11                192MB               16.38kB             5                   
+8831a1ef73f1f       load                3.01                10.07MB             16.38kB             7                   
+8ba0e8035b533       prometheus          0.37                38.41MB             16.38kB             7                   
+acb1496396071       orders              6.22                11.68MB             20.48kB             8                   
+d7e1d0993104e       stock               2.63                7.07MB              20.48kB             8                   
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'sum by (route, code) (rate(load_requests_total[1m]))'
+{code="200", route="books"} => 7.093000000000001 @[1798101941.883]
+{code="201", route="orders"} => 14.186000000000002 @[1798101941.883]
+{code="no_answer", route="books"} => 0 @[1798101941.883]
+{code="no_answer", route="orders"} => 0 @[1798101941.883]
+
+$ g-gauntlet.sh list
+44   25 min  Orders stop going through
+45   25 min  Orders hang and then fail
+46   25 min  Orders take too long
+(exit 0)
+
+## scenario 44: inject
+$ g-gauntlet.sh inject 44
+g-gauntlet: injecting scenario 44
+You are on call for the orders service, and this arrived:
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T08:46:43Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersLatencyHigh
+labels   namespace=g-app service=orders severity=page
+summary  The 95th percentile of POST /orders is over 500 ms
+started  2026-12-24T08:46:43Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+time box: 25 minutes
+(exit 0)
+
+time: scenario 44 fault and alert after 87s
+## scenario 44: what there is to read, with the fault as injected
+$ kubectl -n g-app get pods
+NAME                     READY   STATUS    RESTARTS   AGE
+db-79bcd9957-m84pw       1/1     Running   0          2m4s
+load-6b55f585f7-62bnn    1/1     Running   0          110s
+orders-664dc8885-kqw5p   1/1     Running   0          79s
+stock-6b848c8699-h96hq   1/1     Running   0          85s
+
+$ kubectl -n g-app logs deploy/orders --since=1m | grep -o '"msg":"[^"]*","[a-z_]*":[^,}]*' | cut -c1-70 | sort | uniq -c | sort -rn | sed -n 1,5p
+   3610 "msg":"insert order","error_class":"timeout"
+   3609 "msg":"stock call failed","try":1
+    361 "msg":"stock call failed","try":2
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'go_goroutines{job="orders"}'
+go_goroutines{instance="orders-metrics.g-app.svc:8080", job="orders", namespace="g-app"} => 5092 @[1798102030.238]
+
+$ kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 'sum(rate(stock_calls_total[1m]))'
+{} => 0 @[1798102030.361]
+
+$ kubectl -n g-app exec deploy/load -- /depot get "http://$(kubectl -n g-app get pods -l app=orders -o jsonpath='{.items[0].status.podIP}'):6060/debug/pprof/goroutine?debug=1" | grep -A8 -m2 '^[0-9][0-9]* @' | grep -E '^[0-9]+ @|main\.' | cut -c1-110
+5101 @ 0x490eaa 0x41ba3c 0x41b637 0xc774d4 0x498241
+#   0xc774d3    main.(*gauntletStore).try.func1+0x93    github.com/bookstore/services/orders/app_gauntlet.go:243
+99 @ 0x490eaa 0x469057 0xc6c639 0xc774ad 0x498241
+#   0xc6c638    main.(*gauntletStore).takeSlot+0x78 github.com/bookstore/services/orders/app_gauntlet.go:260
+#   0xc774ac    main.(*gauntletStore).try.func1+0x6c    github.com/bookstore/services/orders/app_gauntlet.go:242
+64 @ 0x490eaa 0x41ba3c 0x41b637 0xc77557 0x498241
+#   0xc77556    main.(*gauntletStore).try.func1+0x116   github.com/bookstore/services/orders/app_gauntlet.go:247
+53 @ 0x490eaa 0x44fb17 0x4900a5 0x4eb1e7 0x4ec268 0x4ec256 0x5ac0a5 0x5bb7e5 0x77ce52 0x498241
+
+$ kubectl -n g-app get configmap orders-config -o jsonpath='hedge after {.data.STOCK_HEDGE_AFTER}, {.data.STOCK_MAX_CALLS} calls at most{"\n"}'
+hedge after 100ms, 64 calls at most
+
+## scenario 44: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 44
+measured over 45s: 60 orders/s offered, 0.000 of orders and 1.000 of book reads ok, p95 of orders 1.75s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 44: not fixed
+(exit 1)
+
+## scenario 44: a restart of every service, and no fix (expected: not fixed)
+$ kubectl -n g-app rollout restart deployment/orders deployment/stock deployment/load && for d in stock orders load; do kubectl -n g-app rollout status deployment/$d --timeout=180s; done
+deployment.apps/orders restarted
+deployment.apps/stock restarted
+deployment.apps/load restarted
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 of 1 updated replicas are available...
+deployment "stock" successfully rolled out
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+deployment "load" successfully rolled out
+
+$ g-gauntlet.sh check 44
+measured over 45s: 60 orders/s offered, 0.000 of orders and 1.000 of book reads ok, p95 of orders 1.75s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 44: not fixed
+(exit 1)
+
+## scenario 44: a change that hides the symptom and leaves the cause (expected: not fixed)
+$ kubectl -n g-app patch configmap orders-config --type merge -p '{"data":{"STOCK_MAX_CALLS":"100000"}}' && kubectl -n g-app rollout restart deployment/orders && kubectl -n g-app rollout status deployment/orders --timeout=180s
+configmap/orders-config patched
+deployment.apps/orders restarted
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+
+$ g-gauntlet.sh check 44
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.24s
+check: the service meets its target under load for 45 seconds: ok
+check: no alert is firing: ok
+check: the cause is gone (the harness tests it): FAILED
+scenario 44: not fixed
+(exit 1)
+
+## scenario 44: the fix
+$ kubectl -n g-app patch configmap orders-config --type merge -p '{"data":{"STOCK_HEDGE_AFTER":"off"}}' && kubectl -n g-app rollout restart deployment/orders && kubectl -n g-app rollout status deployment/orders --timeout=180s
+configmap/orders-config patched
+deployment.apps/orders restarted
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+
+## scenario 44: check
+$ g-gauntlet.sh check 44
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.24s
+check: the service meets its target under load for 45 seconds: ok
+check: no alert is firing: ok
+check: the cause is gone (the harness tests it): ok
+scenario 44: fixed
+(exit 0)
+
+time: scenario 44 fixed after 75s
+## scenario 44: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 44
+known-good: ok
+(exit 0)
+
+time: scenario 44 reset after 28s
+## scenario 45: inject
+$ g-gauntlet.sh inject 45
+g-gauntlet: injecting scenario 45
+You are on call for the orders service, and this arrived:
+
+ALERT    BooksErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of GET /books answers are 5xx
+started  2026-12-24T08:53:33Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T08:53:33Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersLatencyHigh
+labels   namespace=g-app service=orders severity=page
+summary  The 95th percentile of POST /orders is over 500 ms
+started  2026-12-24T08:53:33Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+time box: 25 minutes
+(exit 0)
+
+time: scenario 45 fault and alert after 85s
+## scenario 45: what there is to read, with the fault as injected
+$ kubectl -n g-app get pods
+NAME                      READY   STATUS    RESTARTS   AGE
+db-79bcd9957-m84pw        1/1     Running   0          8m55s
+load-6b55f585f7-t9lrk     1/1     Running   0          108s
+orders-674bf44557-pf8fj   1/1     Running   0          108s
+orders-migrate-pzvwd      1/1     Running   0          84s
+stock-587fd64dc9-6zkbk    1/1     Running   0          108s
+
+$ kubectl -n g-app logs deploy/orders --since=1m | grep -o '"msg":"[^"]*","[a-z_]*":[^,}]*' | cut -c1-70 | sort | uniq -c | sort -rn | sed -n 1,5p
+   3012 "msg":"insert order","error_class":"pool_busy"
+   1700 "msg":"get book","error_class":"pool_busy"
+    592 "msg":"insert order","error_class":"timeout"
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "SELECT pid, application_name, state, wait_event_type, wait_event, now() - xact_start AS xact_age, pg_blocking_pids(pid) AS blocked_by, left(query, 40) AS query FROM pg_stat_activity WHERE datname = 'orders' AND pid <> pg_backend_pid() ORDER BY xact_start LIMIT 5"
+ pid  | application_name | state  | wait_event_type | wait_event |    xact_age     | blocked_by |                  query                   
+------+------------------+--------+-----------------+------------+-----------------+------------+------------------------------------------
+ 1378 | orders-migrate   | active | Timeout         | PgSleep    | 00:01:22.860452 | {}         | DO $$                                   +
+      |                  |        |                 |            |                 |            | DECLARE r record;                       +
+      |                  |        |                 |            |                 |            | BEGIN                                   +
+      |                  |        |                 |            |                 |            |   FOR r IN
+ 3179 |                  | active | Lock            | relation   | 00:00:00.763961 | {1378}     | SELECT coalesce(sum(qty), 0) FROM orders
+ 3181 |                  | active | Lock            | relation   | 00:00:00.735909 | {1378}     | SELECT coalesce(sum(qty), 0) FROM orders
+ 3183 |                  | active | Lock            | relation   | 00:00:00.674984 | {1378}     | SELECT coalesce(sum(qty), 0) FROM orders
+ 3185 |                  | active | Lock            | relation   | 00:00:00.645505 | {1378}     | SELECT coalesce(sum(qty), 0) FROM orders
+(5 rows)
+
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "SELECT a.application_name, l.mode, l.granted FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.relation = 'orders'::regclass AND l.mode = 'AccessExclusiveLock'"
+ application_name |        mode         | granted 
+------------------+---------------------+---------
+ orders-migrate   | AccessExclusiveLock | t
+(1 row)
+
+
+$ kubectl -n g-app get jobs
+NAME             STATUS    COMPLETIONS   DURATION   AGE
+orders-migrate   Running   0/1           84s        84s
+
+$ kubectl -n g-app get configmap orders-migration -o jsonpath='{.data.0007_add_shelf\.sql}'
+-- Orders get the shelf they are picked from.
+BEGIN;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shelf int;
+-- One row at a time with a pause, to go easy on the database.
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT id FROM orders WHERE shelf IS NULL ORDER BY id LOOP
+    UPDATE orders SET shelf = book_id % 10 WHERE id = r.id;
+    PERFORM pg_sleep(0.5);
+  END LOOP;
+END $$;
+COMMIT;
+
+## scenario 45: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 45
+measured over 45s: 60 orders/s offered, 0.000 of orders and 0.053 of book reads ok, p95 of orders 0.87s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 45: not fixed
+(exit 1)
+
+## scenario 45: a restart of every service, and no fix (expected: not fixed)
+$ kubectl -n g-app rollout restart deployment/orders deployment/stock deployment/load && for d in stock orders load; do kubectl -n g-app rollout status deployment/$d --timeout=180s; done
+deployment.apps/orders restarted
+deployment.apps/stock restarted
+deployment.apps/load restarted
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 of 1 updated replicas are available...
+deployment "stock" successfully rolled out
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+deployment "load" successfully rolled out
+
+$ g-gauntlet.sh check 45
+measured over 45s: 60 orders/s offered, 0.000 of orders and 0.057 of book reads ok, p95 of orders 0.89s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 45: not fixed
+(exit 1)
+
+## scenario 45: a change that hides the symptom and leaves the cause (expected: not fixed)
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'orders-migrate'"
+ pg_terminate_backend 
+----------------------
+ t
+(1 row)
+
+
+$ g-gauntlet.sh check 45
+measured over 45s: 60 orders/s offered, 0.000 of orders and 0.071 of book reads ok, p95 of orders 0.88s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 45: not fixed
+(exit 1)
+
+## scenario 45: the fix
+$ kubectl -n g-app delete job orders-migrate && kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'orders-migrate'"
+job.batch "orders-migrate" deleted from g-app namespace
+ pg_terminate_backend 
+----------------------
+(0 rows)
+
+
+# the same change in steps that hold no lock for long: the column, then the old rows in batches, each committed
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "SET lock_timeout = '2s'" -c 'ALTER TABLE orders ADD COLUMN IF NOT EXISTS shelf int'
+SET
+ALTER TABLE
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c 'DO $$ DECLARE low bigint := 0; top bigint; BEGIN SELECT max(id) INTO top FROM orders; WHILE low < top LOOP UPDATE orders SET shelf = book_id % 10 WHERE id > low AND id <= low + 20000 AND shelf IS NULL; COMMIT; low := low + 20000; PERFORM pg_sleep(0.1); END LOOP; END $$'
+DO
+
+## scenario 45: check
+$ g-gauntlet.sh check 45
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.05s
+check: the service meets its target under load for 45 seconds: ok
+check: no alert is firing: ok
+check: the cause is gone (the harness tests it): ok
+scenario 45: fixed
+(exit 0)
+
+time: scenario 45 fixed after 78s
+## scenario 45: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 45
+known-good: ok
+(exit 0)
+
+time: scenario 45 reset after 21s
+## scenario 46: inject
+$ g-gauntlet.sh inject 46
+g-gauntlet: injecting scenario 46
+You are on call for the orders service, and this arrived:
+
+ALERT    BooksErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of GET /books answers are 5xx
+started  2026-12-24T08:59:28Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T08:59:28Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersLatencyHigh
+labels   namespace=g-app service=orders severity=page
+summary  The 95th percentile of POST /orders is over 500 ms
+started  2026-12-24T08:59:33Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+time box: 25 minutes
+(exit 0)
+
+time: scenario 46 fault and alert after 77s
+## scenario 46: what there is to read, with the fault as injected
+$ kubectl -n g-app get pods
+NAME                      READY   STATUS    RESTARTS   AGE
+db-79bcd9957-m84pw        1/1     Running   0          14m
+load-6b55f585f7-rmjkc     1/1     Running   0          91s
+orders-674bf44557-dmm4g   1/1     Running   0          92s
+stock-587fd64dc9-q4zjj    1/1     Running   0          91s
+
+$ kubectl -n g-app logs deploy/orders --since=1m | grep -o '"msg":"[^"]*","[a-z_]*":[^,}]*' | cut -c1-70 | sort | uniq -c | sort -rn | sed -n 1,5p
+   3423 "msg":"insert order","error_class":"pool_busy"
+   1425 "msg":"get book","error_class":"pool_busy"
+     25 "msg":"insert order","error_class":"timeout"
+      1 "msg":"order placed","order_id":2016925
+      1 "msg":"order placed","order_id":2016924
+
+$ kubectl -n g-app logs deploy/db --since=1m | grep -o 'duration: [0-9.]* ms  statement: .\{0,60\}\|duration: [0-9.]* ms  execute [^:]*: .\{0,60\}' | tail -n 3
+duration: 453.685 ms  execute stmtcache_193a93715daee02398d3620a2a77a6705a2223e9ec9f7bbc: SELECT coalesce(sum(qty), 0) FROM orders WHERE book_id = $1 
+duration: 639.262 ms  execute stmtcache_193a93715daee02398d3620a2a77a6705a2223e9ec9f7bbc: SELECT coalesce(sum(qty), 0) FROM orders WHERE book_id = $1 
+duration: 651.291 ms  execute stmtcache_193a93715daee02398d3620a2a77a6705a2223e9ec9f7bbc: SELECT coalesce(sum(qty), 0) FROM orders WHERE book_id = $1 
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "SELECT calls, round(mean_exec_time::numeric, 1) AS mean_ms, left(query, 70) AS query FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 3"
+ calls | mean_ms |                                 query                                  
+-------+---------+------------------------------------------------------------------------
+  1338 |   433.3 | SELECT coalesce(sum(qty), 0) FROM orders WHERE book_id = $1 AND create
+   356 |     6.2 | SELECT id, title FROM books, pg_sleep($2) WHERE id = $1
+   207 |     6.7 | INSERT INTO orders (book_id, qty) SELECT $1::int, $2::int FROM pg_slee
+(3 rows)
+
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "EXPLAIN (ANALYZE, BUFFERS) SELECT coalesce(sum(qty), 0) FROM orders WHERE book_id = 7 AND created_at > now() - interval '1 minute'"
+                                                         QUERY PLAN                                                          
+-----------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=51306.63..51306.64 rows=1 width=8) (actual time=367.579..404.329 rows=1 loops=1)
+   Buffers: shared hit=16405 read=17131 written=1
+   ->  Gather  (cost=1000.00..51306.62 rows=2 width=4) (actual time=367.563..404.312 rows=1 loops=1)
+         Workers Planned: 2
+         Workers Launched: 2
+         Buffers: shared hit=16405 read=17131 written=1
+         ->  Parallel Seq Scan on orders  (cost=0.00..50306.43 rows=1 width=4) (actual time=279.162..342.779 rows=0 loops=3)
+               Filter: ((book_id = 7) AND (created_at > (now() - '00:01:00'::interval)))
+               Rows Removed by Filter: 672308
+               Buffers: shared hit=16405 read=17131 written=1
+ Planning:
+   Buffers: shared hit=77
+ Planning Time: 2.283 ms
+ Execution Time: 404.433 ms
+(14 rows)
+
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c '\d orders'
+                                       Table "public.orders"
+   Column   |           Type           | Collation | Nullable |              Default               
+------------+--------------------------+-----------+----------+------------------------------------
+ id         | bigint                   |           | not null | nextval('orders_id_seq'::regclass)
+ book_id    | integer                  |           | not null | 
+ qty        | integer                  |           | not null | 
+ created_at | timestamp with time zone |           | not null | now()
+ status     | text                     |           | not null | 'pending'::text
+Indexes:
+    "orders_pkey" PRIMARY KEY, btree (id)
+
+
+## scenario 46: check before the fix (expected: not fixed)
+$ g-gauntlet.sh check 46
+measured over 45s: 60 orders/s offered, 0.046 of orders and 0.206 of book reads ok, p95 of orders 1.13s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 46: not fixed
+(exit 1)
+
+## scenario 46: a restart of every service, and no fix (expected: not fixed)
+$ kubectl -n g-app rollout restart deployment/orders deployment/stock deployment/load && for d in stock orders load; do kubectl -n g-app rollout status deployment/$d --timeout=180s; done
+deployment.apps/orders restarted
+deployment.apps/stock restarted
+deployment.apps/load restarted
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "stock" rollout to finish: 0 of 1 updated replicas are available...
+deployment "stock" successfully rolled out
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+deployment "load" successfully rolled out
+
+$ g-gauntlet.sh check 46
+measured over 45s: 60 orders/s offered, 0.049 of orders and 0.222 of book reads ok, p95 of orders 1.36s
+check: the service meets its target under load for 45 seconds: FAILED
+check: no alert is firing: FAILED
+check: the cause is gone (the harness tests it): FAILED
+scenario 46: not fixed
+(exit 1)
+
+## scenario 46: a change that hides the symptom and leaves the cause (expected: not fixed)
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c 'CREATE INDEX CONCURRENTLY orders_book_idx ON orders (book_id)'
+CREATE INDEX
+
+$ g-gauntlet.sh check 46
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.16s
+check: the service meets its target under load for 45 seconds: ok
+check: no alert is firing: ok
+check: the cause is gone (the harness tests it): FAILED
+scenario 46: not fixed
+(exit 1)
+
+## scenario 46: the fix
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c 'CREATE INDEX CONCURRENTLY orders_book_created_idx ON orders (book_id, created_at)'
+CREATE INDEX
+
+## scenario 46: check
+$ g-gauntlet.sh check 46
+measured over 45s: 60 orders/s offered, 1.000 of orders and 1.000 of book reads ok, p95 of orders 0.05s
+check: the service meets its target under load for 45 seconds: ok
+check: no alert is firing: ok
+check: the cause is gone (the harness tests it): ok
+scenario 46: fixed
+(exit 0)
+
+time: scenario 46 fixed after 58s
+## scenario 46: reset
+$ g-gauntlet.sh reset
+g-gauntlet: resetting scenario 46
+known-good: ok
+(exit 0)
+
+time: scenario 46 reset after 18s
+## a blind round: the harness shows only the alert
+$ g-gauntlet.sh blind
+g-gauntlet: a scenario has been injected, and you are not told which
+You are on call for the orders service, and this arrived:
+
+ALERT    BooksErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of GET /books answers are 5xx
+started  2026-12-24T09:05:18Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersErrorRatioHigh
+labels   namespace=g-app service=orders severity=page
+summary  More than 5% of POST /orders answers are 5xx
+started  2026-12-24T09:05:18Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+ALERT    OrdersLatencyHigh
+labels   namespace=g-app service=orders severity=page
+summary  The 95th percentile of POST /orders is over 500 ms
+started  2026-12-24T09:05:23Z
+runbook  https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/full-guide/appendix/G-mastery-path.md#where-does-a-slow-request-spend-its-time
+
+The service runs in the namespace g-app; Prometheus and Alertmanager run in g-mon.
+time box: 25 minutes
+
+when you think it is fixed: g-gauntlet.sh check
+to give up and put the cluster back: g-gauntlet.sh reset
+(exit 0)
+
+time: blind fault and alert after 81s
+(the recording script reads the number from the harness's state directory; the harness does not print it, and in this pack the alert does not carry it)
+$ g-gauntlet.sh check 45
+g-gauntlet: a blind scenario is injected; run check without a number
+(exit 2)
+
+## blind: check before the fix (expected: not fixed, and no description of a condition)
+$ g-gauntlet.sh check
+not fixed: 3 of 3 conditions still fail
+(exit 1)
+
+## blind: the fix
+$ kubectl -n g-app delete job orders-migrate && kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'orders-migrate'"
+job.batch "orders-migrate" deleted from g-app namespace
+ pg_terminate_backend 
+----------------------
+(0 rows)
+
+
+# the same change in steps that hold no lock for long: the column, then the old rows in batches, each committed
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c "SET lock_timeout = '2s'" -c 'ALTER TABLE orders ADD COLUMN IF NOT EXISTS shelf int'
+SET
+ALTER TABLE
+
+$ kubectl -n g-app exec deploy/db -- psql -U orders -d orders -c 'DO $$ DECLARE low bigint := 0; top bigint; BEGIN SELECT max(id) INTO top FROM orders; WHILE low < top LOOP UPDATE orders SET shelf = book_id % 10 WHERE id > low AND id <= low + 20000 AND shelf IS NULL; COMMIT; low := low + 20000; PERFORM pg_sleep(0.1); END LOOP; END $$'
+DO
+
+## blind: check
+$ g-gauntlet.sh check
+scenario 45: fixed
+(exit 0)
+
+$ g-gauntlet.sh reset
+g-gauntlet: resetting the injected scenario
+known-good: ok
+(exit 0)
+
+## the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' pg-gauntlet-control-plane pg-gauntlet-worker
+NAME                        MEM USAGE / LIMIT     CPU %
+pg-gauntlet-control-plane   607.2MiB / 15.61GiB   8.58%
+pg-gauntlet-worker          478.6MiB / 15.61GiB   25.52%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=291
+full avg10=0.00 avg60=0.00 avg300=0.00 total=218
+
+$ sort -n "$MEM" | tail -1 | awk '{print "peak of the two node containers together: " $1 " MiB"}'
+peak of the two node containers together: 1125 MiB
+
+$ wc -l < "$MEM" | awk '{print $1 " samples, one each ten seconds or so"}'
+123 samples, one each ten seconds or so
+
+checks failed: 0
+the lab ran for 25 minutes
+
+$ g-gauntlet.sh teardown
+g-gauntlet: torn down: the cluster pg-gauntlet and the state directory are gone
+
+check: no pg-gauntlet container is left: ok
 check: the state directory is gone: ok
