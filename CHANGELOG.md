@@ -1043,12 +1043,15 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `full-guide/examples/services/`.
 
 ### Changed
-- Diagrams are drawn by one pinned Mermaid that the site serves itself, 11.17.2
-  from `.github/scripts/package-lock.json`, the copy CI validates them with.
-  Until now Material fetched an unpinned `mermaid@11` from unpkg while CI
-  validated with 10.9.8 (ADR 0003, update of 2026-12-25). Labels keep their
-  line breaks again, and the branch titles, lifelines and arrowheads of
-  sequence diagrams follow the theme in light and dark.
+- The site shows its diagrams as finished drawings instead of drawing them in
+  the reader's browser (ADR 0012). `tools/diagrams` turns every Mermaid block
+  into an SVG when the site is built, in one look with icons, for light, dark
+  and print, and readers no longer load Mermaid (3.6 MB). Each drawing can be
+  enlarged, has its content as text, and scrolls inside its own box on a phone.
+  Sequence diagrams can be read step by step. The Markdown keeps its Mermaid
+  blocks, and GitHub shows them as before. `make diagrams` draws, and
+  `make serve` and `make build` run it first; `make site-mermaid`,
+  `make validate-mermaid` and `validate-mermaid.mjs` are gone.
 - The guide's address is <https://k8s-guide.basit.engineer/>. The old GitHub
   Pages address redirects there. `site_url` and the documents that name the
   address follow, which mends the sitemap and the styling of the "not found"

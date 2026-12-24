@@ -209,18 +209,20 @@ content is also published as a rendered **MkDocs Material** site:
 
   ```sh
   pip install -r requirements.txt
-  make serve              # http://127.0.0.1:8000, needs Node for the diagrams
+  make serve              # http://127.0.0.1:8000, needs Node 24 for the diagrams
   # or one-shot build:
   make build              # writes a static site/ tree
   ```
 
   Python 3.10+ is recommended. The rendered site adds full-text search,
-  Mermaid diagram rendering, light/dark mode, code-copy buttons, tabbed
-  blocks, and admonitions: all powered by the Material theme plus the
-  `awesome-pages` and `git-revision-date-localized` plugins pinned in
-  `requirements.txt`. `make serve` also copies in the Mermaid version that CI
-  validates the diagrams with; plain `mkdocs serve` draws them with whatever
-  Mermaid 11 a CDN has that day.
+  light/dark mode, code-copy buttons, tabbed blocks, and admonitions: all
+  powered by the Material theme plus the `awesome-pages` and
+  `git-revision-date-localized` plugins pinned in `requirements.txt`.
+
+  The diagrams are Mermaid blocks in the Markdown, which GitHub shows as they
+  are. On the site each one is a drawing, made by `make diagrams` before the
+  build (`make serve` and `make build` run it), with a text version, and with
+  buttons to enlarge it and to walk through a sequence step by step.
 
 The site is a **rendered view** of the Markdown under `full-guide/`. Anything
 you read on the site can also be read directly in this directory: chapter

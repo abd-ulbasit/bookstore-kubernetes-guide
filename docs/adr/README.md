@@ -16,7 +16,7 @@ point at.
 |------|-------|--------|
 | [0001](0001-one-evolving-example-app.md) | One evolving Bookstore example across all chapters | Accepted |
 | [0002](0002-multi-agent-fix-loop.md) | Multi-agent spec → plan → implement → review pipeline | Accepted |
-| [0003](0003-mermaid-parse-validation-in-ci.md) | Real `mermaid.parse()` in CI over regex heuristics | Accepted |
+| [0003](0003-mermaid-parse-validation-in-ci.md) | Real `mermaid.parse()` in CI over regex heuristics | Accepted, script replaced by 0012 |
 | [0004](0004-s3-native-state-locking.md) | Native S3 state locking, not DynamoDB | Accepted |
 | [0005](0005-restricted-psa-default-with-exceptions.md) | Restricted PSA everywhere, two documented privileged exceptions | Accepted |
 | [0006](0006-uppercase-placeholder-convention.md) | `<UPPERCASE>` for every configurable value | Accepted |
@@ -25,6 +25,7 @@ point at.
 | [0009](0009-security-first-guide-and-gates.md) | Security-first guide, no unlearning, one exceptions registry, gates in CI | Accepted |
 | [0010](0010-part-18-devsecops-practice.md) | Part 18, DevSecOps in practice, with attack-and-fix labs and runner labs | Accepted |
 | [0011](0011-part-20-services.md) | Part 20, services behind the platform | Accepted |
+| [0012](0012-diagrams-drawn-when-the-site-is-built.md) | Diagrams drawn when the site is built | Accepted |
 
 ## Format
 

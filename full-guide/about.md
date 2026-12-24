@@ -51,7 +51,7 @@ open to contributions.
   picks **one** tool per concern and explains the trade-offs. The reader
   who wants a comparison shop should look elsewhere.
 - A static snapshot. CI enforces hard invariants on every push: manifest
-  counts, Mermaid validity, Terraform shape, leak-scan, link-check. The
+  counts, diagrams that draw, Terraform shape, leak-scan, link-check. The
   guide rots if it isn't actively maintained. The gates are how I notice.
 
 ## How to engage

@@ -37,16 +37,16 @@ the versions in `.devcontainer/devcontainer.json` is the manual equivalent.
    than three Parts, that's almost certainly two PRs.
 4. **Run CI locally before pushing** to keep the feedback loop short:
    ```bash
-   mkdocs build --strict
-   node .github/scripts/validate-mermaid.mjs full-guide
+   make build                 # draws the diagrams, then mkdocs build --strict
+   make diagrams-test         # when you touched a diagram or tools/diagrams
    helm lint full-guide/examples/bookstore/helm/bookstore
    make gates-registry
    make gates-static SCOPE=05-security/02-pod-security.md   # your chapter
    ```
-   `make gates-static` needs Trivy, and `make gates-admission` needs a kind
-   cluster. Every chapter and example tree fails CI on a violation, except
-   Parts 16 and 17, which are outlines whose labs wait
-   (`.github/security-gates-report-only.txt`).
+   `make build` needs Node 24, `make gates-static` needs Trivy, and
+   `make gates-admission` needs a kind cluster. Every chapter and example tree
+   fails CI on a violation, except Parts 16 and 17, which are outlines whose
+   labs wait (`.github/security-gates-report-only.txt`).
 5. **Open the PR**, fill in the template, link the issue.
 
 ## A lab a reader can start and check
@@ -67,6 +67,47 @@ describes the format under "Add a chapter". When you write or change a lab:
   the `lab-commands` workflow of a draft pull request.
 * **Add the two short lines to the chapter:** near the top of the lab how to
   start here directly, and at its end how to check the work.
+
+## Diagrams
+
+Write a diagram as a ```` ```mermaid ```` block. GitHub shows it with Mermaid.
+The site shows a drawing of it that [`tools/diagrams`](tools/diagrams/) makes
+when the site is built. `make serve` draws an edited block again and reloads
+the page. To draw without a site, run `make diagrams`.
+
+* **Four kinds are drawn:** `flowchart`, `sequenceDiagram`,
+  `stateDiagram-v2` and `pie`. Any other kind, and a block that does not
+  parse, fails the build with its file and line.
+* **The first line of a label is the title** and is bold. What follows a
+  `<br/>` is detail. Keep the title short, and name the thing: `catalog Pod`.
+  A label of one line with more than 46 characters is plain text.
+* **Colours and icons come from the title.** `StatefulSet`, `Redis` or
+  `kubectl` get their icon, and a box that no rule knows gets none. Colours in
+  `classDef` or `style` count only on GitHub. A dashed outline
+  (`stroke-dasharray`) and a heavy one (`stroke-width` of 3 or more) are kept.
+* **To set an icon yourself**, add a comment to the block. GitHub ignores it.
+
+  ```text
+  flowchart LR
+      cache["session cache"] --> db["orders"]
+      %% icon: cache redis
+      %% icon: db none
+  ```
+
+  The first word is the id of the box, the second the name of the icon. The
+  names are in `ICONS` in
+  [`tools/diagrams/lib/icons.mjs`](tools/diagrams/lib/icons.mjs). `none` takes
+  the icon away, and `note` draws the box as a remark.
+* **A box that holds a sentence is drawn as a note:** more than twelve words
+  that end with a full stop, or a box whose id is `note`.
+* **Check the text version.** Under each drawing, "Read this diagram as text"
+  says the same in words. If it reads badly there, the labels are unclear.
+* **Mind the width.** On a phone, and when a drawing is wider than the page, it
+  scrolls sideways. Three or four boxes in a row fit.
+
+An icon that is not there yet needs a line in `ICONS` and, if titles should
+find it, one in the rules below it. A new source of icons also needs its
+licence in [`tools/diagrams/NOTICE.md`](tools/diagrams/NOTICE.md).
 
 ## How checks run
 

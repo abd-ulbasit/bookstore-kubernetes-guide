@@ -336,7 +336,7 @@ go.dev on that date.
 | CVE-2026-17106, -61801, -128085 | `moby/go-archive`, `moby/sys/user`, `otel/trace` | `bookstore-platform/app/catalog` | **Fixed**, `v0.3.0`, `v0.4.1`, `v1.47.0`. Not in the service binary. |
 | CVE-2026-39824 | `golang.org/x/sys` | `bookstore-platform/app/catalog`, `bookstore/app/orders`, `bookstore/app/payments-worker` | **Fixed**, `v0.50.0` in the first, `v0.44.0` in the others. |
 | CVE-2026-39824 | `golang.org/x/sys` | `bookstore/app/catalog` | **Accepted** until 2027-06-30: chapters 00.02, 05.03 and 18.04 teach this finding. The flaw is in the Windows package, which the Linux build leaves out. |
-| CVE-2026-133245, -140391, -144292, -103923 | `parse5`, `DOMPurify`, `katex` | `.github/scripts` | **Fixed**, `8.1.1`, `3.5.2`, `0.18.2` (an override). |
+| CVE-2026-133245, -140391, -144292, -103923 | `parse5`, `DOMPurify`, `katex` | `.github/scripts`, now `tools/diagrams` | **Fixed**, `8.1.1`, `3.5.2`, `0.18.2` (an override). |
 | CVE-2026-73295 | `mkdocs-material` | `requirements.txt` | **Fixed**, `9.7.6` to `9.7.7`. |
 | CVE-2026-137940 | `pillow` | ML tracking service | **Accepted** until 2027-03-31: no fixed release on 2026-12-23. |
 | CVE-2026-53995, -150441 | `mlflow` | ML tracking service | **Fixed**, `3.17.2` to `3.18.2`, on 2026-12-23. Chapter 12.08 records the tracker again, and 18.04 records the audit before and after. |

@@ -3,6 +3,8 @@
 * **Status:** Accepted
 * **Date:** 2026-05-21
 * **Deciders:** abd-ulbasit
+* **Changed by:** [0012](0012-diagrams-drawn-when-the-site-is-built.md), which
+  replaces the script and the Mermaid that readers loaded
 
 ## Context
 
@@ -86,3 +88,9 @@ as the text "\n", not a line break — well-known foot-gun).
   not load it. The locked version is 11.17.2, the one readers already had. All
   237 blocks parse with it. The same change stops labels from losing their
   `<br/>` line breaks, because the block is now escaped in the HTML.
+* **2026-12-25, later.** [ADR 0012](0012-diagrams-drawn-when-the-site-is-built.md)
+  goes further: every block is now parsed by Mermaid and drawn when the site is
+  built, and readers load no Mermaid at all. `validate-mermaid.mjs` and
+  `make site-mermaid` are gone. The rule of this record stands. A block is
+  checked by Mermaid's own parser, a literal `\n` still fails, and CI checks
+  with the version that makes what readers see.
