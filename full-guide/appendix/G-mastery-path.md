@@ -848,11 +848,9 @@ the serving chapters it needs: 12.06, 12.15 and 12.18. 05.01 to 05.04 and
 05.07 are there because later chapters on the route name them, 19.02 is there
 because 20.05 reads throttling and pressure, and 19.01 because 19.02 names it.
 20.03 sends you to 08.07 for running PostgreSQL. 02.08 names 11.04: read that
-section when it asks.
-The
-app pack of the gauntlet belongs to this route. Its six scenarios start from
-an alert and use what 02.08, 06.01 to 06.03, 06.06, 11.12, 15.07, 19.02 and
-20.01 to 20.05 teach. The S10 drills list them.
+section when it asks. The app pack of the gauntlet belongs to this route. Its
+six scenarios start from an alert and use what 02.08, 06.01 to 06.03, 06.06,
+11.12, 15.07, 19.02 and 20.01 to 20.05 teach. The S10 drills list them.
 
 Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
 05.01 to 05.04, 05.07, 06.01 to 06.06, 02.07, 02.08, 08.05, 08.07, 11.01,
