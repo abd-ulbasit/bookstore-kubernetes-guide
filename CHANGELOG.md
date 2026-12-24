@@ -22,6 +22,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   base.
 
 ### Added
+- `make lab-start CH=02.03` brings a local kind cluster to the first step of a
+  chapter's lab, `make lab-check CH=02.03` checks the result point by point, and
+  `make lab-list` shows the chapters that have both: all eight of Part 02. Each
+  has one small file in `examples/labs` that names the chapter's own commands and
+  copies none. The `lab-commands` workflow proves every file on a runner: start,
+  check, the chapter's commands, check, one thing broken, check.
 - Chapter 04.05, a scheduler plugin in Go and native gangs, with
   `examples/scheduler-plugin` and `labs/04-05.sh`: Filter and Score measured
   against configuration alone, a queueing hint, a second scheduler with its own
