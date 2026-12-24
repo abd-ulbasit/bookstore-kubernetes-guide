@@ -102,6 +102,20 @@ a kubelet cannot set such labels on its own Node
 the lab's. In production, put a label that grants anything under the reserved
 prefix, and grant `patch` on nodes to very few identities.
 
+The import of `k8s.io/kubernetes` also makes `govulncheck` report on parts
+this program does not contain: the Go database lists [GO-2025-3547][go3547]
+and [GO-2025-3521][go3521] against every version of the module and names no
+package or symbol, so any import counts as a call. Judge such a finding by the
+package the advisory names, by whether `go list -deps ./cmd/gpu-scheduler`
+lists it, and by the versions the reviewed advisory covers. The
+[first][ghsa3547] is in `cmd/kube-apiserver` and the [second][ghsa3521] in the
+kubelet's `gitRepo` volume, and the program holds neither. Both reviewed
+advisories stop at 1.32.3, but the Kubernetes announcements give no upper
+version ([CVE-2024-7598][cve7598], [CVE-2025-1767][cve1767]), so do not read
+that range as a fix. The repository accepts the two for this module alone, in
+`.trivyignore.yaml`, and any other finding that the code calls still fails the
+build. The entries expire on 2027-06-30, when they have to be judged again.
+
 ## Diagram
 
 ```text
@@ -2042,6 +2056,12 @@ Plugin checklist:
   [12.03][p-1203].
 
 [p-0507]: ../05-security/07-admission-control-and-policy-as-code.md
+[go3547]: https://pkg.go.dev/vuln/GO-2025-3547
+[go3521]: https://pkg.go.dev/vuln/GO-2025-3521
+[ghsa3547]: https://github.com/advisories/GHSA-r56h-j38w-hrqq
+[ghsa3521]: https://github.com/advisories/GHSA-3wgm-2gw2-vh5m
+[cve7598]: https://github.com/kubernetes/kubernetes/issues/126587
+[cve1767]: https://github.com/kubernetes/kubernetes/issues/130786
 [module]: ../examples/scheduler-plugin/cmd/gpu-scheduler/main.go
 [p-1109]: ../11-advanced-production-patterns/09-performance-and-scalability.md
 [p-1203]: ../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md
