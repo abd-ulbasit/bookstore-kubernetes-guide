@@ -1,0 +1,124 @@
+name: lab-commands
+
+# Proves `make lab-start` and `make lab-check` for every chapter that has a file
+# in full-guide/examples/labs, each on a runner and a kind cluster of its own.
+# One job follows one chapter as a reader would: start, check (it must fail),
+# start again, run the chapter's own commands, check (it must pass), break one
+# thing (exactly the matching line must fail), start once more. The steps are in
+# .github/scripts/lab_proof.py, and the chapter's commands come from the
+# chapter, so a change that breaks a lab's text fails here too.
+#
+# A draft proves only the chapters its files affect; a ready pull request that
+# changes one of the paths below proves all of them. The unit tests of the
+# runner need no cluster and run in security-gates (gates-test).
+#
+# Every action is pinned to a commit SHA; the trailing comment names the
+# release. Permissions start empty and each job asks for what it needs. Nothing
+# here uses a secret or a cloud account.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'full-guide/examples/labs/**'
+      - 'full-guide/02-networking/**'
+      - 'full-guide/examples/bookstore/raw-manifests/**'
+      - 'full-guide/examples/bookstore/app/**'
+      - 'full-guide/examples/security-lab/kind/**'
+      - 'full-guide/examples/security-lab/labs/02-08.sh'
+      - '.github/scripts/lab_proof.py'
+      - '.github/scripts/ci_scope.py'
+      - '.github/workflows/lab-commands.yml'
+      - 'Makefile'
+  # Before a pull request exists.
+  push:
+    branches: ['labs/**']
+  workflow_dispatch: {}
+
+permissions: {}
+
+# A newer push to a pull request cancels the older run. Draft runs have their
+# own group, so a late or repeated draft run cannot cancel the full run of a
+# ready pull request. A run that is not for a pull request has its own group
+# and is never cancelled.
+concurrency:
+  group: lab-commands-${{ github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # What this run needs. A draft runs only what its changed files affect;
+  # everything else runs all of it (.github/scripts/ci_scope.py).
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      labs: ${{ steps.decide.outputs.labs }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/ci_scope.py decide lab-commands
+
+  prove:
+    name: lab ${{ matrix.chapter }}
+    needs: scope
+    if: needs.scope.outputs.labs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        chapter: ${{ fromJSON(needs.scope.outputs.labs) }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: 'v3.22.1'
+      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        with:
+          version: 'v1.37.2'
+      # Installs kind only. lab-start makes the cluster.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          cluster_name: none
+          install_only: true
+      - name: Start, check, do the lab, check, break one thing, check
+        env:
+          CHAPTER: ${{ matrix.chapter }}
+        run: |
+          set -o pipefail
+          python3 -u .github/scripts/lab_proof.py "${CHAPTER}" 2>&1 | tee "${RUNNER_TEMP}/proof.txt"
+      - name: What held, in the summary
+        if: always()
+        run: sed -n '/^### /,$p' "${RUNNER_TEMP}/proof.txt" >> "${GITHUB_STEP_SUMMARY}"
+      - name: State of the cluster, when a step did not hold
+        if: failure()
+        run: bash .github/scripts/lab-runner/diagnostics.sh "${RUNNER_TEMP}/diagnostics.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: lab-${{ matrix.chapter }}
+          path: |
+            ${{ runner.temp }}/proof.txt
+            ${{ runner.temp }}/diagnostics.txt
+          retention-days: 14

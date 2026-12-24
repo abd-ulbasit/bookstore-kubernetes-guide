@@ -17,12 +17,14 @@ computed all do. A wrong rule should cost minutes, never a check.
 
 from __future__ import annotations
 
+import configparser
 import json
 import os
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 # --- What exists. The tests compare these with the tree and the workflows. ----
 
@@ -38,12 +40,35 @@ TERRAFORM = tuple(f"full-guide/examples/{t}" for t in (
 # A root with a lock file that the terraform job has never covered.
 TERRAFORM_NOT_IN_CI = ("full-guide/examples/bookstore/policy/terraform",)
 EXAMPLE_DIRS = ("aks", "bookstore", "bookstore-platform", "checkpoint-calc", "controller-engineering",
-                "etcd-operator", "external-controller", "gke", "inference-fleet", "infra-repo",
+                "etcd-operator", "external-controller", "gke", "inference-fleet", "infra-repo", "labs",
                 "llm-gateway", "ml-submit", "model-release", "node-repair", "ops-scripts", "partition-lab",
                 "scheduler-plugin", "security-lab", "services", "serving-calc")
+
+
+def read_labs() -> dict[str, dict]:
+    """The [lab] section of each file for `make lab-start` and `make lab-check`."""
+    found = {}
+    for path in sorted((Path(__file__).resolve().parents[2] / "full-guide/examples/labs").glob("*.ini")):
+        ini = configparser.ConfigParser(interpolation=None, delimiters=("=",), empty_lines_in_values=False)
+        ini.read(path, encoding="utf-8")
+        found[path.stem] = dict(ini["lab"])
+    return found
+
+
+LABS = read_labs()
+
+
+def lab_and_before(lab: str) -> list[str]:
+    """The lab and every lab whose result it starts from."""
+    chain = [lab]
+    while LABS[chain[-1]].get("after") in LABS and LABS[chain[-1]]["after"] not in chain:
+        chain.append(LABS[chain[-1]]["after"])
+    return chain
+
+
 # Outputs that are JSON lists, with their full value.
 MATRICES = {"pipeline": SERVICES, "images": SERVICES, "runtime": VARIANTS,
-            "go_services": GO_SERVICES, "terraform": TERRAFORM}
+            "go_services": GO_SERVICES, "terraform": TERRAFORM, "labs": tuple(LABS)}
 FLAGS = ("gates", "helm", "kustomize", "controls", "gauntlet")
 
 # --- Rules: what a changed path needs in a draft. -----------------------------
@@ -62,6 +87,8 @@ _E = r"full-guide/examples/"
 _B = r"full-guide/examples/bookstore/"
 _P = r"full-guide/examples/bookstore-platform/"
 _SVC = "|".join(SERVICES)
+# The labs that start from the Bookstore's own images and manifests.
+_BOOKSTORE_LABS = tuple(f"labs:{lab}" for lab in LABS if any(LABS[i].get("images") for i in lab_and_before(lab)))
 _GOSVC = "|".join(GO_SERVICES)
 
 RULES: list[tuple[str, tuple[str, ...]]] = [
@@ -80,12 +107,19 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     # G4 deploys every service in each form, so a service change runs all forms.
     (_B + r"app/(README\.md$|(%s)/)" % _SVC, ("runtime:*", "pipeline:catalog")),
     *[(_B + f"app/{s}/", (f"pipeline:{s}",)) for s in SERVICES],
-    (_B + r"raw-manifests/", ("runtime:raw",)),
+    (_B + r"raw-manifests/", ("runtime:raw", *_BOOKSTORE_LABS)),
+    (_B + r"app/(%s)/" % _SVC, _BOOKSTORE_LABS),
     (_B + r"helm/", ("runtime:helm", "helm")),
     # catalog is the pipeline leg that also reads the overlays, the policy and,
     # for secrets, every commit.
     (_B + r"kustomize/", ("kustomize", "pipeline:catalog", *[f"runtime:{v}" for v in KUSTOMIZE_VARIANTS])),
-    (r"full-guide/examples/security-lab/kind/", ("runtime:*",)),
+    (r"full-guide/examples/security-lab/kind/", ("runtime:*", "labs:*")),
+    # lab-start and lab-check: a chapter's text is part of its own lab and of
+    # every lab that starts from its result. 02.08's lab is a script.
+    (_E + r"labs/(?!README\.md$)", ("labs:*",)),
+    *[(re.escape(f"full-guide/{LABS[lab]['chapter']}"),
+       tuple(f"labs:{later}" for later in LABS if lab in lab_and_before(later))) for lab in LABS],
+    (_E + r"security-lab/labs/02-08\.sh$", ("labs:02.08",)),
     (_B + r"ci/", ("controls", "pipeline:*")),
     (_B + r"policy/", ("controls", "pipeline:catalog")),
     *[(_P + f"app/{s}/", (f"go_services:{s}",)) for s in GO_SERVICES],
@@ -120,6 +154,7 @@ SCOPED = {
     ("example-trees-check", "rendered-manifests"): ("helm", "kustomize"),
     ("example-trees-check", "terraform-fmt-validate"): "terraform",
     ("example-trees-check", "go-services"): "go_services",
+    ("lab-commands", "prove"): "labs",
     ("security-scan", "image-scan"): "changed_dirs",
     ("security-scan", "govulncheck"): "changed_dirs",
 }
@@ -131,6 +166,7 @@ ALWAYS = (
     ("docs", "build"),
     ("example-trees-check", "scope"), ("example-trees-check", "hygiene"),  # link and host-path checks
     ("example-trees-check", "event-compatibility"),
+    ("lab-commands", "scope"),
     ("link-check", "lychee"),
     ("secret-scan", "gitleaks"),
     # trivy reads the whole repository; the acceptance checks take seconds.
