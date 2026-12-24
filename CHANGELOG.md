@@ -947,8 +947,42 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Pod) and 19.03 (an `exec format error` fixed by digest, and a `hosts.toml`
   that names a dead mirror). The answers to scenarios 6, 16, 26, 32, 33, 36 and
   37 in appendix G link to them, and five descriptions of what `check` tests now match the code.
+- Part 20, Services behind the platform: the Go services that run on the
+  cluster, written, queried, sped up and reviewed. Its seven chapters (PRs 248,
+  250, 245, 253, 254, 249 and 255): 20.01 a Go service that survives
+  production (deadlines, pools, load limits, shutdown and its own traces),
+  20.02 writes that stay correct (API contracts, idempotency keys, isolation
+  and lost updates), 20.03 PostgreSQL for the person who writes the queries
+  (plans, indexes, statistics and vacuum), 20.04 a streaming service with gRPC
+  and client certificates, 20.05 make it faster and prove it, 20.06 changing
+  and reviewing code you did not write, and 20.07 running a message pipeline
+  from the consumer side. Its Go modules are under
+  `full-guide/examples/services/`.
 
 ### Changed
+- CI runs fewer jobs for the same checks (PRs 246 and 251). A draft pull
+  request runs only the checks its changed files affect, a newer push cancels
+  the older run, and caches are saved on main only. govulncheck and the image
+  scan run in shards, and a push to main does not repeat the security-gates
+  jobs that a full run on the same tree already passed. On the same examples,
+  counting jobs that ran: the pull request runs of #249 took 94 jobs and 81.5
+  job minutes before, and the same workflows on the final head of #251 took 35
+  jobs and 59.0 job minutes (bookstore-pipeline-check, which #249 did not run,
+  is left out).
+- Part 20 integration (PR 256). The root README and the about page count 194
+  chapters in 19 Parts, the guide's Part 20 blurb and the Part 20 overview
+  describe the Part as finished, and the backend developer route in the root
+  README now includes 20.01 to 20.03.
+  - The Part 20 images that had HIGH findings with a fix available move to
+    distroless `cc-debian13` and Go on `trixie`, the Python image drops pip,
+    and every Go builder now carries a tag (15 code scanning alerts).
+  - govulncheck scans the modules on the newer Go release in one shard, and
+    one script checks every builder against its release.
+  - Appendix B gains the Part 20 terms, and appendix F adds Part 20 to the
+    concept map and the tag index.
+  - Appendix G places Part 20, recomputes its counts and hours, adds a fourth
+    role route (Go services on the platform), a ninth design review and a
+    section on writing a one-page design.
 - The ML tracking service moves from MLflow 3.17.2 to 3.18.2, which fixes
   CVE-2026-53995 and CVE-2026-150441, with all 96 packages resolved again.
   Chapter 12.08 records its tracker steps again on a runner and measures the
