@@ -6,6 +6,11 @@
     ci_run.py go-services       go vet and go build for each platform service
     ci_run.py terraform         fmt, init and validate for each root
 
+govulncheck reads the exceptions registry, `.trivyignore.yaml`. A module with
+no accepted GO- entry is scanned as usual. For a module with one, the verdict
+comes from govulncheck's JSON: every called finding needs an entry for that
+module, and every entry needs its finding.
+
 ITEMS is a JSON list. Result files go under OUT. A failed command, a killed
 one, a missing tool or a result file that was not written fails that item only:
 the next one still runs. The step output says which result files exist, so that
@@ -18,24 +23,28 @@ import json
 import os
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 TIMEOUT = 45 * 60
+# govulncheck's exit codes in text mode: 0 nothing found, 3 findings.
+FINDINGS = 3
 
 
 class Failed(Exception):
     pass
 
 
-def run(*command, cwd=None):
+def run(*command, cwd=None, ok=(0,), stdout=None):
     print("$ " + " ".join(command), flush=True)
     try:
-        code = subprocess.run(command, cwd=cwd, timeout=TIMEOUT).returncode
+        done = subprocess.run(command, cwd=cwd, timeout=TIMEOUT, stdout=stdout, text=True)
     except (OSError, subprocess.SubprocessError) as exc:
         raise Failed(f"{command[0]} did not run ({type(exc).__name__})") from exc
-    if code != 0:
-        raise Failed(f"{' '.join(command[:2])} exited with {code}")
+    if done.returncode not in ok:
+        raise Failed(f"{' '.join(command[:2])} exited with {done.returncode}")
+    return done
 
 
 def append(variable, text):
@@ -109,6 +118,82 @@ def image(index, item):
         subprocess.run(["docker", "rmi", ref], capture_output=True)
 
 
+def accepted_findings(module):
+    """The GO- entries of the registry that accept a finding in this module, by id."""
+    sys.path.insert(0, str(SCRIPTS / "gates"))
+    import scanner_registry as sr  # needs PyYAML, which no other kind does
+
+    try:
+        registry = sr.load(sr.DEFAULT_PATH, date.today(), missing_ok=True)
+    except sr.RegistryError as exc:
+        raise Failed(str(exc)) from exc
+    accepted = {}
+    for entry in registry.entries:
+        if not sr.is_govulncheck(entry) or sr.norm_path(module) not in map(sr.norm_path, entry.paths):
+            continue
+        problems = [*entry.problems, *sr.module_problems(entry)]
+        if problems:
+            print(f"{entry.id}: this registry entry grants nothing: {'; '.join(problems)}", flush=True)
+        else:
+            accepted[entry.id] = entry
+    return accepted
+
+
+def called_findings(output):
+    """The ids of the findings that govulncheck's JSON says the code calls.
+
+    The rule is the one its text mode fails on (v1.9.0, internal/scan): a
+    finding counts when the first frame of its trace names a function. JSON
+    mode exits 0 whatever it found, so this is where the verdict comes from.
+    """
+    decoder, rest, messages = json.JSONDecoder(), output.strip(), []
+    try:
+        while rest:
+            message, end = decoder.raw_decode(rest)
+            messages.append(message)
+            rest = rest[end:].lstrip()
+        level = messages[0]["config"]["scan_level"]
+        called = set()
+        for message in messages:
+            finding = message.get("finding")
+            if finding is None:
+                continue
+            ident, frame = finding["osv"], finding["trace"][0]
+            if not ident:
+                raise ValueError("a finding with no id")
+            if frame.get("function"):
+                called.add(ident)
+    except (ValueError, LookupError, TypeError, AttributeError) as exc:
+        raise Failed(f"cannot read govulncheck's JSON ({type(exc).__name__})") from exc
+    # At module or package level no finding names a function, so none would count.
+    if level != "symbol":
+        raise Failed(f"govulncheck scanned at level {level!r}, not symbol")
+    return called
+
+
+def judge(tool, pattern, module, accepted):
+    """Fail on a called finding the registry does not accept, and on an entry with none."""
+    # The plain run prints the traces, and its own verdict checks the parsed one.
+    plain = run(tool, pattern, cwd=module, ok=(0, FINDINGS))
+    report = run(tool, "-format", "json", pattern, cwd=module, stdout=subprocess.PIPE)
+    called = called_findings(report.stdout)
+    if plain.returncode == FINDINGS and not called:
+        raise Failed("govulncheck reports findings, but its JSON holds no called one")
+    for ident in sorted(called & accepted.keys()):
+        entry = accepted[ident]
+        line = f"ACCEPTED {ident} in {module} until {entry.expired_at}: {entry.statement}"
+        print(line, flush=True)
+        append("GITHUB_STEP_SUMMARY", line)
+    reasons = []
+    if called - accepted.keys():
+        reasons.append(f"called and not accepted for this module: {', '.join(sorted(called - accepted.keys()))}")
+    if accepted.keys() - called:
+        gone = ", ".join(sorted(accepted.keys() - called))
+        reasons.append(f"{gone} no longer reported: remove the entry from .trivyignore.yaml")
+    if reasons:
+        raise Failed("; ".join(reasons))
+
+
 def govulncheck(_, module):
     found = subprocess.run(["go", "env", "GOPATH"], capture_output=True, text=True, check=True).stdout.strip()
     # A module that only pins tools has no package of its own, and govulncheck
@@ -120,7 +205,12 @@ def govulncheck(_, module):
     if listed.returncode != 0:
         raise Failed(f"go list exited with {listed.returncode}")
     pattern = "./..." if listed.stdout.strip() else "tool"
-    run(os.path.join(found, "bin", "govulncheck"), pattern, cwd=module)
+    tool = os.path.join(found, "bin", "govulncheck")
+    accepted = accepted_findings(module)
+    if accepted:
+        judge(tool, pattern, module, accepted)
+    else:
+        run(tool, pattern, cwd=module)
 
 
 def go_service(_, service):

@@ -138,21 +138,19 @@ scan-terraform: ## Trivy misconfig scan of each Terraform root separately.
 	done
 
 .PHONY: scan-go
-scan-go: ## govulncheck across every Go module under full-guide/examples/.
+scan-go: ## govulncheck across every Go module under full-guide/examples/ (GO_MODULES=dir ...).
 # Modules are discovered, not listed. The previous version walked a hardcoded
 # service list under bookstore-platform/app/ only, so the canonical
 # examples/bookstore/ tree was never scanned locally either — the same blind
 # spot the CI job had. Discovery keeps `make scan-go` honest as services move
-# or get added, and keeps it equivalent to the CI job it stands in for.
-	@command -v govulncheck >/dev/null || (echo "govulncheck not found; go install golang.org/x/vuln/cmd/govulncheck@v1.9.0 (the version CI pins)" && exit 1)
-	@rc=0; \
-	for dir in $$(find full-guide/examples -name go.mod \
-	              -not -path '*/vendor/*' -not -path '*/.terraform/*' \
-	              -exec dirname {} \; | sort); do \
-		echo "== $$dir =="; \
-		(cd "$$dir" && govulncheck ./...) || rc=1; \
-	done; \
-	exit $$rc
+# or get added, and keeps it equivalent to the CI job it stands in for. The
+# scan itself is the CI job's own function (ci_run.py), so a finding that the
+# registry accepts, or no longer should, is judged the same way here.
+	@test -x "$$(go env GOPATH)/bin/govulncheck" || (echo "govulncheck not found in GOPATH/bin; go install golang.org/x/vuln/cmd/govulncheck@v1.9.0 (the version CI pins)" && exit 1)
+	@ITEMS="$$(printf '%s\n' $(GO_MODULES) | $(PY) -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')" \
+		$(PY) .github/scripts/ci_run.py govulncheck
+
+GO_MODULES = $(shell find full-guide/examples -name go.mod -not -path '*/vendor/*' -not -path '*/.terraform/*' -exec dirname {} \; | sort)
 
 ##@ Gates
 
