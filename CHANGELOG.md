@@ -1003,6 +1003,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   validated with 10.9.8 (ADR 0003, update of 2026-12-25). Labels keep their
   line breaks again, and the branch titles, lifelines and arrowheads of
   sequence diagrams follow the theme in light and dark.
+- The guide's address is <https://k8s-guide.basit.engineer/>. The old GitHub
+  Pages address redirects there. `site_url` and the documents that name the
+  address follow, which mends the sitemap and the styling of the "not found"
+  page on the new domain. `make serve` is now the documented local preview.
 - The site has a warm, low-glare look in light and dark, in
   `full-guide/stylesheets/paper-theme.css`: cream and charcoal pages instead of
   white and blue-black, a quiet header, heavier headings, quotes drawn as

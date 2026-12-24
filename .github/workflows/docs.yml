@@ -152,7 +152,7 @@ jobs:
               ``,
               `**The site does not redeploy while this is failing.** \`deploy\``,
               `is \`needs: build\`, so a red build silently freezes`,
-              `https://abd-ulbasit.github.io/bookstore-kubernetes-guide/ at whatever`,
+              `https://k8s-guide.basit.engineer/ at whatever`,
               `was last published — it does not serve a stale-but-warned page, it`,
               `just stops updating.`,
               ``,

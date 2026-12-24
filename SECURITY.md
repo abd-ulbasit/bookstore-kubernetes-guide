@@ -3,7 +3,7 @@
 ## Supported versions
 
 This project's "released" surface is the live site
-<https://abd-ulbasit.github.io/bookstore-kubernetes-guide/> built from
+<https://k8s-guide.basit.engineer/> built from
 `main`. Older versions of chapters are not separately supported — content
 issues are always fixed against `main`.
 
