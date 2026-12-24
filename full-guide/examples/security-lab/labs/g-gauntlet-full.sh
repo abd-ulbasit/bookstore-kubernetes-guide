@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Appendix G gauntlet, the whole-pack smoke test: "setup core" or "setup gpu"
 # with no scenario numbers, then two blind rounds. Tier A (kind). The wrappers
-# g-gauntlet-full-core.sh and g-gauntlet-full-gpu.sh run it for one pack each,
-# so that each stays under 40 minutes on a runner. Its output is not joined into
+# g-gauntlet-full-core.sh, g-gauntlet-full-gpu.sh and g-gauntlet-full-app.sh run
+# it for one pack each, so that each stays within a runner job's hour. Its output is not joined into
 # ap-G.txt; it exists to show that the default set-up
 # of a pack (every scenario of the pack in one cluster) works.
 #
 # What it shows. The recording scripts of the packs set up only a few scenarios
 # at a time. A reader who has finished the path plays the whole pack blind, so
 # this script does what that reader does. For the core pack (scenarios 1 to 24
-# in one cluster with a 32 MiB etcd quota) or the gpu pack (25 to 31 together,
-# G_FULL_PACK=gpu) it runs "setup PACK" with no numbers, lists the scenarios, plays two
+# in one cluster with a 32 MiB etcd quota), the gpu pack (25 to 31 together,
+# G_FULL_PACK=gpu) or the app pack (41 to 46, one service under load) it runs "setup PACK" with no numbers, lists the scenarios, plays two
 # blind rounds (inject, a check that must say "not fixed", a reset that must end
 # in "known-good: ok", with no fix in between), then injects, checks and resets
 # every scenario of the pack in turn in that one cluster, and tears the cluster
@@ -57,6 +57,10 @@ export G_HOME; G_HOME=$(mktemp -d "$HOME/.g-gauntlet-rec.XXXXXX") || exit 2
 trap 'bash "$H" teardown >/dev/null 2>&1; rm -rf "$G_HOME"' EXIT
 g_env
 FAILS=0
+# Seconds after which no further round starts, and after which a running inject
+# is snapshotted.
+BUDGET=${G_FULL_BUDGET:-2100}
+SLOW=${G_FULL_SLOW:-150}
 
 # h ARGS...: print and run one harness command, print its exit code and a blank line.
 h() { printf '$ g-gauntlet.sh %s\n' "$*"; bash "$H" "$@" 2>&1; local rc=$?; echo "(exit $rc)"; echo; return $rc; }
@@ -76,6 +80,12 @@ blind_round() {
 
 # sweep_snapshot N: the state that explains an inject that does not finish.
 sweep_snapshot() {
+  if [ "${G_FULL_PACK:-core}" = app ]; then
+    kubectl -n g-app get pods 2>&1
+    kubectl -n g-mon exec deploy/prometheus -- promtool query instant http://127.0.0.1:9090 ALERTS 2>&1
+    kubectl -n g-app logs deploy/orders --since=1m 2>&1 | grep -o '"error_class":"[a-z_]*"' | sort | uniq -c
+    return
+  fi
   local ns; ns=$(printf 'g-s%02d' "$1")
   kubectl get node "$G_NODE_WK" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {end}{"\n"}{.spec.taints}{"\n"}'
   kubectl -n "$ns" get pods -o wide 2>&1 | head -n 8
@@ -92,10 +102,10 @@ sweep() {
   local nn n t i c r out snap
   echo "## every scenario of the pack in turn: inject, check (expected: 1), reset"
   for nn in $(bash "$H" list | awk '{print $1}'); do
-    if [ "$SECONDS" -gt 2100 ]; then echo "skipped: scenario $((10#$nn)) and the rest (time budget)"; FAILS=$((FAILS+1)); break; fi
+    if [ "$SECONDS" -gt "$BUDGET" ]; then echo "skipped: scenario $((10#$nn)) and the rest (time budget)"; FAILS=$((FAILS+1)); break; fi
     n=$((10#$nn)); t=$SECONDS
-    # An inject that takes more than 150 s is about to fail: take a snapshot before the harness resets.
-    ( sleep 150; echo "snapshot of the cluster while inject $n is still running (150 s in):"; sweep_snapshot "$n" ) > "$G_HOME/snapshot-$n.txt" 2>&1 &
+    # An inject that takes more than $SLOW s is about to fail: take a snapshot before the harness resets.
+    ( sleep "$SLOW"; echo "snapshot of the cluster while inject $n is still running ($SLOW s in):"; sweep_snapshot "$n" ) > "$G_HOME/snapshot-$n.txt" 2>&1 &
     snap=$!
     out=$(bash "$H" inject "$n" 2>&1); i=$?
     if kill -0 "$snap" 2>/dev/null; then pkill -P "$snap" 2>/dev/null; kill "$snap" 2>/dev/null; else cat "$G_HOME/snapshot-$n.txt" 2>/dev/null; fi
@@ -106,8 +116,10 @@ sweep() {
       kubectl get pods -A --no-headers | grep -v ' Running \| Completed ' | head -n 10
       docker exec "$G_NODE_WK" journalctl -u kubelet --no-pager -n 12 2>&1 | cut -c1-240
     fi
-    bash "$H" check "$n" >/dev/null 2>&1; c=$?
-    bash "$H" reset >/dev/null 2>&1; r=$?
+    out=$(bash "$H" check "$n" 2>&1); c=$?
+    [ "$c" -eq 1 ] || printf '%s\n' "$out" | tail -n 12
+    out=$(bash "$H" reset 2>&1); r=$?
+    [ "$r" -eq 0 ] || printf '%s\n' "$out" | tail -n 25
     printf 'scenario %s: inject exit %s, check exit %s (expected 1), reset exit %s, %ss\n' "$n" "$i" "$c" "$r" "$((SECONDS-t))"
     [ "$i" -eq 0 ] && [ "$c" -eq 1 ] && [ "$r" -eq 0 ] || { echo "FAILED: scenario $n"; FAILS=$((FAILS+1)); }
   done
@@ -117,7 +129,7 @@ sweep() {
 # whole_pack PACK: set up with no numbers, list, two blind rounds, tear down.
 whole_pack() {
   local pack=$1 rc
-  if [ "$SECONDS" -gt 2100 ]; then echo "skipped: the $pack pack (time budget)"; FAILS=$((FAILS+1)); return; fi
+  if [ "$SECONDS" -gt "$BUDGET" ]; then echo "skipped: the $pack pack (time budget)"; FAILS=$((FAILS+1)); return; fi
   echo "## the $pack pack: set up with no scenario numbers (every scenario of the pack in one cluster)"
   g_timer_start
   printf '$ g-gauntlet.sh setup %s\n' "$pack"
@@ -152,8 +164,8 @@ awk '/MemTotal/ {printf "%.0f GiB of memory\n", $2/1048576}' /proc/meminfo
 docker version --format 'Docker {{.Server.Version}}'
 CMD
 
-# One pack per script, so that each stays under 40 minutes on a runner: the wrappers
-# g-gauntlet-full-core.sh and g-gauntlet-full-gpu.sh set G_FULL_PACK.
+# One pack per script, so that each stays within a runner job's hour: the wrappers
+# g-gauntlet-full-core.sh, -gpu.sh and -app.sh set G_FULL_PACK.
 whole_pack "${G_FULL_PACK:-core}"
 
 echo "checks failed: $FAILS"
