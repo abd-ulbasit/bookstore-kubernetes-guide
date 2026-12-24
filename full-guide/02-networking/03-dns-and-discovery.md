@@ -253,13 +253,14 @@ pod/dns-probe condition met
 The catalog Service implies catalog's DB target is the **headless postgres**
 name and storefront's API target is the **catalog** name, with no code and no
 registration. Ask the probe for them. `catalog` and `orders` are distroless and
-have no `nslookup`, so do not exec into them.
+have no `nslookup`, so do not exec into them. Each name ends with a dot, so the
+resolver asks for exactly that name:
 
 ```sh
-kubectl -n bookstore exec dns-probe -- nslookup catalog.bookstore.svc.cluster.local
-kubectl -n bookstore exec dns-probe -- nslookup postgres.bookstore.svc.cluster.local
-kubectl -n bookstore exec dns-probe -- nslookup postgres-0.postgres.bookstore.svc.cluster.local
-kubectl -n bookstore exec dns-probe -- nslookup -type=SRV _http._tcp.catalog.bookstore.svc.cluster.local
+kubectl -n bookstore exec dns-probe -- nslookup catalog.bookstore.svc.cluster.local.
+kubectl -n bookstore exec dns-probe -- nslookup postgres.bookstore.svc.cluster.local.
+kubectl -n bookstore exec dns-probe -- nslookup postgres-0.postgres.bookstore.svc.cluster.local.
+kubectl -n bookstore exec dns-probe -- nslookup -type=SRV _http._tcp.catalog.bookstore.svc.cluster.local.
 ```
 
 <!-- gate: output -->
@@ -281,6 +282,13 @@ Ready Pods behind it. The headless `postgres` returns the Ready Pod IPs
 directly, with no virtual IP. `postgres-0.postgres` returns that ordinal's Pod
 alone. The SRV answer names port 80 and its target, so a caller learns the
 port from DNS.
+
+Without the dot, a name with fewer than five dots goes through the search list
+first (step 3). That list ends with the search domains of your host. On a
+GitHub-hosted runner, the host's domain answers every name with an empty reply,
+so the resolver stops there and `nslookup catalog.bookstore.svc.cluster.local`
+reports `No answer`. `curl` in an Alpine image could not resolve the same name
+there.
 
 ### 2. Short names, the search list and a second namespace
 
@@ -335,13 +343,14 @@ Name:	catalog.p02-bookstore.svc.cluster.local
 Address: 10.96.185.51
 ```
 
-Inside `bookstore`, `catalog` expands to `catalog.bookstore.svc.cluster.local`.
-From the other namespace the same short name finds no Service. The search list
-there does not reach `bookstore`, so CoreDNS does not own the name, and its
-`forward` plugin sends it to the node's resolver. On the lab host that resolver
-answered SERVFAIL, and `kubectl exec` exited 1. Your host may answer NXDOMAIN
-instead. This failure is deliberate: it shows that a short name is scoped to
-its caller's namespace. The namespace-qualified form works from anywhere.
+Inside `bookstore`, `catalog` expands to
+`catalog.bookstore.svc.cluster.local`. From the other namespace the same short
+name finds no Service. The search list there does not reach `bookstore`, so
+CoreDNS does not own the name, and its `forward` plugin sends it to the node's
+resolver. On the lab host that resolver answered SERVFAIL, and `kubectl exec`
+exited 1. Your host may answer NXDOMAIN or nothing instead. This failure is
+deliberate: it shows that a short name is scoped to its caller's namespace.
+The namespace-qualified form works from anywhere.
 
 ### 3. See (and avoid) the ndots pitfall
 
@@ -392,9 +401,9 @@ should know. Run these from the other namespace. The last name is made up on
 purpose, and its NXDOMAIN is part of the result.
 
 ```sh
-kubectl -n dns-other exec dns-probe -- nslookup catalog.bookstore.svc.cluster.local
-kubectl -n dns-other exec dns-probe -- nslookup -type=SRV _http._tcp.catalog.bookstore.svc.cluster.local
-kubectl -n dns-other exec dns-probe -- nslookup billing-admin.bookstore.svc.cluster.local
+kubectl -n dns-other exec dns-probe -- nslookup catalog.bookstore.svc.cluster.local.
+kubectl -n dns-other exec dns-probe -- nslookup -type=SRV _http._tcp.catalog.bookstore.svc.cluster.local.
+kubectl -n dns-other exec dns-probe -- nslookup billing-admin.bookstore.svc.cluster.local.
 ```
 
 <!-- gate: output -->
@@ -417,7 +426,8 @@ can reach CoreDNS can always ask. Egress rules in
 on a CNI that enforces them.
 
 **Check your work.** From the repository root, `make lab-check CH=02.03` tells
-you which points of this lab are done and which are not yet. Run it before step 5, which removes the probes.
+you which points of this lab are done and which are not yet. Run it before
+step 5, which removes the probes.
 
 ### 5. Clean up
 

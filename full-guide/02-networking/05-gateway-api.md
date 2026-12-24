@@ -218,8 +218,11 @@ helm repo add traefik https://traefik.github.io/charts
 helm repo update traefik
 helm upgrade --install traefik traefik/traefik --version 42.2.0 \
   --namespace traefik --values traefik-values.yaml \
-  --values traefik-gateway-values.yaml
+  --values traefik-gateway-values.yaml --wait
 ```
+
+`--wait` returns when the new Traefik Pod is ready. The upgrade replaces the Pod,
+and a port-forward to the old one would end with it.
 
 The chart renders a GatewayClass named `traefik`. Read its `controllerName`,
 then check that the running controller accepts the class:

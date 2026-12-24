@@ -416,8 +416,8 @@ kubectl apply -f client.yaml
 kubectl wait --for=condition=Ready pod/client -n bookstore --timeout=120s
 kubectl get svc catalog -n bookstore -o jsonpath='{.spec.clusterIP}{"\n"}'
 kubectl get pods -n bookstore -l app=catalog -o custom-columns=NAME:.metadata.name,IP:.status.podIP
-kubectl exec -n bookstore client -- sh -c 'for i in 1 2 3 4 5 6; do curl -s http://catalog.bookstore.svc.cluster.local/books | head -c 60; echo; done'
-kubectl exec -n bookstore client -- curl -s http://catalog.bookstore.svc.cluster.local/healthz
+kubectl exec -n bookstore client -- sh -c 'for i in 1 2 3 4 5 6; do curl -s http://catalog.bookstore/books | head -c 60; echo; done'
+kubectl exec -n bookstore client -- curl -s http://catalog.bookstore/healthz
 ```
 
 <!-- gate: output -->
@@ -470,14 +470,14 @@ runs for a minute while the rollout replaces every catalog Pod, and it counts
 the HTTP status of each call:
 
 ```sh
-kubectl exec -n bookstore client -- sh -c 'for i in $(seq 1 60); do curl -s -o /dev/null -w "%{http_code}\n" http://catalog.bookstore.svc.cluster.local/healthz; sleep 1; done | sort | uniq -c' &
+kubectl exec -n bookstore client -- sh -c 'for i in $(seq 1 60); do curl -s -o /dev/null -w "%{http_code}\n" http://catalog.bookstore/healthz; sleep 1; done | sort | uniq -c' &
 kubectl rollout restart deploy/catalog -n bookstore
 kubectl rollout status deploy/catalog -n bookstore --timeout=240s
 wait
 kubectl get svc catalog -n bookstore -o jsonpath='{.spec.clusterIP}{"\n"}'
 kubectl get pods -n bookstore -l app=catalog -o custom-columns=NAME:.metadata.name,IP:.status.podIP
 kubectl get endpointslices -n bookstore -l kubernetes.io/service-name=catalog -o wide
-kubectl exec -n bookstore client -- curl -s http://catalog.bookstore.svc.cluster.local/healthz
+kubectl exec -n bookstore client -- curl -s http://catalog.bookstore/healthz
 ```
 
 <!-- gate: output -->
@@ -523,8 +523,11 @@ Pods, and the client's call by name never failed. The client is the proof that
 a Service name is the stable thing to depend on, and a Pod IP is not.
 
 The lab names differ from the commands above in one place: the namespace was
-`p02-finish-svc`, so the DNS name in the commands read
-`catalog.p02-finish-svc.svc.cluster.local` there.
+`p02-finish-svc`, and the commands called the Service by its full name there,
+`catalog.p02-finish-svc.svc.cluster.local`. The commands above use
+`catalog.bookstore`, because the full name without a dot at its end fails on
+some hosts. [02.03](03-dns-and-discovery.md#1-every-service-already-has-a-record)
+shows why.
 
 ### 4. Headless is different: recall postgres
 

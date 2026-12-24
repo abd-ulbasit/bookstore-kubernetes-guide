@@ -755,6 +755,7 @@ Apply the file and wait for the Pods:
 
 ```bash
 kubectl apply -f app.yaml | sed -E 's/ (created|configured)$//' | sort | tr '\n' ' '; echo
+kubectl -n p02-07-app wait --for=condition=Available deploy --all --timeout=180s
 ```
 
 <!-- gate: output -->
@@ -780,11 +781,9 @@ web-56cbdc45ff-ttwgd        true    p02-07-i-worker          10.244.1.3
 ```
 
 The commands from here on use the variables of the lab header. The script sets
-them as it goes. To follow by hand, wait for the Pods and set them in your
-shell:
+them as it goes. To follow by hand, set them in your shell:
 
 ```bash
-kubectl -n p02-07-app wait --for=condition=Available deploy --all --timeout=180s
 NETSHOOT=nicolaka/netshoot@sha256:b09d9b21381f47a79b3cbcb30da25266dc17186ea00ae65e99fdc51396f48e70   # v0.16
 WK=p02-07-i-worker
 CP=p02-07-i-control-plane

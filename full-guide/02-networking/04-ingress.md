@@ -775,10 +775,12 @@ from matching it.
 Last, the portable Ingress without the Middleware. **Deliberate action:**
 apply the tree's `50-ingress.yaml` over the Traefik form. It names the same
 Ingress, so Kubernetes reports `configured`, and it removes the annotation.
-Then repeat the catalog request:
+Then repeat the catalog request. Traefik loads a change a moment after the
+apply, so the command waits first; without the wait you see the old answer:
 
 ```sh
 kubectl apply -f examples/bookstore/raw-manifests/50-ingress.yaml
+sleep 5
 curl -s --cacert tls.crt --resolve bookstore.localdev.me:8443:127.0.0.1 -w "\n%{http_code}\n" https://bookstore.localdev.me:8443/api/books
 ```
 
@@ -799,6 +801,7 @@ back:
 
 ```sh
 kubectl apply -f 50-ingress-traefik.yaml
+sleep 5
 curl -s --cacert tls.crt --resolve bookstore.localdev.me:8443:127.0.0.1 -w "\n%{http_code}\n" https://bookstore.localdev.me:8443/api/books
 ```
 
@@ -828,7 +831,8 @@ entrypoint:
 
 ```sh
 kubectl -n traefik port-forward svc/traefik 8080:80 &
-curl -sI --resolve bookstore.localdev.me:8080:127.0.0.1 http://bookstore.localdev.me:8080/ | head -3
+curl -sI --retry 10 --retry-connrefused --retry-delay 1 \
+  --resolve bookstore.localdev.me:8080:127.0.0.1 http://bookstore.localdev.me:8080/ | head -3
 kill %1
 ```
 
@@ -837,6 +841,9 @@ kill %1
 HTTP/1.1 308 Permanent Redirect
 Location: https://bookstore.localdev.me/
 ```
+
+`curl -I` sends a HEAD request, and Traefik answers it with 308. A GET, which is
+what a browser sends, gets 301 with the same `Location`.
 
 **Check your work.** From the repository root, `make lab-check CH=02.04` tells
 you which points of this lab are done and which are not yet.
