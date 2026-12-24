@@ -81,7 +81,7 @@ Three consequences follow.
 | A second scheduler holds `pods/binding` cluster-wide | A role with only what its profile needs | [05.01](../05-security/01-authn-authz-rbac.md) |
 | Anyone who creates a Pod may name any scheduler | A ValidatingAdmissionPolicy limits `gpu-*` to one namespace | [05.07][p-0507] |
 | Plugin code runs inside the scheduler process | Review it, pin every module, ship a separate binary | [05.03](../05-security/03-supply-chain.md) |
-| A Pod skips the plugin's Filter by using another scheduler or `nodeName` | Do not treat a Filter as enforcement; taint or use admission | [04.02](02-affinity-taints-topology.md) |
+| A Pod skips the plugin's Filter by using another scheduler or `nodeName` | Do not treat a Filter as enforcement; `NoExecute` taint, and admission that refuses `nodeName` | [04.01](01-scheduler-and-nodes.md#5-nodename-skips-the-schedulers-taint-check) |
 | A node labels itself as burnt in | Use a label prefix that kubelets may not set | [05.06](../05-security/06-control-plane-and-node-hardening.md) |
 | Two schedulers fill the same node | One scheduler with profiles, or separate node pools | this chapter, step 7 |
 
@@ -89,7 +89,11 @@ The fourth and fifth rows matter most for this plugin. Its burn-in rule runs
 only for Pods that name `gpu-scheduler`. A Pod that names the default
 scheduler, or sets `spec.nodeName`, never meets it (the lab itself uses
 `nodeName` to place a resident Pod). Treat the Filter as placement logic. To
-keep work off an untested node, taint the node until the test passes.
+keep work off an untested node, taint it `NoExecute` until the test passes: a
+`NoSchedule` taint does not stop a Pod that sets `nodeName`
+([chapter 04.01](01-scheduler-and-nodes.md#5-nodename-skips-the-schedulers-taint-check)).
+Also refuse `nodeName` in tenant namespaces by admission
+([04.01 step 6](01-scheduler-and-nodes.md#6-refuse-nodename-in-a-sensitive-namespace)).
 
 The lab's label is `gpu.bookstore.example/burn-in`. The NodeRestriction
 admission plugin reserves the `node-restriction.kubernetes.io/` prefix so that
@@ -170,7 +174,10 @@ packages as libraries is not supported ([README][k8s-readme]). In practice:
   on `PodGroupSchedulingFunc` (#143796), a `klog.Logger` on
   `NominatedPodsForNode` (#142118), and `PlacementFeasible` exposed as an
   extension point (#141314) ([CHANGELOG 1.38][cl138]). None of them is in
-  Filter, PreScore or Score. This module was not compiled against 1.38, so
+  Filter, PreScore or Score. One behaviour change does reach a plugin like
+  this one: with in-place resize preemption, on by default in 1.38, custom
+  plugins are skipped when the scheduler evaluates a deferred resize unless
+  they implement `RelevancePlugin` ([CHANGELOG 1.38][cl138]). This module was not compiled against 1.38, so
   treat that as a reading of the changelog, not a test result.
 
 Part of the surface is published properly. `k8s.io/kube-scheduler` carries
@@ -300,8 +307,9 @@ func (*Plugin) NormalizeScore(_ context.Context, _ fwk.CycleState, _ *v1.Pod, sc
 
 ### Testing it
 
-There are two layers of unit test. Table tests call `Filter` and `cost`
-directly, and take the queueing hint from `EventsToRegister`. One test builds
+There are two layers of unit test. Table tests call `Filter`, or
+`PreScore`, `Score` and `NormalizeScore`, directly, and take the queueing hint
+from `EventsToRegister`. One test builds
 a real framework with the helpers in
 `k8s.io/kubernetes/pkg/scheduler/testing/framework`, so PreScore, Score,
 NormalizeScore and the weight run as the scheduler runs them:
@@ -388,9 +396,12 @@ The node containers used 840 MiB (the first cluster) and about 613 MiB (the
 second), and the host's memory pressure averages read 0.00. The clusters run
 etcd with `unsafe-no-fsync`, which is for disposable clusters only.
 
-The lab applies **no NetworkPolicy**. In a real cluster, give the scheduler's
-namespace a default deny and allow egress to the API server only
-([chapter 02.06](../02-networking/06-network-policies.md)).
+**No NetworkPolicy.** The baseline asks for a default deny and explicit
+allows. This lab applies none: the fake Pods run no process, the KWOK
+controller and the second scheduler reach only the API server, and both
+clusters are thrown away. On a cluster you keep, add a default deny to
+`p04-05-sched`, `p04-05-kwok` and `p04-05-gpu`, with egress to the API server
+for the first two ([chapter 02.06](../02-networking/06-network-policies.md)).
 
 What did not work the first time, in rehearsal runs that are not in the
 transcript:
@@ -788,7 +799,13 @@ validatingadmissionpolicybinding.admissionregistration.k8s.io/p04-05-gpu-schedul
 ```
 
 The lab also adds one argument, `--vmodule=schedule_one=10`, so that step 5
-can read scores from the log. It then makes a fake node and one Pod. The
+can read scores from the log:
+
+```bash
+kubectl -n p04-05-sched patch deploy gpu-scheduler --type=json -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--vmodule=schedule_one=10"}]'
+```
+
+It then makes a fake node and one Pod. The
 script generates both, and here they are in full:
 
 ```yaml
@@ -1430,9 +1447,9 @@ scheduler keeps its own view of what is used and learns of the other's binding
 only from a watch event, after the fact. The API server does not check node
 capacity on a binding.
 
-Three trials are not a frequency. An earlier recording of this step, not kept
-in the repository, showed no over-commit in three trials. Take from it that
-the race can happen, not how often. KWOK has no kubelet, so the extra Pod
+Three trials are not a frequency. Other recordings of this step, not kept
+in the repository, showed one over-commit in three trials or none. Take from it
+that the race can happen, not how often. KWOK has no kubelet, so the extra Pod
 stayed bound. On a real node the kubelet rejects a Pod that no longer fits,
 with a reason such as `OutOfcpu` or `OutOf<resource>`
 ([predicate.go][kubelet-pred]).
@@ -1592,7 +1609,10 @@ Read an object back after applying it.
 
 Built-in gang scheduling on 1.37 needs two switches: the `GenericWorkload`
 feature gate and the `scheduling.k8s.io/v1beta1` API group
-([1.37 gang scheduling][gang137]). The second cluster starts with the gate
+([1.37 gang scheduling][gang137]). Set the gate on `kube-apiserver`,
+`kube-controller-manager` and `kube-scheduler`, and the API group on
+`kube-apiserver` ([1.38 post][was-blog] lists the components; kind's
+`featureGates` sets all of them). The second cluster starts with the gate
 only, and the lab waits 90 s before looking:
 
 ```bash
@@ -1782,6 +1802,10 @@ Gang `a` has 6 of 6 and gang `b` 0 of 6. `b` holds no GPU while it waits, and
 both the PodGroup and its Pods say why. Delete gang `a`, as if its job had
 finished:
 
+```bash
+kubectl -n p04-05-gpu delete pod -l app=a
+```
+
 <!-- gate: output -->
 ```text
 gang b complete 16 s after gang a was deleted
@@ -1886,17 +1910,18 @@ and Volcano is compared in 12.03.
   wait, and the default scheduler does not take them over.
 - **Review plugin code as control-plane code.** A panic or a slow Filter
   affects every Pod that names the scheduler.
-- **Packing on a large pool.** From 100 nodes up, the scheduler scores only a
+- **Packing on a large pool.** Above 100 nodes, the scheduler may stop at a
   sample of the feasible nodes, so the best-packed node may not be in it. Set
   `percentageOfNodesToScore: 100` on the profile and measure the cost
   ([11.09][p-1109]). The lab's fleets were too small to show it.
-- **For gangs**, turn on the gate and the API group together, check that the
-  field survives on a read-back, and keep quota in Kueue.
+- **For gangs**, turn on the gate (on all three of `kube-apiserver`,
+  `kube-controller-manager` and `kube-scheduler`) and the API group together,
+  check that the field survives on a read-back, and keep quota in Kueue.
 
 ## Cited, not run
 
 - Anything on Kubernetes 1.38: no kind node image for it was published
-  ([1.38 post][was-blog], [CHANGELOG 1.38][cl138]).
+  ([kind v0.33.0][kind-rel]).
 - Compiling the module against `k8s.io/kubernetes` 1.38: the interface changes
   are quoted from the [changelog][cl138].
 - A kubelet rejecting an over-committed Pod, since KWOK has no kubelet
@@ -1966,7 +1991,8 @@ Plugin checklist:
    <details><summary>Show answer</summary>
 
    Yes. The Filter runs only in `gpu-scheduler`. The Pod can name the default
-   scheduler or set `spec.nodeName`. Taint the node until it passes, keep who
+   scheduler or set `spec.nodeName`. Taint it `NoExecute` until it passes,
+   deny `nodeName` by admission, keep who
    may tolerate that taint under admission control, and set the pass label
    under `node-restriction.kubernetes.io/` with `patch nodes` granted to very
    few identities.
