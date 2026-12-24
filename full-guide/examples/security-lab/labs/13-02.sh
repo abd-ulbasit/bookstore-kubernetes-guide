@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Lab 13.02: the chapter's hands-on on one kind cluster. Kueue and Crossplane are installed from
-# charts checked against a pinned SHA-256, the provider ClusterRole and the scope policy are tried
-# with dry runs as the provider's identity, and then the Composition brings a tenant up: its
+# charts checked against a pinned SHA-256, Crossplane's RBAC manager off and its RBAC written by
+# hand, the provider ClusterRole and the scope policy tried with dry runs as the provider's
+# identity, and then the Composition brings a tenant up. The run fails if the provider can read
+# a Secret, by can-i or by a real request with its own token. The tenant's
 # LocalQueue is kueue.x-k8s.io/v1beta2, a Job is admitted through it, a deleted NetworkPolicy comes
 # back, and deleting the tenant removes the namespace. It ends by showing what the API server says
 # to a v1beta1 manifest.
@@ -64,17 +66,9 @@ CMD
 
 echo '## step 3: the Crossplane namespace label and the chart pod template'
 cat > crossplane-values.yaml <<'EOF'
+rbacManager:
+  deploy: false
 securityContextCrossplane:
-  runAsNonRoot: true
-  runAsUser: 65532
-  runAsGroup: 65532
-  allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: true
-  capabilities:
-    drop: ["ALL"]
-  seccompProfile:
-    type: RuntimeDefault
-securityContextRBACManager:
   runAsNonRoot: true
   runAsUser: 65532
   runAsGroup: 65532
@@ -88,10 +82,6 @@ podSecurityContextCrossplane:
   runAsNonRoot: true
   seccompProfile:
     type: RuntimeDefault
-podSecurityContextRBACManager:
-  runAsNonRoot: true
-  seccompProfile:
-    type: RuntimeDefault
 EOF
 run <<'CMD'
 kubectl create namespace crossplane-system
@@ -100,16 +90,16 @@ helm template crossplane crossplane-2.4.3.tgz -n crossplane-system --show-only t
 kubectl apply --dry-run=server -f crossplane-deployment.yaml
 CMD
 
-echo '## step 4: the chart Deployments under restricted, with the values from section 1'
+echo '## step 4: the chart Deployment under restricted, with the values from section 1'
 run <<'CMD'
-helm template crossplane crossplane-2.4.3.tgz -n crossplane-values-check -f crossplane-values.yaml --show-only templates/deployment.yaml --show-only templates/rbac-manager-deployment.yaml > crossplane-deployments.yaml
+helm template crossplane crossplane-2.4.3.tgz -n crossplane-values-check -f crossplane-values.yaml --show-only templates/deployment.yaml > crossplane-deployments.yaml
 kubectl create namespace crossplane-values-check
 kubectl label namespace crossplane-values-check pod-security.kubernetes.io/enforce=restricted
 kubectl apply --dry-run=server -n crossplane-values-check -f crossplane-deployments.yaml
 kubectl delete namespace crossplane-values-check
 CMD
 
-echo '## step 5: Crossplane, provider-kubernetes and the pipeline function'
+echo '## step 5: Crossplane without its RBAC manager, the hand-written RBAC, the provider and the function'
 cat > provider.yaml <<'EOF'
 apiVersion: pkg.crossplane.io/v1beta1
 kind: DeploymentRuntimeConfig
@@ -141,6 +131,8 @@ spec:
 EOF
 run <<'CMD'
 helm install crossplane crossplane-2.4.3.tgz -n crossplane-system -f crossplane-values.yaml --wait --timeout 5m | grep -E '^(NAME|NAMESPACE|STATUS)'
+kubectl get deployment -n crossplane-system -o name
+kubectl apply -f examples/bookstore-platform/crossplane/crossplane-rbac.yaml
 kubectl apply -f provider.yaml
 kubectl wait --for=condition=Healthy provider/provider-kubernetes --timeout=300s
 kubectl apply -f function.yaml
@@ -188,24 +180,42 @@ kubectl apply -f clusterrole.yaml
 kubectl create rolebinding bookstore-tenant-admin -n bookstore-platform-acme-books --clusterrole=bookstore-platform-tenant-admin --group=oidc:tenant-acme-books-admins --dry-run=server --as="$PROV"
 CMD
 
-echo '## step 7: what the provider identity can reach directly'
+# FAIL unless the API server answers exactly "no" to get, list and watch on Secrets.
+no_secrets() { # IDENTITY SCOPE_LABEL KUBECTL_SCOPE_ARGS...
+  local who=$1 label=$2 verb ans; shift 2
+  for verb in get list watch; do
+    ans=$(kubectl auth can-i "$verb" secrets "$@" --as="$who" 2>/dev/null)
+    check "can-i $verb secrets $label answers no" test "$ans" = no
+  done
+}
+
+echo '## step 7: what the provider identity and Crossplane itself can reach'
 run <<'CMD'
 kubectl auth can-i create namespaces --as="$PROV"
 kubectl auth can-i create networkpolicies -n bookstore-platform-acme-books --as="$PROV"
 kubectl auth can-i get secrets -n bookstore-platform-acme-books --as="$PROV"
+kubectl auth can-i list secrets -n bookstore-platform-acme-books --as="$PROV"
+kubectl auth can-i watch secrets -n bookstore-platform-acme-books --as="$PROV"
+kubectl auth can-i get secrets -n kube-system --as="$PROV"
+kubectl auth can-i list secrets -n kube-system --as="$PROV"
+kubectl auth can-i watch secrets -n kube-system --as="$PROV"
+kubectl auth can-i get secrets -A --as="$PROV"
+kubectl auth can-i list secrets -A --as="$PROV"
+kubectl auth can-i watch secrets -A --as="$PROV"
 kubectl auth can-i create clusterrolebindings --as="$PROV"
 kubectl auth can-i '*' '*' --as="$PROV"
-kubectl auth can-i get secrets -n kube-system --as="$PROV"
-kubectl get clusterrolebinding -o custom-columns=NAME:.metadata.name,ROLE:.roleRef.name,SUBJECT:.subjects[*].name | grep -E '^NAME|provider-kubernetes'
-kubectl get clusterrole -o name | grep -E 'crossplane:provider:provider-kubernetes-.*:system$' | xargs kubectl describe | grep -E '^Name:|Resources|secrets|configmaps|leases|events'
+kubectl get clusterrolebinding -o custom-columns=NAME:.metadata.name,ROLE:.roleRef.name,SUBJECT:.subjects[*].name | grep -E '^NAME|crossplane|provider-kubernetes'
+kubectl get clusterrole -o name | grep crossplane
+kubectl auth can-i get secrets -A --as=system:serviceaccount:crossplane-system:crossplane
+kubectl describe clusterrole crossplane | grep -E '^Name:|Resources|secrets'
 CMD
-
 echo '## step 8: the provider scope policy'
 run <<'CMD'
 kubectl apply -f examples/bookstore-platform/crossplane/provider-scope-policy.yaml
 sleep 10
 kubectl create rolebinding bookstore-tenant-admin -n bookstore-platform-untenanted --clusterrole=bookstore-platform-tenant-admin --group=oidc:tenant-acme-books-admins --dry-run=server --as="$PROV"
 kubectl create rolebinding bookstore-tenant-admin -n bookstore-platform-acme-books --clusterrole=bookstore-platform-tenant-admin --group=oidc:tenant-acme-books-admins --dry-run=server --as="$PROV"
+kubectl create rolebinding self-grant -n bookstore-platform-acme-books --clusterrole=bookstore-platform-tenant-admin --serviceaccount=crossplane-system:provider-kubernetes --dry-run=server --as="$PROV"
 kubectl label namespace bookstore-platform-untenanted probe=1 --dry-run=server --as="$PROV"
 kubectl label namespace bookstore-platform-acme-books probe=1 --dry-run=server --as="$PROV"
 CMD
@@ -245,6 +255,50 @@ check "the XR is Ready" kubectl wait --for=condition=Ready bookstoretenant/acme-
 check "the LocalQueue is Active" kubectl wait -n $NS --for=condition=Active localqueue/tenant-ml --timeout=60s
 echo
 
+echo "## step 11b: real requests with the provider's own token"
+kubectl create secret generic probe-secret -n $NS --from-literal=k=v >/dev/null
+kubectl create secret generic probe-secret -n kube-system --from-literal=k=v >/dev/null
+# A kubeconfig that holds only the token: with --token on the admin kubeconfig, its client certificate would win.
+run <<'CMD'
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > ca.crt
+kubectl --kubeconfig=prov.kubeconfig config set-cluster lab --server="$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.server}')" --certificate-authority=ca.crt --embed-certs=true
+TOKEN=$(kubectl create token provider-kubernetes -n crossplane-system --duration=1h)
+kubectl --kubeconfig=prov.kubeconfig config set-credentials provider --token="$TOKEN"
+kubectl --kubeconfig=prov.kubeconfig config set-context provider --cluster=lab --user=provider
+kubectl --kubeconfig=prov.kubeconfig config use-context provider
+kubectl --kubeconfig=prov.kubeconfig auth whoami -o jsonpath='{.status.userInfo.username}{"\n"}'
+kubectl --kubeconfig=prov.kubeconfig get objects.kubernetes.crossplane.io -o name | wc -l
+kubectl --kubeconfig=prov.kubeconfig get secret probe-secret -n bookstore-platform-acme-books
+kubectl --kubeconfig=prov.kubeconfig get secrets -n bookstore-platform-acme-books
+kubectl --kubeconfig=prov.kubeconfig get --raw '/api/v1/namespaces/bookstore-platform-acme-books/secrets?watch=1&timeoutSeconds=5'
+kubectl --kubeconfig=prov.kubeconfig get secret probe-secret -n kube-system
+kubectl --kubeconfig=prov.kubeconfig get secrets -n kube-system
+kubectl --kubeconfig=prov.kubeconfig get --raw '/api/v1/namespaces/kube-system/secrets?watch=1&timeoutSeconds=5'
+kubectl --kubeconfig=prov.kubeconfig get secrets -A
+kubectl --kubeconfig=prov.kubeconfig get --raw '/api/v1/secrets?watch=1&timeoutSeconds=5'
+kubectl --kubeconfig=prov.kubeconfig create rolebinding self-grant -n bookstore-platform-acme-books --clusterrole=bookstore-platform-tenant-admin --serviceaccount=crossplane-system:provider-kubernetes
+CMD
+# A refusal counts only if the request fails and the API server says why.
+refused() { # WHY ARGS...
+  local why=$1 out; shift
+  out=$(kubectl --kubeconfig=prov.kubeconfig "$@" 2>&1) && return 1
+  case "$out" in *"$why"*) return 0 ;; *) return 1 ;; esac
+}
+whoami_is_provider() { [ "$(kubectl --kubeconfig=prov.kubeconfig auth whoami -o jsonpath='{.status.userInfo.username}')" = "$PROV" ]; }
+check "the token is the provider's" whoami_is_provider
+check "the token works for the provider's own kinds" kubectl --kubeconfig=prov.kubeconfig get objects.kubernetes.crossplane.io
+for n in $NS kube-system; do
+  check "get one Secret in $n is refused" refused Forbidden get secret probe-secret -n $n
+  check "list Secrets in $n is refused" refused Forbidden get secrets -n $n
+  check "watch Secrets in $n is refused" refused Forbidden get --raw "/api/v1/namespaces/$n/secrets?watch=1&timeoutSeconds=5"
+  no_secrets "$PROV" "in $n" -n $n
+done
+check "list Secrets cluster-wide is refused" refused Forbidden get secrets -A
+check "watch Secrets cluster-wide is refused" refused Forbidden get --raw "/api/v1/secrets?watch=1&timeoutSeconds=5"
+no_secrets "$PROV" "cluster-wide" -A
+check "binding tenant-admin to itself is refused" refused "only the tenant's own admin group" create rolebinding self-grant -n $NS --clusterrole=bookstore-platform-tenant-admin --serviceaccount=crossplane-system:provider-kubernetes
+echo
+
 echo '## step 12: a Job in the tenant namespace is admitted through that LocalQueue'
 cat > tenant-job.yaml <<YAML
 apiVersion: batch/v1
@@ -282,6 +336,9 @@ kubectl apply -f tenant-job.yaml
 kubectl wait -n bookstore-platform-acme-books --for=condition=Complete job/queue-probe --timeout=180s
 kubectl get workloads -n bookstore-platform-acme-books -o custom-columns='QUEUE:.spec.queueName,CLUSTERQUEUE:.status.admission.clusterQueue,ADMITTED:.status.conditions[?(@.type=="Admitted")].status'
 kubectl logs -n bookstore-platform-acme-books job/queue-probe
+CMD
+check "the Job completed" kubectl wait -n $NS --for=condition=Complete job/queue-probe --timeout=1s
+run <<'CMD'
 kubectl delete job queue-probe -n bookstore-platform-acme-books
 CMD
 
@@ -298,6 +355,22 @@ echo "default-deny present again after $((SECONDS - t0)) seconds (polled every 5
 run <<'CMD'
 kubectl get networkpolicy -n bookstore-platform-acme-books
 CMD
+check "the deleted NetworkPolicy is back" kubectl get networkpolicy default-deny -n $NS
+
+echo '## step 13b: did either controller hit a refusal?'
+# Forbidden lines in the two controllers' logs, then restarts of every Crossplane pod.
+run <<'CMD'
+kubectl logs -n crossplane-system deployment/crossplane --all-containers | grep -ci forbidden
+kubectl logs -n crossplane-system -l pkg.crossplane.io/provider=provider-kubernetes --tail=-1 | grep -ci forbidden
+kubectl get pods -n crossplane-system -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount
+CMD
+kubectl logs -n crossplane-system deployment/crossplane --all-containers > xp.log 2>&1
+check "Crossplane's log was read" test -s xp.log
+kubectl logs -n crossplane-system -l pkg.crossplane.io/provider=provider-kubernetes --tail=-1 > prov.log 2>&1
+check "the provider's log was read" test -s prov.log
+none_forbidden() { ! grep -i forbidden xp.log prov.log; }
+check "no refusal in either log" none_forbidden
+echo
 
 echo '## step 14: delete the tenant'
 run <<'CMD'
@@ -305,6 +378,15 @@ kubectl delete bookstoretenant acme-books
 kubectl wait --for=delete namespace/bookstore-platform-acme-books --timeout=900s
 kubectl get ns bookstore-platform-acme-books
 CMD
+ns_gone() { [ -z "$(kubectl get ns $NS --ignore-not-found -o name)" ]; }
+check "the tenant namespace is gone" ns_gone
+
+echo '## step 14b: remove the XRD, which deletes its XRs as Crossplane'
+run <<'CMD'
+kubectl delete compositeresourcedefinition bookstoretenants.platform.bookstore.example.com --timeout=180s
+CMD
+xrd_gone() { [ -z "$(kubectl get crd bookstoretenants.platform.bookstore.example.com --ignore-not-found -o name)" ]; }
+check "the XRD and its CRD are gone" xrd_gone
 
 echo '## step 15: deliberate checks, the old API version and the old field name'
 sed -e 's#kueue.x-k8s.io/v1beta2#kueue.x-k8s.io/v1beta1#' -e 's/^  cohortName:/  cohort:/' examples/bookstore-platform/platform-base/03-kueue-clusterqueue.yaml > old-v1beta1.yaml

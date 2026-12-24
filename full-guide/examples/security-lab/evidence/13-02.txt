@@ -1,7 +1,7 @@
 # Runner recording for 13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51670429608 (attempt 1)
-# Commit: 8e9cbb7eb77ac89155cfce9f23619111bd23f3a2
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51684556671 (attempt 1)
+# Commit: b55192b8f4f40fdfae323ce70bb72d87ab315eff
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -36,7 +36,7 @@ NAMESPACE: kueue-system
 STATUS: deployed
 $ kubectl get pods -n kueue-system -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image
 NAME                                        READY   IMAGE
-kueue-controller-manager-5d78cbc698-tpzxs   true    registry.k8s.io/kueue/kueue:v0.21.2@sha256:7df5b566a921c7ce1be9cc8813c424ea829f0cd9504d3a01d3e07d9cc7ee0d3d
+kueue-controller-manager-5d78cbc698-h2cwk   true    registry.k8s.io/kueue/kueue:v0.21.2@sha256:7df5b566a921c7ce1be9cc8813c424ea829f0cd9504d3a01d3e07d9cc7ee0d3d
 $ kubectl get crd clusterqueues.kueue.x-k8s.io localqueues.kueue.x-k8s.io resourceflavors.kueue.x-k8s.io -o jsonpath='{range .items[*]}{.metadata.name}{range .spec.versions[*]} {.name} served={.served} storage={.storage}{end}{"\n"}{end}'
 clusterqueues.kueue.x-k8s.io v1beta2 served=true storage=true
 localqueues.kueue.x-k8s.io v1beta2 served=true storage=true
@@ -59,23 +59,29 @@ $ kubectl apply --dry-run=server -f crossplane-deployment.yaml
 Warning: would violate PodSecurity "restricted:latest": unrestricted capabilities (containers "crossplane-init", "crossplane" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or containers "crossplane-init", "crossplane" must set securityContext.runAsNonRoot=true), seccompProfile (pod or containers "crossplane-init", "crossplane" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 deployment.apps/crossplane created (server dry run)
 
-## step 4: the chart Deployments under restricted, with the values from section 1
-$ helm template crossplane crossplane-2.4.3.tgz -n crossplane-values-check -f crossplane-values.yaml --show-only templates/deployment.yaml --show-only templates/rbac-manager-deployment.yaml > crossplane-deployments.yaml
+## step 4: the chart Deployment under restricted, with the values from section 1
+$ helm template crossplane crossplane-2.4.3.tgz -n crossplane-values-check -f crossplane-values.yaml --show-only templates/deployment.yaml > crossplane-deployments.yaml
 $ kubectl create namespace crossplane-values-check
 namespace/crossplane-values-check created
 $ kubectl label namespace crossplane-values-check pod-security.kubernetes.io/enforce=restricted
 namespace/crossplane-values-check labeled
 $ kubectl apply --dry-run=server -n crossplane-values-check -f crossplane-deployments.yaml
 deployment.apps/crossplane created (server dry run)
-deployment.apps/crossplane-rbac-manager created (server dry run)
 $ kubectl delete namespace crossplane-values-check
 namespace "crossplane-values-check" deleted
 
-## step 5: Crossplane, provider-kubernetes and the pipeline function
+## step 5: Crossplane without its RBAC manager, the hand-written RBAC, the provider and the function
 $ helm install crossplane crossplane-2.4.3.tgz -n crossplane-system -f crossplane-values.yaml --wait --timeout 5m | grep -E '^(NAME|NAMESPACE|STATUS)'
 NAME: crossplane
 NAMESPACE: crossplane-system
 STATUS: deployed
+$ kubectl get deployment -n crossplane-system -o name
+deployment.apps/crossplane
+$ kubectl apply -f examples/bookstore-platform/crossplane/crossplane-rbac.yaml
+clusterrole.rbac.authorization.k8s.io/bookstore-platform-crossplane-tenants created
+clusterrolebinding.rbac.authorization.k8s.io/bookstore-platform-crossplane-tenants created
+clusterrole.rbac.authorization.k8s.io/bookstore-platform-provider-runtime created
+clusterrolebinding.rbac.authorization.k8s.io/bookstore-platform-provider-runtime created
 $ kubectl apply -f provider.yaml
 deploymentruntimeconfig.pkg.crossplane.io/provider-kubernetes created
 provider.pkg.crossplane.io/provider-kubernetes created
@@ -107,8 +113,11 @@ $ kubectl create clusterrolebinding bookstore-platform-provider-kubernetes --clu
 clusterrolebinding.rbac.authorization.k8s.io/bookstore-platform-provider-kubernetes created
 $ kubectl create rolebinding bookstore-tenant-admin -n bookstore-platform-acme-books --clusterrole=bookstore-platform-tenant-admin --group=oidc:tenant-acme-books-admins --dry-run=server --as="$PROV"
 error: failed to create rolebinding: rolebindings.rbac.authorization.k8s.io "bookstore-tenant-admin" is forbidden: user "system:serviceaccount:crossplane-system:provider-kubernetes" (groups=["system:serviceaccounts" "system:serviceaccounts:crossplane-system" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:[""], Resources:["configmaps"], Verbs:["get" "list" "watch" "create" "update" "patch" "delete" "deletecollection"]}
+{APIGroups:[""], Resources:["events"], Verbs:["get" "list" "watch" "delete" "deletecollection"]}
 {APIGroups:[""], Resources:["persistentvolumeclaims"], Verbs:["get" "list" "watch" "create" "update" "patch" "delete" "deletecollection"]}
 {APIGroups:[""], Resources:["pods"], Verbs:["get" "list" "watch" "create" "update" "patch" "delete" "deletecollection"]}
+{APIGroups:[""], Resources:["secrets"], Verbs:["get" "list" "watch"]}
 {APIGroups:[""], Resources:["serviceaccounts"], Verbs:["get" "list" "watch" "create" "update" "patch" "delete" "deletecollection"]}
 {APIGroups:[""], Resources:["services"], Verbs:["get" "list" "watch" "create" "update" "patch" "delete" "deletecollection"]}
 {APIGroups:["apps"], Resources:["daemonsets"], Verbs:["get" "list" "watch" "create" "update" "patch" "delete" "deletecollection"]}
@@ -125,7 +134,7 @@ clusterrole.rbac.authorization.k8s.io/bookstore-platform-provider-kubernetes con
 $ kubectl create rolebinding bookstore-tenant-admin -n bookstore-platform-acme-books --clusterrole=bookstore-platform-tenant-admin --group=oidc:tenant-acme-books-admins --dry-run=server --as="$PROV"
 rolebinding.rbac.authorization.k8s.io/bookstore-tenant-admin created (server dry run)
 
-## step 7: what the provider identity can reach directly
+## step 7: what the provider identity and Crossplane itself can reach
 $ kubectl auth can-i create namespaces --as="$PROV"
 Warning: resource 'namespaces' is not namespace scoped
 
@@ -133,7 +142,32 @@ yes
 $ kubectl auth can-i create networkpolicies -n bookstore-platform-acme-books --as="$PROV"
 yes
 $ kubectl auth can-i get secrets -n bookstore-platform-acme-books --as="$PROV"
-yes
+no
+[exit 1]
+$ kubectl auth can-i list secrets -n bookstore-platform-acme-books --as="$PROV"
+no
+[exit 1]
+$ kubectl auth can-i watch secrets -n bookstore-platform-acme-books --as="$PROV"
+no
+[exit 1]
+$ kubectl auth can-i get secrets -n kube-system --as="$PROV"
+no
+[exit 1]
+$ kubectl auth can-i list secrets -n kube-system --as="$PROV"
+no
+[exit 1]
+$ kubectl auth can-i watch secrets -n kube-system --as="$PROV"
+no
+[exit 1]
+$ kubectl auth can-i get secrets -A --as="$PROV"
+no
+[exit 1]
+$ kubectl auth can-i list secrets -A --as="$PROV"
+no
+[exit 1]
+$ kubectl auth can-i watch secrets -A --as="$PROV"
+no
+[exit 1]
 $ kubectl auth can-i create clusterrolebindings --as="$PROV"
 Warning: resource 'clusterrolebindings' is not namespace scoped in group 'rbac.authorization.k8s.io'
 
@@ -142,23 +176,21 @@ no
 $ kubectl auth can-i '*' '*' --as="$PROV"
 no
 [exit 1]
-$ kubectl auth can-i get secrets -n kube-system --as="$PROV"
-yes
-$ kubectl get clusterrolebinding -o custom-columns=NAME:.metadata.name,ROLE:.roleRef.name,SUBJECT:.subjects[*].name | grep -E '^NAME|provider-kubernetes'
+$ kubectl get clusterrolebinding -o custom-columns=NAME:.metadata.name,ROLE:.roleRef.name,SUBJECT:.subjects[*].name | grep -E '^NAME|crossplane|provider-kubernetes'
 NAME                                                                    ROLE                                                                    SUBJECT
+bookstore-platform-crossplane-tenants                                   bookstore-platform-crossplane-tenants                                   crossplane
 bookstore-platform-provider-kubernetes                                  bookstore-platform-provider-kubernetes                                  provider-kubernetes
-crossplane:provider:provider-kubernetes-2d25dda0c83d:system             crossplane:provider:provider-kubernetes-2d25dda0c83d:system             provider-kubernetes
-$ kubectl get clusterrole -o name | grep -E 'crossplane:provider:provider-kubernetes-.*:system$' | xargs kubectl describe | grep -E '^Name:|Resources|secrets|configmaps|leases|events'
-Name:         crossplane:provider:provider-kubernetes-2d25dda0c83d:system
-  Resources                                                    Non-Resource URLs  Resource Names  Verbs
-  configmaps                                                   []                 []              [*]
-  events                                                       []                 []              [*]
-  leases                                                       []                 []              [*]
-  secrets                                                      []                 []              [*]
-  configmaps.coordination.k8s.io                               []                 []              [*]
-  events.coordination.k8s.io                                   []                 []              [*]
-  leases.coordination.k8s.io                                   []                 []              [*]
-  secrets.coordination.k8s.io                                  []                 []              [*]
+bookstore-platform-provider-runtime                                     bookstore-platform-provider-runtime                                     provider-kubernetes
+crossplane                                                              crossplane                                                              crossplane
+$ kubectl get clusterrole -o name | grep crossplane
+clusterrole.rbac.authorization.k8s.io/bookstore-platform-crossplane-tenants
+clusterrole.rbac.authorization.k8s.io/crossplane
+$ kubectl auth can-i get secrets -A --as=system:serviceaccount:crossplane-system:crossplane
+yes
+$ kubectl describe clusterrole crossplane | grep -E '^Name:|Resources|secrets'
+Name:         crossplane
+  Resources                                                     Non-Resource URLs  Resource Names  Verbs
+  secrets                                                       []                 []              [get list watch create update patch delete]
 
 ## step 8: the provider scope policy
 $ kubectl apply -f examples/bookstore-platform/crossplane/provider-scope-policy.yaml
@@ -170,6 +202,9 @@ error: failed to create rolebinding: rolebindings.rbac.authorization.k8s.io "boo
 [exit 1]
 $ kubectl create rolebinding bookstore-tenant-admin -n bookstore-platform-acme-books --clusterrole=bookstore-platform-tenant-admin --group=oidc:tenant-acme-books-admins --dry-run=server --as="$PROV"
 rolebinding.rbac.authorization.k8s.io/bookstore-tenant-admin created (server dry run)
+$ kubectl create rolebinding self-grant -n bookstore-platform-acme-books --clusterrole=bookstore-platform-tenant-admin --serviceaccount=crossplane-system:provider-kubernetes --dry-run=server --as="$PROV"
+error: failed to create rolebinding: rolebindings.rbac.authorization.k8s.io "self-grant" is forbidden: ValidatingAdmissionPolicy 'bookstore-platform-provider-scope' with binding 'bookstore-platform-provider-scope' denied request: The provider may bind only the tenant's own admin group.
+[exit 1]
 $ kubectl label namespace bookstore-platform-untenanted probe=1 --dry-run=server --as="$PROV"
 The namespaces "bookstore-platform-untenanted" is invalid: : ValidatingAdmissionPolicy 'bookstore-platform-provider-scope' with binding 'bookstore-platform-provider-scope' denied request: The provider may update or delete only tenant namespaces.
 [exit 1]
@@ -213,7 +248,7 @@ bookstoretenant.platform.bookstore.example.com/acme-books condition met
 $ sleep 30
 $ kubectl get bookstoretenant acme-books
 NAME         SYNCED   READY   COMPOSITION                     AGE
-acme-books   True     True    bookstore-tenant-cluster-only   41s
+acme-books   True     True    bookstore-tenant-cluster-only   32s
 $ kubectl get ns bookstore-platform-acme-books -o jsonpath='{.metadata.labels}' | tr ',' '\n'; echo
 {"app.kubernetes.io/part-of":"bookstore-platform"
 "bookstore-platform.example.com/scope":"tenant"
@@ -227,16 +262,16 @@ $ kubectl get ns bookstore-platform-acme-books -o jsonpath='{.metadata.labels}' 
 "pod-security.kubernetes.io/warn-version":"latest"}
 $ kubectl get resourcequota,limitrange,rolebinding,networkpolicy,localqueue -n bookstore-platform-acme-books
 NAME                             REQUEST                                                 LIMIT                                   AGE
-resourcequota/bookstore-tenant   pods: 0/20, requests.cpu: 0/1, requests.memory: 0/1Gi   limits.cpu: 0/2, limits.memory: 0/2Gi   41s
+resourcequota/bookstore-tenant   pods: 0/20, requests.cpu: 0/1, requests.memory: 0/1Gi   limits.cpu: 0/2, limits.memory: 0/2Gi   32s
 
 NAME                          CREATED AT
-limitrange/bookstore-tenant   2026-12-24T21:33:22Z
+limitrange/bookstore-tenant   2026-12-24T23:17:06Z
 
 NAME                                                           ROLE                                          AGE
-rolebinding.rbac.authorization.k8s.io/bookstore-tenant-admin   ClusterRole/bookstore-platform-tenant-admin   38s
+rolebinding.rbac.authorization.k8s.io/bookstore-tenant-admin   ClusterRole/bookstore-platform-tenant-admin   32s
 
 NAME                                           POD-SELECTOR   AGE
-networkpolicy.networking.k8s.io/default-deny   <none>         41s
+networkpolicy.networking.k8s.io/default-deny   <none>         32s
 
 NAME                                  CLUSTERQUEUE               PENDING WORKLOADS   ADMITTED WORKLOADS
 localqueue.kueue.x-k8s.io/tenant-ml   bookstore-platform-ml-cq   0                   0
@@ -245,6 +280,70 @@ kueue.x-k8s.io/v1beta2 clusterQueue=bookstore-platform-ml-cq
 
 check: the XR is Ready: ok
 check: the LocalQueue is Active: ok
+
+## step 11b: real requests with the provider's own token
+$ kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > ca.crt
+$ kubectl --kubeconfig=prov.kubeconfig config set-cluster lab --server="$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.server}')" --certificate-authority=ca.crt --embed-certs=true
+Cluster "lab" set.
+$ TOKEN=$(kubectl create token provider-kubernetes -n crossplane-system --duration=1h)
+$ kubectl --kubeconfig=prov.kubeconfig config set-credentials provider --token="$TOKEN"
+User "provider" set.
+$ kubectl --kubeconfig=prov.kubeconfig config set-context provider --cluster=lab --user=provider
+Context "provider" created.
+$ kubectl --kubeconfig=prov.kubeconfig config use-context provider
+Switched to context "provider".
+$ kubectl --kubeconfig=prov.kubeconfig auth whoami -o jsonpath='{.status.userInfo.username}{"\n"}'
+system:serviceaccount:crossplane-system:provider-kubernetes
+$ kubectl --kubeconfig=prov.kubeconfig get objects.kubernetes.crossplane.io -o name | wc -l
+6
+$ kubectl --kubeconfig=prov.kubeconfig get secret probe-secret -n bookstore-platform-acme-books
+Error from server (Forbidden): secrets "probe-secret" is forbidden: User "system:serviceaccount:crossplane-system:provider-kubernetes" cannot get resource "secrets" in API group "" in the namespace "bookstore-platform-acme-books"
+[exit 1]
+$ kubectl --kubeconfig=prov.kubeconfig get secrets -n bookstore-platform-acme-books
+Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:crossplane-system:provider-kubernetes" cannot list resource "secrets" in API group "" in the namespace "bookstore-platform-acme-books"
+[exit 1]
+$ kubectl --kubeconfig=prov.kubeconfig get --raw '/api/v1/namespaces/bookstore-platform-acme-books/secrets?watch=1&timeoutSeconds=5'
+Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:crossplane-system:provider-kubernetes" cannot watch resource "secrets" in API group "" in the namespace "bookstore-platform-acme-books"
+[exit 1]
+$ kubectl --kubeconfig=prov.kubeconfig get secret probe-secret -n kube-system
+Error from server (Forbidden): secrets "probe-secret" is forbidden: User "system:serviceaccount:crossplane-system:provider-kubernetes" cannot get resource "secrets" in API group "" in the namespace "kube-system"
+[exit 1]
+$ kubectl --kubeconfig=prov.kubeconfig get secrets -n kube-system
+Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:crossplane-system:provider-kubernetes" cannot list resource "secrets" in API group "" in the namespace "kube-system"
+[exit 1]
+$ kubectl --kubeconfig=prov.kubeconfig get --raw '/api/v1/namespaces/kube-system/secrets?watch=1&timeoutSeconds=5'
+Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:crossplane-system:provider-kubernetes" cannot watch resource "secrets" in API group "" in the namespace "kube-system"
+[exit 1]
+$ kubectl --kubeconfig=prov.kubeconfig get secrets -A
+Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:crossplane-system:provider-kubernetes" cannot list resource "secrets" in API group "" at the cluster scope
+[exit 1]
+$ kubectl --kubeconfig=prov.kubeconfig get --raw '/api/v1/secrets?watch=1&timeoutSeconds=5'
+Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:crossplane-system:provider-kubernetes" cannot watch resource "secrets" in API group "" at the cluster scope
+[exit 1]
+$ kubectl --kubeconfig=prov.kubeconfig create rolebinding self-grant -n bookstore-platform-acme-books --clusterrole=bookstore-platform-tenant-admin --serviceaccount=crossplane-system:provider-kubernetes
+error: failed to create rolebinding: rolebindings.rbac.authorization.k8s.io "self-grant" is forbidden: ValidatingAdmissionPolicy 'bookstore-platform-provider-scope' with binding 'bookstore-platform-provider-scope' denied request: The provider may bind only the tenant's own admin group.
+[exit 1]
+
+check: the token is the provider's: ok
+check: the token works for the provider's own kinds: ok
+check: get one Secret in bookstore-platform-acme-books is refused: ok
+check: list Secrets in bookstore-platform-acme-books is refused: ok
+check: watch Secrets in bookstore-platform-acme-books is refused: ok
+check: can-i get secrets in bookstore-platform-acme-books answers no: ok
+check: can-i list secrets in bookstore-platform-acme-books answers no: ok
+check: can-i watch secrets in bookstore-platform-acme-books answers no: ok
+check: get one Secret in kube-system is refused: ok
+check: list Secrets in kube-system is refused: ok
+check: watch Secrets in kube-system is refused: ok
+check: can-i get secrets in kube-system answers no: ok
+check: can-i list secrets in kube-system answers no: ok
+check: can-i watch secrets in kube-system answers no: ok
+check: list Secrets cluster-wide is refused: ok
+check: watch Secrets cluster-wide is refused: ok
+check: can-i get secrets cluster-wide answers no: ok
+check: can-i list secrets cluster-wide answers no: ok
+check: can-i watch secrets cluster-wide answers no: ok
+check: binding tenant-admin to itself is refused: ok
 
 ## step 12: a Job in the tenant namespace is admitted through that LocalQueue
 $ kubectl apply -f tenant-job.yaml
@@ -256,6 +355,8 @@ QUEUE       CLUSTERQUEUE               ADMITTED
 tenant-ml   bookstore-platform-ml-cq   True
 $ kubectl logs -n bookstore-platform-acme-books job/queue-probe
 admitted and ran
+
+check: the Job completed: ok
 $ kubectl delete job queue-probe -n bookstore-platform-acme-books
 job.batch "queue-probe" deleted from bookstore-platform-acme-books namespace
 
@@ -263,10 +364,28 @@ job.batch "queue-probe" deleted from bookstore-platform-acme-books namespace
 $ kubectl delete networkpolicy default-deny -n bookstore-platform-acme-books
 networkpolicy.networking.k8s.io "default-deny" deleted from bookstore-platform-acme-books namespace
 
-default-deny present again after 596 seconds (polled every 5)
+default-deny present again after 581 seconds (polled every 5)
 $ kubectl get networkpolicy -n bookstore-platform-acme-books
 NAME           POD-SELECTOR   AGE
-default-deny   <none>         1s
+default-deny   <none>         4s
+
+check: the deleted NetworkPolicy is back: ok
+## step 13b: did either controller hit a refusal?
+$ kubectl logs -n crossplane-system deployment/crossplane --all-containers | grep -ci forbidden
+0
+[exit 1]
+$ kubectl logs -n crossplane-system -l pkg.crossplane.io/provider=provider-kubernetes --tail=-1 | grep -ci forbidden
+0
+[exit 1]
+$ kubectl get pods -n crossplane-system -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount
+NAME                                                        RESTARTS
+crossplane-6f68cff46-98nqn                                  0
+function-patch-and-transform-2656df90e52f-8b5fd7768-wp7nl   0
+provider-kubernetes-2d25dda0c83d-79cb766789-bchfr           0
+
+check: Crossplane's log was read: ok
+check: the provider's log was read: ok
+check: no refusal in either log: ok
 
 ## step 14: delete the tenant
 $ kubectl delete bookstoretenant acme-books
@@ -277,6 +396,12 @@ $ kubectl get ns bookstore-platform-acme-books
 Error from server (NotFound): namespaces "bookstore-platform-acme-books" not found
 [exit 1]
 
+check: the tenant namespace is gone: ok
+## step 14b: remove the XRD, which deletes its XRs as Crossplane
+$ kubectl delete compositeresourcedefinition bookstoretenants.platform.bookstore.example.com --timeout=180s
+compositeresourcedefinition.apiextensions.crossplane.io "bookstoretenants.platform.bookstore.example.com" deleted
+
+check: the XRD and its CRD are gone: ok
 ## step 15: deliberate checks, the old API version and the old field name
 $ kubectl apply --dry-run=server -f old-v1beta1.yaml
 resource mapping not found for name: "default-cpu" namespace: "" from "old-v1beta1.yaml": no matches for kind "ResourceFlavor" in version "kueue.x-k8s.io/v1beta1"
@@ -286,7 +411,7 @@ ensure CRDs are installed first
 [exit 1]
 $ kubectl apply --dry-run=server -f half-converted.yaml
 resourceflavor.kueue.x-k8s.io/default-cpu unchanged (server dry run)
-The request is invalid: patch: Invalid value: "{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"kind\":\"ClusterQueue\",\"metadata\":{\"annotations\":{\"kubectl.kubernetes.io/last-applied-configuration\":\"{\\\"apiVersion\\\":\\\"kueue.x-k8s.io/v1beta2\\\",\\\"kind\\\":\\\"ClusterQueue\\\",\\\"metadata\\\":{\\\"annotations\\\":{},\\\"labels\\\":{\\\"app.kubernetes.io/part-of\\\":\\\"bookstore-platform\\\"},\\\"name\\\":\\\"bookstore-platform-ml-cq\\\"},\\\"spec\\\":{\\\"cohort\\\":\\\"bookstore-platform-cohort\\\",\\\"namespaceSelector\\\":{\\\"matchLabels\\\":{\\\"app.kubernetes.io/part-of\\\":\\\"bookstore-platform\\\"}},\\\"preemption\\\":{\\\"reclaimWithinCohort\\\":\\\"LowerPriority\\\",\\\"withinClusterQueue\\\":\\\"LowerPriority\\\"},\\\"queueingStrategy\\\":\\\"BestEffortFIFO\\\",\\\"resourceGroups\\\":[{\\\"coveredResources\\\":[\\\"cpu\\\",\\\"memory\\\"],\\\"flavors\\\":[{\\\"name\\\":\\\"default-cpu\\\",\\\"resources\\\":[{\\\"name\\\":\\\"cpu\\\",\\\"nominalQuota\\\":\\\"8\\\"},{\\\"name\\\":\\\"memory\\\",\\\"nominalQuota\\\":\\\"16Gi\\\"}]}]}]}}\\n\"},\"creationTimestamp\":\"2026-12-24T21:32:24Z\",\"finalizers\":[\"kueue.x-k8s.io/resource-in-use\"],\"generation\":1,\"labels\":{\"app.kubernetes.io/part-of\":\"bookstore-platform\"},\"managedFields\":[{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:metadata\":{\"f:annotations\":{\".\":{},\"f:kubectl.kubernetes.io/last-applied-configuration\":{}},\"f:labels\":{\".\":{},\"f:app.kubernetes.io/part-of\":{}}},\"f:spec\":{\".\":{},\"f:cohortName\":{},\"f:flavorFungibility\":{\".\":{},\"f:whenCanBorrow\":{},\"f:whenCanPreempt\":{}},\"f:namespaceSelector\":{},\"f:preemption\":{\".\":{},\"f:borrowWithinCohort\":{\".\":{},\"f:policy\":{}},\"f:reclaimWithinCohort\":{},\"f:withinClusterQueue\":{}},\"f:queueingStrategy\":{},\"f:resourceGroups\":{},\"f:stopPolicy\":{}}},\"manager\":\"kubectl-client-side-apply\",\"operation\":\"Update\",\"time\":\"2026-12-24T21:32:24Z\"},{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:status\":{\".\":{},\"f:admittedWorkloads\":{},\"f:conditions\":{\".\":{},\"k:{\\\"type\\\":\\\"Active\\\"}\":{\".\":{},\"f:lastTransitionTime\":{},\"f:message\":{},\"f:observedGeneration\":{},\"f:reason\":{},\"f:status\":{},\"f:type\":{}}},\"f:flavorsReservation\":{\".\":{},\"k:{\\\"name\\\":\\\"default-cpu\\\"}\":{\".\":{},\"f:name\":{},\"f:resources\":{\".\":{},\"k:{\\\"name\\\":\\\"cpu\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}},\"k:{\\\"name\\\":\\\"memory\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}}}}},\"f:flavorsUsage\":{\".\":{},\"k:{\\\"name\\\":\\\"default-cpu\\\"}\":{\".\":{},\"f:name\":{},\"f:resources\":{\".\":{},\"k:{\\\"name\\\":\\\"cpu\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}},\"k:{\\\"name\\\":\\\"memory\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}}}}},\"f:pendingWorkloads\":{},\"f:reservingWorkloads\":{}}},\"manager\":\"kueue\",\"operation\":\"Update\",\"subresource\":\"status\",\"time\":\"2026-12-24T21:34:06Z\"}],\"name\":\"bookstore-platform-ml-cq\",\"resourceVersion\":\"1736\",\"uid\":\"0e9018f6-7aba-4f35-9c05-d42f2e7cb1cb\"},\"spec\":{\"cohort\":\"bookstore-platform-cohort\",\"flavorFungibility\":{\"whenCanBorrow\":\"MayStopSearch\",\"whenCanPreempt\":\"TryNextFlavor\"},\"namespaceSelector\":{\"matchLabels\":{\"app.kubernetes.io/part-of\":\"bookstore-platform\"}},\"preemption\":{\"borrowWithinCohort\":{\"policy\":\"Never\"},\"reclaimWithinCohort\":\"LowerPriority\",\"withinClusterQueue\":\"LowerPriority\"},\"queueingStrategy\":\"BestEffortFIFO\",\"resourceGroups\":[{\"coveredResources\":[\"cpu\",\"memory\"],\"flavors\":[{\"name\":\"default-cpu\",\"resources\":[{\"name\":\"cpu\",\"nominalQuota\":\"8\"},{\"name\":\"memory\",\"nominalQuota\":\"16Gi\"}]}]}],\"stopPolicy\":\"None\"},\"status\":{\"admittedWorkloads\":0,\"conditions\":[{\"lastTransitionTime\":\"2026-12-24T21:32:24Z\",\"message\":\"Can admit new workloads\",\"observedGeneration\":1,\"reason\":\"Ready\",\"status\":\"True\",\"type\":\"Active\"}],\"flavorsReservation\":[{\"name\":\"default-cpu\",\"resources\":[{\"borrowed\":\"0\",\"name\":\"cpu\",\"total\":\"0\"},{\"borrowed\":\"0\",\"name\":\"memory\",\"total\":\"0\"}]}],\"flavorsUsage\":[{\"name\":\"default-cpu\",\"resources\":[{\"borrowed\":\"0\",\"name\":\"cpu\",\"total\":\"0\"},{\"borrowed\":\"0\",\"name\":\"memory\",\"total\":\"0\"}]}],\"pendingWorkloads\":0,\"reservingWorkloads\":0}}": strict decoding error: unknown field "spec.cohort"
+The request is invalid: patch: Invalid value: "{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"kind\":\"ClusterQueue\",\"metadata\":{\"annotations\":{\"kubectl.kubernetes.io/last-applied-configuration\":\"{\\\"apiVersion\\\":\\\"kueue.x-k8s.io/v1beta2\\\",\\\"kind\\\":\\\"ClusterQueue\\\",\\\"metadata\\\":{\\\"annotations\\\":{},\\\"labels\\\":{\\\"app.kubernetes.io/part-of\\\":\\\"bookstore-platform\\\"},\\\"name\\\":\\\"bookstore-platform-ml-cq\\\"},\\\"spec\\\":{\\\"cohort\\\":\\\"bookstore-platform-cohort\\\",\\\"namespaceSelector\\\":{\\\"matchLabels\\\":{\\\"app.kubernetes.io/part-of\\\":\\\"bookstore-platform\\\"}},\\\"preemption\\\":{\\\"reclaimWithinCohort\\\":\\\"LowerPriority\\\",\\\"withinClusterQueue\\\":\\\"LowerPriority\\\"},\\\"queueingStrategy\\\":\\\"BestEffortFIFO\\\",\\\"resourceGroups\\\":[{\\\"coveredResources\\\":[\\\"cpu\\\",\\\"memory\\\"],\\\"flavors\\\":[{\\\"name\\\":\\\"default-cpu\\\",\\\"resources\\\":[{\\\"name\\\":\\\"cpu\\\",\\\"nominalQuota\\\":\\\"8\\\"},{\\\"name\\\":\\\"memory\\\",\\\"nominalQuota\\\":\\\"16Gi\\\"}]}]}]}}\\n\"},\"creationTimestamp\":\"2026-12-24T23:16:10Z\",\"finalizers\":[\"kueue.x-k8s.io/resource-in-use\"],\"generation\":1,\"labels\":{\"app.kubernetes.io/part-of\":\"bookstore-platform\"},\"managedFields\":[{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:metadata\":{\"f:annotations\":{\".\":{},\"f:kubectl.kubernetes.io/last-applied-configuration\":{}},\"f:labels\":{\".\":{},\"f:app.kubernetes.io/part-of\":{}}},\"f:spec\":{\".\":{},\"f:cohortName\":{},\"f:flavorFungibility\":{\".\":{},\"f:whenCanBorrow\":{},\"f:whenCanPreempt\":{}},\"f:namespaceSelector\":{},\"f:preemption\":{\".\":{},\"f:borrowWithinCohort\":{\".\":{},\"f:policy\":{}},\"f:reclaimWithinCohort\":{},\"f:withinClusterQueue\":{}},\"f:queueingStrategy\":{},\"f:resourceGroups\":{},\"f:stopPolicy\":{}}},\"manager\":\"kubectl-client-side-apply\",\"operation\":\"Update\",\"time\":\"2026-12-24T23:16:10Z\"},{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:status\":{\".\":{},\"f:admittedWorkloads\":{},\"f:conditions\":{\".\":{},\"k:{\\\"type\\\":\\\"Active\\\"}\":{\".\":{},\"f:lastTransitionTime\":{},\"f:message\":{},\"f:observedGeneration\":{},\"f:reason\":{},\"f:status\":{},\"f:type\":{}}},\"f:flavorsReservation\":{\".\":{},\"k:{\\\"name\\\":\\\"default-cpu\\\"}\":{\".\":{},\"f:name\":{},\"f:resources\":{\".\":{},\"k:{\\\"name\\\":\\\"cpu\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}},\"k:{\\\"name\\\":\\\"memory\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}}}}},\"f:flavorsUsage\":{\".\":{},\"k:{\\\"name\\\":\\\"default-cpu\\\"}\":{\".\":{},\"f:name\":{},\"f:resources\":{\".\":{},\"k:{\\\"name\\\":\\\"cpu\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}},\"k:{\\\"name\\\":\\\"memory\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}}}}},\"f:pendingWorkloads\":{},\"f:reservingWorkloads\":{}}},\"manager\":\"kueue\",\"operation\":\"Update\",\"subresource\":\"status\",\"time\":\"2026-12-24T23:17:46Z\"}],\"name\":\"bookstore-platform-ml-cq\",\"resourceVersion\":\"1619\",\"uid\":\"415f55c0-2448-47b4-b13e-4dd63a66ce71\"},\"spec\":{\"cohort\":\"bookstore-platform-cohort\",\"flavorFungibility\":{\"whenCanBorrow\":\"MayStopSearch\",\"whenCanPreempt\":\"TryNextFlavor\"},\"namespaceSelector\":{\"matchLabels\":{\"app.kubernetes.io/part-of\":\"bookstore-platform\"}},\"preemption\":{\"borrowWithinCohort\":{\"policy\":\"Never\"},\"reclaimWithinCohort\":\"LowerPriority\",\"withinClusterQueue\":\"LowerPriority\"},\"queueingStrategy\":\"BestEffortFIFO\",\"resourceGroups\":[{\"coveredResources\":[\"cpu\",\"memory\"],\"flavors\":[{\"name\":\"default-cpu\",\"resources\":[{\"name\":\"cpu\",\"nominalQuota\":\"8\"},{\"name\":\"memory\",\"nominalQuota\":\"16Gi\"}]}]}],\"stopPolicy\":\"None\"},\"status\":{\"admittedWorkloads\":0,\"conditions\":[{\"lastTransitionTime\":\"2026-12-24T23:16:10Z\",\"message\":\"Can admit new workloads\",\"observedGeneration\":1,\"reason\":\"Ready\",\"status\":\"True\",\"type\":\"Active\"}],\"flavorsReservation\":[{\"name\":\"default-cpu\",\"resources\":[{\"borrowed\":\"0\",\"name\":\"cpu\",\"total\":\"0\"},{\"borrowed\":\"0\",\"name\":\"memory\",\"total\":\"0\"}]}],\"flavorsUsage\":[{\"name\":\"default-cpu\",\"resources\":[{\"borrowed\":\"0\",\"name\":\"cpu\",\"total\":\"0\"},{\"borrowed\":\"0\",\"name\":\"memory\",\"total\":\"0\"}]}],\"pendingWorkloads\":0,\"reservingWorkloads\":0}}": strict decoding error: unknown field "spec.cohort"
 [exit 1]
 
 failed checks: 0
