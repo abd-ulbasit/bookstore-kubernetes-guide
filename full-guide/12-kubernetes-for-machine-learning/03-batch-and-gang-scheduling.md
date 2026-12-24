@@ -683,7 +683,7 @@ Four decisions shape this section.
   default from 0.20. On 0.17.0 the reason is only `Pending`, and `why` prints
   Kueue's message for that case. That case is unit tested on a constructed
   object and was not run. Kueue v0.21.2 exists; the guide keeps 0.21.1 in those
-  chapters.
+  chapters, and uses 0.21.2 in the capstone, from 13.02 on.
 - **Namespaces.** The lab uses `p12-03-team-a` and `p12-03-team-b`, with queue
   names of its own, and does not touch `bookstore-ml`. The Composition in 13.02
   stamps one LocalQueue per tenant

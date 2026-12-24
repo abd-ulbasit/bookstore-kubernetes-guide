@@ -259,7 +259,7 @@ spec:
                 providerConfigRef: { name: default }
                 forProvider:
                   manifest:
-                    apiVersion: kueue.x-k8s.io/v1beta1
+                    apiVersion: kueue.x-k8s.io/v1beta2
                     kind: LocalQueue
                     metadata:
                       name: tenant-ml
