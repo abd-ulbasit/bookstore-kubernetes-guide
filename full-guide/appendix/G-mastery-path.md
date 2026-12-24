@@ -54,7 +54,7 @@ reason.
 
 Build the cluster every later chapter assumes.
 
-1 chapter, 1,030 lines, 1 lab, about 3.9 hours.
+1 chapter, 1,042 lines, 1 lab, about 4.0 hours.
 
 - [00.07 Local cluster setup][c00.07]. Builds the lab every later chapter
   assumes: kind v0.33.0, kubectl v1.37, the restricted-by-default namespace
@@ -110,7 +110,7 @@ chapter.
 
 The model, the components and the workload objects, read as one piece.
 
-15 chapters, 14,941 lines, 14 labs, about 56.7 hours.
+15 chapters, 15,088 lines, 14 labs, about 57.1 hours.
 
 - [00.01 Why Kubernetes][c00.01]. Names the problem Kubernetes solves before
   any command runs.
@@ -164,7 +164,7 @@ chapter.
 
 How Pods talk, how names resolve, and where state lives.
 
-11 chapters, 13,978 lines, 11 labs, about 50.9 hours.
+11 chapters, 14,079 lines, 11 labs, about 51.2 hours.
 
 - [02.01 The networking model][c02.01]. What must talk to what, before any
   plugin.
@@ -205,7 +205,7 @@ when `check N` prints `scenario N: fixed`.
 
 Where Pods land, who may do what, and what the cluster refuses by default.
 
-7 chapters, 10,820 lines, 7 labs, about 37.9 hours.
+7 chapters, 10,875 lines, 7 labs, about 38.1 hours.
 
 - [04.01 The scheduler and nodes][c04.01]. How the scheduler places a Pod. The
   base for S4, and for Kueue later.
@@ -248,7 +248,7 @@ chapter.
 
 Open up the node and break it on purpose.
 
-5 chapters, 16,083 lines, 5 labs, about 51.0 hours.
+5 chapters, 16,086 lines, 5 labs, about 51.0 hours.
 
 - [19.01 Kubelet configuration, eviction and node resource managers][c19.01].
   Which Pod is evicted first, and why.
@@ -285,7 +285,7 @@ when `check N` prints `scenario N: fixed`.
 
 Open up the control plane and break it on purpose.
 
-6 chapters, 14,026 lines, 6 labs, about 46.1 hours.
+6 chapters, 14,053 lines, 6 labs, about 46.2 hours.
 
 - [11.08 HA control plane and etcd][c11.08]. Three-container quorum drills,
   NOSPACE and member loss.
@@ -322,7 +322,7 @@ when `check N` prints `scenario N: fixed`.
 Measure production with metrics, logs and traces, then learn the autoscaling,
 disruption, capacity and recovery work that depends on them.
 
-19 chapters, 48,651 lines, 19 labs, about 158.0 hours.
+19 chapters, 48,823 lines, 19 labs, about 158.5 hours.
 
 - [06.01 Observability: metrics][c06.01]. Prometheus metrics. Every later
   alert and SLO depends on it.
@@ -397,7 +397,7 @@ when `check N` prints `scenario N: fixed`.
 Package and deliver changes, roll them out with GitOps and progressive
 delivery, and move them across clusters in waves.
 
-12 chapters, 34,866 lines, 12 labs, about 111.6 hours.
+12 chapters, 34,957 lines, 12 labs, about 111.9 hours.
 
 - [07.01 Packaging with Helm][c07.01]. Releases, verified charts and the
   rollback vocabulary.
@@ -447,7 +447,7 @@ when `check N` prints `scenario N: fixed`.
 Extend the API with webhooks, CRDs and operators, and test the controllers
 that run them, including under partitions.
 
-10 chapters, 26,954 lines, 10 labs, about 87.0 hours.
+10 chapters, 26,991 lines, 10 labs, about 87.1 hours.
 
 - [11.01 Admission webhooks][c11.01]. Admission webhooks, and when not to
   write one.
@@ -489,7 +489,7 @@ when `check N` prints `scenario N: fixed`.
 Run GPU inference on Kubernetes, from the device layer and the fleet to
 serving, then the training block at the end.
 
-28 chapters, 68,415 lines, 28 labs, about 223.5 hours.
+28 chapters, 68,493 lines, 28 labs, about 223.7 hours.
 
 - [12.01 Why ML on Kubernetes][c12.01]. The ML workload types, mapped to
   Kubernetes primitives.
@@ -596,7 +596,7 @@ takes 10.02, 10.07, 10.09, 10.13, 11.12 and Part 15. The cloud route takes
 Part 10 and Part 14. The Go services route takes 05.04, 11.12, 13.06, 15.07,
 18.06, 18.07 and Part 20.
 
-85 chapters, 141,921 lines, 59 labs, about 464.5 hours.
+85 chapters, 142,493 lines, 59 labs, about 466.1 hours.
 
 Security depth, secrets and identity. Read these when security is your
 specialism. 05.00 shows the cluster from the attacker's side.
@@ -794,7 +794,7 @@ Prerequisites the route omits: 05.04, 05.08, 05.09, 10.01, 10.03, 10.08, 11.04,
 11.05, 11.10, 11.14, 13.02, 13.12, 14.01, 14.05, 14.06, 14.07, 14.10, 14.12,
 14.13, 14.14, 14.17, 19.04, 19.06, 19.07.
 
-82 chapters, 152,880 lines, 73 labs, about 509.8 hours. Design review: a
+82 chapters, 153,620 lines, 73 labs, about 511.9 hours. Design review: a
 delivery platform for many teams.
 
 ### Kubernetes cloud
@@ -814,7 +814,7 @@ Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to
 Prerequisites the route omits: 02.07, 05.09, 07.03, 07.04, 07.05, 11.04,
 11.10, 11.14, 13.01, 13.02, 13.03, 13.11, 13.12, 15.10, 19.06.
 
-83 chapters, 134,476 lines, 64 labs, about 448.2 hours. Design review: a
+83 chapters, 135,213 lines, 64 labs, about 450.3 hours. Design review: a
 multi-account EKS or GKE estate: cluster provisioning, identity and
 networking.
 
@@ -840,7 +840,7 @@ Prerequisites the route omits: 02.01, 02.02, 02.04, 02.05, 03.05, 04.02,
 05.01, 05.03, 05.04, 05.07, 06.01, 07.03, 08.01, 08.02, 08.03, 09.01, 11.05,
 11.06, 12.16, 13.02.
 
-38 chapters, 67,280 lines, 37 labs, about 229.2 hours. Design review: a
+38 chapters, 67,566 lines, 37 labs, about 230.0 hours. Design review: a
 replicated service's failure behaviour under partitions and pauses.
 
 ### Go services on the platform
@@ -867,7 +867,7 @@ Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
 Prerequisites the route omits: 03.06, 05.09, 07.03, 07.05, 08.02, 08.06,
 09.01, 11.04, 11.05, 11.19, 12.04, 12.09, 12.13, 13.04, 14.14, 15.06.
 
-68 chapters, 124,560 lines, 67 labs, about 422.9 hours. Design review: a price
+68 chapters, 125,031 lines, 67 labs, about 424.2 hours. Design review: a price
 service in front of a shared database.
 
 ## Hours
@@ -892,32 +892,32 @@ otherwise.
 
 | Stage | Chapters | Lines | Labs | Hours |
 |---|---|---|---|---|
-| S0 Set up the lab | 1 | 1,030 | 1 | 3.9 |
-| S1 Foundations | 15 | 14,941 | 14 | 56.7 |
-| S2 Networking and storage | 11 | 13,978 | 11 | 50.9 |
-| S3 Scheduling and the security baseline | 7 | 10,820 | 7 | 37.9 |
-| S4 The node, broken on purpose | 5 | 16,083 | 5 | 51.0 |
-| S5 The control plane, broken on purpose | 6 | 14,026 | 6 | 46.1 |
-| S6 Production readiness and recovery | 19 | 48,651 | 19 | 158.0 |
-| S7 Delivery and fleets | 12 | 34,866 | 12 | 111.6 |
-| S8 Extending Kubernetes | 10 | 26,954 | 10 | 87.0 |
-| S9 The GPU inference platform | 28 | 68,415 | 28 | 223.5 |
-| S10 Electives | 85 | 141,921 | 59 | 464.5 |
+| S0 Set up the lab | 1 | 1,042 | 1 | 4.0 |
+| S1 Foundations | 15 | 15,088 | 14 | 57.1 |
+| S2 Networking and storage | 11 | 14,079 | 11 | 51.2 |
+| S3 Scheduling and the security baseline | 7 | 10,875 | 7 | 38.1 |
+| S4 The node, broken on purpose | 5 | 16,086 | 5 | 51.0 |
+| S5 The control plane, broken on purpose | 6 | 14,053 | 6 | 46.2 |
+| S6 Production readiness and recovery | 19 | 48,823 | 19 | 158.5 |
+| S7 Delivery and fleets | 12 | 34,957 | 12 | 111.9 |
+| S8 Extending Kubernetes | 10 | 26,991 | 10 | 87.1 |
+| S9 The GPU inference platform | 28 | 68,493 | 28 | 223.7 |
+| S10 Electives | 85 | 142,493 | 59 | 466.1 |
 
-The main route, S0 to S9, is 114 chapters, 249,764 lines and 113 labs: about
-826.6 hours. The electives, S10, are 85 chapters, 141,921 lines and 59 labs:
-about 464.5 hours. The whole guide is 199 chapters, 391,685 lines and 172
-labs: about 1,291.1 hours. A column may not add up to the total beside it,
+The main route, S0 to S9, is 114 chapters, 250,487 lines and 113 labs: about
+828.7 hours. The electives, S10, are 85 chapters, 142,493 lines and 59 labs:
+about 466.1 hours. The whole guide is 199 chapters, 392,980 lines and 172
+labs: about 1,294.8 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
 
-- Kubernetes DevOps: 82 chapters, 152,880 lines, 73 labs, about 509.8 hours.
-- Kubernetes cloud: 83 chapters, 134,476 lines, 64 labs, about 448.2 hours.
-- Distributed systems on Kubernetes: 38 chapters, 67,280 lines, 37 labs, about
-  229.2 hours.
-- Go services on the platform: 68 chapters, 124,560 lines, 67 labs, about
-  422.9 hours.
+- Kubernetes DevOps: 82 chapters, 153,620 lines, 73 labs, about 511.9 hours.
+- Kubernetes cloud: 83 chapters, 135,213 lines, 64 labs, about 450.3 hours.
+- Distributed systems on Kubernetes: 38 chapters, 67,566 lines, 37 labs, about
+  230.0 hours.
+- Go services on the platform: 68 chapters, 125,031 lines, 67 labs, about
+  424.2 hours.
 
 The gauntlet is counted apart. The 44 scenarios of the core, gpu, data,
 delivery and app packs have time boxes that add up to 860 minutes, and the two
