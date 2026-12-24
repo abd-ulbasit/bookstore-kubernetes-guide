@@ -26,6 +26,7 @@ type world struct {
 	evals    map[string]int // evaluation Jobs ever created, per release
 	records  map[string]string
 	slots    map[string]string // slot -> model digest, when running
+	names    map[string]string // slot -> the release it was deployed for
 	weights  map[string]int
 	totals   map[string]*v1.Counters
 	// behaviour of a model, by digest
@@ -53,7 +54,7 @@ type killed struct{}
 
 func newWorld(t *testing.T) *world {
 	return &world{t: t, now: time.Unix(1_800_000_000, 0), jobs: map[string]bool{}, evals: map[string]int{},
-		records: map[string]string{}, slots: map[string]string{}, weights: map[string]int{},
+		records: map[string]string{}, slots: map[string]string{}, names: map[string]string{}, weights: map[string]int{},
 		totals: map[string]*v1.Counters{Blue: {}, Green: {}}, score: map[string]gate.Result{},
 		errors: map[string]int{}, slowPct: map[string]int{}, warm: map[string]int{}, verify: JobSucceeded, dies: map[string]bool{}, down: map[string]bool{}, traffic: 10, failed: map[string]bool{}}
 }
@@ -246,11 +247,15 @@ func (w *world) Recorded(_ context.Context, r *v1.ModelRelease) (string, bool, e
 	return d, ok, nil
 }
 func (w *world) Deploy(_ context.Context, slot string, r *v1.ModelRelease) error {
+	if w.slots[slot] == r.Spec.Model && w.names[slot] != r.Name {
+		w.names[slot] = r.Name
+		w.wrote()
+	}
 	if w.slots[slot] != r.Spec.Model {
 		if w.weights[slot] > 0 && w.slots[slot] != "" {
 			w.problems = append(w.problems, "slot "+slot+" was replaced while it served")
 		}
-		w.slots[slot], w.warm[slot] = r.Spec.Model, w.startup
+		w.slots[slot], w.names[slot], w.warm[slot] = r.Spec.Model, r.Name, w.startup
 		w.wrote()
 	}
 	return nil
@@ -261,6 +266,11 @@ func (w *world) Ready(_ context.Context, slot string) (bool, error) {
 		return false, nil
 	}
 	return w.slots[slot] != "" && !w.down[w.slots[slot]], nil
+}
+
+// Runs keeps the name of a stopped slot, as a Deployment at 0 replicas does.
+func (w *world) Runs(_ context.Context, slot string) (string, error) {
+	return w.names[slot], nil
 }
 func (w *world) Stop(_ context.Context, slot string) error {
 	if w.weights[slot] > 0 {

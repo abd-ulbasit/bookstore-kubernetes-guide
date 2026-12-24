@@ -150,6 +150,12 @@ func (c *Controller) evaluating(ctx context.Context, r *v1.ModelRelease, all []v
 		}
 		return c.Cluster.Record(ctx, r, data)
 	}
+	// Never compare with a release that does not serve.
+	if base := stable(all, r.Spec.Route); base != nil {
+		if stop, err := c.serving(ctx, r, base); stop {
+			return err
+		}
+	}
 	scores, why, err := c.judgeScores(ctx, r, all, data)
 	if err != nil {
 		return err
@@ -190,6 +196,25 @@ func (c *Controller) judgeScores(ctx context.Context, r *v1.ModelRelease, all []
 	return s, why, err
 }
 
+// serving stops r for a person unless the slot of the release it is measured
+// against is ready and runs that release. An older Released object stays behind
+// when the serving one is deleted, and its slot may be empty or another's.
+func (c *Controller) serving(ctx context.Context, r, base *v1.ModelRelease) (stop bool, err error) {
+	slot := base.Status.Slot
+	ready, err := c.Cluster.Ready(ctx, slot)
+	if err != nil {
+		return true, err
+	}
+	runs, err := c.Cluster.Runs(ctx, slot)
+	if err != nil {
+		return true, err
+	}
+	if ready && runs == base.Name {
+		return false, nil
+	}
+	return true, c.move(ctx, r, v1.NeedsPerson, "UnknownServer", base.Name+" was released last, and "+slot+" is not serving it")
+}
+
 // weights writes the route, and stops for good if a person has taken it over:
 // the controller does not fight them.
 func (c *Controller) weights(ctx context.Context, r *v1.ModelRelease, slot string, percent int) (stop bool, err error) {
@@ -207,6 +232,11 @@ func (c *Controller) shifting(ctx context.Context, r *v1.ModelRelease, all []v1.
 		return c.move(ctx, r, v1.NeedsPerson, "NoPassedEvaluation", "shifting without a passed evaluation of this file")
 	}
 	old := stable(all, r.Spec.Route)
+	// The release this one was compared with has been deleted. Which slot
+	// serves is no longer known, so no weight is written.
+	if b := s.Scores.Baseline; b != "" && (old == nil || old.Name != b) {
+		return c.move(ctx, r, v1.NeedsPerson, "BaselineGone", "the release this one was compared with is gone")
+	}
 	if old == nil {
 		return c.first(ctx, r)
 	}
@@ -241,6 +271,9 @@ func (c *Controller) shifting(ctx context.Context, r *v1.ModelRelease, all []v1.
 		return c.move(ctx, r, v1.Released, "", s.Message)
 	}
 	if s.Weight == 0 {
+		if stop, err := c.serving(ctx, r, old); stop {
+			return err
+		}
 		return c.prepare(ctx, r, slot)
 	}
 	if stop, err := c.weights(ctx, r, slot, s.Weight); stop {
@@ -253,7 +286,7 @@ func (c *Controller) shifting(ctx context.Context, r *v1.ModelRelease, all []v1.
 		return err
 	}
 	if !ready {
-		s.Rollback, s.Message = "NotReady", fmt.Sprintf("at %d percent the serving copy was no longer ready", s.Weight)
+		s.Rollback, s.Message = "NotReady", fmt.Sprintf("at %d percent the candidate was no longer ready", s.Weight)
 		return c.Cluster.SaveStatus(ctx, r)
 	}
 	now, err := c.Cluster.Counters(ctx, r.Spec.Route, slot, r.Spec.Traffic.LatencyLimitMs)
@@ -311,16 +344,21 @@ func (c *Controller) prepare(ctx context.Context, r *v1.ModelRelease, slot strin
 		return err
 	}
 	if !ready {
-		if c.Now().Sub(r.Status.Since.Time) < time.Duration(r.Spec.Traffic.DeadlineSeconds)*time.Second {
-			return nil
-		}
-		if err := c.Cluster.Stop(ctx, slot); err != nil {
-			return err
-		}
-		return c.move(ctx, r, v1.Rejected, "NeverReady", "the serving copy did not become ready")
+		return c.neverReady(ctx, r, slot)
 	}
 	r.Status.Step, r.Status.Weight, r.Status.Start = 0, r.Spec.Traffic.Steps[0], nil
 	return c.Cluster.SaveStatus(ctx, r)
+}
+
+// neverReady waits for a new copy until the deadline, then gives up on it.
+func (c *Controller) neverReady(ctx context.Context, r *v1.ModelRelease, slot string) error {
+	if c.Now().Sub(r.Status.Since.Time) < time.Duration(r.Spec.Traffic.DeadlineSeconds)*time.Second {
+		return nil
+	}
+	if err := c.Cluster.Stop(ctx, slot); err != nil {
+		return err
+	}
+	return c.move(ctx, r, v1.Rejected, "NeverReady", "the new copy did not become ready")
 }
 
 // first puts the first release of a route into service. There is nothing to
@@ -343,8 +381,12 @@ func (c *Controller) first(ctx context.Context, r *v1.ModelRelease) error {
 	if err := c.Cluster.Deploy(ctx, slot, r); err != nil {
 		return err
 	}
-	if ready, err := c.Cluster.Ready(ctx, slot); err != nil || !ready {
+	ready, err := c.Cluster.Ready(ctx, slot)
+	if err != nil {
 		return err
+	}
+	if !ready {
+		return c.neverReady(ctx, r, slot)
 	}
 	if stop, err := c.weights(ctx, r, slot, 100); stop {
 		return err

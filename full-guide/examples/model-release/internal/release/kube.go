@@ -224,6 +224,9 @@ func (k *Kube) Recorded(ctx context.Context, r *v1.ModelRelease) (string, bool, 
 	return m.Data[resultsKey], err == nil, err
 }
 
+// releaseAnnotation on a slot's Pod template says whose copy it is.
+const releaseAnnotation = "release.bookstore.example/release"
+
 func slotName(slot string) string { return "llm-" + slot }
 
 // Deploy points a slot at the release's file. The slot's Deployment is the
@@ -239,7 +242,7 @@ func (k *Kube) Deploy(ctx context.Context, slot string, r *v1.ModelRelease) erro
 		"apiVersion": "apps/v1", "kind": "Deployment",
 		"metadata": map[string]any{"name": slotName(slot), "namespace": k.Namespace},
 		"spec": map[string]any{"replicas": int64(1), "template": map[string]any{
-			"metadata": map[string]any{"annotations": map[string]any{"release.bookstore.example/release": r.Name}},
+			"metadata": map[string]any{"annotations": map[string]any{releaseAnnotation: r.Name}},
 			"spec": map[string]any{
 				"initContainers": []any{map[string]any{"name": "verify",
 					"args": []any{"verify", modelFile(r), r.Spec.Model}}},
@@ -269,6 +272,14 @@ func (k *Kube) Ready(ctx context.Context, slot string) (bool, error) {
 	s := d.Status
 	return d.Spec.Replicas != nil && *d.Spec.Replicas > 0 && s.ObservedGeneration >= d.Generation &&
 		s.UpdatedReplicas == *d.Spec.Replicas && s.AvailableReplicas == *d.Spec.Replicas && s.Replicas == *d.Spec.Replicas, nil
+}
+
+func (k *Kube) Runs(ctx context.Context, slot string) (string, error) {
+	d, err := k.slot(ctx, slot)
+	if err != nil {
+		return "", err
+	}
+	return d.Spec.Template.Annotations[releaseAnnotation], nil
 }
 
 func (k *Kube) Stop(ctx context.Context, slot string) error {
