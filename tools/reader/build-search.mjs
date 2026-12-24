@@ -36,5 +36,7 @@ fs.writeFileSync(`${outputPath}/words.txt`, words);
 for (const file of fs.readdirSync(outputPath)) {
   if (/^pagefind-(ui|modular-ui|component-ui|highlight|worker|playground)/.test(file)) fs.rmSync(`${outputPath}/${file}`, { recursive: true });
 }
+// The wasm and the script are Pagefind's, and its licence goes with them.
+fs.copyFileSync(new URL('node_modules/pagefind/LICENSE/LICENSE', import.meta.url), `${outputPath}/LICENSE.txt`);
 await pagefind.close();
 console.log(`${records.length} search records`);

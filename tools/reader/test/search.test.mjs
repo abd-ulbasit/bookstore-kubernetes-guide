@@ -97,6 +97,11 @@ test('a misspelt word is corrected, and the result says so', async () => {
   assert.match(page.title, /Results for “crashloopbackoff”/);
 });
 
+test('the word being typed is completed, but not in a question wider than the field on a phone', async () => {
+  assert.deepEqual((await ask('kubectl namesp')).suggest, ['kubectl', 'namespace']);
+  assert.deepEqual((await ask('0/3 nodes are available: insufficient mem')).suggest, []);
+});
+
 test('a word that is not in the answer is shown as missing', async () => {
   const { items } = await ask('kubelet zzzzqqqq');
   assert.ok(items.length > 0);
