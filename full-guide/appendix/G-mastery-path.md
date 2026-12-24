@@ -2,7 +2,7 @@
 
 > A route through the guide for someone who wants to run, debug, extend and
 > scale Kubernetes as a platform engineer, a Kubernetes engineer or an SRE,
-> with GPU inference as the specialism. It places every one of the guide's 195
+> with GPU inference as the specialism. It places every one of the guide's 196
 > chapters in a stage and says why it sits there. Each stage says what you
 > should be able to show when you finish it and gives drills to practise on. A
 > troubleshooting gauntlet of 40 faults, public postmortems and design reviews
@@ -537,6 +537,8 @@ serving, then the training block at the end.
   and MCP servers.
 - [12.20 Bringing a GPU node into service: drivers, toolkit, acceptance and
   sharing][c12.20]. Its busbw gate and base images are reused by 12.22.
+- [11.19 A node repair controller][c11.19]. Turns 12.12's node condition and
+  12.20's acceptance step into a controller with a hold, a limit and a breaker.
 - [12.22 Collectives, parallelism and the GPU fabric: the arithmetic and the
   Pod][c12.22]. The arithmetic of collectives, and the Pod Security price of
   IPC_LOCK and hostNetwork.
@@ -4368,6 +4370,7 @@ only just under the alert line does not count as fixed.
 [c11.16]: ../11-advanced-production-patterns/16-partitions-pauses-and-fencing.md
 [c11.17]: ../11-advanced-production-patterns/17-controllers-for-external-systems.md
 [c11.18]: ../11-advanced-production-patterns/18-a-stateful-operator.md
+[c11.19]: ../11-advanced-production-patterns/19-a-node-repair-controller.md
 [c12.01]: ../12-kubernetes-for-machine-learning/01-why-ml-on-kubernetes.md
 [c12.02]: ../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md
 [c12.03]: ../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md
