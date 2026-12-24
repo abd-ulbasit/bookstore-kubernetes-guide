@@ -43,10 +43,10 @@ thousand in work.
 
 Each of those properties breaks a habit that is harmless elsewhere. A logging
 wrapper around the response writer holds tokens back until a buffer fills, or
-until a short answer is over. One timeout is either too short for a long answer or too long to notice a
-dead model. A client that stops reading keeps a model slot. A budget that is
-checked before the call and charged after it lets any number of parallel
-requests through.
+until a short answer is over. One timeout is either too short for a long
+answer or too long to notice a dead model. A client that stops reading keeps a
+model slot. A budget that is checked before the call and charged after it lets
+any number of parallel requests through.
 
 Much of this can be bought. [12.15][c1215] installs an endpoint picker behind a
 gateway and [12.18][c1218] enforces token budgets with Envoy AI Gateway. This
@@ -1050,12 +1050,13 @@ enough either, because one turn can mean 10 tokens or 1000.
 
 The scheduler uses **deficit round robin**. Each tenant has a counter, its
 deficit. A visit adds a quantum of 256 tokens to it, and the tenant's oldest
-request runs once the deficit covers the request's estimated cost, which the
-cost is then taken from. A tenant that sends long requests is therefore served
+request runs once the deficit covers its estimated cost. The cost is then
+taken from the deficit. A tenant that sends long requests is therefore served
 less often. The estimate is the prompt (about four characters to a token) plus
 `max_tokens`, the most the model can produce. When the request ends, the
-difference between the estimate and the real usage goes back to the deficit. An
-idle tenant keeps its debt and loses its credit, so it cannot save up turns.
+difference between the estimate and the real usage goes back to the deficit.
+An idle tenant keeps its debt and loses its credit, so it cannot save up
+turns.
 
 ```go
 head := s.queues[name][0]
@@ -1191,11 +1192,15 @@ tenant=chat sent=30 wall_ms=5311 served=6 queue_wait_ms: median=0 max=0
 ```
 
 Six passed, three on each replica. The budget is per replica, and so are the
-slots and the queues: two replicas allow twice the number of each. A budget that
-must hold across replicas needs a shared store that reserves atomically.
+slots and the queues: two replicas allow twice the number of each. A budget
+that must hold across replicas needs a shared store that reserves atomically.
 [20.02][c2002] shows how to take from a counter atomically in a database, and
-[12.18][c1218] a shared counter behind a gateway product. Neither is built into
-this program.
+[12.18][c1218] a shared counter behind a gateway product. Neither is built
+into this program. For an example of reserve and settle against a shared Redis
+store, see [forgepoint pull request 22][forge22] (merged): one Redis script
+takes the prompt estimate plus the output limit from the team's bucket before
+the provider is called, and settling returns what was not used or charges the
+extra.
 
 ### Step 10: endpoints and a rollout
 
@@ -1472,11 +1477,11 @@ counts from arrival, while the total timer counts from the call to the model, so
 a request that queued for long has less time to be written than the timer
 allows.
 
-**An event is forwarded whole.** The reader collects lines up to the blank line,
-with a 64 KiB bound, and passes the lines on unchanged, with LF line ends. An
-event cut off before its
-blank line is dropped, because half an event would corrupt the stream. JSON it
-cannot parse is passed through for the client to judge.
+**An event is forwarded whole.** The reader collects lines up to the blank
+line, with a 64 KiB bound, and passes the lines on unchanged, with LF line
+ends. An event cut off before its blank line is dropped, because half an event
+would corrupt the stream. JSON it cannot parse is passed through for the
+client to judge.
 
 **The slot race.** A request can time out in the queue at the moment a slot is
 granted to it. `acquire` checks `granted` under the lock and hands the slot on,
@@ -1641,6 +1646,7 @@ Checklist:
 [sse]: https://html.spec.whatwg.org/multipage/server-sent-events.html
 [rc]: https://pkg.go.dev/net/http#ResponseController
 [go120]: https://go.dev/doc/go1.20
+[forge22]: https://github.com/abd-ulbasit/forgepoint/pull/22
 [rpsrc]: https://go.dev/src/net/http/httputil/reverseproxy.go
 [r429]: https://www.rfc-editor.org/rfc/rfc6585#section-4
 [r503]: https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3
