@@ -1329,7 +1329,7 @@ class GovulncheckEntryTests(unittest.TestCase):
         self.root = Path(tmp.name).resolve() / "guide"
         self.module = self.root / "examples/plugin"
         for module in (self.module, self.root / "examples/ci/fixtures/bad", self.root / "examples/vendor/dep",
-                       self.root / "other"):
+                       self.root / "examples/.terraform/dep", self.root / "other"):
             write(module, "go.mod", "module x\n")
 
     def problems(self, *items):
@@ -1357,7 +1357,7 @@ class GovulncheckEntryTests(unittest.TestCase):
         examples = self.root / "examples"
         for path in (examples, self.module / "go.mod", f"{examples}/*", examples / "gone", self.root / "other",
                      f"{examples}/./plugin", f"{examples}/plugin/../plugin", examples / "ci/fixtures/bad",
-                     examples / "vendor/dep"):
+                     examples / "vendor/dep", examples / ".terraform/dep"):
             with self.subTest(path=str(path)):
                 (problem,) = self.problems(self.go_entry(path))
                 self.assertIn("is not a Go module directory", problem)
