@@ -38,9 +38,15 @@ help: ## Print this help.
 install: ## Install MkDocs Material + plugins (run once per machine).
 	$(PY) -m pip install -r requirements.txt
 
+# The locked Mermaid. Reinstalled when the lockfile is newer than the install, so
+# an old checkout cannot validate with, or serve, an old version.
+MERMAID_INSTALL := .github/scripts/node_modules/.package-lock.json
+$(MERMAID_INSTALL): .github/scripts/package-lock.json
+	$(NPM) ci --ignore-scripts --no-audit --no-fund --prefix .github/scripts
+	@touch $@
+
 .PHONY: site-mermaid
-site-mermaid: ## Copy the pinned Mermaid into the site's scripts (needs Node; serve and build run it).
-	@test -d .github/scripts/node_modules/mermaid || $(NPM) ci --ignore-scripts --no-audit --no-fund --prefix .github/scripts
+site-mermaid: $(MERMAID_INSTALL) ## Copy the pinned Mermaid into the site's scripts (needs Node; serve and build run it).
 	@mkdir -p full-guide/javascripts/vendor
 	cp .github/scripts/node_modules/mermaid/dist/mermaid.min.js full-guide/javascripts/vendor/
 
@@ -62,9 +68,8 @@ clean: ## Remove build outputs and node_modules.
 validate: validate-mermaid validate-helm validate-kustomize validate-terraform validate-go validate-links ## Run every validator.
 
 .PHONY: validate-mermaid
-validate-mermaid: ## Validate every ```mermaid block with the Mermaid the site serves.
+validate-mermaid: $(MERMAID_INSTALL) ## Validate every ```mermaid block with the Mermaid the site serves.
 	@command -v $(NODE) >/dev/null || (echo "node not found; install Node 24+" && exit 1)
-	@test -d .github/scripts/node_modules/mermaid || $(NPM) ci --ignore-scripts --no-audit --no-fund --prefix .github/scripts
 	$(NODE) .github/scripts/validate-mermaid.mjs full-guide
 
 .PHONY: validate-helm

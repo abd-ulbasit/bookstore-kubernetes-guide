@@ -1,6 +1,6 @@
 /* Material draws diagrams inside a closed shadow root, so a stylesheet of the
  * site cannot reach them; it can only pass CSS through mermaid.initialize().
- * Material's CSS misses three parts of a sequence diagram, which then keep
+ * Material's CSS misses some parts of a sequence diagram, which then keep
  * Mermaid's own colours: the title of a second branch (`else`, `and`) is black,
  * also on a dark page, the lifelines are purple, and the arrowheads and the
  * cross of a lost message are dark grey.
