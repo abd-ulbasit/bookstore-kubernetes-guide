@@ -1,0 +1,26 @@
+# spec.schedulerName is a free field: anyone who may create a Pod may choose a
+# scheduler, and RBAC cannot restrict a field. This policy keeps the gpu-*
+# schedulers to one namespace.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: p04-05-gpu-scheduler-namespace
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  validations:
+    - expression: "!object.spec.schedulerName.startsWith('gpu-') || request.namespace == 'p04-05-gpu'"
+      message: "the gpu-* schedulers serve namespace p04-05-gpu only"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: p04-05-gpu-scheduler-namespace
+spec:
+  policyName: p04-05-gpu-scheduler-namespace
+  validationActions: [Deny]

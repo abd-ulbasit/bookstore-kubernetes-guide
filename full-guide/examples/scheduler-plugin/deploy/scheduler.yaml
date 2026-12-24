@@ -1,0 +1,134 @@
+# The second scheduler: its own namespace, ServiceAccount, role and lease.
+# The configuration is the ConfigMap in config.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p04-05-sched
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gpu-scheduler
+  namespace: p04-05-sched
+automountServiceAccountToken: false
+---
+# Far less than system:kube-scheduler, because config.yaml enables few plugins:
+# no volumes and no preemption. Enabling one of those needs more rules.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: p04-05-gpu-scheduler
+rules:
+  # A scheduler must see every Pod on a node to know what is free.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes, namespaces]
+    verbs: [get, list, watch]
+  # The scheduler watches these whichever plugins are enabled, and it does not
+  # schedule a single Pod until each watch has succeeded.
+  - apiGroups: [resource.k8s.io]
+    resources: [resourceclaims, resourceslices, deviceclasses, devicetaintrules]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [csinodes]
+    verbs: [get, list, watch]
+  # The bind: this is the power to place a Pod on any node.
+  - apiGroups: [""]
+    resources: [pods/binding]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [pods/status]
+    verbs: [patch, update]
+  - apiGroups: ["", events.k8s.io]
+    resources: [events]
+    verbs: [create, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: p04-05-gpu-scheduler
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: p04-05-gpu-scheduler}
+subjects:
+  - {kind: ServiceAccount, name: gpu-scheduler, namespace: p04-05-sched}
+---
+# Its own lease, in its own namespace: it never touches kube-scheduler's.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gpu-scheduler-lease
+  namespace: p04-05-sched
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [gpu-scheduler]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gpu-scheduler-lease
+  namespace: p04-05-sched
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gpu-scheduler-lease}
+subjects:
+  - {kind: ServiceAccount, name: gpu-scheduler, namespace: p04-05-sched}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpu-scheduler
+  namespace: p04-05-sched
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: gpu-scheduler}}
+  template:
+    metadata: {labels: {app: gpu-scheduler}}
+    spec:
+      serviceAccountName: gpu-scheduler
+      automountServiceAccountToken: true # it calls the API with its own account
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: scheduler
+          image: bookstore/gpu-scheduler:lab
+          args:
+            - --config=/etc/gpu-scheduler/config.yaml
+            # Do not read kube-system's authentication ConfigMap: only the
+            # health paths are served to callers, and they need no identity.
+            - --authentication-skip-lookup=true
+            - --cert-dir=
+            - --v=2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          # /readyz, not /healthz: it fails until every watch has synced, so a
+          # rollout that needs rules the role lacks stops at the first new Pod
+          # and the old one keeps scheduling.
+          readinessProbe:
+            httpGet: {path: /readyz, port: 10259, scheme: HTTPS}
+          volumeMounts:
+            - {name: config, mountPath: /etc/gpu-scheduler, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: gpu-scheduler}
+        - name: tmp
+          emptyDir: {}
