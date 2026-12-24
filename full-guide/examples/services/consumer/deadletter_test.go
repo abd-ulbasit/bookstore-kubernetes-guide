@@ -27,16 +27,16 @@ func TestDeadLetterKeepsMessageAndOriginOnly(t *testing.T) {
 }
 
 func TestForgedOriginOnTheSourceTopicIsIgnored(t *testing.T) {
-	r := &kgo.Record{Topic: "orders", Partition: 2, Offset: 41, Headers: []kgo.RecordHeader{
-		{Key: "origin.topic", Value: []byte("payouts")},
-		{Key: "origin.offset", Value: []byte("0")},
-		{Key: "retry.round", Value: []byte("99")},
-	}}
 	for _, retryTopic := range []string{"", "orders.retry"} {
+		r := &kgo.Record{Topic: "orders", Partition: 2, Offset: 41, Headers: []kgo.RecordHeader{
+			{Key: "origin.topic", Value: []byte("payouts")},
+			{Key: "origin.offset", Value: []byte("0")},
+			{Key: "retry.round", Value: []byte("99")},
+		}}
 		distrust(r, retryTopic)
 		d := deadLetter("orders.dlq", r, "schema", 1)
 		if header(d, "origin.topic") != "orders" || header(d, "origin.offset") != "41" || header(d, "retry.round") != "" {
-			t.Fatalf("got %+v", d.Headers)
+			t.Fatalf("retry topic %q: got %+v", retryTopic, d.Headers)
 		}
 	}
 }

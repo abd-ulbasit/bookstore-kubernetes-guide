@@ -22,6 +22,10 @@ type PartitionLag struct {
 
 // Lag is measured from outside the consumers: a consumer that is stuck or gone
 // cannot report that it is.
+//
+// This reader assumes every offset holds a record. On a topic written with
+// transactions, or a compacted one, it times out; use a lag exporter that
+// handles both.
 func Lag(ctx context.Context, brokers []string, group, topic string) ([]PartitionLag, error) {
 	client, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
 	if err != nil {

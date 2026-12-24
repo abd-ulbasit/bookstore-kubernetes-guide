@@ -601,11 +601,14 @@ books_pub|pgoutput|t
 ```
 
 The script sets `plugin.name: pgoutput` and `decimal.handling.mode: string`.
-The manifest sets neither. Without the second, Debezium sends `price` as
-encoded bytes, not `49.99`. For the first, Debezium's
+The manifest sets `plugin.name: pgoutput` too, because Debezium's
 [default is `decoderbufs`](https://debezium.io/documentation/reference/3.8/connectors/postgresql.html),
-a plug-in that has to be installed on the database server. Set both before you
-apply the manifest.
+a plug-in that has to be installed on the database server. For decimals it
+differs: it sets `decimal.handling.mode: double`. Unset, Debezium sends `price`
+as encoded bytes, not `49.99`. `string` is only what the recorded script used,
+and it would make `price` a JSON string, which a Meilisearch range filter such
+as `price < 30` does not match as a number. The `double` setting was not run in
+the lab.
 
 ### 7. Deploy the v2 search service
 

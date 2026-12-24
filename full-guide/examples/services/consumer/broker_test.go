@@ -6,6 +6,7 @@ package consumer
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,15 +38,18 @@ func publish(t *testing.T, client *kgo.Client, r *kgo.Record) {
 	}
 }
 
+func testConfig(brokers []string) Config {
+	return Config{Brokers: brokers, Topic: "orders", Group: "g", DeadLetterTopic: "orders.dlq",
+		Workers: 1, MaxRecords: 10, RebalanceTimeout: 10 * time.Second, Drain: time.Second,
+		PauseWhenDown: true, Policy: Policy{Attempts: 1, Timeout: time.Second}}
+}
+
 // consume runs a consumer of orders for d, then stops it.
 func consume(t *testing.T, brokers []string, h Handler, d time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), d)
 	defer cancel()
-	cfg := Config{Brokers: brokers, Topic: "orders", Group: "g", DeadLetterTopic: "orders.dlq",
-		Workers: 1, MaxRecords: 10, RebalanceTimeout: 10 * time.Second, Drain: time.Second,
-		PauseWhenDown: true, Policy: Policy{Attempts: 1, Timeout: time.Second}}
-	if err := Run(ctx, cfg, h); err != nil {
+	if err := Run(ctx, testConfig(brokers), h); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -122,5 +126,35 @@ func TestOutagePausesInsteadOfDeadLettering(t *testing.T) {
 	consume(t, brokers, Handler{DB: db, Decoder: dec}, 3*time.Second)
 	if got := letters(t, brokers); len(got) != 0 {
 		t.Fatalf("got %d dead letters", len(got))
+	}
+}
+
+// After a pause, the fetch position goes back to the unfinished record.
+// Without that, a later commit would skip it.
+func TestAPausedRecordIsProcessedAgain(t *testing.T) {
+	brokers, client := fakeBroker(t)
+	publish(t, client, &kgo.Record{Topic: "orders", Value: Encode(1, "e-1", "c-1", 100)})
+	// Nothing listens on port 1, so every attempt fails as database-down.
+	db, err := pgxpool.New(t.Context(), "postgres://app@127.0.0.1:1/shop?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	dec, err := NewDecoder(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ping is only asked during a pause, so a second ask means a second
+	// pause: the same record, the only one in the topic, was processed again.
+	var pauses atomic.Int64
+	cfg := testConfig(brokers)
+	cfg.ping = func(context.Context) bool { pauses.Add(1); return true }
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := Run(ctx, cfg, Handler{DB: db, Decoder: dec}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pauses.Load(); got < 2 {
+		t.Fatalf("paused %d times, want the record again after the first pause", got)
 	}
 }
