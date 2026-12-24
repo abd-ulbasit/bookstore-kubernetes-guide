@@ -92,6 +92,7 @@ both just work. Config: [`.devcontainer/`](.devcontainer/).
 | [`tools/diagrams/`](tools/diagrams/) | Draws the Mermaid diagrams of the chapters as SVG when the site is built ([ADR 0012](docs/adr/0012-diagrams-drawn-when-the-site-is-built.md)) |
 | [`docs/adr/`](docs/adr/) | Architecture Decision Records: the load-bearing technical decisions, why they were made, and the trade-offs |
 | [`docs/lessons-from-smoke-test.md`](docs/lessons-from-smoke-test.md) | Post-mortem of running this guide's Terraform against real EKS: what broke, why, and the five fixes that became Tier-1 defaults |
+| `tools/reader/` | What helps readers find their way on the site: the search index, the menu, the start page's numbers and the glossary meanings in the text, with their tests ([ADR 0013](docs/adr/0013-search-menu-and-meanings.md)) |
 | `.github/workflows/` | `docs` (draws every diagram, builds + deploys the site) + `example-trees-check` (Helm/Kustomize counts, Terraform fmt+validate, host-path hygiene) + `secret-scan` (gitleaks over the full history, every PR) + `link-check` (external URL rot) + `security-scan` (Trivy incl. every Terraform root, govulncheck over every discovered Go module; triage in [`SECURITY-SCAN.md`](SECURITY-SCAN.md)) + `security-gates` (the baseline, registry, evidence and runtime gates on every chapter and example; a chapter that fails a gate fails the job, except the outlines in `.github/security-gates-report-only.txt`) + `bookstore-pipeline` (the reusable Bookstore delivery pipeline of Part 07 ch.03) + `bookstore-pipeline-check` (runs that pipeline on every service change and plants a flaw for each scanner) + `bookstore-release` (publishes one service by hand) |
 
 ## Reading paths by role
@@ -131,7 +132,7 @@ the chapters most relevant to a specific role first:
 - **Online (recommended):** <https://k8s-guide.basit.engineer/>
 - **In Obsidian / your editor:** clone the repo and open `full-guide/`
 - **Locally as a site:** `pip install -r requirements.txt && make serve` (needs Node 24 for the
-  diagrams)
+  diagrams and the search index)
 
 ## How to run the examples
 
@@ -156,6 +157,9 @@ Every commit to `main` runs:
 - **Every diagram is drawn and tested**: a Mermaid block that does not parse
   fails the build, and so does a drawing with overlapping boxes, text outside
   its box, a line through a title, or a missing label or arrow
+- 92 search questions, each with the chapter a reader should get, asked of the
+  index that was just built, and the menu, the start page and the glossary
+  meanings in Chrome. See [ADR 0013](docs/adr/0013-search-menu-and-meanings.md)
 - Helm/Kustomize/Terraform shape checks (nightly + on PR)
 - gitleaks secret scan over the full git history (every PR + nightly)
 - External link-check (weekly)

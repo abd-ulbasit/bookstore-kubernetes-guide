@@ -44,3 +44,17 @@ updates:
         patterns: ['*']
     commit-message:
       prefix: ci
+
+  # The search indexer and the browser driver of its tests
+  # (tools/reader/package-lock.json). Search ranks with Pagefind's scores, so a
+  # bump has to pass the 92 questions of tools/reader/search-questions.json.
+  - package-ecosystem: npm
+    directory: /tools/reader
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      reader:
+        patterns: ['*']
+    commit-message:
+      prefix: ci

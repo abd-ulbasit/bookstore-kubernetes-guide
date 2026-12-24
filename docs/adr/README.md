@@ -26,6 +26,7 @@ point at.
 | [0010](0010-part-18-devsecops-practice.md) | Part 18, DevSecOps in practice, with attack-and-fix labs and runner labs | Accepted |
 | [0011](0011-part-20-services.md) | Part 20, services behind the platform | Accepted |
 | [0012](0012-diagrams-drawn-when-the-site-is-built.md) | Diagrams drawn when the site is built | Accepted |
+| [0013](0013-search-menu-and-meanings.md) | Search in small pieces, seven tabs, and the glossary in the text | Accepted |
 
 ## Format
 

@@ -37,8 +37,10 @@ the versions in `.devcontainer/devcontainer.json` is the manual equivalent.
    than three Parts, that's almost certainly two PRs.
 4. **Run CI locally before pushing** to keep the feedback loop short:
    ```bash
-   make build                 # draws the diagrams, then mkdocs build --strict
+   make build                 # draws the diagrams, indexes search, builds --strict
    make diagrams-test         # when you touched a diagram or tools/diagrams
+   make reader-test           # start page numbers, search records, glossary marks
+   make reader-test-site      # search, menu and meanings on ./site; needs Chrome
    helm lint full-guide/examples/bookstore/helm/bookstore
    make gates-registry
    make gates-static SCOPE=05-security/02-pod-security.md   # your chapter
@@ -129,12 +131,36 @@ An icon that is not there yet needs a line in `ICONS` and, if titles should
 find it, one in the rules below it. A new source of icons also needs its
 licence in [`tools/diagrams/NOTICE.md`](tools/diagrams/NOTICE.md).
 
+## Search, start page, menu and meanings
+
+These four live in [`tools/reader/`](tools/reader/). Why they work this way is
+in [ADR 0013](docs/adr/0013-search-menu-and-meanings.md).
+
+* **A new chapter** needs no entry in a menu file. Its number, its title and its
+  folder place it. A new Part needs a `.pages` file with its title, a place in
+  `full-guide/.pages`, a line on the start page and a section in
+  `full-guide/contents.md`.
+* **Hours are never typed.** If you change an "Estimated time" line, or a path
+  in Appendix E or G, run `make start-page`. CI fails while the start page
+  shows other numbers.
+* **Search questions** are in
+  [`tools/reader/search-questions.json`](tools/reader/search-questions.json).
+  For a new chapter, add what a reader would type to find it. If a question
+  fails, mend the ranking or the chapter. Do not change the question to fit.
+* **A glossary term** is defined in Appendix B and nowhere else. The build marks
+  its first use in every chapter except the ones that its last column names. If
+  the term is also an ordinary word, or has a second meaning, give it a rule in
+  `EVERYDAY`, `SENSE` or `NEVER` in
+  [`tools/reader/meanings.py`](tools/reader/meanings.py).
+* `make build` without Chrome is fine. Only `make reader-test-site` opens it.
+
 ## How checks run
 
 * **Open a pull request as a draft while the change is in progress.** A draft
   runs the checks that its changed files affect. The run summary lists what was
-  skipped. Secret scanning, the docs build, the link checks and the gates' own
-  tests run on every draft that starts their workflow.
+  skipped. Secret scanning, the docs build with its search and menu tests, the
+  link checks and the gates' own tests run on every draft that starts their
+  workflow.
 * **Mark it ready once, when it is finished.** That runs the full set on the
   head to be merged. GitHub will not merge a draft. The draft's results stay
   on the pull request until the new runs start, so check that runs started after
