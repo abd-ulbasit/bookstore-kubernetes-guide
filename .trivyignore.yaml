@@ -95,6 +95,14 @@ misconfigurations:
       - full-guide/examples/bookstore-platform/backstage/app-config.yaml
     statement: "The ConfigMap names secret keys (Keycloak, GitHub App, Argo CD and PagerDuty tokens) but holds only ${ENV_VAR} references. External Secrets materialises the values at runtime, so no credential is committed (chapter 13.11, SECURITY-SCAN.md section 1.3)."
     expired_at: 2027-06-30
+  # A false positive: the acceptance Job template sets a boolean field whose name
+  # holds the word token (11.19).
+  - id: KSV-0109
+    paths:
+      - full-guide/11-advanced-production-patterns/19-a-node-repair-controller.md
+      - full-guide/examples/node-repair/deploy/controller.yaml
+    statement: "The ConfigMap holds a Job template and no credential. Trivy reads its line automountServiceAccountToken: false as a stored secret; the line is the 01.01 baseline setting that keeps a token out of the Pod."
+    expired_at: 2027-06-30
   # The provider ClusterRole for the tenant Composition (13.02, section 1).
   - id: KSV-0056
     paths:
