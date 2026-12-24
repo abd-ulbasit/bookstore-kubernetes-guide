@@ -1,0 +1,342 @@
+# Runner recording for 11-advanced-production-patterns/19-a-node-repair-controller.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51508910157 (attempt 1)
+# Commit: 94c16b2d992e6626b7d19c974a3aaf64c94456d7
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/11-19.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: tools, each at a pinned release and checked against its SHA-256
+kind: sha256 aee6151561422756... matches the pin
+kubectl: sha256 c04487523e7aa7d1... matches the pin
+prometheus-3.16.0.linux-amd64.tar.gz: sha256 68727009472a2c02... matches the pin
+go.tgz: sha256 625e6b3f71708766... matches the pin
+go1.26.12 unpacked
+
+## step 2: the controller, its tests under the race detector, and what the random walks reached
+$ (cd src && find . -name '*.go' ! -name '*_test.go' | xargs wc -l | tail -n 1; find . -name '*_test.go' | xargs wc -l | tail -n 1)
+  878 total
+  781 total
+
+$ (cd src && go vet ./... && CGO_ENABLED=1 go test -race -count=1 -v ./internal/... 2>&1 | grep -E '^(--- |    --- FAIL|ok|FAIL)|takes [0-9]+ writes|where the walks' | tidy)
+--- PASS: TestAKeyStartsOneRepair (Ns)
+ok      bookstore.example/node-repair/internal/fakerepair
+--- PASS: TestHoldTime (Ns)
+--- PASS: TestDecisions (Ns)
+--- PASS: TestDrainNeverForces (Ns)
+--- PASS: TestFailedTestGoesToAPerson (Ns)
+--- PASS: TestPersonsCordonSurvives (Ns)
+--- PASS: TestStaleCache (Ns)
+--- SKIP: TestAgainstAnAPIServer (Ns)
+    invariants_test.go:83: the incident takes 11 writes
+--- PASS: TestKilledAfterEveryWrite (Ns)
+    invariants_test.go:143: where the walks ended: map[/:39 Cordoned/:5 Drained/:2 NeedsPerson/BreakerOpen:167 NeedsPerson/DrainTimeout:12 NeedsPerson/TestFailed:15 Repaired/:16 Returned/:89 Suspected/Cordoned:231 Suspected/Limit:130 Tested/:4 Tested/Signal:26 repairs started:166]
+--- PASS: TestRandomWalk (Ns)
+ok      bookstore.example/node-repair/internal/repair
+
+## step 3 (deliberate): the same tests with the limit counted from our own objects, build tag owncount
+$ (cd src && go test -tags owncount -count=1 -run 'TestDecisions|TestStaleCache|TestRandomWalk' ./internal/repair/ 2>&1 | grep -vE '^=== ' | tidy)
+--- FAIL: TestDecisions (Ns)
+    --- FAIL: TestDecisions/a_person's_cordon_counts (Ns)
+        invariants_test.go:59: write 2: took n0 out, making 2 out, limit 1
+        controller_test.go:72: n0: Repaired/, want Suspected/Limit
+--- FAIL: TestStaleCache (Ns)
+    invariants_test.go:59: write 5: took n1 out, making 2 out, limit 1
+--- FAIL: TestRandomWalk (Ns)
+    invariants_test.go:59: write 7: took n4 out, making 3 out, limit 2
+    invariants_test.go:136: seed 0
+FAIL
+FAIL    bookstore.example/node-repair/internal/repair   0.360s
+FAIL
+
+## step 4: one incident against a real API server (envtest), no kubelet
+$ go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$SETUP_ENVTEST_V 2>&1 | grep -v '^go: downloading'; setup-envtest version
+setup-envtest version: v0.25.3
+
+envtest-releases.yaml: SHA-512 1d1c453633b72c16... for envtest-v1.37.0-linux-amd64.tar.gz is the pin
+$ (cd src && go test -count=1 -v -run TestAgainstAnAPIServer ./internal/repair/ 2>&1 | grep -E '^(--- |ok|FAIL)|envtest_test' | tidy)
+--- PASS: TestAgainstAnAPIServer (Ns)
+ok      bookstore.example/node-repair/internal/repair
+
+## step 5: the three alert rules, checked and tested with promtool
+$ (cd src/deploy && promtool check rules alerts.rules.yml && promtool test rules alerts.test.yaml)
+Checking alerts.rules.yml
+  SUCCESS: 3 rules found
+
+Processing test file: alerts.test.yaml
+  SUCCESS
+
+
+## step 6: rebuild it. The acceptance checks fail as shipped, then pass with the sealed answer
+$ (cd src && bash rebuild/check.sh . 2>&1 | grep -vE '^=== ' | tidy; echo "exit=${PIPESTATUS[0]}")
+--- FAIL: TestCancelWhileWaiting (Ns)
+    cancel_test.go:39: n1: Suspected/Limit
+--- FAIL: TestCancelLeavesAPersonsCordon (Ns)
+    cancel_test.go:59: n0: Suspected/Cordoned
+FAIL
+FAIL    bookstore.example/node-repair/internal/repair   0.341s
+FAIL
+exit=1
+
+$ (cd rebuilt && patch -p1 < ../cancel.patch && bash rebuild/check.sh . 2>&1 | tidy)
+patching file internal/repair/controller.go
+ok      bookstore.example/node-repair/internal/repair
+ok      bookstore.example/node-repair/internal/fakerepair
+ok      bookstore.example/node-repair/internal/repair
+rebuild: PASS
+
+## step 7: three images and a kind cluster with three workers (etcd fsync off, lab only)
+built p11-19/node-repair:v1
+built p11-19/node-repair:owncount
+built p11-19/fakerepair:v1
+$ kubectl config current-context; kubectl get nodes -L repair.bookstore.example/pool
+kind-p11-19-repair
+NAME                          STATUS   ROLES           AGE   VERSION   POOL
+p11-19-repair-control-plane   Ready    control-plane   34s   v1.37.0   
+p11-19-repair-worker          Ready    <none>          19s   v1.37.0   gpu
+p11-19-repair-worker2         Ready    <none>          19s   v1.37.0   gpu
+p11-19-repair-worker3         Ready    <none>          19s   v1.37.0   gpu
+
+## step 8: the CRD, the controller with least RBAC, the repair stand-in, and a workload with a budget
+$ kubectl apply -f src/deploy/crd.yaml && kubectl wait --for=condition=Established crd/noderepairs.repair.bookstore.example --timeout=60s
+kubectl apply -f controller.yaml
+customresourcedefinition.apiextensions.k8s.io/noderepairs.repair.bookstore.example created
+customresourcedefinition.apiextensions.k8s.io/noderepairs.repair.bookstore.example condition met
+namespace/p11-19-system created
+serviceaccount/node-repair created
+clusterrole.rbac.authorization.k8s.io/p11-19-node-repair created
+clusterrolebinding.rbac.authorization.k8s.io/p11-19-node-repair created
+role.rbac.authorization.k8s.io/node-repair created
+rolebinding.rbac.authorization.k8s.io/node-repair created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/controller-egress created
+networkpolicy.networking.k8s.io/fakerepair-from-controller created
+service/fakerepair created
+deployment.apps/fakerepair created
+deployment.apps/node-repair created
+configmap/acceptance created
+
+$ kubectl -n p11-19-apps get pods -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
+A=system:serviceaccount:p11-19-system:node-repair
+printf 'patch nodes: ';  kubectl auth can-i patch nodes --as=$A 2>/dev/null
+printf 'delete nodes: '; kubectl auth can-i delete nodes --as=$A 2>/dev/null
+printf 'delete pods: ';  kubectl auth can-i delete pods -n p11-19-apps --as=$A 2>/dev/null
+printf 'evict pods: ';   kubectl auth can-i create pods --subresource=eviction -n p11-19-apps --as=$A 2>/dev/null
+printf 'read secrets: '; kubectl auth can-i get secrets -n p11-19-system --as=$A 2>/dev/null
+POD                     NODE                    PHASE
+train-b9dc9778b-9thb7   p11-19-repair-worker3   Running
+train-b9dc9778b-zhtn8   p11-19-repair-worker    Running
+train-b9dc9778b-zqp5p   p11-19-repair-worker2   Running
+patch nodes: yes
+delete nodes: no
+delete pods: no
+evict pods: yes
+read secrets: no
+
+## step 9: RBAC grants "patch nodes"; the admission policy says which fields. Three refused (deliberate), one allowed
+$ A=system:serviceaccount:p11-19-system:node-repair; N=p11-19-repair-worker
+kubectl --as=$A patch node $N --dry-run=server --type=merge -p '{"spec":{"unschedulable":true}}'
+kubectl --as=$A label node $N node-role.example.com/anything=yes --dry-run=server
+kubectl --as=$A taint node $N repair.bookstore.example/repairing=true:NoExecute --dry-run=server
+kubectl --as=$A taint node $N repair.bookstore.example/repairing=true:NoSchedule --dry-run=server
+The nodes "p11-19-repair-worker" is invalid: : ValidatingAdmissionPolicy 'p11-19-node-repair' with binding 'p11-19-node-repair' denied request: may not change spec.unschedulable
+The nodes "p11-19-repair-worker" is invalid: : ValidatingAdmissionPolicy 'p11-19-node-repair' with binding 'p11-19-node-repair' denied request: may not change labels, owners, finalizers or the rest of spec
+The nodes "p11-19-repair-worker" is invalid: : ValidatingAdmissionPolicy 'p11-19-node-repair' with binding 'p11-19-node-repair' denied request: its taint may only be NoSchedule
+node/p11-19-repair-worker tainted
+
+## step 10 (deliberate): no hold time. The condition is True for 8 seconds, once
+p11-19-repair-worker   Cordoned   <none>
+p11-19-repair-worker   Drained    <none>
+p11-19-repair-worker   Repaired   <none>
+p11-19-repair-worker   Tested     <none>
+p11-19-repair-worker   Returned   <none>
+
+$ kubectl -n p11-19-apps get events --field-selector reason=Killing --no-headers -o custom-columns=REASON:.reason,POD:.involvedObject.name
+Killing   train-b9dc9778b-zhtn8
+
+## step 10b: a 20 second hold. The condition flaps four times, 8 seconds True and 4 False
+$ kubectl get noderepairs
+No resources found
+
+{"node":"p11-19-repair-worker","unschedulable":false,"taints":[]}
+
+## step 11: one incident end to end, with the controller killed while the repair runs
+$ kubectl get node p11-19-repair-worker -o jsonpath='{.spec.taints}{"\n"}{.metadata.annotations.repair\.bookstore\.example/repair}{"\n"}'
+kubectl -n p11-19-apps get pods -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
+[{"effect":"NoSchedule","key":"repair.bookstore.example/repairing","value":"true"}]
+p11-19-repair-worker-1798087089
+POD                     NODE                    PHASE
+train-b9dc9778b-9thb7   p11-19-repair-worker3   Running
+train-b9dc9778b-rdkcg   <none>                  Pending
+train-b9dc9778b-zqp5p   p11-19-repair-worker2   Running
+
+$ kubectl -n p11-19-system delete pod -l app=node-repair --grace-period=0 --force 2>&1 | grep -v '^Warning'
+pod "node-repair-5f56d94c6d-66wkk" force deleted from p11-19-system namespace
+
+every phase the NodeRepair went through, from a watch that outlived the killed controller:
+p11-19-repair-worker   Cordoned   <none>
+p11-19-repair-worker   Drained    <none>
+p11-19-repair-worker   Repaired   <none>
+p11-19-repair-worker   Tested     <none>
+p11-19-repair-worker   Returned   <none>
+
+$ kubectl -n p11-19-system logs job/$(kubectl -n p11-19-system get jobs -o jsonpath='{.items[0].metadata.name}')
+stats
+gate: PASS on p11-19-repair-worker
+{"repairs":1,"calls":[{"node":"p11-19-repair-worker","calls":8}]}
+
+{"node":"p11-19-repair-worker","unschedulable":false,"taints":[]}
+
+## step 12 (deliberate): a PodDisruptionBudget that allows no eviction. The drain reaches its deadline
+$ kubectl -n p11-19-apps patch pdb train --type=merge -p '{"spec":{"minAvailable":3}}'
+poddisruptionbudget.policy/train patched
+
+$ kubectl get noderepairs -o custom-columns=PHASE:.status.phase,REASON:.status.reason,MESSAGE:.status.message
+kubectl -n p11-19-apps get pods --field-selector=spec.nodeName=p11-19-repair-worker
+PHASE         REASON         MESSAGE
+NeedsPerson   DrainTimeout   still on the node: p11-19-apps/train-b9dc9778b-rdkcg
+NAME                    READY   STATUS    RESTARTS   AGE
+train-b9dc9778b-rdkcg   1/1     Running   0          104s
+
+$ stats
+{"repairs":0,"calls":[]}
+
+{"node":"p11-19-repair-worker","unschedulable":false,"taints":["repair.bookstore.example/repairing"]}
+
+## step 12b: a person fixes the budget and deletes the NodeRepair; a new one takes over the held node
+$ kubectl -n p11-19-apps patch pdb train --type=merge -p '{"spec":{"minAvailable":2}}'
+kubectl delete noderepairs --all
+poddisruptionbudget.policy/train patched
+noderepair.repair.bookstore.example "p11-19-repair-worker-1798087143" deleted
+
+p11-19-repair-worker   NeedsPerson   DrainTimeout
+p11-19-repair-worker   Cordoned      <none>
+p11-19-repair-worker   Drained       <none>
+p11-19-repair-worker   Repaired      <none>
+p11-19-repair-worker   Tested        <none>
+p11-19-repair-worker   Returned      <none>
+
+{"node":"p11-19-repair-worker","unschedulable":false,"taints":[]}
+
+## step 13 (deliberate): the acceptance test fails on worker2
+$ kubectl -n p11-19-system get configmap acceptance -o jsonpath='{.data.job\.yaml}' | grep 'name: FAIL_NODES'
+            - {name: FAIL_NODES, value: "p11-19-repair-worker2"}
+
+p11-19-repair-worker2   Cordoned   <none>
+p11-19-repair-worker2   Drained    <none>
+p11-19-repair-worker2   Repaired   <none>
+p11-19-repair-worker2   NeedsPerson   TestFailed
+
+$ kubectl -n p11-19-system logs job/$(kubectl -n p11-19-system get jobs -o jsonpath='{.items[0].metadata.name}')
+kubectl -n p11-19-system get jobs --no-headers | wc -l
+gate: FAIL on p11-19-repair-worker2
+1
+
+{"node":"p11-19-repair-worker2","unschedulable":false,"taints":["repair.bookstore.example/repairing"]}
+
+## step 14: a person has cordoned worker3. The controller waits, and later leaves the cordon in place
+$ kubectl cordon p11-19-repair-worker3
+node/p11-19-repair-worker3 cordoned
+
+$ kubectl get noderepairs -o custom-columns=PHASE:.status.phase,REASON:.status.reason,MESSAGE:.status.message
+PHASE       REASON     MESSAGE
+Suspected   Cordoned   someone else cordoned the node
+
+{"node":"p11-19-repair-worker3","unschedulable":true,"taints":["node.kubernetes.io/unschedulable"]}
+
+$ kubectl uncordon p11-19-repair-worker3
+node/p11-19-repair-worker3 uncordoned
+
+$ kubectl cordon p11-19-repair-worker3
+node/p11-19-repair-worker3 cordoned
+
+$ kubectl get noderepairs -o custom-columns=PHASE:.status.phase,REASON:.status.reason
+PHASE      REASON
+Returned   <none>
+
+p11-19-repair-worker3   Suspected   Cordoned
+p11-19-repair-worker3   Cordoned    <none>
+p11-19-repair-worker3   Drained     <none>
+p11-19-repair-worker3   Repaired    <none>
+p11-19-repair-worker3   Tested      <none>
+p11-19-repair-worker3   Returned    <none>
+
+{"node":"p11-19-repair-worker3","unschedulable":true,"taints":["node.kubernetes.io/unschedulable"]}
+
+## step 15: KWOK and twenty fake nodes in a second pool (no kubelet; nothing runs on them)
+kwok.yaml: sha256 a4c16e6431e382dc... matches the pin
+stage-fast.yaml: sha256 2f28d95564ec4305... matches the pin
+$ kubectl get nodes -l type=kwok --no-headers | awk '{print $2}' | sort | uniq -c
+     20 Ready
+
+## step 16: the limit is 10% of 20 nodes. A person cordons one node, then five others turn bad
+$ kubectl cordon kwok-20
+node/kwok-20 cordoned
+
+$ tally
+nodes out: 2 of 20 (held by the controller: 1, cordoned by a person: 1)
+  1 Drained/
+  4 Suspected/Limit
+
+$ kubectl get noderepairs -o json | jq -r '.items[] | select(.status.reason=="Limit") | .status.message' | head -n 1
+2 other nodes of pool kwok are out; the limit is 2
+
+## step 17 (deliberate): the same events with the limit counted from the controller's own objects (build tag owncount)
+$ tally
+nodes out: 3 of 20 (held by the controller: 2, cordoned by a person: 1)
+  2 Drained/
+  3 Suspected/Limit
+
+## step 17b: the wrong count again with no person involved, so that only its own lagging cache can mislead it
+$ tally
+nodes out: 2 of 20 (held by the controller: 2, cordoned by a person: 0)
+  2 Drained/
+  3 Suspected/Limit
+
+## step 18: twelve of twenty nodes turn bad at once. The breaker (30%) stops the controller
+$ tally
+kubectl get noderepairs -o json | jq -r '.items[0].status.message'
+nodes out: 0 of 20 (held by the controller: 0, cordoned by a person: 0)
+  12 NeedsPerson/BreakerOpen
+12 of 20 nodes turned bad within 5m0s; check the detector
+
+$ curl -fsS http://127.0.0.1:18080/metrics | grep '^noderepair_.*"kwok"'
+noderepair_breaker_open{pool="kwok"} 1
+noderepair_pool_nodes{pool="kwok"} 20
+noderepair_pool_nodes_out{pool="kwok"} 0
+noderepair_pool_nodes_out_limit{pool="kwok"} 2
+noderepair_repairs{phase="NeedsPerson",pool="kwok",reason="BreakerOpen"} 12
+
+## step 18b (deliberate): the same twelve with the breaker off (--breaker-percent=0)
+$ tally
+nodes out: 2 of 20 (held by the controller: 2, cordoned by a person: 0)
+  2 Drained/
+  10 Suspected/Limit
+
+## step 19: footprint with everything running
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(kind get nodes --name p11-19-repair)
+docker exec p11-19-repair-control-plane sh -c 'crictl stats -o json' | jq -r '.stats[] | select(.attributes.labels["io.kubernetes.pod.namespace"] | startswith("p11-19")) | "\(.attributes.labels["io.kubernetes.pod.name"] | sub("-[a-z0-9]+-[a-z0-9]+$"; "")): \((.memory.workingSetBytes.value|tonumber)/1048576|floor) MiB"'
+for n in $(kind get nodes --name p11-19-repair | sort); do echo "$n peak: $(( $(docker exec $n cat /sys/fs/cgroup/memory.peak) / 1048576 )) MiB"; done
+cat /proc/pressure/memory
+NAME                          MEM USAGE / LIMIT     CPU %
+p11-19-repair-control-plane   716.4MiB / 15.61GiB   11.09%
+p11-19-repair-worker3         162.4MiB / 15.61GiB   2.57%
+p11-19-repair-worker2         121.6MiB / 15.61GiB   0.97%
+p11-19-repair-worker          131.8MiB / 15.61GiB   1.21%
+node-repair: 12 MiB
+fakerepair: 2 MiB
+p11-19-repair-control-plane peak: 1447 MiB
+p11-19-repair-worker peak: 426 MiB
+p11-19-repair-worker2 peak: 422 MiB
+p11-19-repair-worker3 peak: 569 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=8448
+full avg10=0.00 avg60=0.00 avg300=0.00 total=7871
+
+## end: the cluster, the images and the work directory are removed by the script

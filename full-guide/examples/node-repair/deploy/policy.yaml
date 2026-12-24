@@ -1,0 +1,47 @@
+# RBAC can grant "patch nodes" but cannot say which fields. This policy does,
+# for one identity: it may add or remove its own NoSchedule taint and its own
+# annotation, and nothing else on a Node.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: p11-19-node-repair
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["v1"], operations: ["UPDATE"], resources: ["nodes"]}
+  matchConditions:
+    - name: only-the-repair-controller
+      expression: request.userInfo.username == "system:serviceaccount:p11-19-system:node-repair"
+  variables:
+    - {name: key, expression: '"repair.bookstore.example/repairing"'}
+    - {name: taints, expression: "object.spec.?taints.orValue([])"}
+    - {name: oldTaints, expression: "oldObject.spec.?taints.orValue([])"}
+    - {name: ann, expression: "object.metadata.?annotations.orValue({})"}
+    - {name: oldAnn, expression: "oldObject.metadata.?annotations.orValue({})"}
+  validations:
+    - message: "may not change spec.unschedulable"
+      expression: "object.spec.?unschedulable.orValue(false) == oldObject.spec.?unschedulable.orValue(false)"
+    - message: "may only add or remove its own taint"
+      expression: "variables.taints.filter(t, t.key != variables.key) == variables.oldTaints.filter(t, t.key != variables.key)"
+    - message: "its taint may only be NoSchedule"
+      expression: "variables.taints.all(t, t.key != variables.key || t.effect == 'NoSchedule')"
+    - message: "may only change its own annotation"
+      expression: >-
+        variables.ann.all(k, k == 'repair.bookstore.example/repair' || (k in variables.oldAnn && variables.oldAnn[k] == variables.ann[k])) &&
+        variables.oldAnn.all(k, k == 'repair.bookstore.example/repair' || k in variables.ann)
+    - message: "may not change labels, owners, finalizers or the rest of spec"
+      expression: >-
+        object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        object.spec.?podCIDR.orValue("") == oldObject.spec.?podCIDR.orValue("") &&
+        object.spec.?providerID.orValue("") == oldObject.spec.?providerID.orValue("")
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: p11-19-node-repair
+spec:
+  policyName: p11-19-node-repair
+  validationActions: [Deny]

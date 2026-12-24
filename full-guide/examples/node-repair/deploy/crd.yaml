@@ -1,0 +1,38 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: noderepairs.repair.bookstore.example
+spec:
+  group: repair.bookstore.example
+  scope: Cluster
+  names: {kind: NodeRepair, listKind: NodeRepairList, plural: noderepairs, singular: noderepair, shortNames: [nr]}
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Node, type: string, jsonPath: .spec.nodeName}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Reason, type: string, jsonPath: .status.reason}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [nodeName, pool]
+              x-kubernetes-validations:
+                - {rule: "self == oldSelf", message: "spec is immutable"}
+              properties:
+                nodeName: {type: string, minLength: 1, maxLength: 253}
+                pool: {type: string, minLength: 1, maxLength: 63}
+            status:
+              type: object
+              properties:
+                phase: {type: string, enum: [Suspected, Cordoned, Drained, Repaired, Tested, Returned, NeedsPerson]}
+                reason: {type: string}
+                message: {type: string}
+                phaseSince: {type: string, format: date-time}

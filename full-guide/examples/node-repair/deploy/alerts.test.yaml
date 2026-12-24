@@ -1,0 +1,28 @@
+rule_files: [alerts.rules.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - {series: 'noderepair_repairs{pool="gpu",phase="NeedsPerson",reason="DrainTimeout"}', values: '1x10'}
+      - {series: 'noderepair_breaker_open{pool="gpu"}', values: '0 0 1x8'}
+      - {series: 'noderepair_pool_nodes_out{pool="gpu"}', values: '2x20'}
+      - {series: 'noderepair_pool_nodes_out_limit{pool="gpu"}', values: '1x20'}
+    alert_rule_test:
+      - {eval_time: 4m, alertname: NodeRepairNeedsPerson, exp_alerts: []}
+      - eval_time: 6m
+        alertname: NodeRepairNeedsPerson
+        exp_alerts:
+          - exp_labels: {pool: gpu, reason: DrainTimeout, severity: ticket}
+            exp_annotations: {summary: "1 repairs in pool gpu are stopped: DrainTimeout"}
+      - {eval_time: 1m, alertname: NodeRepairBreakerOpen, exp_alerts: []}
+      - eval_time: 3m
+        alertname: NodeRepairBreakerOpen
+        exp_alerts:
+          - exp_labels: {pool: gpu, severity: page}
+            exp_annotations: {summary: "many nodes of pool gpu turned bad together; check the detector first"}
+      - {eval_time: 10m, alertname: NodeRepairPoolOverLimit, exp_alerts: []}
+      - eval_time: 17m
+        alertname: NodeRepairPoolOverLimit
+        exp_alerts:
+          - exp_labels: {pool: gpu, severity: page}
+            exp_annotations: {summary: "pool gpu has more nodes out than the repair limit"}
