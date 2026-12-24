@@ -54,7 +54,7 @@ REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 MOD="$REPO/full-guide/examples/scheduler-plugin"
 PSA="$REPO/full-guide/examples/security-lab/kind/pod-security-admission.yaml"
 [ -f "$PSA" ] && [ -f "$MOD/go.mod" ] || { echo "not in the repository: $REPO" >&2; exit 2; }
-# The clusters and builds run on this machine's engine only.
+# The clusters and builds run on the local Docker engine only.
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
