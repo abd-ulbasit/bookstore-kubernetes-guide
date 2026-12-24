@@ -1,6 +1,6 @@
 # `crossplane/`: tenant onboarding as a Composition
 
-Three files that together turn "onboard a tenant" into a single
+These files turn "onboard a tenant" into a single
 `kubectl apply`. Walk-through in
 [`13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md`](../../../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md).
 
@@ -9,6 +9,8 @@ Three files that together turn "onboard a tenant" into a single
 | `xrd-bookstoretenant.yaml` | `CompositeResourceDefinition` (v2, `scope: Cluster`) | Declares the new `BookstoreTenant` API. |
 | `composition-bookstoretenant.yaml` | `Composition` (Pipeline + function-patch-and-transform) | The recipe: ns + Quota + LimitRange + RoleBinding + NetworkPolicy + Kueue LocalQueue per tenant. |
 | `sample-claim-acme-books.yaml` | `BookstoreTenant` | Example XR for the fictional "Acme Books" customer. |
+| `crossplane-rbac.yaml` | `ClusterRole` + `ClusterRoleBinding` | What Crossplane and the provider need with the RBAC manager off. |
+| `provider-scope-policy.yaml` | `ValidatingAdmissionPolicy` | Confines the provider's RoleBindings and namespace writes to tenants. |
 
 ## Why `scope: Cluster` (not the Part 11 ch.10 namespaced XR)
 
@@ -19,58 +21,28 @@ contrasts with the Part 11 ch.10 `BookstoreEnvironment` choice.
 
 ## Install order
 
-```sh
-CROSSPLANE_CHART_VERSION="2.4.3"
-PROV_KUBERNETES_VERSION="v1.4.1"
-FN_PT_VERSION="v0.8.2"
+The commands, with the pinned digests and the values file, are in
+[13.02 section 1](../../../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md#1-install-crossplane-pinned-helm-own-namespace).
+In order:
 
-kubectl create namespace crossplane-system
-kubectl label namespace crossplane-system \
-  pod-security.kubernetes.io/enforce=baseline \
-  pod-security.kubernetes.io/audit=restricted \
-  pod-security.kubernetes.io/warn=restricted
+1. Kueue 0.21.2 and `../platform-base/03-kueue-clusterqueue.yaml`.
+2. The `crossplane-system` namespace with its Pod Security labels.
+3. The Crossplane 2.4.3 chart with `rbacManager.deploy=false`.
+4. `kubectl apply -f examples/bookstore-platform/crossplane/crossplane-rbac.yaml`
+5. The `DeploymentRuntimeConfig` (it fixes the provider's ServiceAccount name),
+   the Provider, the Function and the `ProviderConfig`.
+6. `../platform-base/01-rbac.yaml`, the provider's tenant-object ClusterRole
+   from section 1 and `provider-scope-policy.yaml`.
+7. The XRD, the Composition, then the sample XR.
 
-helm repo add crossplane-stable https://charts.crossplane.io/stable
-helm install crossplane crossplane-stable/crossplane \
-  --version "$CROSSPLANE_CHART_VERSION" -n crossplane-system --wait
-
-# provider-kubernetes (for in-cluster Object creation)
-kubectl apply -f - <<EOF
-apiVersion: pkg.crossplane.io/v1
-kind: Provider
-metadata: { name: provider-kubernetes }
-spec: { package: xpkg.crossplane.io/crossplane-contrib/provider-kubernetes:${PROV_KUBERNETES_VERSION} }
-EOF
-kubectl wait --for=condition=Healthy provider/provider-kubernetes --timeout=300s
-
-# Provider RBAC: the scoped ClusterRole and binding from 13.02 section 1,
-# never cluster-admin.
-
-# function-patch-and-transform (Composition pipeline function)
-kubectl apply -f - <<EOF
-apiVersion: pkg.crossplane.io/v1
-kind: Function
-metadata: { name: function-patch-and-transform }
-spec: { package: xpkg.crossplane.io/crossplane-contrib/function-patch-and-transform:${FN_PT_VERSION} }
-EOF
-kubectl wait --for=condition=Healthy function/function-patch-and-transform --timeout=180s
-
-# Now the XRD + Composition + sample XR
-kubectl apply -f examples/bookstore-platform/crossplane/xrd-bookstoretenant.yaml
-kubectl wait --for=condition=Established \
-  crd/bookstoretenants.platform.bookstore.example.com --timeout=120s
-kubectl apply -f examples/bookstore-platform/crossplane/composition-bookstoretenant.yaml
-kubectl apply -f examples/bookstore-platform/crossplane/sample-claim-acme-books.yaml
-
-# Verify
-kubectl get bookstoretenant
-kubectl get ns,resourcequota,limitrange,networkpolicy,localqueue \
-  -n bookstore-platform-acme-books
-```
+The RBAC manager stays off because it binds every provider to a role with all
+verbs on Secrets in every namespace. So nothing adds rights by itself: a new
+XRD, provider or CRD needs a rule written by hand. The chart still gives
+Crossplane's own ServiceAccount read and write on every Secret.
 
 ## CRD-intrinsic dry-runs
 
-All three files dry-run with the documented `no matches for kind` error
+The XRD, the Composition and the sample XR dry-run with the documented `no matches for kind` error
 before Crossplane and the XRD exist. That is expected and the same precedent
 as every other CRD-backed manifest in the guide (operator/, argocd/,
 multicluster/, raw-manifests/{51,70,83}-, etc.).
