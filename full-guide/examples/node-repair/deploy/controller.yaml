@@ -1,0 +1,158 @@
+# The controller, the stand-in repair service and the acceptance Job's template.
+# APISERVER_IP is replaced by the address of the cluster's API server endpoint.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-19-system
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: node-repair, namespace: p11-19-system}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: p11-19-node-repair}
+rules:
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch, patch]}
+  - {apiGroups: [""], resources: [pods], verbs: [list]}
+  - {apiGroups: [""], resources: [pods/eviction], verbs: [create]}
+  - {apiGroups: [repair.bookstore.example], resources: [noderepairs], verbs: [get, list, watch, create]}
+  - {apiGroups: [repair.bookstore.example], resources: [noderepairs/status], verbs: [update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: p11-19-node-repair}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: p11-19-node-repair}
+subjects: [{kind: ServiceAccount, name: node-repair, namespace: p11-19-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: node-repair, namespace: p11-19-system}
+rules:
+  - {apiGroups: [batch], resources: [jobs], verbs: [get, create]}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [acceptance], verbs: [get]}
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, create, update]}
+  - {apiGroups: [""], resources: [events], verbs: [create, patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: node-repair, namespace: p11-19-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: node-repair}
+subjects: [{kind: ServiceAccount, name: node-repair, namespace: p11-19-system}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: p11-19-system}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: controller-egress, namespace: p11-19-system}
+spec:
+  podSelector: {matchLabels: {app: node-repair}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: APISERVER_IP/32}}]
+      ports: [{protocol: TCP, port: 6443}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to: [{podSelector: {matchLabels: {app: fakerepair}}}]
+      ports: [{protocol: TCP, port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: fakerepair-from-controller, namespace: p11-19-system}
+spec:
+  podSelector: {matchLabels: {app: fakerepair}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: node-repair}}}]
+      ports: [{protocol: TCP, port: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: fakerepair, namespace: p11-19-system}
+spec:
+  selector: {app: fakerepair}
+  ports: [{port: 8080, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: fakerepair, namespace: p11-19-system}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: fakerepair}}
+  template:
+    metadata: {labels: {app: fakerepair}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {node-role.kubernetes.io/control-plane: ""}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists}]
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: fakerepair
+          image: p11-19/fakerepair:v1
+          args: [--delay=20s]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 2}
+---
+# One replica, and Recreate: two controllers at once would both pass the limit.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: node-repair, namespace: p11-19-system}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: node-repair}}
+  template:
+    metadata: {labels: {app: node-repair}}
+    spec:
+      serviceAccountName: node-repair
+      automountServiceAccountToken: true
+      nodeSelector: {node-role.kubernetes.io/control-plane: ""}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists}]
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: node-repair
+          image: p11-19/node-repair:v1
+          args: []
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          readinessProbe: {httpGet: {path: /readyz, port: 8081}, periodSeconds: 2}
+---
+# A stand-in for the gate of chapter 12.20: it "tests" the node by checking that
+# the node is not on a list. A real Job runs the device check and the all-reduce.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: acceptance, namespace: p11-19-system}
+data:
+  job.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: accept
+              # busybox 1.36, pinned by digest
+              image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+              command: ["sh", "-c", 'case " $FAIL_NODES " in *" $NODE "*) echo "gate: FAIL on $NODE"; exit 1;; esac; echo "gate: PASS on $NODE"']
+              env:
+                - {name: NODE, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+                - {name: FAIL_NODES, value: ""}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+              resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 32Mi}}

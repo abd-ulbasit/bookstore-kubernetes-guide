@@ -1,0 +1,17 @@
+groups:
+  - name: node-repair
+    rules:
+      - alert: NodeRepairNeedsPerson
+        expr: sum by (pool, reason) (noderepair_repairs{phase="NeedsPerson"}) > 0
+        for: 5m
+        labels: {severity: ticket}
+        annotations: {summary: "{{ $value }} repairs in pool {{ $labels.pool }} are stopped: {{ $labels.reason }}"}
+      - alert: NodeRepairBreakerOpen
+        expr: max by (pool) (noderepair_breaker_open) == 1
+        labels: {severity: page}
+        annotations: {summary: "many nodes of pool {{ $labels.pool }} turned bad together; check the detector first"}
+      - alert: NodeRepairPoolOverLimit
+        expr: max by (pool) (noderepair_pool_nodes_out) > max by (pool) (noderepair_pool_nodes_out_limit)
+        for: 15m
+        labels: {severity: page}
+        annotations: {summary: "pool {{ $labels.pool }} has more nodes out than the repair limit"}
