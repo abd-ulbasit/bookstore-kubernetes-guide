@@ -107,8 +107,10 @@ func (g *Gateway) completions(w http.ResponseWriter, r *http.Request) {
 	g.metrics.queue.WithLabelValues(tenant).Observe(queued.Seconds())
 	w.Header().Set("X-Queue-Wait-Ms", strconv.FormatInt(queued.Milliseconds(), 10))
 
-	ctx := propagation.TraceContext{}.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
-	ctx, span := g.tracer.Start(ctx, "chat "+req.model, trace.WithSpanKind(trace.SpanKindClient))
+	// A public edge starts its own trace. Joining the caller's would send the
+	// caller's trace headers to the model server and let its sampling flag
+	// switch the span off.
+	ctx, span := g.tracer.Start(r.Context(), "chat "+req.model, trace.WithSpanKind(trace.SpanKindClient))
 	rec := record{tenant: tenant, model: req.model, queued: queued}
 	defer func() {
 		rec.total = time.Since(start)
@@ -238,7 +240,9 @@ func (g *Gateway) stream(parent context.Context, started time.Time, w http.Respo
 			rec.tokensIn, rec.tokensOut = ev.usage.Prompt, ev.usage.Completion
 		}
 		if gone {
-			g.metrics.orphaned.Inc()
+			if ev.piece {
+				g.metrics.orphaned.Inc()
+			}
 		} else if err := g.send(rc, w, ev.raw, started.Add(g.cfg.Total+time.Second)); err != nil {
 			// A failed write is about the client, whatever the context says:
 			// the server cancels it when a write fails.
@@ -289,7 +293,7 @@ func (g *Gateway) send(rc *http.ResponseController, w http.ResponseWriter, raw [
 	if _, err := w.Write(raw); err != nil {
 		return err
 	}
-	// The write above only filled a buffer. Without a flush the client sees
+	// The write above only filled a buffer. Without a flush the server sends
 	// nothing until 4 KiB have gathered or the handler returns.
 	if err := rc.Flush(); err != nil && !g.cfg.broken(HideFlush) {
 		return err

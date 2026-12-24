@@ -80,8 +80,9 @@ type client struct {
 	got     strings.Builder
 	firstAt time.Time
 
-	stalled  bool      // stops reading after the first write
-	leftAt   time.Time // writes after this fail, as to a closed connection
+	stalled  bool          // stops reading after the first write
+	slow     time.Duration // how long each write takes
+	leftAt   time.Time     // writes after this fail, as to a closed connection
 	writes   int
 	deadline time.Time
 }
@@ -94,6 +95,7 @@ func (c *client) WriteHeader(code int) { c.status = code }
 func (c *client) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	time.Sleep(c.slow)
 	if !c.leftAt.IsZero() && !time.Now().Before(c.leftAt) {
 		return 0, io.ErrClosedPipe
 	}

@@ -12,7 +12,7 @@ import (
 const maxEvent = 64 << 10
 
 type event struct {
-	raw   []byte // the lines of the event, forwarded unchanged
+	raw   []byte // the event's lines, forwarded with LF line ends
 	piece bool   // it carries generated text
 	done  bool   // data: [DONE]
 	usage *usage // the final usage report, when present

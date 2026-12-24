@@ -25,10 +25,13 @@ func ParseKeys(data []byte) (Keys, error) {
 	if err := json.Unmarshal(data, &k); err != nil {
 		return nil, fmt.Errorf("keys: %w", err)
 	}
-	for _, e := range k {
-		if b, err := hex.DecodeString(e.SHA256); err != nil || len(b) != sha256.Size || e.Tenant == "" {
+	for i, e := range k {
+		b, err := hex.DecodeString(e.SHA256)
+		if err != nil || len(b) != sha256.Size || e.Tenant == "" {
 			return nil, fmt.Errorf("keys: bad entry for tenant %q", e.Tenant)
 		}
+		// Tenant compares lower-case hex, so store it that way.
+		k[i].SHA256 = hex.EncodeToString(b)
 	}
 	return k, nil
 }

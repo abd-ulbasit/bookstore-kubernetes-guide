@@ -118,6 +118,64 @@ func TestDeficitTakesTheRealCost(t *testing.T) {
 	})
 }
 
+// A waiter that gives up just as it is granted a slot must hand the slot on
+// and give the tenant back the cost of the turn it did not use.
+func TestSlotGrantedToAWaiterThatLeaves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := Defaults()
+		cfg.Slots = 1
+		s := newScheduler(cfg)
+		if _, err := s.acquire(t.Context(), "x", 1, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		var gotErr error
+		go func() { _, gotErr = s.acquire(ctx, "batch", 10, time.Hour) }()
+		synctest.Wait()
+		// Two more of the same tenant, so that its queue does not empty and
+		// clamp the deficit.
+		later, stop := context.WithCancel(t.Context())
+		defer stop()
+		for range 2 {
+			go s.acquire(later, "batch", 10, time.Hour)
+			synctest.Wait()
+		}
+		s.mu.Lock()
+		cancel()     // the waiter wakes to give up ...
+		s.free++     // ... while the held slot is released
+		s.dispatch() // and granted to it before it can take the lock
+		s.mu.Unlock()
+		synctest.Wait()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		// The next waiter got the slot and paid 10 of one quantum.
+		if gotErr == nil || s.free != 0 || s.waiting != 1 || s.deficit["batch"] != quantum-10 {
+			t.Errorf("err %v, free %d, waiting %d, deficit %d", gotErr, s.free, s.waiting, s.deficit["batch"])
+		}
+	})
+}
+
+func TestIdleTenantKeepsNoCredit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := Defaults()
+		cfg.Slots = 1
+		s := newScheduler(cfg)
+		first, _ := s.acquire(t.Context(), "x", 1, time.Hour)
+		var second func(int)
+		go func() { second, _ = s.acquire(t.Context(), "batch", 100, time.Hour) }()
+		synctest.Wait()
+		first(1)
+		synctest.Wait()
+		if d := s.deficit["batch"]; d > 0 {
+			t.Errorf("deficit %d once the queue emptied", d)
+		}
+		second(0) // the whole estimate comes back
+		if d := s.deficit["batch"]; d > 0 {
+			t.Errorf("deficit %d after an idle tenant's refund", d)
+		}
+	})
+}
+
 // admitted sends twenty requests at once against a budget that fits three.
 func admitted(t *testing.T, broken string) (n int) {
 	synctest.Test(t, func(t *testing.T) {
@@ -160,6 +218,9 @@ func TestCutAnswerIsCharged(t *testing.T) {
 		ctx, leave := context.WithTimeout(t.Context(), 10*time.Second)
 		defer leave()
 		serve(g, newClient(), post(ctx, "chat", 100))
+		if g.sched.free != Defaults().Slots {
+			t.Errorf("free %d: the slot was not released", g.sched.free)
+		}
 		// prompt estimate 4, and the pieces seen before the client left
 		if used := g.budget.used["chat"]; used < 13 || used > 16 {
 			t.Errorf("charged %d", used)

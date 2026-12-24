@@ -79,8 +79,8 @@ decision to open B at all.
 - **After both close.** The request leaves one record: tenant, model, tokens,
   times and the reason it ended. The budget is corrected to the real count.
 
-The order of the first three checks is fixed in the code: the key, then the
-budget, then the queue. A tenant with no budget never takes a queue place, and
+The order of the checks is fixed in the code: the key, the body, the budget,
+then the queue. A tenant with no budget never takes a queue place, and
 a caller with no key learns nothing about either.
 
 A **slot** is one request that the gateway has sent to the model servers and
@@ -93,7 +93,7 @@ chosen. A model server's own queue knows nothing about your tenants.
 | Threat | Control this chapter teaches | Deeper |
 |---|---|---|
 | A caller claims to be another tenant | The tenant comes only from a verified key; client headers are not forwarded | [12.09][c1209] |
-| A leaked gateway Secret yields working keys | Store SHA-256 hashes, compare in constant time | [12.09][c1209] |
+| A leaked gateway Secret yields working keys | Store SHA-256 hashes, compare in constant time | Step 2 here |
 | A huge body or `max_tokens` eats memory or a slot | Cap the body and `max_tokens`; forward only listed fields | [12.09][c1209] |
 | A slow reader or a gone client holds a slot | Write deadline per piece; cancel the upstream call | [20.01][c2001] |
 | One tenant starves the others or spends without limit | Queue per tenant by token cost; reserve, then settle | [12.18][c1218] |
@@ -148,20 +148,20 @@ Where the model addresses come from.
 ## The program
 
 The module is [`examples/llm-gateway/`][src]. It uses the standard library,
-client-go and the Prometheus and OpenTelemetry libraries. It has 1,548 lines of
+client-go and the Prometheus and OpenTelemetry libraries. It has 1,564 lines of
 Go outside the tests, so read it in parts, starting with the path of a request.
 
 | File | Lines | What it holds |
 |---|---|---|
-| [`proxy.go`][fproxy] | 360 | The request's path, the clocks, the writes |
-| [`scheduler.go`][fsched] | 169 | Slots and the queue per tenant |
-| [`endpoints.go`][fend] | 164 | The informer and the choice of a Pod |
-| [`telemetry.go`][ftel] | 89 | Metrics, the usage line, the span |
+| [`proxy.go`][fproxy] | 364 | The request's path, the clocks, the writes |
+| [`scheduler.go`][fsched] | 175 | Slots and the queue per tenant |
+| [`endpoints.go`][fend] | 165 | The informer and the choice of a Pod |
+| [`telemetry.go`][ftel] | 91 | Metrics, the usage line, the span |
 | [`sse.go`][fsse] | 81 | The reader of server-sent events |
 | [`request.go`][freq] | 74 | What a request may ask for |
 | [`config.go`][fcfg] | 62 | Every limit, with its default |
 | [`budget.go`][fbud] | 59 | Reserve and settle |
-| [`auth.go`][fauth] | 54 | Key to tenant |
+| [`auth.go`][fauth] | 57 | Key to tenant |
 | [`cmd/gateway`][fmain] | 175 | Flags from the environment, server, shutdown |
 | [`cmd/load`][fload] | 261 | The lab's client |
 
@@ -500,7 +500,7 @@ in_go "go test -race -count=1 ./..." 2>&1 | grep -v '^go: downloading'
 ```text
 ?       bookstore.example/llm-gateway/cmd/gateway   [no test files]
 ?       bookstore.example/llm-gateway/cmd/load  [no test files]
-ok      bookstore.example/llm-gateway/internal/gateway  2.535s
+ok      bookstore.example/llm-gateway/internal/gateway  2.507s
 ```
 
 ```bash
@@ -509,9 +509,9 @@ in_go "go test -run='^\$' -fuzz=FuzzEvents -fuzztime=20s -parallel=2 ./internal/
 
 <!-- gate: output -->
 ```text
-fuzz: elapsed: 21s, execs: 42116 (0/sec), new interesting: 52 (total: 54)
+fuzz: elapsed: 20s, execs: 68254 (2810/sec), new interesting: 79 (total: 81)
 PASS
-ok      bookstore.example/llm-gateway/internal/gateway  21.058s
+ok      bookstore.example/llm-gateway/internal/gateway  20.356s
 ```
 
 The clocks and queues are tested inside [`testing/synctest`][synctest], where
@@ -543,6 +543,10 @@ Cap `max_tokens` at 64 and send three requests: a good key, a guessed one, and
 a good key with a forged `X-Tenant-ID` header.
 
 ```bash
+gateway MAX_TOKENS=64
+```
+
+```bash
 client one -max 5
 client one -max 5 -key guessed-key
 client one -max 5 -tenant chat -forge batch
@@ -551,16 +555,17 @@ usage_log
 
 <!-- gate: output -->
 ```text
-status=200 first_piece_ms=305 total_ms=506 pieces=5 end=done usage_in=9 usage_out=5
+status=200 first_piece_ms=306 total_ms=507 pieces=5 end=done usage_in=9 usage_out=5
 status=401 first_piece_ms=0 total_ms=4 pieces=0 end=refused retry_after="" body={"error":{"message":"unknown API key"}}
 status=200 first_piece_ms=306 total_ms=507 pieces=5 end=done usage_in=9 usage_out=5
-{"tenant":"chat","tokens_in":9,"tokens_out":5,"estimated":false,"first_token_ms":301,"total_ms":502,"end":"complete"}
+{"tenant":"chat","tokens_in":9,"tokens_out":5,"estimated":false,"first_token_ms":302,"total_ms":503,"end":"complete"}
 ```
 
 The second request got 401. The third was served and billed to `chat`, although
 it claimed `batch`. The gateway builds a new request for the model server and
 copies none of the client's headers, so a header cannot claim anything there
-either.
+either. It also starts a new trace and ignores the caller's `traceparent` and
+`tracestate`. A unit test holds that; the lab client sends neither header.
 
 ```bash
 client one -max 100000                 # the gateway's cap is 64 here
@@ -569,7 +574,7 @@ client one -words 20000                # a 100 kB prompt; the limit is 64 KiB
 
 <!-- gate: output -->
 ```text
-status=200 first_piece_ms=305 total_ms=3468 pieces=64 end=done usage_in=9 usage_out=64
+status=200 first_piece_ms=305 total_ms=3469 pieces=64 end=done usage_in=9 usage_out=64
 status=413 first_piece_ms=0 total_ms=4 pieces=0 end=refused retry_after="" body={"error":{"message":"cannot read the body"}}
 ```
 
@@ -627,16 +632,20 @@ the three methods of `http.ResponseWriter`. When does the first token of a
 12-token answer reach the client?
 
 ```bash
+gateway
+```
+
+```bash
 client one -max 12; usage_log
 client one -max 200; usage_log
 ```
 
 <!-- gate: output -->
 ```text
-status=200 first_piece_ms=305 total_ms=858 pieces=12 end=done usage_in=9 usage_out=12
+status=200 first_piece_ms=305 total_ms=859 pieces=12 end=done usage_in=9 usage_out=12
 {"tenant":"chat","tokens_in":9,"tokens_out":12,"estimated":false,"first_token_ms":301,"total_ms":855,"end":"complete"}
-status=200 first_piece_ms=306 total_ms=10297 pieces=200 end=done usage_in=9 usage_out=200
-{"tenant":"chat","tokens_in":9,"tokens_out":200,"estimated":false,"first_token_ms":301,"total_ms":10293,"end":"complete"}
+status=200 first_piece_ms=305 total_ms=10302 pieces=200 end=done usage_in=9 usage_out=200
+{"tenant":"chat","tokens_in":9,"tokens_out":200,"estimated":false,"first_token_ms":301,"total_ms":10299,"end":"complete"}
 ```
 
 With the fix, the first piece arrived after 305 ms, which is the simulator's
@@ -653,15 +662,18 @@ client one -max 200; usage_log
 
 <!-- gate: output -->
 ```text
-status=200 first_piece_ms=860 total_ms=861 pieces=12 end=done usage_in=9 usage_out=12
-{"tenant":"chat","tokens_in":9,"tokens_out":12,"estimated":false,"first_token_ms":302,"total_ms":854,"end":"complete"}
-status=200 first_piece_ms=2062 total_ms=10300 pieces=200 end=done usage_in=9 usage_out=200
-{"tenant":"chat","tokens_in":9,"tokens_out":200,"estimated":false,"first_token_ms":301,"total_ms":10296,"end":"complete"}
+status=200 first_piece_ms=858 total_ms=858 pieces=12 end=done usage_in=9 usage_out=12
+{"tenant":"chat","tokens_in":9,"tokens_out":12,"estimated":false,"first_token_ms":301,"total_ms":854,"end":"complete"}
+status=200 first_piece_ms=2063 total_ms=10300 pieces=200 end=done usage_in=9 usage_out=200
+{"tenant":"chat","tokens_in":9,"tokens_out":200,"estimated":false,"first_token_ms":302,"total_ms":10296,"end":"complete"}
 ```
 
-The 12-token answer arrived all at once, at 860 ms. The 200-token answer started
-at 2062 ms: enough pieces had gathered to fill the buffer (the code puts it at
-about 4 KiB) and push it out. Total times did not change.
+The 12-token answer arrived all at once, at 858 ms. The 200-token answer started
+at 2063 ms, after about 36 pieces, or 8 KiB. Go's server sends its first 4 KiB
+after about 19 pieces, but that write ends inside a chunk, and Go's HTTP client
+waits for the rest of the chunk, which comes with the next 4 KiB. Total times
+did not change. The same wrapper hides `SetWriteDeadline`, so the protection of
+step 6 is gone as well.
 
 Look at the second and fourth lines of the output. The gateway's own
 `first_token_ms` stayed at about 300. It measures when the piece arrived from
@@ -701,6 +713,10 @@ The broken variant makes the upstream call with `context.WithoutCancel`, as
 code does when someone wants the usage report to arrive even if the client has
 gone. **Predict** what the models do one second after a client leaves a
 200-token answer.
+
+```bash
+gateway
+```
 
 ```bash
 before=$(model_metric vllm:generation_tokens_total)
@@ -754,12 +770,13 @@ status=200 first_piece_ms=305 total_ms=1000 pieces=14 end=client_left
 1 s after the client left: running on the models=1
 gateway_inflight_requests 1
 tokens the models finished for that request: 200
-gateway_orphaned_pieces_total 187
+gateway_orphaned_pieces_total 184
 {"tenant":"chat","tokens_in":9,"tokens_out":200,"estimated":false,"first_token_ms":301,"total_ms":10296,"end":"client_gone"}
 ```
 
 The client got the same 14 pieces. The model server went on to produce all 200
-tokens, the slot stayed taken, and 187 pieces were read for nobody.
+tokens, the slot stayed taken, and the gateway read another 184 pieces for
+nobody.
 
 The detached call bought one thing: exact token counts. The fixed gateway loses
 them, because the usage report comes at the end of the stream. It charges the
@@ -787,13 +804,17 @@ A healthy answer of 10 seconds under a 2 s first-token clock and a 1 s gap
 clock:
 
 ```bash
+gateway TTFT_TIMEOUT=2s IDLE_TIMEOUT=1s TOTAL_TIMEOUT=60s
+```
+
+```bash
 client one -max 200; usage_log
 ```
 
 <!-- gate: output -->
 ```text
-status=200 first_piece_ms=305 total_ms=10300 pieces=200 end=done usage_in=9 usage_out=200
-{"tenant":"chat","tokens_in":9,"tokens_out":200,"estimated":false,"first_token_ms":301,"total_ms":10296,"end":"complete"}
+status=200 first_piece_ms=305 total_ms=10299 pieces=200 end=done usage_in=9 usage_out=200
+{"tenant":"chat","tokens_in":9,"tokens_out":200,"estimated":false,"first_token_ms":302,"total_ms":10295,"end":"complete"}
 ```
 
 Now deliberately use one clock for everything, at 5 s:
@@ -809,7 +830,7 @@ client one -max 200; usage_log
 <!-- gate: output -->
 ```text
 status=200 first_piece_ms=306 total_ms=5005 pieces=94 end=error_event {"error":{"type":"total_timeout"}}
-{"tenant":"chat","tokens_in":5,"tokens_out":94,"estimated":true,"first_token_ms":301,"total_ms":5000,"end":"total_timeout"}
+{"tenant":"chat","tokens_in":5,"tokens_out":94,"estimated":true,"first_token_ms":301,"total_ms":5001,"end":"total_timeout"}
 ```
 
 The answer was cut at 94 of 200 pieces. The status was already 200, so the only
@@ -828,7 +849,7 @@ client one -max 20; usage_log
 
 <!-- gate: output -->
 ```text
-status=504 first_piece_ms=0 total_ms=105 pieces=0 end=refused retry_after="" body={"error":{"message":"first_token_timeout"}}
+status=504 first_piece_ms=0 total_ms=104 pieces=0 end=refused retry_after="" body={"error":{"message":"first_token_timeout"}}
 {"tenant":"chat","tokens_in":5,"tokens_out":0,"estimated":true,"first_token_ms":0,"total_ms":101,"end":"first_token_timeout"}
 ```
 
@@ -842,8 +863,8 @@ client one -max 20; usage_log
 
 <!-- gate: output -->
 ```text
-status=200 first_piece_ms=305 total_ms=326 pieces=1 end=error_event {"error":{"type":"idle_timeout"}}
-{"tenant":"chat","tokens_in":5,"tokens_out":1,"estimated":true,"first_token_ms":301,"total_ms":322,"end":"idle_timeout"}
+status=200 first_piece_ms=306 total_ms=326 pieces=1 end=error_event {"error":{"type":"idle_timeout"}}
+{"tenant":"chat","tokens_in":5,"tokens_out":1,"estimated":true,"first_token_ms":302,"total_ms":322,"end":"idle_timeout"}
 ```
 
 Before the first byte a clock gives a real status, 504. After it, only the
@@ -859,12 +880,17 @@ reads nothing from the model and releases nothing. No context is cancelled.
 The server's `WriteTimeout` is the wrong tool: it covers the whole response, so
 it would cut every long answer ([20.01][c2001] step 3). The gateway instead sets
 a deadline before each write with `SetWriteDeadline`. It also caps the kernel's
-send buffer at 32 KiB, because Linux can otherwise grow it to megabytes and hide
-a stopped reader until the whole answer is in memory.
+send buffer: it asks for 32 KiB, and Linux reserves twice that, for its own
+overhead. Left alone, Linux can grow the buffer to megabytes and hide a stopped
+reader until the whole answer is in memory.
 
 The lab gives the gateway **one** slot, starts a client that reads 64 bytes of a
 60 s answer and stops, and 30 seconds later asks for a short answer as another
-tenant.
+tenant. The write deadline is 2 s.
+
+```bash
+gateway SLOTS=1 WRITE_TIMEOUT=2s
+```
 
 ```bash
 client stall -max 1200 -hold 40s > stall.txt 2>&1 &     # a 60 s answer
@@ -882,9 +908,9 @@ usage_log 2
 gateway_inflight_requests 0
 running on the models=0
 status=200 first_piece_ms=305 total_ms=506 pieces=5 end=done usage_in=9 usage_out=5
-held 40s, read 64 bytes while holding and 47465 after, answer complete=false
-{"tenant":"chat","tokens_in":5,"tokens_out":205,"estimated":true,"first_token_ms":301,"total_ms":12546,"end":"client_slow"}
-{"tenant":"batch","tokens_in":9,"tokens_out":5,"estimated":false,"first_token_ms":302,"total_ms":503,"end":"complete"}
+held 40s, read 64 bytes while holding and 47490 after, answer complete=false
+{"tenant":"chat","tokens_in":5,"tokens_out":204,"estimated":true,"first_token_ms":302,"total_ms":12497,"end":"client_slow"}
+{"tenant":"batch","tokens_in":9,"tokens_out":5,"estimated":false,"first_token_ms":301,"total_ms":502,"end":"complete"}
 ```
 
 The write failed, the slot was free and the model idle when checked, and the
@@ -902,10 +928,10 @@ gateway SLOTS=1 BROKEN=no-write-deadline
 ```text
 gateway_inflight_requests 1
 running on the models=1
-status=200 first_piece_ms=30515 total_ms=30716 pieces=5 end=done usage_in=9 usage_out=5
-held 40s, read 64 bytes while holding and 277655 after, answer complete=true
-{"tenant":"chat","tokens_in":9,"tokens_out":1200,"estimated":false,"first_token_ms":301,"total_ms":60510,"end":"complete"}
-{"tenant":"batch","tokens_in":9,"tokens_out":5,"estimated":false,"first_token_ms":302,"total_ms":30711,"end":"complete"}
+status=200 first_piece_ms=30525 total_ms=30726 pieces=5 end=done usage_in=9 usage_out=5
+held 40s, read 64 bytes while holding and 277686 after, answer complete=true
+{"tenant":"chat","tokens_in":9,"tokens_out":1200,"estimated":false,"first_token_ms":301,"total_ms":60532,"end":"complete"}
+{"tenant":"batch","tokens_in":9,"tokens_out":5,"estimated":false,"first_token_ms":303,"total_ms":30722,"end":"complete"}
 ```
 
 The stalled client held the only slot for the full 60 s. The other tenant's
@@ -915,14 +941,18 @@ complete answer, which is why the record looks healthy.
 The deadline has a cost. A reader that does read, at 2000 bytes a second:
 
 ```bash
+gateway SLOTS=1 WRITE_TIMEOUT=2s
+```
+
+```bash
 client stall -max 1200 -hold 40s -rate 2000
 usage_log
 ```
 
 <!-- gate: output -->
 ```text
-held 40s, read 76074 bytes while holding and 0 after, answer complete=false
-{"tenant":"chat","tokens_in":5,"tokens_out":329,"estimated":true,"first_token_ms":301,"total_ms":18770,"end":"client_slow"}
+held 40s, read 76083 bytes while holding and 0 after, answer complete=false
+{"tenant":"chat","tokens_in":5,"tokens_out":328,"estimated":true,"first_token_ms":301,"total_ms":18727,"end":"client_slow"}
 ```
 
 It was cut too. A write returns only when the kernel has room, so a deadline per
@@ -940,7 +970,7 @@ things to a caller.
 | Answer | Meaning | `Retry-After` |
 |---|---|---|
 | [429][r429] | **Your** queue is full, or your budget is used up | 1 s, or the end of the budget window |
-| [503][r503] | **The gateway** is full, or no slot came in time | 5 s |
+| [503][r503] | **The gateway** is full, no slot came in time, or no model server is ready | 5 s (1 s with no model server) |
 
 A client that gets 429 should slow down. One that gets 503 did nothing wrong,
 and a load balancer may try elsewhere. Both carry `Retry-After`
@@ -948,6 +978,10 @@ and a load balancer may try elsewhere. Both carry `Retry-After`
 
 Two slots, two waiting requests per tenant, three in total. `batch` sends 8
 requests and then `chat` sends 4.
+
+```bash
+gateway SLOTS=2 QUEUE_LEN=2 MAX_WAITING=3
+```
 
 ```bash
 client many -tenant batch -n 8 -max 100 > batch.txt &
@@ -959,10 +993,10 @@ cat batch.txt; rm batch.txt
 
 <!-- gate: output -->
 ```text
-tenant=chat sent=4 wall_ms=14821 served=1 queue_wait_ms: median=9542 max=9542
+tenant=chat sent=4 wall_ms=14830 served=1 queue_wait_ms: median=9549 max=9549
   1 x 200_done
   3 x 503_refused retry_after="5" body={"error":{"message":"the gateway has too many requests waiting"}}
-tenant=batch sent=8 wall_ms=10555 served=4 queue_wait_ms: median=5274 max=5274
+tenant=batch sent=8 wall_ms=10559 served=4 queue_wait_ms: median=5278 max=5279
   4 x 200_done
   4 x 429_refused retry_after="1" body={"error":{"message":"this tenant has too many requests waiting"}}
 ```
@@ -999,22 +1033,8 @@ if !s.fifo && s.deficit[name] < head.cost {
 of 0.8 s. Two slots. First with one queue, which is deliberate:
 
 ```bash
-client many -tenant batch -n 12 -max 100 > batch.txt &     # 12 answers of 5 s
-sleep 1
-client many -tenant chat -n 8 -max 10                      # 8 answers of 0.8 s
-wait
-cat batch.txt; rm batch.txt
+gateway SLOTS=2 BROKEN=fifo
 ```
-
-<!-- gate: output -->
-```text
-tenant=chat sent=8 wall_ms=33654 served=8 queue_wait_ms: median=32140 max=32894
-  8 x 200_done
-tenant=batch sent=12 wall_ms=31645 served=12 queue_wait_ms: median=15817 max=26363
-  12 x 200_done
-```
-
-Then with a queue per tenant:
 
 ```bash
 client many -tenant batch -n 12 -max 100 > batch.txt &     # 12 answers of 5 s
@@ -1026,15 +1046,37 @@ cat batch.txt; rm batch.txt
 
 <!-- gate: output -->
 ```text
-tenant=chat sent=8 wall_ms=12564 served=8 queue_wait_ms: median=11052 max=11806
+tenant=chat sent=8 wall_ms=33668 served=8 queue_wait_ms: median=32154 max=32908
   8 x 200_done
-tenant=batch sent=12 wall_ms=34663 served=12 queue_wait_ms: median=18835 max=29383
+tenant=batch sent=12 wall_ms=31658 served=12 queue_wait_ms: median=15826 max=26375
+  12 x 200_done
+```
+
+Then with a queue per tenant:
+
+```bash
+gateway SLOTS=2
+```
+
+```bash
+client many -tenant batch -n 12 -max 100 > batch.txt &     # 12 answers of 5 s
+sleep 1
+client many -tenant chat -n 8 -max 10                      # 8 answers of 0.8 s
+wait
+cat batch.txt; rm batch.txt
+```
+
+<!-- gate: output -->
+```text
+tenant=chat sent=8 wall_ms=12569 served=8 queue_wait_ms: median=11055 max=11809
+  8 x 200_done
+tenant=batch sent=12 wall_ms=34674 served=12 queue_wait_ms: median=18840 max=29389
   12 x 200_done
 ```
 
 | Median wait for a slot | One queue | Queue per tenant |
 |---|---|---|
-| `chat` (8 short) | 32.1 s | 11.1 s |
+| `chat` (8 short) | 32.2 s | 11.1 s |
 | `batch` (12 long) | 15.8 s | 18.8 s |
 
 `chat` waited a third as long, and `batch` paid about 3 s more at the median.
@@ -1058,6 +1100,10 @@ With a budget of 350 tokens, each request reserves about 105: 100 of
 `max_tokens` and the prompt.
 
 ```bash
+gateway SLOTS=32 BUDGET=350 BUDGET_WINDOW=10m
+```
+
+```bash
 client many -n 20 -max 100
 ```
 
@@ -1065,7 +1111,7 @@ client many -n 20 -max 100
 ```text
 tenant=chat sent=20 wall_ms=5290 served=3 queue_wait_ms: median=0 max=0
   3 x 200_done
-  17 x 429_refused retry_after="82" body={"error":{"message":"token budget used up"}}
+  17 x 429_refused retry_after="58" body={"error":{"message":"token budget used up"}}
 ```
 
 Three fit. The other 17 were refused, with a `Retry-After` that points at the
@@ -1081,7 +1127,7 @@ client many -n 20 -max 100
 
 <!-- gate: output -->
 ```text
-tenant=chat sent=20 wall_ms=10618 served=20 queue_wait_ms: median=0 max=0
+tenant=chat sent=20 wall_ms=10645 served=20 queue_wait_ms: median=0 max=0
   20 x 200_done
 ```
 
@@ -1089,7 +1135,8 @@ All 20 passed. At 9 prompt tokens and 100 answer tokens each, that is about
 2,180 tokens against a budget of 350.
 
 **Now the honest limit.** The counter is a map in one process. Run two replicas
-with the fixed code:
+with the fixed code. The script sets `REPLICAS=2` before this call; `gateway`
+does not print it.
 
 ```bash
 gateway SLOTS=32 BUDGET=350 BUDGET_WINDOW=10m
@@ -1101,9 +1148,9 @@ client many -n 30 -max 100
 
 <!-- gate: output -->
 ```text
-tenant=chat sent=30 wall_ms=5305 served=6 queue_wait_ms: median=0 max=2
+tenant=chat sent=30 wall_ms=5311 served=6 queue_wait_ms: median=0 max=0
   6 x 200_done
-  24 x 429_refused retry_after="57" body={"error":{"message":"token budget used up"}}
+  24 x 429_refused retry_after="32" body={"error":{"message":"token budget used up"}}
 ```
 
 Six passed, three on each replica. The budget is per replica, and so are the
@@ -1138,10 +1185,14 @@ four parts.
   object. A handler that only type-asserts the slice ignores it and keeps dead
   addresses for ever.
 
-`Watch` returns only after the first list is stored, so a Pod that reports ready
-never has an empty set. A [controller-runtime cache][crcache] does the list,
-watch, store and sync wait for you. Writing them once shows what you are relying
-on.
+`Watch` returns only after the first list is stored, so a ready Pod has seen the
+whole list. The list can still be empty, and then requests get 503. A
+[controller-runtime cache][crcache] does the list, watch, store and sync wait
+for you. Writing them once shows what you are relying on.
+
+```bash
+gateway SLOTS=8
+```
 
 ```bash
 kubectl get endpointslices -n p12-26-models -l kubernetes.io/service-name=model -o json | jq -r '.items[].endpoints[] | "\(.targetRef.name) ready=\(.conditions.ready) serving=\(.conditions.serving) terminating=\(.conditions.terminating)"'
@@ -1149,8 +1200,8 @@ kubectl get endpointslices -n p12-26-models -l kubernetes.io/service-name=model 
 
 <!-- gate: output -->
 ```text
-model-85bd4c855-s9vgs ready=true serving=true terminating=false
-model-85bd4c855-w52x6 ready=true serving=true terminating=false
+model-85bd4c855-nc2h8 ready=true serving=true terminating=false
+model-85bd4c855-grnlx ready=true serving=true terminating=false
 ```
 
 Now restart the model Deployment while four workers send requests in a loop.
@@ -1172,8 +1223,8 @@ deployment.apps/model restarted
 deployment "model" successfully rolled out
 requests=68 outcomes={"200_done":68}
 gateway_requests_total{end="complete",model="bookstore-sim",tenant="chat"} 68
-model-574b8b6864-jdvnx ready=true
-model-574b8b6864-v7l5c ready=true
+model-5df9b59698-ns5dg ready=true
+model-5df9b59698-rpv72 ready=true
 ```
 
 All 68 requests completed, and the set now holds two new Pods. Three things made
@@ -1190,6 +1241,10 @@ fixed set of metric series. None holds the prompt or the answer: logs and traces
 are read by more people than the data is.
 
 ```bash
+gateway
+```
+
+```bash
 client one -words 6 -max 20
 sleep 7                                   # spans are exported in batches
 kubectl logs -n p12-26-gateway deploy/llm-gateway | grep '"msg":"usage"' | tail -n 1
@@ -1200,9 +1255,9 @@ metrics '^gateway_(requests|tokens|refused)_total'
 
 <!-- gate: output -->
 ```text
-status=200 first_piece_ms=304 total_ms=1259 pieces=20 end=done usage_in=11 usage_out=20
-{"time":"2026-12-24T08:39:59.927122331Z","level":"INFO","msg":"usage","tenant":"chat","model":"bookstore-sim","backend":"model-574b8b6864-v7l5c","tokens_in":11,"tokens_out":20,"estimated":false,"queued_ms":0,"first_token_ms":301,"total_ms":1255,"end":"complete","trace_id":"9919aa2fe7fa52aec2676ddbe6417312"}
-{"Name":"chat bookstore-sim","TraceID":"9919aa2fe7fa52aec2676ddbe6417312","Status":"Unset","Attributes":{"gen_ai.operation.name":"chat","gen_ai.provider.name":"vllm","gen_ai.request.model":"bookstore-sim","gen_ai.usage.input_tokens":11,"gen_ai.usage.output_tokens":20,"gen_ai.response.time_to_first_chunk":0.301289292,"gateway.tenant":"chat","gateway.end":"complete"}}
+status=200 first_piece_ms=305 total_ms=1259 pieces=20 end=done usage_in=11 usage_out=20
+{"time":"2026-12-24T10:00:24.048195767Z","level":"INFO","msg":"usage","tenant":"chat","model":"bookstore-sim","backend":"model-5df9b59698-rpv72","tokens_in":11,"tokens_out":20,"estimated":false,"queued_ms":0,"first_token_ms":301,"total_ms":1256,"end":"complete","trace_id":"13047fbc03cce4ac0a115784333f5182"}
+{"Name":"chat bookstore-sim","TraceID":"13047fbc03cce4ac0a115784333f5182","Status":"Unset","Attributes":{"gen_ai.operation.name":"chat","gen_ai.provider.name":"vllm","gen_ai.request.model":"bookstore-sim","gen_ai.usage.input_tokens":11,"gen_ai.usage.output_tokens":20,"gateway.tenant":"chat","gateway.end":"complete","gen_ai.response.time_to_first_chunk":0.301891292}}
 lines with the prompt in them: 0
 gateway_requests_total{end="complete",model="bookstore-sim",tenant="chat"} 1
 gateway_tokens_total{direction="input",model="bookstore-sim",tenant="chat"} 11
@@ -1234,6 +1289,10 @@ This step is described under [Rebuild it](#rebuild-it).
 ### Step 13: what it used
 
 ```bash
+gateway SLOTS=8
+```
+
+```bash
 client many -n 32 -max 100
 docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(kind get nodes --name "$(kubectl config current-context | sed 's/^kind-//')")
 cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
@@ -1241,15 +1300,15 @@ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this 
 
 <!-- gate: output -->
 ```text
-tenant=chat sent=32 wall_ms=21228 served=32 queue_wait_ms: median=10572 max=15893
+tenant=chat sent=32 wall_ms=21252 served=32 queue_wait_ms: median=10592 max=15910
   32 x 200_done
 NAME                      MEM USAGE / LIMIT     CPU %
-bookstore-control-plane   693.9MiB / 15.61GiB   10.58%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=19
-full avg10=0.00 avg60=0.00 avg300=0.00 total=19
+bookstore-control-plane   693.1MiB / 15.61GiB   11.94%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=121
+full avg10=0.00 avg60=0.00 avg300=0.00 total=79
 ```
 
-The whole node used 693.9 MiB after the run, and the kernel reported no memory
+The whole node used 693.1 MiB after the run, and the kernel reported no memory
 pressure. These are numbers from one runner with simulators, not a size for your
 gateway.
 
@@ -1317,8 +1376,8 @@ in_go "base64 -d rebuild/answer/retry.patch.b64 | git apply && bash rebuild/chec
 
 <!-- gate: output -->
 ```text
-ok      bookstore.example/llm-gateway/internal/gateway  0.023s
-ok      bookstore.example/llm-gateway/internal/gateway  0.741s
+ok      bookstore.example/llm-gateway/internal/gateway  0.021s
+ok      bookstore.example/llm-gateway/internal/gateway  0.737s
 rebuild: PASS
 ```
 
@@ -1372,13 +1431,14 @@ a request that queued for long has less time to be written than the timer
 allows.
 
 **An event is forwarded whole.** The reader collects lines up to the blank line,
-with a 64 KiB bound, and passes the bytes unchanged. An event cut off before its
+with a 64 KiB bound, and passes the lines on unchanged, with LF line ends. An
+event cut off before its
 blank line is dropped, because half an event would corrupt the stream. JSON it
 cannot parse is passed through for the client to judge.
 
 **The slot race.** A request can time out in the queue at the moment a slot is
 granted to it. `acquire` checks `granted` under the lock and hands the slot on,
-so it is not lost.
+so it is not lost, and gives the tenant back the cost of the turn.
 
 **Shutdown.** On SIGTERM the server stops accepting and gives streams 25 s to
 finish, inside a grace period of 30 s. An answer longer than that is cut.
@@ -1400,7 +1460,9 @@ finish, inside a grace period of 30 s. An answer longer than that is cut.
 - **Reconcile estimated records** with the model server's own counters before
   you bill from them ([12.18][c1218]).
 - **Remove `Broken`.** It exists so that the lab can measure; a switch that
-  turns a protection off does not belong in a production build.
+  turns a protection off does not belong in a production build. Drop
+  `ignore_eos` from the allow list too; only the simulator needs it, and it lets
+  any caller force an answer to run to `max_tokens`.
 - **Endpoint choice is round robin here.** It ignores queue depth and prefix
   cache. [12.15][c1215] shows what a picker adds.
 
@@ -1473,7 +1535,7 @@ Checklist:
    middleware; and any proxy between the client and the gateway that buffers.
    The gateway's own first-token number is taken before its write.
 2. The model generates the rest of every abandoned answer and the slot stays
-   taken: in the lab, 200 tokens and 187 pieces for nobody. Charge the estimate,
+   taken: in the lab, 200 tokens and 184 pieces for nobody. Charge the estimate,
    mark it, and reconcile with the model server's counters.
 3. Otherwise a slow reader would look like a stalled model. The write deadline
    covers the reader.
@@ -1522,7 +1584,7 @@ Checklist:
 [check]: ../examples/llm-gateway/rebuild/check.sh
 [script]: ../examples/security-lab/labs/12-26.sh
 [transcript]: ../examples/security-lab/evidence/12-26.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51544537302
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51558013782
 [sim]: https://github.com/llm-d/llm-d-inference-sim/releases/tag/v1.1.0
 [simds]: https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/pkg/dataset/dataset.go
 [simmet]: https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/docs/metrics.md

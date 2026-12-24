@@ -2,7 +2,7 @@
 
 > A route through the guide for someone who wants to run, debug, extend and
 > scale Kubernetes as a platform engineer, a Kubernetes engineer or an SRE,
-> with GPU inference as the specialism. It places every one of the guide's 196
+> with GPU inference as the specialism. It places every one of the guide's 197
 > chapters in a stage and says why it sits there. Each stage says what you
 > should be able to show when you finish it and gives drills to practise on. A
 > troubleshooting gauntlet of 46 faults, public postmortems and design reviews
@@ -486,7 +486,7 @@ when `check N` prints `scenario N: fixed`.
 Run GPU inference on Kubernetes, from the device layer and the fleet to
 serving, then the training block at the end.
 
-26 chapters, 64,870 lines, 26 labs, about 211.3 hours.
+27 chapters, 66,476 lines, 27 labs, about 216.9 hours.
 
 - [12.01 Why ML on Kubernetes][c12.01]. The ML workload types, mapped to
   Kubernetes primitives.
@@ -533,6 +533,9 @@ serving, then the training block at the end.
 - [12.18 Releasing and metering an LLM service: gated rollouts, adapters and
   token budgets][c12.18]. Gated rollouts, adapters and token budgets for an
   LLM service.
+- [12.26 An LLM gateway in Go][c12.26]. The program in front of the model
+  servers, written by hand. It needs 12.06, 12.15 and 12.18, and 20.01 and
+  02.08 for the Go and the streaming.
 - [12.10 Securing agents and MCP servers][c12.10]. Follows 12.09, for agents
   and MCP servers.
 - [12.20 Bringing a GPU node into service: drivers, toolkit, acceptance and
@@ -840,10 +843,13 @@ For readers who write the services and controllers that run on the cluster. It
 takes the foundations, then the security, observability and capacity chapters
 a service rests on, the data path under gRPC, operators and controllers,
 certificates, and the event, schema-change and application security chapters.
-It ends with all of Part 20. 05.01 to 05.04 and 05.07 are there because later
-chapters on the route name them, 19.02 is there because 20.05 reads throttling
-and pressure, and 19.01 because 19.02 names it. 20.03 sends you to 08.07 for
-running PostgreSQL. 02.08 names 11.04: read that section when it asks. The
+It then takes all of Part 20, and ends with 12.26, an LLM gateway in Go, and
+the serving chapters it needs: 12.06, 12.15 and 12.18. 05.01 to 05.04 and
+05.07 are there because later chapters on the route name them, 19.02 is there
+because 20.05 reads throttling and pressure, and 19.01 because 19.02 names it.
+20.03 sends you to 08.07 for running PostgreSQL. 02.08 names 11.04: read that
+section when it asks.
+The
 app pack of the gauntlet belongs to this route. Its six scenarios start from
 an alert and use what 02.08, 06.01 to 06.03, 06.06, 11.12, 15.07, 19.02 and
 20.01 to 20.05 teach. The S10 drills list them.
@@ -851,12 +857,12 @@ an alert and use what 02.08, 06.01 to 06.03, 06.06, 11.12, 15.07, 19.02 and
 Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
 05.01 to 05.04, 05.07, 06.01 to 06.06, 02.07, 02.08, 08.05, 08.07, 11.01,
 11.02, 11.13, 11.14, 11.12, 19.01, 19.02, 13.06, 15.07, 18.06, 18.07, 20.01 to
-20.07.
+20.07, 12.06, 12.15, 12.18, 12.26.
 
-Prerequisites the route omits: 03.06, 05.09, 07.03, 08.02, 08.06, 09.01, 11.04,
-11.05, 13.04, 14.14, 15.06.
+Prerequisites the route omits: 03.06, 05.09, 07.03, 07.05, 08.02, 08.06,
+09.01, 11.04, 11.05, 12.04, 12.09, 12.13, 13.04, 14.14, 15.06.
 
-63 chapters, 111,590 lines, 62 labs, about 380.8 hours. Design review: a price
+67 chapters, 122,487 lines, 66 labs, about 416.0 hours. Design review: a price
 service in front of a shared database.
 
 ## Hours
@@ -890,13 +896,13 @@ evidence folder, and as none otherwise.
 | S6 Production readiness and recovery | 19 | 48,651 | 19 | 158.0 |
 | S7 Delivery and fleets | 12 | 34,866 | 12 | 111.6 |
 | S8 Extending Kubernetes | 9 | 24,849 | 9 | 80.0 |
-| S9 The GPU inference platform | 26 | 64,870 | 26 | 211.3 |
+| S9 The GPU inference platform | 27 | 66,476 | 27 | 216.9 |
 | S10 Electives | 85 | 141,914 | 59 | 464.5 |
 
-The main route, S0 to S9, is 111 chapters, 244,114 lines and 110 labs: about
-807.5 hours. The electives, S10, are 85 chapters, 141,914 lines and 59 labs:
-about 464.5 hours. The whole guide is 196 chapters, 386,028 lines and 169
-labs: about 1,271.9 hours. A column may not add up to the total beside it,
+The main route, S0 to S9, is 112 chapters, 245,720 lines and 111 labs: about
+813.1 hours. The electives, S10, are 85 chapters, 141,914 lines and 59 labs:
+about 464.5 hours. The whole guide is 197 chapters, 387,634 lines and 170
+labs: about 1,277.5 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
@@ -905,8 +911,8 @@ The role routes, by the same formula:
 - Kubernetes cloud: 83 chapters, 134,476 lines, 64 labs, about 448.2 hours.
 - Distributed systems on Kubernetes: 38 chapters, 67,280 lines, 37 labs, about
   229.2 hours.
-- Go services on the platform: 63 chapters, 111,590 lines, 62 labs, about
-  380.8 hours.
+- Go services on the platform: 67 chapters, 122,487 lines, 66 labs, about
+  416.0 hours.
 
 The gauntlet is counted apart. The 44 scenarios of the core, gpu, data,
 delivery and app packs have time boxes that add up to 860 minutes, and the two
@@ -4854,6 +4860,7 @@ than 1,000 pages while the table still has its history.
 [c12.23]: ../12-kubernetes-for-machine-learning/23-ray-on-kubernetes.md
 [c12.24]: ../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md
 [c12.25]: ../12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md
+[c12.26]: ../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md
 [c13.01]: ../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md
 [c13.02]: ../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md
 [c13.03]: ../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md
