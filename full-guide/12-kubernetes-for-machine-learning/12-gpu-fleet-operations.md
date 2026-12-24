@@ -162,13 +162,10 @@ next one reads.
 
 The remediation step in the lab is a stand-in script, not a controller. One
 pass of it runs when you call it (step 18). It reads the fault, taints and
-drains the node, and opens a ticket. It does not watch the conditions, keep
-state between passes, or decide when a node is safe to return. A production
-version would be a controller that watches the conditions, keeps its own
-status and has its own identity. The stand-in does none of that, so it is
-shown here only to make the order of the steps visible. Step 17 gives the
-stand-in its RBAC first, scoped to the least it needs, and then shows what it
-cannot do.
+drains the node, and opens a ticket.
+[11.19](../11-advanced-production-patterns/19-a-node-repair-controller.md)
+builds the controller: it watches the condition, limits how many nodes are out
+and decides when one may return.
 
 NVIDIA publishes an open controller for this job,
 [NVSentinel](https://github.com/NVIDIA/NVSentinel) (Apache 2.0, checked
@@ -1583,10 +1580,9 @@ log. On a real node the Xid line is in the kernel log buffer: the journal, or
 #### Step 17: the remediation controller is a stand-in: its permissions first
 
 The remediation controller in this part is a stand-in: a shell script named
-`remediate.sh` (step 18). A real controller would watch the condition and act
-on it, and Node Health Check or a Cluster API MachineHealthCheck are the usual
-choices. The stand-in shows the decisions such a controller makes, and the
-permissions it needs to make them. It runs as a ServiceAccount named
+`remediate.sh` (step 18);
+[11.19](../11-advanced-production-patterns/19-a-node-repair-controller.md)
+builds a real one. It runs as a ServiceAccount named
 `remediator`, and `$AS` holds that identity in the form `--as` takes. The
 lab never runs a Pod as it, so the ServiceAccount mounts no token.
 

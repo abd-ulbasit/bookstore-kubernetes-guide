@@ -38,8 +38,12 @@ func main() {
 	ctrl.SetLogger(zap.New())
 	log := ctrl.Log.WithName("setup")
 	cfg.Condition, cfg.MaxOut, cfg.Namespace = corev1.NodeConditionType(*condition), intstr.Parse(*maxOut), *namespace
-	if _, err := intstr.GetScaledValueFromIntOrPercent(&cfg.MaxOut, 100, false); err != nil || cfg.Window < cfg.Hold {
-		log.Error(err, "bad flags: --max-out is N or P%, and --window must not be shorter than --hold")
+	if _, err := intstr.GetScaledValueFromIntOrPercent(&cfg.MaxOut, 100, false); err != nil {
+		log.Error(err, "bad flags: --max-out is N or P%")
+		os.Exit(2)
+	}
+	if err := cfg.Check(); err != nil {
+		log.Error(err, "bad flags")
 		os.Exit(2)
 	}
 

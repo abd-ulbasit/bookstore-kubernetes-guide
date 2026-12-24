@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -45,5 +46,8 @@ func (h HTTP) Repair(ctx context.Context, key, node string) (State, error) {
 		return "", fmt.Errorf("repair service: %s", res.Status)
 	}
 	var body struct{ State State }
-	return body.State, json.NewDecoder(res.Body).Decode(&body)
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&body); err != nil {
+		return "", err
+	}
+	return body.State, nil
 }

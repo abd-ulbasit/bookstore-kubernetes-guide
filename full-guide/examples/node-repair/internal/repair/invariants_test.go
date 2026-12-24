@@ -66,7 +66,6 @@ func TestKilledAfterEveryWrite(t *testing.T) {
 	incident := func(dieAt int) *world {
 		w := newWorld(t, 4, pod("app", "n0"))
 		w.dieAt = dieAt
-		w.cordon("n3", false)
 		w.signal("n0", true)
 		w.now = w.now.Add(time.Minute)
 		for range 20 {
@@ -140,7 +139,7 @@ func TestRandomWalk(t *testing.T) {
 		}
 		totals["repairs started"] += len(w.started)
 	}
-	t.Logf("where the walks ended: %v", totals)
+	t.Logf("where the walks stopped, NodeRepairs by phase/reason: %v", totals)
 	if totals["Returned/"] == 0 {
 		t.Error("no walk returned a node; the walk is not reaching the end")
 	}

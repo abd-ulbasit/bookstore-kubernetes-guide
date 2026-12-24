@@ -100,6 +100,9 @@ are the same object without the last label), seven of the eight fake nodes (the
 chapter shows one), and the fetch and checksum helper are in `labs/12-25.sh`,
 and the chapter's lab section says so. The kind cluster, the KWOK overlay and
 every manifest that teaches a control or a placement are shown in full.
+11.19 does the same for its KWOK installation: the two pinned files, the
+kustomization and the loop that writes the twenty Nodes are in `labs/11-19.sh`,
+and Part C says so.
 
 ## 3. Markers
 

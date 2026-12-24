@@ -370,7 +370,8 @@ bandwidth clears the threshold.
 The gate's last action is the acceptance script, `accept-node.sh`. It stands
 in for a controller: a Node Health Check rule, a Cluster API remediation,
 [NVSentinel](https://github.com/NVIDIA/NVSentinel) (see
-[12.12](12-gpu-fleet-operations.md); not run here) or your own operator. It
+[12.12](12-gpu-fleet-operations.md); not run here) or the controller of
+[11.19](../11-advanced-production-patterns/19-a-node-repair-controller.md). It
 reads the Job's result, and it never parses a number from the logs. The gate
 line it prints is for a person.
 
@@ -416,10 +417,10 @@ Pods. RBAC cannot narrow `patch` on nodes to the taints field, as
 [12.12][c12-12] notes, so the identity can still change any node field. That
 is why it is dedicated, and bound to no workload. The stand-in does not check
 that the Job's Pods ran on `NODE` (`spec.nodeName`). A production controller
-must, because a pass on another node validates nothing. It also makes one pass
-for one node and keeps no state, while a production controller watches nodes,
-starts the validation Job itself and survives a restart. A repaired node goes
-back to unvalidated (step 22), and the controller reads only the Job's result
+must, because a pass on another node validates nothing.
+[11.19](../11-advanced-production-patterns/19-a-node-repair-controller.md)
+builds a controller that keeps state and starts the Job itself. A repaired node
+goes back to unvalidated (step 22), and the stand-in reads only the Job's result
 in all three cases.
 
 ### Admitted through Kueue
