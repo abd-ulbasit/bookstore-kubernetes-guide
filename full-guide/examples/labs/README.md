@@ -63,16 +63,15 @@ match is repeated for 15 seconds, because a cluster needs a moment to settle.
 The exit code is 0 only if every point passed. `make` turns any other result
 into its own exit code 2.
 
-Labs that a script runs from beginning to end, such as steps 6a to 6h of chapter
-02.06, check themselves and are not covered.
+Some steps are one script that checks itself and cleans up, such as steps 6a to
+6h of chapter 02.06. `lab-check` does not cover those.
 
 ## Add a chapter
 
-Write one file, `CHAPTER.ini`, next to the others in
-[examples/labs](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/tree/main/full-guide/examples/labs).
-[02.03.ini](02.03.ini) is a short example. It holds
-no copy of a command or a manifest: it names the chapter's own blocks by a text
-that only one block holds, and the unit tests fail when that is no longer true.
+Write one file, `CHAPTER.ini`, in `full-guide/examples/labs/`.
+[02.03.ini](02.03.ini) is a short example. It holds no copy of a command or a
+manifest: it names the chapter's own blocks by a text that only one block holds,
+and the unit tests fail when that is no longer true.
 
 | Section | What it says |
 |---|---|

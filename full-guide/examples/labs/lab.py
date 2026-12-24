@@ -44,6 +44,7 @@ KIND_CONFIG = "examples/security-lab/kind/cluster-restricted-default.yaml"  # ch
 APP = "examples/bookstore/app"
 MANAGED = "app.kubernetes.io/managed-by=lab-check"
 OUTPUT_MARKER = "<!-- gate: output -->"
+VALUE = re.compile(r"\{([a-z][a-z0-9_]*)\}")  # a name from [values] in a check
 SETTLE_SECONDS = 15  # a check that does not match is repeated this long: a cluster converges
 
 
@@ -385,7 +386,12 @@ def only(cluster: str):
         path = Path(folder, "kubeconfig")
         path.touch(mode=0o600)
         path.write_text(result.stdout, encoding="utf-8")
-        yield {**os.environ, "KUBECONFIG": str(path)}
+        env = {**os.environ, "KUBECONFIG": str(path)}
+        if run(["kubectl", "get", "--raw=/readyz", "--request-timeout=20s"], env=env).returncode:
+            raise Stop(f"The kind cluster {cluster} does not answer. If Docker was restarted, wait a minute and try again, "
+                       f"or start its node: docker start {cluster}-control-plane\n"
+                       f"To begin with a new one: kind delete cluster --name {cluster}")
+        yield env
 
 
 def current_context() -> tuple[str, dict]:
@@ -442,9 +448,9 @@ def start(chapter_id: str) -> int:
     if lab.options.get("measured"):
         print(f"Expect about {lab.options['measured']}.")
     began = time.monotonic()
-    log = Path(tempfile.gettempdir()) / f"lab-start-{lab.id}.log"
-    log.write_text("", encoding="utf-8")
-    progress = Progress(log)
+    handle, log = tempfile.mkstemp(prefix=f"lab-start-{lab.id}-", suffix=".log")
+    os.close(handle)
+    progress = Progress(Path(log))
 
     fresh = lab.cluster not in kind_clusters()
     if not fresh and lab.options.get("fresh"):
@@ -498,6 +504,7 @@ def start(chapter_id: str) -> int:
         print(f"  also running: {', '.join(others)} (to delete one: kind delete cluster --name NAME)")
     if files:
         print(f"Written to full-guide/, where the chapter expects them: {', '.join(files)}")
+    progress.log.unlink()  # kept only when a step fails
     print(f"\nWork in full-guide/. Begin at \"{lab.begin}\"\n  in full-guide/{lab.options['chapter']}")
     if lab.options.get("note"):
         print("  " + " ".join(lab.options["note"].split()))
@@ -697,16 +704,24 @@ class Checker:
             if not known or not found:
                 raise LookupError(found or f"{name.replace('_', ' ')} is not there")
             return found
-        return re.sub(r"\{([a-z][a-z0-9_]*)\}", value, text)
+        return VALUE.sub(value, text)
+
+    def shown(self, check: Check) -> Check:
+        """The check as the reader sees it when it could not run: with values, or their names."""
+        try:
+            expect = self.fill(check.expect)
+        except LookupError:
+            expect = VALUE.sub(lambda match: f"the {match.group(1).replace('_', ' ')}", check.expect)
+        return Check(check.name, {**check.options, "expect": expect})
 
     def attempt(self, check: Check, index: int) -> tuple[bool, str, Check]:
         place = Probes.place(check)
         if place in self.probes.problems:
-            return False, self.probes.problems[place], check
+            return False, self.probes.problems[place], self.shown(check)
         try:
             check = Check(check.name, {key: self.fill(value) for key, value in check.options.items()})
         except LookupError as exc:
-            return False, str(exc), check
+            return False, str(exc), self.shown(check)
         if check.get:
             known, found = self.kubectl_get(check.get)
             return known and same_words(found, check.expect), found or "nothing", check
@@ -794,6 +809,8 @@ def list_labs() -> int:
 
 def main(argv: list[str]) -> int:
     commands = {"start": start, "check": check_lab}
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)  # so that a refusal comes after the lines before it
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that `finally` removes the probe Pods
     try:
         if argv == ["list"]:

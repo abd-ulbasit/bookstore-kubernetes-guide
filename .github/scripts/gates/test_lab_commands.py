@@ -240,6 +240,31 @@ class Requests(unittest.TestCase):
         self.assertEqual(lab.query_args("pods -n a"), ["pods", "-n", "a"])
 
 
+class AnUnfinishedLab(unittest.TestCase):
+    """What a check says when the thing it asks about is not there yet."""
+
+    def attempt(self, answers, problems=None):
+        def run(args, **_):
+            found = answers.get(args[2], "")
+            return subprocess.CompletedProcess(args, 0 if found else 1, found, "" if found else "Error from server (NotFound): x")
+
+        check = lab.Check("c", {"lookup": "web.shop", "from": "shop", "expect": "{web_ip}"})
+        probes = mock.Mock(problems={lab.Probes.place(check): "namespaces \"shop\" not found"} if problems else {})
+        checker = lab.Checker(mock.Mock(values={"web_ip": "service web -n shop"}), {}, probes)
+        with mock.patch.object(lab, "run", run):
+            passed, found, shown = checker.attempt(check, 0)
+        self.assertFalse(passed)
+        return found, lab.expectation(shown)
+
+    def test_the_expected_value_is_read_from_the_cluster_when_it_is_there(self):
+        self.assertEqual(self.attempt({"service": "10.96.0.9"}, problems=True), ('namespaces "shop" not found', "10.96.0.9"))
+
+    def test_and_is_named_when_it_is_not(self):
+        found, expected = self.attempt({})
+        self.assertEqual(expected, "the web ip")
+        self.assertNotIn("{", found)
+
+
 class TheGuidesOwnCluster(unittest.TestCase):
     """lab-start refuses when plain kubectl would reach something else."""
 
