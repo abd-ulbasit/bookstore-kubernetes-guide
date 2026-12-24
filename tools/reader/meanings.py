@@ -33,7 +33,7 @@ QUIET = re.compile(r"^(test your understanding|further reading|rebuild it)", re.
 EVERYDAY = set("""
     atlantis binding capsule chainsaw chart cohort composition deployment endpoints flux gateway
     hubble ingress job litmus multus node operator pod pooler role rollout secret service taint
-    tilt vault volcano volume
+    tilt tracing vault volcano volume
 """.split())
 # Written with a capital in Appendix B, and in the text mostly without one.
 SMALL_TOO = set("""
@@ -51,21 +51,40 @@ NEVER = set("""
 # the same paragraph, up to NEAR characters away.
 NEAR = 90
 SENSE = {word: tuple(re.compile(rule, re.I) if rule else None for rule in rules) for word, rules in {
+    "a-b": (r"canary|model|shadow|traffic", ""),
     "attestation": (r"cosign|digest|image|provenance|sbom|sign|slsa", ""),
     "authentication": (r"admission|api ?server|control plane|kubelet|rbac", "registry"),
     "authorization": (r"admission|api ?server|kubelet|rbac|\bverb", "header|oauth"),
+    "autoscaling": ("", "autoscaling group"),
     "blast radius": (r"chaos|experiment|fault", ""),
     "checkpointing": (r"gang|preempt|resume|train", "container checkpointing"),
-    "control plane": ("", r"envoy|istio|kserve|linkerd|mesh|second control"),
+    "control plane": ("", r"\bbgp\b|crossplane|envoy|istio|konnect|kserve|linkerd|mesh"
+                          r"|production control plane|second control"),
     "cordon": (r"\bnode|drain", ""),
-    "drain": (r"\bnode|budget|cordon|kubectl|pdb", "connection|prestop|request|sigkill|traffic"),
+    "cr": ("", r"\bcvss|\bir\b"),
+    "default-deny": ("", r"\b403\b|istio|jwt"),
+    "drain": (r"\bnode|budget|cordon|kubectl|pdb", r"connection|prestop|\bray|request|sigkill|traffic"),
+    "drift detection": ("", r"evidently|model|population"),
     "eviction": (r"\bpod|\bnode|budget|kubelet|pdb|pressure", "cache|buffer|tier"),
+    "flight recorder": (r"execution trace|goroutine|runtime", "nccl|pytorch"),
+    "global service": ("", "budget|quota|rate"),
     "impersonation": (r"--as|can-i|rbac|\bverb", "cloud|project"),
     "ingress": ("", r"egress|direction|policy"),
-    "namespace": ("", r"\b(?:cgroup|ipc|kernel|linux|mount|net|network|pid|time|user|uts) namespace"),
-    "node": ("", r"abac|authorizer|local node|node\.?js|npm|package"),
-    "overlay": (r"base|dev|kustomize|patch|prod|staging", "filesystem|network|rootfs|vxlan"),
+    "job": ("", r"\bdsl\b"),
+    "leader election": ("", r"\barp\b|etcd|postgres|primary|quorum|raft|\bvip\b|\bwal\b"),
+    "load shedding": ("", r"\bpages\b"),
+    "namespace": ("", r"\b(?:cgroup|host|ipc|kernel|linux|mount|net|network|pid|process|time|user|uts) namespace"
+                      r"|cgroup|(?:global|provider) namespace|rekor|rule id"),
+    "node": ("", r"abac|authorizer|local node|node\.?js|npm|package"
+                 r"|\bnode (?:\d|actions|app\b|docs|process|proxy|run\b)|\b(?:java|python|rust)\b"),
+    "overlay": (r"base|dev|kustomize|patch|prod|staging",
+                r"compliance|filesystem|framework|kernel|\bmss\b|\bmtu\b|network|rootfs|vxlan"),
     "preemption": (r"priorit|schedul", "kueue|queue|quota|request|spot|vllm"),
+    "quality gate": (r"canary|model|traffic", "sonar"),
+    "reconciliation": ("", "app-level|outbox|policy reconciliation|stripe"),
+    "resource limit": ("", "control polic"),
+    "resource request": ("", "azure|reject"),
+    "scheduler profile": ("", "apiserver"),
     "sse": (r"event|stream|token", "encrypt|kms|s3"),
 }.items()}
 
@@ -219,8 +238,8 @@ def scan(html: str, path: str, book: Book) -> list[Use]:
         if form.everyday and (SENTENCE_START.search(said) or NAME_BEFORE.search(said) or NAME_AFTER.match(rest)):
             return False
         wanted, unwanted = form.sense
-        near = said[-NEAR:] + form.entry.name + rest[:NEAR]
-        around = said[-NEAR:] + "\n" + rest[:NEAR]
+        said, rest = (" ".join(re.split(r"\s+", text)) for text in (said[-NEAR:], rest[:NEAR]))
+        near, around = said + form.entry.name + rest, said + "\n" + rest
         return not (wanted and not wanted.search(around) or unwanted and unwanted.search(near))
 
     def look(text: str, offset: int) -> None:
