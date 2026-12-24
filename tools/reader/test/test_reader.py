@@ -128,6 +128,33 @@ class Search(unittest.TestCase):
         self.assertGreater(chapter[1], chapter[2])
         self.assertTrue(all(ours > theirs for ours, theirs in zip(chapter, example)))
 
+    def test_pages_about_the_guide_count_like_a_chapter_and_lists_do_not(self):
+        def weight(path):
+            return records.records(path, "x/", "", cut(self.page), [])[-1]["weights"][1]
+        self.assertEqual(weight("how-to-use.md"), weight("02-networking/07-x.md"))
+        self.assertLess(weight("contents.md"), weight("appendix/D-further-reading.md"))
+        for path in records.ABOUT | records.LISTS:
+            self.assertTrue((GUIDE / path).is_file(), path)
+
+    def test_a_drill_counts_less_down_to_its_smallest_heading(self):
+        page = """<h1 id="top">Appendix G</h1><p>a</p><h2 id="s">The scenarios</h2><p>b</p>
+            <h3 id="one">Scenario 1</h3><p>c</p><h2 id="after">Afterwards</h2><p>d</p>"""
+        top, scenarios, one, after = [
+            record["weights"][1] for record in records.records("appendix/G-x.md", "x/", "", cut(page), [])]
+        self.assertEqual((top, scenarios), (after, one))
+        self.assertLess(one, after)
+
+    def test_terms_carry_their_other_names(self):
+        ours = table(("CNI (Container Network Interface)", "x", "a.md"), ("Cohort (Kueue)", "x", "a.md"))
+        self.assertEqual(records.terms_by_page(ours, {"a.md#here": ["dial tcp"]}),
+                         {"a.md": [("CNI / Container Network Interface", ""), ("Cohort (Kueue)", ""), ("dial tcp", "here")]})
+
+    def test_every_search_term_names_a_section_that_exists(self):
+        for place in records.asked_terms():
+            path, _, anchor = place.partition("#")
+            headings = re.findall(r"^#+ (.+)$", (GUIDE / path).read_text(encoding="utf-8"), re.M)
+            self.assertTrue(not anchor or anchor in {slug(heading) for heading in headings}, place)
+
 
 class Glossary(unittest.TestCase):
     entries = glossary.parse((GUIDE / glossary.SOURCE).read_text(encoding="utf-8"))

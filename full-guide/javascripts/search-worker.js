@@ -21,15 +21,20 @@ const PAUSE = 100          // ms without a new letter before a question is asked
 const SHORTEST = 2         // letters
 const RECORDS = 30         // sections read for one question
 const SECOND = 0.3         // what further sections of one page add to its first
-const FEW_PAGES = 3        // with fewer than this, ask again with one word left out
-const WORD_LEFT_OUT = 0.4  // what such an answer counts
+const FEW_PAGES = 8        // with fewer than this, take sections that miss some of the words
+const SOME_WORDS = 0.7     // what such an answer counts
+const COVERS = 3           // what the chapter counts that Appendix B names for just this term
 const EXCERPT = 26         // words
 
 // Words of a question that say nothing about the subject.
 const SMALL = new Set((
-  "a an and are be between can difference do does doing for from get how i if in into is it its my not of on one " +
-  "or our should so that the their then there these this to use using vs versus was we what when where which who " +
-  "why will with you your").split(" "))
+  "a an and are be been between can did difference do does doing for from get had has have how i if in into is it " +
+  "its me must my not of on one or our should so that the their then there these this to use using vs versus was we " +
+  "were what when where which who why will with you your").split(" "))
+
+// What a pasted message says about the reader's own cluster and no chapter can
+// know: "0/3" nodes, an address with its port, a digest, a Pod's name.
+const OWN = /(?<![\w.\-/])(\d+\/\d+|\d+(\.\d+){3}([:/]\d+)?|[0-9a-f]{12,}|[\w-]+-[0-9a-f]{8,10}-[a-z0-9]{5})(?![\w.\-/])/g
 
 /* Loading ------------------------------------------------------------------ */
 
@@ -106,10 +111,15 @@ function spell(word, { words, known }) {
   return best
 }
 
+const split = text =>
+  text.toLowerCase().split(/[^a-z0-9.\-_/]+/).map(word => word.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")).filter(Boolean)
+
 /* The ways to ask: as typed, and with "node pool" as "nodepool" where the
- * chapters know that word too. */
+ * chapters know that word too. What is the reader's OWN is left out, unless there
+ * is not much else. */
 function read(question, index) {
-  const typed = question.toLowerCase().split(/[^a-z0-9.\-_/]+/).filter(Boolean)
+  const others = split(question.replace(OWN, " "))
+  const typed = others.length > 1 ? others : split(question)
   const joined = []
   for (let i = 0; i < typed.length; i++) {
     const [one, two] = [typed[i], typed[i + 1]]
@@ -131,44 +141,76 @@ function read(question, index) {
 
 /* Asking ------------------------------------------------------------------- */
 
+const singular = text => text.replace(/(?<=[a-z]{2}[^s\W])s\b/g, "")
+
+const says = (record, word) =>
+  `${record.content} ${Object.values(record.meta).join(" ")}`.toLowerCase().includes(word)
+
+/* Does this section cover just what was asked for, says Appendix B? Its terms look
+ * like "CNI / Container Network Interface · Cohort (Kueue)": two, one with two names. */
+function covers(record, asked) {
+  return (record.meta.terms ?? "").toLowerCase().split(" · ")
+    .some(term => term.replace(/ \(.*/, "").split(" / ").some(name => singular(name) === asked))
+}
+
+/* Sections with every word, whichever way it is asked: [{ result, score, missing }]. */
+async function withAll(ways, search) {
+  const best = new Map()
+  for (const way of ways)
+    for (const result of (await search(way)).slice(0, RECORDS))
+      if (!(best.get(result.id)?.score >= result.score)) best.set(result.id, { result, score: result.score, missing: [] })
+  return [...best.values()]
+}
+
+/* Sections with some of the words, those with the most first. A pasted message is
+ * seldom in the guide word for word, and it can name what only the reader has. */
+async function withSome(words, search, exact) {
+  const some = new Map()
+  for (const word of words) {
+    let results = await search([word])
+    if (exact.includes(word)) {
+      results = results.slice(0, RECORDS)
+      const records = await Promise.all(results.map(result => result.data()))
+      results = results.filter((_, i) => says(records[i], word))
+    }
+    for (const result of results) {
+      const { score, missing } = some.get(result.id) ?? { score: 0, missing: words }
+      some.set(result.id, { result, score: score + result.score, missing: missing.filter(other => other !== word) })
+    }
+  }
+  return [...some.values()].map(one =>
+    ({ ...one, score: one.score * (1 - one.missing.length / words.length) ** 2 * SOME_WORDS }))
+}
+
 async function find(question, index) {
-  const ways = read(question, index)
-  const words = ways[0]
-  const ask = async list => (await index.pagefind.search(list.join(" "))).results.slice(0, RECORDS)
+  const ways = read(question, index), words = [...new Set(ways[0])], asked = singular(words.join(" "))
+  const search = async list => (await index.pagefind.search(list.join(" "))).results
 
   // For a word it has not seen, Pagefind takes the nearest beginning of a word.
   // A name or a number (runAsNonRoot, 137) is meant as it is typed.
   const exact = words.filter(word => !index.known.has(word) && !index.words.some(other => other.startsWith(word)))
-  const says = (record, word) =>
-    `${record.content} ${Object.values(record.meta).join(" ")}`.toLowerCase().includes(word)
-
-  const best = new Map()
-  for (const way of ways)
-    for (const result of await ask(way))
-      if (!(best.get(result.id)?.score >= result.score)) best.set(result.id, result)
-  const found = [...best.values()].sort((a, b) => b.score - a.score).slice(0, RECORDS)
 
   const pages = new Map()
-  const add = async (results, share, missing) => {
-    const records = await Promise.all(results.map(result => result.data()))
+  const add = async found => {
+    found = found.sort((a, b) => b.score - a.score).slice(0, RECORDS)
+    const records = await Promise.all(found.map(({ result }) => result.data()))
     records.forEach((record, i) => {
-      if (exact.some(word => word !== missing && !says(record, word))) return
+      const { score, missing } = found[i]
+      if (exact.some(word => !missing.includes(word) && !says(record, word))) return
       const address = record.url.replace(/#.*/, "")
-      const score = results[i].score * share
-      const page = pages.get(address)
-      if (!page) {
-        pages.set(address, { address, score, missing, sections: [{ record, score }] })
-      } else if (!page.sections.some(section => section.record.url === record.url)) {
-        page.sections.push({ record, score })
-        page.score += score * SECOND / page.sections.length
-      }
+      const page = pages.get(address) ?? { address, sections: [] }
+      if (page.sections.some(section => section.record.url === record.url)) return
+      page.sections.push({ record, missing, score: covers(record, asked) ? score * COVERS : score })
+      pages.set(address, page)
     })
   }
-  await add(found, 1)
-  if (pages.size < FEW_PAGES && words.length > 1)
-    for (const missing of words)
-      await add((await ask(words.filter(word => word !== missing))).slice(0, 8), WORD_LEFT_OUT, missing)
+  await add(await withAll(ways, search))
+  if (pages.size < FEW_PAGES && words.length > 1) await add(await withSome(words, search, exact))
 
+  for (const page of pages.values()) {
+    page.sections.sort((a, b) => b.score - a.score)
+    page.score = page.sections.reduce((sum, { score }, i) => sum + (i ? score * SECOND / (i + 1) : score), 0)
+  }
   return { words, pages: [...pages.values()].sort((a, b) => b.score - a.score) }
 }
 
@@ -209,8 +251,8 @@ function excerpt(record, asked) {
  * Material shows what scores as high as the first entry, folds the rest into
  * "more on this page", and opens the highest score on Enter. */
 function item(page, words, note) {
-  const [{ record }] = page.sections
-  const terms = Object.fromEntries(words.map(word => [word, word !== page.missing]))
+  const [{ record, missing }] = page.sections
+  const terms = Object.fromEntries(words.map(word => [word, !missing.includes(word)]))
   const part = record.filters.part?.[0]
   const entry = {
     location: page.address.slice(1),
