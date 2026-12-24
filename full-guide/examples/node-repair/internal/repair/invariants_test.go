@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,15 +12,10 @@ import (
 )
 
 // check runs after every write the controller makes. It compares the cluster
-// with what was there at the previous check, so it sees each taint go on and off.
+// with the previous check, so it sees each taint go on and off, and a second one.
 func (w *world) check() {
 	nodes := w.nodes()
-	down := 0
-	for i := range nodes {
-		if out(&nodes[i]) {
-			down++
-		}
-	}
+	down := len(slices.DeleteFunc(slices.Clone(nodes), func(n corev1.Node) bool { return !out(&n) }))
 	for i := range nodes {
 		n := &nodes[i]
 		was := w.held[n.Name]
@@ -34,6 +30,10 @@ func (w *world) check() {
 			if !w.passed[n.Name] {
 				w.broken = append(w.broken, fmt.Sprintf("write %d: %s returned without a passed test", w.writes, n.Name))
 			}
+		}
+		ours := slices.DeleteFunc(slices.Clone(n.Spec.Taints), func(t corev1.Taint) bool { return t.Key != TaintKey })
+		if len(ours) > 1 {
+			w.broken = append(w.broken, fmt.Sprintf("write %d: %s carries our taint %d times", w.writes, n.Name, len(ours)))
 		}
 		w.held[n.Name] = tainted(n)
 	}

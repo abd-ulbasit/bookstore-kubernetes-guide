@@ -107,7 +107,7 @@ node untested.
 | Threat | Control this chapter teaches | Deeper |
 |---|---|---|
 | A stolen token edits any Node field | An admission policy | [05.07][c0507] |
-| A forged condition starts a drain | Limit and breaker | [12.12][c1212] |
+| A forged condition starts a drain | Limit (breaker for honest bursts) | [12.12][c1212] |
 | The automation empties the fleet | Limit, breaker, hold | [06.05][c0605] |
 | Automation undoes a person's cordon | Own taint key only | [19.04][c1904] |
 | A faulty node returns to service | Acceptance Job first | [12.20][c1220] |
@@ -119,7 +119,9 @@ can report a fault on one node. A detector is different. The built-in
 `system:node-problem-detector` ClusterRole grants `patch` on `nodes/status`
 with no restriction to one node ([bootstrap policy][knpd]), and NodeRestriction
 applies to kubelets, not to that ServiceAccount. A stolen detector token can
-mark every node. The limit and the breaker are what bound the damage.
+mark every node. It also writes the transition time, so it can date the condition
+further back than the window: the hold passes at once and the breaker counts
+nothing. The limit is then the only bound, and it sets a rate, not a total.
 
 ## Diagrams
 
@@ -175,7 +177,9 @@ It downloads Go, kind, kubectl, promtool and the KWOK manifests at pinned
 releases and checks each against a pinned SHA-256 (envtest against the SHA-512
 in its index), for linux-amd64 or darwin-arm64. It builds three images, creates
 the kind cluster `p11-19-repair` with its own kubeconfig file, and removes the
-cluster and images when it exits. It refuses a remote Docker engine. The lab
+cluster and images when it exits. It refuses a remote Docker engine. The darwin path was not recorded: it needs a
+Docker engine that shares the temporary directory, which Colima by default does
+not. The lab
 cluster runs etcd with `unsafe-no-fsync`; never set that where the data
 matters.
 
@@ -454,7 +458,10 @@ stay, as with `kubectl drain --ignore-daemonsets`. Finished Pods stay too,
 because nothing in them runs; `kubectl drain` would remove those. A Pod with no
 controller would be gone for good, so it is not evicted either; it holds the
 drain open until a person deals with it. `kubectl drain` likewise refuses such
-Pods without [`--force`][kdrain].
+Pods without [`--force`][kdrain]. One guard of `kubectl drain` is missing here:
+it refuses a Pod with an `emptyDir` volume unless you pass
+`--delete-emptydir-data`. This controller evicts such a Pod, and what was in the
+volume is gone.
 
 ```go
 // drain asks for evictions until the node is empty or the deadline passes. It
@@ -1730,11 +1737,13 @@ Nothing was tainted. All twelve repairs stopped with a message that says where
 to look first. It trips when more than one node, and more than the set share of
 the pool, turned bad inside `--window`.
 
-Know its two limits. It is evaluated when a node is about to be taken out, so
+Know its three limits. It is evaluated when a node is about to be taken out, so
 if faults trickle in, the first ones pass, up to the limit, before the share is
 reached. And it is not latched: once the transition times are older than the
 window, a **newly** marked node is judged without them. The stopped repairs do
-stay stopped until a person deletes them.
+stay stopped until a person deletes them. It trusts
+`lastTransitionTime`, which the writer of the condition chooses. A backdated
+condition is never counted.
 
 ### Step 18b (deliberate): the breaker off
 
@@ -1797,7 +1806,7 @@ the project's own documentation or source.
 |---|---|
 | [NVSentinel][nvs] | A breaker on cordons in a time window |
 | [Cluster API MachineHealthCheck][capi] | A cap on unhealthy Machines |
-| [medik8s Node Health Check][nhc] | `minHealthy`, a number or a percentage |
+| [medik8s Node Health Check][nhc] | `minHealthy` or `maxUnhealthy`, a number or a percentage |
 
 **NVSentinel** says: "Fault quarantine ships a breaker that trips once the
 nodes cordoned in a 5 minute window reach 50% of the nodes count.", and "A
@@ -1813,7 +1822,8 @@ touched.
 `spec.remediation.triggerIf.unhealthyLessThanOrEqualTo`, or
 `unhealthyInRange`, and remediates only while the count of unhealthy Machines
 is within it ([types][capi]). **Node Health Check** allows remediation only if
-at least `minHealthy` of the selected nodes are healthy ([types][nhc]).
+at least `minHealthy` of the selected nodes are healthy or, set the other way,
+no more than `maxUnhealthy` are unhealthy ([types][nhc]).
 
 Also not run here:
 
@@ -1889,8 +1899,9 @@ that and a faulty node.
 > them as shipped and none of these alerts can fire. Serve them on the Pod's
 > address with `SecureServing: true` and
 > `FilterProvider: filters.WithAuthenticationAndAuthorization`, give the
-> controller the right to create TokenReviews and SubjectAccessReviews, and add
-> a NetworkPolicy that admits Prometheus.
+> controller the right to create TokenReviews and SubjectAccessReviews, add a
+> NetworkPolicy that admits Prometheus, and give Prometheus's ServiceAccount
+> `get` on the non-resource URL `/metrics`.
 
 > **In production:** [DaemonSet Pods tolerate a cordon][kds] automatically, but
 > not this taint. Give the device plugin, the detector and your other node
@@ -1970,7 +1981,9 @@ Checklist:
 5. It allows only its own `NoSchedule` taint and annotation to change. A token
    can still taint every node that way, and evict Pods their budgets release.
 6. With NodeRestriction, the kubelet can mark only its own node. The detector
-   token can mark every node; the limit and the breaker bound what follows.
+   token can mark every node. The limit still holds. The breaker stops an honest
+   burst, but a token holder can backdate the condition and get past both the
+   hold and the breaker.
 7. The budget says how many copies the workload needs. Deleting goes round it,
    and the controller cannot know that it is safe to.
 
