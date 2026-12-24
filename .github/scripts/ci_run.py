@@ -9,7 +9,8 @@
 govulncheck reads the exceptions registry, `.trivyignore.yaml`. A module with
 no accepted GO- entry is scanned as usual. For a module with one, the verdict
 comes from govulncheck's JSON: every called finding needs an entry for that
-module, and every entry needs its finding.
+module, and every entry needs its finding. The plain run, whose text shows the
+traces, has to list the same findings.
 
 ITEMS is a JSON list. Result files go under OUT. A failed command, a killed
 one, a missing tool or a result file that was not written fails that item only:
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import date
@@ -36,12 +38,15 @@ class Failed(Exception):
     pass
 
 
-def run(*command, cwd=None, ok=(0,), stdout=None):
+def run(*command, cwd=None, ok=(0,), stdout=None, show=False):
     print("$ " + " ".join(command), flush=True)
     try:
         done = subprocess.run(command, cwd=cwd, timeout=TIMEOUT, stdout=stdout, text=True)
     except (OSError, subprocess.SubprocessError) as exc:
         raise Failed(f"{command[0]} did not run ({type(exc).__name__})") from exc
+    # Output that was captured to be read still belongs in the log.
+    if show:
+        print(done.stdout, end="", flush=True)
     if done.returncode not in ok:
         raise Failed(f"{' '.join(command[:2])} exited with {done.returncode}")
     return done
@@ -173,8 +178,11 @@ def called_findings(output):
 
 def judge(tool, pattern, module, accepted):
     """Fail on a called finding the registry does not accept, and on an entry with none."""
-    # The plain run prints the traces, and its own verdict checks the parsed one.
-    plain = run(tool, pattern, cwd=module, ok=(0, FINDINGS))
+    # The plain run prints the traces. It is a second scan, so it has to name
+    # the same findings as the parsed one: in text mode v1.9.0 heads each called
+    # finding with "Vulnerability #N: ID".
+    plain = run(tool, pattern, cwd=module, ok=(0, FINDINGS), stdout=subprocess.PIPE, show=True)
+    listed = set(re.findall(r"^Vulnerability #\d+: (\S+)$", plain.stdout, re.MULTILINE))
     report = run(tool, "-format", "json", pattern, cwd=module, stdout=subprocess.PIPE)
     called = called_findings(report.stdout)
     if plain.returncode == FINDINGS and not called:
@@ -185,6 +193,9 @@ def judge(tool, pattern, module, accepted):
         print(line, flush=True)
         append("GITHUB_STEP_SUMMARY", line)
     reasons = []
+    if listed != called:
+        reasons.append(f"the two govulncheck runs disagree: the plain run lists {sorted(listed)}, "
+                       f"the JSON calls {sorted(called)}")
     if called - accepted.keys():
         reasons.append(f"called and not accepted for this module: {', '.join(sorted(called - accepted.keys()))}")
     if accepted.keys() - called:

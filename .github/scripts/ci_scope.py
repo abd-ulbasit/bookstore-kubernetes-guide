@@ -54,7 +54,8 @@ FLAGS = ("gates", "helm", "kustomize", "controls")
 #
 # The image scan and govulncheck are not listed: their matrices are discovered,
 # and `keep` drops the directories with no changed file. Each builds from its
-# own directory only.
+# own directory only. govulncheck's verdict also reads .trivyignore.yaml, so a
+# draft that changes only that file scans no module; a ready pull request does.
 
 EVERYTHING = "everything"
 _E = r"full-guide/examples/"

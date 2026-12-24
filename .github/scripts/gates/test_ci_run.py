@@ -3,8 +3,8 @@
 The tools are stand-ins on PATH. Each records its arguments, writes the file it
 was asked for, and fails when FAIL_ON names a word in its arguments. The
 govulncheck stand-in also reads its module directory: `plain.exit` and
-`json.exit` hold exit codes, `json.out` the JSON it prints, and `plain.crash`
-or `json.crash` kills it.
+`json.exit` hold exit codes, `plain.out` and `json.out` what it prints, and
+`plain.crash` or `json.crash` kills it.
 """
 
 from __future__ import annotations
@@ -50,8 +50,8 @@ if name == "govulncheck":
     kind = "json" if args[:2] == ["-format", "json"] else "plain"
     if os.path.exists(kind + ".crash"):
         os.kill(os.getpid(), signal.SIGKILL)
-    if kind == "json" and os.path.exists("json.out"):
-        sys.stdout.write(open("json.out").read())
+    if os.path.exists(kind + ".out"):
+        sys.stdout.write(open(kind + ".out").read())
     if os.path.exists(kind + ".exit"):
         sys.exit(int(open(kind + ".exit").read()))
 out = None
@@ -230,6 +230,12 @@ def required(ident):
     return {"osv": ident, "trace": [{"module": "m", "package": "m/p"}]}
 
 
+def listing(*idents):
+    """What govulncheck's text mode prints for its called findings (v1.9.0)."""
+    body = "".join(f"Vulnerability #{n}: {ident}\n    Some summary.\n\n" for n, ident in enumerate(idents, 1))
+    return "=== Symbol Results ===\n\n" + (body or "No vulnerabilities found.\n\n")
+
+
 def accept(ident="GO-2025-1", paths=(MODULE,), **over):
     return entry(ident, paths, over.pop("statement", STATEMENT), section="vulnerabilities", **over)
 
@@ -243,13 +249,16 @@ class Govulncheck(RunCase):
             (self.tmp / name).mkdir(parents=True)
             (self.tmp / name / "go.mod").write_text("module x\n", encoding="utf-8")
         self.registry(accept())
-        self.tool(json_out=stream(called("GO-2025-1")), plain=3)
+        self.tool(json_out=stream(called("GO-2025-1")), plain=3, listed=("GO-2025-1",))
 
     def registry(self, *entries):
         (self.tmp / ".trivyignore.yaml").write_text(registry_text(*entries), encoding="utf-8")
 
-    def tool(self, json_out=None, plain=None, json_exit=None, module=MODULE):
-        for name, value in (("json.out", json_out), ("plain.exit", plain), ("json.exit", json_exit)):
+    def tool(self, json_out=None, plain=None, json_exit=None, module=MODULE, listed=None):
+        """`listed` is what the plain run's text names; `json_out` is the other run."""
+        text = None if listed is None else listing(*listed)
+        for name, value in (("json.out", json_out), ("plain.exit", plain), ("json.exit", json_exit),
+                            ("plain.out", text)):
             if value is not None:
                 (self.tmp / module / name).write_text(str(value), encoding="utf-8")
 
@@ -306,7 +315,7 @@ class Govulncheck(RunCase):
         self.assertEqual(self.scans(), ["govulncheck ./..."])
 
     def test_a_called_finding_that_is_not_accepted_fails(self):
-        self.tool(json_out=stream(called("GO-2025-1"), called("GO-2026-9")))
+        self.tool(json_out=stream(called("GO-2025-1"), called("GO-2026-9")), listed=("GO-2025-1", "GO-2026-9"))
         self.fails("called and not accepted for this module: GO-2026-9", "ACCEPTED GO-2025-1")
 
     def test_a_finding_that_reaches_no_symbol_does_not_fail(self):
@@ -323,12 +332,26 @@ class Govulncheck(RunCase):
         self.fails("GO-2025-2 no longer reported: remove the entry")
 
     def test_an_accepted_id_fails_even_when_the_module_is_now_clean(self):
-        self.tool(json_out=stream(), plain=0)
+        self.tool(json_out=stream(), plain=0, listed=())
         self.fails("GO-2025-1 no longer reported: remove the entry")
 
     def test_a_failed_plain_run_with_no_called_finding_in_the_json_fails(self):
-        self.tool(json_out=stream(), plain=3)
+        self.tool(json_out=stream(), plain=3, listed=())
         self.fails("govulncheck reports findings, but its JSON holds no called one")
+
+    def test_two_runs_that_name_different_findings_fail(self):
+        cases = {
+            "the plain run has another": (("GO-2026-9",), stream(called("GO-2025-1"))),
+            "the plain run has more": (("GO-2025-1", "GO-2026-9"), stream(called("GO-2025-1"))),
+            "the plain run has fewer": ((), stream(called("GO-2025-1"))),
+        }
+        for name, (listed, output) in cases.items():
+            with self.subTest(name):
+                self.tool(json_out=output, listed=listed)
+                self.fails("the two govulncheck runs disagree")
+
+    def test_the_plain_run_output_is_still_shown(self):
+        self.assertIn("Vulnerability #1: GO-2025-1\n", self.passes().stdout)
 
     def granted_nothing(self, why, **over):
         self.registry(accept(**over))
