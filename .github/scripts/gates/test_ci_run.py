@@ -296,6 +296,15 @@ class Govulncheck(RunCase):
         self.assertIn("FAILED: 1 of 2", proc.stdout)
         self.assertIn(f"- {OTHER}:", proc.stdout)
 
+    def test_an_entry_does_not_cover_a_module_nested_inside_the_one_it_names(self):
+        nested = f"{MODULE}/tools"
+        (self.tmp / nested).mkdir()
+        (self.tmp / nested / "go.mod").write_text("module y\n", encoding="utf-8")
+        self.tool(module=nested, json_out=stream(called("GO-2025-1")), plain=3)
+        proc = self.scan(nested)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(self.scans(), ["govulncheck ./..."])
+
     def test_a_called_finding_that_is_not_accepted_fails(self):
         self.tool(json_out=stream(called("GO-2025-1"), called("GO-2026-9")))
         self.fails("called and not accepted for this module: GO-2026-9", "ACCEPTED GO-2025-1")
