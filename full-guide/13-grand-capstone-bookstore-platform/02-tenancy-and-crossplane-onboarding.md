@@ -432,9 +432,7 @@ read-only root filesystem, but no seccomp profile and no dropped capabilities.
 The values file adds those to both chart Deployments, `crossplane` and
 `crossplane-rbac-manager`, and to their pods. Render the two Deployments with
 those values and dry-run them in a namespace labelled `restricted`. The output
-block below is captured from a lab run on a cluster with a different name. That
-run used a stand-in namespace, `p13-finish-restricted`, for
-`crossplane-values-check`:
+block below is from the lab run:
 
 ```sh
 helm template crossplane crossplane-stable/crossplane \
@@ -599,7 +597,8 @@ reads. An earlier recording of this chapter asked before any provider was
 installed, got `no`, and the text said so. That was wrong for a real install.
 Treat `crossplane-system` as holding cluster-admin-grade secrets access:
 restrict who can create pods, exec or request tokens there. Turning the RBAC
-manager off and writing the provider's RBAC by hand is the other route, and
+manager off and writing the provider's RBAC by hand is the other route, the one
+[11.10](../11-advanced-production-patterns/10-platform-engineering.md) takes;
 this chapter has not run it.
 
 Without the `bind` rule, the provider's RoleBinding step fails. The captured
@@ -865,9 +864,11 @@ default-deny   <none>         1s
 The `present again` line is the lab script's own timer. For almost 10
 minutes the tenant namespace had no default-deny. That is the window to plan
 for. A shorter `--poll`, set through the `DeploymentRuntimeConfig`, narrows it
-at the cost of more API calls; this was not run. The Quota, the RoleBinding and
-the LimitRange are composed the same way; the lab timed only the
-NetworkPolicy.
+at the cost of more API calls. An `Object` can also set `spec.watch: true`, an
+[alpha field](https://github.com/crossplane-contrib/provider-kubernetes/blob/v1.4.1/apis/cluster/object/v1alpha2/types.go)
+that reacts to changes without waiting for the poll. Neither was run. The
+Quota, the RoleBinding and the LimitRange are composed the same way; the lab
+timed only the NetworkPolicy.
 
 ### 5. The Backstage scaffolder hook (Workflow Template; install lives in 13.11)
 

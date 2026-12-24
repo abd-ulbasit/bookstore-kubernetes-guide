@@ -2250,9 +2250,16 @@ takes one from a pool, or starts a new one when the pool is empty.
 | The Pod fields the tool server sets, `runtimeClassName: gvisor` among them | `podTemplate` in a `SandboxTemplate` |
 | Creating one Pod per task | Creating one `SandboxClaim` per task |
 | Deleting the Pod after reading its log | Deleting the claim, or a `lifecycle` with `shutdownTime` or `ttlSecondsAfterFinished` |
-| `activeDeadlineSeconds: 30` | Still a Pod field in the template; `shutdownTime` is an absolute time, not a duration |
+| `activeDeadlineSeconds: 30` | Still a Pod field in the template, but no longer a limit per task (see below) |
 | The request ID annotation on the Pod | `additionalPodMetadata` on the claim |
 | The `sandbox-runner` Role on Pods and Pod logs | A Role on `sandboxclaims`, plus whatever the tool server uses to send code and read the result |
+
+A Pod's `activeDeadlineSeconds`
+[counts from the Pod's start](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/),
+and a warm Pod starts before any claim. A 30 second deadline would end idle
+pooled Pods, or leave a claimed task less than 30 seconds. Enforce the task's
+limit in the tool server, or with the claim's `shutdownTime`, an absolute time
+that the tool server computes for each claim.
 
 The snippet is the part that changes most. A warm Pod already exists when the
 claim arrives, so the code cannot be written into its spec. A claim can set

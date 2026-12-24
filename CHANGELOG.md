@@ -25,6 +25,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Chapter 13.02 said a deleted NetworkPolicy returns within about a minute.
   provider-kubernetes checks every 10 minutes by default; the lab measured
   596 seconds.
+- Chapter 11.10's quiz said an edited ResourceQuota is reverted within
+  seconds. With provider-kubernetes it waits for the next poll, 10 minutes by
+  default.
 
 ### Security
 - `examples/gke/terraform`: the lab subnet now sends VPC Flow Logs (10 percent

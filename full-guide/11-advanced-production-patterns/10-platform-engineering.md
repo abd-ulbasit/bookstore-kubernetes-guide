@@ -3176,7 +3176,7 @@ Checklist:
 4. **Hands-on: write a Crossplane XRD `BookstoreTenant` with one field `spec.tier: free|premium`. Author a Composition that creates Namespace + ResourceQuota where `premium` gets 4 CPU and `free` gets 1 CPU. Apply two tenants, one of each tier. What does drift detection look like if you `kubectl edit` the ResourceQuota directly?**
    <details><summary>What you should see</summary>
 
-   Crossplane reconciles the ResourceQuota back to what the Composition declared; your `kubectl edit` change is reverted within seconds. The reconciler reads the XR's `spec.tier`, renders the desired ResourceQuota, and patches the live object back. This is "infrastructure has a controller now"; drift is rejected without a CI bot. The only way to change the quota is to change the tier (or the Composition logic), which is what the platform team intended.
+   Crossplane reconciles the ResourceQuota back to what the Composition declared; your `kubectl edit` change is reverted on the provider's next poll (10 minutes by default for provider-kubernetes). The reconciler reads the XR's `spec.tier`, renders the desired ResourceQuota, and patches the live object back. This is "infrastructure has a controller now"; drift is rejected without a CI bot. The only way to change the quota is to change the tier (or the Composition logic), which is what the platform team intended.
 
    </details>
 
