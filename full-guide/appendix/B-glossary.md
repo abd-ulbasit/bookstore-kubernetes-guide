@@ -2,7 +2,7 @@
 
 > **Seeded with the original guide; expanded as new Parts shipped.** Every
 > significant term and acronym introduced across the guide (currently
-> **Parts 00–15 and 18–20, 198 chapters**) appears here, with a precise 1–3
+> **Parts 00–15 and 18–20, 199 chapters**) appears here, with a precise 1–3
 > sentence definition and a link to the chapter that defines or most-covers it.
 > Definitions are deliberately brief; the linked chapter has the full
 > treatment and the "why".
@@ -642,6 +642,9 @@ your browser's find for a specific term; **bold** is the headword.
 | **Deficit round robin** | A way to share slots between queues whose items differ in cost. Each visit adds a quantum to a tenant's counter, and its oldest request runs once the counter covers the estimated tokens, so a tenant with long requests is served less often. | [12.26](../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md) |
 | **Reserve and settle** | Taking a request's estimated tokens out of the budget before the model is called, then replacing the estimate with the real count. Checking first and charging afterwards admits every request that arrives at once. | [12.26](../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md) |
 | **Write deadline (streaming)** | A time limit on each single write to a client, set with `http.ResponseController`, so that a reader that stops is cut off while a long answer to a reader that keeps up is not. | [12.26](../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md) |
+| **Quality gate (model release)** | A check before a candidate model gets any traffic: it and the serving model answer the same fixed questions, and the candidate is blocked when it is worse, question by question, by more than a set margin. It cannot see speed. | [12.27](../12-kubernetes-for-machine-learning/27-a-model-release-controller.md) |
+| **Traffic gate** | A check at each step of a canary's weight that reads errors and latency from the gateway's counters and moves the weight on or takes it back. Too few requests is not counted as healthy. It cannot see a wrong answer that returns 200 in time. | [12.27](../12-kubernetes-for-machine-learning/27-a-model-release-controller.md) |
+| **Model agreement** | The share of multiple choice questions on which two models pick the same option. It asks whether a converted or quantised copy is still the same model, which a score that did not drop does not show. | [12.27](../12-kubernetes-for-machine-learning/27-a-model-release-controller.md) |
 
 ---
 
