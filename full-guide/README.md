@@ -382,6 +382,7 @@ Markdown source is authoritative.
   Worked on paper and in an emulator, with no cloud account.
 - [11: GKE operations for engineers who know EKS](10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md): Autopilot against Standard, release channels and maintenance windows, Dataplane V2 and Hubble, Gateway API policy objects against Envoy Gateway, and Cloud Logging cost. Run offline: a `terraform test` suite against a mock provider and an Autopilot-style admission policy on kind; GKE itself is cited, not run.
 - [12: AKS for engineers who know EKS](10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md): the four places AKS differs from EKS (identity and access, networking, upgrades, policy and edge) read from Microsoft's documentation, plus an offline azurerm Terraform root checked with `terraform test` on a mock provider and Trivy.
+- [13: An infrastructure repository run by a team](10-cloud-and-managed-kubernetes/13-an-infrastructure-repository-run-by-a-team.md): plan and apply identities for Terraform on kind, and the flow broken and recovered: a stale plan, two applies, a killed apply, a hand edit, lost state, a destroyed volume and a plan file that holds a password. The GitHub side is cited, not run.
 
 ### Part 11: Advanced Production Patterns
 

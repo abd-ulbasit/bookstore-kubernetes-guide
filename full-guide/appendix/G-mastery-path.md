@@ -2,7 +2,7 @@
 
 > A route through the guide for someone who wants to run, debug, extend and
 > scale Kubernetes as a platform engineer, a Kubernetes engineer or an SRE,
-> with GPU inference as the specialism. It places every one of the guide's 194
+> with GPU inference as the specialism. It places every one of the guide's 195
 > chapters in a stage and says why it sits there. Each stage says what you
 > should be able to show when you finish it and gives drills to practise on. A
 > troubleshooting gauntlet of 40 faults, public postmortems and design reviews
@@ -32,7 +32,8 @@ and come back. This is the only forward-reference rule. The known cases, from
 each chapter's Prerequisites block, are: 02.08 needs 11.04; 03.06 needs 05.09;
 06.07 needs 07.05; 07.06 needs 05.04; 08.02 needs 07.04; 08.04 needs 15.10;
 08.08 needs 11.14; 10.07 needs 14.01, 14.05 and 14.07; 10.10 needs 14.17;
-10.11 needs 14.02; 11.03 needs 11.02; 11.05 needs 10.03; 11.06 needs 11.04;
+10.11 needs 14.02;
+10.13 needs 14.01 and 14.07; 11.03 needs 11.02; 11.05 needs 10.03; 11.06 needs 11.04;
 11.07 needs 07.03; 11.08 needs 08.02; 11.09 needs 06.01; 11.15 needs 12.16;
 12.04 needs 10.03; 12.08 needs 10.06; 12.10 needs 05.05 and 05.08; 13.09 needs
 13.02; 19.02 needs 06.06; 19.03 needs 08.03; 19.04 needs 03.06, 06.05, 08.01
@@ -580,11 +581,11 @@ when `check N` prints `scenario N: fixed`.
 ### S10 Electives
 
 Electives, read as your route or your interest needs them. The DevOps route
-takes 10.02, 10.07, 10.09, 11.12 and Part 15. The cloud route takes Part 10
-and Part 14. The Go services route takes 05.04, 11.12, 13.06, 15.07, 18.06,
-18.07 and Part 20.
+takes 10.02, 10.07, 10.09, 10.13, 11.12 and Part 15. The cloud route takes
+Part 10 and Part 14. The Go services route takes 05.04, 11.12, 13.06, 15.07,
+18.06, 18.07 and Part 20.
 
-84 chapters, 139,975 lines, 58 labs, about 457.9 hours.
+85 chapters, 141,910 lines, 59 labs, about 464.5 hours.
 
 Security depth, secrets and identity. Read these when security is your
 specialism. 05.00 shows the cluster from the attacker's side.
@@ -630,6 +631,8 @@ Managed and self-managed clusters (Part 10).
 - [10.11 GKE operations for engineers who know EKS][c10.11]
 - [10.12 AKS for engineers who know EKS][c10.12]. AKS for engineers who know
   EKS, from Microsoft documentation and an offline lab.
+- [10.13 An infrastructure repository run by a team][c10.13]. Terraform run
+  by a team, broken and recovered on kind.
 
 The capstone (Part 13) and notebooks. Read 13.03 and 13.06 on the
 distributed-systems route.
@@ -758,7 +761,8 @@ Kustomize, fleet rollouts and the cluster's day-two work. It starts with the
 foundation stages, takes the production readiness and recovery stage, and then
 the delivery stage with 07.08 and 07.09. It also takes 10.09, and adds 10.02
 and 10.07, which 10.09 names and which the Terraform scenario of the delivery
-pack rests on. It adds 11.12 because the cert-manager scenario rests on it;
+pack rests on. 10.13 follows them: the same kind of repository run by a
+team. It adds 11.12 because the cert-manager scenario rests on it;
 11.12 points at 11.04 and 11.05 for background. 08.08 uses the client patterns
 of 11.14: read that section when 08.08 asks. Part 15 has labs in 15.02, 15.07,
 15.09 and 15.11. The rest of Part 15 is reading. The delivery pack of the
@@ -767,13 +771,13 @@ gauntlet belongs to this route.
 Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to
 04.03, 05.01 to 05.03, 05.07, 06.01 to 06.07, 11.07, 06.08, 13.09, 03.06,
 08.01 to 08.08, 07.01 to 07.06, 11.06, 07.07 to 07.09, 04.04, 19.08, 11.12,
-10.02, 10.07, 10.09, 15.01 to 15.12.
+10.02, 10.07, 10.09, 10.13, 15.01 to 15.12.
 
 Prerequisites the route omits: 05.04, 05.08, 05.09, 10.01, 10.03, 10.08, 11.04,
 11.05, 11.10, 11.14, 13.02, 13.12, 14.01, 14.05, 14.06, 14.07, 14.10, 14.12,
 14.13, 14.14, 14.17, 19.04, 19.06, 19.07.
 
-81 chapters, 150,955 lines, 72 labs, about 503.3 hours. Design review: a
+82 chapters, 152,873 lines, 73 labs, about 509.8 hours. Design review: a
 delivery platform for many teams.
 
 ### Kubernetes cloud
@@ -788,12 +792,12 @@ section when 10.08 asks.
 
 Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to
 04.03, 05.01 to 05.03, 05.07, 06.01 to 06.07, 11.07, 06.08, 13.09, 03.06,
-08.01 to 08.08, 10.01 to 10.12, 14.01 to 14.17.
+08.01 to 08.08, 10.01 to 10.13, 14.01 to 14.17.
 
 Prerequisites the route omits: 02.07, 05.09, 07.03, 07.04, 07.05, 11.04,
 11.10, 11.14, 13.01, 13.02, 13.03, 13.11, 13.12, 15.10, 19.06.
 
-82 chapters, 132,558 lines, 63 labs, about 441.7 hours. Design review: a
+83 chapters, 134,476 lines, 64 labs, about 448.2 hours. Design review: a
 multi-account EKS or GKE estate: cluster provisioning, identity and
 networking.
 
@@ -841,7 +845,7 @@ Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
 Prerequisites the route omits: 03.06, 05.09, 07.03, 08.02, 08.06, 09.01, 11.04,
 11.05, 13.04, 14.14, 15.06.
 
-63 chapters, 111,573 lines, 62 labs, about 380.8 hours. Design review: a price
+63 chapters, 111,590 lines, 62 labs, about 380.8 hours. Design review: a price
 service in front of a shared database.
 
 ## Hours
@@ -876,21 +880,21 @@ evidence folder, and as none otherwise.
 | S7 Delivery and fleets | 12 | 34,866 | 12 | 111.6 |
 | S8 Extending Kubernetes | 9 | 24,849 | 9 | 80.0 |
 | S9 The GPU inference platform | 25 | 62,822 | 25 | 204.5 |
-| S10 Electives | 84 | 139,975 | 58 | 457.9 |
+| S10 Electives | 85 | 141,910 | 59 | 464.5 |
 
 The main route, S0 to S9, is 110 chapters, 242,066 lines and 109 labs: about
-800.6 hours. The electives, S10, are 84 chapters, 139,975 lines and 58 labs:
-about 457.9 hours. The whole guide is 194 chapters, 382,041 lines and 167
-labs: about 1,258.5 hours. A column may not add up to the total beside it,
+800.6 hours. The electives, S10, are 85 chapters, 141,910 lines and 59 labs:
+about 464.5 hours. The whole guide is 195 chapters, 383,976 lines and 168
+labs: about 1,265.1 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
 
-- Kubernetes DevOps: 81 chapters, 150,955 lines, 72 labs, about 503.3 hours.
-- Kubernetes cloud: 82 chapters, 132,558 lines, 63 labs, about 441.7 hours.
+- Kubernetes DevOps: 82 chapters, 152,873 lines, 73 labs, about 509.8 hours.
+- Kubernetes cloud: 83 chapters, 134,476 lines, 64 labs, about 448.2 hours.
 - Distributed systems on Kubernetes: 38 chapters, 67,280 lines, 37 labs, about
   229.2 hours.
-- Go services on the platform: 63 chapters, 111,573 lines, 62 labs, about
+- Go services on the platform: 63 chapters, 111,590 lines, 62 labs, about
   380.8 hours.
 
 The gauntlet is counted apart. The 38 scenarios of the core, gpu, data and
@@ -4345,6 +4349,7 @@ only just under the alert line does not count as fixed.
 [c10.10]: ../10-cloud-and-managed-kubernetes/10-cloud-foundations-accounts-access-and-addresses.md
 [c10.11]: ../10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md
 [c10.12]: ../10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md
+[c10.13]: ../10-cloud-and-managed-kubernetes/13-an-infrastructure-repository-run-by-a-team.md
 [c11.01]: ../11-advanced-production-patterns/01-admission-webhooks.md
 [c11.02]: ../11-advanced-production-patterns/02-operator-development.md
 [c11.03]: ../11-advanced-production-patterns/03-api-priority-and-fairness.md

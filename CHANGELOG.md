@@ -22,6 +22,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   base.
 
 ### Added
+- Chapter 10.13, an infrastructure repository run by a team, with
+  `examples/infra-repo` and `labs/10-13.sh`: separate plan and apply
+  identities for Terraform on kind, then a stale plan, two applies, a killed
+  apply, a hand edit, lost state, a destroyed volume and a plan file that holds
+  a password, each with its recovery. The lab ran on a GitHub runner; the
+  GitHub side of the flow is cited, not run. The guide is 195 chapters, 168 of
+  them in Parts 00 to 15.
 - `examples/security-lab/kind/cluster-restricted-default.yaml`, with
   `pod-security-admission.yaml`: a kind cluster whose API server makes Pod
   Security `restricted` the cluster-wide default for enforce, audit and warn,
