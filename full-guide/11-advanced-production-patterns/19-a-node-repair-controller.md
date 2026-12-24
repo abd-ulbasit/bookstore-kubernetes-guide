@@ -177,9 +177,9 @@ It downloads Go, kind, kubectl, promtool and the KWOK manifests at pinned
 releases and checks each against a pinned SHA-256 (envtest against the SHA-512
 in its index), for linux-amd64 or darwin-arm64. It builds three images, creates
 the kind cluster `p11-19-repair` with its own kubeconfig file, and removes the
-cluster and images when it exits. It refuses a remote Docker engine. The darwin path was not recorded: it needs a
-Docker engine that shares the temporary directory, which Colima by default does
-not. The lab
+cluster and images when it exits. It refuses a remote Docker engine. The darwin
+path was not recorded: it needs a Docker engine that shares the temporary
+directory, which Colima by default does not. The lab
 cluster runs etcd with `unsafe-no-fsync`; never set that where the data
 matters.
 

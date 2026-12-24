@@ -1292,6 +1292,7 @@ the client", and that an aborted request "stops at once" and releases its KV
 cache blocks ([metrics at v1.1.0][r13]). The same page says a non-streamed
 request runs to completion even if its client disconnects, so only streamed
 requests are shown to stop here. A real engine must be checked for both.
+[12.26](26-an-llm-gateway-in-go.md) shows the gateway's side of this in Go.
 The helpers `running` and `drain` and the request files `stream-short.json`
 and `stream.json` are defined in the script, outside the blocks below.
 Two streams start here, and one client leaves at 1.5 s:

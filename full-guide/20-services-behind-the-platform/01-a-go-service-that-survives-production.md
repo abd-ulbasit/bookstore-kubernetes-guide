@@ -739,8 +739,8 @@ curl exit=0 lines=10 last: line 10 of 10
 All 10 lines arrive, and curl exits with 0. A deadline per write fits a
 stream better than one limit on the whole response. The lab does not test a
 client that stops reading. Do not read the result above as a claim about a
-stalled reader. Chapter 12.26 <!-- link-later: 12.26 --> will stream
-responses, and it is the place to test a slow reader.
+stalled reader. [Chapter 12.26][c1226] streams responses and tests a slow
+reader.
 
 ### 4. A paused database
 
@@ -1828,3 +1828,4 @@ order in PostgreSQL and publishes one event. It passes when:
 [r16]: ../13-grand-capstone-bookstore-platform/06-payments-and-event-sourcing.md
 [r17]: https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/
 [ch2002]: 02-writes-that-stay-correct.md
+[c1226]: ../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md
