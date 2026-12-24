@@ -6,6 +6,18 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+- Chapter 13.02 once said the provider identity cannot read Secrets; on a
+  real install with the RBAC manager on, it could read and change every one.
+  The chapter now installs Crossplane with `rbacManager.deploy=false`, and the
+  provider-kubernetes identity can no longer get, list or watch any Secret.
+  `crossplane/crossplane-rbac.yaml` holds the rules that replace the manager's,
+  and the Argo CD Application sets the same value. The scope policy now also
+  refuses a RoleBinding for any subject but the tenant's admin group, because
+  tenant-admin reads Secrets and the provider could bind it to itself. The
+  chart still gives Crossplane's own ServiceAccount every Secret, and the
+  chapter says so.
+
 ### Changed
 - The capstone moves from Kueue 0.17.0 to 0.21.2 and from
   `kueue.x-k8s.io/v1beta1` to `v1beta2` (`cohort` is now `cohortName`).
@@ -18,13 +30,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The lab was recorded again and the chapter's figures follow.
 
 ### Fixed
-- Chapter 13.02 said the Crossplane provider identity cannot read Secrets. On
-  a real install it can read and change every Secret, through the system role
-  that Crossplane's RBAC manager binds to it. The chapter now shows that and
-  says the scope policy does not limit it.
 - Chapter 13.02 said a deleted NetworkPolicy returns within about a minute.
-  provider-kubernetes checks every 10 minutes by default; the lab measured
-  596 seconds.
+  provider-kubernetes checks every 10 minutes by default, and the lab measured
+  just under that.
 - Chapter 11.10's quiz said an edited ResourceQuota is reverted within
   seconds. With provider-kubernetes it waits for the next poll, 10 minutes by
   default.
