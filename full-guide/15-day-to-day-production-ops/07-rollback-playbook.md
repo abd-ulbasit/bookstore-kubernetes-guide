@@ -13,12 +13,15 @@
 
 **Estimated time:** ~30 min read · ~90 min hands-on, about 20 minutes more
 for steps 5a to 5l
+
 **Prerequisites:** [Part 15 ch.06](./06-progressive-delivery-in-production.md): automated canary rollback is the first layer · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): backup + DR underpinning data rollback · [Part 14 ch.14](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md): Velero that anchors cluster-shaped rollback · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a local kind cluster for steps 5a to 5l
+
 **Lab tier:** A (kind). Steps 0 to 5 are illustrative. Steps 5a to 5l are
 run: run them only against a kind cluster you own. They are the output of
 [`labs/15-07-migrations.sh`](../examples/security-lab/labs/15-07-migrations.sh),
 shown in pieces, and the recording is
 [`evidence/15-07.txt`](../examples/security-lab/evidence/15-07.txt).
+
 **Extra recording:** the script ran on a kind cluster with one node
 (Kubernetes v1.37.0, kind v0.33.0, kubectl v1.37.2) on a GitHub Actions
 runner (4 vCPU, about 16 GiB): [run
@@ -47,7 +50,18 @@ Deployments, the grants and the `writer_report()` function that the commands
 below call live only in the script. Typing 5a to 5l by hand does not work
 without them, so run the script.
 
-**You'll know after this:** • name the three rollback layers (code, data, config) and the tools that own each (Argo CD/Rollouts/Helm, Postgres PITR/S3 versioning/Velero, Argo CD git-revert) · • apply the decision tree that picks the right layer per symptom · • avoid the forward-compatible-schema footgun that turns code rollback into data corruption · • weigh the canary-blast-radius trade-off during peak traffic when deciding "rollback now or pause" · • run the monthly rollback drill that keeps every runbook fresh · • run a schema change on a live table without a long stop to its writers
+**You'll know after this:**
+
+- name the three rollback layers (code, data, config) and the tools that own
+  each (Argo CD/Rollouts/Helm, Postgres PITR/S3 versioning/Velero, Argo CD
+  git-revert)
+- apply the decision tree that picks the right layer per symptom
+- avoid the forward-compatible-schema footgun that turns code rollback into data
+  corruption
+- weigh the canary-blast-radius trade-off during peak traffic when deciding
+  "rollback now or pause"
+- run the monthly rollback drill that keeps every runbook fresh
+- run a schema change on a live table without a long stop to its writers
 
 <!-- tags: rollback, dr, day-2, argo-rollouts, velero, postgres, migrations -->
 

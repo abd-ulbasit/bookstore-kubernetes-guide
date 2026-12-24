@@ -10,9 +10,20 @@
 > the vocabulary; chapters 15.02 onward operationalise each stage.
 
 **Estimated time:** ~15 min read · ~30 min hands-on
+
 **Prerequisites:** [Part 07 ch.01](../07-delivery/01-packaging-helm.md): Helm/Kustomize/CI/GitOps that underpin the loop · [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): production maturity framing · [Part 14 ch.10](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md): Argo CD reconcile that closes the loop
 
-**You'll know after this:** • name the eight stages of the PR-to-production loop (commit → PR → CI → review/merge → GitOps repo update → Argo CD reconcile → progressive rollout → SLO gate → done) · • articulate the load-bearing rule "every change to production is a Git commit; nothing else" · • map each subsequent Part 15 chapter onto the stage it operationalizes · • diagnose where in the loop a stuck change is currently sitting · • use the loop diagram as the shared vocabulary across CI/CD, security, and ops conversations
+**You'll know after this:**
+
+- name the eight stages of the PR-to-production loop (commit → PR → CI →
+  review/merge → GitOps repo update → Argo CD reconcile → progressive rollout →
+  SLO gate → done)
+- articulate the load-bearing rule "every change to production is a Git commit;
+  nothing else"
+- map each subsequent Part 15 chapter onto the stage it operationalizes
+- diagnose where in the loop a stuck change is currently sitting
+- use the loop diagram as the shared vocabulary across CI/CD, security, and ops
+  conversations
 
 <!-- tags: pr-workflow, gitops, ci-cd, day-2, platform-engineering -->
 

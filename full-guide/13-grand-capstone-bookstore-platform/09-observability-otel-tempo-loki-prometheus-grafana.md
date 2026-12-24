@@ -5,8 +5,18 @@
 > story applied to the platform.
 
 **Estimated time:** ~60 min read · half-day hands-on
+
 **Prerequisites:** [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): Prometheus pillar this chapter extends · [Part 06 ch.02](../06-production-readiness/02-logging.md) + [ch.03](../06-production-readiness/03-tracing.md): logs/traces baseline · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenant boundary dashboards/alerts route on
-**You'll know after this:** • instrument the v2 services with OpenTelemetry SDKs and export traces · • install Loki + Tempo + Prometheus + Grafana as the three-pillar stack · • build per-tenant Grafana dashboards keyed on tenant labels · • route Alertmanager by tenant / region / severity to the right on-call · • correlate metrics → traces → logs at incident time · • run two plain Prometheus replicas into one deduplicating receiver and alert on remote write lag
+
+**You'll know after this:**
+
+- instrument the v2 services with OpenTelemetry SDKs and export traces
+- install Loki + Tempo + Prometheus + Grafana as the three-pillar stack
+- build per-tenant Grafana dashboards keyed on tenant labels
+- route Alertmanager by tenant / region / severity to the right on-call
+- correlate metrics → traces → logs at incident time
+- run two plain Prometheus replicas into one deduplicating receiver and alert on
+  remote write lag
 
 <!-- tags: bookstore-v2, observability, opentelemetry, prometheus, slo, multi-tenancy -->
 

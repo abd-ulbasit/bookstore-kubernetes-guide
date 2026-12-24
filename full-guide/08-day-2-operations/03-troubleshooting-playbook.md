@@ -14,9 +14,26 @@
 
 **Estimated time:** ~30 min read · ~90 min hands-on, plus about 15 min for
 the node-health steps under "Node-level debugging"
+
 **Lab tier:** A (kind). Run this chapter's commands only against a kind cluster you own.
+
 **Prerequisites:** [Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md): probes and lifecycle as the failure signal · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): alerts are the trigger, and this chapter is the response · [Part 02 ch.06](../02-networking/06-network-policies.md): NetworkPolicy is one symptom in the decision tree
-**You'll know after this:** • run the observe → isolate → hypothesize → test → fix loop on a live failure · • read events, logs and `describe` output to diagnose Pending / ImagePullBackOff / CrashLoopBackOff / OOMKilled · • use `kubectl debug` ephemeral containers against distroless images without relaxing the namespace · • diagnose readiness-fail, NetworkPolicy block, PSA rejection and DNS failure separately · • explain what node-level debugging grants, and where it may run · • induce three Bookstore failures, fix each with the method, and revert to known-good · • run node-problem-detector in its own namespace, relaxed only as far as it needs, and read its conditions and events · • walk a NotReady node from Unknown to eviction and back to Ready
+
+**You'll know after this:**
+
+- run the observe → isolate → hypothesize → test → fix loop on a live failure
+- read events, logs and `describe` output to diagnose Pending / ImagePullBackOff
+  / CrashLoopBackOff / OOMKilled
+- use `kubectl debug` ephemeral containers against distroless images without
+  relaxing the namespace
+- diagnose readiness-fail, NetworkPolicy block, PSA rejection and DNS failure
+  separately
+- explain what node-level debugging grants, and where it may run
+- induce three Bookstore failures, fix each with the method, and revert to
+  known-good
+- run node-problem-detector in its own namespace, relaxed only as far as it
+  needs, and read its conditions and events
+- walk a NotReady node from Unknown to eviction and back to Ready
 
 <!-- tags: day-2, troubleshooting, postmortem, observability -->
 

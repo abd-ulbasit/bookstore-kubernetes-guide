@@ -8,6 +8,7 @@
 **Estimated time:** ~50 min read · ~25 min hands-on (the lab is scripted; the
 first recorded runner job took about 4 minutes and the Go steps' job about
 2 and a half)
+
 **Prerequisites:** [01.03, resources and QoS][ch0103] ·
 [06.06, capacity and cost][ch0606] ·
 [19.01](01-kubelet-configuration-and-eviction.md)

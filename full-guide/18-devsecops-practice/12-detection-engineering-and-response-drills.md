@@ -8,6 +8,7 @@
 
 **Estimated time:** ~40 min read · ~15 min hands-on (the lab is scripted and
 took about 7 minutes on a runner)
+
 **Lab tier:** A, a kind cluster. Run it only against a cluster you own. The
 lab needs a Linux host or runner with a kernel that has BTF, because Falco and
 Tetragon load eBPF programs and a kind node shares the host's kernel. A Mac or
@@ -15,6 +16,7 @@ Docker Desktop VM is not the tested setup, and the lab ran on a runner. The
 script refuses to start if a `p18-12-*` namespace or the cluster-wide Tetragon
 CRD `tracingpolicies.cilium.io` is already there, because its cleanup deletes
 both.
+
 **Prerequisites:**
 [Part 05 ch.08][p-05-08]: audit logs, Falco and the incident runbook this
 chapter drills · [Part 15 ch.10][p-15-10]: paging and on-call ·

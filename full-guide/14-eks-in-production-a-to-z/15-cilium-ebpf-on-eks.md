@@ -19,9 +19,20 @@
 > staying on VPC-CNI is the right call.
 
 **Estimated time:** ~45 min read · ~half-day hands-on
+
 **Prerequisites:** [Part 14 ch.03](./03-eks-addon-management.md): vpc-cni is the addon Cilium replaces · [Part 02 ch.06](../02-networking/06-network-policies.md): NetworkPolicy fundamentals you'll extend to L7 · [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md): mesh-vs-CNI trade-off
 
-**You'll know after this:** • compare VPC-CNI and Cilium across NetworkPolicy (L3/L4 vs L7), service routing (kube-proxy vs eBPF), and observability (VPC Flow Logs vs Hubble) · • migrate from VPC-CNI to Cilium safely (it's not a `kubectl apply`: VPC-CNI must be removed first) · • author L7 NetworkPolicy that matches HTTP methods, gRPC services, or Kafka topics · • read Hubble flow data to debug a Pod-to-Pod connectivity issue · • choose when staying on VPC-CNI is the right call (small clusters, AWS-only feature parity needs)
+**You'll know after this:**
+
+- compare VPC-CNI and Cilium across NetworkPolicy (L3/L4 vs L7), service routing
+  (kube-proxy vs eBPF), and observability (VPC Flow Logs vs Hubble)
+- migrate from VPC-CNI to Cilium safely (it's not a `kubectl apply`: VPC-CNI
+  must be removed first)
+- author L7 NetworkPolicy that matches HTTP methods, gRPC services, or Kafka
+  topics
+- read Hubble flow data to debug a Pod-to-Pod connectivity issue
+- choose when staying on VPC-CNI is the right call (small clusters, AWS-only
+  feature parity needs)
 
 <!-- tags: cilium, networking, eks, observability, cloud -->
 

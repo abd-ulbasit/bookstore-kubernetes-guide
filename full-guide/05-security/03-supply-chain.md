@@ -8,8 +8,17 @@
 > is in [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md).
 
 **Estimated time:** ~30 min read · ~60 min hands-on (the lab is scripted)
+
 **Prerequisites:** [Part 05 ch.02](02-pod-security.md): a hardened Pod can still run a malicious image · [Part 00 ch.02](../00-foundations/02-containers-and-images.md): image tags, digests and registries · [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): admission runs before persistence
-**You'll know after this:** • scan an image digest and an SBOM, and explain why two scanners disagree · • write a CycloneDX SBOM with Syft and attest it to a digest · • sign a digest and verify it, and show that a moved tag fails · • pin a Pod to a digest in its manifest, and check the pin with a server dry run · • lint a manifest with KubeLinter, kubesec and Trivy config, and say what each one misses
+
+**You'll know after this:**
+
+- scan an image digest and an SBOM, and explain why two scanners disagree
+- write a CycloneDX SBOM with Syft and attest it to a digest
+- sign a digest and verify it, and show that a moved tag fails
+- pin a Pod to a digest in its manifest, and check the pin with a server dry run
+- lint a manifest with KubeLinter, kubesec and Trivy config, and say what each
+  one misses
 
 <!-- tags: security, supply-chain, ci-cd, day-2 -->
 

@@ -18,8 +18,19 @@
 > plane.
 
 **Estimated time:** ~45 min read · ~60 min hands-on · **Lab tier: A (kind).** Run it only against a cluster you own.
+
 **Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): apiserver request path APF protects · [Part 11 ch.02](02-operator-development.md): operator whose traffic this chapter classifies
-**You'll know after this:** • explain how FlowSchema + PriorityLevelConfiguration shape apiserver concurrency · • classify a tenant's noisy LIST/WATCH into a bounded PriorityLevel · • read APF metrics (rejected / inqueue / dispatched) and connect them to client behavior · • tune `--kube-api-qps` / `--kube-api-burst` against APF for a controller · • diagnose a noisy client from its 429s, its response headers and the APF metrics
+
+**You'll know after this:**
+
+- explain how FlowSchema + PriorityLevelConfiguration shape apiserver
+  concurrency
+- classify a tenant's noisy LIST/WATCH into a bounded PriorityLevel
+- read APF metrics (rejected / inqueue / dispatched) and connect them to client
+  behavior
+- tune `--kube-api-qps` / `--kube-api-burst` against APF for a controller
+- diagnose a noisy client from its 429s, its response headers and the APF
+  metrics
 
 <!-- tags: platform-engineering, observability, day-2 -->
 

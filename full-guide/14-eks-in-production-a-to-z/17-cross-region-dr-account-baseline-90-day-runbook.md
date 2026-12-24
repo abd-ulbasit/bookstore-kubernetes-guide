@@ -16,9 +16,21 @@
 > wiki on Day 1 and execute against the bookstore-platform stack.
 
 **Estimated time:** ~60 min read · ~half-day hands-on
+
 **Prerequisites:** [Part 14 ch.01-16](./01-terraform-state-in-production.md): the sixteen capabilities this chapter synthesizes · [Part 14 ch.11](./11-multi-region-active-active-cloud.md): multi-region foundation for cross-region DR · [Part 14 ch.14](./14-backup-and-restore-velero.md): Velero that anchors the restore drill · [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md): the platform whose operability you now own
 
-**You'll know after this:** • synthesize Parts 14.01-14.16 into one structured 90-day operational story instead of sixteen isolated capabilities · • execute the cross-region DR runbook (Velero + CNPG + S3 CRR + DNS failover) as one rehearsable procedure · • apply the AWS account-level security baseline (`terraform-account-baseline/`) so every cluster you ever run inherits it · • drive a new team through the 90-day production-readiness runbook against the bookstore-platform stack · • measure team operability via RTO/RPO drills, postmortem cadence, on-call quality, and cost-review discipline, not just "code merged"
+**You'll know after this:**
+
+- synthesize Parts 14.01-14.16 into one structured 90-day operational story
+  instead of sixteen isolated capabilities
+- execute the cross-region DR runbook (Velero + CNPG + S3 CRR + DNS failover) as
+  one rehearsable procedure
+- apply the AWS account-level security baseline (`terraform-account-baseline/`)
+  so every cluster you ever run inherits it
+- drive a new team through the 90-day production-readiness runbook against the
+  bookstore-platform stack
+- measure team operability via RTO/RPO drills, postmortem cadence, on-call
+  quality, and cost-review discipline, not just "code merged"
 
 <!-- tags: dr, multi-region, day-2, platform-engineering, finops -->
 

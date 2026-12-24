@@ -11,8 +11,20 @@
 > spreading the Bookstore for HA and pinning Postgres to a dedicated node.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 04 ch.01](01-scheduler-and-nodes.md): the scheduling pipeline you're influencing · [Part 01 ch.04](../01-core-workloads/04-replicasets-and-deployments.md): replicas you're spreading
-**You'll know after this:** • configure required vs. preferred node affinity and know what *IgnoredDuringExecution* really means · • use inter-pod (anti-)affinity with `topologyKey` for HA without exploding scheduling cost · • build a dedicated node pool from a taint, a toleration and required node affinity, and say which part of it the scheduler does not enforce · • design `topologySpreadConstraints` with the right `maxSkew` and `whenUnsatisfiable`, and say why spread is availability, not security · • pin Postgres to the dedicated pool and keep the stateless tiers off it
+
+**You'll know after this:**
+
+- configure required vs. preferred node affinity and know what
+  *IgnoredDuringExecution* really means
+- use inter-pod (anti-)affinity with `topologyKey` for HA without exploding
+  scheduling cost
+- build a dedicated node pool from a taint, a toleration and required node
+  affinity, and say which part of it the scheduler does not enforce
+- design `topologySpreadConstraints` with the right `maxSkew` and
+  `whenUnsatisfiable`, and say why spread is availability, not security
+- pin Postgres to the dedicated pool and keep the stateless tiers off it
 
 <!-- tags: scheduling, affinity, taints-tolerations, topology-spread, ha -->
 

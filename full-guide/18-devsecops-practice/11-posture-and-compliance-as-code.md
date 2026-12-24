@@ -8,6 +8,7 @@
 
 **Estimated time:** ~45 min read · ~20 min hands-on (the lab ran 208 s, the
 scoping lab 204 s)
+
 **Tier:** A, on a kind cluster that a GitHub Actions runner creates. Run
 the lab only against a cluster you own.
 

@@ -5,8 +5,17 @@
 > MLOps loop, closed.
 
 **Estimated time:** ~60 min read · half-day hands-on
+
 **Prerequisites:** [Part 12 ch.06](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md): KServe serving baseline · [Part 12 ch.07](../12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md): Argo Workflows + Events the loop closes · [Part 12 ch.08](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md): MLOps maturity frame
-**You'll know after this:** • wire MLflow tracking + Model Registry as the canonical model store · • serve a KServe InferenceService with model canary against the production version · • configure Alibi-Detect (or similar) for input + prediction drift detection · • author Argo Events Sensor that triggers a retrain Workflow on drift · • close the full MLOps loop train → register → serve → monitor → retrain
+
+**You'll know after this:**
+
+- wire MLflow tracking + Model Registry as the canonical model store
+- serve a KServe InferenceService with model canary against the production
+  version
+- configure Alibi-Detect (or similar) for input + prediction drift detection
+- author Argo Events Sensor that triggers a retrain Workflow on drift
+- close the full MLOps loop train → register → serve → monitor → retrain
 
 <!-- tags: bookstore-v2, ml, mlops, kserve, mlflow, argo-workflows -->
 

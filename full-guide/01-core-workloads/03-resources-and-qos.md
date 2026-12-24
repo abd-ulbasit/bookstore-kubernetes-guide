@@ -7,8 +7,18 @@
 > namespace and proved with Pods that are refused or killed.
 
 **Estimated time:** ~15 min read · ~30 min hands-on
+
 **Prerequisites:** [Part 01 ch.01](01-pods.md#baseline-resources): the memory request and limit the baseline sets · [Part 00 ch.05](../00-foundations/05-node-components.md): the kubelet that enforces them
-**You'll know after this:** • explain how a memory limit contains a runaway process, and why a CPU limit is a trade-off • name the control that stops one namespace taking the cluster's capacity, and the one that stops a single oversized container • map a workload to its QoS class and predict the eviction order • show a `LimitRange` filling in defaults and a `ResourceQuota` refusing a Pod • size the Bookstore services so that none can starve the others
+
+**You'll know after this:**
+
+- explain how a memory limit contains a runaway process, and why a CPU limit is
+  a trade-off
+- name the control that stops one namespace taking the cluster's capacity, and
+  the one that stops a single oversized container
+- map a workload to its QoS class and predict the eviction order
+- show a `LimitRange` filling in defaults and a `ResourceQuota` refusing a Pod
+- size the Bookstore services so that none can starve the others
 
 <!-- tags: core-objects, resources, requests-limits, qos, limitrange, resourcequota, denial-of-service -->
 

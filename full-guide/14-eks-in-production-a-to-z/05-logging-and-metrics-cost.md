@@ -10,9 +10,19 @@
 > follows your investigation window and it is never sampled.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 14 ch.02](./02-eks-cluster-lifecycle.md): EKS control-plane log streams enabled on the cluster · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md) and [Part 06 ch.02](../06-production-readiness/02-logging.md): the metrics and logging wiring you now must cost-tune · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): generic observability cost framing
 
-**You'll know after this:** • understand CloudWatch Logs pricing ($0.50/GB ingest + $0.03/GB-month store) and where the runaway-cost incident lives · • set retention on every log group, with the audit window chosen as evidence, not cost · • choose between CloudWatch vs Loki for app logs based on access pattern · • apply the three cost levers (sample, scrub, retain) before the bill arrives · • debug metrics-cardinality blowups (label explosions, Prometheus series spikes) in production
+**You'll know after this:**
+
+- understand CloudWatch Logs pricing ($0.50/GB ingest + $0.03/GB-month store)
+  and where the runaway-cost incident lives
+- set retention on every log group, with the audit window chosen as evidence,
+  not cost
+- choose between CloudWatch vs Loki for app logs based on access pattern
+- apply the three cost levers (sample, scrub, retain) before the bill arrives
+- debug metrics-cardinality blowups (label explosions, Prometheus series spikes)
+  in production
 
 <!-- tags: observability, cost, finops, cloud, day-2, security, audit -->
 

@@ -7,8 +7,17 @@
 > on-call in one pane.
 
 **Estimated time:** ~45 min read · half-day hands-on
+
 **Prerequisites:** [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): Backstage as the IDP front · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): Crossplane catalog feed · [Part 13 ch.09](09-observability-otel-tempo-loki-prometheus-grafana.md): dashboards Backstage surfaces
-**You'll know after this:** • install Backstage with a software catalog seeded by Argo CD + Crossplane · • author a scaffolder template that creates a new microservice from a golden path · • publish TechDocs from the bookstore-platform repo · • surface CD status + dashboards + on-call rota in a single Backstage view · • measure portal adoption via DORA + cognitive-load metrics
+
+**You'll know after this:**
+
+- install Backstage with a software catalog seeded by Argo CD + Crossplane
+- author a scaffolder template that creates a new microservice from a golden
+  path
+- publish TechDocs from the bookstore-platform repo
+- surface CD status + dashboards + on-call rota in a single Backstage view
+- measure portal adoption via DORA + cognitive-load metrics
 
 <!-- tags: bookstore-v2, platform-engineering, backstage, gitops, multi-tenancy -->
 

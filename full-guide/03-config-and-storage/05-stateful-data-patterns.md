@@ -10,8 +10,23 @@
 > primary with Sentinel and measures the writes a failover loses.
 
 **Estimated time:** ~25 min read · ~80 min hands-on
+
 **Prerequisites:** [Part 03 ch.04](04-persistent-storage.md): the PV/PVC mechanics being applied · [Part 01 ch.05](../01-core-workloads/05-statefulsets.md): the StatefulSet running the data tier · [Part 03 ch.02](02-secrets.md): the `db-credentials` Secret
-**You'll know after this:** • take and restore a VolumeSnapshot for a Bookstore Postgres clone · • restrict who can create snapshots and clones, and see why PVC RBAC alone is not enough · • rotate a database password after a restore and confirm the old one is refused · • compare managed DB (RDS/Cloud SQL), an operator, and a DIY StatefulSet on failure domains, backup, failover, PITR · • articulate the operator pattern as the real answer for stateful · • reason about data gravity and migration cost · • make and justify a production stateful-on-Kubernetes recommendation · • run a Valkey primary with Sentinel and measure the seconds with no writable primary, the writes lost in a partition, and the cost of `min-replicas-to-write`
+
+**You'll know after this:**
+
+- take and restore a VolumeSnapshot for a Bookstore Postgres clone
+- restrict who can create snapshots and clones, and see why PVC RBAC alone is
+  not enough
+- rotate a database password after a restore and confirm the old one is refused
+- compare managed DB (RDS/Cloud SQL), an operator, and a DIY StatefulSet on
+  failure domains, backup, failover, PITR
+- articulate the operator pattern as the real answer for stateful
+- reason about data gravity and migration cost
+- make and justify a production stateful-on-Kubernetes recommendation
+- run a Valkey primary with Sentinel and measure the seconds with no writable
+  primary, the writes lost in a partition, and the cost of
+  `min-replicas-to-write`
 
 <!-- tags: storage, stateful, operators, cnpg, backups, snapshot-restore, rbac, credentials, valkey, sentinel, failover -->
 

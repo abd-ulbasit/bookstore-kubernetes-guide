@@ -6,8 +6,20 @@
 > manifest.
 
 **Estimated time:** ~15 min read · ~45 min hands-on
+
 **Prerequisites:** [Part 00 ch.03](03-architecture-overview.md): the components that reconcile · [Part 00 ch.04](04-control-plane-deep-dive.md): how reconciliation actually runs
-**You'll know after this:** • distinguish `spec` (desired) from `status` (observed) · • explain what `kubectl apply` does and how server-side apply merges fields · • use labels and selectors as the universal glue between objects · • write a minimal valid Kubernetes manifest by hand · • predict what a controller will do when you change a `spec` · • say why `--dry-run=server` catches what `--dry-run=client` misses · • read a `managedFields` entry · • resolve a field conflict three ways · • say which lists merge by key
+
+**You'll know after this:**
+
+- distinguish `spec` (desired) from `status` (observed)
+- explain what `kubectl apply` does and how server-side apply merges fields
+- use labels and selectors as the universal glue between objects
+- write a minimal valid Kubernetes manifest by hand
+- predict what a controller will do when you change a `spec`
+- say why `--dry-run=server` catches what `--dry-run=client` misses
+- read a `managedFields` entry
+- resolve a field conflict three ways
+- say which lists merge by key
 
 <!-- tags: foundations, declarative, spec-status, apply, labels-selectors -->
 

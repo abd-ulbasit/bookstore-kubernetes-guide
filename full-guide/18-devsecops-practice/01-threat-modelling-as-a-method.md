@@ -8,8 +8,10 @@
 
 **Estimated time:** ~35 min read · ~25 min hands-on (the script takes under a
 minute; the cited run's job took 25 s)
+
 **Tier:** A, run on a GitHub Actions runner with no cluster. Run the lab only
 on machines and repositories you own.
+
 **Prerequisites:** [Part 00 ch.08][ch0008] (the Bookstore model and its four
 items) · [Part 05 ch.09][ch0509] (the reread triggers) ·
 [Part 05 ch.01][ch0501] (least-privilege RBAC, for the attack tree) ·

@@ -12,9 +12,20 @@
 > (priced per region pair; multiply by replication volume).
 
 **Estimated time:** ~45 min read · ~half-day hands-on
+
 **Prerequisites:** [Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md): multi-region shape on kind you'll now run on EKS · [Part 14 ch.10](./10-gitops-bootstrap-fresh-cluster.md): each region's cluster bootstrap · [Part 14 ch.08](./08-vpc-endpoints-and-egress.md): egress economics across regions
 
-**You'll know after this:** • understand the cloud realities of active-active (Route 53 latency routing vs Global Accelerator, Transit Gateway peering, CNPG cross-region streaming) · • compute the cross-region data transfer bill ($0.02/GB inter-region) and decide what to replicate · • execute failover drills that produce measurable RTO/RPO numbers · • configure CNPG cross-region standbys with replication slots tracked over private peering · • choose between active-active and active-passive for your workload's consistency budget
+**You'll know after this:**
+
+- understand the cloud realities of active-active (Route 53 latency routing vs
+  Global Accelerator, Transit Gateway peering, CNPG cross-region streaming)
+- compute the cross-region data transfer bill ($0.02/GB inter-region) and decide
+  what to replicate
+- execute failover drills that produce measurable RTO/RPO numbers
+- configure CNPG cross-region standbys with replication slots tracked over
+  private peering
+- choose between active-active and active-passive for your workload's
+  consistency budget
 
 <!-- tags: multi-region, eks, cloud, dr, cost -->
 

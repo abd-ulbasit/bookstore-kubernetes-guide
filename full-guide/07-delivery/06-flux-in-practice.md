@@ -12,6 +12,7 @@
 > decrypts it.
 
 **Estimated time:** ~35 min read · ~30 min hands-on (the lab is scripted)
+
 **Prerequisites:** [Part 07 ch.02](02-packaging-kustomize.md): Flux builds a
 Kustomization with the same kustomize · [Part 07 ch.04](04-gitops-argocd.md):
 the pull model and drift, which this chapter does not repeat · [Part 07

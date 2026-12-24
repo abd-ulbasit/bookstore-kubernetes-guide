@@ -10,9 +10,20 @@
 > postmortem next week" trap that leaves postmortems unwritten.
 
 **Estimated time:** ~45 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md): Part 13 runbook/on-call/postmortem foundation · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): SLOs that drive paging thresholds · [Part 15 ch.09](./09-hotfix-workflow-and-breakglass.md): hotfix lane the resolve phase often invokes
 
-**You'll know after this:** • run the full lifecycle (detect → triage → resolve → learn) with the artefact that operationalizes each phase · • wire Alertmanager → PagerDuty for detect, severity matrix for triage, runbook + IC discipline for resolve, blameless postmortem for learn · • walk the `incident/` artefact tree end-to-end against a real Bookstore page · • avoid the three production traps (alerts without runbooks, services without owners, "we'll write the postmortem next week") · • measure incident maturity via on-call review weekly, MTTR per service, postmortem-completion-rate
+**You'll know after this:**
+
+- run the full lifecycle (detect → triage → resolve → learn) with the artefact
+  that operationalizes each phase
+- wire Alertmanager → PagerDuty for detect, severity matrix for triage,
+  runbook + IC discipline for resolve, blameless postmortem for learn
+- walk the `incident/` artefact tree end-to-end against a real Bookstore page
+- avoid the three production traps (alerts without runbooks, services without
+  owners, "we'll write the postmortem next week")
+- measure incident maturity via on-call review weekly, MTTR per service,
+  postmortem-completion-rate
 
 <!-- tags: incident-response, pagerduty, postmortem, on-call, day-2 -->
 

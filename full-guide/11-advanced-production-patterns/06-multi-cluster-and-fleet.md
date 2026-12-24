@@ -18,8 +18,24 @@
 > router: one cell is stopped, and a tenant moves from one cell to the other.
 
 **Estimated time:** ~75 min read · ~150 min hands-on
+
 **Prerequisites:** [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): App-of-Apps this chapter scales to ApplicationSet · [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md): single-cluster tenancy this chapter contrasts with · [Part 11 ch.04](04-service-mesh.md): mesh federated for cross-cluster
-**You'll know after this:** • choose between single-cluster + namespaces and a fleet for a given driver (blast / region / tenancy / regulatory) · • author an Argo CD ApplicationSet with a cluster generator to roll one config across N clusters · • compare Karmada / Cluster API / Argo CD as fleet-management models · • design cross-cluster service discovery via mesh federation or MCS API · • plan a failover where data-gravity (Postgres) gates the fleet topology · • scope the credential a hub holds for each member, and keep the hub from becoming the fleet's weakest point · • connect two clusters with ClusterMesh, fail a global Service over, and write a policy that names the cluster · • run two cells behind a router, stop one, and move a tenant between them
+
+**You'll know after this:**
+
+- choose between single-cluster + namespaces and a fleet for a given driver
+  (blast / region / tenancy / regulatory)
+- author an Argo CD ApplicationSet with a cluster generator to roll one config
+  across N clusters
+- compare Karmada / Cluster API / Argo CD as fleet-management models
+- design cross-cluster service discovery via mesh federation or MCS API
+- plan a failover where data-gravity (Postgres) gates the fleet topology
+- scope the credential a hub holds for each member, and keep the hub from
+  becoming the fleet's weakest point
+- connect two clusters with ClusterMesh, fail a global Service over, and write a
+  policy that names the cluster
+- run two cells behind a router, stop one, and move a tenant between them
+
 **Lab tier:** A (kind). Run it only against clusters you own. Sections 0 to
 5 ran against one kind cluster on the lab host. Sections 6 to 8 are a second
 recording, steps 7a to 7q of the transcript, made by the script

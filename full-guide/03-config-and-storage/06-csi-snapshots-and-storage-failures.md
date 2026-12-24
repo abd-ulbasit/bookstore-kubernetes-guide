@@ -7,6 +7,7 @@
 
 **Estimated time:** ~35 min read · ~15 min hands-on (the lab is scripted; it
 took about 8 minutes)
+
 **Prerequisites:** [Part 03 ch.04](04-persistent-storage.md): StorageClass,
 PVC, PV, reclaim policy and the CSI diagram this chapter runs ·
 [Part 03 ch.05](05-stateful-data-patterns.md): the snapshot manifests that

@@ -10,18 +10,24 @@
 > Operator are cited, not run.
 
 **Estimated time:** ~35 min read · ~60 min hands-on (the lab is scripted)
+
 **Prerequisites:** [Part 05 ch.02](02-pod-security.md): the baseline's
 seccomp and read-only root, and the escapes `restricted` closes ·
 [Part 00 ch.02](../00-foundations/02-containers-and-images.md): namespaces,
 cgroups and capabilities
-**You'll know after this:** • read a seccomp profile and say which system
-calls it allows · • run a workload under audit and read what the kernel
-logged · • enforce a profile that refuses one call, and say why an allowlist
-needs a complete audit · • say what happens to a Pod that names an AppArmor
-profile its node cannot load, and explain how such a profile stops a program
-running from `/tmp` (cited, not run here) · • say why a kind node cannot show
-a host-kernel escape · • select a sandbox with a RuntimeClass, and read the
-sandbox's own kernel from inside the Pod
+
+**You'll know after this:**
+
+- read a seccomp profile and say which system calls it allows
+- run a workload under audit and read what the kernel logged
+- enforce a profile that refuses one call, and say why an allowlist needs a
+  complete audit
+- say what happens to a Pod that names an AppArmor profile its node cannot load,
+  and explain how such a profile stops a program running from `/tmp` (cited, not
+  run here)
+- say why a kind node cannot show a host-kernel escape
+- select a sandbox with a RuntimeClass, and read the sandbox's own kernel from
+  inside the Pod
 
 <!-- tags: security, seccomp, apparmor, selinux, gvisor, runtimeclass -->
 

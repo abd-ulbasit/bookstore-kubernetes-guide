@@ -5,14 +5,17 @@
 > threat. Then one Pod that the baseline refuses to let through.
 
 **Estimated time:** ~20 min read · ~15 min hands-on
+
 **Prerequisites:** [Part 00 ch.07](07-local-cluster-setup.md) (a kind
 cluster with `bookstore/catalog:dev` loaded)
-**You'll know after this:** • list the bookstore's assets, actors, trust
-boundaries and entry points · • run a STRIDE pass over one boundary and name
-the control for each threat · • read the Kubernetes threat matrix as a
-map of attacker goals · • say which baseline field answers which threat
-· • mark an insecure example and register an exception the way the guide
-requires
+
+**You'll know after this:**
+
+- list the bookstore's assets, actors, trust boundaries and entry points
+- run a STRIDE pass over one boundary and name the control for each threat
+- read the Kubernetes threat matrix as a map of attacker goals
+- say which baseline field answers which threat
+- mark an insecure example and register an exception the way the guide requires
 
 <!-- tags: foundations, security, threat-model, stride, baseline, exceptions -->
 

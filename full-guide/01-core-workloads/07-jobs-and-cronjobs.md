@@ -10,8 +10,19 @@
 > API token and the full baseline.
 
 **Estimated time:** ~20 min read · ~35 min hands-on, including a ten-minute wait
+
 **Prerequisites:** [01.01](01-pods.md): the Pod a Job creates, and the baseline · [01.03](03-resources-and-qos.md): bounding a batch workload's resources · [01.05](05-statefulsets.md): the Postgres the migration writes to
-**You'll know after this:** • configure `completions`, `parallelism`, and `backoffLimit` for a Job · • give a batch Job a ServiceAccount with no rights and no token · • set `activeDeadlineSeconds` and `ttlSecondsAfterFinished` so runs are bounded and cleaned up · • write a CronJob with the right `concurrencyPolicy` and time zone · • choose failure rules so that a drain or a fatal exit code does not spend the retry budget · • apply a migration Job and a nightly cleanup CronJob with the baseline
+
+**You'll know after this:**
+
+- configure `completions`, `parallelism`, and `backoffLimit` for a Job
+- give a batch Job a ServiceAccount with no rights and no token
+- set `activeDeadlineSeconds` and `ttlSecondsAfterFinished` so runs are bounded
+  and cleaned up
+- write a CronJob with the right `concurrencyPolicy` and time zone
+- choose failure rules so that a drain or a fatal exit code does not spend the
+  retry budget
+- apply a migration Job and a nightly cleanup CronJob with the baseline
 
 <!-- tags: core-objects, jobs, cronjobs, batch, run-to-completion, security -->
 

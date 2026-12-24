@@ -9,8 +9,10 @@
 
 **Estimated time:** ~40 min read · ~15 min hands-on (the lab is scripted; the
 recorded run took about 5 minutes)
+
 **Tier:** A, run on a GitHub Actions runner. Run the lab only on machines and
 clusters you own.
+
 **Prerequisites:** [Part 05 ch.01](../05-security/01-authn-authz-rbac.md):
 least-privilege RBAC · [Part 05 ch.02](../05-security/02-pod-security.md):
 the pod baseline · [Part 07 ch.03][ch07-03]: the pipeline, its ZAP baseline

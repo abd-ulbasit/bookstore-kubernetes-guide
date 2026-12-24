@@ -5,8 +5,16 @@
 > Bookstore `catalog` image.
 
 **Estimated time:** ~15 min read · ~30 min hands-on
+
 **Prerequisites:** [Part 00 ch.01](01-why-kubernetes.md): why Kubernetes runs containers
-**You'll know after this:** • explain what a Linux container actually is (namespaces + cgroups, not a VM) · • read and write a small multi-stage `Dockerfile` · • understand image references (registry/repo:tag@digest) and the image-pull flow · • build and push the Bookstore `catalog` image · • recognize the layers, OCI standard, and distroless/non-root patterns
+
+**You'll know after this:**
+
+- explain what a Linux container actually is (namespaces + cgroups, not a VM)
+- read and write a small multi-stage `Dockerfile`
+- understand image references (registry/repo:tag@digest) and the image-pull flow
+- build and push the Bookstore `catalog` image
+- recognize the layers, OCI standard, and distroless/non-root patterns
 
 <!-- tags: foundations, containers, images, dockerfile, oci -->
 

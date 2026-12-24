@@ -8,9 +8,18 @@
 > the state in code matching the state in cloud.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 14 ch.01](./01-terraform-state-in-production.md): remote state with locking required for CI · [Part 14 ch.02](./02-eks-cluster-lifecycle.md): upgrade flow that CI must drive · [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md): the CI pipeline pattern from app delivery
 
-**You'll know after this:** • configure GitHub Actions with OIDC trust to AWS (no long-lived access keys) · • implement the plan-on-PR, apply-on-merge shape every EKS Terraform tree should reach within its first month · • run nightly `terraform plan -refresh-only -detailed-exitcode` drift checks and act on exit code 2 · • follow the reconciliation runbook when "someone changed it in the console" · • debug a stuck CI apply by inspecting the S3 lock and recovering safely
+**You'll know after this:**
+
+- configure GitHub Actions with OIDC trust to AWS (no long-lived access keys)
+- implement the plan-on-PR, apply-on-merge shape every EKS Terraform tree should
+  reach within its first month
+- run nightly `terraform plan -refresh-only -detailed-exitcode` drift checks and
+  act on exit code 2
+- follow the reconciliation runbook when "someone changed it in the console"
+- debug a stuck CI apply by inspecting the S3 lock and recovering safely
 
 <!-- tags: terraform, ci-cd, gitops, drift, cloud -->
 

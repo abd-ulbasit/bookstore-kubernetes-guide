@@ -18,14 +18,26 @@
 
 **Estimated time:** ~45 min read · ~90 min hands-on, plus step 7, whose script
 runs for a few minutes on its own cluster
+
 **Lab tier:** A (kind). Run this chapter's commands only against clusters you own.
 Step 7 builds its own three-node cluster and runs alone. Its three node
 containers used about 940 MiB at the end of the recorded run; leave room for
 the VM and the start-up peak.
+
 **Prerequisites:** [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): storage durability ≠ data safety · [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md): CSI VolumeSnapshot is the PV backup primitive · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): Git holds the desired state Velero doesn't need to re-back-up
-**You'll know after this:** • distinguish the three things to back up: etcd, PV data and Git · • run `etcdctl snapshot save` / `etcdutl snapshot restore` and the stop-apiserver → repoint sequence on kubeadm · • configure Velero with object storage and the CSI-snapshot or node-agent path · • use Postgres pre-backup consistency hooks and reason about RPO/RTO · • execute the Bookstore DR runbook for namespace, cluster and region loss · • name the four DR tiers by what each one keeps running in a second place · • evacuate a zone under a disruption budget, and read why a drain stalls
-> • treat a backup as a copy of your Secrets: a private store, scoped keys,
-> and restore rights granted like cluster-admin
+
+**You'll know after this:**
+
+- distinguish the three things to back up: etcd, PV data and Git
+- run `etcdctl snapshot save` / `etcdutl snapshot restore` and the
+  stop-apiserver → repoint sequence on kubeadm
+- configure Velero with object storage and the CSI-snapshot or node-agent path
+- use Postgres pre-backup consistency hooks and reason about RPO/RTO
+- execute the Bookstore DR runbook for namespace, cluster and region loss
+- name the four DR tiers by what each one keeps running in a second place
+- evacuate a zone under a disruption budget, and read why a drain stalls
+- treat a backup as a copy of your Secrets: a private store, scoped keys, and
+  restore rights granted like cluster-admin
 
 <!-- tags: day-2, backup, dr, velero, stateful -->
 

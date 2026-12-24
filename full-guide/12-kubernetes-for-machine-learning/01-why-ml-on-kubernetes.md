@@ -15,8 +15,19 @@
 > [`examples/bookstore/ml/`](../examples/bookstore/ml/README.md) thread.
 
 **Estimated time:** ~30 min read · short hands-on on a kind cluster
+
 **Prerequisites:** [Part 01 ch.01](../01-core-workloads/01-pods.md): Pod baseline ML workloads extend · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): cost framing this part deepens for GPUs
-**You'll know after this:** • map each ML workload (notebook / train / tune / serve / pipeline) onto a K8s primitive · • articulate why Kubernetes is the unifying ML substrate (vs bespoke ML infra) · • describe the MLOps loop (data → train → register → serve → monitor → retrain) · • name what is structurally different about ML (GPUs as countable, gang scheduling, data gravity) · • name the ML-specific threats and the Part 12 chapter that owns each · • place Kubeflow / Ray / KServe / Kueue / Volcano on a one-page map
+
+**You'll know after this:**
+
+- map each ML workload (notebook / train / tune / serve / pipeline) onto a K8s
+  primitive
+- articulate why Kubernetes is the unifying ML substrate (vs bespoke ML infra)
+- describe the MLOps loop (data → train → register → serve → monitor → retrain)
+- name what is structurally different about ML (GPUs as countable, gang
+  scheduling, data gravity)
+- name the ML-specific threats and the Part 12 chapter that owns each
+- place Kubeflow / Ray / KServe / Kueue / Volcano on a one-page map
 
 **Tier A (kind).** The hands-on runs on a kind cluster. Run it only against
 a cluster you own.

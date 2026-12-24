@@ -8,6 +8,7 @@
 
 **Estimated time:** ~45 min read · ~25 min hands-on (the lab is scripted, and
 the recording took about 19 minutes on the lab host)
+
 **Prerequisites:** [00.05, node components][p00-05] (the start sequence this
 chapter runs) · [08.03, the troubleshooting playbook][p08-03] (the API-side
 triage and the `node-debug` namespace) · [19.01, the kubelet][p19-01] (the

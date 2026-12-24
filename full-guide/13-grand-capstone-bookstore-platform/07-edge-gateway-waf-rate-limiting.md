@@ -4,8 +4,18 @@
 > per-tenant rate limiting via Envoy's local rate limiter.
 
 **Estimated time:** ~45 min read · half-day hands-on
+
 **Prerequisites:** [Part 02 ch.05](../02-networking/05-gateway-api.md): Gateway API at the north-south edge · [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md): Istio data plane behind the edge · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenant identity rate-limits key off
-**You'll know after this:** • author an Istio `Gateway` + `HTTPRoute` set at the edge with TLS termination · • deploy Coraza WAF with the OWASP Core Rule Set and verify it blocks SQLi / XSS · • configure Envoy local rate limiter scoped per tenant via headers/JWT claims · • compare local vs global rate limiting and choose for a traffic profile · • plan staged rollout of WAF rules to avoid false-positives killing traffic · • run local and global rate limiting side by side and read what happens when the limiter's Redis is down
+
+**You'll know after this:**
+
+- author an Istio `Gateway` + `HTTPRoute` set at the edge with TLS termination
+- deploy Coraza WAF with the OWASP Core Rule Set and verify it blocks SQLi / XSS
+- configure Envoy local rate limiter scoped per tenant via headers/JWT claims
+- compare local vs global rate limiting and choose for a traffic profile
+- plan staged rollout of WAF rules to avoid false-positives killing traffic
+- run local and global rate limiting side by side and read what happens when the
+  limiter's Redis is down
 
 <!-- tags: bookstore-v2, security, networking, istio, coraza, multi-tenancy, envoy-gateway, rate-limiting -->
 

@@ -5,8 +5,18 @@
 > your terminal to a running container.
 
 **Estimated time:** ~15 min read · one short exercise (question 4)
+
 **Prerequisites:** [Part 00 ch.01](01-why-kubernetes.md): control-loop premise · [Part 00 ch.02](02-containers-and-images.md): what a container is
-**You'll know after this:** • name every control-plane and node-plane component and what it owns · • trace a `kubectl apply` from CLI through API server, etcd, scheduler, controller, kubelet, runtime · • distinguish control plane vs. data plane responsibilities · • explain the role of `etcd` as the single source of truth · • spot which component is at fault when something is broken · • name the trust boundaries of a cluster and what crosses each one
+
+**You'll know after this:**
+
+- name every control-plane and node-plane component and what it owns
+- trace a `kubectl apply` from CLI through API server, etcd, scheduler,
+  controller, kubelet, runtime
+- distinguish control plane vs. data plane responsibilities
+- explain the role of `etcd` as the single source of truth
+- spot which component is at fault when something is broken
+- name the trust boundaries of a cluster and what crosses each one
 
 <!-- tags: foundations, architecture, control-plane, api-server, etcd -->
 

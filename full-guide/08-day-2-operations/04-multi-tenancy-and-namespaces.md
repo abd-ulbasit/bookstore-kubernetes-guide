@@ -18,7 +18,9 @@
 > `tenant-acme` namespace carrying its own full guardrail stack.
 
 **Estimated time:** ~45 min read · ~90 min hands-on
+
 **Lab tier:** A (kind). Run the hands-on only against a kind cluster you own.
+
 **Extra recording:** steps 5 to 7 run
 `examples/security-lab/labs/08-04-vcluster.sh`, a second script on a kind
 cluster built as in [00.07](../00-foundations/07-local-cluster-setup.md). Its
@@ -34,8 +36,20 @@ third namespace that was created straight after the first two. Separately,
 the virtual cluster's CoreDNS did not start in any earlier run that got that
 far; step 5 gives the cause and the one-line fix. Steps 5 to 7 say where
 each showed up.
+
 **Prerequisites:** [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) (RBAC at the namespace boundary) · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md) (ResourceQuota and cost attribution per tenant) · [Part 02 ch.06](../02-networking/06-network-policies.md) (NetworkPolicy is the only network tenancy primitive) · [Part 15 ch.10](../15-day-to-day-production-ops/10-incident-response-and-on-call.md) (AlertmanagerConfig, for step 7)
-**You'll know after this:** • articulate exactly what a namespace does and does *not* isolate · • build a soft-multi-tenant stack with namespace + RBAC + Quota + LimitRange + NetworkPolicy + PSA · • choose between soft tenancy, hard tenancy and separate clusters by trust model · • distinguish namespace-as-env from namespace-as-tenant cleanly · • add a second tenant to the cluster with full guardrails alongside the Bookstore · • say what a vCluster and a Capsule Tenant each isolate, and what each leaks · • route a team's alerts to that team only
+
+**You'll know after this:**
+
+- articulate exactly what a namespace does and does *not* isolate
+- build a soft-multi-tenant stack with namespace + RBAC + Quota + LimitRange +
+  NetworkPolicy + PSA
+- choose between soft tenancy, hard tenancy and separate clusters by trust model
+- distinguish namespace-as-env from namespace-as-tenant cleanly
+- add a second tenant to the cluster with full guardrails alongside the
+  Bookstore
+- say what a vCluster and a Capsule Tenant each isolate, and what each leaks
+- route a team's alerts to that team only
 
 <!-- tags: multi-tenancy, security, platform-engineering, day-2 -->
 

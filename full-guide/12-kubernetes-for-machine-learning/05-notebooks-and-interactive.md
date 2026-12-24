@@ -25,9 +25,18 @@
 > [`examples/bookstore/ml/notebook/`](../examples/bookstore/ml/notebook/).
 
 **Estimated time:** ~45 min read · ~120 min hands-on
+
 **Prerequisites:** [Part 12 ch.02](02-gpus-and-accelerators.md) (the GPU model the GPU-notebook profile extends) · [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) (the namespace quota the hub depends on) · [Part 05 ch.02](../05-security/02-pod-security.md) (PSA-restricted that the notebook image must satisfy)
+
 **Lab tier:** A (kind). Run the lab only against a cluster you own.
-**You'll know after this:** • install z2jh (pinned chart) with restricted-compliant notebook Pods · • configure per-user PVCs to keep dataset gravity in the cluster · • author a `profileList` with a GPU-notebook choice plus a CPU default · • configure idle culling so unused singleuser servers do not bleed cost · • check a notebook image's default user before it runs under PSA `restricted`
+
+**You'll know after this:**
+
+- install z2jh (pinned chart) with restricted-compliant notebook Pods
+- configure per-user PVCs to keep dataset gravity in the cluster
+- author a `profileList` with a GPU-notebook choice plus a CPU default
+- configure idle culling so unused singleuser servers do not bleed cost
+- check a notebook image's default user before it runs under PSA `restricted`
 
 <!-- tags: ml, gpu, multi-tenancy, psa-restricted, cost -->
 

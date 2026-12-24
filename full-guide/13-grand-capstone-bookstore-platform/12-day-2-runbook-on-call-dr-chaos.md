@@ -6,8 +6,20 @@
 > Part 13.
 
 **Estimated time:** ~60 min read · half-day hands-on
+
 **Prerequisites:** [Part 13 ch.01-11](01-bookstore-2-from-toy-to-platform.md): every v2 capability this chapter operationalises · [Part 11 ch.07](../11-advanced-production-patterns/07-chaos-engineering.md): chaos discipline this chapter schedules · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): DR drill foundation · [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md): SLO + error budget that drive the runbook
-**You'll know after this:** • synthesise the eleven prior chapters' capabilities into a single operational discipline · • author a runbook that an on-call engineer can open at 3am and act on · • plan a monthly DR drill that exercises multi-region failover end-to-end · • plan a quarterly chaos game-day with bounded blast radius and learning outcomes · • close the loop from incident → postmortem → SLO budget → backlog · • prove the v2 platform's capabilities hold under coordinated failure · • close the Part 13 capstone with an honest "what we did not build" list
+
+**You'll know after this:**
+
+- synthesise the eleven prior chapters' capabilities into a single operational
+  discipline
+- author a runbook that an on-call engineer can open at 3am and act on
+- plan a monthly DR drill that exercises multi-region failover end-to-end
+- plan a quarterly chaos game-day with bounded blast radius and learning
+  outcomes
+- close the loop from incident → postmortem → SLO budget → backlog
+- prove the v2 platform's capabilities hold under coordinated failure
+- close the Part 13 capstone with an honest "what we did not build" list
 
 <!-- tags: bookstore-v2, day-2, dr, postmortem, slo, capstone -->
 

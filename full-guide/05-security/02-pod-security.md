@@ -11,6 +11,7 @@
 
 **Estimated time:** ~50 min read · ~60 min lab (scripted), plus ~10 min for
 the migration lab
+
 **Prerequisites:** [Part 05 ch.01](01-authn-authz-rbac.md): RBAC controls who
 can ask the API; this chapter controls what a running Pod can do to the
 kernel · [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline): the

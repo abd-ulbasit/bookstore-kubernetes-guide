@@ -7,6 +7,7 @@
 > that driver is trusted to do.
 
 **Estimated time:** ~30 min read
+
 **Prerequisites:** [Part 12 ch.02](02-gpus-and-accelerators.md): the GPU
 stack, extended resources and the DRA claim it runs on kind · [Part 01
 ch.03][r01-03]: requests and limits · [Part 05 ch.02][r05-02]: the baseline

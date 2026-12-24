@@ -10,8 +10,18 @@
 > services get their own identities.
 
 **Estimated time:** ~45 min read · ~90 min hands-on, including the lab
+
 **Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): the API request pipeline (authn → authz → admission) · [Part 00 ch.06](../00-foundations/06-declarative-api-model.md), apiVersion/Kind and resource verbs · [Part 03 ch.02](../03-config-and-storage/02-secrets.md), ServiceAccount tokens land as projected volumes
-**You'll know after this:** • distinguish authentication, authorization and admission as separate stages · • create ServiceAccounts and bind them to least-privilege Roles/ClusterRoles · • read RBAC verbs, resources and resourceNames to predict whether a request is allowed · • use `kubectl auth can-i` and impersonation to debug access denials · • give each Bookstore workload its own ServiceAccount, and grant it only what it needs
+
+**You'll know after this:**
+
+- distinguish authentication, authorization and admission as separate stages
+- create ServiceAccounts and bind them to least-privilege Roles/ClusterRoles
+- read RBAC verbs, resources and resourceNames to predict whether a request is
+  allowed
+- use `kubectl auth can-i` and impersonation to debug access denials
+- give each Bookstore workload its own ServiceAccount, and grant it only what it
+  needs
 
 <!-- tags: security, rbac, foundations, core-objects, day-2 -->
 

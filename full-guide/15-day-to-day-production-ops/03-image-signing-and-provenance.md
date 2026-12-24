@@ -16,9 +16,20 @@
 > [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md).
 
 **Estimated time:** ~30 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 15 ch.02](./02-application-cicd-pipelines.md): the pipeline you're adding signing into · [Part 05 ch.03](../05-security/03-supply-chain.md): conceptual supply-chain trust chain · [Part 14 ch.12](../14-eks-in-production-a-to-z/12-supply-chain-security.md): Kyverno verification on EKS that consumes the signatures
 
-**You'll know after this:** • sign images keyless via GitHub Actions OIDC with `cosign sign --yes` (no long-lived keys) · • attest a CycloneDX SBOM to a digest with `cosign attest --type cyclonedx` · • record SLSA provenance with `actions/attest-build-provenance` and check it with `gh attestation verify` · • configure a Kyverno `ClusterPolicy.verifyImages` pinned to the signing workflow's identity (issuer + exact subject) · • execute the audit → enforce migration safely (start audit on dev, expand by namespace, flip enforce only when every deployed image is signed)
+**You'll know after this:**
+
+- sign images keyless via GitHub Actions OIDC with `cosign sign --yes` (no
+  long-lived keys)
+- attest a CycloneDX SBOM to a digest with `cosign attest --type cyclonedx`
+- record SLSA provenance with `actions/attest-build-provenance` and check it
+  with `gh attestation verify`
+- configure a Kyverno `ClusterPolicy.verifyImages` pinned to the signing
+  workflow's identity (issuer + exact subject)
+- execute the audit → enforce migration safely (start audit on dev, expand by
+  namespace, flip enforce only when every deployed image is signed)
 
 <!-- tags: cosign, supply-chain, security, ci-cd, app-cicd -->
 

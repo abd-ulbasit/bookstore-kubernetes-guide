@@ -20,10 +20,21 @@
 > it.
 
 **Estimated time:** ~90 min read · half-day hands-on
+
 **Lab tier:** A (kind). Run the lab only against a cluster you own. The Go
 steps before step 0 need no cluster (Go 1.26 or newer).
+
 **Prerequisites:** [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md): consumer-side operator pattern this chapter deepens to producer side · [Part 11 ch.01](01-admission-webhooks.md): webhook plumbing reused for the conversion webhook · Go 1.26 or newer, and [the Go section](#before-step-0-the-go-a-controller-is-written-in) if you do not read Go yet
-**You'll know after this:** • lay out a Kubebuilder project (PROJECT, api/, internal/controller/, config/) · • write a level-triggered, idempotent reconcile loop with owner references · • use finalizers + status conditions + observedGeneration + Events correctly · • build a v1alpha1→v1beta1 conversion webhook (hub/spoke) · • write envtest unit tests against an embedded apiserver · • read and write the Go a controller uses: errors, interfaces, contexts, goroutines, a table test and the race detector
+
+**You'll know after this:**
+
+- lay out a Kubebuilder project (PROJECT, api/, internal/controller/, config/)
+- write a level-triggered, idempotent reconcile loop with owner references
+- use finalizers + status conditions + observedGeneration + Events correctly
+- build a v1alpha1→v1beta1 conversion webhook (hub/spoke)
+- write envtest unit tests against an embedded apiserver
+- read and write the Go a controller uses: errors, interfaces, contexts,
+  goroutines, a table test and the race detector
 
 <!-- tags: platform-engineering, operators, crds, day-2 -->
 

@@ -21,9 +21,20 @@
 > (cloud-side state: RDS data, S3 buckets, IAM; covered by ch.14.17).
 
 **Estimated time:** ~30 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): backup discipline framing · [Part 14 ch.04](./04-storage-classes-and-ebs.md): EBS volumes whose snapshots Velero coordinates · [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md): bookstore namespaces that need cluster-shaped backup
 
-**You'll know after this:** • understand why EBS snapshots + RDS PITR together still leave Kubernetes-shaped state unbacked up · • configure Velero schedules that snapshot API objects + the PVs they reference to S3 · • restore a single namespace, a label-selected subset, or a whole cluster from a Velero backup · • rehearse restore-to-new-cluster as a cluster-migration tool · • know the honest list of what Velero CAN'T back up (RDS data, S3 buckets, IAM) and how Part 14.17 covers it
+**You'll know after this:**
+
+- understand why EBS snapshots + RDS PITR together still leave Kubernetes-shaped
+  state unbacked up
+- configure Velero schedules that snapshot API objects + the PVs they reference
+  to S3
+- restore a single namespace, a label-selected subset, or a whole cluster from a
+  Velero backup
+- rehearse restore-to-new-cluster as a cluster-migration tool
+- know the honest list of what Velero CAN'T back up (RDS data, S3 buckets, IAM)
+  and how Part 14.17 covers it
 
 <!-- tags: velero, dr, day-2, eks, storage -->
 

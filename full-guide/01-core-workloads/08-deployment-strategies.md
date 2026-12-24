@@ -8,8 +8,19 @@
 > forward-referenced.
 
 **Estimated time:** ~15 min read · ~60 min hands-on
+
 **Prerequisites:** [01.04](04-replicasets-and-deployments.md): the rolling-update mechanism and the ServiceAccounts · [01.02](02-health-and-lifecycle.md): readiness gates a rollout depends on
-**You'll know after this:** • compare recreate, rolling, blue-green, and canary strategies and their failure modes · • run a manual canary using two Deployments and one Service selector · • reason about traffic-splitting limitations of Service-selector canaries · • explain why a rollback is a security decision, not only an availability one · • choose a deployment strategy for a given risk profile · • recognize when automated progressive delivery (Argo Rollouts/Flagger) becomes worth the cost
+
+**You'll know after this:**
+
+- compare recreate, rolling, blue-green, and canary strategies and their failure
+  modes
+- run a manual canary using two Deployments and one Service selector
+- reason about traffic-splitting limitations of Service-selector canaries
+- explain why a rollback is a security decision, not only an availability one
+- choose a deployment strategy for a given risk profile
+- recognize when automated progressive delivery (Argo Rollouts/Flagger) becomes
+  worth the cost
 
 <!-- tags: core-objects, deployments, canary, blue-green, rolling-update, progressive-delivery -->
 

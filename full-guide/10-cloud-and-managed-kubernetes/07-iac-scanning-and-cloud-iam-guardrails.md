@@ -10,6 +10,7 @@
 
 **Estimated time:** ~40 min read · ~15 min hands-on (the script runs about 3
 min on a runner, longer on a slow link)
+
 **Prerequisites:** [Part 10 ch.02][p10-02] (Terraform, Trivy triage,
 exceptions) · [Part 10 ch.03][p10-03] (IRSA and the trust policy) ·
 [Part 05 ch.07][p05-07] (Conftest on plan JSON) · [Part 05 ch.09][p05-09]

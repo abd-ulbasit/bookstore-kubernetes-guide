@@ -7,9 +7,11 @@
 > runs all four on a cluster you own.
 
 **Estimated time:** ~40 min read · ~15 min hands-on
+
 **Prerequisites:** [11.05][c11-05] for ESO and Vault dev mode ·
 [05.04][c05-04] for secrets and etcd · [03.02][c03-02] for Secret objects ·
 [07.04][c07-04] for GitOps sync · [05.02][c05-02] for the Pod baseline
+
 **Lab tier:** A (kind). Run it only on a cluster you own.
 
 **You'll know after this:**

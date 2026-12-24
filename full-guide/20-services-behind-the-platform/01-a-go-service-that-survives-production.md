@@ -7,6 +7,7 @@
 
 **Estimated time:** about 45 min read, about 30 min hands-on (scripted, about
 17 min on the recorded runner)
+
 **Prerequisites:** [Part 11 ch.02][r1]
 (steps 0b to 0e, for the Go basics), [Part 01 ch.02][r2],
 [Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md),

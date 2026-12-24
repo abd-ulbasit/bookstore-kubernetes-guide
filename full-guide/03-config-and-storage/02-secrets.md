@@ -8,8 +8,16 @@
 > chapter shows who can read a Secret like that, and how it reaches a Pod.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 03 ch.01](01-configmaps.md): ConfigMap consumption, which Secret consumption mirrors · [Part 01 ch.04](../01-core-workloads/04-replicasets-and-deployments.md): the Deployment that reads `DB_DSN` · [01.01](../01-core-workloads/01-pods.md): the [baseline](../01-core-workloads/01-pods.md#baseline) every Pod here carries
-**You'll know after this:** • decode a Secret and say why base64 is not protection · • check who can read, list or create Secrets with `kubectl auth can-i` · • mount a Secret as files, with the mode the app needs · • make a Secret immutable, so a change needs a new name · • name the env-var gap in the Bookstore and avoid it in new workloads
+
+**You'll know after this:**
+
+- decode a Secret and say why base64 is not protection
+- check who can read, list or create Secrets with `kubectl auth can-i`
+- mount a Secret as files, with the mode the app needs
+- make a Secret immutable, so a change needs a new name
+- name the env-var gap in the Bookstore and avoid it in new workloads
 
 <!-- tags: security, secrets, base64, rbac, immutable, files-over-env -->
 

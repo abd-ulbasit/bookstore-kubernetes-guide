@@ -10,6 +10,7 @@
 > and cited, and the lab header says so.
 
 **Estimated time:** ~40 min read · ~45 min lab (scripted, lab cluster)
+
 **Prerequisites:** [Part 05 ch.01](01-authn-authz-rbac.md): RBAC decides which
 API calls a principal may make · [Part 05 ch.02](02-pod-security.md): the
 escapes this chapter records ·

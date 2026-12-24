@@ -9,16 +9,20 @@
 **Estimated time:** ~30 min read · ~60 min hands-on (the lab is scripted, and
 each encryption change waits for the apiserver to reload its config, which
 polls about once a minute)
+
 **Prerequisites:** [Part 03 ch.02](../03-config-and-storage/02-secrets.md):
 a Secret is base64, not encrypted · [Part 05 ch.01](01-authn-authz-rbac.md):
 who may ask the API for a Secret ·
 [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): etcd and the
 apiserver's request pipeline
-**You'll know after this:** • write an `EncryptionConfiguration`, enable it on
-a cluster that already holds data, and rewrite that data under the new key •
-rotate an encryption key without leaving data unreadable • say what an
-environment variable exposes that a mounted file does not • keep a
-Secret-backed cache off the node's disk
+
+**You'll know after this:**
+
+- write an `EncryptionConfiguration`, enable it on a cluster that already holds
+  data, and rewrite that data under the new key
+- rotate an encryption key without leaving data unreadable
+- say what an environment variable exposes that a mounted file does not
+- keep a Secret-backed cache off the node's disk
 
 <!-- tags: security, secrets, secrets-rotation, day-2 -->
 

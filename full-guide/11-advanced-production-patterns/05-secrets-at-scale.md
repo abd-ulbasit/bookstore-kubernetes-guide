@@ -15,8 +15,18 @@
 > revert shown).
 
 **Estimated time:** ~60 min read · ~120 min hands-on
+
 **Prerequisites:** [Part 03 ch.02](../03-config-and-storage/02-secrets.md): demo Secret this chapter replaces with ESO+Vault · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): GitOps that makes plaintext-in-Git existential · [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md): workload identity the cloud-SM bridge consumes
-**You'll know after this:** • compare ESO + Vault vs Vault Agent injector vs CSI Secrets Store vs SOPS/Sealed-Secrets · • author a SecretStore + ExternalSecret pulling from Vault with templating · • configure Vault Kubernetes auth + dynamic short-lived DB credentials · • bridge ESO to AWS / GCP / Azure Secrets Manager via cloud workload identity · • design a secrets-rotation strategy that survives leak + audit
+
+**You'll know after this:**
+
+- compare ESO + Vault vs Vault Agent injector vs CSI Secrets Store vs
+  SOPS/Sealed-Secrets
+- author a SecretStore + ExternalSecret pulling from Vault with templating
+- configure Vault Kubernetes auth + dynamic short-lived DB credentials
+- bridge ESO to AWS / GCP / Azure Secrets Manager via cloud workload identity
+- design a secrets-rotation strategy that survives leak + audit
+
 **Lab tier:** A (kind). Run it only against a cluster you own. The captured run in [`examples/security-lab/evidence/11-05.txt`](../examples/security-lab/evidence/11-05.txt) used a shared kind cluster with another name, and its namespaces carried a run prefix. The transcript header records each substitution.
 
 <!-- tags: security, platform-engineering, vault, eso, secrets-rotation -->

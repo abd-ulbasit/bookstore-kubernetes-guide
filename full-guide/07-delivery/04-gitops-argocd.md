@@ -13,8 +13,22 @@
 > promotes by digest, and recovers by `git revert`.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 07 ch.02](02-packaging-kustomize.md): the overlays Argo will reconcile · [Part 07 ch.03](03-cicd-pipeline.md): CI commits the digests Argo deploys · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): RBAC, which Argo's own RBAC follows · [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline): the baseline the chart's pods are checked against
-**You'll know after this:** • explain why the GitOps controller is a privileged system and fence it with AppProjects · • install Argo CD from a pinned chart with the local admin disabled and SSO in front · • write Argo RBAC so developers can sync dev and staging but not production · • keep production behind a manual sync and say why auto-sync is a blast radius · • recover by `git revert`, and say what a Git-only rollback cannot undo · • make Argo CD refuse a commit that no trusted GnuPG key signed, and say which signatures it cannot read · • diagnose a failed sync from the Application status, and say when a revert syncs by itself
+
+**You'll know after this:**
+
+- explain why the GitOps controller is a privileged system and fence it with
+  AppProjects
+- install Argo CD from a pinned chart with the local admin disabled and SSO in
+  front
+- write Argo RBAC so developers can sync dev and staging but not production
+- keep production behind a manual sync and say why auto-sync is a blast radius
+- recover by `git revert`, and say what a Git-only rollback cannot undo
+- make Argo CD refuse a commit that no trusted GnuPG key signed, and say which
+  signatures it cannot read
+- diagnose a failed sync from the Application status, and say when a revert
+  syncs by itself
 
 <!-- tags: gitops, argo-cd, platform-engineering, ci-cd, drift, security -->
 

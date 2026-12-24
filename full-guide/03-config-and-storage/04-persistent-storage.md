@@ -8,8 +8,17 @@
 > volume.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 03 ch.03](03-volumes.md): Pod-lifetime volume basics · [Part 01 ch.05](../01-core-workloads/05-statefulsets.md): StatefulSets use `volumeClaimTemplates` · [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline): the baseline this chapter reuses
-**You'll know after this:** • trace the PV/PVC bind lifecycle and explain `WaitForFirstConsumer` · • choose access modes and a reclaim policy for data you cannot lose · • say who may create a PersistentVolume, and why that is a security decision · • show a non-root Pod writing to a volume, and say what `fsGroup` did and did not do here · • list what a `Retain` volume leaves behind after its claim is deleted
+
+**You'll know after this:**
+
+- trace the PV/PVC bind lifecycle and explain `WaitForFirstConsumer`
+- choose access modes and a reclaim policy for data you cannot lose
+- say who may create a PersistentVolume, and why that is a security decision
+- show a non-root Pod writing to a volume, and say what `fsGroup` did and did
+  not do here
+- list what a `Retain` volume leaves behind after its claim is deleted
 
 <!-- tags: storage, persistent-storage, pv-pvc, storageclass, csi, reclaim-policy, fsgroup -->
 

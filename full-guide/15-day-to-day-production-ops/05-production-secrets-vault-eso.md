@@ -12,9 +12,20 @@
 > CI logs", lease-storm during a Vault restart).
 
 **Estimated time:** ~45 min read · ~half-day hands-on
+
 **Prerequisites:** [Part 11 ch.05](../11-advanced-production-patterns/05-secrets-at-scale.md): dev-mode Vault + ESO this chapter productionizes · [Part 05 ch.04](../05-security/04-secrets-and-cluster-hardening.md): the secrets concepts this chapter operates · [Part 14 ch.13](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md): runtime defense that detects misuse · [Part 13 ch.02](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md): Crossplane Composition that stamps per-tenant ExternalSecrets
 
-**You'll know after this:** • explain the HA Vault with KMS auto-unseal that the reference Terraform describes · • execute the three-step bootstrap (unseal → init Kubernetes auth method → bind first policy) safely · • implement the per-tenant SecretStore + ExternalSecret pattern · • configure dynamic Postgres credentials as the strongest rotation form and own the rotation cadence as platform discipline · • debug the production footguns dev-mode hides (auto-unseal failure, audience drift, "secret in CI logs", lease-storm on Vault restart)
+**You'll know after this:**
+
+- explain the HA Vault with KMS auto-unseal that the reference Terraform
+  describes
+- execute the three-step bootstrap (unseal → init Kubernetes auth method → bind
+  first policy) safely
+- implement the per-tenant SecretStore + ExternalSecret pattern
+- configure dynamic Postgres credentials as the strongest rotation form and own
+  the rotation cadence as platform discipline
+- debug the production footguns dev-mode hides (auto-unseal failure, audience
+  drift, "secret in CI logs", lease-storm on Vault restart)
 
 <!-- tags: vault, eso, secrets-rotation, security, day-2 -->
 

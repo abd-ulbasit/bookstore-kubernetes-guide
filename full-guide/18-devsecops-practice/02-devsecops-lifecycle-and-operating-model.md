@@ -6,6 +6,7 @@
 > a block, and sets down who may override it and who approves an exception.
 
 **Estimated time:** ~40 min read · ~15 min hands-on (the lab is scripted)
+
 **Prerequisites:**
 [Part 05 ch.09](../05-security/09-running-security-on-a-platform-team.md):
 the registry and the review checklist ·

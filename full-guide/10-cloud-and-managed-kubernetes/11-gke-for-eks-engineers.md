@@ -8,8 +8,10 @@
 
 **Estimated time:** ~50 min read · ~15 min hands-on (the offline lab runs
 about 2.5 minutes on a runner)
+
 **Tier:** A. Part A of the lab needs no cluster. Part B makes its own kind
 cluster. Run it only on a machine whose Docker engine you own.
+
 **Prerequisites:** [10.01] managed model · [10.03] Workload Identity ·
 [10.04] networking · [10.07] `terraform test` with a mock provider ·
 [05.02] Pod Security · [05.07] admission and ValidatingAdmissionPolicy ·

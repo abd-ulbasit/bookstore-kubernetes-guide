@@ -6,6 +6,7 @@
 > work.
 
 **Estimated time:** ~40 min read · ~10 min hands-on (the lab ran 168 s)
+
 **Tier:** A, kind on a GitHub Actions runner, with no GitHub credential. In
 Part 2 of the lab, the GitHub API is a local stand-in. Run the lab only
 against clusters and repositories you own.

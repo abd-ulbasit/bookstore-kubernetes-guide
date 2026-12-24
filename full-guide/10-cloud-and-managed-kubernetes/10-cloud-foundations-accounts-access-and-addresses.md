@@ -8,9 +8,11 @@
 
 **Estimated time:** ~60 min read · ~10 min hands-on (the script ran in 69
 seconds on a runner, plus the image pulls)
+
 **Tier:** A, with no cluster and no cloud account. The lab needs a local
 Docker engine, Python 3, curl, and network access to Docker Hub and GitHub. It
 needs no cloud account. Run it only on a machine you own.
+
 **Prerequisites:** [Part 10 ch.03][c10-03] (identity inside one account) ·
 [Part 10 ch.04][c10-04] (cluster networking) · [Part 10 ch.07][c10-07] (the
 SCP design and IAM evaluation order) · [Part 14 ch.17][c14-17] (the account

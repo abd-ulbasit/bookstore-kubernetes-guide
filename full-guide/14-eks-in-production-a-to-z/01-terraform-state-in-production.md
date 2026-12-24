@@ -9,9 +9,20 @@
 > blast-radius rule that decides how many state files you actually want.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md): Bookstore Platform Terraform tree you'll move to remote state · [Part 10 ch.01](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md): why cloud K8s requires shared state from day one
 
-**You'll know after this:** • understand why local Terraform state breaks the moment a second operator or CI runner appears · • configure an S3 backend with `use_lockfile = true` (GA in Terraform 1.11, no DynamoDB) · • bootstrap the state bucket with `bootstrap-state.sh` without a chicken-and-egg loop · • run the core `terraform state` commands (`list`, `show`, `mv`, `rm`) safely · • choose blast-radius boundaries that decide how many state files your tree actually wants
+**You'll know after this:**
+
+- understand why local Terraform state breaks the moment a second operator or CI
+  runner appears
+- configure an S3 backend with `use_lockfile = true` (GA in Terraform 1.11, no
+  DynamoDB)
+- bootstrap the state bucket with `bootstrap-state.sh` without a chicken-and-egg
+  loop
+- run the core `terraform state` commands (`list`, `show`, `mv`, `rm`) safely
+- choose blast-radius boundaries that decide how many state files your tree
+  actually wants
 
 <!-- tags: terraform, cloud, day-2, finops, foundations -->
 

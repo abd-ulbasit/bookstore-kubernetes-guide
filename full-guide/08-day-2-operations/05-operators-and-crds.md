@@ -17,9 +17,21 @@
 > the CRD schema are the input validation you read before you install either.
 
 **Estimated time:** ~45 min read · ~120 min hands-on
+
 **Lab tier:** A (kind). Run the hands-on only against a cluster you own.
+
 **Prerequisites:** [Part 00 ch.06](../00-foundations/06-declarative-api-model.md): the declarative model an operator extends · [Part 01 ch.05](../01-core-workloads/05-statefulsets.md): the DIY Postgres StatefulSet a CNPG Cluster replaces · [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): operator-managed stateful patterns
-**You'll know after this:** • write a CRD with OpenAPI v3 schema, versions and the status subresource · • explain the controller reconcile loop (observe → diff → act; level-triggered, idempotent) · • read the build-vs-buy framework via the Operator Capability Levels · • read an operator's ClusterRole before you install it · • re-platform Postgres from a StatefulSet to a CNPG `Cluster` reversibly · • rewire the Bookstore `DB_DSN` to the operator-managed `-rw` Service · • read a stuck namespace's conditions and clear it in the right order
+
+**You'll know after this:**
+
+- write a CRD with OpenAPI v3 schema, versions and the status subresource
+- explain the controller reconcile loop (observe → diff → act; level-triggered,
+  idempotent)
+- read the build-vs-buy framework via the Operator Capability Levels
+- read an operator's ClusterRole before you install it
+- re-platform Postgres from a StatefulSet to a CNPG `Cluster` reversibly
+- rewire the Bookstore `DB_DSN` to the operator-managed `-rw` Service
+- read a stuck namespace's conditions and clear it in the right order
 
 <!-- tags: core-objects, platform-engineering, stateful, day-2, cnpg -->
 

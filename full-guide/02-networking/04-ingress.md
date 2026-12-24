@@ -7,8 +7,18 @@
 > through one TLS endpoint, served by Traefik.
 
 **Estimated time:** ~15 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 02 ch.02](02-services.md): the Services Ingress fronts · [Part 02 ch.03](03-dns-and-discovery.md): name resolution outside the cluster
-**You'll know after this:** • distinguish the Ingress resource from the Ingress controller · • configure host/path rules and `pathType` (Exact, Prefix, ImplementationSpecific) · • set up TLS termination using a Secret · • understand what `IngressClass` does, and why Traefik is pinned to one class name and the default stays off · • expose Bookstore through Traefik with one TLS endpoint
+
+**You'll know after this:**
+
+- distinguish the Ingress resource from the Ingress controller
+- configure host/path rules and `pathType` (Exact, Prefix,
+  ImplementationSpecific)
+- set up TLS termination using a Secret
+- understand what `IngressClass` does, and why Traefik is pinned to one class
+  name and the default stays off
+- expose Bookstore through Traefik with one TLS endpoint
 
 <!-- tags: networking, ingress, traefik, tls, l7 -->
 

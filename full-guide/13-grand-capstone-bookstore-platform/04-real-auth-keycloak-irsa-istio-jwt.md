@@ -4,8 +4,18 @@
 > IRSA, the mesh validates JWTs.
 
 **Estimated time:** ~60 min read · half-day hands-on
+
 **Prerequisites:** [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md): IRSA for workload identity · [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md): Istio mesh that enforces JWT · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenant boundary that scopes realms
-**You'll know after this:** • install Keycloak as the OIDC IdP for humans (with realm-per-tenant or shared-realm) · • wire workload-to-cloud identity via IRSA so workloads carry no static keys · • configure Istio `RequestAuthentication` + `AuthorizationPolicy` to validate JWTs at the mesh, with default deny · • replace the v1 shared-HMAC JWT with rotating Keycloak-issued tokens · • diagnose audience / issuer / JWKS-cache mismatch failures
+
+**You'll know after this:**
+
+- install Keycloak as the OIDC IdP for humans (with realm-per-tenant or
+  shared-realm)
+- wire workload-to-cloud identity via IRSA so workloads carry no static keys
+- configure Istio `RequestAuthentication` + `AuthorizationPolicy` to validate
+  JWTs at the mesh, with default deny
+- replace the v1 shared-HMAC JWT with rotating Keycloak-issued tokens
+- diagnose audience / issuer / JWKS-cache mismatch failures
 
 <!-- tags: bookstore-v2, security, oidc, irsa, istio, multi-tenancy -->
 

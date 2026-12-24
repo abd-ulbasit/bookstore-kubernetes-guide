@@ -8,7 +8,9 @@
 > has a different lifecycle and is in [ch.04](04-persistent-storage.md).
 
 **Estimated time:** ~15 min read · ~30 min hands-on
+
 **Prerequisites:** [Part 01 ch.01](../01-core-workloads/01-pods.md) (Pods and volume mounts) · [Part 03 ch.01](01-configmaps.md) (projecting config into the filesystem)
+
 **You'll know after this:**
 - distinguish Pod-lifetime volumes from persistent storage
 - cap every `emptyDir` with a `sizeLimit`, and use `medium: Memory` for

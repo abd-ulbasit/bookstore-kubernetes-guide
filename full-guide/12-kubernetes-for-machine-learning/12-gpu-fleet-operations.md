@@ -9,8 +9,10 @@
 
 **Estimated time:** about 50 min read, about 45 min hands-on (the recorded
 lab run took about 25 min)
+
 **Tier:** A, a kind cluster that the lab script creates and deletes. No GPU
 is needed or used. Run it only on a machine you own.
+
 **Prerequisites:**
 
 - [12.02][p12-02], GPUs as extended resources

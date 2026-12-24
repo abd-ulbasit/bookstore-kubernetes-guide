@@ -5,8 +5,19 @@
 > kube-proxy does, and the full sequence of a Pod starting on a node.
 
 **Estimated time:** ~15 min read · (no hands-on)
+
 **Prerequisites:** [Part 00 ch.03](03-architecture-overview.md): control plane vs. node plane · [Part 00 ch.04](04-control-plane-deep-dive.md): what the control plane decided
-**You'll know after this:** • explain what the kubelet does step-by-step when a Pod is bound to a node · • describe the CRI boundary and how containerd executes containers · • understand the role of the pause/sandbox container and shared namespaces · • describe what kube-proxy programs (iptables / nftables / eBPF) · • name the kubelet API and the runtime socket as attack surfaces, and the control for each · • read the full sequence of a Pod starting on a node and locate failures within it
+
+**You'll know after this:**
+
+- explain what the kubelet does step-by-step when a Pod is bound to a node
+- describe the CRI boundary and how containerd executes containers
+- understand the role of the pause/sandbox container and shared namespaces
+- describe what kube-proxy programs (iptables / nftables / eBPF)
+- name the kubelet API and the runtime socket as attack surfaces, and the
+  control for each
+- read the full sequence of a Pod starting on a node and locate failures within
+  it
 
 <!-- tags: foundations, node-plane, kubelet, cri, containerd, kube-proxy -->
 

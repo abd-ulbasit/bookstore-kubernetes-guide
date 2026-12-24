@@ -10,9 +10,20 @@
 > different".
 
 **Estimated time:** ~30 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): Argo CD + ApplicationSet patterns · [Part 15 ch.02](./02-application-cicd-pipelines.md): pipeline that commits the image digest · [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): platform-engineering framing for promotion
 
-**You'll know after this:** • design dev → staging → prod promotion as Git mechanics (one ApplicationSet, three Kustomize overlays) not a CI/CD product feature · • restrict overlay differences to image-digest + secret-source + scale only, everything else stays identical · • execute promotion as a Git PR that changes one digest line in `overlays/<ENV>/images/kustomization.yaml` · • enforce environment parity as a hard invariant via a render-diff check in CI · • debug the two killer footguns: "image promoted but config diverged" and "we test in prod because staging is different"
+**You'll know after this:**
+
+- design dev → staging → prod promotion as Git mechanics (one ApplicationSet,
+  three Kustomize overlays) not a CI/CD product feature
+- restrict overlay differences to image-digest + secret-source + scale only,
+  everything else stays identical
+- execute promotion as a Git PR that changes one digest line in
+  `overlays/<ENV>/images/kustomization.yaml`
+- enforce environment parity as a hard invariant via a render-diff check in CI
+- debug the two killer footguns: "image promoted but config diverged" and "we
+  test in prod because staging is different"
 
 <!-- tags: multi-env, gitops, kustomize, argo-cd, pr-workflow -->
 

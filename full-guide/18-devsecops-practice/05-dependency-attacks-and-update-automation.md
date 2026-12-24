@@ -7,6 +7,7 @@
 
 **Estimated time:** ~40 min read · ~5 min hands-on (the lab is scripted and
 ran in under 2 minutes on a runner)
+
 **Prerequisites:** [Part 05 ch.03](../05-security/03-supply-chain.md): SBOMs,
 image scans and digest pins ·
 [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md): the pipeline gates and

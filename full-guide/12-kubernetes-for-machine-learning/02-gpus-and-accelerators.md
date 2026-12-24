@@ -25,16 +25,21 @@
 > in [`examples/bookstore/ml/gpu/`](../examples/bookstore/ml/gpu/).
 
 **Estimated time:** ~50 min read · ~110 min hands-on
+
 **Prerequisites:** [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md): CPU/memory resources GPUs structurally differ from · [Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md): taints/tolerations that gate GPU node pools · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): Prometheus pipeline DCGM exporter feeds
-**You'll know after this:** • explain the device-plugin model and why GPUs
-are non-overcommittable · • install the NVIDIA GPU Operator and verify
-driver + DCGM + device plugin · • request a GPU in a Pod and gate
-scheduling via taints + nodeAffinity · • compare time-slicing vs MPS vs MIG
-for GPU sharing · • avoid the PSA-restricted CUDA-image root-user footgun
-· • say which GPU components need host access, and why they get the
-exception · • run DRA on kind with fake GPUs and read the claim, the slice
-and the device a container sees · • say where DRA replaces the device
-plugin, time-slicing and MIG, and where it does not yet
+
+**You'll know after this:**
+
+- explain the device-plugin model and why GPUs are non-overcommittable
+- install the NVIDIA GPU Operator and verify driver + DCGM + device plugin
+- request a GPU in a Pod and gate scheduling via taints + nodeAffinity
+- compare time-slicing vs MPS vs MIG for GPU sharing
+- avoid the PSA-restricted CUDA-image root-user footgun
+- say which GPU components need host access, and why they get the exception
+- run DRA on kind with fake GPUs and read the claim, the slice and the device a
+  container sees
+- say where DRA replaces the device plugin, time-slicing and MIG, and where it
+  does not yet
 
 <!-- tags: ml, gpu, mig, scheduling, observability, cost, dra -->
 

@@ -12,9 +12,20 @@
 > is still the wrong call.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 14 ch.06](./06-cost-guardrails.md): cost guardrails · [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md): bookstore tree where Karpenter manages NodePools · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): when discounts justify discipline-debt
 
-**You'll know after this:** • explain the up-to-20% Graviton (arm64) cost difference from x86 · • configure a Karpenter NodePool that mixes arm64 + amd64 with arch-aware requirements · • build multi-arch images with `docker buildx --platform linux/amd64,linux/arm64`, sign each platform, and pin the index digest · • debug an `ImagePullBackOff` caused by a missing arm64 entry, and fix it with a multi-arch manifest · • choose between full-Graviton migration and mixed-arch fleet based on workload constraints (GPU, vendor binaries)
+**You'll know after this:**
+
+- explain the up-to-20% Graviton (arm64) cost difference from x86
+- configure a Karpenter NodePool that mixes arm64 + amd64 with arch-aware
+  requirements
+- build multi-arch images with `docker buildx --platform
+  linux/amd64,linux/arm64`, sign each platform, and pin the index digest
+- debug an `ImagePullBackOff` caused by a missing arm64 entry, and fix it with a
+  multi-arch manifest
+- choose between full-Graviton migration and mixed-arch fleet based on workload
+  constraints (GPU, vendor binaries)
 
 <!-- tags: graviton, cost, eks, finops, cloud -->
 

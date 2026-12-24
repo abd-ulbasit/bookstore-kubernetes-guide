@@ -6,8 +6,17 @@
 > ephemeral containers, and why you almost never create a bare Pod yourself.
 
 **Estimated time:** ~25 min read · ~45 min hands-on
+
 **Prerequisites:** [Part 00 ch.06](../00-foundations/06-declarative-api-model.md): the spec/status object model · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a kind cluster to apply to
-**You'll know after this:** • articulate why the Pod (not the container) is the unit of scheduling · • read a PodSpec and identify shared namespaces and volumes · • interpret Pod phases (Pending/Running/Succeeded/Failed/Unknown) and conditions · • choose between init, sidecar, and ephemeral containers for a real scenario · • explain why you almost never create a bare Pod in production · • write the security baseline into a Pod and name the threat each field answers
+
+**You'll know after this:**
+
+- articulate why the Pod (not the container) is the unit of scheduling
+- read a PodSpec and identify shared namespaces and volumes
+- interpret Pod phases (Pending/Running/Succeeded/Failed/Unknown) and conditions
+- choose between init, sidecar, and ephemeral containers for a real scenario
+- explain why you almost never create a bare Pod in production
+- write the security baseline into a Pod and name the threat each field answers
 
 <!-- tags: core-objects, pods, multi-container, init-containers, ephemeral-containers, security, pod-security -->
 

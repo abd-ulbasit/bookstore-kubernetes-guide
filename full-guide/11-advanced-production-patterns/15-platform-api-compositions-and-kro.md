@@ -10,6 +10,7 @@
 
 **Estimated time:** ~45 min read · ~25 min hands-on (the lab is scripted: in the
 recorded run the lab step took about 2 min and the whole job about 3.5 min)
+
 **Prerequisites:** [11.10](10-platform-engineering.md): the Crossplane install
 and the paved road, which this chapter does not repeat ·
 [11.02](02-operator-development.md): controllers and reconcile loops ·
