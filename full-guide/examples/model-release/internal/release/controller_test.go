@@ -250,6 +250,40 @@ func TestAServerNoReleaseNames(t *testing.T) {
 	want(t, w, "v2=NeedsPerson/UnknownServer weights blue=100 green=0")
 }
 
+func (w *world) remove(name string) {
+	w.releases = slices.DeleteFunc(w.releases, func(r v1.ModelRelease) bool { return r.Name == name })
+}
+
+// The candidate must gain nothing when what it was compared with is deleted,
+// least of all after a rollback was decided.
+func TestTheBaselineIsDeletedAfterARollback(t *testing.T) {
+	w := served(t)
+	w.add("v2", "b", 60)
+	w.errors[digest("b")] = 50
+	until(t, w, func() bool { return w.get("v2").Status.Rollback != "" })
+	w.remove("v1")
+	w.settle()
+	want(t, w, "v2=NeedsPerson/BaselineGone weights blue=90 green=10")
+}
+
+func TestTheServingReleaseIsDeleted(t *testing.T) {
+	w := served(t)
+	w.add("v2", "b", 60)
+	w.settle()
+	w.remove("v2") // v1 is Released too, and its slot runs nothing
+	w.add("v3", "c", 60)
+	w.settle()
+	want(t, w, "v1=Released/FirstRelease v3=NeedsPerson/UnknownServer weights blue=0 green=100")
+}
+
+func TestAFirstReleaseThatNeverStarts(t *testing.T) {
+	w := newWorld(t)
+	w.startup = 1 << 30
+	w.add("v1", "a", 60)
+	w.settle()
+	want(t, w, "v1=Rejected/NeverReady weights blue=0 green=0")
+}
+
 func TestShiftingWithoutAScore(t *testing.T) {
 	w := served(t)
 	w.add("v2", "b", 60)

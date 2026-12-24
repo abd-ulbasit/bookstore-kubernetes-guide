@@ -42,6 +42,8 @@ type Cluster interface {
 	Deploy(ctx context.Context, slot string, r *v1.ModelRelease) error
 	Ready(ctx context.Context, slot string) (bool, error)
 	Stop(ctx context.Context, slot string) error
+	// Runs names the release whose copy the slot holds, or "" for none.
+	Runs(ctx context.Context, slot string) (string, error)
 	// Weights gives slot this percent of the route and the other slot the rest.
 	Weights(ctx context.Context, route, slot string, percent int) error
 	Counters(ctx context.Context, route, slot string, limitMs int) (v1.Counters, error)
