@@ -141,6 +141,9 @@ run on real GitHub runners.** The shape of the change:
     dispatching `bookstore-release.yml` on `main`, not by a pull request.
   * Revisit the no-cloud rule when the rewrite ends. A kubeadm lab on cloud
     VMs can then be added, with a bounded cost and a scripted teardown.
+  * 2026-12-24: point 3's registry and G5 now cover govulncheck as well as
+    Trivy. A `GO-` entry names its module directories, and the govulncheck job
+    proves that it is still used (`SECURITY-SCAN.md` section 3).
 
 ## Alternatives considered
 
