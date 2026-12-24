@@ -142,6 +142,11 @@ points:
   (costs **~$0.20/hour**, every dollar-bearing variable defaults to off; full
   teardown documented in `terraform/cleanup-pre-destroy.sh`)
 
+You can begin in the middle. `make lab-start CH=02.03` brings a local kind
+cluster to the first step of that chapter's lab, and `make lab-check CH=02.03`
+checks the result. `make lab-list` shows the chapters that have both, and
+[this page](full-guide/examples/labs/README.md) explains them.
+
 ## Quality gates
 
 Every commit to `main` runs:
