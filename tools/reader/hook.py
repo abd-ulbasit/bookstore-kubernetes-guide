@@ -1,10 +1,13 @@
-"""MkDocs hook for finding things on the site: search.
+"""MkDocs hook for finding things on the site: search and menu.
 
 Search. Material's own index holds the full text of every page in one file,
 which a browser fetches on every page. Here the pages stay out of that index,
 and their sections go to Pagefind instead (records.py, build-search.mjs).
 Material keeps drawing the search box and the results: only its worker is
 replaced (full-guide/javascripts/search-worker.js).
+
+Menu. Which Part is under which tab is in full-guide/.pages. The labels of the
+chapters and the order of "Next" are made here.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from html import escape
 from pathlib import Path
 
 from mkdocs.exceptions import PluginError
@@ -34,6 +38,8 @@ TRANSLATIONS = {
     "search.result.one": "1 page",
     "search.result.other": "# pages, best match first",
 }
+
+PART = re.compile(r"^\d\d-[^/]+/")
 
 log = logging.getLogger("mkdocs.hooks.reader")
 
@@ -57,11 +63,40 @@ def on_config(config, **_):
     build = Build(Path(config.docs_dir))
 
 
+def on_nav(nav, **_):
+    """Let "Previous" and "Next" follow the numbers, whatever tab a Part is in."""
+    def place(page):
+        path = page.file.src_uri
+        return path.rpartition("/")[0], not path.endswith("/README.md"), path
+
+    parts = sorted((page for page in nav.pages if PART.match(page.file.src_uri)), key=place)
+    about = [page for page in nav.pages if "/" not in page.file.src_uri]
+    rest = [page for page in nav.pages if page not in parts and page not in about]
+    order = about + parts + rest
+    for before, page, after in zip([None] + order, order, order[1:] + [None]):
+        page.previous_page, page.next_page = before, after
+
+
+def label(number: str, title: str) -> str:
+    """A chapter in the menu: "02.07 The Service data path". A long title ends at
+    its first colon; the page itself shows all of it."""
+    head, colon, _ = title.partition(": ")
+    return f"{number} {head if colon and len(title) > 45 and len(head) > 5 else title}"
+
+
 def on_page_content(html, page, **_):
     path = page.file.src_uri
     sections = cut(html)
     if sections and not sections[0].title:
         sections[0].title = page.title
+    number = records.number_of(path)
+    if number and sections:
+        title = escape(records.plain_title(sections[0].title), quote=False)
+        page.meta["title"] = f"{number} {title}"      # the browser's tab
+        page.title = label(number, title)
+    if path == "README.md":
+        page.meta["hide"] = ["navigation"]            # the page is the menu
+
     if page.meta.get("search", {}).get("exclude"):
         return
     part = page.parent.title if page.parent else ""

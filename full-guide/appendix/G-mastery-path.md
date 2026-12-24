@@ -75,8 +75,8 @@ Build the cluster every later chapter assumes.
   it against the published checksum.
 - Helm. The labs use Helm 3.22.x. Chapter 07.01 installs v3.22.2 and also
   tests v4.3.3.
-- Memory. The README asks for about 4 GB of free memory for the cluster and
-  the Bookstore. On a Mac, the engine's VM size is the real ceiling, so set it
+- Memory. The [prerequisites](../how-to-use.md#prerequisites) ask for about
+  4 GB of free memory for the cluster and the Bookstore. On a Mac, the engine's VM size is the real ceiling, so set it
   in the engine. Judge memory by pressure, not by `free`: read the node
   containers with `docker stats --no-stream` and `/proc/pressure/memory`, as
   [02.02][c02.02] does in its footprint step. The pressure stall lines are

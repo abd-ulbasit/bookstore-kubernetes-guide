@@ -23,6 +23,8 @@ open while you work through any path.
 
 ---
 
+<a id="path-1"></a>
+
 ## Path 1, Fast track (~1 week): deploy & operate an app
 
 The minimum coherent path to *deploy a real app and keep it running*. It
@@ -56,6 +58,8 @@ upgrades/backup-DR/multi-tenancy/operators are skipped). Do the full arc
 (Path 2) before running anything you care about in production.
 
 ---
+
+<a id="path-2"></a>
 
 ## Path 2: Zero-to-production (the full arc)
 
@@ -109,6 +113,8 @@ for the hash-pinned client install and the Go 409 retry. This path reaches
 08.08 after Part 11.
 
 ---
+
+<a id="path-3"></a>
 
 ## Path 3 - Platform / SRE / Ops track (Parts 04 to 08, 19, 12.11 to 12.25)
 

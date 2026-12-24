@@ -33,14 +33,32 @@ open to contributions.
   the lab scripts and transcripts the chapters quote.
 - **Security-first.** Every workload carries a hardened baseline (non-root,
   read-only root filesystem, no capabilities, a seccomp profile) from its
-  first manifest, in namespaces that enforce `restricted`. Each chapter has a
-  Threats and controls table, and a control is shown working or labelled as
-  cited and not run. CI gates enforce the baseline; see
+  first manifest ([01.01](01-core-workloads/01-pods.md) explains each field),
+  in namespaces that enforce `restricted`. Each chapter has a Threats and
+  controls table, and a control is shown working, for example a request that
+  is denied, or labelled as cited and not run. CI gates enforce the baseline;
+  see
   [`docs/security-first-authoring.md`](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/docs/security-first-authoring.md).
 - **Locally reproducible, free.** Parts 00–13 run on a local **kind**
   cluster with only open-source tooling. Parts 14–15 add a
   Terraform tree that was [live-smoke-tested on AWS EKS](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/docs/lessons-from-smoke-test.md)
-  for ~$0.20: every cost-bearing variable defaults to off.
+  for ~$0.20: every cost-bearing variable defaults to off. Each chapter has
+  `In production:` notes on how a managed cloud (EKS, GKE, AKS) differs from
+  the local cluster.
+- **Diagrams everywhere.** Mermaid for architecture, flow and lifecycle, ASCII
+  for quick inline structure.
+- **Cited, never copied.** Each chapter ends with a specific citation into the
+  reference library plus the official docs URL.
+
+## Who it's for
+
+Anyone comfortable with the command line and basic Linux/HTTP who wants a
+single, coherent path from "what is a container?" to "I can run, deliver, and
+operate a multi-service app in production".
+
+> **This guide is standalone.** Everything you need is inside `full-guide/`. It
+> is intentionally not linked to the other `.md` files in the repository, which
+> are separate notes.
 
 ## What this guide isn't
 
