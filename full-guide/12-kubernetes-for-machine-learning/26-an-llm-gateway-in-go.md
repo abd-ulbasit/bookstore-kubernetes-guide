@@ -42,8 +42,8 @@ known until it ends. Two requests from two tenants can differ by a factor of a
 thousand in work.
 
 Each of those properties breaks a habit that is harmless elsewhere. A logging
-wrapper around the response writer delays the first token until the answer is
-over. One timeout is either too short for a long answer or too long to notice a
+wrapper around the response writer holds tokens back until a buffer fills, or
+until a short answer is over. One timeout is either too short for a long answer or too long to notice a
 dead model. A client that stops reading keeps a model slot. A budget that is
 checked before the call and charged after it lets any number of parallel
 requests through.
@@ -229,9 +229,25 @@ that fix.
 
 The script writes these. They are shown here in full, with the namespace names
 filled in. The three namespaces are alike: `restricted` on all three Pod
-Security modes and a default-deny policy. One is shown.
+Security modes and a default-deny policy.
 
 ```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p12-26-models
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: p12-26-models}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -244,6 +260,22 @@ metadata:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: default-deny, namespace: p12-26-gateway}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p12-26-client
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: p12-26-client}
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
@@ -535,9 +567,12 @@ The request body is parsed into an allow list. The fields kept are `model`,
 `messages`, `temperature`, `top_p`, `stop` and `ignore_eos`, plus a capped
 `max_tokens` that the gateway sets itself. Anything else is dropped. A deny list
 would have to know every field that multiplies the work, such as `n` or
-`max_completion_tokens`, in every engine version. The gateway also adds
-`stream_options.include_usage`, without which the stream ends with no token
-counts.
+`max_completion_tokens`, in every engine version. A client that sends only
+`max_completion_tokens` therefore gets the cap, and reserves the cap; a
+production gateway would map that field to `max_tokens` or refuse it.
+
+The gateway also adds `stream_options.include_usage`, without which the stream
+ends with no token counts.
 
 Cap `max_tokens` at 64 and send three requests: a good key, a guessed one, and
 a good key with a forged `X-Tenant-ID` header.
@@ -798,7 +833,9 @@ a second that is stopped while an event is handled and started again while it
 waits for the next, and a third for the whole call. Each cancels the upstream
 request with its own cause, and `context.Cause` tells the record which one
 fired. The gap timer does not run while the gateway writes to the client, so a
-slow reader is not mistaken for a stalled model.
+slow reader is not mistaken for a stalled model. The gateway counts only
+`delta.content` as a piece; a model that streams reasoning in another field needs
+that field counted too, or the first-token clock cuts it while it works.
 
 A healthy answer of 10 seconds under a 2 s first-token clock and a 1 s gap
 clock:
@@ -1171,8 +1208,11 @@ been stable since Kubernetes 1.21.
 four parts.
 
 - **List and watch.** A `ListWatch` with the label selector
-  `kubernetes.io/service-name=model`. The informer lists once, watches from
-  there, and lists again when the watch cannot resume.
+  `kubernetes.io/service-name=model`. client-go 0.37 first asks for the current
+  objects as a stream on a watch (`sendInitialEvents=true`, the WatchList
+  feature, see [streaming lists][stream]) and then stays on that watch. It falls
+  back to a plain list where the server cannot do that, so the Role grants both
+  `list` and `watch`.
 - **Store.** A map from slice name to slice. One Service can have several
   slices; by default a slice holds up to 100 endpoints ([docs][eps]). The set
   is joined, sorted and stripped of duplicates when it is read.
@@ -1236,8 +1276,8 @@ servers under traffic.
 
 ### Step 11: record and trace
 
-One request that gets a slot leaves one usage line, one span and a change to a
-fixed set of metric series. None holds the prompt or the answer: logs and traces
+While the process lives, one request that gets a slot leaves one usage line, one
+span and a change to a fixed set of metric series. None holds the prompt or the answer: logs and traces
 are read by more people than the data is.
 
 ```bash
@@ -1269,8 +1309,10 @@ gateway_tokens_total{direction="output",model="bookstore-sim",tenant="chat"} 20
   and the trace ID. It names the Pod, not its address.
 - **The prompt** was "book" six times, and no log line contains it. The
   reservation had estimated 8 prompt tokens; the server counted 11.
-- **The span** follows the OpenTelemetry GenAI conventions: the name is the
-  operation and the model, and the attributes are `gen_ai.*`. Those conventions
+- **The span** takes its name (the operation and the model) and its `gen_ai.*`
+  attribute names from the OpenTelemetry GenAI conventions. It does not set
+  `gen_ai.request.stream` or `error.type`, which they require for a streaming
+  call and for a failed one. Those conventions
   moved to their own repository, whose release [v0.1.0][genai] has status
   **Development**. Expect names to change. The lab prints spans with the stdout
   exporter; a real deployment sends them with OTLP.
@@ -1441,7 +1483,10 @@ granted to it. `acquire` checks `granted` under the lock and hands the slot on,
 so it is not lost, and gives the tenant back the cost of the turn.
 
 **Shutdown.** On SIGTERM the server stops accepting and gives streams 25 s to
-finish, inside a grace period of 30 s. An answer longer than that is cut.
+finish, inside a grace period of 30 s. An answer longer than that is cut. The
+process then exits, so a stream cut this way leaves no usage line and no span. A
+gateway that bills would cancel the remaining requests and wait for their
+handlers before exiting; this one does not.
 [20.01][c2001] covers the order.
 
 ## Production notes
@@ -1535,7 +1580,8 @@ Checklist:
    middleware; and any proxy between the client and the gateway that buffers.
    The gateway's own first-token number is taken before its write.
 2. The model generates the rest of every abandoned answer and the slot stays
-   taken: in the lab, 200 tokens and 184 pieces for nobody. Charge the estimate,
+   taken: in the lab the model produced all 200 tokens, and the gateway read 184
+   of the pieces after the client had gone. Charge the estimate,
    mark it, and reconcile with the model server's counters.
 3. Otherwise a slow reader would look like a stalled model. The write deadline
    covers the reader.
@@ -1598,6 +1644,7 @@ Checklist:
 [rpsrc]: https://go.dev/src/net/http/httputil/reverseproxy.go
 [r429]: https://www.rfc-editor.org/rfc/rfc6585#section-4
 [r503]: https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3
+[stream]: https://kubernetes.io/docs/reference/using-api/api-concepts/#streaming-lists
 [eps]: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
 [k1669]: https://www.k8s.dev/resources/keps/1669/
 [k1672]: https://www.k8s.dev/resources/keps/1672/

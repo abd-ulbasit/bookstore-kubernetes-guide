@@ -105,8 +105,9 @@ func portNamed(s *discoveryv1.EndpointSlice, name string) int {
 	return 0
 }
 
-// The three handlers below are the whole of "store". The informer lists once,
-// watches from there, lists again when the watch cannot resume, and calls them.
+// The three handlers below are the whole of "store". The informer gets the
+// current objects (a streaming watch, or a list as fallback), watches from
+// there, starts again when the watch cannot resume, and calls them.
 
 func (e *Endpoints) put(obj any) {
 	if s, ok := obj.(*discoveryv1.EndpointSlice); ok {
