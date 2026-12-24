@@ -446,7 +446,7 @@ when `check N` prints `scenario N: fixed`.
 Extend the API with webhooks, CRDs and operators, and test the controllers
 that run them, including under partitions.
 
-10 chapters, 26,900 lines, 10 labs, about 86.9 hours.
+10 chapters, 26,926 lines, 10 labs, about 86.9 hours.
 
 - [11.01 Admission webhooks][c11.01]. Admission webhooks, and when not to
   write one.
@@ -488,7 +488,7 @@ when `check N` prints `scenario N: fixed`.
 Run GPU inference on Kubernetes, from the device layer and the fleet to
 serving, then the training block at the end.
 
-27 chapters, 66,527 lines, 27 labs, about 217.1 hours.
+27 chapters, 66,490 lines, 27 labs, about 217.0 hours.
 
 - [12.01 Why ML on Kubernetes][c12.01]. The ML workload types, mapped to
   Kubernetes primitives.
@@ -895,14 +895,14 @@ evidence folder, and as none otherwise.
 | S5 The control plane, broken on purpose | 6 | 14,026 | 6 | 46.1 |
 | S6 Production readiness and recovery | 19 | 48,651 | 19 | 158.0 |
 | S7 Delivery and fleets | 12 | 34,866 | 12 | 111.6 |
-| S8 Extending Kubernetes | 9 | 24,849 | 9 | 80.0 |
-| S9 The GPU inference platform | 27 | 66,527 | 27 | 217.1 |
+| S8 Extending Kubernetes | 10 | 26,926 | 10 | 86.9 |
+| S9 The GPU inference platform | 27 | 66,490 | 27 | 217.0 |
 | S10 Electives | 85 | 141,915 | 59 | 464.5 |
 
-The main route, S0 to S9, is 112 chapters, 245,771 lines and 111 labs: about
-813.2 hours. The electives, S10, are 85 chapters, 141,915 lines and 59 labs:
-about 464.5 hours. The whole guide is 197 chapters, 387,686 lines and 170
-labs: about 1,277.7 hours. A column may not add up to the total beside it,
+The main route, S0 to S9, is 113 chapters, 247,811 lines and 112 labs: about
+820.0 hours. The electives, S10, are 85 chapters, 141,915 lines and 59 labs:
+about 464.5 hours. The whole guide is 198 chapters, 389,726 lines and 171
+labs: about 1,284.5 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
