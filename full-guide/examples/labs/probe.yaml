@@ -1,0 +1,56 @@
+# The Pod that `make lab-check` sends its requests from. lab.py fills in the
+# name, the namespace, the node and extra labels, and deletes the Pod when the
+# check ends. Nothing else is created in the cluster.
+#
+# It carries the guide's baseline (chapter 01.01). Two fields are here for the
+# check itself:
+#   readinessGates         nobody ever sets this condition, so the Pod is never
+#                          Ready and no Service sends it traffic, even when it
+#                          carries the labels of a Bookstore Pod
+#   activeDeadlineSeconds  the kubelet stops the Pod after 15 minutes if the
+#                          check was killed before it could delete it
+# It runs as the namespace's `default` ServiceAccount, because the check creates
+# no other object, and it mounts no token.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lab-check
+  labels:
+    app.kubernetes.io/managed-by: lab-check
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 900
+  terminationGracePeriodSeconds: 1
+  readinessGates:
+    - conditionType: labs.bookstore.example/never-ready
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100                    # curl_user, the UID the image declares
+    runAsGroup: 101
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: probe
+      # curlimages/curl:8.9.1, pinned by its index digest
+      image: curlimages/curl@sha256:8addc281f0ea517409209f76832b6ddc2cabc3264feb1ebbec2a2521ffad24e4
+      command: ["sleep", "900"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          cpu: 200m
+          memory: 64Mi
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}

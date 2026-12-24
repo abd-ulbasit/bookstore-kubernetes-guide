@@ -1,0 +1,125 @@
+# Start any lab, and check it
+
+Every lab in this guide builds on earlier ones. Two commands let you begin with
+the chapter you are interested in, and tell you whether its result is there.
+Run them from the root of the repository, on your own machine:
+
+```sh
+make lab-list                # the chapters that have the commands
+make lab-start CH=02.03      # bring a kind cluster to the first step of a lab
+make lab-check CH=02.03      # check the result, one line per point
+```
+
+They need `docker`, `kind`, `kubectl`, `make` and Python 3.8 or newer, and
+`helm` and `openssl` from chapter 02.04 on. Chapter
+[00.07](../../00-foundations/07-local-cluster-setup.md) installs the tools. So
+far Part 02 has the commands; the other Parts follow.
+
+## `make lab-start`
+
+It creates the guide's kind cluster if it is missing, builds and loads the
+Bookstore images, and applies what the earlier chapters applied. It waits until
+that runs, prints what is in the cluster, and names the step to begin with.
+
+- **It always returns to the first step.** Run it again to start over: it
+  removes what this lab and later ones left, and says what it removed.
+- **It applies the chapters' own files and commands.** Nothing is copied, so
+  the state is the one the text describes.
+- **It never touches another cluster.** Its commands run with a kubeconfig that
+  holds the guide's kind cluster and nothing else. If your `kubectl` points at
+  any other cluster, it changes nothing and says how to switch, because the
+  chapter's commands would go there. When it creates a cluster, kind points
+  `kubectl` at the new one, and the command prints how to go back.
+- **It writes a few files to `full-guide/`,** where the chapter's commands look
+  for them: manifests that the chapter tells you to save, and in chapter 02.04 a
+  throwaway certificate and its key. A file of the same name is overwritten.
+  Git ignores all of them.
+- **Some labs have a cluster of their own,** such as `p02-07-i` for chapter
+  02.07. Then it prepares that one, and makes it again if it was used. Each
+  cluster takes memory, so delete the ones you are done with:
+  `kind delete cluster --name NAME`.
+
+## `make lab-check`
+
+Each line is one point of the lab: `passed`, or `not yet` with what was
+expected, what was found, the step to look at and a hint. The hint does not give
+the solution. Where it can, a check asks for behaviour: a request that must be
+answered, or one that must get no answer.
+
+```text
+not yet  2. The client Pod runs in netdemo
+            expected: Running
+            found:    pods "client" not found
+            look at:  "2. Pod to Pod across namespaces: the threat, working"
+            hint:     The Pod is the third object in netdemo.yaml.
+```
+
+It changes nothing in the cluster. Its requests come from a short-lived Pod
+([probe.yaml](probe.yaml)) that carries the guide's baseline, never counts as
+Ready, and is deleted at the end. A few checks need a client outside the
+cluster and use a container on the Docker network instead. A check that does not
+match is repeated for 15 seconds, because a cluster needs a moment to settle.
+
+The exit code is 0 only if every point passed. `make` turns any other result
+into its own exit code 2.
+
+Labs that a script runs from beginning to end, such as steps 6a to 6h of chapter
+02.06, check themselves and are not covered.
+
+## Add a chapter
+
+Write one file, `CHAPTER.ini`, next to the others in
+[examples/labs](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/tree/main/full-guide/examples/labs).
+[02.03.ini](02.03.ini) is a short example. It holds
+no copy of a command or a manifest: it names the chapter's own blocks by a text
+that only one block holds, and the unit tests fail when that is no longer true.
+
+| Section | What it says |
+|---|---|
+| `[lab]` | `chapter`: the file under `full-guide/`. `begin`: how the heading of the first step starts. `after`: the lab whose result this one starts from. `images`: Bookstore services to build and load. `cluster`, `kind-config`, `fresh = yes`: for a lab with a cluster of its own. `note`: one thing to know before beginning. `measured`: how long lab-start took, and where. |
+| `[files]` | A file that the chapter tells the reader to save, and a text from its YAML block. Several texts are joined into one file. |
+| `[steps]` | `start`: the last steps before the lab begins. `leaves`: what later labs need from this one. `clean`: how to remove what it leaves. |
+| `[values]` | A name for something read from the cluster, used as `{name}` in a check. |
+| `[check ...]` | One line of `lab-check`. |
+| `[proof]` | How CI proves the file: `walk`, the chapter's commands; `break`, one command that spoils the result; `fails`, the checks that must then fail. |
+
+The lines of `start`, `leaves`, `clean` and `walk`:
+
+| Line | Does |
+|---|---|
+| `kubectl ARGS` | runs it; in `clean`, a missing object is fine |
+| `block "TEXT"` | runs the chapter's shell block that holds TEXT; `block 02.01 "TEXT"` takes it from another lab's chapter |
+| `save FILE ...` | writes files that `[files]` names to `full-guide/` |
+| `sections "1." "4."` | every shell block from step 1 to the end of step 4 |
+| `skip "TEXT"` | after `sections`: leaves out the block that holds TEXT |
+| `uninstall NAME NAMESPACE` | removes a Helm release if it is there |
+
+A check has a `step` (how its heading starts), a `hint`, an `expect`, and one of:
+
+| Check | Passes when |
+|---|---|
+| `get = pod web -n shop -o jsonpath={.status.phase}` | `kubectl get` prints `expect`; the order of words does not matter |
+| `lookup = NAME` with `from = NAMESPACE` | the name resolves, from a Pod in that namespace, to `expect`: an address or `no such name` |
+| `request = URL` with `from = NAMESPACE` | curl gets the status `expect`, such as `200`, `no answer` or `connection refused` |
+
+A request can also have `labels` and `node` for the Pod it comes from
+(`from = outside` is a container on the Docker network), `body` (a regular
+expression), `resolve`, `ca`, `insecure`, `timeout`, `repeat` (new connections),
+`reuse` (one connection), `parallel`, `distinct` (how many different answers),
+`grpc` and `pad` (characters added to the URL). A check cannot read a Secret,
+except for a certificate.
+
+Then prove it. This needs a machine without the lab's cluster, and does what
+CI does for every file here:
+
+```sh
+python3 .github/scripts/lab_proof.py 02.03
+```
+
+It starts the lab, sees `lab-check` fail, starts it again, runs the chapter's
+commands, sees `lab-check` pass, breaks one thing, sees exactly the named checks
+fail, and starts once more. In a pull request the
+`lab-commands` workflow does it for each chapter that the change affects, and
+for all of them once the pull request is ready. A Part that gets its first file
+also needs a line under `paths` in `.github/workflows/lab-commands.yml`, and the
+unit tests say so when it is missing.
