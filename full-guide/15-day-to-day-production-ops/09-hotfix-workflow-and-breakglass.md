@@ -15,7 +15,9 @@
 
 **Estimated time:** ~30 min read · ~60 min hands-on for steps 0 to 8, plus
 ~15 min for the scripted kind lab in 8a to 8k
+
 **Prerequisites:** [Part 15 ch.02](./02-application-cicd-pipelines.md): normal-flow CI you'll fast-path around · [Part 15 ch.07](./07-rollback-playbook.md): rollback is the alternative when hotfix is wrong · [Part 14 ch.13](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md): runtime audit trail that backstops breakglass · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): RBAC roles and bindings, which the cluster-side grant is made of · [Part 05 ch.08](../05-security/08-audit-detection-and-incident-response.md): the API server audit log · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a kind cluster
+
 **Lab tier:** steps 0 to 8 describe AWS, GitHub and Vault and are
 illustrative: nothing in them ran. Steps 8a to 8k are tier A, a kind cluster
 that the script builds for itself (one node, Kubernetes v1.37.0), and run
@@ -38,7 +40,20 @@ twice, and run 2 passed. Run 3 added the default-deny NetworkPolicy of
 step 8a and the `date` check. Run 4, the recording, builds the CSR of step
 8e with `jq`. Runs 3 and 4 passed with 13 checks and 0 failed.
 
-**You'll know after this:** • configure a CI fast-path that keeps `scan` but skips the slow integration suite for P0 mitigation in 5-15 minutes · • design a breakglass IAM role with broad admin, a 1-hour session, and an audit trail it cannot switch off · • execute the post-incident cleanup checklist (rotate credentials, drift-check Terraform, review CloudTrail) within 24 hours · • write the hotfix postmortem within 48 hours and surface the root cause that needed the hotfix · • measure the "hotfix became normal" anti-pattern via quarterly hotfix-PR-by-author review · • grant a Kubernetes break-glass identity whose binding and credential both end, and show the use in the audit log
+**You'll know after this:**
+
+- configure a CI fast-path that keeps `scan` but skips the slow integration
+  suite for P0 mitigation in 5-15 minutes
+- design a breakglass IAM role with broad admin, a 1-hour session, and an audit
+  trail it cannot switch off
+- execute the post-incident cleanup checklist (rotate credentials, drift-check
+  Terraform, review CloudTrail) within 24 hours
+- write the hotfix postmortem within 48 hours and surface the root cause that
+  needed the hotfix
+- measure the "hotfix became normal" anti-pattern via quarterly
+  hotfix-PR-by-author review
+- grant a Kubernetes break-glass identity whose binding and credential both end,
+  and show the use in the audit log
 
 <!-- tags: hotfix, incident-response, security, day-2, ci-cd -->
 

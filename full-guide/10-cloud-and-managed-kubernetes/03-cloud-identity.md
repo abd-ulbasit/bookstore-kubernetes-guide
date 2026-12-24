@@ -15,8 +15,23 @@
 > and Azure, and reads the tokens on both sides.
 
 **Estimated time:** ~60 min read · ~100 min hands-on
+
 **Prerequisites:** [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): projected SA tokens this chapter exchanges for cloud creds · [Part 10 ch.01](01-managed-kubernetes-model.md): managed-cluster OIDC issuer the federation depends on · [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md): the Actions workflow whose token this chapter federates
-**You'll know after this:** • explain OIDC federation between a Kubernetes SA and a cloud IAM role · • configure EKS IRSA and EKS Pod Identity, and name the trust object each one needs · • compare IRSA, EKS Pod Identity, GKE Workload Identity and Microsoft Entra Workload ID · • debug the audience and trust-condition mismatch class of identity failures · • close the metadata-service path that lets a Pod take the node's role · • scope a workload's cloud permissions to least privilege per SA · • configure GitHub Actions federation to GCP and Azure with an ID-pinned condition · • read the claims of a CI token and of a cluster token and say what each lets a cloud pin
+
+**You'll know after this:**
+
+- explain OIDC federation between a Kubernetes SA and a cloud IAM role
+- configure EKS IRSA and EKS Pod Identity, and name the trust object each one
+  needs
+- compare IRSA, EKS Pod Identity, GKE Workload Identity and Microsoft Entra
+  Workload ID
+- debug the audience and trust-condition mismatch class of identity failures
+- close the metadata-service path that lets a Pod take the node's role
+- scope a workload's cloud permissions to least privilege per SA
+- configure GitHub Actions federation to GCP and Azure with an ID-pinned
+  condition
+- read the claims of a CI token and of a cluster token and say what each lets a
+  cloud pin
 
 <!-- tags: cloud, security, irsa, eks, gke, aks, github-actions, oidc -->
 

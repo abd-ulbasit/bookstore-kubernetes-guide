@@ -10,6 +10,7 @@
 
 **Estimated time:** ~45 min read · ~25 min hands-on (the lab is scripted and
 ran in about 2 minutes 13 seconds on a runner)
+
 **Prerequisites:** [07.03](../07-delivery/03-cicd-pipeline.md): the `secrets`
 stage, the pre-commit step and `make-history.sh` ·
 [05.04](../05-security/04-secrets-and-cluster-hardening.md): a Secret at rest,

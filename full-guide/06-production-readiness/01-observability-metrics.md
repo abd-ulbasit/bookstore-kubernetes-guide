@@ -9,8 +9,22 @@
 > `/metrics` and alerting on catalog's error rate.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 04 ch.01](../04-scheduling/01-scheduler-and-nodes.md): workloads are scheduled and running · [Part 05 ch.02](../05-security/02-pod-security.md): hardened and running, but is it *healthy*? · [Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md): probes vs metrics: liveness ≠ p95 latency
-**You'll know after this:** • distinguish metrics-server (resource metrics for HPA) from Prometheus (monitoring TSDB) · • read PromQL for RED, USE and the four golden signals · • deploy the Prometheus Operator and write ServiceMonitor + PrometheusRule resources · • interpret kube-state-metrics, node-exporter and application `/metrics` together · • alert on the Bookstore catalog's error rate via Alertmanager • lock `/metrics` to Prometheus and say what the endpoint reveals • send Prometheus samples to a backend that wants a password, then measure and price what you send
+
+**You'll know after this:**
+
+- distinguish metrics-server (resource metrics for HPA) from Prometheus
+  (monitoring TSDB)
+- read PromQL for RED, USE and the four golden signals
+- deploy the Prometheus Operator and write ServiceMonitor + PrometheusRule
+  resources
+- interpret kube-state-metrics, node-exporter and application `/metrics`
+  together
+- alert on the Bookstore catalog's error rate via Alertmanager
+- lock `/metrics` to Prometheus and say what the endpoint reveals
+- send Prometheus samples to a backend that wants a password, then measure and
+  price what you send
 
 <!-- tags: observability, prometheus, slo, day-2 -->
 

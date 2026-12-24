@@ -26,8 +26,18 @@ a lab cluster with a different name; the transcript header records the names
 it used.
 
 **Estimated time:** ~60 min read · ~120 min hands-on
+
 **Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): admission pipeline order this chapter writes into · [Part 05 ch.02](../05-security/02-pod-security.md): PSA-restricted baseline the webhook reinforces · [Part 05 ch.03](../05-security/03-supply-chain.md): Kyverno layer this chapter sits below
-**You'll know after this:** • describe the admission pipeline order (mutating → schema → validating → persist) · • author a MutatingWebhookConfiguration that injects PSA-restricted defaults · • configure failurePolicy / sideEffects / matchConditions / namespaceSelector safely · • avoid the own-namespace deadlock footgun in webhook scoping · • choose between webhooks and ValidatingAdmissionPolicy + CEL
+
+**You'll know after this:**
+
+- describe the admission pipeline order (mutating → schema → validating →
+  persist)
+- author a MutatingWebhookConfiguration that injects PSA-restricted defaults
+- configure failurePolicy / sideEffects / matchConditions / namespaceSelector
+  safely
+- avoid the own-namespace deadlock footgun in webhook scoping
+- choose between webhooks and ValidatingAdmissionPolicy + CEL
 
 <!-- tags: security, platform-engineering, psa-restricted, day-2 -->
 

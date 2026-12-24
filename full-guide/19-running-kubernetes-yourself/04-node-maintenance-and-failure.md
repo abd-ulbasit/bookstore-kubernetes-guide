@@ -8,6 +8,7 @@
 
 **Estimated time:** ~45 min read · ~25 min hands-on (the lab is scripted, and
 the recorded runner job took about 11 minutes)
+
 **Prerequisites:** [08.03, the troubleshooting playbook][c-08-03] (read its
 NotReady runbook first) · [06.05, reliability and disruptions][c-06-05]
 (PodDisruptionBudget design and the drain recipe) · [08.01, cluster

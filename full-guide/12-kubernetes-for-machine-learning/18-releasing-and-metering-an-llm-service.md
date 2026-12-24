@@ -7,6 +7,7 @@
 
 **Estimated time:** ~45 min read · ~25 min hands-on (the lab is scripted; the
 recorded run took about 18 minutes)
+
 **Prerequisites:** [Part 12 ch.13](13-operating-an-inference-engine.md): the
 engine's metrics and the one name that changed ·
 [Part 12 ch.15](15-inference-routing-and-multi-host-serving.md): the picker,

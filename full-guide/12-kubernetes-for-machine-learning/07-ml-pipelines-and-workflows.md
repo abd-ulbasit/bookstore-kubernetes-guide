@@ -28,8 +28,21 @@
 > [ch.06](06-model-serving-and-inference.md) so the loop is end-to-end real.
 
 **Estimated time:** ~60 min read · half-day hands-on
+
 **Prerequisites:** [Part 12 ch.04](04-distributed-training.md): training step the pipeline orchestrates · [Part 12 ch.06](06-model-serving-and-inference.md): serving step the pipeline promotes to · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): Argo CD contrasted with Argo Workflows
-**You'll know after this:** • author an Argo `WorkflowTemplate` with DAG, parameters, and artifact passing · • compare Argo Workflows / Kubeflow Pipelines / Tekton / Airflow / Prefect for ML · • wire Argo Events `EventSource` -> `Sensor` -> `Workflow` for drift-triggered retraining · • capture artifact + metadata lineage (dataset + code SHA + hyperparameters → model) · • schedule retraining via `CronWorkflow` and parameter sweeps via `withItems` / Katib · • give each pipeline step its own identity, narrowed to the verbs it uses
+
+**You'll know after this:**
+
+- author an Argo `WorkflowTemplate` with DAG, parameters, and artifact passing
+- compare Argo Workflows / Kubeflow Pipelines / Tekton / Airflow / Prefect for
+  ML
+- wire Argo Events `EventSource` -> `Sensor` -> `Workflow` for drift-triggered
+  retraining
+- capture artifact + metadata lineage (dataset + code SHA + hyperparameters →
+  model)
+- schedule retraining via `CronWorkflow` and parameter sweeps via `withItems` /
+  Katib
+- give each pipeline step its own identity, narrowed to the verbs it uses
 
 <!-- tags: ml, batch, argo-workflows, gitops, mlops -->
 

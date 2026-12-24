@@ -6,8 +6,18 @@
 > update strategy, and the namespace rule for an agent that needs host access.
 
 **Estimated time:** ~15 min read · ~30 min hands-on
+
 **Prerequisites:** [01.01](01-pods.md) for the security baseline every manifest here carries · [01.04](04-replicasets-and-deployments.md) for the controller contrast · [01.05](05-statefulsets.md) for the workload decision tree
-**You'll know after this:** • recognize the workloads that belong in a DaemonSet (CNI, log shippers, metrics agents) · • use `nodeSelector` and tolerations to choose the nodes an agent runs on · • add the narrowest toleration that reaches a tainted node · • place a node agent that needs host access in its own namespace, at the lowest Pod Security level that admits it · • choose between `RollingUpdate` and `OnDelete` for an agent
+
+**You'll know after this:**
+
+- recognize the workloads that belong in a DaemonSet (CNI, log shippers, metrics
+  agents)
+- use `nodeSelector` and tolerations to choose the nodes an agent runs on
+- add the narrowest toleration that reaches a tainted node
+- place a node agent that needs host access in its own namespace, at the lowest
+  Pod Security level that admits it
+- choose between `RollingUpdate` and `OnDelete` for an agent
 
 <!-- tags: core-objects, daemonsets, node-agents, tolerations, pod-security, exceptions -->
 

@@ -7,6 +7,7 @@
 > and maps the controls to four published references.
 
 **Estimated time:** ~30 min read · ~20 min hands-on (the lab is scripted)
+
 **Prerequisites:** [Part 05 ch.02](02-pod-security.md): the baseline's fields
 and the `restricted` level · [Part 05 ch.03](03-supply-chain.md): SBOMs, image
 scans and the Trivy ignore file · [Part 05 ch.01](01-authn-authz-rbac.md):

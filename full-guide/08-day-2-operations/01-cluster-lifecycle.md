@@ -14,9 +14,24 @@
 > release no longer serves.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
+
 **Lab tier:** A (kind, a multi-node kind cluster). Run this chapter's commands only against clusters you own.
+
 **Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): what apiserver, etcd and the scheduler do, and what an upgrade actually changes · [Part 00 ch.05](../00-foundations/05-node-components.md): kubelet and kube-proxy on each node · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): the kind cluster you'll "upgrade"
-**You'll know after this:** • compare kubeadm, managed (EKS/GKE/AKS), kind/k3d and Cluster API provisioning · • read the support window and a CVE advisory, then choose the patch target · • run a control-plane-then-nodes upgrade and respect the apiserver → controllers → kubelet order · • apply the version-skew policy (kubelet n-3, controllers n-1, kubectl ±1) safely · • audit deprecated APIs with a server dry-run and pluto/kubent before every upgrade · • drain a node under a PodDisruptionBudget and watch the budget refuse an eviction · • verify a release binary before it reaches a node
+
+**You'll know after this:**
+
+- compare kubeadm, managed (EKS/GKE/AKS), kind/k3d and Cluster API provisioning
+- read the support window and a CVE advisory, then choose the patch target
+- run a control-plane-then-nodes upgrade and respect the apiserver → controllers
+  → kubelet order
+- apply the version-skew policy (kubelet n-3, controllers n-1, kubectl ±1)
+  safely
+- audit deprecated APIs with a server dry-run and pluto/kubent before every
+  upgrade
+- drain a node under a PodDisruptionBudget and watch the budget refuse an
+  eviction
+- verify a release binary before it reaches a node
 
 <!-- tags: day-2, foundations, drift, cloud -->
 

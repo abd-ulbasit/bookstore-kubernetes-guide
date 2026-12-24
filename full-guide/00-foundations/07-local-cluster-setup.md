@@ -5,8 +5,20 @@
 > first Bookstore Pod from [ch.06](06-declarative-api-model.md) for real.
 
 **Estimated time:** ~15 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 00 ch.02](02-containers-and-images.md): container/image basics · [Part 00 ch.06](06-declarative-api-model.md): the manifest you'll apply
-**You'll know after this:** • install `kubectl` and bring up a local kind cluster whose default Pod Security level is `restricted` · • show that a namespace nobody labelled refuses a privileged Pod · • understand `kubeconfig`, contexts, and namespaces · • use the everyday `kubectl` verbs (get, describe, logs, apply, exec, port-forward) · • apply the Bookstore Pod and watch reconciliation move it · • prove a NetworkPolicy is enforced with a connection that is denied · • troubleshoot a Pod that fails to start on a real cluster
+
+**You'll know after this:**
+
+- install `kubectl` and bring up a local kind cluster whose default Pod Security
+  level is `restricted`
+- show that a namespace nobody labelled refuses a privileged Pod
+- understand `kubeconfig`, contexts, and namespaces
+- use the everyday `kubectl` verbs (get, describe, logs, apply, exec,
+  port-forward)
+- apply the Bookstore Pod and watch reconciliation move it
+- prove a NetworkPolicy is enforced with a connection that is denied
+- troubleshoot a Pod that fails to start on a real cluster
 
 <!-- tags: foundations, kubectl, kind, kubeconfig, local-cluster -->
 

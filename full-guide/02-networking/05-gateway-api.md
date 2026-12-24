@@ -8,8 +8,18 @@
 > routing as a Gateway + HTTPRoute alternative.
 
 **Estimated time:** ~15 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 02 ch.04](04-ingress.md): Ingress, the predecessor it replaces · [Part 02 ch.02](02-services.md): the backend Services HTTPRoutes target
-**You'll know after this:** • differentiate GatewayClass, Gateway, HTTPRoute, and ReferenceGrant roles · • explain why Gateway API supersedes Ingress (typed, multi-protocol, infra/app split) · • read Gateway and HTTPRoute status conditions to diagnose problems · • use listener `allowedRoutes` to decide which namespaces may attach routes, and `ReferenceGrant` to permit cross-namespace backends and certificates · • migrate an Ingress-based setup to Gateway + HTTPRoute
+
+**You'll know after this:**
+
+- differentiate GatewayClass, Gateway, HTTPRoute, and ReferenceGrant roles
+- explain why Gateway API supersedes Ingress (typed, multi-protocol, infra/app
+  split)
+- read Gateway and HTTPRoute status conditions to diagnose problems
+- use listener `allowedRoutes` to decide which namespaces may attach routes, and
+  `ReferenceGrant` to permit cross-namespace backends and certificates
+- migrate an Ingress-based setup to Gateway + HTTPRoute
 
 <!-- tags: networking, gateway-api, httproute, referencegrant, l7 -->
 

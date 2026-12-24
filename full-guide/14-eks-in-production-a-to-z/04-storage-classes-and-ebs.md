@@ -10,9 +10,18 @@
 > binding mode that keeps Pods and their volumes in the same AZ.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 14 ch.03](./03-eks-addon-management.md): EBS-CSI addon required first · [Part 10 ch.05](../10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md): kind→cloud storage transition · [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): StatefulSet binding semantics on EBS
 
-**You'll know after this:** • understand why gp2 (default) should be replaced with gp3 on day one: 20% cheaper, tunable IOPS, no burst-credit footgun · • encrypt every volume the default StorageClass provisions with a customer-managed KMS key · • use `WaitForFirstConsumer` to keep Pods and volumes in the same AZ · • design a snapshot lifecycle for production EBS volumes · • debug the AZ-local reality of EBS when a Pod can't reschedule across zones
+**You'll know after this:**
+
+- understand why gp2 (default) should be replaced with gp3 on day one: 20%
+  cheaper, tunable IOPS, no burst-credit footgun
+- encrypt every volume the default StorageClass provisions with a
+  customer-managed KMS key
+- use `WaitForFirstConsumer` to keep Pods and volumes in the same AZ
+- design a snapshot lifecycle for production EBS volumes
+- debug the AZ-local reality of EBS when a Pod can't reschedule across zones
 
 <!-- tags: storage, ebs-csi, eks, cloud, day-2 -->
 

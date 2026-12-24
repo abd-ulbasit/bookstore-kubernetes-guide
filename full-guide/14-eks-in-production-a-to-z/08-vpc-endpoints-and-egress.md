@@ -11,9 +11,18 @@
 > of traffic moved off NAT in a 3-AZ cluster.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 14 ch.06](./06-cost-guardrails.md): egress cost is the #1 surprise line · [Part 10 ch.04](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md): VPC + NAT topology the bookstore tree already has · [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md): bookstore VPC you'll add endpoints to
 
-**You'll know after this:** • understand NAT gateway pricing ($0.045/hr + $0.045/GB) and where it dominates the cluster bill · • configure gateway endpoints (free) for S3 and DynamoDB · • configure interface endpoints for ECR, STS, EC2, CloudWatch Logs, KMS and compute their per-cluster break-even · • design private subnets that skip NAT entirely for AWS-API traffic · • debug a Pod that suddenly can't pull from ECR after an endpoint policy change
+**You'll know after this:**
+
+- understand NAT gateway pricing ($0.045/hr + $0.045/GB) and where it dominates
+  the cluster bill
+- configure gateway endpoints (free) for S3 and DynamoDB
+- configure interface endpoints for ECR, STS, EC2, CloudWatch Logs, KMS and
+  compute their per-cluster break-even
+- design private subnets that skip NAT entirely for AWS-API traffic
+- debug a Pod that suddenly can't pull from ECR after an endpoint policy change
 
 <!-- tags: vpc-endpoints, cost, cloud, networking, finops -->
 

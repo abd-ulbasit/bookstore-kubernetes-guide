@@ -4,8 +4,16 @@
 > replicas, DNS failover, a real DR drill.
 
 **Estimated time:** ~60 min read · half-day hands-on
+
 **Prerequisites:** [Part 11 ch.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md): fleet/ApplicationSet baseline this chapter extends · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): DR drill framework · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenancy that multi-region inherits
-**You'll know after this:** • design a three-region active-active deployment with ApplicationSet propagation · • configure CloudNativePG cross-region replicas + failover semantics · • plan DNS-based regional failover with TTLs that hit RTO/RPO targets · • execute a real DR drill across regions and read the postmortem signals · • identify the data-gravity constraints that gate active-active
+
+**You'll know after this:**
+
+- design a three-region active-active deployment with ApplicationSet propagation
+- configure CloudNativePG cross-region replicas + failover semantics
+- plan DNS-based regional failover with TTLs that hit RTO/RPO targets
+- execute a real DR drill across regions and read the postmortem signals
+- identify the data-gravity constraints that gate active-active
 
 <!-- tags: bookstore-v2, multi-region, multi-cluster, cnpg, dr, day-2 -->
 

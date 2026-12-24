@@ -15,6 +15,7 @@
 > (contrasted with the Part 07 ch.05 Argo Rollouts replica-ratio canary).
 
 **Estimated time:** ~60 min read · ~120 min hands-on
+
 **Lab tier:** A (kind), on Kubernetes 1.37. Run it only against a cluster you
 own. The first recording does not install Istio; the setup note in the
 hands-on says which steps are cited instead of captured. A second, later
@@ -25,8 +26,17 @@ Actions runner (the lab host was full). It installs Istio ambient 1.32.1 with
 (section 2b). This is a heavy lab: the script asks for about 2 GiB of free
 memory. STRICT mTLS, the waypoint, authorization and the canary stay
 cited, not captured.
+
 **Prerequisites:** [Part 02 ch.06](../02-networking/06-network-policies.md): L3/L4 segmentation the mesh complements at L7 · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): workload-identity gap mTLS fills · [Part 02 ch.05](../02-networking/05-gateway-api.md): Gateway API the mesh interoperates with
-**You'll know after this:** • compare sidecar / Istio ambient / Linkerd data-plane models · • turn on strict mTLS for a namespace and verify the cryptographic identity · • run a mesh-layer canary and contrast it with an Argo Rollouts replica-ratio canary · • avoid the sidecar-injection-vs-PSA-restricted footgun · • justify when NOT to adopt a mesh
+
+**You'll know after this:**
+
+- compare sidecar / Istio ambient / Linkerd data-plane models
+- turn on strict mTLS for a namespace and verify the cryptographic identity
+- run a mesh-layer canary and contrast it with an Argo Rollouts replica-ratio
+  canary
+- avoid the sidecar-injection-vs-PSA-restricted footgun
+- justify when NOT to adopt a mesh
 
 <!-- tags: networking, security, istio, platform-engineering -->
 

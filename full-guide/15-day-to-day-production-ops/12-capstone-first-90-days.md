@@ -15,9 +15,21 @@
 > Bookstore Platform v2 codebase.
 
 **Estimated time:** ~60 min read · ~half-day hands-on
+
 **Prerequisites:** [Part 15 ch.01-11](./01-pr-to-production-lifecycle.md): the eleven disciplines this chapter synthesizes · [Part 14 ch.17](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md): Part 14's parallel 90-day runbook for platform ops · [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md): the platform whose application-change discipline you now own
 
-**You'll know after this:** • synthesize Parts 15.01-15.11 into one structured 90-day plan instead of eleven isolated disciplines · • drive the bridge from "the system works today" to "WE own the system" across three 30-day phases (Inherit + Stabilize → Own + Improve → Mature + Optimize) · • map each phase checklist item to the Part 14 + Part 15 chapter that teaches it, against the actual Bookstore Platform v2 codebase · • measure ownership maturity via concrete artefacts (first solo deploy, first solo postmortem, first solo rollback drill, first cost-review chair) · • design the team's 90-day plan as a clone-able document instead of tribal knowledge
+**You'll know after this:**
+
+- synthesize Parts 15.01-15.11 into one structured 90-day plan instead of eleven
+  isolated disciplines
+- drive the bridge from "the system works today" to "WE own the system" across
+  three 30-day phases (Inherit + Stabilize → Own + Improve → Mature + Optimize)
+- map each phase checklist item to the Part 14 + Part 15 chapter that teaches
+  it, against the actual Bookstore Platform v2 codebase
+- measure ownership maturity via concrete artefacts (first solo deploy, first
+  solo postmortem, first solo rollback drill, first cost-review chair)
+- design the team's 90-day plan as a clone-able document instead of tribal
+  knowledge
 
 <!-- tags: day-2, on-call, postmortem, platform-engineering, pr-workflow -->
 

@@ -14,8 +14,19 @@
 > module versions, and reading what a plan costs.
 
 **Estimated time:** ~45 min read · ~140 min hands-on
+
 **Prerequisites:** [Part 10 ch.01](01-managed-kubernetes-model.md): managed-cluster model this chapter provisions · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): GitOps pattern extended here to clusters themselves
-**You'll know after this:** • choose between provider CLIs, Terraform, and Cluster API for a given scenario · • author a Terraform module that creates an EKS/GKE/AKS cluster + node pool with remote state · • configure managed node-group rolling upgrades safely · • model "clusters as Kubernetes objects" via Cluster API + clusterctl · • tear down a cloud cluster cleanly and confirm nothing is left billing · • split Terraform state by blast radius, pin and promote module versions, and read what a plan costs
+
+**You'll know after this:**
+
+- choose between provider CLIs, Terraform, and Cluster API for a given scenario
+- author a Terraform module that creates an EKS/GKE/AKS cluster + node pool with
+  remote state
+- configure managed node-group rolling upgrades safely
+- model "clusters as Kubernetes objects" via Cluster API + clusterctl
+- tear down a cloud cluster cleanly and confirm nothing is left billing
+- split Terraform state by blast radius, pin and promote module versions, and
+  read what a plan costs
 
 <!-- tags: cloud, terraform, gitops, day-2, eks, aks -->
 

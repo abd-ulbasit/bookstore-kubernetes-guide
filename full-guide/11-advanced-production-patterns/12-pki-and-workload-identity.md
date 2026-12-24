@@ -8,6 +8,7 @@
 
 **Estimated time:** ~40 min read · ~20 min hands-on (the script takes about 19
 min on the runner, about 16 of them waiting for one kubelet refresh)
+
 **Prerequisites:** [Part 05 ch.01](../05-security/01-authn-authz-rbac.md):
 RBAC and ServiceAccounts · [Part 05 ch.02](../05-security/02-pod-security.md):
 the baseline · [Part 05 ch.03](../05-security/03-supply-chain.md): pinned

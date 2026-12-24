@@ -8,6 +8,7 @@
 > not, the chapter says so.
 
 **Estimated time:** ~30 min read · ~60 min hands-on (the lab is scripted)
+
 **Prerequisites:** [Part 05 ch.00](00-the-attackers-view.md) recon from a
 Pod · [ch.01](01-authn-authz-rbac.md) RBAC escalation ·
 [ch.02](02-pod-security.md) escapes and `restricted` ·
@@ -15,11 +16,16 @@ Pod · [ch.01](01-authn-authz-rbac.md) RBAC escalation ·
 [ch.04](04-secrets-and-cluster-hardening.md) Secrets in etcd ·
 [ch.07](07-admission-control-and-policy-as-code.md) admission ·
 [Part 02 ch.06](../02-networking/06-network-policies.md) NetworkPolicy
-**You'll know after this:** • walk a kill chain from a foothold to the
-database and name the control that closes each link • show which links a
-control closes, and which the cluster's network does not close • produce an
-evidence pack of kube-bench output, admission denials and API results • say
-which evidence this chapter did not produce, and why
+
+**You'll know after this:**
+
+- walk a kill chain from a foothold to the database and name the control that
+  closes each link
+- show which links a control closes, and which the cluster's network does not
+  close
+- produce an evidence pack of kube-bench output, admission denials and API
+  results
+- say which evidence this chapter did not produce, and why
 
 <!-- tags: security, capstone, rbac, pod-security, admission, network-policy -->
 

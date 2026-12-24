@@ -5,8 +5,22 @@
 > and how the control plane is made highly available.
 
 **Estimated time:** ~30 min read · ~25 min hands-on (after ch.07; the watch lab is about 10 of those, 100 seconds of it deliberate waits)
+
 **Prerequisites:** [Part 00 ch.03](03-architecture-overview.md): what the control plane is at a glance. For the hands-on, a kind cluster from [ch.07](07-local-cluster-setup.md), plus `curl` and `jq` for the watch section.
-**You'll know after this:** • describe the API server request pipeline (auth, admission, validation, storage) · • explain why etcd is the single source of truth and what its quorum requires · • read a Secret's value back out of etcd and say why that matters · • articulate what the scheduler and controllers actually decide · • understand how the control plane is made highly available (replicated API servers, etcd quorum, leader election) · • predict failure modes when a control-plane component goes down · • read a list, a watch and a continue token on the wire and say what 410 Gone means for a client · • say which reads can be stale and what a controller may rely on
+
+**You'll know after this:**
+
+- describe the API server request pipeline (auth, admission, validation,
+  storage)
+- explain why etcd is the single source of truth and what its quorum requires
+- read a Secret's value back out of etcd and say why that matters
+- articulate what the scheduler and controllers actually decide
+- understand how the control plane is made highly available (replicated API
+  servers, etcd quorum, leader election)
+- predict failure modes when a control-plane component goes down
+- read a list, a watch and a continue token on the wire and say what 410 Gone
+  means for a client
+- say which reads can be stale and what a controller may rely on
 
 <!-- tags: foundations, control-plane, api-server, etcd, scheduler, ha -->
 

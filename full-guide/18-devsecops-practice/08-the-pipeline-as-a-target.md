@@ -12,6 +12,7 @@
 
 **Estimated time:** ~40 min read · ~15 min hands-on (the lab job ran 23 s; the
 quoted runner-side run took about four minutes)
+
 **Tier:** A, with `cluster=none`. The lab builds no cluster and creates no
 namespace. The transcript header still reads "a kind cluster of 0 nodes". Read
 that as a leftover from the Tier A header: this run built no cluster. Run the

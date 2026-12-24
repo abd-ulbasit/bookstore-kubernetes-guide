@@ -12,9 +12,21 @@
 > canary-as-cohort, and the rollback-to-last-known-good runbook.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 07 ch.05](../07-delivery/05-progressive-delivery.md): Rollouts mechanics this chapter productionizes · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): SLOs that define the gate · [Part 15 ch.04](./04-multi-environment-promotion.md): promotion path the canary lives on
 
-**You'll know after this:** • configure an Argo Rollouts canary gated by an `AnalysisTemplate` over real Prometheus SLO metrics (success-rate, p99 latency, saturation) · • implement auto-promote on green / auto-rollback on red without human intervention · • choose blue-green for stateful workloads where rolling traffic shift would split writes · • design manual pause/resume as a deliberate intervention surface, not a workaround · • debug the production footguns dev-cluster demos hide ("canary succeeded but long-tail user broke", canary-as-percentage vs canary-as-cohort)
+**You'll know after this:**
+
+- configure an Argo Rollouts canary gated by an `AnalysisTemplate` over real
+  Prometheus SLO metrics (success-rate, p99 latency, saturation)
+- implement auto-promote on green / auto-rollback on red without human
+  intervention
+- choose blue-green for stateful workloads where rolling traffic shift would
+  split writes
+- design manual pause/resume as a deliberate intervention surface, not a
+  workaround
+- debug the production footguns dev-cluster demos hide ("canary succeeded but
+  long-tail user broke", canary-as-percentage vs canary-as-cohort)
 
 <!-- tags: argo-rollouts, slo, day-2, observability, gitops -->
 

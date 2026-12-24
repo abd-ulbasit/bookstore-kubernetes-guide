@@ -6,8 +6,18 @@
 > by making the catalog Pod self-diagnosing and shutdown-safe.
 
 **Estimated time:** ~15 min read · ~30 min hands-on
+
 **Prerequisites:** [Part 01 ch.01](01-pods.md): Pod phases and conditions, and the `bookstore` namespace from [01.01 step 1](01-pods.md#restricted-namespace)
-**You'll know after this:** • choose between liveness, readiness, and startup probes for a service · • configure all four probe handlers (httpGet, tcpSocket, exec, grpc) and tune timing parameters · • implement `preStop` hooks and respect `terminationGracePeriodSeconds` · • write a graceful-shutdown handler that drains connections before SIGKILL · • debug a Pod that fails or flaps on its probes · • say what unauthenticated probe endpoints expose, and how to limit it
+
+**You'll know after this:**
+
+- choose between liveness, readiness, and startup probes for a service
+- configure all four probe handlers (httpGet, tcpSocket, exec, grpc) and tune
+  timing parameters
+- implement `preStop` hooks and respect `terminationGracePeriodSeconds`
+- write a graceful-shutdown handler that drains connections before SIGKILL
+- debug a Pod that fails or flaps on its probes
+- say what unauthenticated probe endpoints expose, and how to limit it
 
 <!-- tags: core-objects, probes, liveness, readiness, lifecycle, graceful-shutdown -->
 

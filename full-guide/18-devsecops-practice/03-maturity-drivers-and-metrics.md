@@ -8,8 +8,10 @@
 
 **Estimated time:** ~40 min read · ~25 min hands-on (the lab is scripted and
 takes about 17 min on a 4-core laptop)
+
 **Lab tier:** A, on a kind cluster you own. Part 1 of the lab needs no
 cluster, and nothing in it reaches a cloud account.
+
 **Prerequisites:**
 [05.09](../05-security/09-running-security-on-a-platform-team.md): the
 registry and its expiry ·

@@ -35,8 +35,21 @@
 > platform maturity model, and covers the platform as a product.
 
 **Estimated time:** ~90 min read · half-day hands-on
+
 **Prerequisites:** [Part 11 ch.02](02-operator-development.md): operator pattern Crossplane composes with · [Part 11 ch.06](06-multi-cluster-and-fleet.md): ApplicationSet delivery for the paved road · [Part 05 ch.07](../05-security/07-admission-control-and-policy-as-code.md): Kyverno guardrails inside the paved road
-**You'll know after this:** • articulate the "platform as a product" thesis and the golden-path mental model · • author a Crossplane XRD + Composition + Claim that provisions a guarded namespace · • compare Crossplane / Backstage / Score and where each fits the IDP stack · • measure platform success via DORA / adoption / cognitive-load metrics · • decide build-vs-buy between Backstage and commercial IDPs · • compute the four DORA metrics from Git, and from an Argo CD Application's history and health · • compute a golden-path adoption ratio from Kyverno policy reports, and say what a label count cannot show
+
+**You'll know after this:**
+
+- articulate the "platform as a product" thesis and the golden-path mental model
+- author a Crossplane XRD + Composition + Claim that provisions a guarded
+  namespace
+- compare Crossplane / Backstage / Score and where each fits the IDP stack
+- measure platform success via DORA / adoption / cognitive-load metrics
+- decide build-vs-buy between Backstage and commercial IDPs
+- compute the four DORA metrics from Git, and from an Argo CD Application's
+  history and health
+- compute a golden-path adoption ratio from Kyverno policy reports, and say what
+  a label count cannot show
 
 **Tier A (kind).** The hands-on runs on a disposable kind cluster that you
 own. Step 1 installs cluster-scoped controllers, so do not run it on a shared

@@ -8,8 +8,18 @@
 > the Bookstore namespace down to exactly its required edges.
 
 **Estimated time:** ~15 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 02 ch.01](01-networking-model.md): the default-allow fabric being locked down · [Part 02 ch.02](02-services.md): the flows you must whitelist
-**You'll know after this:** • explain default-allow and how NetworkPolicy flips it to default-deny · • write rules using `podSelector`, `namespaceSelector`, and `ipBlock` · • configure egress rules that include DNS without breaking name resolution · • know that NetworkPolicy is enforced only if the CNI supports it · • lock the Bookstore namespace down to its exact required edges · • say which layer decides when a ClusterNetworkPolicy and a NetworkPolicy disagree
+
+**You'll know after this:**
+
+- explain default-allow and how NetworkPolicy flips it to default-deny
+- write rules using `podSelector`, `namespaceSelector`, and `ipBlock`
+- configure egress rules that include DNS without breaking name resolution
+- know that NetworkPolicy is enforced only if the CNI supports it
+- lock the Bookstore namespace down to its exact required edges
+- say which layer decides when a ClusterNetworkPolicy and a NetworkPolicy
+  disagree
 
 <!-- tags: networking, security, network-policies, default-deny, egress -->
 

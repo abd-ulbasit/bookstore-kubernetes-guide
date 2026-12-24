@@ -10,6 +10,7 @@
 
 **Estimated time:** ~65 min read · ~50 min lab (scripted, shared mode) · ~30 min
 more for the engines (full mode)
+
 **Prerequisites:** [Part 05 ch.01](01-authn-authz-rbac.md): RBAC decides who may
 ask for a change · [Part 05 ch.02](02-pod-security.md): Pod Security Admission
 and the `restricted` level · [Part 05 ch.03](03-supply-chain.md): image digests

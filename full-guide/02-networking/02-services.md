@@ -9,16 +9,21 @@
 > ServiceCIDR, and `trafficDistribution`, on a cluster of its own.
 
 **Estimated time:** ~15 min read · ~50 min hands-on
+
 **Prerequisites:** [Part 02 ch.01](01-networking-model.md): the IP-per-Pod fabric · [Part 01 ch.04](../01-core-workloads/04-replicasets-and-deployments.md): the Pods Services front
-**You'll know after this:** • choose between ClusterIP, NodePort,
-LoadBalancer, and ExternalName · • read EndpointSlices and explain how
-kube-proxy programs DNAT (iptables / nftables / eBPF) · • configure a headless
-Service for direct Pod IPs · • use `sessionAffinity` and
-`externalTrafficPolicy` correctly · • wire every Bookstore tier behind a
-stable ClusterIP · • size Pod and Service ranges and check two clusters for
-overlap · • give a Service both IP families, and extend its range with a
-ServiceCIDR · • choose between `internalTrafficPolicy` and
-`trafficDistribution`, and read the EndpointSlice hints
+
+**You'll know after this:**
+
+- choose between ClusterIP, NodePort, LoadBalancer, and ExternalName
+- read EndpointSlices and explain how kube-proxy programs DNAT (iptables /
+  nftables / eBPF)
+- configure a headless Service for direct Pod IPs
+- use `sessionAffinity` and `externalTrafficPolicy` correctly
+- wire every Bookstore tier behind a stable ClusterIP
+- size Pod and Service ranges and check two clusters for overlap
+- give a Service both IP families, and extend its range with a ServiceCIDR
+- choose between `internalTrafficPolicy` and `trafficDistribution`, and read the
+  EndpointSlice hints
 
 <!-- tags: networking, services, clusterip, endpointslices, kube-proxy, dual-stack, servicecidr, trafficdistribution -->
 

@@ -10,8 +10,19 @@
 > "**CI builds, CD deploys, Git is the trigger.**"
 
 **Estimated time:** ~40 min read · ~125 min hands-on
+
 **Prerequisites:** [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline): the baseline the DAST stage runs under · [Part 05 ch.03](../05-security/03-supply-chain.md): scan, sign, verify; CI is where these get enforced · [Part 07 ch.02](02-packaging-kustomize.md): the overlays CI bumps digests in · [Part 00 ch.02](../00-foundations/02-containers-and-images.md): tags vs immutable digests · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): kind and `kind load`
-**You'll know after this:** • split CI (proves the artifact good) from CD (makes the cluster match Git) · • run the ten pipeline stages in order and say what each one catches and misses · • prove a scanner can still fail, so a clean result means something · • sign an image keyless, with the SBOM and provenance attached to its digest · • protect the pipeline itself: pinned actions, scoped tokens, a workflow linter · • bump kustomize overlay digests from a workflow and let Argo CD deploy them · • wire a local registry into a kind node and time an edit with and without file sync
+
+**You'll know after this:**
+
+- split CI (proves the artifact good) from CD (makes the cluster match Git)
+- run the ten pipeline stages in order and say what each one catches and misses
+- prove a scanner can still fail, so a clean result means something
+- sign an image keyless, with the SBOM and provenance attached to its digest
+- protect the pipeline itself: pinned actions, scoped tokens, a workflow linter
+- bump kustomize overlay digests from a workflow and let Argo CD deploy them
+- wire a local registry into a kind node and time an edit with and without file
+  sync
 
 <!-- tags: ci-cd, gitops, supply-chain, platform-engineering, security, devsecops -->
 

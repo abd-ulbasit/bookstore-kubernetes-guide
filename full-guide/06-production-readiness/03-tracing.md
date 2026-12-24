@@ -14,8 +14,24 @@
 > Collector in two tiers, so that tail sampling sees whole traces.
 
 **Estimated time:** ~30 min read · ~100 min hands-on
+
 **Prerequisites:** [Part 06 ch.01](01-observability-metrics.md), metrics give p95, traces say *where* time went · [Part 06 ch.02](02-logging.md), trace IDs are the join key to logs · [Part 02 ch.02](../02-networking/02-services.md), the cross-service calls being traced · [Part 02 ch.06](../02-networking/06-network-policies.md), the policies in step 3
-**You'll know after this:** • explain traces, spans and W3C `traceparent` context propagation · • choose head sampling vs tail sampling for a given traffic shape · • deploy the OpenTelemetry Collector with receivers, processors and exporters · • keep personal data and tokens out of span attributes, and name the control that drops them · • correlate trace → log → metric via exemplars in Grafana / Tempo · • follow one Bookstore checkout across four services in a flamegraph · • take a CPU and heap profile of a Go service, read it with `go tool pprof`, and say what pull-mode profiling adds · • run the Collector in two tiers, and say why tail sampling needs trace-ID routing (step 9a) · • say where each millisecond of one request went, from curl and from its spans (step 10)
+
+**You'll know after this:**
+
+- explain traces, spans and W3C `traceparent` context propagation
+- choose head sampling vs tail sampling for a given traffic shape
+- deploy the OpenTelemetry Collector with receivers, processors and exporters
+- keep personal data and tokens out of span attributes, and name the control
+  that drops them
+- correlate trace → log → metric via exemplars in Grafana / Tempo
+- follow one Bookstore checkout across four services in a flamegraph
+- take a CPU and heap profile of a Go service, read it with `go tool pprof`, and
+  say what pull-mode profiling adds
+- run the Collector in two tiers, and say why tail sampling needs trace-ID
+  routing (step 9a)
+- say where each millisecond of one request went, from curl and from its spans
+  (step 10)
 
 <!-- tags: observability, opentelemetry, day-2, security, profiling, collector, latency -->
 

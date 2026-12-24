@@ -5,8 +5,18 @@
 > chapters get us there.
 
 **Estimated time:** ~30 min read · ~20 min hands-on on one kind cluster
+
 **Prerequisites:** [Part 09 ch.01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md): v1 Bookstore this chapter contrasts v2 with · [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): platform-engineering frame v2 lives in
-**You'll know after this:** • name the seven dimensions (tenancy, region, identity, delivery, data, ML, day-2) where v2 leaves v1 · • articulate why v2 is structurally a different artifact, not "v1 with more features" · • map each Part 13 chapter onto a v2 dimension · • describe the bookstore-platform-v2 directory layout · • justify when v1's small-on-purpose shape is the right choice
+
+**You'll know after this:**
+
+- name the seven dimensions (tenancy, region, identity, delivery, data, ML,
+  day-2) where v2 leaves v1
+- articulate why v2 is structurally a different artifact, not "v1 with more
+  features"
+- map each Part 13 chapter onto a v2 dimension
+- describe the bookstore-platform-v2 directory layout
+- justify when v1's small-on-purpose shape is the right choice
 
 <!-- tags: bookstore-v2, mental-model, capstone, platform-engineering -->
 

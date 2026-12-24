@@ -8,9 +8,18 @@
 > purpose, so an upgrade does not overwrite a hand edit by surprise.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 14 ch.02](./02-eks-cluster-lifecycle.md): addon upgrade is the second leg of the upgrade dance · [Part 10 ch.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md): the EKS module that already manages the four addons · [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md): the IRSA + bookstore-platform terraform context
 
-**You'll know after this:** • identify the four cluster-critical addons (vpc-cni, kube-proxy, CoreDNS, EBS-CSI) and why each must boot before workloads · • configure `before_compute = true` and say what it does and does not order · • choose between EKS-managed vs self-managed addons for each one · • wire IRSA for addons that need cloud credentials (EBS-CSI, vpc-cni) · • set `resolve_conflicts_on_update` correctly so upgrades don't clobber operator-applied patches
+**You'll know after this:**
+
+- identify the four cluster-critical addons (vpc-cni, kube-proxy, CoreDNS,
+  EBS-CSI) and why each must boot before workloads
+- configure `before_compute = true` and say what it does and does not order
+- choose between EKS-managed vs self-managed addons for each one
+- wire IRSA for addons that need cloud credentials (EBS-CSI, vpc-cni)
+- set `resolve_conflicts_on_update` correctly so upgrades don't clobber
+  operator-applied patches
 
 <!-- tags: eks, terraform, cloud, platform-engineering, irsa -->
 

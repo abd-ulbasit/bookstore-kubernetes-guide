@@ -4,14 +4,19 @@
 > workload + an idempotent payments-worker + signed webhook verification.
 
 **Estimated time:** ~90 min read · half-day hands-on
+
 **Prerequisites:** [Part 09 ch.01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md): v1 Bookstore (incl. its payment flow) this chapter rebuilds · [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): stateful patterns for Kafka topics · [Part 11 ch.05](../11-advanced-production-patterns/05-secrets-at-scale.md): Vault-issued Stripe API keys
-**You'll know after this:** • author the transactional outbox pattern in
-Postgres, publishing to Kafka · • give each payments workload its own Kafka
-identity and topic ACLs · • build an idempotent payments-worker that survives
-a crash mid-charge and a replay · • say what `acks=1`, `acks=all` and
-`min.insync.replicas` each promise, and what a replayed consumer group does ·
-• verify Stripe webhook signatures before the body is parsed · • name what must
-never reach a log or an event
+
+**You'll know after this:**
+
+- author the transactional outbox pattern in Postgres, publishing to Kafka
+- give each payments workload its own Kafka identity and topic ACLs
+- build an idempotent payments-worker that survives a crash mid-charge and a
+  replay
+- say what `acks=1`, `acks=all` and `min.insync.replicas` each promise, and what
+  a replayed consumer group does
+- verify Stripe webhook signatures before the body is parsed
+- name what must never reach a log or an event
 
 <!-- tags: bookstore-v2, stateful, kafka, debezium, security -->
 

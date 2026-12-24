@@ -6,6 +6,7 @@
 
 **Estimated time:** ~45 min read · ~30 min hands-on (the lab is scripted,
 about 5 minutes on a runner)
+
 **Prerequisites:** [10.02][r02] for module layout and state ·
 [10.07 Part 2][r07-p2] and [Part 3][r07-p3] for tflint and the mock provider ·
 [00.07][r00-07] for the local kind cluster

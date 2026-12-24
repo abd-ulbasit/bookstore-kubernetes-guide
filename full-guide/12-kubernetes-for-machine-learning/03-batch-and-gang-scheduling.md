@@ -20,9 +20,20 @@
 > [`examples/ml-submit/`](../examples/ml-submit/).
 
 **Estimated time:** ~45 min read · ~145 min hands-on
+
 **Lab tier:** A (kind). The GPU path is cited upstream and not run.
+
 **Prerequisites:** [Part 01 ch.07](../01-core-workloads/07-jobs-and-cronjobs.md): Job primitive this chapter wraps for gang scheduling · [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md): priority/preemption Kueue extends · [Part 12 ch.02](02-gpus-and-accelerators.md): GPU quota Kueue partitions
-**You'll know after this:** • explain why the default scheduler deadlocks multi-worker training · • install JobSet + Kueue (pinned Helm) into their own namespaces · • author a Kueue ResourceFlavor / ClusterQueue / LocalQueue with GPU quota · • run a 2-worker training Job admitted through Kueue's `suspend`-based gate · • choose between Kueue and Volcano for a given multi-tenant scheduler profile · • read why a queued job waits with a tested `why` command, and submit through a path that stamps the queue, priority and baseline
+
+**You'll know after this:**
+
+- explain why the default scheduler deadlocks multi-worker training
+- install JobSet + Kueue (pinned Helm) into their own namespaces
+- author a Kueue ResourceFlavor / ClusterQueue / LocalQueue with GPU quota
+- run a 2-worker training Job admitted through Kueue's `suspend`-based gate
+- choose between Kueue and Volcano for a given multi-tenant scheduler profile
+- read why a queued job waits with a tested `why` command, and submit through a
+  path that stamps the queue, priority and baseline
 
 <!-- tags: ml, batch, scheduling, kueue, jobset, multi-tenancy -->
 

@@ -9,9 +9,20 @@
 > clusters for the multi-version-skip case.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 14 ch.01](./01-terraform-state-in-production.md): remote state required before a version bump · [Part 08 ch.01](../08-day-2-operations/01-cluster-lifecycle.md): kind cluster upgrade dance you'll now adapt for EKS · [Part 10 ch.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md): the bookstore EKS module you'll upgrade
 
-**You'll know after this:** • understand the 14-month standard vs 12-month extended-support windows and the $0.50/cluster-hour surcharge · • execute the three-plane upgrade (control plane, then nodes and add-ons) in the order the tree enforces · • run `kubent` to hunt deprecated APIs before the upgrade · • choose between in-place version bumps and blue-green clusters for multi-version skips · • rehearse the EKS upgrade against the Bookstore Platform tree before a version deadline
+**You'll know after this:**
+
+- understand the 14-month standard vs 12-month extended-support windows and the
+  $0.50/cluster-hour surcharge
+- execute the three-plane upgrade (control plane, then nodes and add-ons) in the
+  order the tree enforces
+- run `kubent` to hunt deprecated APIs before the upgrade
+- choose between in-place version bumps and blue-green clusters for
+  multi-version skips
+- rehearse the EKS upgrade against the Bookstore Platform tree before a version
+  deadline
 
 <!-- tags: eks, terraform, cloud, day-2, platform-engineering -->
 

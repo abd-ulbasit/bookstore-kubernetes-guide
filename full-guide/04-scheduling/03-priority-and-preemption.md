@@ -10,8 +10,20 @@
 > a quota that stops a tenant from choosing the top classes.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 04 ch.01](01-scheduler-and-nodes.md): the scheduling cycle that runs preemption · [Part 04 ch.02](02-affinity-taints-topology.md): placement constraints that interact with preemption
-**You'll know after this:** • design a PriorityClass ladder and understand `preemptionPolicy` · • trace the preemption flow (victim selection, graceful deletion, nominated node) · • distinguish preemption from node-pressure eviction, API-initiated eviction, and `kubectl drain` · • use `cordon` / `drain` / `uncordon` correctly during node maintenance · • give the Bookstore a priority ladder so the data tier outranks APIs which outrank batch • stop a tenant from taking a high class with a ResourceQuota
+
+**You'll know after this:**
+
+- design a PriorityClass ladder and understand `preemptionPolicy`
+- trace the preemption flow (victim selection, graceful deletion, nominated
+  node)
+- distinguish preemption from node-pressure eviction, API-initiated eviction,
+  and `kubectl drain`
+- use `cordon` / `drain` / `uncordon` correctly during node maintenance
+- give the Bookstore a priority ladder so the data tier outranks APIs which
+  outrank batch
+- stop a tenant from taking a high class with a ResourceQuota
 
 <!-- tags: scheduling, priority-classes, preemption, eviction, drain, pdb -->
 

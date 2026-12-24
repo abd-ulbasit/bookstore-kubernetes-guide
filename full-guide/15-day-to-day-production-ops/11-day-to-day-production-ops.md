@@ -16,7 +16,9 @@
 
 **Estimated time:** ~30 min read · ~90 min hands-on (the scripted kind lab
 in 6a to 6o runs in about 5.5 minutes)
+
 **Prerequisites:** [Part 15 ch.10](./10-incident-response-and-on-call.md): the reactive side this chapter complements with the proactive side · [Part 14 ch.06](../14-eks-in-production-a-to-z/06-cost-guardrails.md): cost-review inputs · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): proactive ops framing · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): RBAC roles and bindings, which the remediation identities are made of · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a kind cluster
+
 **Lab tier:** steps 0 to 6 describe AWS, Slack, PagerDuty and a production
 cluster, and are illustrative: nothing in them ran. Steps 6a to 6o, in the
 section "Alert-driven remediation with guard rails", are tier A: they run on
@@ -45,7 +47,23 @@ recording is run 7, with 17 checks passed and 0 failed. After a second review,
 run 7 added one assertion: the webhook check also requires that Alertmanager's
 failed-request counter is 0.
 
-**You'll know after this:** • run the weekly/monthly/quarterly ops cadence (Monday cost review, biweekly capacity review, weekly on-call review, monthly postmortem review) · • make scaling decisions intentionally: when to add a NodePool, when to bump the system-node-group, when (mostly never) to add Cluster Autoscaler alongside Karpenter · • execute the 90-day check-in "do we still have the right cluster shape" · • avoid the three production traps (no one owns ops, "we'll automate that later", ops-time-vs-feature-time imbalance) · • measure team ops maturity via a small ratio dashboard (ops-time%, hotfix-PR-count, missed-postmortem-count) · • keep security controls from expiring quietly (exception renewals, access review, digest patch review) · • start a remediation Job from an Alertmanager webhook, with a dry-run, a rate limit, an approval, a kill switch and an audit record · • count toil from alert history instead of self-report
+**You'll know after this:**
+
+- run the weekly/monthly/quarterly ops cadence (Monday cost review, biweekly
+  capacity review, weekly on-call review, monthly postmortem review)
+- make scaling decisions intentionally: when to add a NodePool, when to bump the
+  system-node-group, when (mostly never) to add Cluster Autoscaler alongside
+  Karpenter
+- execute the 90-day check-in "do we still have the right cluster shape"
+- avoid the three production traps (no one owns ops, "we'll automate that
+  later", ops-time-vs-feature-time imbalance)
+- measure team ops maturity via a small ratio dashboard (ops-time%,
+  hotfix-PR-count, missed-postmortem-count)
+- keep security controls from expiring quietly (exception renewals, access
+  review, digest patch review)
+- start a remediation Job from an Alertmanager webhook, with a dry-run, a rate
+  limit, an approval, a kill switch and an audit record
+- count toil from alert history instead of self-report
 
 <!-- tags: day-2, finops, on-call, autoscaling, platform-engineering -->
 

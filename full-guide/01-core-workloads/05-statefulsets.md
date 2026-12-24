@@ -7,8 +7,19 @@
 > Bookstore.
 
 **Estimated time:** ~15 min read · ~60 min hands-on
+
 **Prerequisites:** [01.04](04-replicasets-and-deployments.md): the contrast with stateless workloads · [01.01](01-pods.md): Pod identity and the security baseline
-**You'll know after this:** • explain why some Pods need stable identity (name, DNS, volume) · • configure the headless Service required by every StatefulSet · • use `volumeClaimTemplates` to give each replica its own PVC · • choose between `OrderedReady` and `Parallel` pod-management policies · • decide when a StatefulSet is the right answer vs. a Deployment · • keep a database's writable paths to its data and a few emptyDirs under a read-only root · • say which data outlives a Pod, a StatefulSet or a claim
+
+**You'll know after this:**
+
+- explain why some Pods need stable identity (name, DNS, volume)
+- configure the headless Service required by every StatefulSet
+- use `volumeClaimTemplates` to give each replica its own PVC
+- choose between `OrderedReady` and `Parallel` pod-management policies
+- decide when a StatefulSet is the right answer vs. a Deployment
+- keep a database's writable paths to its data and a few emptyDirs under a
+  read-only root
+- say which data outlives a Pod, a StatefulSet or a claim
 
 <!-- tags: core-objects, statefulsets, stateful, headless-service, volumeclaimtemplates -->
 

@@ -15,8 +15,18 @@
 > scoped install.
 
 **Estimated time:** ~45 min read · ~120 min hands-on
+
 **Prerequisites:** [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md): PDBs + SLOs this chapter exercises · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): metrics that prove steady-state · [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md): CI/CD gate this chapter plugs chaos into
-**You'll know after this:** • articulate the steady-state hypothesis → bounded blast-radius → inject → observe → abort/learn loop · • author Chaos Mesh experiments (pod-kill / network-latency / IO fault / stress) with scoping + duration · • prove a PDB holds and an SLO is preserved under pod-kill chaos · • gate a release on chaos pass/fail in a CI/CD pipeline · • design a game-day plan that ratchets blast radius safely
+
+**You'll know after this:**
+
+- articulate the steady-state hypothesis → bounded blast-radius → inject →
+  observe → abort/learn loop
+- author Chaos Mesh experiments (pod-kill / network-latency / IO fault / stress)
+  with scoping + duration
+- prove a PDB holds and an SLO is preserved under pod-kill chaos
+- gate a release on chaos pass/fail in a CI/CD pipeline
+- design a game-day plan that ratchets blast radius safely
 
 <!-- tags: day-2, observability, slo, platform-engineering, chaos -->
 

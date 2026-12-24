@@ -5,8 +5,17 @@
 > region cost story the v1 Bookstore did not face and v2 cannot avoid.
 
 **Estimated time:** ~45 min read · ~120 min hands-on
+
 **Prerequisites:** [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): capacity/cost framing · [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md): Karpenter + cloud cost shape · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenant label OpenCost groups by
-**You'll know after this:** • install OpenCost and verify it sees the cloud bill + cluster usage · • configure per-tenant cost allocation via labels seeded by Crossplane onboarding · • build showback dashboards that answer "what did acme-books cost last month" · • author budget alerts that page before the bill, not after · • apply the FinOps Foundation framework to a real platform team
+
+**You'll know after this:**
+
+- install OpenCost and verify it sees the cloud bill + cluster usage
+- configure per-tenant cost allocation via labels seeded by Crossplane
+  onboarding
+- build showback dashboards that answer "what did acme-books cost last month"
+- author budget alerts that page before the bill, not after
+- apply the FinOps Foundation framework to a real platform team
 
 <!-- tags: bookstore-v2, cost, finops, opencost, multi-tenancy, multi-region -->
 

@@ -8,8 +8,10 @@
 
 **Estimated time:** ~40 min read · ~25 min hands-on (the recorded lab run took
 1,337 s)
+
 **Tier:** A, a kind cluster that the lab script creates and deletes. Run it
 only on a machine you own.
+
 **Prerequisites:** [Part 06 ch.01](01-observability-metrics.md): scraping and
 the operator install · [Part 06 ch.07](07-slos-and-error-budgets.md): burn
 rates and SLOs · [Part 02 ch.03](../02-networking/03-dns-and-discovery.md):

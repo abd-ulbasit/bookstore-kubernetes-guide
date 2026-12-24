@@ -15,8 +15,20 @@
 > cluster behind a weighted Gateway API route and rolls it back by weight.
 
 **Estimated time:** ~40 min read · ~100 min hands-on
+
 **Prerequisites:** [Part 07 ch.04](04-gitops-argocd.md) (Argo CD syncs a `Rollout` once its project allows the kind) · [Part 01 ch.08](../01-core-workloads/08-deployment-strategies.md): RollingUpdate gradually shifts 100% of users · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): Prometheus is the analysis-metric source · [Part 05 ch.03](../05-security/03-supply-chain.md): a canary does not verify signatures; admission does
-**You'll know after this:** • distinguish blue-green, canary and experiment release strategies · • convert a Deployment into an Argo Rollouts `Rollout` with traffic steps · • write `AnalysisTemplate`/`AnalysisRun` against Prometheus (success-rate and p95) · • set up automated promotion and automated rollback on failed analysis · • run the catalog as a metric-gated canary, and watch a silent canary fail closed · • move a service that runs outside the cluster behind a weighted route, and roll it back by editing the weights
+
+**You'll know after this:**
+
+- distinguish blue-green, canary and experiment release strategies
+- convert a Deployment into an Argo Rollouts `Rollout` with traffic steps
+- write `AnalysisTemplate`/`AnalysisRun` against Prometheus (success-rate and
+  p95)
+- set up automated promotion and automated rollback on failed analysis
+- run the catalog as a metric-gated canary, and watch a silent canary fail
+  closed
+- move a service that runs outside the cluster behind a weighted route, and roll
+  it back by editing the weights
 
 <!-- tags: argo-rollouts, gitops, observability, ci-cd -->
 

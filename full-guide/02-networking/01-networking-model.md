@@ -7,8 +7,19 @@
 > on the plugin.
 
 **Estimated time:** ~15 min read, ~10 min hands-on on the Bookstore
+
 **Prerequisites:** [Part 00 ch.05](../00-foundations/05-node-components.md) (kubelet/CRI sandbox creation) · [Part 01 ch.01](../01-core-workloads/01-pods.md) (Pods sharing a network namespace)
-**You'll know after this:** • name the four networking problems Kubernetes must solve · • state the one rule (IP-per-Pod, no NAT pod-to-pod) that makes the model tractable · • explain what a CNI plugin actually does to a Pod's network namespace · • trace a veth pair from a Pod to the node · • show a Pod in one namespace reaching a Pod in another with no policy in place · • name the flat network as Part 02's first threat, and where its control is taught
+
+**You'll know after this:**
+
+- name the four networking problems Kubernetes must solve
+- state the one rule (IP-per-Pod, no NAT pod-to-pod) that makes the model
+  tractable
+- explain what a CNI plugin actually does to a Pod's network namespace
+- trace a veth pair from a Pod to the node
+- show a Pod in one namespace reaching a Pod in another with no policy in place
+- name the flat network as Part 02's first threat, and where its control is
+  taught
 
 <!-- tags: networking, cni, pod-network, veth, ip-per-pod -->
 

@@ -16,6 +16,7 @@
 
 **Estimated time:** ~45 min read · ~90 min hands-on (the lab job ran about
 2 minutes)
+
 **Prerequisites:** [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md):
 generic CI you'll now deepen for multi-service ECR · [Part 15
 ch.01](./01-pr-to-production-lifecycle.md): loop stages that frame the
@@ -59,7 +60,18 @@ Not run: the runner-side workflow of section 5, the `--debug` re-run,
 release-please, `gh release` and the `$/` form of a local action. Each is
 under [Cited, not run](#cited-not-run).
 
-**You'll know after this:** • author a GitHub Actions workflow with build → test → scan → multi-arch image push to ECR in real stage order · • configure GitHub Actions OIDC trust for ECR push (no static AWS keys, ever) · • design build caching for Go modules + Docker buildx GHA cache to keep CI short · • defeat the "CI ate my repo" footgun (untrusted-PR-with-secrets) with `pull_request_target` discipline · • configure branch protection + required checks that map to environment promotion gates · • run a composite action in act, tie a release tag to the digests it pins, and say what act cannot show
+**You'll know after this:**
+
+- author a GitHub Actions workflow with build → test → scan → multi-arch image
+  push to ECR in real stage order
+- configure GitHub Actions OIDC trust for ECR push (no static AWS keys, ever)
+- design build caching for Go modules + Docker buildx GHA cache to keep CI short
+- defeat the "CI ate my repo" footgun (untrusted-PR-with-secrets) with
+  `pull_request_target` discipline
+- configure branch protection + required checks that map to environment
+  promotion gates
+- run a composite action in act, tie a release tag to the digests it pins, and
+  say what act cannot show
 
 <!-- tags: app-cicd, ci-cd, supply-chain, gitops, eks -->
 

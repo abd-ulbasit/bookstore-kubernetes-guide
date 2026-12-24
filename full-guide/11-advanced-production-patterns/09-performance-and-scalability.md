@@ -24,13 +24,18 @@
 > that real limits need real scale.
 
 **Estimated time:** ~60 min read · ~120 min hands-on
+
 **Prerequisites:** [Part 11 ch.03](03-api-priority-and-fairness.md): APF in the request path · [Part 11 ch.08](08-ha-control-plane-and-etcd.md): etcd fsync latency as the floor · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): metrics scraping for apiserver+etcd
-**You'll know after this:** • trace a request through client qps/burst → APF →
-apiserver → etcd · • tune apiserver inflight limits, watch-cache, and audit
-cost · • read the official Kubernetes scalability thresholds + SLOs (≤5000
-nodes / ≤150k pods) · • profile the apiserver from its control-plane node with
-a read-only token · • bound one tenant's object count and LIST cost · • run a
-small kube-burner load test and read percentile latencies correctly
+
+**You'll know after this:**
+
+- trace a request through client qps/burst → APF → apiserver → etcd
+- tune apiserver inflight limits, watch-cache, and audit cost
+- read the official Kubernetes scalability thresholds + SLOs (≤5000 nodes /
+  ≤150k pods)
+- profile the apiserver from its control-plane node with a read-only token
+- bound one tenant's object count and LIST cost
+- run a small kube-burner load test and read percentile latencies correctly
 
 **Tier A (kind).** The hands-on runs on a kind cluster that you own, and
 section 4 runs a kube-burner load test on it. Run it only against clusters you

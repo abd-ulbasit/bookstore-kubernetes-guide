@@ -7,7 +7,9 @@
 > only artifacts the earlier parts already built.
 
 **Estimated time:** ~45 min read · half-day hands-on
+
 **Lab tier:** A (kind). Run this chapter's commands only against clusters you own.
+
 **Prerequisites:** [Part
 07 ch.04](../07-delivery/04-gitops-argocd.md), Argo CD reconciles the
 Kustomize overlays · [Part 07
@@ -17,13 +19,19 @@ ch.01](../06-production-readiness/01-observability-metrics.md), Prometheus /
 Alertmanager assertions · [Part 08
 ch.02](../08-day-2-operations/02-backup-and-dr.md), Velero is part of the run
 · [Part 05 ch.02](../05-security/02-pod-security.md), restricted PSA
-throughout **You'll know after this:** • stand up the full Bookstore from an
-empty machine via GitOps, in one ordered run · • verify each production
-concern (security, observability, autoscaling, DR) with its own check · •
-reason about the same 49-object system rendered three ways (raw / Helm /
-Kustomize 45-49-48) · • drive a canary release end-to-end and watch Argo
-Rollouts roll back on bad metrics · • tear down the cluster cleanly and
-explain what each Part contributed
+throughout
+
+**You'll know after this:**
+
+- stand up the full Bookstore from an empty machine via GitOps, in one ordered
+  run
+- verify each production concern (security, observability, autoscaling, DR) with
+  its own check
+- reason about the same 49-object system rendered three ways (raw / Helm /
+  Kustomize 45-49-48)
+- drive a canary release end-to-end and watch Argo Rollouts roll back on bad
+  metrics
+- tear down the cluster cleanly and explain what each Part contributed
 
 <!-- tags: capstone, bookstore-v1, gitops, observability, security, day-2 -->
 

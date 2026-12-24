@@ -9,9 +9,17 @@
 > 50-NAT-gateway plan before it merges.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 14 ch.05](./05-logging-and-metrics-cost.md): observability is the largest variable-cost line · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): multi-tenant cost framing · [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md): bookstore tree whose cost you'll guardrail
 
-**You'll know after this:** • understand the three tiers of cost visibility (AWS Budgets, Cost Explorer, OpenCost) and which question each one answers · • configure AWS Budgets alarms before the monthly invoice ships · • deploy OpenCost for inside-cluster per-namespace + per-tenant breakdown · • wire `infracost diff` into PR CI so a 50-NAT-gateway plan blocks before merge · • choose between cost allocation tags and OpenCost labels for chargeback
+**You'll know after this:**
+
+- understand the three tiers of cost visibility (AWS Budgets, Cost Explorer,
+  OpenCost) and which question each one answers
+- configure AWS Budgets alarms before the monthly invoice ships
+- deploy OpenCost for inside-cluster per-namespace + per-tenant breakdown
+- wire `infracost diff` into PR CI so a 50-NAT-gateway plan blocks before merge
+- choose between cost allocation tags and OpenCost labels for chargeback
 
 <!-- tags: cost, finops, cloud, day-2, platform-engineering -->
 

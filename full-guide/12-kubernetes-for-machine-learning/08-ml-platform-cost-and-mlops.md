@@ -37,8 +37,24 @@
 > line of the whole guide.
 
 **Estimated time:** ~60 min read · half-day hands-on
+
 **Prerequisites:** [Part 12 ch.02-07](02-gpus-and-accelerators.md): all Part 12 capabilities this capstone assembles · [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md): Karpenter + spot economics underneath ML cost · [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): IDP shape the ML platform plugs into
-**You'll know after this:** • place a team on the MLOps maturity ladder (L0 → L3) and name the next rung · • assemble the full ML stack (compute + data + train + notebook + serve + orchestrate + track + register + monitor) on K8s · • model GPU $/hr economics with on-demand vs spot vs MIG slice + sharing levers · • compare Kubeflow-the-distribution vs the a-la-carte stack this part built · • design a Backstage software-template for a new ML project (namespace + queue + WorkflowTemplate) · • cap GPU spend, job count and tracker access with the controls this chapter adds · • compute a cost per million tokens from sourced inputs, and say which input a script must refuse to guess · • read per-namespace GPU cost in OpenCost on a made-up GPU, and say which input it ignores
+
+**You'll know after this:**
+
+- place a team on the MLOps maturity ladder (L0 → L3) and name the next rung
+- assemble the full ML stack (compute + data + train + notebook + serve +
+  orchestrate + track + register + monitor) on K8s
+- model GPU $/hr economics with on-demand vs spot vs MIG slice + sharing levers
+- compare Kubeflow-the-distribution vs the a-la-carte stack this part built
+- design a Backstage software-template for a new ML project (namespace + queue +
+  WorkflowTemplate)
+- cap GPU spend, job count and tracker access with the controls this chapter
+  adds
+- compute a cost per million tokens from sourced inputs, and say which input a
+  script must refuse to guess
+- read per-namespace GPU cost in OpenCost on a made-up GPU, and say which input
+  it ignores
 
 <!-- tags: ml, mlops, cost, finops, platform-engineering, gpu -->
 

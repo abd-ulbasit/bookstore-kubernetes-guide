@@ -27,8 +27,18 @@
 > in the Postgres StatefulSet, not etcd** (cluster state ≠ app data).
 
 **Estimated time:** ~70 min read · ~140 min hands-on
+
 **Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): HA topology + quorum table this chapter operationalises · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): etcd snapshot save/restore basics this chapter deepens
-**You'll know after this:** • justify ≥3 control-plane nodes behind an API LB from the Raft quorum math · • run defragmentation, set the space quota, and recover from `NOSPACE` alarms · • restore etcd from a snapshot and explain "restore = a new logical cluster" · • diagnose a lost-quorum scenario and execute member-replace recovery · • separate cluster state (etcd) from app data (Postgres) in a DR plan · • read etcd's Raft metrics while one member's traffic is delayed, and tell a slow network from a slow disk
+
+**You'll know after this:**
+
+- justify ≥3 control-plane nodes behind an API LB from the Raft quorum math
+- run defragmentation, set the space quota, and recover from `NOSPACE` alarms
+- restore etcd from a snapshot and explain "restore = a new logical cluster"
+- diagnose a lost-quorum scenario and execute member-replace recovery
+- separate cluster state (etcd) from app data (Postgres) in a DR plan
+- read etcd's Raft metrics while one member's traffic is delayed, and tell a
+  slow network from a slow disk
 
 **Lab tier:** A (kind, and Docker). Run the labs only against a cluster you
 own. Sections 0 to 6 run on a kind cluster with one control-plane node, which

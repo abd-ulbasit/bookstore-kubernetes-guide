@@ -13,9 +13,18 @@
 > paths that `restricted` does not allow.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
+
 **Prerequisites:** [Part 05 ch.02](../05-security/02-pod-security.md): PSA stops bad Pod specs but not syscalls · [Part 14 ch.12](./12-supply-chain-security.md): admission stops bad images but not behavior · [Part 05 ch.03](../05-security/03-supply-chain.md): image signing and SBOMs
 
-**You'll know after this:** • understand why admission + PSA + signing leave runtime as the unwatched layer · • deploy Falco and know why its namespace must run at privileged PSA · • know what GuardDuty EKS Protection covers and what it costs after the trial · • configure SNS → PagerDuty alerting so a syscall trigger ends with an engineer on their laptop · • triage a Falco alert end-to-end (rule match → Pod → workload → owner → containment decision)
+**You'll know after this:**
+
+- understand why admission + PSA + signing leave runtime as the unwatched layer
+- deploy Falco and know why its namespace must run at privileged PSA
+- know what GuardDuty EKS Protection covers and what it costs after the trial
+- configure SNS → PagerDuty alerting so a syscall trigger ends with an engineer
+  on their laptop
+- triage a Falco alert end-to-end (rule match → Pod → workload → owner →
+  containment decision)
 
 <!-- tags: runtime-defense, falco, security, day-2, cloud -->
 

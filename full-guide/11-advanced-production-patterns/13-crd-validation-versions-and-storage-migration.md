@@ -6,7 +6,9 @@
 
 **Estimated time:** ~45 min read · ~25 min hands-on (the script takes about
 4 minutes on a runner)
+
 **Lab tier:** A (kind). Run the lab only against a cluster you own.
+
 **Prerequisites:** [11.02](02-operator-development.md): the BookstoreTenant
 CRD, its conversion webhook and the `StorageVersionMigration` clause this
 chapter runs · [00.06](../00-foundations/06-declarative-api-model.md): spec and

@@ -16,8 +16,20 @@
 > [`51-gateway.yaml`](../examples/bookstore/raw-manifests/51-gateway.yaml).
 
 **Estimated time:** ~60 min read · ~110 min hands-on
+
 **Prerequisites:** [Part 02 ch.01](../02-networking/01-networking-model.md): networking model this chapter maps onto cloud CNIs · [Part 02 ch.05](../02-networking/05-gateway-api.md): Gateway API contrasted with cloud LB annotations · [Part 02 ch.07](../02-networking/07-service-data-path.md): the health-check node port, probed by hand · [ch.03](03-cloud-identity.md): workload identity for the controllers
-**You'll know after this:** • compare AWS VPC CNI / Cilium / GKE / AKS CNIs and their NetworkPolicy support · • diagnose Pod-IP exhaustion and apply prefix delegation as the fix · • wire AWS Load Balancer Controller for NLB (L4) and ALB (L7) traffic · • restrict the API server endpoint and each load balancer to the networks that need them · • configure ExternalDNS to keep DNS records in sync with Service/Ingress changes · • choose between cloud-LB annotations and Gateway API for a given exposure · • read a load balancer's address, status fields and health view on kind, and name each provider's cross-zone default and what it costs
+
+**You'll know after this:**
+
+- compare AWS VPC CNI / Cilium / GKE / AKS CNIs and their NetworkPolicy support
+- diagnose Pod-IP exhaustion and apply prefix delegation as the fix
+- wire AWS Load Balancer Controller for NLB (L4) and ALB (L7) traffic
+- restrict the API server endpoint and each load balancer to the networks that
+  need them
+- configure ExternalDNS to keep DNS records in sync with Service/Ingress changes
+- choose between cloud-LB annotations and Gateway API for a given exposure
+- read a load balancer's address, status fields and health view on kind, and
+  name each provider's cross-zone default and what it costs
 
 <!-- tags: cloud, networking, cilium, vpc-cni, eks, aks -->
 

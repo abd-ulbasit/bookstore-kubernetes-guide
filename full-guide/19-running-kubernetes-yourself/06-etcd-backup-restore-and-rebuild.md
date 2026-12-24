@@ -7,6 +7,7 @@
 
 **Estimated time:** ~40 min read · ~20 min hands-on (the lab is scripted, and
 the recorded runner job took about 11 minutes)
+
 **Prerequisites:** [05.04, Secrets and cluster hardening][ch0504] (encryption
 at rest) · [08.02, backup and disaster recovery][ch0802] · [11.08, HA control
 plane and etcd][ch1108] (etcd as a quorum of members) · [00.04, the control

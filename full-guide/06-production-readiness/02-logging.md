@@ -9,8 +9,17 @@
 > down agent, then planting a fake secret to show what reaches the store.
 
 **Estimated time:** ~20 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 06 ch.01](01-observability-metrics.md), metrics show *that* it broke and logs show *why* · [Part 01 ch.06](../01-core-workloads/06-daemonsets.md), the node agent pattern · [Part 01 ch.01](../01-core-workloads/01-pods.md), stdout and stderr are the container log boundary · [Part 02 ch.06](../02-networking/06-network-policies.md), the policies that lock the store
-**You'll know after this:** • explain why Kubernetes has no cluster logging and what fills the gap · • keep secrets and personal data out of logs, at the source and in the pipeline · • deploy a log agent that runs at `restricted` and reads through the API, not hostPath · • lock a log store so that only the agent writes and only Grafana reads · • name who can read the raw lines, and why an agent's RBAC is also a read path
+
+**You'll know after this:**
+
+- explain why Kubernetes has no cluster logging and what fills the gap
+- keep secrets and personal data out of logs, at the source and in the pipeline
+- deploy a log agent that runs at `restricted` and reads through the API, not
+  hostPath
+- lock a log store so that only the agent writes and only Grafana reads
+- name who can read the raw lines, and why an agent's RBAC is also a read path
 
 <!-- tags: observability, day-2, security, opentelemetry -->
 

@@ -7,6 +7,7 @@
 
 **Estimated time:** ~30 min read · ~25 min hands-on (the lab is scripted, and
 the whole run took 15 min 25 s on the runner)
+
 **Prerequisites:** [Part 06 ch.01](01-observability-metrics.md): the RED
 queries and the metric names the catalog exports ·
 [Part 06 ch.05](05-reliability-and-disruptions.md): the budget sketch this

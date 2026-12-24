@@ -4,8 +4,18 @@
 > Composition apply.
 
 **Estimated time:** ~45 min read · half-day hands-on
+
 **Prerequisites:** [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): Crossplane XRD/Composition/Claim model · [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md): namespace-as-tenant pattern this chapter productises · [Part 13 ch.01](01-bookstore-2-from-toy-to-platform.md): v2 framing this chapter starts from
-**You'll know after this:** • compare the four tenancy shapes (namespace / cluster / vCluster / hybrid) on isolation + blast + cost · • author a Crossplane XRD + Composition that onboards a tenant in one apply · • design the per-tenant namespace bundle (RBAC + Quota + NetworkPolicy + PSA labels) · • wire tenant onboarding into a Backstage software template · • plan tenant offboarding without orphaning resources
+
+**You'll know after this:**
+
+- compare the four tenancy shapes (namespace / cluster / vCluster / hybrid) on
+  isolation + blast + cost
+- author a Crossplane XRD + Composition that onboards a tenant in one apply
+- design the per-tenant namespace bundle (RBAC + Quota + NetworkPolicy + PSA
+  labels)
+- wire tenant onboarding into a Backstage software template
+- plan tenant offboarding without orphaning resources
 
 <!-- tags: bookstore-v2, multi-tenancy, crossplane, platform-engineering -->
 

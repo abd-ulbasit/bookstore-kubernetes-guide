@@ -7,8 +7,17 @@
 > Deployment and adding storefront as one, in the `bookstore` namespace.
 
 **Estimated time:** ~15 min read · ~60 min hands-on
+
 **Prerequisites:** [01.01](01-pods.md), what is being replicated, with its baseline · [01.02](02-health-and-lifecycle.md), the probes · [01.03](03-resources-and-qos.md), the namespace and its quota · [00.06](../00-foundations/06-declarative-api-model.md), selectors and labels
-**You'll know after this:** • understand how a ReplicaSet keeps N Pods alive via label selector · • use a Deployment to roll out a new image and roll it back · • compute `maxSurge` and `maxUnavailable` for a rolling update · • choose between `Recreate` and `RollingUpdate` strategies · • trace `ownerReferences` and predict cascading-delete behavior · • explain why a Deployment that breaks `restricted` applies and runs no Pods
+
+**You'll know after this:**
+
+- understand how a ReplicaSet keeps N Pods alive via label selector
+- use a Deployment to roll out a new image and roll it back
+- compute `maxSurge` and `maxUnavailable` for a rolling update
+- choose between `Recreate` and `RollingUpdate` strategies
+- trace `ownerReferences` and predict cascading-delete behavior
+- explain why a Deployment that breaks `restricted` applies and runs no Pods
 
 <!-- tags: core-objects, deployments, replicasets, rolling-update, rollback -->
 

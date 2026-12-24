@@ -25,16 +25,21 @@
 > own ServiceAccount.
 
 **Estimated time:** ~75 min read · half-day hands-on
+
 **Prerequisites:** [Part 12 ch.03](03-batch-and-gang-scheduling.md): gang scheduling that admits these workloads · [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): PVC patterns checkpointing uses · [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md): cloud identity for S3/GCS data loading
-**You'll know after this:** • author a Kubeflow PyTorchJob with master +
-workers + `cleanPodPolicy` + Kueue suspend · • compare PyTorchJob vs RayJob vs
-raw JobSet for distributed training · • design checkpointing against a PVC or
-object store for resumable runs · • configure elastic + fault-tolerant
-training under spot preemption · • load training data via RWX PVC or cloud
-object store + workload identity · • restrict rank-to-rank traffic with a
-NetworkPolicy and read the operators' RBAC before you install them · • map
-Slurm terms (partition, `sbatch`, QOS, fair share) onto Kubernetes, Kueue and
-JobSet
+
+**You'll know after this:**
+
+- author a Kubeflow PyTorchJob with master + workers + `cleanPodPolicy` + Kueue
+  suspend
+- compare PyTorchJob vs RayJob vs raw JobSet for distributed training
+- design checkpointing against a PVC or object store for resumable runs
+- configure elastic + fault-tolerant training under spot preemption
+- load training data via RWX PVC or cloud object store + workload identity
+- restrict rank-to-rank traffic with a NetworkPolicy and read the operators'
+  RBAC before you install them
+- map Slurm terms (partition, `sbatch`, QOS, fair share) onto Kubernetes, Kueue
+  and JobSet
 
 <!-- tags: ml, batch, gpu, stateful, kueue -->
 

@@ -17,8 +17,21 @@
 > the spot+PDB story for the stateless tiers.
 
 **Estimated time:** ~90 min read · ~150 min hands-on
+
 **Prerequisites:** [Part 06 ch.04](../06-production-readiness/04-autoscaling.md): Pod-tier autoscaling the node tier serves · [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md): PDBs that gate spot interruption handling · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): cost/requests-rightsizing framing
-**You'll know after this:** • compare Cluster Autoscaler vs Karpenter vs GKE auto-provisioning vs AKS for a workload · • author a Karpenter NodePool/EC2NodeClass for right-sized, just-in-time nodes · • design a spot/preemptible strategy with PDBs + checkpointing + interruption handlers · • identify what is portable (K8s API, Helm, Kustomize, GitOps) and what is not (LB/IAM/CSI/CNI) · • run a cloud production-readiness check across the Part 10 concerns · • read a FOCUS 1.0 billing export in DuckDB and size a commitment as arithmetic · • tell a cloud quota from API throttling from a capacity shortage
+
+**You'll know after this:**
+
+- compare Cluster Autoscaler vs Karpenter vs GKE auto-provisioning vs AKS for a
+  workload
+- author a Karpenter NodePool/EC2NodeClass for right-sized, just-in-time nodes
+- design a spot/preemptible strategy with PDBs + checkpointing + interruption
+  handlers
+- identify what is portable (K8s API, Helm, Kustomize, GitOps) and what is not
+  (LB/IAM/CSI/CNI)
+- run a cloud production-readiness check across the Part 10 concerns
+- read a FOCUS 1.0 billing export in DuckDB and size a commitment as arithmetic
+- tell a cloud quota from API throttling from a capacity shortage
 
 <!-- tags: cloud, autoscaling, karpenter, cost, finops, day-2 -->
 

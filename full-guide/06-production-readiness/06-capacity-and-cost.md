@@ -13,24 +13,32 @@
 
 **Estimated time:** ~15 min read · ~60 min hands-on, plus ~20 min for the
 headroom lab in section 6, and about the same again for the load lab in
-sections 7 and 8 (not timed in the transcript) **Prerequisites:** [Part
+sections 7 and 8 (not timed in the transcript)
+
+**Prerequisites:** [Part
 01 ch.03](../01-core-workloads/03-resources-and-qos.md): requests reserve,
 limits cap, QoS decides eviction · [Part 06
 ch.01](01-observability-metrics.md): usage data drives right-sizing · [Part 06
-ch.04](04-autoscaling.md): autoscalers act on requests, not usage **You'll
-know after this:** • turn observed usage into right-sized requests/limits
-without over- or under-provisioning · • use the VPA recommender as a sizing
-tool without enabling auto-updates · • configure ResourceQuota and LimitRange
-as namespace guardrails and as denial-of-wallet controls · • read cluster cost
-with OpenCost and keep its billing credential out of values files · • run the
-FinOps loop on the Bookstore: measure → right-size → save → re-measure · •
-reserve headroom with a negative-priority placeholder Deployment, and raise it
-before a known peak with a narrowly scoped CronJob · • find the knee of a
-service with an open-model k6 run, and say why a closed run cannot find it ·
-• size nodes for N+1 and for a zone loss from the planning rate · • write a
-`predict_linear` alert on a gauge, and say when it beats a static one • say
-why latency climbs before 100 percent utilisation, and what a fan-out and a
-hedged request do to the tail (arithmetic and cited, not run)
+ch.04](04-autoscaling.md): autoscalers act on requests, not usage
+
+**You'll know after this:**
+
+- turn observed usage into right-sized requests/limits without over- or
+  under-provisioning
+- use the VPA recommender as a sizing tool without enabling auto-updates
+- configure ResourceQuota and LimitRange as namespace guardrails and as
+  denial-of-wallet controls
+- read cluster cost with OpenCost and keep its billing credential out of values
+  files
+- run the FinOps loop on the Bookstore: measure → right-size → save → re-measure
+- reserve headroom with a negative-priority placeholder Deployment, and raise it
+  before a known peak with a narrowly scoped CronJob
+- find the knee of a service with an open-model k6 run, and say why a closed run
+  cannot find it
+- size nodes for N+1 and for a zone loss from the planning rate
+- write a `predict_linear` alert on a gauge, and say when it beats a static one
+- say why latency climbs before 100 percent utilisation, and what a fan-out and
+  a hedged request do to the tail (arithmetic and cited, not run)
 
 <!-- tags: cost, finops, autoscaling, quotas, headroom, day-2, load-testing, capacity-planning, queueing, tail-latency -->
 

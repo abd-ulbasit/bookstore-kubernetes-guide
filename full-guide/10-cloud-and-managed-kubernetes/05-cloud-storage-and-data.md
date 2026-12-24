@@ -15,8 +15,22 @@
 > [`20-postgres-statefulset.yaml`](../examples/bookstore/raw-manifests/20-postgres-statefulset.yaml).
 
 **Estimated time:** ~65 min read · ~120 min hands-on
+
 **Prerequisites:** [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md): PV/PVC/StorageClass/CSI baseline this chapter specialises to cloud · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): backup story this chapter's snapshots plug into
-**You'll know after this:** • choose between EBS/GCE-PD/Azure-Disk vs EFS/Filestore/Azure-Files for RWO/RWX workloads · • configure StorageClass parameters (type, IOPS, throughput, encryption) per workload · • justify `volumeBindingMode: WaitForFirstConsumer` for zonal disks · • take a VolumeSnapshot of a cloud-backed PVC and restore from it · • plan the AZ-pinning consequences of zonal disks for a stateful workload · • encrypt a storage class with a customer-managed key and keep snapshots under the same key and owner · • size a connection pool against `max_connections`, rotate a database credential under running Pods, and verify a database's TLS certificate with `verify-full`
+
+**You'll know after this:**
+
+- choose between EBS/GCE-PD/Azure-Disk vs EFS/Filestore/Azure-Files for RWO/RWX
+  workloads
+- configure StorageClass parameters (type, IOPS, throughput, encryption) per
+  workload
+- justify `volumeBindingMode: WaitForFirstConsumer` for zonal disks
+- take a VolumeSnapshot of a cloud-backed PVC and restore from it
+- plan the AZ-pinning consequences of zonal disks for a stateful workload
+- encrypt a storage class with a customer-managed key and keep snapshots under
+  the same key and owner
+- size a connection pool against `max_connections`, rotate a database credential
+  under running Pods, and verify a database's TLS certificate with `verify-full`
 
 <!-- tags: cloud, storage, stateful, ebs-csi, eks, day-2 -->
 

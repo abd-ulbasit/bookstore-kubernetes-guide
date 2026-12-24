@@ -12,8 +12,25 @@
 > quorum for a three-member etcd.
 
 **Estimated time:** ~15 min read · ~100 min hands-on
+
 **Prerequisites:** [Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md): anti-affinity / topology spread for HA · [Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md): readiness gating and graceful shutdown · [Part 06 ch.01](01-observability-metrics.md): SLI/SLO measurement is what disruption budgets protect · [Part 02 ch.04](../02-networking/04-ingress.md): ingress controllers · [Part 02 ch.05](../02-networking/05-gateway-api.md): Gateway API routes
-**You'll know after this:** • distinguish voluntary from involuntary disruptions and what PDBs actually cover · • write `policy/v1` PodDisruptionBudgets with the right minAvailable / maxUnavailable · • explain how the eviction API differs from deletion and how `unhealthyPodEvictionPolicy` works · • define SLIs, SLOs and error budgets and tie them to alerting · • prove a `kubectl drain` of a Bookstore node respects the catalog PDB · • measure a rolling update and a drain by failed requests through an ingress · • read 404, 502, 503 and 504 by the layer that answered, and read route conditions · • roll out a workload that needs an accelerator when there is no spare unit · • size a budget for a quorum system by quorum, not replica count, and say what it refuses
+
+**You'll know after this:**
+
+- distinguish voluntary from involuntary disruptions and what PDBs actually
+  cover
+- write `policy/v1` PodDisruptionBudgets with the right minAvailable /
+  maxUnavailable
+- explain how the eviction API differs from deletion and how
+  `unhealthyPodEvictionPolicy` works
+- define SLIs, SLOs and error budgets and tie them to alerting
+- prove a `kubectl drain` of a Bookstore node respects the catalog PDB
+- measure a rolling update and a drain by failed requests through an ingress
+- read 404, 502, 503 and 504 by the layer that answered, and read route
+  conditions
+- roll out a workload that needs an accelerator when there is no spare unit
+- size a budget for a quorum system by quorum, not replica count, and say what
+  it refuses
 
 <!-- tags: observability, slo, day-2, core-objects, ingress, rollout -->
 

@@ -12,8 +12,24 @@
 > the same app as `raw-manifests/`, restricted-PSA and all.
 
 **Estimated time:** ~60 min read · ~150 min hands-on
+
 **Prerequisites:** [Part 00 ch.06](../00-foundations/06-declarative-api-model.md): the declarative manifests Helm renders · [Part 03 ch.01](../03-config-and-storage/01-configmaps.md): values as the input layer over manifests · [Part 05 ch.02](../05-security/02-pod-security.md): `restricted` PSA invariants Helm must preserve
-**You'll know after this:** • explain Helm 3 (no Tiller; releases stored as in-cluster Secrets) and revision/rollback semantics · • lay out a chart with `Chart.yaml`, `values.yaml`, `templates/`, `_helpers.tpl` and `NOTES.txt` · • write Go templating with Sprig, `include`, `tpl`, `required`, `default` and `toYaml` · • use Helm hooks for the migration-Job pattern and decide library vs application charts · • render the 49-object Bookstore as a Helm chart, and keep its values from weakening the baseline · • run a chart test, a helm-unittest suite and `ct`, and name what breaks moving to Helm 4 · • clear a release stuck in `pending-upgrade` after a killed upgrade
+
+**You'll know after this:**
+
+- explain Helm 3 (no Tiller; releases stored as in-cluster Secrets) and
+  revision/rollback semantics
+- lay out a chart with `Chart.yaml`, `values.yaml`, `templates/`, `_helpers.tpl`
+  and `NOTES.txt`
+- write Go templating with Sprig, `include`, `tpl`, `required`, `default` and
+  `toYaml`
+- use Helm hooks for the migration-Job pattern and decide library vs application
+  charts
+- render the 49-object Bookstore as a Helm chart, and keep its values from
+  weakening the baseline
+- run a chart test, a helm-unittest suite and `ct`, and name what breaks moving
+  to Helm 4
+- clear a release stuck in `pending-upgrade` after a killed upgrade
 
 <!-- tags: helm, platform-engineering, gitops, ci-cd -->
 

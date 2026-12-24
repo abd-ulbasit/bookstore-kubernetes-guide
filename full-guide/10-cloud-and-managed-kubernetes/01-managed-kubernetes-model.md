@@ -13,8 +13,20 @@
 > the provider absorbs versus which stay yours.
 
 **Estimated time:** ~60 min read · ~60 min hands-on
+
 **Prerequisites:** [Part 08 ch.01](../08-day-2-operations/01-cluster-lifecycle.md): cluster lifecycle baseline this chapter contrasts with · [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): control-plane components the provider now hides
-**You'll know after this:** • articulate the EKS/GKE/AKS shared-responsibility split in concrete terms · • compare managed control-plane upgrade flow against the self-managed kubeadm flow · • choose between managed and self-managed (kubeadm / Cluster API) for a given workload · • size a zonal vs regional control plane against an AZ-failure scenario · • read a cloud bill and separate control-plane fee from node spend · • choose a managed compute mode and say which Pods it refuses and how you leave it
+
+**You'll know after this:**
+
+- articulate the EKS/GKE/AKS shared-responsibility split in concrete terms
+- compare managed control-plane upgrade flow against the self-managed kubeadm
+  flow
+- choose between managed and self-managed (kubeadm / Cluster API) for a given
+  workload
+- size a zonal vs regional control plane against an AZ-failure scenario
+- read a cloud bill and separate control-plane fee from node spend
+- choose a managed compute mode and say which Pods it refuses and how you leave
+  it
 
 <!-- tags: cloud, eks, gke, aks, foundations, day-2 -->
 

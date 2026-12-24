@@ -7,8 +7,20 @@
 > wiring the Bookstore tiers to each other by DNS name.
 
 **Estimated time:** ~25 min read · ~30 min hands-on, plus the operations lab in [Operating CoreDNS, run](#operating-coredns-run)
+
 **Prerequisites:** [Part 02 ch.02](02-services.md): Services that DNS names point at
-**You'll know after this:** • trace how `service.ns.svc.cluster.local` resolves through CoreDNS · • read a Corefile and the records served for Services and headless Pods · • set `dnsPolicy` (`ClusterFirst`, `ClusterFirstWithHostNet`, `None`) appropriately · • diagnose and fix the `ndots:5` + search-domain DNS-latency pitfall · • configure `dnsConfig` for FQDN lookups and custom resolvers · • say what a lookup reveals to any Pod, and why a resolved name grants no connection · • run and read stub zones, the loop plugin, CPA and NodeLocal DNSCache
+
+**You'll know after this:**
+
+- trace how `service.ns.svc.cluster.local` resolves through CoreDNS
+- read a Corefile and the records served for Services and headless Pods
+- set `dnsPolicy` (`ClusterFirst`, `ClusterFirstWithHostNet`, `None`)
+  appropriately
+- diagnose and fix the `ndots:5` + search-domain DNS-latency pitfall
+- configure `dnsConfig` for FQDN lookups and custom resolvers
+- say what a lookup reveals to any Pod, and why a resolved name grants no
+  connection
+- run and read stub zones, the loop plugin, CPA and NodeLocal DNSCache
 
 <!-- tags: networking, dns, coredns, service-discovery, dnspolicy, autoscaling, nodelocal, corefile -->
 

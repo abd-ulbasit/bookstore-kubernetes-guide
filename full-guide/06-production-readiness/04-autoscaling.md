@@ -9,8 +9,22 @@
 > ScaledObject scaling payments-worker on RabbitMQ queue depth.
 
 **Estimated time:** ~45 min read · ~2 h hands-on
+
 **Prerequisites:** [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md): requests/limits feed HPA & VPA · [Part 06 ch.01](01-observability-metrics.md): metrics-server and custom metrics are the HPA's input · [Part 04 ch.01](../04-scheduling/01-scheduler-and-nodes.md): node scaling is *which* nodes the scheduler can use
-**You'll know after this:** • derive HPA replica counts from `ceil(current·curMetric/targetMetric)` and tune behavior/stabilization · • choose between HPA, VPA, Cluster Autoscaler, Karpenter and KEDA for a workload · • avoid the HPA + VPA conflict and use VPA in recommender mode safely · • write a KEDA ScaledObject for RabbitMQ queue depth with scale-to-zero · • add payments-worker, an HPA on catalog and queue-driven scaling to the Bookstore · • serve a Prometheus query to an HPA through an adapter, and say which component owns which metrics API · • use HPA tolerance and scale to zero, resize a Pod in place, and let VPA apply a recommendation in place
+
+**You'll know after this:**
+
+- derive HPA replica counts from `ceil(current·curMetric/targetMetric)` and tune
+  behavior/stabilization
+- choose between HPA, VPA, Cluster Autoscaler, Karpenter and KEDA for a workload
+- avoid the HPA + VPA conflict and use VPA in recommender mode safely
+- write a KEDA ScaledObject for RabbitMQ queue depth with scale-to-zero
+- add payments-worker, an HPA on catalog and queue-driven scaling to the
+  Bookstore
+- serve a Prometheus query to an HPA through an adapter, and say which component
+  owns which metrics API
+- use HPA tolerance and scale to zero, resize a Pod in place, and let VPA apply
+  a recommendation in place
 
 <!-- tags: autoscaling, observability, finops, day-2 -->
 

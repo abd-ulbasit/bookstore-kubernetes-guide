@@ -4,8 +4,16 @@
 > per-tenant index isolation.
 
 **Estimated time:** ~45 min read · half-day hands-on
+
 **Prerequisites:** [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): stateful patterns Meilisearch and Kafka rely on · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenant boundary search must respect · [Part 13 ch.06](06-payments-and-event-sourcing.md): Kafka/Strimzi infra Debezium publishes to
-**You'll know after this:** • install Meilisearch on Kubernetes with PVC + auth + restricted PSA · • stand up Debezium against Postgres for change-data-capture · • design per-tenant index isolation (index-per-tenant vs filter-by-tenant) · • wire CDC events through Kafka into the search index in near-real-time · • plan reindexing + schema-evolution without downtime
+
+**You'll know after this:**
+
+- install Meilisearch on Kubernetes with PVC + auth + restricted PSA
+- stand up Debezium against Postgres for change-data-capture
+- design per-tenant index isolation (index-per-tenant vs filter-by-tenant)
+- wire CDC events through Kafka into the search index in near-real-time
+- plan reindexing + schema-evolution without downtime
 
 <!-- tags: bookstore-v2, stateful, meilisearch, debezium, kafka, multi-tenancy -->
 

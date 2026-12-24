@@ -5,8 +5,16 @@
 > leaves to you.
 
 **Estimated time:** ~15 min read · (no hands-on)
+
 **Prerequisites:** (none, foundational)
-**You'll know after this:** • recognize the recurring operational problems Kubernetes solves · • articulate the control-loop "describe once, keep true" mental model · • name what Kubernetes deliberately leaves to you · • read the rest of the guide without "what is this" friction · • justify a Kubernetes adoption decision in plain words
+
+**You'll know after this:**
+
+- recognize the recurring operational problems Kubernetes solves
+- articulate the control-loop "describe once, keep true" mental model
+- name what Kubernetes deliberately leaves to you
+- read the rest of the guide without "what is this" friction
+- justify a Kubernetes adoption decision in plain words
 
 <!-- tags: foundations, core-objects, why-kubernetes, mental-model -->
 
