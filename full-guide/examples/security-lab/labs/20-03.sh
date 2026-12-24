@@ -136,7 +136,7 @@ CMD
 
 echo '## step 6: find the costly statement by total time, not by the slowest call'
 sql postgres "SELECT pg_stat_statements_reset()" >/dev/null
-echo 'Three statements run for 20 seconds: a book by key very often, a customer order count often, a report rarely.'
+echo 'For 20 seconds four clients mix a book by key, very often, with a customer order count, often. A fifth runs a report twice.'
 cat > "$work/point.sql" <<'SQL'
 \set n random(1, 2000000)
 SELECT title FROM books WHERE id = 'book-' || lpad(:n::text, 7, '0');
@@ -149,8 +149,13 @@ cat > "$work/report.sql" <<'SQL'
 SELECT status, count(DISTINCT customer_id), sum(total_cents) FROM orders GROUP BY status;
 SQL
 for f in point customer report; do docker exec -i -u 70 "$DB" sh -c "cat > /tmp/$f.sql" < "$work/$f.sql"; done
+# The report has its own client and a fixed count. As a third weight in the mix (1 in 5061) it was
+# drawn about twice in a run, and not at all in about one run in seven.
+docker exec -u 70 "$DB" pgbench -n -U app -c 1 -t 2 -f /tmp/report.sql shop >"$work/report.out" 2>&1 &
+report_pid=$!
 docker exec -u 70 "$DB" pgbench -n -U app -c 4 -j 2 -T 20 \
-  -f /tmp/point.sql@5000 -f /tmp/customer.sql@60 -f /tmp/report.sql@1 shop >"$work/pgbench.out" 2>&1 || cat "$work/pgbench.out"
+  -f /tmp/point.sql@5000 -f /tmp/customer.sql@60 shop >"$work/pgbench.out" 2>&1 || cat "$work/pgbench.out"
+wait "$report_pid" || cat "$work/report.out"
 run <<'CMD'
 sql plan_reader "SELECT calls, round(total_exec_time) AS total_ms, round(mean_exec_time::numeric, 2) AS mean_ms, round(max_exec_time) AS max_ms, left(query, 62) AS query FROM pg_stat_statements WHERE query LIKE 'SELECT%FROM %' ORDER BY max_exec_time DESC LIMIT 3"
 sql plan_reader "SELECT calls, round(total_exec_time) AS total_ms, round(mean_exec_time::numeric, 2) AS mean_ms, round(max_exec_time) AS max_ms, left(query, 62) AS query FROM pg_stat_statements WHERE query LIKE 'SELECT%FROM %' ORDER BY total_exec_time DESC LIMIT 3"
