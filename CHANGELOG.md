@@ -997,6 +997,19 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `full-guide/examples/services/`.
 
 ### Changed
+- The site has a warm, low-glare look in light and dark, in
+  `full-guide/stylesheets/paper-theme.css`: cream and charcoal pages instead of
+  white and blue-black, a quiet header, heavier headings, quotes drawn as
+  panels. Every colour is set once per scheme at the top of that file. On ten
+  pages, in the search box, in the phone menu and in print, all HTML text
+  measures at least 4.5:1 (3:1 for large text) in both schemes; the old palette
+  missed that for the tabs, the search highlights, some code in dark mode and
+  the phone menu titles. Diagram text is not part of that measurement.
+- Each chapter now opens with its time, tier, prerequisites and outcomes on
+  separate lines, with the outcomes as a list. They used to run together in 152
+  chapters. No word of them changed.
+- Three diagrams (10.12, 14.12, 18.06) no longer set pale fills of their own,
+  which left light text on a light box in dark mode.
 - CI runs fewer jobs for the same checks (PRs 246 and 251). A draft pull
   request runs only the checks its changed files affect, a newer push cancels
   the older run, and caches are saved on main only. govulncheck and the image

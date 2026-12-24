@@ -127,8 +127,8 @@ Three checks decide a call. The user signs in to Entra ID through kubelogin.
 The API server checks the Azure RBAC role assignment for that user. The call
 then reaches the Kubernetes object.
 
-The local admin credential path is drawn dashed and greyed out. Once local
-accounts are disabled, that path does not exist.
+The local admin credential path is drawn dashed. Once local accounts are
+disabled, that path does not exist.
 
 ```mermaid
 flowchart LR
@@ -140,7 +140,7 @@ flowchart LR
   local["local admin credential (--admin)"]
   user --> kl --> api --> rbac --> obj
   local -. "disabled" .-> api
-  classDef crossed fill:#eee,stroke:#999,stroke-dasharray: 5 5
+  classDef crossed stroke-dasharray:5 5
   class local crossed
 ```
 
