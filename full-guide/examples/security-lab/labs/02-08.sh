@@ -23,7 +23,8 @@
 # NetworkPolicy and explicit allows, one ServiceAccount, and small Python
 # Deployments that carry the section 1 baseline. The servers are stdlib Python
 # or grpcio 1.86.0 (installed by an initContainer from hashed wheels) in a
-# python:3.13-slim image pinned by digest. It deletes all of it at the end. A
+# python:3.13-slim image pinned by digest. It deletes all of it at the end,
+# unless LAB_KEEP is set: `make lab-check CH=02.08` reads what it leaves. A
 # kind node is a container on the machine that runs kind, so the last step
 # reads docker stats for it. Nothing here reaches a cloud account.
 #
@@ -71,7 +72,7 @@ work=$(mktemp -d) && cd "$work" || exit 1
 mkdir bin code
 export PATH="$work/bin:$PATH"
 cleanup() {
-  if [ "$have_cluster" = 1 ]; then
+  if [ "$have_cluster" = 1 ] && [ -z "${LAB_KEEP:-}" ]; then
     kubectl delete ns $NS --ignore-not-found --wait=false >/dev/null 2>&1
     kubectl delete gatewayclass p02-08-eg --ignore-not-found >/dev/null 2>&1
     kubectl delete -f "$work/install.yaml" --ignore-not-found --wait=false >/dev/null 2>&1
@@ -693,9 +694,13 @@ cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory here"
 CMD
 
 echo '## step 23: cleanup'
-kubectl delete ns $NS --ignore-not-found --wait=false >/dev/null 2>&1
-kubectl delete gatewayclass p02-08-eg --ignore-not-found >/dev/null 2>&1
-kubectl delete -f install.yaml --ignore-not-found --wait=false >/dev/null 2>&1
+if [ -n "${LAB_KEEP:-}" ]; then
+  echo 'LAB_KEEP is set: everything stays in the cluster'
+else
+  kubectl delete ns $NS --ignore-not-found --wait=false >/dev/null 2>&1
+  kubectl delete gatewayclass p02-08-eg --ignore-not-found >/dev/null 2>&1
+  kubectl delete -f install.yaml --ignore-not-found --wait=false >/dev/null 2>&1
+fi
 have_cluster=0
 echo "checks failed: $FAILS"
 [ "$FAILS" = 0 ]

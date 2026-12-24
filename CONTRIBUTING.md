@@ -49,6 +49,25 @@ the versions in `.devcontainer/devcontainer.json` is the manual equivalent.
    (`.github/security-gates-report-only.txt`).
 5. **Open the PR**, fill in the template, link the issue.
 
+## A lab a reader can start and check
+
+`make lab-start CH=02.03` and `make lab-check CH=02.03` let a reader begin with
+any chapter that has a file in
+[`full-guide/examples/labs/`](full-guide/examples/labs/README.md). That page
+describes the format under "Add a chapter". When you write or change a lab:
+
+* **Write the chapter so that its own blocks are enough.** Name every file the
+  reader must save, and show the command that applies it. The lab file points at
+  the blocks and never repeats one.
+* **Check behaviour before existence:** a request that is answered, and one
+  that is not. A hint names what to look at, not the solution.
+* **Name one thing that breaks the result,** under `[proof]`, and the check that
+  must then fail.
+* **Prove it on a cluster:** `python3 .github/scripts/lab_proof.py 02.03`, or
+  the `lab-commands` workflow of a draft pull request.
+* **Add the two short lines to the chapter:** near the top of the lab how to
+  start here directly, and at its end how to check the work.
+
 ## How checks run
 
 * **Open a pull request as a draft while the change is in progress.** A draft

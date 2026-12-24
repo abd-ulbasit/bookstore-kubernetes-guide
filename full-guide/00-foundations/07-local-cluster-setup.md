@@ -852,6 +852,10 @@ kind delete cluster --name bookstore
 
 (Deleting the cluster also removes its kubeconfig context.)
 
+For some later chapters, `make lab-start CH=02.03`, run from the repository
+root, rebuilds this cluster and brings it to the first step of that chapter's
+lab. [Start any lab, and check it](../examples/labs/README.md) lists them.
+
 ## How it works under the hood
 
 - **`kind create cluster` = run node container(s) + bootstrap real Kubernetes

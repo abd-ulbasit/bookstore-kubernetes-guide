@@ -147,6 +147,10 @@ through the controller, so it needs an edge stack from
 Secret) or from [ch.05](05-gateway-api.md). The policy admits the `traefik`
 namespace, where both stacks run Traefik.
 
+**Start here directly.** From the repository root, `make lab-start CH=02.06`
+brings a local kind cluster to step 0, with Traefik and the Ingress in place
+([how it works](../examples/labs/README.md)).
+
 The steps run in order. Each one changes one thing and repeats the same
 request, so every result is a policy decision. The captured output comes from
 lab copies of the namespaces called `p02-finish-np` and `p02-finish-traefik`;
@@ -337,7 +341,7 @@ well, so that a later change which quietly removes a policy fails the build.
 
 ### 3. The Bookstore's allows, then the same request
 
-Apply the file. It holds ten policies: the default deny, the DNS allow, and
+Apply the file. It holds eleven policies: the default deny, the DNS allow, and
 one allow for each edge on both ends, including the data tier that catalog's
 readiness check needs.
 
@@ -384,8 +388,9 @@ The rules, in order:
   and orders. Like rule 4, it carries traffic only if you enable the server-side
   `/api/` proxy in `app/storefront/nginx.conf`, which ships commented out.
 
-Rules 9 and 10 come from later Parts (the payments worker, and the monitoring
-scrape). They follow the same pattern.
+Rules 9 to 11 come from later Parts (the payments worker, the monitoring
+scrape, and the egress of trace spans). They follow the same pattern. The output
+above was recorded before rule 11, `allow-span-egress`, was added.
 
 Catalog's readiness check pings Redis (`REDIS_ADDR` in
 `15-catalog-config.yaml`), so rule 5's redis rule and the redis egress of rule
@@ -650,6 +655,9 @@ pod "probe" deleted from p02-finish-np namespace
 > and `20-` (`app: catalog|storefront|orders|rabbitmq|redis|postgres|payments-worker`).
 > Tighter identity (per-ServiceAccount), Pod Security, and admission rules that
 > enforce the labels are [Part 05](../05-security/02-pod-security.md).
+
+**Check your work.** From the repository root, `make lab-check CH=02.06` tells
+you which points of this lab are done and which are not yet.
 
 ### 6a to 6h. Cluster-scoped policy above and below the namespace
 

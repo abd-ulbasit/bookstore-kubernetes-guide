@@ -154,6 +154,10 @@ names the Bookstore will be configured with (the actual `DB_DSN`/`REDIS_ADDR`
 wiring lands as Secret-backed env in
 [Part 03 ch.02](../03-config-and-storage/02-secrets.md)).
 
+**Start here directly.** From the repository root, `make lab-start CH=02.03`
+brings a local kind cluster to step 0
+([how it works](../examples/labs/README.md)).
+
 The output blocks were captured on the lab cluster in a namespace named
 `p02-bookstore`, a copy of `bookstore` with only the name changed, so the output
 carries that name. The lab transcript is
@@ -180,8 +184,10 @@ fields are the baseline from [01.01](../01-core-workloads/01-pods.md#baseline).
 The image is pinned by digest, with its tag in a comment. The probe has its own
 ServiceAccount, so it does not run as `default`, and it mounts no token.
 
-```sh
-kubectl apply -n bookstore -f - <<'EOF'
+Save this as `dns-probe.yaml`. It names no namespace, because step 2 applies it
+to a second one:
+
+```yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -228,7 +234,10 @@ spec:
   volumes:
     - name: tmp
       emptyDir: {}
-EOF
+```
+
+```sh
+kubectl apply -n bookstore -f dns-probe.yaml
 kubectl -n bookstore wait --for=condition=Ready pod/dns-probe --timeout=300s
 ```
 
@@ -244,13 +253,14 @@ pod/dns-probe condition met
 The catalog Service implies catalog's DB target is the **headless postgres**
 name and storefront's API target is the **catalog** name, with no code and no
 registration. Ask the probe for them. `catalog` and `orders` are distroless and
-have no `nslookup`, so do not exec into them.
+have no `nslookup`, so do not exec into them. Each name ends with a dot, so the
+resolver asks for exactly that name:
 
 ```sh
-kubectl -n bookstore exec dns-probe -- nslookup catalog.bookstore.svc.cluster.local
-kubectl -n bookstore exec dns-probe -- nslookup postgres.bookstore.svc.cluster.local
-kubectl -n bookstore exec dns-probe -- nslookup postgres-0.postgres.bookstore.svc.cluster.local
-kubectl -n bookstore exec dns-probe -- nslookup -type=SRV _http._tcp.catalog.bookstore.svc.cluster.local
+kubectl -n bookstore exec dns-probe -- nslookup catalog.bookstore.svc.cluster.local.
+kubectl -n bookstore exec dns-probe -- nslookup postgres.bookstore.svc.cluster.local.
+kubectl -n bookstore exec dns-probe -- nslookup postgres-0.postgres.bookstore.svc.cluster.local.
+kubectl -n bookstore exec dns-probe -- nslookup -type=SRV _http._tcp.catalog.bookstore.svc.cluster.local.
 ```
 
 <!-- gate: output -->
@@ -273,6 +283,14 @@ directly, with no virtual IP. `postgres-0.postgres` returns that ordinal's Pod
 alone. The SRV answer names port 80 and its target, so a caller learns the
 port from DNS.
 
+Without the dot, a name with fewer than five dots goes through the search list
+first (step 3). That list ends with the search domains of your host. This lab
+also ran on a CI machine whose DNS proxy sends an empty reply for a cluster name
+under the host's domain. The lookup stopped at that reply:
+`nslookup catalog.bookstore.svc.cluster.local` reported `No answer`, and `curl`
+in an Alpine image could not resolve the name. With the dot, `nslookup` found it
+there too.
+
 ### 2. Short names, the search list and a second namespace
 
 A short name works because the search list in `resolv.conf` completes it with
@@ -294,11 +312,13 @@ metadata:
     pod-security.kubernetes.io/warn-version: latest
 ```
 
-Apply it, then run the step 0 apply again with `-n dns-other` in place of
+Apply it, then apply the file from step 0 again with `-n dns-other` in place of
 `-n bookstore`. The probe and its ServiceAccount are created in that namespace.
 
 ```sh
 kubectl apply -f dns-other.yaml
+kubectl apply -n dns-other -f dns-probe.yaml
+kubectl -n dns-other wait --for=condition=Ready pod/dns-probe --timeout=300s
 kubectl -n bookstore exec dns-probe -- cat /etc/resolv.conf
 kubectl -n bookstore exec dns-probe -- nslookup catalog
 kubectl -n dns-other exec dns-probe -- nslookup catalog
@@ -324,13 +344,14 @@ Name:	catalog.p02-bookstore.svc.cluster.local
 Address: 10.96.185.51
 ```
 
-Inside `bookstore`, `catalog` expands to `catalog.bookstore.svc.cluster.local`.
-From the other namespace the same short name finds no Service. The search list
-there does not reach `bookstore`, so CoreDNS does not own the name, and its
-`forward` plugin sends it to the node's resolver. On the lab host that resolver
-answered SERVFAIL, and `kubectl exec` exited 1. Your host may answer NXDOMAIN
-instead. This failure is deliberate: it shows that a short name is scoped to
-its caller's namespace. The namespace-qualified form works from anywhere.
+Inside `bookstore`, `catalog` expands to
+`catalog.bookstore.svc.cluster.local`. From the other namespace the same short
+name finds no Service. The search list there does not reach `bookstore`, so
+CoreDNS does not own the name, and its `forward` plugin sends it to the node's
+resolver. On the lab host that resolver answered SERVFAIL, and `kubectl exec`
+exited 1. Your host may answer NXDOMAIN or nothing instead. This failure is
+deliberate: it shows that a short name is scoped to its caller's namespace.
+The namespace-qualified form works from anywhere.
 
 ### 3. See (and avoid) the ndots pitfall
 
@@ -381,9 +402,9 @@ should know. Run these from the other namespace. The last name is made up on
 purpose, and its NXDOMAIN is part of the result.
 
 ```sh
-kubectl -n dns-other exec dns-probe -- nslookup catalog.bookstore.svc.cluster.local
-kubectl -n dns-other exec dns-probe -- nslookup -type=SRV _http._tcp.catalog.bookstore.svc.cluster.local
-kubectl -n dns-other exec dns-probe -- nslookup billing-admin.bookstore.svc.cluster.local
+kubectl -n dns-other exec dns-probe -- nslookup catalog.bookstore.svc.cluster.local.
+kubectl -n dns-other exec dns-probe -- nslookup -type=SRV _http._tcp.catalog.bookstore.svc.cluster.local.
+kubectl -n dns-other exec dns-probe -- nslookup billing-admin.bookstore.svc.cluster.local.
 ```
 
 <!-- gate: output -->
@@ -404,6 +425,10 @@ of guessed names learns which Services exist from the answers alone. A Pod that
 can reach CoreDNS can always ask. Egress rules in
 [ch.06](06-network-policies.md) can stop that Pod from reaching port 53 at all,
 on a CNI that enforces them.
+
+**Check your work.** From the repository root, `make lab-check CH=02.03` tells
+you which points of this lab are done and which are not yet. Run it before
+step 5, which removes the probes.
 
 ### 5. Clean up
 

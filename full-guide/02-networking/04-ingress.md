@@ -127,6 +127,10 @@ chapters (`00-`, `05-`, `15-`), the Services from [ch.02](02-services.md)
 the Redis and Postgres pieces that catalog and orders need before they report
 ready (`12-`, `16-`, `20-`, `21-`). Step 3 applies them in order.
 
+**Start here directly.** From the repository root, `make lab-start CH=02.04`
+brings a local kind cluster to step 2, without the port mappings of step 1
+([how it works](../examples/labs/README.md)).
+
 ### 1. A kind cluster with ports 80 and 443 on localhost
 
 The cluster from [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md)
@@ -301,7 +305,7 @@ STATUS: pending-install
 Then install for real and check the controller and its class:
 
 ```sh
-helm install traefik traefik/traefik --version 42.2.0 \
+helm upgrade --install traefik traefik/traefik --version 42.2.0 \
   --namespace traefik -f traefik-values.yaml --wait
 kubectl -n traefik get pods,svc
 kubectl get ingressclass traefik
@@ -393,6 +397,7 @@ kubectl apply -f examples/bookstore/raw-manifests/00-namespace.yaml
 kubectl apply -f examples/bookstore/raw-manifests/05-serviceaccounts-rbac.yaml
 kubectl apply -f examples/bookstore/raw-manifests/15-catalog-config.yaml
 kubectl apply -f examples/bookstore/raw-manifests/16-db-credentials.yaml
+kubectl apply -f examples/bookstore/raw-manifests/35-priorityclasses.yaml
 kubectl apply -f examples/bookstore/raw-manifests/20-postgres-statefulset.yaml
 kubectl -n bookstore rollout status statefulset/postgres --timeout=180s
 kubectl apply -f examples/bookstore/raw-manifests/21-db-migrate-job.yaml
@@ -413,15 +418,23 @@ job and apply it again.
 
 ### 4. A TLS Secret (terminate HTTPS at the edge)
 
-Run these in an empty directory outside the repo, so the key stays out of
-version control. The SAN is the part that matters: a certificate without it
-does not match `bookstore.localdev.me`, and clients reject it.
+Run these in `full-guide/`, like the other commands. The repository ignores
+`tls.crt` and `tls.key` there, so the key stays out of version control. The SAN
+is the part that matters: a certificate without it does not match
+`bookstore.localdev.me`, and clients reject it.
 
 ```sh
 openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
   -keyout tls.key -out tls.crt \
   -subj "/CN=bookstore.localdev.me" \
   -addext "subjectAltName=DNS:bookstore.localdev.me"
+```
+
+Read the name and the SAN back. The `openssl` that macOS ships is LibreSSL,
+which has no `-ext` option: there, use `openssl x509 -in tls.crt -noout -text`
+and look for the same two lines.
+
+```sh
 openssl x509 -in tls.crt -noout -subject -ext subjectAltName
 ```
 
@@ -638,7 +651,7 @@ no load balancer address to show.
 
 This lab cluster has no port mappings, so the requests below go through a
 port-forward to the Traefik Service. Step 8 gives the form for a cluster with
-the step 1 mappings. Run the curl commands from the directory that holds
+the step 1 mappings. Run the curl commands in `full-guide/`, where step 4 wrote
 `tls.crt`. The `--resolve` flag sends the hostname to 127.0.0.1, so the TLS
 handshake still checks the certificate for `bookstore.localdev.me`.
 
@@ -762,10 +775,12 @@ from matching it.
 Last, the portable Ingress without the Middleware. **Deliberate action:**
 apply the tree's `50-ingress.yaml` over the Traefik form. It names the same
 Ingress, so Kubernetes reports `configured`, and it removes the annotation.
-Then repeat the catalog request:
+Then repeat the catalog request. Traefik loads a change a moment after the
+apply, so the command waits first; without the wait you see the old answer:
 
 ```sh
 kubectl apply -f examples/bookstore/raw-manifests/50-ingress.yaml
+sleep 5
 curl -s --cacert tls.crt --resolve bookstore.localdev.me:8443:127.0.0.1 -w "\n%{http_code}\n" https://bookstore.localdev.me:8443/api/books
 ```
 
@@ -786,6 +801,7 @@ back:
 
 ```sh
 kubectl apply -f 50-ingress-traefik.yaml
+sleep 5
 curl -s --cacert tls.crt --resolve bookstore.localdev.me:8443:127.0.0.1 -w "\n%{http_code}\n" https://bookstore.localdev.me:8443/api/books
 ```
 
@@ -815,7 +831,8 @@ entrypoint:
 
 ```sh
 kubectl -n traefik port-forward svc/traefik 8080:80 &
-curl -sI --resolve bookstore.localdev.me:8080:127.0.0.1 http://bookstore.localdev.me:8080/ | head -3
+curl -sI --retry 10 --retry-connrefused --retry-delay 1 \
+  --resolve bookstore.localdev.me:8080:127.0.0.1 http://bookstore.localdev.me:8080/ | head -3
 kill %1
 ```
 
@@ -824,6 +841,12 @@ kill %1
 HTTP/1.1 308 Permanent Redirect
 Location: https://bookstore.localdev.me/
 ```
+
+`curl -I` sends a HEAD request, and Traefik answers it with 308. A GET, which is
+what a browser sends, gets 301 with the same `Location`.
+
+**Check your work.** From the repository root, `make lab-check CH=02.04` tells
+you which points of this lab are done and which are not yet.
 
 > **Lineage note.** `50-ingress-traefik.yaml` is the Bookstore's external edge
 > from here. It exposes the **existing** `storefront`/`catalog`/`orders`

@@ -216,6 +216,24 @@ gates-admission: ## G1+G3: restricted-namespace dry-run of chapter YAML (SCOPE=c
 	$(PY) $(GATES_DIR)/extract_blocks.py --root full-guide --out "$$out" && \
 	$(PY) $(GATES_DIR)/admission_gate.py --manifest "$$out/manifest.json" --kubectl $(KUBECTL) $(GATES_SCOPE) $(GATES_ALLOW) $(GATES_CONTEXT) $(GATES_REPORT)
 
+##@ Labs
+
+# full-guide/examples/labs/README.md explains the three commands. CH is a
+# chapter, such as 02.03. They work only on the guide's own kind clusters.
+LAB := $(PY) full-guide/examples/labs/lab.py
+
+.PHONY: lab-list
+lab-list: ## List the chapters that have lab-start and lab-check.
+	@$(LAB) list
+
+.PHONY: lab-start
+lab-start: ## Bring a kind cluster to the first step of a lab: make lab-start CH=02.03
+	@$(LAB) start "$(CH)"
+
+.PHONY: lab-check
+lab-check: ## Check the result of a lab, one line per point: make lab-check CH=02.03
+	@$(LAB) check "$(CH)"
+
 ##@ Bookstore (local cluster)
 
 .PHONY: kind-up

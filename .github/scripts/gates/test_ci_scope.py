@@ -33,7 +33,8 @@ EXAMPLES = "full-guide/examples"
 BOOKSTORE = f"{EXAMPLES}/bookstore"
 PLATFORM = f"{EXAMPLES}/bookstore-platform"
 FLAGS = ("gates", "helm", "kustomize", "controls", "gauntlet")
-LISTS = ("pipeline", "images", "runtime", "go_services", "terraform")
+LISTS = ("pipeline", "images", "runtime", "go_services", "terraform", "labs")
+BOOKSTORE_LABS = ["02.01", "02.02", "02.03", "02.04", "02.05", "02.06"]
 
 
 def decide(*paths):
@@ -82,7 +83,7 @@ class Rules(ScopeCase):
 
     def test_one_bookstore_service_runs_the_whole_runtime_gate(self):
         self.assertOnly(decide(f"{BOOKSTORE}/app/orders/main.go"), gates=True, pipeline=["catalog", "orders"],
-                        images=list(cs.SERVICES), runtime=list(cs.VARIANTS))
+                        images=list(cs.SERVICES), runtime=list(cs.VARIANTS), labs=BOOKSTORE_LABS)
 
     def test_the_gauntlet_app_is_compiled_when_it_or_the_orders_service_changes(self):
         labs = f"{EXAMPLES}/security-lab/labs/g-gauntlet"
@@ -97,7 +98,20 @@ class Rules(ScopeCase):
 
     def test_raw_manifests(self):
         self.assertOnly(decide(f"{BOOKSTORE}/raw-manifests/10-x.yaml"), gates=True,
-                        runtime=["raw"], images=list(cs.SERVICES))
+                        runtime=["raw"], images=list(cs.SERVICES), labs=BOOKSTORE_LABS)
+
+    def test_a_chapter_proves_its_lab_and_the_labs_that_start_from_it(self):
+        for path, labs in {
+                "full-guide/02-networking/02-services.md": ["02.02", "02.03", "02.04", "02.05", "02.06"],
+                "full-guide/02-networking/06-network-policies.md": ["02.06"],
+                "full-guide/02-networking/07-service-data-path.md": ["02.07"]}.items():
+            with self.subTest(path=path):
+                self.assertOnly(decide(path), gates=True, labs=labs)
+
+    def test_lab_files_prove_every_lab_and_their_page_none(self):
+        self.assertOnly(decide(f"{EXAMPLES}/labs/lab.py"), gates=True, labs=list(cs.LABS))
+        self.assertOnly(decide(f"{EXAMPLES}/labs/README.md"), gates=True)
+        self.assertOnly(decide(f"{EXAMPLES}/security-lab/labs/02-08.sh"), gates=True, labs=["02.08"])
 
     def test_helm(self):
         self.assertOnly(decide(f"{BOOKSTORE}/helm/bookstore/values.yaml"), gates=True, helm=True,
@@ -110,7 +124,7 @@ class Rules(ScopeCase):
 
     def test_kind_config_runs_every_runtime_variant(self):
         self.assertOnly(decide(f"{EXAMPLES}/security-lab/kind/cluster-restricted-default.yaml"), gates=True,
-                        runtime=list(cs.VARIANTS), images=list(cs.SERVICES))
+                        runtime=list(cs.VARIANTS), images=list(cs.SERVICES), labs=list(cs.LABS))
 
     def test_pipeline_scripts_run_every_leg_and_every_control(self):
         self.assertOnly(decide(f"{BOOKSTORE}/ci/scan.sh"), gates=True, controls=True, pipeline=list(cs.SERVICES))
@@ -351,6 +365,14 @@ class WorkflowsAreCovered(unittest.TestCase):
             self.assertIn(f"fromJSON(needs.scope.outputs.{output})", jobs[job]["strategy"]["matrix"]["include"])
             self.assertIn(f"needs.scope.outputs.{output} != '[]'", jobs[job]["if"])
             self.assertIs(jobs[job]["strategy"]["fail-fast"], False)
+
+    def test_a_change_to_a_lab_chapter_starts_the_workflow(self):
+        # A Part that gets its first lab file needs a line under `paths`.
+        data = self.workflows["lab-commands"]
+        paths = data.get("on", data.get(True))["pull_request"]["paths"]
+        for lab, options in cs.LABS.items():
+            with self.subTest(lab=lab):
+                self.assertIn(f"full-guide/{options['chapter'].split('/')[0]}/**", paths)
 
     def test_discovery_goes_through_the_draft_filter(self):
         steps = self.workflows["security-scan"]["jobs"]["scope"]["steps"]
