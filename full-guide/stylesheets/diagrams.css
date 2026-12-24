@@ -1,0 +1,321 @@
+/* ============================================================================
+ * diagrams.css: how the drawn diagrams look, on screen and on paper.
+ *
+ * tools/diagrams turns every Mermaid block of the guide into an SVG when the
+ * site is built. Sizes and places are in the SVG; every colour is here, once
+ * for light and once for dark, so one drawing serves both.
+ *
+ * Contrast, checked by tools/diagrams/test/colours.test.mjs:
+ *   Text is at least 4.5:1 on what it sits on. Lines, arrow heads, the frames
+ *   of groups, role bars and glyphs are at least 3:1. The thin outline and the
+ *   shadow of a card are decoration: its text and place say what it is.
+ * ============================================================================ */
+
+/* 1. Colours ---------------------------------------------------------------- */
+
+.dg {
+  --dg-bg: #faf6ee;              /* the page, and patches on it */
+  --dg-group-0: #f3ecdf;         /* groups, one tone per level */
+  --dg-group-1: #ede4d3;
+  --dg-group-2: #e7ddc9;
+  --dg-group-line: #85795f;
+  --dg-group-text: #635843;
+  --dg-card: #fffdf8;
+  --dg-card-line: #ddd3c0;
+  --dg-text: #33302a;
+  --dg-detail: #5f584c;
+  --dg-edge: #7d7361;
+  --dg-label: #5a5346;
+  --dg-tile: #f1e9da;            /* under a logo, light in both schemes */
+  --dg-note: #f4ead0;
+  --dg-note-line: #c9ab5b;
+  --dg-accent: #8c4b18;
+  --dg-on-accent: #fffdf8;
+  --dg-shadow: rgba(90, 70, 40, .13);
+
+  --dg-client: #84672f;
+  --dg-control: #3f6fb0;
+  --dg-workload: #ad5a24;
+  --dg-data: #2a7b6b;
+  --dg-queue: #b4566a;
+  --dg-network: #7256a8;
+  --dg-security: #b3473a;
+  --dg-observe: #8f6b0c;
+  --dg-deliver: #467a3c;
+  --dg-infra: #5a6f7d;
+  --dg-ask: #9a680f;
+}
+
+/* On screen only: a page printed from dark mode uses the light colours. */
+@media screen {
+  [data-md-color-scheme="slate"] .dg {
+    --dg-bg: #1f1d1a;
+    --dg-group-0: #272420;
+    --dg-group-1: #2f2b26;
+    --dg-group-2: #37322c;
+    --dg-group-line: #877b67;
+    --dg-group-text: #c8bb9f;
+    --dg-card: #2a2723;
+    --dg-card-line: #4a443a;
+    --dg-text: #ece4d4;
+    --dg-detail: #b8ae9b;
+    --dg-edge: #a0967f;
+    --dg-label: #cfc3ad;
+    --dg-tile: #efe7d8;
+    --dg-note: #37311f;
+    --dg-note-line: #77673a;
+    --dg-accent: #dba36c;
+    --dg-on-accent: #1f1d1a;
+    --dg-shadow: rgba(0, 0, 0, .35);
+
+    --dg-client: #d3bd8f;
+    --dg-control: #8fb5e6;
+    --dg-workload: #e2a06a;
+    --dg-data: #7cc5b2;
+    --dg-queue: #e59aaa;
+    --dg-network: #bda6ea;
+    --dg-security: #ea9084;
+    --dg-observe: #dcc067;
+    --dg-deliver: #9ccb8d;
+    --dg-infra: #a3b6c2;
+    --dg-ask: #e6bd6a;
+  }
+}
+
+/* 2. The drawing ------------------------------------------------------------ */
+
+.dg .r-client { --r: var(--dg-client); }
+.dg .r-control { --r: var(--dg-control); }
+.dg .r-workload { --r: var(--dg-workload); }
+.dg .r-data { --r: var(--dg-data); }
+.dg .r-queue { --r: var(--dg-queue); }
+.dg .r-network { --r: var(--dg-network); }
+.dg .r-security { --r: var(--dg-security); }
+.dg .r-observe { --r: var(--dg-observe); }
+.dg .r-deliver { --r: var(--dg-deliver); }
+.dg .r-infra { --r: var(--dg-infra); }
+.dg .r-ask { --r: var(--dg-ask); }
+.dg .r-plain { --r: var(--dg-edge); }
+
+.dg .g { stroke: var(--dg-group-line); stroke-width: 1; }
+.dg .g0, .dg .p0 { fill: var(--dg-group-0); }
+.dg .g1, .dg .p1 { fill: var(--dg-group-1); }
+.dg .g2, .dg .p2 { fill: var(--dg-group-2); }
+.dg .p { fill: var(--dg-bg); }
+.dg .part { stroke: var(--dg-group-line); stroke-dasharray: 5 5; }
+.dg .life { stroke: var(--dg-group-line); stroke-width: 1.4; stroke-dasharray: 2 5; stroke-linecap: round; }
+
+.dg .e, .dg .x { fill: none; stroke: var(--dg-edge); stroke-width: 1.5; stroke-linecap: round; }
+.dg .dash { stroke-dasharray: 4 5; }
+.dg .thick { stroke-width: 2.8; }
+.dg .h { fill: var(--dg-edge); stroke: var(--dg-edge); stroke-width: 1.4; stroke-linejoin: round; }
+
+.dg .n > .c { filter: drop-shadow(0 1px 2px var(--dg-shadow)); }
+.dg .c { fill: var(--dg-card); stroke: var(--dg-card-line); stroke-width: 1.2; }
+.dg .r-ask > .c { stroke: var(--r); }
+.dg .dashed { stroke: var(--r); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.dg .heavy { stroke: var(--r); stroke-width: 2.8; }
+.dg .bar { stroke: var(--r); stroke-width: 3; stroke-linecap: round; }
+.dg .tint { fill: var(--r); fill-opacity: .2; }
+.dg .tile { fill: var(--dg-tile); }
+.dg .glyph { color: var(--r); }
+.dg .note > .c { fill: var(--dg-note); stroke: var(--dg-note-line); }
+.dg .dot { fill: var(--dg-edge); }
+.dg .ring { fill: none; stroke: var(--dg-edge); stroke-width: 1.5; }
+.dg .track { fill: var(--dg-group-0); }
+.dg .bars { fill: var(--dg-control); }
+.dg .badge { fill: var(--dg-accent); }
+
+.dg .t { fill: var(--dg-text); }
+.dg .d { fill: var(--dg-detail); }
+.dg .l { fill: var(--dg-label); }
+.dg .gt { fill: var(--dg-group-text); }
+.dg .k { fill: var(--dg-accent); }
+.dg .count { fill: var(--dg-on-accent); }
+
+/* While walking through a sequence, what comes later is faint. The margin
+ * keeps the step that is scrolled to clear of the site's header. */
+.dg .s { scroll-margin: 4rem 1rem; }
+.dg .dg-walk .s { opacity: .13; }
+.dg .dg-walk .s.on { opacity: .75; }
+.dg .dg-walk .s.now { opacity: 1; }
+.dg .dg-dot { fill: var(--dg-accent); }
+
+/* 3. The frame around it ---------------------------------------------------- */
+
+/* A drawing never makes the page scroll sideways. When the column is narrower
+ * than the smallest readable size (--dg-min: 10 px text) it scrolls in here. */
+.md-typeset figure.dg {
+  display: block;
+  width: auto;
+  max-width: none;
+  margin: 1.5em 0;
+  text-align: left;
+}
+.dg-view {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dg-group-line) transparent;
+}
+.dg-view > svg {
+  display: block;
+  width: 100%;
+  min-width: var(--dg-min);
+  max-width: var(--dg-max);
+  height: auto;
+  margin: 0 auto;
+}
+.dg-ready figure.dg .dg-view {
+  cursor: zoom-in;
+}
+.dg :focus-visible {
+  outline: 2px solid var(--dg-accent);
+  outline-offset: 2px;
+}
+
+.dg-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem;
+  align-items: center;
+  margin-top: .5rem;
+}
+.dg-button {
+  padding: .15rem .55rem;
+  color: var(--dg-detail);
+  font: inherit;
+  font-size: .64rem;
+  line-height: 1.6;
+  background: var(--dg-card);
+  border: 1px solid var(--dg-group-line);
+  border-radius: .3rem;
+  cursor: pointer;
+}
+.dg-button:hover,
+.dg-button[aria-pressed="true"] {
+  color: var(--dg-text);
+  background: var(--dg-group-1);
+}
+.dg-button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.dg-button[hidden] {
+  display: none;
+}
+.dg-status {
+  color: var(--dg-detail);
+  font-size: .64rem;
+}
+.dg-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The same facts as text. Material draws a <details> as a coloured panel. */
+.md-typeset .dg-text {
+  margin: .4rem 0 0;
+  padding: 0;
+  color: var(--dg-detail);
+  font-size: .68rem;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.md-typeset .dg-text > summary {
+  display: inline-block;
+  margin: 0;
+  padding: 0 0 0 1rem;
+  font-weight: 400;
+  background: none;
+  border: 0;
+}
+.md-typeset .dg-text > summary::before {
+  display: none;
+}
+.md-typeset .dg-text > summary::after {
+  top: .15rem;
+  right: auto;
+  left: -.1rem;
+  width: .9rem;
+  height: .9rem;
+}
+.md-typeset .dg-text > ul {
+  margin-top: .3rem;
+}
+.md-typeset .dg-text li {
+  margin-bottom: .2em;
+}
+
+/* Enlarged: at least the drawn size, up to 1.6 times when there is room. */
+.dg-dialog {
+  box-sizing: border-box;
+  width: 96vw;
+  max-width: none;
+  height: 94vh;
+  max-height: none;
+  padding: .8rem;
+  color: var(--dg-text);
+  background: var(--dg-bg);
+  border: 1px solid var(--dg-group-line);
+  border-radius: .5rem;
+}
+.dg-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+}
+.dg-dialog::backdrop {
+  background: rgba(0, 0, 0, .55);
+}
+.dg-dialog .dg-tools {
+  margin: 0;
+}
+.dg-dialog .dg-view {
+  flex: 1;
+  overflow: auto;
+}
+.dg-dialog .dg-view > svg {
+  width: 100%;
+  min-width: var(--dg-max);
+  max-width: calc(var(--dg-max) * 1.6);
+}
+
+/* 4. On paper --------------------------------------------------------------- */
+
+@media print {
+  .dg-view {
+    overflow: visible;
+  }
+  .dg-view > svg {
+    min-width: 0;
+    max-width: min(100%, var(--dg-max));
+    max-height: 24cm;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .md-typeset figure.dg {
+    break-inside: avoid;
+  }
+  .dg-tools,
+  .dg-dot,
+  .md-typeset .dg-text {
+    display: none;
+  }
+  .dg .dg-walk .s,
+  .dg .dg-walk .s.on {
+    opacity: 1;
+  }
+  /* Too big for a sheet: its text is printed below it (Material opens every
+   * <details> before printing). */
+  .md-typeset .dg-small .dg-text {
+    display: block;
+  }
+  .md-typeset figure.dg-small {
+    break-inside: auto;
+  }
+}

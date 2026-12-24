@@ -1,0 +1,25 @@
+{
+  "name": "bookstore-guide-diagrams",
+  "private": true,
+  "description": "Draws every Mermaid diagram of the guide as an SVG when the site is built. Exact versions, locked in package-lock.json.",
+  "type": "module",
+  "engines": {
+    "node": ">=24.15"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@fontsource/roboto": "5.3.1",
+    "@iconify-json/devicon": "1.2.95",
+    "@iconify-json/logos": "1.2.21",
+    "@iconify-json/lucide": "1.2.169",
+    "elkjs": "0.12.2",
+    "jsdom": "31.3.0",
+    "mermaid": "11.17.2",
+    "opentype.js": "2.0.2"
+  },
+  "overrides": {
+    "katex": "0.18.2"
+  }
+}
