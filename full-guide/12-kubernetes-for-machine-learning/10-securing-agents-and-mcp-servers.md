@@ -2225,6 +2225,69 @@ the Pod on its own, so a runaway task does not keep its Pod running.
 The lab did not test a memory kill, CPU throttling or resistance to a sandbox
 escape. [Cited, not run](#cited-not-run) lists them.
 
+#### The same idea as an API: agent-sandbox (not run)
+
+The tool server above builds each sandbox Pod itself. The Kubernetes SIG Apps
+project [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.15/README.md) offers
+sandboxes as custom resources with a controller. This passage was written on
+2026-12-25 from the documentation and API types of
+[v1.0.15](https://github.com/kubernetes-sigs/agent-sandbox/releases/tag/v1.0.15).
+None of it was installed or run for this chapter.
+
+It has four objects. [`Sandbox`](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.15/api/v1beta1/sandbox_types.go)
+(`agents.x-k8s.io/v1beta1`) is one stateful Pod with a stable identity. It can
+be suspended, resumed and given a `shutdownTime`. The other three are in
+`extensions.agents.x-k8s.io/v1beta1`:
+[`SandboxTemplate`](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.15/extensions/api/v1beta1/sandboxtemplate_types.go)
+holds a Pod template and a network policy,
+[`SandboxWarmPool`](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.15/extensions/api/v1beta1/sandboxwarmpool_types.go)
+keeps Sandboxes of a template ready, and
+[`SandboxClaim`](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.15/extensions/api/v1beta1/sandboxclaim_types.go)
+takes one from a pool, or starts a new one when the pool is empty.
+
+| This chapter | In agent-sandbox |
+|---|---|
+| The Pod fields the tool server sets, `runtimeClassName: gvisor` among them | `podTemplate` in a `SandboxTemplate` |
+| Creating one Pod per task | Creating one `SandboxClaim` per task |
+| Deleting the Pod after reading its log | Deleting the claim, or a `lifecycle` with `shutdownTime` or `ttlSecondsAfterFinished` |
+| `activeDeadlineSeconds: 30` | Still a Pod field in the template; `shutdownTime` is an absolute time, not a duration |
+| The request ID annotation on the Pod | `additionalPodMetadata` on the claim |
+| The `sandbox-runner` Role on Pods and Pod logs | A Role on `sandboxclaims`, plus whatever the tool server uses to send code and read the result |
+
+The snippet is the part that changes most. A warm Pod already exists when the
+claim arrives, so the code cannot be written into its spec. A claim can set
+environment variables only if the template allows it (the default is
+`Disallowed`), and a claim that sets any is started cold. The alternative is a
+server inside the sandbox that accepts code, which the project offers as
+`sandboxd` with an optional router
+([scope and layering](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.15/docs/scope-and-layering.md)).
+
+The controls of this chapter stay yours:
+
+- **The network.** A template's managed NetworkPolicy, when you give none,
+  allows ingress from the project's router and **egress to public addresses**
+  ([`buildDefaultNetworkPolicySpec`](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.15/extensions/controllers/sandboxtemplate_controller.go)).
+  NetworkPolicies add up, so the namespace's default-deny would not take that
+  egress away, and 11c could no longer be expected to hold. In that case the
+  controller also points the Pod's DNS at public resolvers. An empty
+  `networkPolicy: {}` in the template denies both directions, by the [type's
+  comments](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.15/extensions/api/v1beta1/sandboxtemplate_types.go).
+- **Isolation.** The project delegates it to the runtime class and enforces
+  none. Keep the admission policy of 11a: it applies to the Pods the
+  controller creates, whoever asked for them.
+- **The token.** For Pods made from a template, the controller sets
+  `automountServiceAccountToken: false` when the field is unset. A bare
+  `Sandbox` gets no such default
+  ([threat model](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.15/docs/security/threat_model.md)).
+  Set it in the template and do not rely on the default.
+- **Everything else.** Per-tool authorization, the credential broker, pinned
+  tool descriptions, human approval and the prompt-injection gate are outside
+  its scope.
+
+It also adds a part to trust: a controller that may create Pods across the
+cluster. The audit trail of step 13 would change too, because the controller,
+not the tool server, creates the Pod.
+
 ### Step 12: a destructive tool needs a human
 
 `purge_ledger` deletes every entry in the ledger. The tool server does not
@@ -3067,6 +3130,9 @@ chapter shows no output for it.
   than `matchPattern: "*"`, the precision limit of `toFQDNs` for names behind a
   CDN or on shared addresses, and the cap on learned IPs per FQDN. Source: the
   Cilium [layer 3 policy][cilium-l3] page.
+- **agent-sandbox.** Not run. Step 11 describes what the project's API offers
+  in place of the hand-built Pod, from its
+  [documentation](https://github.com/kubernetes-sigs/agent-sandbox/tree/v1.0.15/docs).
 - **Falco rules for agent Pods.** Not run.
   [05.08](../05-security/08-audit-detection-and-incident-response.md) teaches
   Falco in general.
