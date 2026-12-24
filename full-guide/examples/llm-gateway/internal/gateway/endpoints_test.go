@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 )
 
@@ -47,7 +49,9 @@ func TestTombstone(t *testing.T) {
 }
 
 func TestWatch(t *testing.T) {
-	client := fake.NewClientset(slice("a", endpoint("model-1", true, true, false)))
+	other := slice("other", endpoint("database-1", true, true, false))
+	other.Labels[discoveryv1.LabelServiceName] = "database"
+	client := fake.NewClientset(slice("a", endpoint("model-1", true, true, false)), other)
 	e := NewEndpoints()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -72,4 +76,26 @@ func TestWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	until("model-2:8000")
+	// The fake client filters a list by label but not a watch, so check what
+	// both asked for.
+	const want = discoveryv1.LabelServiceName + "=model"
+	seen := 0
+	for _, a := range client.Actions() {
+		var got string
+		switch a := a.(type) {
+		case k8stesting.ListAction:
+			got = a.GetListRestrictions().Labels.String()
+		case k8stesting.WatchAction:
+			got = a.GetWatchRestrictions().Labels.String()
+		default:
+			continue
+		}
+		seen++
+		if got != want {
+			t.Errorf("%s asked for %q, want %q", a.GetVerb(), got, want)
+		}
+	}
+	if seen < 2 {
+		t.Errorf("saw %d list and watch calls", seen)
+	}
 }

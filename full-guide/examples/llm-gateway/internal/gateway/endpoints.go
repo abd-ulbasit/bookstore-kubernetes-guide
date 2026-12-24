@@ -131,7 +131,8 @@ func (e *Endpoints) delete(obj any) {
 }
 
 // Watch keeps the set current until ctx ends. It returns once the first list
-// has been stored, so that a ready gateway is never one with an empty set.
+// has been stored, so that a ready gateway has seen the whole list. The list
+// can still be empty, and then requests get 503.
 func (e *Endpoints) Watch(ctx context.Context, client kubernetes.Interface, namespace, service string) error {
 	slicesAPI := client.DiscoveryV1().EndpointSlices(namespace)
 	selector := discoveryv1.LabelServiceName + "=" + service

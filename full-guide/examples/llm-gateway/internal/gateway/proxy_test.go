@@ -92,7 +92,7 @@ func TestClientLeavingStopsTheModel(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			cfg := Defaults()
 			cfg.Broken = broken
-			m := &model{gap: 100 * time.Millisecond, pieces: 100}
+			m := &model{gap: 100 * time.Millisecond, pieces: 100, usage: true}
 			g, _ := newTest(cfg, m, io.Discard)
 			ctx, leave := context.WithCancel(t.Context())
 			c := newClient()
@@ -101,11 +101,14 @@ func TestClientLeavingStopsTheModel(t *testing.T) {
 			took := serve(g, c, post(ctx, "chat", 100))
 			synctest.Wait()
 			orphaned := testutil.ToFloat64(g.metrics.orphaned)
+			got := strings.Count(c.text(), `"content"`)
 			if broken == "" && (took > 2*time.Second || !m.cancelled() || orphaned != 0) {
 				t.Errorf("took %v, cancelled %v, orphaned %v", took, m.cancelled(), orphaned)
 			}
-			if broken == Detached && (m.generated != 100 || orphaned < 80) {
-				t.Errorf("broken variant generated %d, orphaned %v", m.generated, orphaned)
+			// Only pieces count, and the one whose write failed is in neither:
+			// the usage report and [DONE] would take the sum to 101.
+			if broken == Detached && (m.generated != 100 || orphaned < 80 || got+int(orphaned) >= 100) {
+				t.Errorf("broken variant generated %d, client got %d, orphaned %v", m.generated, got, orphaned)
 			}
 		})
 	}
@@ -153,7 +156,8 @@ func TestStalledClientIsCutOff(t *testing.T) {
 			cfg := Defaults()
 			cfg.Broken = broken
 			m := &model{gap: 10 * time.Millisecond, pieces: 100}
-			g, _ := newTest(cfg, m, io.Discard)
+			var logs bytes.Buffer
+			g, _ := newTest(cfg, m, &logs)
 			c := newClient()
 			c.stalled = true
 			took := serve(g, c, post(t.Context(), "chat", 100))
@@ -161,10 +165,58 @@ func TestStalledClientIsCutOff(t *testing.T) {
 			if broken == "" && (took > 6*time.Second || !m.cancelled()) {
 				t.Errorf("held the slot for %v, cancelled %v", took, m.cancelled())
 			}
+			if broken == "" && !strings.Contains(logs.String(), `"end":"client_slow"`) {
+				t.Errorf("want the record to say client_slow:\n%s", logs.String())
+			}
 			if broken == NoWriteLimit && took < time.Hour {
 				t.Errorf("broken variant let go after %v", took)
 			}
 		})
+	}
+}
+
+// The write deadline is per write, but it never reaches past the clock for the
+// whole answer, which cannot interrupt a blocked write by itself.
+func TestWriteDeadlineStopsAtTheTotal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := Defaults()
+		cfg.Total, cfg.WriteTimeout = time.Minute, time.Hour
+		var logs bytes.Buffer
+		g, _ := newTest(cfg, &model{gap: 10 * time.Millisecond, pieces: 100}, &logs)
+		c := newClient()
+		c.stalled = true
+		took := serve(g, c, post(t.Context(), "chat", 100))
+		if took != time.Minute+time.Second || !strings.Contains(logs.String(), `"end":"total_timeout"`) {
+			t.Errorf("took %v\n%s", took, logs.String())
+		}
+	})
+}
+
+// The gap clock is stopped while the gateway writes, so a client that takes
+// longer per write than the gap clock allows does not look like a dead model.
+func TestSlowWritesAreNotAStalledModel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := Defaults()
+		cfg.Idle, cfg.WriteTimeout = time.Second, 5*time.Second
+		var logs bytes.Buffer
+		g, _ := newTest(cfg, &model{gap: 100 * time.Millisecond, pieces: 3}, &logs)
+		c := newClient()
+		c.slow = 2 * time.Second
+		serve(g, c, post(t.Context(), "chat", 100))
+		if !strings.Contains(logs.String(), `"end":"complete"`) {
+			t.Errorf("%s", logs.String())
+		}
+	})
+}
+
+func TestKeysInUpperCaseHexStillMatch(t *testing.T) {
+	hash := strings.ToUpper(testKeys("chat")[0].SHA256)
+	k, err := ParseKeys([]byte(`[{"tenant":"chat","sha256":"` + hash + `"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tenant, ok := k.Tenant(post(t.Context(), "chat", 1)); !ok || tenant != "chat" {
+		t.Errorf("tenant %q %v", tenant, ok)
 	}
 }
 
@@ -175,7 +227,13 @@ func TestTenantComesFromTheKey(t *testing.T) {
 		g, reg := newTest(Defaults(), m, &logs)
 		r := post(t.Context(), "chat", 100000)
 		r.Header.Set("X-Tenant-ID", "batch")
+		const trace = "4bf92f3577b34da6a3ce929d0e0e4736"
+		r.Header.Set("Traceparent", "00-"+trace+"-00f067aa0ba902b7-00")
+		r.Header.Set("Tracestate", "evil=free-text")
 		serve(g, newClient(), r)
+		if m.header.Get("Tracestate") != "" || strings.Contains(m.header.Get("Traceparent"), trace) || strings.Contains(logs.String(), trace) {
+			t.Errorf("the caller's trace was joined: %v\n%s", m.header, logs.String())
+		}
 		if !strings.Contains(logs.String(), `"tenant":"chat"`) || m.header.Get("X-Tenant-ID") != "" || m.header.Get("Authorization") != "" {
 			t.Errorf("headers upstream %v\n%s", m.header, logs.String())
 		}

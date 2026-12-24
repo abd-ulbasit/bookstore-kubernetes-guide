@@ -103,6 +103,12 @@ func (s *scheduler) acquire(ctx context.Context, tenant string, cost int, wait t
 	defer s.mu.Unlock()
 	if w.granted { // the slot arrived while we were giving up: hand it on
 		s.free++
+		if w.queued { // nothing ran, so the tenant gets its turn's cost back
+			s.deficit[w.tenant] += w.cost
+			if len(s.queues[w.tenant]) == 0 {
+				s.deficit[w.tenant] = min(s.deficit[w.tenant], 0)
+			}
+		}
 	} else {
 		s.remove(queue, w)
 	}

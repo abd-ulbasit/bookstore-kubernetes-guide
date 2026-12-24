@@ -325,6 +325,9 @@ set_up() {
   docker build -q --build-arg CMD=load -t "$LOAD_IMG" "$MOD" >/dev/null || die "the load image did not build"
   kind load docker-image --name "$name" "$GW_IMG" "$LOAD_IMG" >/dev/null 2>&1 || die "kind load failed"
   HAVE_NS=1
+  # After a LAB_KEEP=1 run the client Pod is there already, with the old keys.
+  local had_client=0
+  kubectl get deployment load -n "$NSC" >/dev/null 2>&1 && had_client=1
   { namespace "$NSM"; namespace "$NSG"; namespace "$NSC"; models_yaml; client_yaml; } >"$work/files/lab.yaml"
   kubectl apply -f "$work/files/lab.yaml" >"$work/apply" 2>&1 || { cat "$work/apply"; die "the manifests were refused"; }
   # Two random keys. The gateway gets their hashes, the client the keys.
@@ -333,12 +336,19 @@ set_up() {
   jq -n --arg c "$(printf %s "$chat" | openssl dgst -sha256 -r | cut -d' ' -f1)" \
         --arg b "$(printf %s "$batch" | openssl dgst -sha256 -r | cut -d' ' -f1)" \
         '[{tenant:"chat",sha256:$c},{tenant:"batch",sha256:$b}]' >"$work/keys.json"
-  kubectl create secret generic llm-gateway-keys -n "$NSG" --from-file="keys.json=$work/keys.json" >/dev/null || die "no keys Secret"
+  kubectl create secret generic llm-gateway-keys -n "$NSG" --from-file="keys.json=$work/keys.json" --dry-run=client -o yaml |
+    kubectl apply -f - >/dev/null 2>&1 || die "no keys Secret"
   printf 'KEY_CHAT=%s\nKEY_BATCH=%s\n' "$chat" "$batch" >"$work/load.env"
-  kubectl create secret generic load-keys -n "$NSC" --from-env-file="$work/load.env" >/dev/null || die "no client Secret"
+  kubectl create secret generic load-keys -n "$NSC" --from-env-file="$work/load.env" --dry-run=client -o yaml |
+    kubectl apply -f - >/dev/null 2>&1 || die "no client Secret"
   rm -f "$work/load.env"
   kubectl rollout status deployment/model -n "$NSM" --timeout=240s >/dev/null || die "the simulators did not become ready"
+  [ "$had_client" = 1 ] && kubectl rollout restart deployment/load -n "$NSC" >/dev/null
   kubectl rollout status deployment/load -n "$NSC" --timeout=120s >/dev/null || die "the client did not become ready"
+  for _ in $(seq 60); do
+    [ "$(kubectl get pods -n "$NSC" -l app=load --no-headers 2>/dev/null | wc -l | tr -d ' ')" = 1 ] && break
+    sleep 1
+  done
   echo "two simulators (first token 300 ms, then 50 ms a token) and a client Pod are ready"
   echo
   gateway
@@ -391,7 +401,10 @@ CMD
   want 'get pods: no'
 }
 
+# The first_piece_ms values of the last block, in order.
+first_pieces() { grep -oE 'first_piece_ms=[0-9]+' "$work/last" | cut -d= -f2 | tr '\n' ' '; }
 step3() {
+  local a b c d
   set_up
   step 3 "pass the stream through: the client sees each piece when the gateway does"
   gateway
@@ -400,6 +413,7 @@ client one -max 12; usage_log
 client one -max 200; usage_log
 CMD
   want 'end=done'
+  read -r a b <<<"$(first_pieces)"
   echo '# deliberate: the logging middleware wraps the ResponseWriter and hides Flush'
   gateway BROKEN=hide-flush
   run <<'CMD'
@@ -407,6 +421,9 @@ client one -max 12; usage_log
 client one -max 200; usage_log
 CMD
   want 'end=done'
+  read -r c d <<<"$(first_pieces)"
+  [ "${c:-0}" -gt "${a:-999999}" ] && [ "${d:-0}" -gt "${b:-999999}" ] ||
+    bad "with Flush hidden the first piece was not later: $a $b, then $c $d"
 }
 
 leave_and_count() {
@@ -516,15 +533,21 @@ wait
 cat batch.txt; rm batch.txt
 CMD
 }
+# chat's median wait for a slot in the last block.
+chat_median() { sed -n 's/^tenant=chat .*queue_wait_ms: median=\([0-9]*\).*/\1/p' "$work/last"; }
 step8() {
+  local one per
   set_up
   step 8 "fairness by tokens, two slots"
   echo '# deliberate: one queue, first come first served'
   gateway SLOTS=2 BROKEN=fifo
   two_tenants
+  one=$(chat_median)
   echo '# a queue per tenant, deficit round robin by token cost'
   gateway SLOTS=2
   two_tenants
+  per=$(chat_median)
+  [ "${per:-999999}" -lt "${one:-0}" ] || bad "a queue per tenant did not shorten chat's wait: $one, then $per"
 }
 
 step9() {
@@ -569,7 +592,8 @@ cat loop.txt; rm loop.txt
 metrics '^gateway_requests_total'
 kubectl get endpointslices -n p12-26-models -l kubernetes.io/service-name=model -o json | jq -r '.items[].endpoints[] | "\(.targetRef.name) ready=\(.conditions.ready)"'
 CMD
-  want 'requests='
+  want 'successfully rolled out'
+  want 'outcomes=\{"200_done":[0-9]+\}' # every request completed
 }
 
 step11() {

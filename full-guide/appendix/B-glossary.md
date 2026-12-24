@@ -2,7 +2,7 @@
 
 > **Seeded with the original guide; expanded as new Parts shipped.** Every
 > significant term and acronym introduced across the guide (currently
-> **Parts 00–15 and 18–20, 196 chapters**) appears here, with a precise 1–3
+> **Parts 00–15 and 18–20, 197 chapters**) appears here, with a precise 1–3
 > sentence definition and a link to the chapter that defines or most-covers it.
 > Definitions are deliberately brief; the linked chapter has the full
 > treatment and the "why".
@@ -637,6 +637,9 @@ your browser's find for a specific term; **bold** is the headword.
 | **Feature store (Feast / Tecton)** | A serving + offline store of curated features (low-latency online lookups in serving + batch joins in training): solves train/serve skew. Mentioned in Part 12 ch.08 "what we didn't build". | [12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) |
 | **Data versioning (DVC / LakeFS / Pachyderm)** | Tools that version datasets the way Git versions code, so a training run's inputs are reproducible; mentioned in Part 12 ch.08 "what we didn't build". | [12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) |
 | **Federated learning (Flower / FedML)** | A training paradigm where models are trained on decentralized data without aggregating it (each client trains locally, only weights / gradients are shared); mentioned as a frontier in Part 12 ch.08. | [12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) |
+| **Deficit round robin** | A way to share slots between queues whose items differ in cost. Each visit adds a quantum to a tenant's counter, and its oldest request runs once the counter covers the estimated tokens, so a tenant with long requests is served less often. | [12.26](../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md) |
+| **Reserve and settle** | Taking a request's estimated tokens out of the budget before the model is called, then replacing the estimate with the real count. Checking first and charging afterwards admits every request that arrives at once. | [12.26](../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md) |
+| **Write deadline (streaming)** | A time limit on each single write to a client, set with `http.ResponseController`, so that a reader that stops is cut off while a long answer to a reader that keeps up is not. | [12.26](../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md) |
 
 ---
 

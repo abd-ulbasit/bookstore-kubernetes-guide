@@ -22,6 +22,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   base.
 
 ### Added
+- Chapter 12.26, an LLM gateway in Go, with `examples/llm-gateway` and
+  `labs/12-26.sh`: streaming without buffering, cancellation, three clocks and
+  write deadlines, queues per tenant by token cost, a reserved token budget and
+  an EndpointSlice informer, each measured against its absence. The lab ran on
+  a GitHub runner against model simulators; no GPU or model is involved. The
+  guide is 197 chapters, 170 of them in Parts 00 to 15.
 - Chapter 11.19, a node repair controller, with `examples/node-repair` and
   `labs/11-19.sh`: from a node condition to a taint, a drain, a repair request,
   an acceptance Job and a return, with a hold time, a fleet limit and a

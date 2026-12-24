@@ -48,7 +48,7 @@ func NewMetrics(r prometheus.Registerer) *Metrics {
 		tokens:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gateway_tokens_total"}, []string{"tenant", "model", "direction"}),
 		refused:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gateway_refused_total"}, []string{"tenant", "code"}),
 		inflight: prometheus.NewGauge(prometheus.GaugeOpts{Name: "gateway_inflight_requests"}),
-		orphaned: prometheus.NewCounter(prometheus.CounterOpts{Name: "gateway_orphaned_pieces_total", Help: "Pieces read from a model server after the client had gone."}),
+		orphaned: prometheus.NewCounter(prometheus.CounterOpts{Name: "gateway_orphaned_pieces_total", Help: "Pieces of text read from a model server after the client had gone."}),
 		queue:    prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "gateway_queue_wait_seconds", Buckets: prometheus.ExponentialBuckets(0.01, 2, 14)}, []string{"tenant"}),
 		ttft:     prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "gateway_first_token_seconds", Buckets: prometheus.ExponentialBuckets(0.05, 2, 12)}, []string{"model"}),
 	}
@@ -79,9 +79,11 @@ func (g *Gateway) report(ctx context.Context, span trace.Span, r record) {
 		attribute.String("gen_ai.request.model", r.model),
 		attribute.Int("gen_ai.usage.input_tokens", r.tokensIn),
 		attribute.Int("gen_ai.usage.output_tokens", r.tokensOut),
-		attribute.Float64("gen_ai.response.time_to_first_chunk", r.ttft.Seconds()),
 		attribute.String("gateway.tenant", r.tenant),
 		attribute.String("gateway.end", r.end))
+	if r.ttft > 0 { // without a first token there is no time to report
+		span.SetAttributes(attribute.Float64("gen_ai.response.time_to_first_chunk", r.ttft.Seconds()))
+	}
 	if r.end != endComplete && r.end != endClientGone {
 		span.SetStatus(codes.Error, r.end)
 	}
