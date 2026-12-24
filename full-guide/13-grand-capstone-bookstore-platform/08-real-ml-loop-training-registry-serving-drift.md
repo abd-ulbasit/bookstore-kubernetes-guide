@@ -513,6 +513,9 @@ on the previous revision). The two slots are distinct Knative
 Revisions (each a Deployment under the hood). A promote operation
 writes the new artifact path into `storageUri`; KServe rolls out a new
 revision for it. Moving the MLflow alias alone changes nothing in serving.
+For a canary driven by a controller of your own, with a quality gate before
+any traffic, see
+[12.27](../12-kubernetes-for-machine-learning/27-a-model-release-controller.md).
 
 **Alibi-Detect: the KS test.** Kolmogorov-Smirnov is a non-parametric
 two-sample test: given two empirical distributions (reference window

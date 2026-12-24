@@ -1,0 +1,1872 @@
+# A model release controller
+
+> A new model file passes two gates before it serves: it must answer about as
+> well as the file that serves now, and it must answer in time under real
+> traffic. This chapter builds the controller that runs both gates and moves or
+> takes back the traffic, then breaks the gate, the model and the controller.
+
+**Estimated time:** ~50 min read, ~35 min hands-on (the lab is scripted; the
+recorded run's script took about 32 minutes on the runner)
+
+**Tier:** A (kind). Run it only against clusters you own.
+
+**Prerequisites:**
+
+- [12.18][c1218]: a gated release done by hand, with weights on an HTTPRoute
+- [12.13][c1213]: the signals of an inference engine
+- [12.09][c1209]: model files, digests and signatures
+- [11.14][c1114]: testing a controller without a cluster
+- [11.19][c1119]: a controller that is killed in every phase
+- a local Docker engine, `curl`, `jq`, `tar`, `gcc`, `base64` and `patch`
+
+**You'll know after this:**
+
+- say why a score on its own cannot gate a release, and compare two models
+  question by question on one set
+- choose separate rules for "is it worse" and "is it the same model"
+- name damage that a gate of this size does not see
+- write a controller that stays correct when it is killed after any write
+- shift traffic in steps with server-side apply, and stop when a person takes
+  the route over
+- limit what an untrusted model file, and a ModelRelease, can reach
+
+<!-- tags: llm, inference, rollout, canary, controller, gateway-api,
+model-evaluation, server-side-apply, llama-cpp, security -->
+
+## Why this exists
+
+[12.18][c1218] released a model by hand: change a weight, read the engine's
+metrics, widen or set the weight back to 0. Its golden prompts ran against a
+simulator, and it said that a real gate needs a scorer that the lab did not
+have. A model that answers every request with status 200 and nonsense passes a
+gate made of errors and latency.
+
+This chapter joins two gates in one controller, for one small real model. A
+**quality gate** scores the candidate file on a fixed set of questions before
+it gets any traffic. A **traffic gate** reads the gateway's counters while the
+weight goes from 10 to 50 to 100 percent. Either one can stop the release.
+
+It builds on work that other chapters own and does not repeat it: the scored
+step in a training pipeline ([12.07][c1207]), the KServe canary
+([13.08][c1308]), the latency and error signals of an engine
+([12.13][c1213]), provenance and signatures ([12.09][c1209]), controller
+tests ([11.14][c1114]), ids for calls to outside systems ([11.17][c1117]), a
+controller killed in every phase ([11.19][c1119]) and postmortems
+([15.10][c1510]).
+
+The LLM gateway of [12.26][c1226] would stand in front of the route here, and
+handle clients, keys and token budgets. The controller would still move only
+the route's weights; the lab does not run that gateway.
+
+## Mental model
+
+A release asks three questions, in this order.
+
+1. **Is this the file the release names?** A digest answers it, before any
+   program parses the file.
+2. **Is it worse than what serves now?** The same questions, put to both
+   models, answer it before the candidate gets a request.
+3. **Does it fail or slow down under traffic?** The gateway's counters answer
+   it at each step of the weight.
+
+A release is one object, a `ModelRelease`. Its spec names the file by SHA-256,
+the engine image by digest, the question set by digest, the margins and the
+traffic steps. It cannot be changed afterwards. The controller keeps what it
+knows in the API: the object's status, two Jobs, a ConfigMap of results and
+the route. It does one small write, reads the world again and does the next.
+Every write is safe to repeat, so the controller can be killed between any two.
+
+Two copies of the engine exist as Deployments, `llm-blue` and `llm-green`,
+both with no replicas at first. One serves. The controller points the free one
+at the candidate file and starts it.
+
+## Threats and controls
+
+| Threat | Control this chapter teaches | Deeper |
+|---|---|---|
+| A crafted model file attacks the program that parses it | Parse it in a Pod with no token, no network and a read-only volume | [12.09][c1209] |
+| The file under a release's name is another file | Its SHA-256 is checked before the engine reads it | [12.09][c1209] |
+| A worse model answers 200 and on time | A quality gate against the serving model on a fixed set | [12.18][c1218] |
+| Creating a ModelRelease moves all traffic and picks the engine image | Grant `create` to few; create and approve are **not** separated here | [05.01][c0501] |
+| A stolen controller token | A Role that names one route and two Deployments | [05.01][c0501] |
+| The questions leak into training, or to the model under test | A private set that only the scorer can read; this lab's set is public | this chapter |
+
+The first row is not theory. llama.cpp has had memory-safety faults in
+reading GGUF files: an integer overflow in the parser that gave
+out-of-bounds reads and writes ([CVE-2025-53630][cve1]), a buffer overflow
+while loading a vocabulary ([CVE-2025-49847][cve2]) and a heap overflow in
+tensor parsing ([CVE-2026-33298][cve3]). All three are fixed in later builds.
+The next fault is not known yet, so until a file is evaluated, treat it as
+input from someone you do not trust.
+
+The fourth row is the largest. Whoever can create a `ModelRelease` chooses the
+`image` field, so they choose code that will run with traffic. The NetworkPolicy
+and the `restricted` level limit what that code can reach, and do not limit what
+it can answer. The image also does the evaluation's computing, so a hostile
+engine can report any probability it likes and pass. Grant `create` on
+`modelreleases` as you would grant the right to deploy, and add an admission
+rule for the images allowed (not built here).
+
+## Diagrams
+
+The phases. Every arrow is one status write.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending: route busy
+    [*] --> Verifying
+    Pending --> Verifying: route free
+    Verifying --> Evaluating: digests match
+    Verifying --> Rejected: DigestMismatch
+    Evaluating --> Shifting: scores pass
+    Evaluating --> Rejected: Worse*, NotTheSameModel, EvaluationFailed
+    Shifting --> Released: last step passed
+    Shifting --> RolledBack: TooSlow, TooManyErrors, NotReady
+    Shifting --> Rejected: NeverReady
+    Shifting --> NeedsPerson: TooFewRequests, RouteTaken
+```
+
+What moves where:
+
+```mermaid
+flowchart LR
+    CR["ModelRelease"] --> C["controller"]
+    C --> V["Job: verify digests"]
+    C --> E["Job: evaluate, 4 shards, 2 at a time"]
+    E --> R["immutable ConfigMap: results"]
+    R --> C
+    C --> H["HTTPRoute weights"]
+    H --> G["Envoy"]
+    G --> B["llm-blue"]
+    G --> Gr["llm-green"]
+    G -- "counters per backend" --> C
+```
+
+## Hands-on: a release controller and its gate
+
+The program is the Go module in [`examples/model-release/`][src]. The lab is
+one script, [`12-27.sh`][script]. Make a kind cluster as in [00.07][c0007] and
+run the script against it:
+
+```bash
+cd full-guide
+kind create cluster --name bookstore \
+  --config examples/security-lab/kind/cluster-restricted-default.yaml
+bash examples/security-lab/labs/12-27.sh
+```
+
+It creates the namespaces `p12-27-system`, `p12-27-eval`, `p12-27-serve` and
+`envoy-gateway-system`, all labelled `restricted`, two PersistentVolumes, a
+CRD, a GatewayClass and files under `/models` on the node. It removes them when
+it exits, and it refuses to run if the context is not a kind cluster or a
+namespace of its own exists. `LAB_ONLY="10 12"` runs only those steps and what
+they need. Steps are numbered 1 to 10 and 12 to 18; there is no step 11.
+
+The command blocks are what the script runs. Names such as `tidy`, `scorer`,
+`evalsize`, `load_summary`, `weights` and `owners` are programs built by the
+script or shell functions in it, so read them there. The blocks are not for
+pasting into your own shell. The output blocks come from the
+[recorded transcript][transcript] of one [run][run]. A line `# ...` marks lines
+left out.
+
+### Lab header
+
+- A GitHub-hosted runner with 4 vCPU and about 16 GiB of memory, one-node kind
+  cluster, Kubernetes v1.37.0 (kind v0.33.0).
+- **llama.cpp v1.2.0** server, **SmolLM2-135M-Instruct** converted to f16
+  GGUF (Apache 2.0, [model card][smol]).
+- **Envoy Gateway v1.10.1** with its default proxy, Envoy v1.40.2.
+- **Gateway API v1.7.0**, **Go 1.26.12**, Prometheus 3.16.0 (`promtool`).
+
+The job took 34 minutes including creating the cluster. At its end:
+
+<!-- gate: output -->
+```text
+bookstore-control-plane 1.497GiB / 15.61GiB
+3631837184
+some avg10=0.00 avg60=0.00 avg300=0.00 total=269481
+full avg10=0.00 avg60=0.00 avg300=0.00 total=241950
+```
+
+The first line is the kind node container as `docker stats` reports it, and the
+second its cgroup peak in bytes (about 3.4 GiB, page cache included). The
+other two say no process waited for memory. An evaluation engine used 141 to
+144 MB (step 10). The containers of step 8, outside the cluster, were not
+measured. Downloads are about 560 MB of weights and several gigabytes of
+images; allow 15 GB of free disk. That figure is an allowance, not a
+measurement.
+
+**What did not work the first time.** These happened in rehearsal runs.
+
+- The model converter failed with "No username set" until `USER` was set.
+- A YAML anchor used across two documents left the green Deployment unmade,
+  and the first release stuck.
+- Evaluation engines that requested 1.5 CPU each left shards `Pending` with
+  "Insufficient cpu".
+- A network probe made with busybox `nc` failed in the open namespace too, so
+  it proved nothing. The control run caught it.
+- Handing the route back with a forced apply of the same values only shared
+  ownership, and the next release stopped again.
+- With load running during an evaluation, the serving copy (which then had a
+  CPU request of 100m) answered with 504s and slowly ([rehearsal][reh504]).
+  The controller now reserves 500m, and the load starts when shifting starts.
+- A copy slowed to 0.1 CPU was rolled back for errors (504), not for slowness.
+
+The controller also refuses to carry on when the serving copy has no ready Pod.
+That guard was added by reasoning, not from a failed run. Unit tests cover it
+and the cluster lab never triggers it.
+
+### Part A: the program, with no cluster
+
+Without tests the module is 1,739 lines of Go, and its tests are 848 more
+(step 2). Read it in this order: [`api/v1alpha1/types.go`][ftypes],
+[`internal/release/controller.go`][fctl], [`judge.go`][fjudge],
+[`jobname.go`][fjob], then [`internal/gate/compare.go`][fcmp] and
+[`engine.go`][feng].
+
+The state machine knows the world only through one interface, so a test can run
+it against a map and stop it after any single write:
+
+```go
+type Cluster interface {
+	Releases(ctx context.Context) ([]v1.ModelRelease, error)
+	SaveStatus(ctx context.Context, r *v1.ModelRelease) error
+
+	// Job creates the verify or evaluate Job of a release if it is missing and
+	// says how it is doing. An empty name asks the API server to generate one.
+	Job(ctx context.Context, r *v1.ModelRelease, kind, name string) (string, JobState, string, error)
+	Shards(ctx context.Context, job string) ([]string, error)
+	DeleteJob(ctx context.Context, job string) error
+	// Record keeps a release's results. They are written once and never changed.
+	Record(ctx context.Context, release, results string) error
+	Recorded(ctx context.Context, release string) (string, bool, error)
+
+	// A slot is one of two fixed Deployments, blue and green.
+	Deploy(ctx context.Context, slot string, r *v1.ModelRelease) error
+	Ready(ctx context.Context, slot string) (bool, error)
+	Stop(ctx context.Context, slot string) error
+	// Weights gives slot this percent of the route and the other slot the rest.
+	Weights(ctx context.Context, route, slot string, percent int) error
+	Counters(ctx context.Context, route, slot string, limitMs int) (v1.Counters, error)
+}
+```
+
+The traffic verdict asks for enough requests before it says anything:
+
+```go
+// judge asks for enough requests before it says anything about them.
+func judge(seen v1.Counters, t v1.Traffic) verdict {
+	switch {
+	case seen.Total < max(t.MinRequests, 1):
+		return tooFew
+	case seen.Errors*100 > t.MaxErrorPercent*seen.Total:
+		return errored
+	case seen.Slow*100 > t.MaxSlowPercent*seen.Total:
+		return slow
+	}
+	return healthy
+}
+```
+
+Jobs are named from the release and the file's digest, so a restarted
+controller finds the Job it made:
+
+```go
+// ensureJob names the Job after the release and the file's digest. A controller
+// that was killed after creating it finds the same Job again, so there is one
+// evaluation per release however often it restarts.
+func (c *Controller) ensureJob(ctx context.Context, r *v1.ModelRelease, kind string) (JobState, string, error) {
+	name, state, message, err := c.Cluster.Job(ctx, r, kind, r.Name+"-"+kind+"-"+r.Spec.Model[:8])
+	r.Status.Job = name
+	return state, message, err
+}
+```
+
+The spec is immutable by a CEL rule in the CRD
+([validation rules][cel]). Only `paused` may change:
+
+```yaml
+# What was evaluated is what is released. Only paused may change.
+x-kubernetes-validations:
+  - rule: >-
+      self.route == oldSelf.route && self.model == oldSelf.model && self.image == oldSelf.image &&
+      self.questions == oldSelf.questions && self.sameModel == oldSelf.sameModel &&
+      self.cpu == oldSelf.cpu && self.margins == oldSelf.margins && self.traffic == oldSelf.traffic
+    message: "spec is immutable, except paused: make a new ModelRelease"
+```
+
+#### Step 1: tools
+
+The script downloads each tool at a pinned release and checks its SHA-256
+before it runs it:
+
+<!-- gate: output -->
+```text
+kind: sha256 aee6151561422756... matches the pin
+kubectl: sha256 c04487523e7aa7d1... matches the pin
+helm.tgz: sha256 896cf63684a42a72... matches the pin
+prometheus-3.16.0.linux-amd64.tar.gz: sha256 68727009472a2c02... matches the pin
+go.tgz: sha256 625e6b3f71708766... matches the pin
+go1.26.12 unpacked
+```
+
+#### Step 2: the tests, under the race detector
+
+```bash
+(cd src && go vet ./... && CGO_ENABLED=1 go test -race -count=1 -v ./internal/... 2>&1 | grep -E '^(--- |ok|FAIL)|takes [0-9]+ writes|kill points|where the walks' | tidy)
+```
+
+<!-- gate: output -->
+```text
+--- PASS: TestCompareRules (Ns)
+--- PASS: TestMergeKeepsQuestionOrderAndRefusesAGap (Ns)
+--- PASS: TestContains (Ns)
+--- PASS: TestCheckFile (Ns)
+--- PASS: TestShardsAddUpToTheWholeSet (Ns)
+ok      bookstore.example/model-release/internal/gate
+--- PASS: TestDecisions (Ns)
+    controller_test.go:79: a good release takes 19 writes
+    controller_test.go:79: a worse model takes 6 writes
+    controller_test.go:79: a slow copy takes 15 writes
+    controller_test.go:79: a failing copy takes 15 writes
+    controller_test.go:79: a copy that goes away at 50 percent takes 18 writes
+    controller_test.go:79: nobody calls takes 15 writes
+    controller_test.go:79: a person holds the route takes 8 writes
+    controller_test.go:82: 96 kill points in all
+--- PASS: TestKilledAfterEveryWrite (Ns)
+    controller_test.go:138: where the walks ended: NeedsPerson  297
+    controller_test.go:138: where the walks ended: Rejected     920
+    controller_test.go:138: where the walks ended: Released     178
+    controller_test.go:138: where the walks ended: RolledBack   205
+--- PASS: TestRandomWalk (Ns)
+--- PASS: TestJudge (Ns)
+--- PASS: TestParse (Ns)
+--- SKIP: TestAgainstAnAPIServer (Ns)
+ok      bookstore.example/model-release/internal/release
+```
+
+`TestKilledAfterEveryWrite` runs seven scenarios. For each, it stops the
+controller after write 1, then after write 2 and so on, 96 kill points in all,
+and compares the end state with an uninterrupted run. `TestRandomWalk` then
+drives 1,600 seeded walks to their ends (the four counts above add up to
+that). The tests hold five invariants:
+
+- no traffic before a passed evaluation of this digest;
+- weights never go up after a failed check;
+- one evaluation per release;
+- a rollback that was decided is finished;
+- at most one release shifts at a time per route.
+
+The last comes from the `Pending` phase and from running one worker: a release
+waits while another one for the same route is working.
+
+#### Step 3: two broken builds
+
+**Predict first.** Build the controller with a generated Job name, and with a
+health check that divides errors by requests. Which tests fail?
+
+```bash
+(cd src && go test -tags genname -count=1 -run 'TestKilledAfterEveryWrite' ./internal/release/ 2>&1 | grep -vE '^=== ' | head -n 6 | tidy)
+```
+
+<!-- gate: output -->
+```text
+--- FAIL: TestKilledAfterEveryWrite (Ns)
+    --- FAIL: TestKilledAfterEveryWrite/a_good_release (Ns)
+        controller_test.go:76: killed after write 5 of 21:
+            got  v1=Released/FirstRelease v2=Released weights blue=0 green=100
+            want v1=Released/FirstRelease v2=Released weights blue=0 green=100
+            v2 was evaluated 2 times
+```
+
+This is a deliberate fault. The end state looks right, and `v2` was evaluated
+twice: the controller was killed after it created the Job and before it wrote
+the generated name to the status, so the next controller knew of no Job.
+
+```bash
+(cd src && go test -tags zerodiv -count=1 -run 'TestDecisions|TestJudge' ./internal/release/ 2>&1 | grep -vE '^=== ' | tidy)
+```
+
+<!-- gate: output -->
+```text
+--- FAIL: TestDecisions (Ns)
+    --- FAIL: TestDecisions/nobody_calls (Ns)
+        controller_test.go:52: got  v1=Released/FirstRelease v2=Released weights blue=0 green=100
+            want v1=Released/FirstRelease v2=NeedsPerson/TooFewRequests weights blue=100 green=0
+--- FAIL: TestJudge (Ns)
+    controller_test.go:160: judge({Total:0 Errors:0 Slow:0}) = Healthy, want TooFewRequests
+    controller_test.go:160: judge({Total:19 Errors:0 Slow:0}) = Healthy, want TooFewRequests
+FAIL
+FAIL    bookstore.example/model-release/internal/release    0.014s
+FAIL
+```
+
+With no requests, 0 errors out of 0 is `NaN` in the broken build, `NaN` is not
+greater than the limit, and the release is promoted with nobody calling. The
+correct build demands `minRequests` first. 19 requests is one short of the
+spec's 20.
+
+#### Step 4: a real API server
+
+A fake client does not evaluate CEL or track field ownership. envtest runs a
+real `kube-apiserver` ([11.14][c1114]).
+
+```bash
+(cd src && go test -count=1 -v -run TestAgainstAnAPIServer ./internal/release/ 2>&1 | grep -E '^(--- |ok|FAIL)|envtest_test' | tidy)
+```
+
+<!-- gate: output -->
+```text
+    envtest_test.go:61: changing the model is refused
+    envtest_test.go:82: the controller changed its own weights twice
+    envtest_test.go:92: after a person's patch: the route was changed by someone else: Apply failed with 1 conflict: conflict with "kubectl-patch" using gateway.networking.k8s.io/v1: .spec.rules
+    envtest_test.go:96: managedFields: model-release by Apply
+    envtest_test.go:96: managedFields: kubectl-patch by Update
+    envtest_test.go:105: after a forced apply of the same values: still a conflict
+    envtest_test.go:110: after a forced apply of a different value: the controller writes again
+--- PASS: TestAgainstAnAPIServer (Ns)
+ok      bookstore.example/model-release/internal/release
+```
+
+`kubectl-patch` is the manager name the test's simulated person writes under.
+The line from `envtest_test.go:105` is the important one: a forced apply of
+the **same** value does not move ownership, it shares it, so the controller
+still conflicts ([server-side apply][ssa]). Part C shows this on a cluster.
+
+#### Step 5: three alerts
+
+The controller exports `modelrelease_info`, the start time of each phase and
+the candidate's weight. Three rules page or ticket a person: a release stopped
+for a person, one that was rolled back, and one stuck in a working phase for 30
+minutes ([`alerts.rules.yml`][alerts]). `promtool` tests them with made-up
+series; they were never fired by a live Prometheus
+([unit testing rules][promtest]).
+
+```bash
+(cd src/deploy && promtool check rules alerts.rules.yml && promtool test rules alerts.test.yaml)
+```
+
+<!-- gate: output -->
+```text
+Checking alerts.rules.yml
+  SUCCESS: 3 rules found
+
+Processing test file: alerts.test.yaml
+  SUCCESS
+```
+
+Step 6 runs the checks of [Rebuild it](#rebuild-it), at the end.
+
+### Part B: what a score can and cannot see
+
+The gate asks two kinds of question. **Multiple choice:** 300 questions from
+ARC-Easy, where the server is made to generate each option and reports how
+likely each one was. **Short answers:** 300 questions from SQuAD 1.1, one per
+paragraph, scored by whether the answer contains a right answer. The sets are
+[allenai/ai2_arc][arc] at revision `210d026faf99` and
+[rajpurkar/squad][squad] at `7b6d24c440a3`, both CC BY-SA 4.0. The lab
+downloads them by revision and checksum and nothing of them is committed. The
+load in Part C asks one question of its own, "Why does ice float on water?".
+
+llama-server does not return the probability of text it is given. So the
+scorer forces the option's token ids with a grammar and reads the probability
+each token had before the grammar was applied
+([server README][srvreadme]). It also runs the server with `--cache-ram 0`.
+The default prompt cache is up to 8192 MiB, and in a separate experiment on
+the same kind of runner, server memory reached 3.5 GiB while scoring this model
+([run][proberun]).
+
+#### Step 7: the files
+
+<!-- gate: output -->
+```text
+16 weight and tokenizer files match their pinned SHA-256
+arc-easy-test.parquet: sha256 4160597d618ae851... matches the pin
+squad-validation.parquet: sha256 8c6646d36bd5a950... matches the pin
+
+600 multiple choice, 300 short answer
+the gate's set: 300 multiple choice, 300 short answers, sha256 c9a06a823986a678...
+flip-exp: 1 of 272 tensors changed
+zero-rows: 1 of 272 tensors changed
+instruct    270885824 bytes  sha256 9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e
+base        270885376 bytes  sha256 5de662506c54cb7f75cbbf8b7788f2d3f290409b21bd9975447afedd9ec92418
+flip-exp    270885824 bytes  sha256 6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45
+zero-rows   270885824 bytes  sha256 890d2cd0555260d6c287f6ba77289b2ee0d9f42881a0ba4c54d4136e4643c5ef
+q8          144815776 bytes  sha256 11c96269e7e63e6e85f610e6bc7fbc77bc3c729fc637252193f129a2a6f6b1ab
+```
+
+The base model is the same network before instruction tuning. `q8` is an
+8-bit copy made by llama.cpp, `flip-exp` has one high exponent bit of one value
+flipped, and `zero-rows` has 1 percent of the embedding rows set to zero.
+
+#### Step 8: the raw prompt and the chat template
+
+**Predict first.** The instruct model was tuned for chat; the base model was
+not. Which scores higher on the bare text `Question: ... Answer:`? And what
+happens to the raw score if the instruct model is served with the wrong chat
+template?
+
+```bash
+for m in instruct base wrongtemplate; do for p in raw chat; do printf '%-14s %-5s ' $m $p; scorer show out/$m-$p.json; done; done
+```
+
+<!-- gate: output -->
+```text
+instruct       raw   right 171 of 300 (0.570), probability of the right choice 0.534
+instruct       chat  right 161 of 300 (0.537), probability of the right choice 0.501
+base           raw   right 205 of 300 (0.683), probability of the right choice 0.620
+base           chat  right 139 of 300 (0.463), probability of the right choice 0.416
+wrongtemplate  raw   right 171 of 300 (0.570), probability of the right choice 0.534
+wrongtemplate  chat  right 129 of 300 (0.430), probability of the right choice 0.417
+```
+
+The raw score rates the base model 205 of 300 against 171 for the instruct
+model. A team that released the base model by mistake would see a better
+number. Through the chat template the order is right, 161 against 139.
+
+The wrong template (a `[INST]` style that this model never saw) gives **the
+same raw score** as the correct one, 171, because the raw prompt never touches
+the template. Through the template it falls to 129. A gate that scores the bare
+prompt is blind to every fault in the template. Score through the template.
+
+#### How far one score moves
+
+**Predict first.** The instruct model gets 0.537 on 300 questions. What might
+it get on a different draw of 50?
+
+```bash
+scorer spread out/instruct-chat.json 50,100,300
+```
+
+<!-- gate: output -->
+```text
+  50 questions drawn: accuracy 0.400 to 0.680 (95 percent of 2000 draws)
+ 100 questions drawn: accuracy 0.440 to 0.630 (95 percent of 2000 draws)
+ 300 questions drawn: accuracy 0.483 to 0.590 (95 percent of 2000 draws)
+```
+
+Draws of 50 questions from the same answers range from 0.400 to 0.680. An
+absolute threshold ("block below 0.50") therefore judges the questions more
+than the model. The gate compares the candidate with the serving release
+**question by question on the same set**, so the luck of the draw cancels.
+
+The rules, in [`compare.go`][fcmp]:
+
+```go
+// Counts are compared as integers, so a drop of exactly the margin passes.
+why := ""
+switch {
+case (bt.Right-ct.Right)*1000 > m.Accuracy*bt.N:
+	why = "WorseAccuracy"
+case bt.GoldProb-ct.GoldProb > float64(m.GoldProbability)/1000:
+	why = "WorseProbability"
+case (bt.Holds-ct.Holds)*1000 > m.Contains*bt.Answers:
+	why = "WorseAnswers"
+case sameModel && same*1000 < m.Agreement*bt.N:
+	why = "NotTheSameModel"
+}
+```
+
+The first three ask "is it worse": the drop in accuracy, in the mean
+probability of the right choice, and in the share of short answers that contain
+a right one. The fourth asks "is it the same model", and applies only when the
+release sets `sameModel: true`. A retrained model is supposed to choose
+differently, so agreement would block every real improvement. Margins are in
+thousandths: the lab's 30, 20 and 30 allow a drop of 0.03, 0.02 and 0.03, and
+`agreement: 950` asks for the same choice on 95 percent of the multiple choice
+questions.
+
+### Part C: releases on kind
+
+#### Step 9: the cluster and its manifests
+
+First the files you are about to apply. The CRD:
+
+```yaml
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: modelreleases.release.bookstore.example
+spec:
+  group: release.bookstore.example
+  scope: Namespaced
+  names: {kind: ModelRelease, listKind: ModelReleaseList, plural: modelreleases, singular: modelrelease, shortNames: [mr]}
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Reason, type: string, jsonPath: .status.reason}
+        - {name: Weight, type: integer, jsonPath: .status.weight}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            metadata:
+              type: object
+              properties:
+                # Job names are built from it.
+                name: {type: string, maxLength: 40}
+            spec:
+              type: object
+              required: [route, model, image, questions, sameModel, cpu, margins, traffic]
+              # What was evaluated is what is released. Only paused may change.
+              x-kubernetes-validations:
+                - rule: >-
+                    self.route == oldSelf.route && self.model == oldSelf.model && self.image == oldSelf.image &&
+                    self.questions == oldSelf.questions && self.sameModel == oldSelf.sameModel &&
+                    self.cpu == oldSelf.cpu && self.margins == oldSelf.margins && self.traffic == oldSelf.traffic
+                  message: "spec is immutable, except paused: make a new ModelRelease"
+              properties:
+                route: {type: string, minLength: 1, maxLength: 253}
+                model: {type: string, pattern: "^[0-9a-f]{64}$"}
+                image: {type: string, maxLength: 512, pattern: "@sha256:[0-9a-f]{64}$"}
+                questions: {type: string, pattern: "^[0-9a-f]{64}$"}
+                sameModel: {type: boolean}
+                cpu: {type: string, pattern: "^[0-9]+m?$"}
+                paused: {type: boolean}
+                margins:
+                  type: object
+                  required: [accuracy, goldProbability, contains, agreement]
+                  properties:
+                    accuracy: {type: integer, minimum: 0, maximum: 1000}
+                    goldProbability: {type: integer, minimum: 0, maximum: 1000}
+                    contains: {type: integer, minimum: 0, maximum: 1000}
+                    agreement: {type: integer, minimum: 0, maximum: 1000}
+                traffic:
+                  type: object
+                  required: [steps, holdSeconds, deadlineSeconds, minRequests, latencyLimitMs, maxSlowPercent, maxErrorPercent]
+                  properties:
+                    steps:
+                      type: array
+                      minItems: 1
+                      maxItems: 10
+                      items: {type: integer, minimum: 1, maximum: 100}
+                      x-kubernetes-validations:
+                        - {rule: "self[size(self) - 1] == 100", message: "the last step is 100"}
+                    holdSeconds: {type: integer, minimum: 1, maximum: 86400}
+                    deadlineSeconds: {type: integer, minimum: 1, maximum: 86400}
+                    minRequests: {type: integer, minimum: 1}
+                    # A bucket edge of the gateway's histogram, so that slow
+                    # requests are counted and never estimated.
+                    latencyLimitMs: {type: integer, enum: [500, 1000, 2500, 5000, 10000]}
+                    maxSlowPercent: {type: integer, minimum: 0, maximum: 100}
+                    maxErrorPercent: {type: integer, minimum: 0, maximum: 100}
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+```
+
+Three namespaces, all `restricted`; the model volume, bound read-only into two
+of them; and the network rules:
+
+```yaml
+# Namespaces, the model volume and the network rules of the three namespaces.
+# The model files and the question set are on the node at /models, each named
+# by its SHA-256, and every Pod that reads them mounts them read-only.
+apiVersion: v1
+kind: Namespace
+metadata: {name: p12-27-system, labels: {pod-security.kubernetes.io/enforce: restricted, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/warn: restricted}}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: p12-27-eval, labels: {pod-security.kubernetes.io/enforce: restricted, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/warn: restricted}}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: p12-27-serve, labels: {pod-security.kubernetes.io/enforce: restricted, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/warn: restricted}}
+---
+# A hostPath volume is not allowed in a restricted Pod. A claim is, and an
+# administrator decides what stands behind it.
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: p12-27-models-eval}
+spec:
+  capacity: {storage: 2Gi}
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  claimRef: {namespace: p12-27-eval, name: models}
+  hostPath: {path: /models, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: p12-27-models-serve}
+spec:
+  capacity: {storage: 2Gi}
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  claimRef: {namespace: p12-27-serve, name: models}
+  hostPath: {path: /models, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: models, namespace: p12-27-eval}
+spec: {accessModes: [ReadOnlyMany], storageClassName: "", resources: {requests: {storage: 2Gi}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: models, namespace: p12-27-serve}
+spec: {accessModes: [ReadOnlyMany], storageClassName: "", resources: {requests: {storage: 2Gi}}}
+---
+# Evaluation Pods parse a file nobody has vouched for: no traffic in or out.
+# Inside one Pod the scorer still reaches its engine on 127.0.0.1.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: nothing, namespace: p12-27-eval}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: p12-27-serve}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gateway-to-models, namespace: p12-27-serve}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}}]
+      ports: [{port: 8080, protocol: TCP}]
+```
+
+A `hostPath` volume is not allowed under `restricted` and a claim is
+([Pod Security Standards][pss]), so the administrator decides what stands
+behind the claim. The evaluation namespace's policy has no rules at all: no
+traffic in or out. A Pod's own containers still reach each other on
+`127.0.0.1`, which is how the scorer talks to its engine.
+
+The two slots. Each starts at 0 replicas, with arguments the controller
+replaces:
+
+```yaml
+# The two slots. Each starts with no replicas; the controller points one at a
+# file and starts it. The argument lists here are placeholders it replaces.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: llm-blue, namespace: p12-27-serve}
+spec:
+  replicas: 0
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: llm-blue}}
+  template:
+    metadata: {labels: {app: llm-blue}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        # The digest is checked before the engine reads the file.
+        - name: verify
+          image: p12-27/model-release:v1
+          command: [/scorer]
+          args: [verify]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 100m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts: [{name: models, mountPath: /models, readOnly: true}]
+      containers:
+        - name: llama
+          # ghcr.io/ggml-org/llama.cpp:server-v1.2.0
+          image: ghcr.io/ggml-org/llama.cpp@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 5}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
+          volumeMounts: [{name: models, mountPath: /models, readOnly: true}]
+      volumes: [{name: models, persistentVolumeClaim: {claimName: models, readOnly: true}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: llm-green, namespace: p12-27-serve}
+spec:
+  replicas: 0
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: llm-green}}
+  template:
+    metadata: {labels: {app: llm-green}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        # The digest is checked before the engine reads the file.
+        - name: verify
+          image: p12-27/model-release:v1
+          command: [/scorer]
+          args: [verify]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 100m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts: [{name: models, mountPath: /models, readOnly: true}]
+      containers:
+        - name: llama
+          # ghcr.io/ggml-org/llama.cpp:server-v1.2.0
+          image: ghcr.io/ggml-org/llama.cpp@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 5}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
+          volumeMounts: [{name: models, mountPath: /models, readOnly: true}]
+      volumes: [{name: models, persistentVolumeClaim: {claimName: models, readOnly: true}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: llm-blue, namespace: p12-27-serve}
+spec: {selector: {app: llm-blue}, ports: [{port: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: llm-green, namespace: p12-27-serve}
+spec: {selector: {app: llm-green}, ports: [{port: 8080}]}
+```
+
+The gateway, one proxy, and a Service for its metrics on port 19001
+([proxy metrics][egmetrics]):
+
+```yaml
+# One Envoy Gateway proxy in front of the two slots. The HTTPRoute is created
+# separately, under the controller's field manager.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata: {name: p12-27-proxy, namespace: envoy-gateway-system}
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 1
+        container:
+          # docker.io/envoyproxy/envoy:distroless-v1.40.2, the default of Envoy Gateway v1.10.1
+          image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+      envoyService: {type: ClusterIP}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata: {name: p12-27}
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef: {group: gateway.envoyproxy.io, kind: EnvoyProxy, name: p12-27-proxy, namespace: envoy-gateway-system}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: llm, namespace: p12-27-serve}
+spec:
+  gatewayClassName: p12-27
+  listeners: [{name: http, port: 80, protocol: HTTP}]
+---
+# The proxy's counters, which are where the controller reads errors and latency.
+apiVersion: v1
+kind: Service
+metadata: {name: proxy-stats, namespace: envoy-gateway-system}
+spec:
+  selector: {gateway.envoyproxy.io/owning-gateway-name: llm}
+  ports: [{port: 19001}]
+```
+
+The controller's account, rights, Deployment and network rules. Replace
+`192.0.2.1`, a documentation address, with your API server endpoint before you
+apply it (the script does this with `sed`):
+
+```yaml
+# The controller and the least it can work with: one named route, two named
+# Deployments, Jobs and results in one namespace. It reads no Secret, creates
+# no Deployment and cannot create a route.
+# 192.0.2.1, a documentation address, stands for the address of the cluster's
+# API server endpoint. Replace it before you apply this file.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: model-release, namespace: p12-27-system}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: model-release, namespace: p12-27-serve}
+rules:
+  - apiGroups: [release.bookstore.example]
+    resources: [modelreleases]
+    verbs: [get, list, watch]
+  - apiGroups: [release.bookstore.example]
+    resources: [modelreleases/status]
+    verbs: [update]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    resourceNames: [llm]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [llm-blue, llm-green]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: model-release, namespace: p12-27-eval}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, create, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: model-release, namespace: p12-27-serve}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: model-release}
+subjects: [{kind: ServiceAccount, name: model-release, namespace: p12-27-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: model-release, namespace: p12-27-eval}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: model-release}
+subjects: [{kind: ServiceAccount, name: model-release, namespace: p12-27-system}]
+---
+# One replica, and Recreate: two controllers could both find the route free.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: model-release, namespace: p12-27-system}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: model-release}}
+  template:
+    metadata: {labels: {app: model-release}}
+    spec:
+      serviceAccountName: model-release
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: controller
+          image: p12-27/model-release:v1
+          ports: [{name: metrics, containerPort: 8080}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: p12-27-system}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: controller-egress, namespace: p12-27-system}
+spec:
+  podSelector: {matchLabels: {app: model-release}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: 192.0.2.1/32}}]
+      ports: [{port: 6443, protocol: TCP}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}}]
+      ports: [{port: 19001, protocol: TCP}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+```
+
+`resourceNames` limits `patch` to one HTTPRoute and two Deployments. The
+controller has no `create` on either, and no access to Secrets. The one Pod that
+mounts a token is the controller's.
+
+That Role is narrow and not harmless. A stolen controller token can patch the
+image of either Deployment, and can create any `restricted` Job in the
+evaluation namespace.
+
+```bash
+kubectl apply -f src/deploy/crd.yaml && kubectl wait --for=condition=Established crd/modelreleases.release.bookstore.example --timeout=60s
+kubectl apply -f src/deploy/base.yaml -f src/deploy/serving.yaml -f src/deploy/gateway.yaml -f controller.yaml
+```
+
+<!-- gate: output -->
+```text
+customresourcedefinition.apiextensions.k8s.io/modelreleases.release.bookstore.example created
+customresourcedefinition.apiextensions.k8s.io/modelreleases.release.bookstore.example condition met
+# ...
+serviceaccount/model-release created
+role.rbac.authorization.k8s.io/model-release created
+role.rbac.authorization.k8s.io/model-release created
+rolebinding.rbac.authorization.k8s.io/model-release created
+rolebinding.rbac.authorization.k8s.io/model-release created
+deployment.apps/model-release created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/controller-egress created
+```
+
+The HTTPRoute is not in those files. The controller binary prints it, and the
+script applies it under the controller's field manager:
+
+```bash
+kubectl apply -n p12-27-serve --server-side --field-manager=model-release -f route.json
+kubectl -n p12-27-system rollout status deploy/model-release --timeout=240s
+kubectl -n p12-27-serve wait --for=condition=Programmed gateway/llm --timeout=300s
+A=system:serviceaccount:p12-27-system:model-release
+printf 'patch httproute llm: ';   kubectl auth can-i patch httproutes/llm -n p12-27-serve --as=$A 2>/dev/null
+printf 'patch any httproute: ';   kubectl auth can-i patch httproutes -n p12-27-serve --as=$A 2>/dev/null
+printf 'create deployments: ';    kubectl auth can-i create deployments -n p12-27-serve --as=$A 2>/dev/null
+printf 'read secrets: ';          kubectl auth can-i get secrets -n p12-27-serve --as=$A 2>/dev/null
+```
+
+<!-- gate: output -->
+```text
+httproute.gateway.networking.k8s.io/llm serverside-applied
+# ...
+patch httproute llm: yes
+patch any httproute: no
+create deployments: no
+read secrets: no
+```
+
+The route has two backendRefs with a header filter each. In Envoy Gateway, a
+backendRef with filters gets its own Envoy cluster ([`xds.go`][egxds]), so the
+proxy counts each slot on its own. The header `x-model-slot` also tells a
+client which slot answered. The `rules` list of an HTTPRoute is atomic
+([types][httproute]): whoever writes one weight owns every rule. With more than
+one proxy replica the controller would have to add up their counters; the lab
+runs one. There is no InferencePool here: see [12.15][c1215].
+
+#### Step 10: the first release, and a killed shard
+
+The first release on a route has nothing to compare with. It is still verified
+and evaluated, its results become the baseline, and it takes all traffic at
+once. Anything passes here, so choose the first one with care.
+
+<!-- gate: output -->
+```text
+apiVersion: release.bookstore.example/v1alpha1
+kind: ModelRelease
+metadata: {name: v1, namespace: p12-27-serve}
+spec:
+  route: llm
+  model: 9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e
+  image: ghcr.io/ggml-org/llama.cpp@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca
+  questions: c9a06a823986a67836708e137d02aac21996676ca4947002736ed6aeeeedb0d7
+  sameModel: false
+  cpu: "2"
+  margins: {accuracy: 30, goldProbability: 20, contains: 30, agreement: 950}
+  traffic:
+    steps: [10, 50, 100]
+    holdSeconds: 30
+    deadlineSeconds: 240
+    minRequests: 20
+    latencyLimitMs: 2500
+    maxSlowPercent: 5
+    maxErrorPercent: 2
+```
+
+`latencyLimitMs` must be one of the gateway histogram's bucket edges (the CRD
+allows 500, 1000, 2500, 5000 and 10000), so that slow requests are counted and
+never estimated. While two shards run, the script deletes one Pod, a
+deliberate failure:
+
+```bash
+kubectl -n p12-27-eval delete pod $(kubectl -n p12-27-eval get pods --field-selector=status.phase=Running -o name | grep evaluate | head -n 1 | cut -d/ -f2) --wait=false
+```
+
+<!-- gate: output -->
+```text
+pod "v1-evaluate-9dcbcfb7-0-6tz95" deleted from p12-27-eval namespace
+```
+
+The evaluation is an [Indexed Job][indexed] of 4 shards, 2 at a time. Each shard
+has a `verify` init container, the engine as a [native sidecar][sidecar], and
+the scorer. A shard reports through its termination message, which holds 4096
+bytes per container and 12 KiB per Pod ([termination messages][termmsg]). No
+token and no network are needed for that. A shard of this set is a few hundred
+bytes; a much larger set needs more shards or other storage.
+
+```bash
+kubectl -n p12-27-eval get pods -o json | jq -r '[.items[] | select(.status.phase=="Running")][0] | "token mounted: \(.spec.automountServiceAccountToken), model volume read-only: \(.spec.volumes[0].persistentVolumeClaim.readOnly), containers: \([.spec.initContainers[].name, .spec.containers[].name] | join(" "))"'
+```
+
+<!-- gate: output -->
+```text
+token mounted: false, model volume read-only: true, containers: verify engine score
+```
+
+The same small probe Pod runs in the evaluation namespace and in `default`,
+where no NetworkPolicy applies. The second run is the control that proves the
+probe can succeed:
+
+```bash
+for ns in p12-27-eval default; do kubectl -n $ns apply -f probe.yaml >/dev/null; done
+for ns in p12-27-eval default; do kubectl -n $ns wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe --timeout=120s >/dev/null; printf '%-12s ' $ns; kubectl -n $ns logs probe; kubectl -n $ns delete pod probe >/dev/null; done
+```
+
+<!-- gate: output -->
+```text
+p12-27-eval  no route out
+default      the internet answers
+```
+
+Memory inside the node while two shards ran:
+
+<!-- gate: output -->
+```text
+engine       140.6MB
+engine       143.6MB
+controller   12.84MB
+envoy        16.91MB
+score        7.782MB
+score        8.397MB
+```
+
+The controller merges the shards and writes them once into an immutable
+ConfigMap (the limit is 1 MiB, [ConfigMaps][cm]). Each multiple choice question
+takes five characters and each short answer one.
+
+<!-- gate: output -->
+```text
+t+  0s  Evaluating weight=0 
+t+ 59s  Shifting weight=0 
+t+ 63s  Released weight=0 FirstRelease
+status: nothing served before it
+# ...
+JOB                    SUCCEEDED   FAILED
+v1-evaluate-9dcbcfb7   4           1
+v1-verify-9dcbcfb7     1           <none>
+immutable: true, 1818 characters of results
+{"accuracyDrop":0,"agreement":1000,"baseline":"","containsDrop":0,"goldProbabilityDrop":0,"model":"9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e","pass":true}
+NAME        READY   UP-TO-DATE   AVAILABLE   AGE
+llm-blue    1/1     1            1           2m43s
+llm-green   0/0     0            0           2m43s
+llm-blue 100, llm-green 0
+```
+
+The Job shows `SUCCEEDED 4` and `FAILED 1`: the deleted shard was run again.
+Only a succeeded Pod's message is read, so no question counted twice. The blue
+slot serves all traffic and green has no Pod.
+
+#### Step 12: good answers, bad speed
+
+This release claims the same model file, so it passes the quality gate by
+construction, and limits the engine to 0.15 CPU.
+
+**Predict first.** Which gate stops it, and after how many requests have met
+the slow copy?
+
+<!-- gate: output -->
+```text
+t+  0s  Verifying weight=0 
+t+  4s  Evaluating weight=0 
+t+120s  Shifting weight=0 
+status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
+two clients start calling:
+t+  0s  Shifting weight=0 
+t+  7s  Shifting weight=10 
+t+ 89s  RolledBack weight=0 TooSlow
+status: at 10 percent: 20 requests, 0 errors, 18 slower than 2500 ms
+```
+
+```bash
+kubectl -n p12-27-serve get mr v2-slow -o json | jq -c .status.scores
+kubectl -n p12-27-serve get mr v2-slow -o json | jq -c .status.seen
+load_summary
+weights
+```
+
+<!-- gate: output -->
+```text
+{"accuracyDrop":0,"agreement":1000,"baseline":"v1","containsDrop":0,"goldProbabilityDrop":0,"model":"9dcbcfb776034649dffed3827834a7ad02ab17bc4aff9cefdf43136d7b7e9d5e","pass":true}
+{"errors":0,"slow":18,"total":20}
+blue     191 requests, 0 not 200, 0 slower than 2.5 s, mean 0.23 s
+green     21 requests, 1 not 200, 20 slower than 2.5 s, mean 4.18 s
+status 503: 1
+llm-blue 100, llm-green 0
+```
+
+The quality gate saw the same file and reported no drop and every choice the
+same. It cannot see speed: the evaluation engine does not run under the serving
+copy's CPU limit, and the gate reads answers, not times. At 10 percent the
+gateway had counted 20 requests, 18 of them slower than 2.5 s, and the
+controller set the weight to 0. The clients saw
+21 requests on green, 20 slower than 2.5 s and one answered 503, against 191 on
+blue with none slow. That is the cost of finding a slow copy this way: about
+twenty requests met it.
+
+This is why there are two gates. Each passes what the other one stops.
+
+The 503 came from a client request to green. The controller stops the
+candidate's Pod right after it writes the weight 0, without waiting for the
+gateway to apply it, which would explain it. The cause was not tested.
+
+#### Steps 13 and 14: the wrong file, and one flipped bit
+
+**Predict first.** The file under a release's digest is replaced with another.
+At which phase does it stop?
+
+The script puts the bit-flipped file at the path the 8-bit copy's digest names,
+a deliberate tampering:
+
+<!-- gate: output -->
+```text
+t+  0s  Verifying weight=0 
+t+  6s  Rejected weight=0 DigestMismatch
+status: verify: /models/11c96269e7e63e6e85f610e6bc7fbc77bc3c729fc637252193f129a2a6f6b1ab.gguf: sha256 is 6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45, the release names 11c96269e7e63e6e85f610e6bc7fbc77bc3c729fc637252193f129a2a6f6b1ab
+```
+
+`Verifying` hashed the file before any engine parsed it. The serving Pod has the
+same check as an init container, so a file changed after evaluation also fails
+there.
+
+Now the same damaged file under its own, honest digest. A digest proves that
+the file is the one named, not that it is any good.
+
+**Predict first.** One bit of 270 million bytes is wrong. How much does the
+score move?
+
+<!-- gate: output -->
+```text
+t+  0s  Verifying weight=0 
+t+  4s  Evaluating weight=0 
+t+126s  Rejected weight=0 WorseAccuracy
+status: against "v1", drop in thousandths: accuracy 267, probability 241, answers 487; same choice 366
+```
+
+```bash
+kubectl -n p12-27-serve get mr v4-bitflip -o json | jq -c .status.scores
+evalsize v1; evalsize v4-bitflip; scorer compare out/v1.json out/v4-bitflip.json
+```
+
+<!-- gate: output -->
+```text
+{"accuracyDrop":267,"agreement":366,"baseline":"v1","containsDrop":487,"goldProbabilityDrop":241,"model":"6bf0bbab565158452080de57488b00c9f5e2a69d8284e270276e03471fe1ee45","pass":false}
+release   right 161 of 300, probability of the right choice 0.501, answers that hold a right answer 146 of 300
+candidate right 81 of 300, probability of the right choice 0.260, answers that hold a right answer 0 of 300
+drop in thousandths: accuracy 267, probability 241, answers 487; same choice 366: BLOCK WorseAccuracy
+```
+
+One flipped bit in one value was enough. Accuracy fell from 161 to 81 of
+300, and no short answer out of 300 held a right answer. The file loaded, the
+server started and it would have answered 200. No traffic reached it.
+
+#### Step 15: the 8-bit copy, and nobody calling
+
+An 8-bit copy is about half the size (step 7) and is the honest hard case: it
+is not damaged, and it is not identical. It is released as `sameModel: true`
+with a 90 second deadline and no load.
+
+**Predict first.** Does it pass "the same model"? And what does the controller
+do at 10 percent if nobody sends a request?
+
+<!-- gate: output -->
+```text
+t+  0s  Verifying weight=0 
+t+  4s  Evaluating weight=0 
+t+151s  Shifting weight=0 
+t+155s  Shifting weight=10 
+t+248s  NeedsPerson weight=0 TooFewRequests
+status: at 10 percent: 0 requests, 0 errors, 0 slower than 2500 ms
+```
+
+```bash
+evalsize v1; evalsize v5-8bit; scorer compare -same-model out/v1.json out/v5-8bit.json
+kubectl -n p12-27-serve get mr v5-8bit -o json | jq -c .status.seen
+weights
+```
+
+<!-- gate: output -->
+```text
+release   right 161 of 300, probability of the right choice 0.501, answers that hold a right answer 146 of 300
+candidate right 159 of 300, probability of the right choice 0.496, answers that hold a right answer 145 of 300
+drop in thousandths: accuracy 7, probability 5, answers 3; same choice 970: pass
+{"errors":0,"slow":0,"total":0}
+llm-blue 100, llm-green 0
+```
+
+It passes: 2 questions fewer, one short answer fewer, and the same choice on
+291 of 300 (970 thousandths, at least 950 needed). The margin is not large. In
+a rehearsal on another runner the same kind of copy scored agreement 956 with
+drops of 7, 7 and 17 thousandths ([run][reh956]). In a separate experiment the
+16-bit file gave identical choices on every runner tried, so expect a quantised
+copy to answer a little differently on another CPU, and judge it against
+results from the same kind of machine. The cause was not tested.
+
+Then nobody called. Zero requests is not a healthy service, so after the
+deadline the controller set the weight back to 0 and asked for a person.
+[Step 3](#step-3-two-broken-builds) showed what the other choice does.
+
+#### Step 16: a miss, and a person at the route
+
+This is the gate's miss, shown on purpose.
+
+**Predict first.** 1 percent of the embedding rows are zero. Does the gate block
+it?
+
+<!-- gate: output -->
+```text
+t+  0s  Verifying weight=0 
+t+  4s  Evaluating weight=0 
+t+124s  Shifting weight=0 
+status: against "v1", drop in thousandths: accuracy 10, probability 14, answers 27; same choice 953
+```
+
+It passed. The drops are 10, 14 and 27 thousandths against margins of 30, 20
+and 30, and it was released as a new model, not as a copy. With
+`sameModel: true` it would also have passed, by 3 thousandths (953 against
+950). Each row of that table belongs to one token, so some tokens lost their
+vectors. The likely reason for the small drop is that these science and reading
+questions seldom use them; that was not tested.
+
+A separate experiment on the same kind of runner tried 22 damaged copies of
+this model ([one of the scoring runs][probe2]). The recommended rules blocked
+16, or 18 with agreement. Among the misses were one flipped sign bit, one
+attention head's share of one matrix set to zero, and these zeroed rows. The
+experiment did not test truncated files, low-rank adapters, GPU faults or
+damage that only shows in long answers.
+
+The margins are a **policy choice**: how much worse you accept. They cannot be
+derived from repeat noise, because on the same file that noise was about zero
+in the experiment. What the gate does is catch large damage cheaply.
+
+While this release is at 10 percent with load running, a person takes the
+candidate out by hand:
+
+<!-- gate: output -->
+```text
+t+  5s  Shifting weight=10 
+status: against "v1", drop in thousandths: accuracy 10, probability 14, answers 27; same choice 953
+a person takes the candidate out by hand:
+```
+
+```bash
+kubectl -n p12-27-serve patch httproute llm --type=json -p '[{"op":"replace","path":"/spec/rules/0/backendRefs/0/weight","value":100},{"op":"replace","path":"/spec/rules/0/backendRefs/1/weight","value":0}]'
+```
+
+<!-- gate: output -->
+```text
+httproute.gateway.networking.k8s.io/llm patched
+# ...
+t+  0s  Shifting weight=10 
+t+  2s  NeedsPerson weight=10 RouteTaken
+status: the route was changed by someone else: Apply failed with 1 conflict: conflict with "kubectl-patch" using gateway.networking.k8s.io/v1: .spec.rules
+```
+
+The controller applies the route **without force**, so the API server refuses
+and names who holds the field. The controller stops at `NeedsPerson` and does
+not put the weight back. It does not fight a person. Its status still reads
+weight 10, the weight it wanted, while the route says 0:
+
+```bash
+evalsize v1; evalsize v6-zerorows; scorer compare out/v1.json out/v6-zerorows.json
+weights
+kubectl -n p12-27-serve get httproute llm -o json --show-managed-fields | jq -r '.metadata.managedFields[] | "\(.manager) \(.operation) \(.subresource // "spec"): \(.fieldsV1 | (."f:spec" // {}) | keys | join(" "))"'
+```
+
+<!-- gate: output -->
+```text
+release   right 161 of 300, probability of the right choice 0.501, answers that hold a right answer 146 of 300
+candidate right 158 of 300, probability of the right choice 0.487, answers that hold a right answer 138 of 300
+drop in thousandths: accuracy 10, probability 14, answers 27; same choice 953: pass
+llm-blue 100, llm-green 0
+model-release Apply spec: f:parentRefs
+envoy-gateway Update status: 
+kubectl-patch Update spec: f:rules
+```
+
+The write path:
+
+```go
+// Weights applies without force. If a person has changed the rules since, the
+// API server refuses with a conflict that names them.
+func (k *Kube) Weights(ctx context.Context, route, slot string, percent int) error {
+	want := k.route(route, slot, percent)
+	live := want.DeepCopy()
+	if err := k.Client.Get(ctx, client.ObjectKeyFromObject(want), live); err != nil {
+		return err
+	}
+	if equality.Semantic.DeepEqual(live.Object["spec"], want.Object["spec"]) {
+		return nil
+	}
+	err := k.Client.Apply(ctx, client.ApplyConfigurationFromUnstructured(want), client.FieldOwner(Manager))
+	if apierrors.IsConflict(err) {
+		return fmt.Errorf("%w: %v", ErrTaken, err)
+	}
+	return err
+}
+```
+
+To hand the route back, the obvious try is to apply what is there, with force:
+
+```bash
+kubectl apply -n p12-27-serve --server-side --force-conflicts --field-manager=model-release -f route.json
+owners
+```
+
+<!-- gate: output -->
+```text
+httproute.gateway.networking.k8s.io/llm serverside-applied
+owners of spec.rules: model-release and kubectl-patch
+```
+
+Both managers now own the rules, and the controller's next change would still
+conflict. A forced apply moves ownership only when the value differs. Writing
+`weight: 1` for blue while green stays at 0 splits traffic the same way:
+
+```bash
+jq '.spec.rules[0].backendRefs[0].weight = 1' route.json | kubectl apply -n p12-27-serve --server-side --force-conflicts --field-manager=model-release -f -
+owners; weights
+kubectl -n p12-27-serve scale deploy llm-green --replicas=0
+```
+
+<!-- gate: output -->
+```text
+httproute.gateway.networking.k8s.io/llm serverside-applied
+owners of spec.rules: model-release
+llm-blue 1, llm-green 0
+deployment.apps/llm-green scaled
+```
+
+Check which slot serves before you use this: `route.json` from
+`model-release --print-route` gives everything to blue. A hand-back does not
+revive the stopped release, which is finished. Make a new one. The script also
+scales the idle green Deployment to 0.
+
+#### One release end to end
+
+The candidate is the good file again, released as the same model, with load
+running. While it shifts, the script kills the controller, and later starves
+the running candidate of CPU.
+
+<!-- gate: output -->
+```text
+t+  0s  Verifying weight=0 
+t+  4s  Evaluating weight=0 
+t+125s  Shifting weight=0 
+status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
+t+  0s  Shifting weight=0 
+t+  4s  Shifting weight=10 
+status: against "v1", drop in thousandths: accuracy 0, probability 0, answers 0; same choice 1000
+(deliberate) t+129s from the apply: delete the controller's Pod
+```
+
+```bash
+kubectl -n p12-27-system logs deploy/model-release | grep '"release":"v7"' > v7-first.log; tail -n 1 v7-first.log | jq -r '"last line: \(.msg) \(.phase // "") \(.result // "")"'
+kubectl -n p12-27-system delete pod -l app=model-release
+```
+
+<!-- gate: output -->
+```text
+last line: phase Shifting 
+pod "model-release-57d7b89cc8-rwxkq" deleted from p12-27-system namespace
+# ...
+t+  0s  Shifting weight=10 
+t+ 51s  Shifting weight=50 
+status: at 10 percent: 20 requests, 0 errors, 0 slower than 2500 ms
+(deliberate) t+180s: someone resizes the running candidate, llm-green, down to 0.15 of a CPU
+```
+
+A new controller Pod carried on at 10 percent from the status: the counters at
+the start of the step are stored there, so nothing was counted again. Then, at
+50 percent, someone resizes the running Pod in place
+([in-place resize][resize]):
+
+```bash
+kubectl -n p12-27-serve patch $(kubectl -n p12-27-serve get pod -l app=llm-$(get v7 .status.slot) -o name) --subresource resize -p '{"spec":{"containers":[{"name":"llama","resources":{"requests":{"cpu":"150m"},"limits":{"cpu":"150m"}}}]}}'
+```
+
+<!-- gate: output -->
+```text
+pod/llm-green-6bd97cdf64-kwdrl patched
+# ...
+t+  0s  Shifting weight=50 
+t+ 53s  RolledBack weight=0 TooSlow
+status: at 50 percent: 20 requests, 0 errors, 18 slower than 2500 ms
+t+234s: rolled back
+```
+
+```bash
+{ cat v7-first.log; kubectl -n p12-27-system logs deploy/model-release | grep '"release":"v7"'; } | jq -r 'select(.msg=="phase" or (.msg|startswith("step"))) | "\(.time[11:19]) \(.msg) \(.phase // "") \(.why // .reason // "") \(.result // "")"'
+kubectl -n p12-27-serve get mr v7 -o json | jq -c '{seen: .status.seen, weight: (.status.weight // 0)}'
+load_summary
+weights
+```
+
+<!-- gate: output -->
+```text
+16:04:22 phase Verifying  
+16:04:26 phase Evaluating  
+16:06:26 phase Shifting  
+16:07:20 step passed   at 10 percent: 20 requests, 0 errors, 0 slower than 2500 ms
+16:08:15 step failed  TooSlow at 50 percent: 20 requests, 0 errors, 18 slower than 2500 ms
+16:08:15 phase RolledBack TooSlow 
+{"seen":{"errors":0,"slow":18,"total":20},"weight":0}
+blue     290 requests, 0 not 200, 0 slower than 2.5 s, mean 0.25 s
+green     42 requests, 2 not 200, 18 slower than 2.5 s, mean 2.41 s
+status 503: 2
+llm-blue 100, llm-green 0
+```
+
+The controller does not know about the resize. It saw what clients would see:
+18 of 20 requests at 50 percent took longer than 2.5 s. It set the weight to 0
+and blue kept the traffic. Blue answered 290 requests with none slow; green
+answered 42, of which 2 were 503.
+
+#### Postmortem
+
+One page, in the shape of [15.10][c1510], from the numbers above (times are
+from the controller's log).
+
+**Summary.** Release `v7` was rolled back at 50 percent because the candidate
+became slow. The serving release was unaffected.
+
+**Impact.** 42 requests went to the candidate in the whole release. 18 took
+longer than 2.5 s and 2 returned 503. The 290 requests to the serving copy had
+no error and none slow.
+
+**Timeline.**
+
+| Time | Event |
+|---|---|
+| 16:04:22 | Release applied, `Verifying` |
+| 16:04:26 | `Evaluating` |
+| 16:06:26 | `Shifting` |
+| t+129s | Controller Pod deleted (deliberate); the new one carried on |
+| 16:07:20 | 10 percent passed: 20 requests, 0 errors, 0 slow |
+| t+180s | Candidate resized to 0.15 CPU (deliberate) |
+| 16:08:15 | 50 percent failed `TooSlow`; rolled back |
+
+`t+` times count from the apply.
+
+**Cause.** The candidate's CPU was cut while it served.
+
+**What went well.** The restart of the controller lost nothing. The latency
+check caught the slowness within the same step, and no person was needed.
+
+**What went badly.** Two requests returned 503 around the rollback. A resize of
+a serving Pod was possible at all.
+
+**Actions.**
+
+1. After writing weight 0, wait until the gateway has applied it before
+   stopping the candidate. The 503s are consistent with this gap; the cause was
+   not tested.
+2. Restrict who may patch `pods/resize` in the serving namespace.
+
+#### What is left, and cleanup
+
+```bash
+kubectl -n p12-27-serve get mr
+kubectl -n p12-27-eval get job -o custom-columns=JOB:.metadata.name,SUCCEEDED:.status.succeeded,FAILED:.status.failed
+```
+
+<!-- gate: output -->
+```text
+NAME          PHASE         REASON           WEIGHT   AGE
+v1            Released      FirstRelease              19m
+v2-slow       RolledBack    TooSlow                   16m
+v3-swapped    Rejected      DigestMismatch            13m
+v4-bitflip    Rejected      WorseAccuracy             13m
+v5-8bit       NeedsPerson   TooFewRequests            10m
+v6-zerorows   NeedsPerson   RouteTaken       10       6m47s
+v7            RolledBack    TooSlow                   4m12s
+JOB                             SUCCEEDED   FAILED
+v1-evaluate-9dcbcfb7            4           1
+v1-verify-9dcbcfb7              1           <none>
+v2-slow-evaluate-9dcbcfb7       4           <none>
+v2-slow-verify-9dcbcfb7         1           <none>
+v3-swapped-verify-11c96269      <none>      1
+v4-bitflip-evaluate-6bf0bbab    4           <none>
+v4-bitflip-verify-6bf0bbab      1           <none>
+v5-8bit-evaluate-11c96269       4           <none>
+v5-8bit-verify-11c96269         1           <none>
+v6-zerorows-evaluate-890d2cd0   4           <none>
+v6-zerorows-verify-890d2cd0     1           <none>
+v7-evaluate-9dcbcfb7            4           <none>
+v7-verify-9dcbcfb7              1           <none>
+```
+
+Seven releases, and no release has two evaluation Jobs. `v3-swapped` never got
+one: its verify Job failed, as it should. The only failed Pod among the
+evaluations is the shard of `v1` that the script deleted. The controller's
+metrics, which the alerts read:
+
+```bash
+curl -fsS http://127.0.0.1:18090/metrics | grep -E '^modelrelease_info'
+```
+
+<!-- gate: output -->
+```text
+modelrelease_info{phase="NeedsPerson",reason="RouteTaken",release="v6-zerorows"} 1
+modelrelease_info{phase="NeedsPerson",reason="TooFewRequests",release="v5-8bit"} 1
+modelrelease_info{phase="Rejected",reason="DigestMismatch",release="v3-swapped"} 1
+modelrelease_info{phase="Rejected",reason="WorseAccuracy",release="v4-bitflip"} 1
+modelrelease_info{phase="Released",reason="FirstRelease",release="v1"} 1
+modelrelease_info{phase="RolledBack",reason="TooSlow",release="v2-slow"} 1
+modelrelease_info{phase="RolledBack",reason="TooSlow",release="v7"} 1
+```
+
+The script's exit removes the namespaces, the volumes, the CRD, the
+GatewayClass, the images it built and its work directory. Delete the cluster
+with `kind delete cluster --name bookstore`.
+
+## Cited, not run
+
+- **Alerts against a live Prometheus.** They were tested with `promtool` only
+  ([unit testing rules][promtest]).
+- **Separating who creates a ModelRelease from who approves it.** Not built. A
+  [ValidatingAdmissionPolicy][vap], or a second resource with its own RBAC,
+  could do it.
+- **InferencePool and the Gateway API Inference Extension.** Not used; see
+  [12.15][c1215] and the [project][giex].
+- **The 12.26 gateway in front of the route.** Not run.
+- **A GPU, the 360M model, more kinds of question, more than one proxy
+  replica, more than one node.** None was run.
+- **A candidate that loses its ready Pod while shifting** (`NotReady`). Unit
+  tests only.
+- **The darwin-arm64 tool pins in the script.** The recording is linux-amd64.
+- **Deleting a release and creating it again under the same name.** Read from
+  the code, not run; see Production notes.
+
+## How it works under the hood
+
+**Names make writes repeatable.** The verify and evaluate Jobs are named
+`<release>-<kind>-<first 8 of the digest>`. Creating one that exists is not an
+error. Results go into `<release>-results`, created once and immutable. If a
+succeeded Pod vanished before its results were read, the controller deletes the
+Job and runs it again, and does not judge part of a set.
+
+**Decide, then act.** A rollback is first saved as `status.rollback`, and only
+then are the weight and the Deployment changed. A controller killed in between
+finds the decision and finishes it.
+
+**Counters are differences.** Envoy's totals only grow. The controller stores
+the totals at the start of a step and judges `now - start`. If the total went
+down, the proxy restarted, and the step begins again. Errors are 5xx
+responses. Slow is the number of timed requests minus those in the histogram
+bucket at the limit, so a request that failed before reaching a backend is not
+counted as slow.
+
+**Readiness is checked too.** A copy with no ready Pod may get no requests
+counted at all, and nothing counted looks quiet.
+
+**One at a time.** A release waits in `Pending` with reason `RouteBusy` while
+another for the same route works, and the oldest goes first. With one worker,
+two releases cannot find the route free at once, and `Recreate` avoids two
+controllers during a rollout.
+
+**Which release serves** is not stored anywhere else: it is the `Released`
+object with the latest `releasedAt`.
+
+## Production notes
+
+- **A release name must not be reused.** The results ConfigMap is named after
+  the release alone, has no owner and is never deleted. By reading the code (not
+  run): delete a release and create another with the same name and another
+  file, and the controller judges the new file by the **old results**. The
+  digest check still passes, because it checks the new file. Until the name
+  includes the digest or the object's UID, forbid reuse and delete the old
+  `<release>-results` first. This breaks the "no traffic before an evaluation of
+  this digest" invariant, which the tests do not cover for this case.
+- **Keep the set private and rotate it.** ARC and SQuAD are public, so a model
+  may have seen them in training, which makes its score say less. In this lab
+  the set also lies beside the model files, so the engine under test and the
+  serving Pods can read it. Mount a private set into the scorer only, and keep
+  some questions that are used in no tuning run.
+- **Use a larger set and more kinds of question.** 300 multiple choice plus 300
+  short answers on science and reading say nothing about code, tools, long
+  answers or your domain.
+- **Keep a reference per kind of runner** for quantised copies.
+- **A released candidate is final.** The old Deployment is stopped at once, so
+  going back means a new release of the old file, which is evaluated again.
+- **Keep the baseline.** If the `Released` object is deleted while its copy
+  runs, the next release finds a server that no object names and stops at
+  `NeedsPerson` with `UnknownServer`.
+- **The engine is trusted to report honestly.** Pin the allowed images by
+  admission policy.
+- **GPUs.** Nothing here ran on one. Two copies need two GPUs or slices, and
+  [12.16](16-sharing-a-gpu-fleet.md) covers sharing.
+
+## Quick Reference
+
+```bash
+kubectl -n p12-27-serve get mr
+kubectl -n p12-27-serve get mr v2-slow -o json | jq -c .status.scores
+kubectl -n p12-27-serve get mr v2-slow -o jsonpath='{.status.message}'
+# who owns the route's rules
+kubectl -n p12-27-serve get httproute llm -o json --show-managed-fields \
+  | jq -r '.metadata.managedFields[] | "\(.manager) \(.operation)"'
+# compare two recorded result files by hand
+scorer compare release.json candidate.json
+scorer compare -same-model release.json candidate.json
+scorer spread release.json 50,100,300
+```
+
+To give a route back to the controller, apply its printed route under
+`--field-manager=model-release` with `--force-conflicts`, with one weight that
+differs from the live value and the same traffic split, after checking which
+slot serves ([step 16](#step-16-a-miss-and-a-person-at-the-route)).
+
+## Test your understanding
+
+**1. A candidate scores 0.52 and the release it replaces scored 0.55 last
+month. Do you block it?**
+
+<details><summary>Answer</summary>
+
+Not from those two numbers. A score moves with the questions picked. Run both on
+the same set and compare them question by question against the margins.
+
+</details>
+
+**2. Why does the evaluation Pod have no ServiceAccount token and no network?**
+
+<details><summary>Answer</summary>
+
+It parses a file nobody has vouched for, with a C++ parser that has had
+memory-safety faults. If the file takes over the process, it finds no
+credential and no route out. Results leave through the termination message,
+which needs neither.
+
+</details>
+
+**3. What do you give someone when you grant `create` on `modelreleases`?**
+
+<details><summary>Answer</summary>
+
+The right to move all traffic of a route, and to choose the engine image that
+serves it and computes its own evaluation. Treat it as the right to deploy, and
+limit images by admission.
+
+</details>
+
+**4. A person sets the candidate's weight to 0 during a release. Why does the
+controller not put it back?**
+
+<details><summary>Answer</summary>
+
+It applies without force, so the API server reports a conflict with the person's
+field manager. The controller reads that as "somebody else decides now" and
+stops at `NeedsPerson`.
+
+</details>
+
+**5. The gate passed a damaged copy. What would you change first?**
+
+<details><summary>Answer</summary>
+
+Add questions of the kind your users ask, then look at how far the candidate is
+from the margins. Tighter margins alone also block honest quantised copies, and
+no score of this size sees one flipped sign bit.
+
+</details>
+
+## Further reading
+
+- [llama.cpp server README][srvreadme]
+- [Server-side apply][ssa]
+- [HTTP traffic splitting][split] in Gateway API
+- [Indexed Jobs][indexed] and [sidecar containers][sidecar]
+
+## Rebuild it
+
+The CRD has `spec.paused`, the one field that may change, and the controller
+ignores it. Make it work. Requirements:
+
+- a paused release holds its weights where they are, across restarts;
+- nothing that happens during a pause is held against the next step, and a
+  pause longer than the deadline is not silence;
+- a release paused before its first step takes no traffic;
+- a rollback that was already decided still finishes.
+
+The checks are [`rebuild/check.sh`][check], run from the repository root:
+
+```bash
+bash full-guide/examples/model-release/rebuild/check.sh
+```
+
+In the recorded run, three of the pause tests failed with the code as shipped:
+
+```bash
+(cd src && bash rebuild/check.sh . 2>&1 | grep -vE '^=== ' | cut -c1-150 | tidy; echo "exit=${PIPESTATUS[0]}")
+```
+
+<!-- gate: output -->
+```text
+--- FAIL: TestPauseHoldsTheWeights (Ns)
+    zz_pause_test.go:38: paused, yet: v1=Released/FirstRelease v2=Released weights blue=0 green=100
+--- FAIL: TestPauseIsNotJudged (Ns)
+    zz_pause_test.go:58: judged on what happened during the pause: v1=Released/FirstRelease v2=RolledBack/TooManyErrors weights blue=100 green=0 at 10
+--- FAIL: TestPauseBeforeTheFirstStep (Ns)
+    zz_pause_test.go:73: a paused release took traffic: v1=Released/FirstRelease v2=Released weights blue=0 green=100
+FAIL
+FAIL    bookstore.example/model-release/internal/release    0.017s
+FAIL
+exit=1
+```
+
+An answer is sealed as base64 under `rebuild/answer/`, so that you do not read
+it by accident. Decode it with `base64 -d` and apply it with `patch -p1` from
+the module directory. The script did this on a copy:
+
+```bash
+(cd rebuilt && patch -p1 < ../pause.patch && bash rebuild/check.sh . 2>&1 | tidy)
+```
+
+<!-- gate: output -->
+```text
+patching file internal/release/controller.go
+ok      bookstore.example/model-release/internal/release
+ok      bookstore.example/model-release/internal/gate
+ok      bookstore.example/model-release/internal/release
+rebuild: PASS
+```
+
+[c0007]: ../00-foundations/07-local-cluster-setup.md
+[c0501]: ../05-security/01-authn-authz-rbac.md
+[c1114]: ../11-advanced-production-patterns/14-controller-engineering-and-testing.md
+[c1117]: ../11-advanced-production-patterns/17-controllers-for-external-systems.md
+[c1119]: ../11-advanced-production-patterns/19-a-node-repair-controller.md
+[c1207]: 07-ml-pipelines-and-workflows.md
+[c1209]: 09-securing-llm-serving-and-model-supply-chain.md
+[c1213]: 13-operating-an-inference-engine.md
+[c1215]: 15-inference-routing-and-multi-host-serving.md
+[c1218]: 18-releasing-and-metering-an-llm-service.md
+[c1226]: 26-an-llm-gateway-in-go.md
+[c1308]: ../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md
+[c1510]: ../15-day-to-day-production-ops/10-incident-response-and-on-call.md
+[src]: ../examples/model-release/
+[ftypes]: ../examples/model-release/api/v1alpha1/types.go
+[fctl]: ../examples/model-release/internal/release/controller.go
+[fjudge]: ../examples/model-release/internal/release/judge.go
+[fjob]: ../examples/model-release/internal/release/jobname.go
+[fcmp]: ../examples/model-release/internal/gate/compare.go
+[feng]: ../examples/model-release/internal/gate/engine.go
+[alerts]: ../examples/model-release/deploy/alerts.rules.yml
+[check]: ../examples/model-release/rebuild/check.sh
+[script]: ../examples/security-lab/labs/12-27.sh
+[transcript]: ../examples/security-lab/evidence/12-27.txt
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51616069820
+[reh956]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51603342571
+[reh504]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51608056979
+[proberun]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51556924342
+[probe2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51556960019
+[smol]: https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct
+[arc]: https://huggingface.co/datasets/allenai/ai2_arc
+[squad]: https://huggingface.co/datasets/rajpurkar/squad
+[srvreadme]: https://github.com/ggml-org/llama.cpp/blob/v1.2.0/tools/server/README.md
+[cve1]: https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-vgg9-87g3-85w8
+[cve2]: https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-8wwf-w4qm-gpqr
+[cve3]: https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-96jg-mvhq-q7q7
+[cel]: https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#validation-rules
+[ssa]: https://kubernetes.io/docs/reference/using-api/server-side-apply/
+[promtest]: https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/
+[pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+[egmetrics]: https://gateway.envoyproxy.io/docs/tasks/observability/proxy-metric/
+[egxds]: https://github.com/envoyproxy/gateway/blob/v1.10.1/internal/ir/xds.go
+[httproute]: https://github.com/kubernetes-sigs/gateway-api/blob/v1.7.0/apis/v1/httproute_types.go
+[indexed]: https://kubernetes.io/docs/concepts/workloads/controllers/job/#completion-mode
+[sidecar]: https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
+[termmsg]: https://kubernetes.io/docs/tasks/debug/debug-application/determine-reason-pod-failure/
+[cm]: https://kubernetes.io/docs/concepts/configuration/configmap/
+[resize]: https://github.com/kubernetes/website/blob/main/content/en/docs/reference/command-line-tools-reference/feature-gates/InPlacePodVerticalScaling.md
+[vap]: https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
+[giex]: https://gateway-api-inference-extension.sigs.k8s.io/
+[split]: https://gateway-api.sigs.k8s.io/guides/traffic-splitting/
