@@ -37,9 +37,14 @@ spec:
     helm:
       releaseName: crossplane
       values: |
+        # The RBAC manager is off: it binds every provider to a role with all
+        # verbs on Secrets in every namespace. 13.02 writes the RBAC by hand,
+        # in ../crossplane/crossplane-rbac.yaml and section 1.
+        rbacManager:
+          deploy: false
         # The same restricted contexts 13.02 sets: the chart leaves seccomp
-        # unset and drops no capabilities by default. Both chart Deployments
-        # and their pods are spelled out here for the audit trail.
+        # unset and drops no capabilities by default. The chart's one
+        # Deployment and its pod are spelled out here for the audit trail.
         securityContextCrossplane:
           runAsNonRoot: true
           runAsUser: 65532
@@ -50,21 +55,7 @@ spec:
             drop: ["ALL"]
           seccompProfile:
             type: RuntimeDefault
-        securityContextRBACManager:
-          runAsNonRoot: true
-          runAsUser: 65532
-          runAsGroup: 65532
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          capabilities:
-            drop: ["ALL"]
-          seccompProfile:
-            type: RuntimeDefault
         podSecurityContextCrossplane:
-          runAsNonRoot: true
-          seccompProfile:
-            type: RuntimeDefault
-        podSecurityContextRBACManager:
           runAsNonRoot: true
           seccompProfile:
             type: RuntimeDefault

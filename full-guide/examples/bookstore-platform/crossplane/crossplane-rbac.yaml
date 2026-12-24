@@ -1,0 +1,107 @@
+# Bookstore Platform v2, Part 13 ch.02: the RBAC that Crossplane's RBAC manager
+# would otherwise write. The chart is installed with rbacManager.deploy=false,
+# because the manager binds every provider to a role with all verbs on Secrets
+# in every namespace. With the manager off, nothing adds rights by itself: a
+# new XRD, a new provider or a provider upgrade that adds a kind needs its rule
+# here (13.02 section 1).
+#
+# The rights on the objects a tenant gets (Namespace, RoleBinding and so on)
+# are not here. They are in the bookstore-platform-provider-kubernetes
+# ClusterRole that 13.02 section 1 writes.
+#
+# Neither role below names Secrets. The Crossplane chart's own ClusterRole
+# does: it gives Crossplane itself get, list, watch, create, update, patch and
+# delete on Secrets in every namespace, with the manager on or off.
+#
+# Apply (after the chart, before the Provider):
+#   kubectl apply -f examples/bookstore-platform/crossplane/crossplane-rbac.yaml
+#
+# Crossplane itself: the BookstoreTenant XR and the one kind the Composition
+# composes, the cluster-scoped Object. The XRD offers no claim (scope:
+# Cluster). The chart's ClusterRole already covers Crossplane's own API groups,
+# CRDs and events.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bookstore-platform-crossplane-tenants
+  labels:
+    app.kubernetes.io/part-of: bookstore-platform
+rules:
+  # deletecollection is for removing the XRD, which deletes its XRs.
+  - apiGroups: [platform.bookstore.example.com]
+    resources: [bookstoretenants]
+    verbs: [get, list, watch, update, patch, deletecollection]
+  - apiGroups: [platform.bookstore.example.com]
+    resources: [bookstoretenants/status]
+    verbs: [update, patch]
+  - apiGroups: [platform.bookstore.example.com]
+    resources: [bookstoretenants/finalizers]
+    verbs: [update]
+  - apiGroups: [kubernetes.crossplane.io]
+    resources: [objects]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bookstore-platform-crossplane-tenants
+  labels:
+    app.kubernetes.io/part-of: bookstore-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bookstore-platform-crossplane-tenants
+subjects:
+  - { kind: ServiceAccount, name: crossplane, namespace: crossplane-system }
+---
+# provider-kubernetes v1.4.1: what its controllers need to run. It starts a
+# controller for every CRD its package installs, in both API groups, so each
+# kind needs at least get, list and watch even if nothing uses it. It does not
+# run leader election by default, so there is no rule for leases.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bookstore-platform-provider-runtime
+  labels:
+    app.kubernetes.io/part-of: bookstore-platform
+rules:
+  - apiGroups: [kubernetes.crossplane.io, kubernetes.m.crossplane.io]
+    resources: [objects, providerconfigs]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [kubernetes.crossplane.io, kubernetes.m.crossplane.io]
+    resources: [objects/status, providerconfigs/status]
+    verbs: [update, patch]
+  # One usage record per Object that uses a ProviderConfig.
+  - apiGroups: [kubernetes.crossplane.io, kubernetes.m.crossplane.io]
+    resources: [providerconfigusages]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [kubernetes.crossplane.io]
+    resources: [observedobjectcollections]
+    verbs: [get, list, watch]
+  - apiGroups: [kubernetes.m.crossplane.io]
+    resources: [observedobjectcollections, clusterproviderconfigs]
+    verbs: [get, list, watch]
+  # Needed where the OwnerReferencesPermissionEnforcement admission plugin is on.
+  - apiGroups: [kubernetes.crossplane.io, kubernetes.m.crossplane.io]
+    resources: ["*/finalizers"]
+    verbs: [update]
+  # The package declares SafeStart: it waits for its CRDs before it starts.
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bookstore-platform-provider-runtime
+  labels:
+    app.kubernetes.io/part-of: bookstore-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bookstore-platform-provider-runtime
+subjects:
+  - { kind: ServiceAccount, name: provider-kubernetes, namespace: crossplane-system }

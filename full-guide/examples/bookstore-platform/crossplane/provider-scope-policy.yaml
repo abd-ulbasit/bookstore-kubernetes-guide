@@ -3,12 +3,16 @@
 # bound cluster-wide, so on its own it lets the provider create a RoleBinding
 # to bookstore-platform-tenant-admin in ANY namespace, kube-system included,
 # for any subject, which could then run Pods there. This policy adds the
-# missing scope. It does not limit reads: Crossplane's RBAC manager grants the
-# provider every Secret (13.02 section 1).
+# missing scope. Admission does not see reads, so reads are limited by RBAC
+# alone: none of the provider's ClusterRoles names Secrets, and Crossplane's
+# RBAC manager, which would grant them, is off (13.02 section 1).
 #
 #   - RoleBindings may be created or changed only in a tenant namespace (one
 #     carrying the bookstore-platform.example.com/tenant label, which the
-#     Composition stamps), and only to reference bookstore-platform-tenant-admin.
+#     Composition stamps), only to reference bookstore-platform-tenant-admin,
+#     and only for that tenant's group, oidc:tenant-<TENANT>-admins.
+#     tenant-admin can read Secrets, so without the last rule the provider
+#     could bind the role to itself and then read them.
 #   - Namespaces may be updated or deleted by the provider only when they are
 #     tenant namespaces.
 #
@@ -16,8 +20,8 @@
 #   system:serviceaccount:crossplane-system:provider-kubernetes
 # That is the ServiceAccount the DeploymentRuntimeConfig in 13.02 section 1
 # gives the provider pod, and the only subject of the ClusterRoleBinding that
-# grants the provider's ClusterRole. The grant and this restriction name the
-# same identity, so neither can drift from the other without the provider
+# grants the provider's tenant-object ClusterRole. The grant and this
+# restriction name the same identity, so neither can drift from the other without the provider
 # losing its rights: rename the ServiceAccount and the binding no longer
 # reaches the pod. Humans and the Argo CD ServiceAccount are not matched, so
 # their rights are unchanged. Binding the ClusterRole to any second identity
@@ -57,6 +61,15 @@ spec:
         request.resource.resource != 'rolebindings' ||
         object.roleRef.name == 'bookstore-platform-tenant-admin'
       message: "The provider may reference only bookstore-platform-tenant-admin."
+    - expression: >-
+        request.resource.resource != 'rolebindings' ||
+        !has(namespaceObject.metadata.labels) ||
+        !('bookstore-platform.example.com/tenant' in namespaceObject.metadata.labels) ||
+        !has(object.subjects) ||
+        object.subjects.all(s, s.kind == 'Group' && s.name == 'oidc:tenant-' +
+          namespaceObject.metadata.labels['bookstore-platform.example.com/tenant'] +
+          '-admins')
+      message: "The provider may bind only the tenant's own admin group."
     - expression: >-
         request.resource.resource != 'namespaces' ||
         (has(oldObject.metadata.labels) &&

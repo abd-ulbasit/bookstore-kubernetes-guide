@@ -43,6 +43,11 @@ kubectl apply -f examples/bookstore-platform/argocd/applicationset-platform.yaml
 kubectl get applications -n argocd
 ```
 
+The Crossplane Application turns the chart's RBAC manager off, so Crossplane
+gets no rights on the tenant API from the chart. After it syncs, apply
+`../crossplane/crossplane-rbac.yaml` by hand and follow the rest of
+[13.02 section 1](../../../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md#1-install-crossplane-pinned-helm-own-namespace).
+
 ## CRD-intrinsic dry-runs
 
 `Application` and `ApplicationSet` both fail `--dry-run=client` with the
