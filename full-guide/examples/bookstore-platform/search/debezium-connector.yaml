@@ -208,6 +208,11 @@ spec:
     database.password: "${dir:/opt/kafka/external-configuration/pg:password}"
     database.dbname: bookstore_platform
     table.include.list: public.books
+    # pgoutput is built into Postgres; the default, decoderbufs, is not.
+    plugin.name: pgoutput
+    # price must be a JSON number for Meilisearch range filters. Unset, a
+    # NUMERIC column arrives as encoded bytes.
+    decimal.handling.mode: double
     # Logical replication slot name (Postgres-side resource; pre-create
     # via CNPG's `managed.replicationSlots` or a small initdb script).
     slot.name: debezium_books

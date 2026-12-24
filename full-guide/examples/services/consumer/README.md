@@ -2,8 +2,8 @@
 
 Chapter 20.07. The lab script `../../security-lab/labs/20-07.sh` runs all of it.
 
-- `consume.go`, `batch.go`: the poll loop, the workers (one per key), which
-  offsets may be committed, pause on an outage, shutdown.
+- `consume.go`, `batch.go`: the poll loop, a fixed number of workers
+  (records of one key share one), which offsets may be committed, pause on an outage, shutdown.
 - `errors.go`, `retry.go`, `deadletter.go`: temporary, bad or down; bounded
   attempts; what a dead letter carries.
 - `lag.go`, `replay.go`, `alerts.yaml`: lag in messages and seconds, measured

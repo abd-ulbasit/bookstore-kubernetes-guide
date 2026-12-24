@@ -36,6 +36,8 @@ type Config struct {
 	PauseWhenDown    bool
 	Retry            Retry
 	Policy           Policy
+
+	ping func(context.Context) bool // tests replace it; nil asks the database
 }
 
 // deadLetters counts by class. Every class exists at zero from the start: an
@@ -64,6 +66,7 @@ type consumer struct {
 	cfg    Config
 	client *kgo.Client
 	h      Handler
+	ping   func(context.Context) bool
 }
 
 // Run consumes until ctx ends, then drains, commits and leaves the group.
@@ -103,7 +106,10 @@ func Run(ctx context.Context, cfg Config, h Handler) error {
 	}
 	// Leaving the group hands the partitions over now, not after a timeout.
 	defer client.CloseAllowingRebalance()
-	c := consumer{cfg: cfg, client: client, h: h}
+	c := consumer{cfg: cfg, client: client, h: h, ping: cfg.ping}
+	if c.ping == nil {
+		c.ping = c.pingDatabase
+	}
 
 	// Work outlives ctx by at most Drain.
 	work, stopWork := context.WithCancel(context.WithoutCancel(ctx))
@@ -166,7 +172,7 @@ func (c consumer) batch(ctx, work context.Context, records []*kgo.Record) {
 	}
 }
 
-func (c consumer) ping(ctx context.Context) bool {
+func (c consumer) pingDatabase(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	return c.h.DB.Ping(ctx) == nil

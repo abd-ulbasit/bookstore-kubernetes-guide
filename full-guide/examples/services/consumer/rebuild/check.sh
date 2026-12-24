@@ -10,6 +10,8 @@
 #   3  a message that never recovers is a dead letter after 3 rounds, not before
 #      3 delays have passed, and still names the first topic it came from
 set -euo pipefail
+case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
+case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")" && pwd)
 module=$(cd "$here/.." && pwd)
 net=p20-07-net img=p20-07-rebuild run=$(date +%s)
