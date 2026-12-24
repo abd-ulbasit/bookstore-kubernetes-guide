@@ -80,3 +80,68 @@
   padding-bottom: 0;
   border-bottom: 0;
 }
+
+/* 3. Meanings in the text ---------------------------------------------------- */
+
+/* The words stay as they are; only a dotted line says that there is more. */
+.md-typeset a.meaning {
+  color: inherit;
+  text-decoration: underline dotted var(--paper-muted) .06rem;
+  text-underline-offset: .2em;
+  cursor: help;
+}
+.md-typeset a.meaning:hover,
+.md-typeset a.meaning:focus-visible,
+.md-typeset a.meaning--open {
+  color: inherit;
+  text-decoration-color: var(--paper-link);
+  text-decoration-style: solid;
+}
+
+/* Fixed to the screen, so that no table or column can cut it off. */
+a.meaning + .meaning-card {
+  position: fixed;
+  z-index: 3;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(20rem, calc(100vw - 24px));
+  padding: .6rem .8rem;
+  overflow-y: auto;
+  color: var(--paper-text);
+  font-weight: 400;
+  font-size: .7rem;
+  font-style: normal;
+  line-height: 1.55;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background-color: var(--paper-bg);
+  border: .05rem solid var(--paper-muted);
+  border-radius: .3rem;
+  box-shadow: 0 .2rem .8rem rgb(0 0 0 / 18%);
+}
+.md-typeset .meaning-card p {
+  margin: 0;
+}
+.md-typeset .meaning-card .meaning-term {
+  color: var(--paper-head);
+  font-weight: 700;
+}
+.md-typeset .meaning-card .meaning-more {
+  margin-top: .4rem;
+}
+
+/* The row of the glossary that a link leads to. */
+.md-typeset tr:target {
+  background-color: var(--paper-tint);
+  scroll-margin-top: 5rem;
+}
+
+@media print {
+  .md-typeset a.meaning {
+    text-decoration: none;
+  }
+  .meaning-card {
+    display: none;
+  }
+}
