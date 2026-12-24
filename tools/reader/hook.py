@@ -56,7 +56,7 @@ class Build:
 
     def __init__(self, docs: Path) -> None:
         self.entries = glossary.parse((docs / glossary.SOURCE).read_text(encoding="utf-8"))
-        self.terms = records.terms_by_page(self.entries)
+        self.terms = records.terms_by_page(self.entries, records.asked_terms())
         self.records: list[dict] = []
         self.book = meanings.Book(self.entries)
         self.uses: dict[str, tuple[str, list[meanings.Use]]] = {}     # with the text they are in

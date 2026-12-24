@@ -1,0 +1,40 @@
+{
+  "about": [
+    "What readers type or paste, and the section that answers it in other words.",
+    "Search counts these like the glossary terms that a section covers. A key is a",
+    "file below full-guide/, with the anchor of a section. Without an anchor it is",
+    "the page as a whole. Use it when a question fails and the section is right as",
+    "it is; if the section should say the words, write them there instead."
+  ],
+  "terms": {
+    "how-to-use.md": ["getting started", "download the examples", "what do I need", "requirements"],
+    "the-bookstore.md": ["Bookstore architecture", "sample app"],
+    "00-foundations/01-why-kubernetes.md": ["getting started", "introduction"],
+    "00-foundations/02-containers-and-images.md#build-and-run-it-locally": ["first lab"],
+    "00-foundations/07-local-cluster-setup.md": [
+      "getting started", "install Docker", "install Kubernetes on a laptop", "first cluster"
+    ],
+    "01-core-workloads/04-replicasets-and-deployments.md": ["restart a Deployment"],
+    "02-networking/04-ingress.md": ["expose an app to the internet"],
+    "02-networking/07-service-data-path.md": ["dial tcp i/o timeout"],
+    "03-config-and-storage/02-secrets.md": ["store a password"],
+    "04-scheduling/01-scheduler-and-nodes.md#2-make-a-bookstore-pod-pending-by-over-requesting-cpu": [
+      "0/3 nodes are available", "Insufficient cpu", "Insufficient memory", "FailedScheduling"
+    ],
+    "04-scheduling/01-scheduler-and-nodes.md#4-the-other-common-pending-an-unbound-pvc": [
+      "pod has unbound immediate PersistentVolumeClaims"
+    ],
+    "05-security/01-authn-authz-rbac.md": ["kubectl forbidden", "Error from server (Forbidden)"],
+    "08-day-2-operations/03-troubleshooting-playbook.md#diagram-b-per-symptom-quick-table-ascii": [
+      "back-off restarting failed container", "pod keeps restarting", "pod keeps crashing",
+      "exit code 137", "exit code 1", "connection refused", "dial tcp i/o timeout",
+      "no endpoints available for service"
+    ],
+    "11-advanced-production-patterns/01-admission-webhooks.md#tls-timeouts-reinvocation-and-side-effects": [
+      "x509: certificate signed by unknown authority"
+    ],
+    "19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md#errimagepull-and-imagepullbackoff-the-image-step-step-11": [
+      "Failed to pull image", "ImagePullBackOff"
+    ]
+  }
+}
