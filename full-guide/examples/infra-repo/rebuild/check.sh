@@ -71,6 +71,7 @@ for p in delete replace replace-cbd pv namespace; do
   expect "approved, but destroys a volume ($p): refused" refused $p.plan "$(sha $p.plan)"
 done
 expect "a plan that cannot be read is refused" refused garbage.plan "$(sha garbage.plan)"
+expect "a plan with no list of changes is refused" refused empty.plan "$(sha empty.plan)"
 
 # A terraform that fails on "show" must stop the apply.
 mv bin/terraform bin/terraform.real

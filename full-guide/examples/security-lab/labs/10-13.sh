@@ -65,7 +65,6 @@ export PATH="$work/bin:$PATH" TF_PLUGIN_CACHE_DIR="$work/plugin-cache" TF_IN_AUT
 NAMESPACES="p10-13-dev p10-13-prod p10-13-state-dev p10-13-state-prod p10-13-ci"
 STATE_NS=p10-13-state-dev
 ENV_NS=p10-13-dev
-STATE=tfstate-default-bookstore
 LOCK=lock-tfstate-default-bookstore
 ROOT=$work/repo/envs/dev
 MODULE=$work/repo/modules/app/main.tf
@@ -81,10 +80,14 @@ trap cleanup EXIT
 # Set-up: Terraform, the namespaces and identities, one kubeconfig per identity
 # ---------------------------------------------------------------------------
 TF_V=1.14.8
+TF_FIXED=1.15.0 # step 5 repeats one check with the release that fixes it
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) plat=linux_amd64; sha=56a5d12f47cbc1c6bedb8f5426ae7d5df984d1929572c24b56f4c82e9f9bf709 ;;
-  Linux-aarch64|Linux-arm64) plat=linux_arm64; sha=c953171cde6b25ca0448c3b29a90d2f46c0310121e18742ec8f89631768e770c ;;
-  Darwin-arm64) plat=darwin_arm64; sha=5593670a2d42323847bfb216db17c73a44df201a62f7587928bae16adeabba23 ;;
+  Linux-x86_64) plat=linux_amd64; sha=56a5d12f47cbc1c6bedb8f5426ae7d5df984d1929572c24b56f4c82e9f9bf709
+    sha_fixed=dcd4b31225dd960404f744315c0c3823a7deeda43bca0256a17fc762092d7e1b ;;
+  Linux-aarch64|Linux-arm64) plat=linux_arm64; sha=c953171cde6b25ca0448c3b29a90d2f46c0310121e18742ec8f89631768e770c
+    sha_fixed=7d9b8ab81790771b5c872c06a8982bc25b66971928dccb244fe0a41e2451770a ;;
+  Darwin-arm64) plat=darwin_arm64; sha=5593670a2d42323847bfb216db17c73a44df201a62f7587928bae16adeabba23
+    sha_fixed=f2e52766a58f1e26e83200b4b4e5fe813c827786d20fa7aa01d9bcc1e9918b26 ;;
   *) die "no pinned Terraform download for this platform" ;;
 esac
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
@@ -94,6 +97,10 @@ curl -fsSL --retry 3 -o tf.zip "https://releases.hashicorp.com/terraform/${TF_V}
 [ "$(sha256_of tf.zip)" = "$sha" ] || { rm -f tf.zip; die "SHA-256 mismatch for terraform $TF_V"; }
 echo "verified terraform_${TF_V}_${plat}.zip sha256 $sha"
 unzip -oq tf.zip terraform -d bin || die "unzip"
+curl -fsSL --retry 3 -o tf-fixed.zip "https://releases.hashicorp.com/terraform/${TF_FIXED}/terraform_${TF_FIXED}_${plat}.zip" || die "download failed"
+[ "$(sha256_of tf-fixed.zip)" = "$sha_fixed" ] || { rm -f tf-fixed.zip; die "SHA-256 mismatch for terraform $TF_FIXED"; }
+echo "verified terraform_${TF_FIXED}_${plat}.zip sha256 $sha_fixed"
+unzip -oq tf-fixed.zip terraform -d fixed-bin || die "unzip"
 run <<'CMD'
 terraform version | head -1; kubectl version 2>/dev/null | grep -E '^(Client|Server)'
 CMD
@@ -328,11 +335,13 @@ bg=$!
 for _ in $(seq 1 60); do kubectl -n $ENV_NS get pvc exports >/dev/null 2>&1 && break; sleep 1; done
 sleep 25
 apply_pid=$bg
+plugin_pids=$(pgrep -P "$apply_pid")
+check "the provider plugin was seen while the apply ran" test -n "$plugin_pids"
 run <<'CMD'
 kill -9 "$apply_pid"; sleep 10
 grep -E 'Creating|Still creating|complete' half.log | head -4
-pgrep -x terraform >/dev/null && echo 'terraform: running' || echo 'terraform: no process'
-pgrep -f 'terraform-provider-kubernetes' >/dev/null && echo 'provider plugin: still running' || echo 'provider plugin: no process'
+kill -0 "$apply_pid" 2>/dev/null && echo 'terraform: running' || echo 'terraform: no process'
+for p in $plugin_pids; do kill -0 "$p" 2>/dev/null && echo 'provider plugin: still running' || echo 'provider plugin: no process'; done
 CMD
 wait "$bg" 2>/dev/null; bg=""
 echo '## step 4b: what is left: the object, the state and the lock'
@@ -354,7 +363,7 @@ kubectl -n p10-13-state-dev get lease lock-tfstate-default-bookstore -o json |
 echo "this host: $(uname -n)"
 kill -0 "$apply_pid" 2>/dev/null && echo "pid $apply_pid is alive" || echo "pid $apply_pid is gone"
 CMD
-pgrep -f 'terraform-provider-kubernetes' >/dev/null && { echo 'the orphaned provider plugin is stopped by hand before the unlock'; pkill -9 -f 'terraform-provider-kubernetes'; }
+for p in $plugin_pids; do kill -0 "$p" 2>/dev/null && { echo 'the orphaned provider plugin is stopped by hand before the unlock'; kill -9 "$p"; }; done
 echo '## step 4e: deliberate: a wrong id is refused, the id from the Lease works'
 run <<'CMD'
 as apply-dev terraform force-unlock -force 00000000-0000-0000-0000-000000000000 2>&1 | grep -E 'does not match|Failed'
@@ -400,6 +409,19 @@ drift() {
   echo "refresh-only plan exit=$rc, objects in resource_drift: $(changed)"
 }
 changed() { terraform show -json "$work/drift.tfplan" | jq '.resource_drift // [] | length'; }
+# drift_fixed: the same check with Terraform $TF_FIXED, on a copy of the
+# checkout that accepts that version. It only plans; the state is not written.
+drift_fixed() {
+  local d=$work/fixed
+  rm -rf "$d" && cp -R "$work/repo" "$d" && rm -rf "$d"/envs/*/.terraform
+  sed "s/required_version = \"$TF_V\"/required_version = \"$TF_FIXED\"/" "$d/envs/dev/main.tf" >"$d/main.new" && mv "$d/main.new" "$d/envs/dev/main.tf"
+  ( cd "$d/envs/dev" || exit 1
+    as plan-dev "$work/fixed-bin/terraform" init -no-color -lockfile=readonly >"$work/fixed.log" 2>&1 || { cat "$work/fixed.log"; exit 1; }
+    as plan-dev "$work/fixed-bin/terraform" plan -no-color -lock=false -refresh-only -detailed-exitcode -out="$work/fixed.tfplan" >"$work/fixed.log" 2>&1
+    rc=$?
+    echo "Terraform $TF_FIXED: refresh-only plan exit=$rc, objects in resource_drift: $("$work/fixed-bin/terraform" show -json "$work/fixed.tfplan" | jq '.resource_drift // [] | length')"
+    echo "$rc" >"$work/fixed.rc" )
+}
 edit() { kubectl -n $ENV_NS patch configmap settings --type=merge -p "{\"data\":{\"log_level\":\"$1\"}}" >/dev/null && echo "hand edit: log_level=$1"; }
 
 step_5() {
@@ -413,16 +435,27 @@ terraform show -json "$work/drift.tfplan" | jq -r '.resource_drift[] | select(.t
   "binary_data: \(.before.binary_data | tojson) -> \(.after.binary_data | tojson)", "labels: \(.before.metadata[0].labels | tojson) -> \(.after.metadata[0].labels | tojson)"'
 CMD
 check "an untouched environment is reported as changed" test "$(changed)" = 3
+run <<'CMD'
+drift_fixed
+CMD
 echo '## step 5a2: record what the refresh reads, once, and ask again'
 run <<'CMD'
 as apply-dev terraform apply -no-color -refresh-only -auto-approve | grep -E '^Apply complete|^Error'; drift
 CMD
 check "nothing is listed as changed any more" test "$(changed)" = 0
+run <<'CMD'
+drift_fixed
+CMD
+check "with the fix, an unchanged environment exits 0" test "$(cat "$work/fixed.rc")" = 0
 echo '## step 5a3: after a hand edit'
 run <<'CMD'
 edit debug; drift
 CMD
 check "the hand edit is listed" test "$(changed)" = 1
+run <<'CMD'
+drift_fixed
+CMD
+check "with the fix, a hand edit still exits 2" test "$(cat "$work/fixed.rc")" = 2
 echo '## step 5b: revert: a normal apply puts the code back on the cluster'
 run <<'CMD'
 as apply-dev terraform apply -no-color -auto-approve | grep -E 'log_level|^Plan:|^Apply complete'; live; drift
@@ -477,6 +510,11 @@ CMD
 run <<'CMD'
 kubectl -n p10-13-state-dev delete secret tfstate-default-bookstore
 CMD
+echo '## step 6a2: deliberate: the plan identity, when there is no state yet'
+run <<'CMD'
+as plan-dev terraform plan -no-color -lock=false 2>&1 | tee "$work/nostate.log" | grep -A3 -E '^Error' | grep -v '^ *$' | cut -c1-200
+CMD
+check "with no state, the plan identity is refused at the lock" bash -c "tr '\n' ' ' <'$work/nostate.log' | grep -q 'leases.coordination.k8s.io.*forbidden'"
 # Merged since the export: one more object, which no old copy knows about.
 cat >flags.tf <<'HCL'
 resource "kubernetes_config_map_v1" "flags" {

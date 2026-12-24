@@ -33,12 +33,13 @@ VARIANTS = ("raw", "helm", "kustomize-dev", "kustomize-staging", "kustomize-prod
 KUSTOMIZE_VARIANTS = VARIANTS[2:]
 TERRAFORM = tuple(f"full-guide/examples/{t}" for t in (
     "bookstore-platform/terraform", "bookstore-platform/terraform-account-baseline",
-    "bookstore-platform/terraform/multi-region", "gke/terraform", "aks/terraform"))
+    "bookstore-platform/terraform/multi-region", "gke/terraform", "aks/terraform",
+    "infra-repo/envs/dev", "infra-repo/envs/prod"))
 # A root with a lock file that the terraform job has never covered.
 TERRAFORM_NOT_IN_CI = ("full-guide/examples/bookstore/policy/terraform",)
 EXAMPLE_DIRS = ("aks", "bookstore", "bookstore-platform", "checkpoint-calc", "controller-engineering",
-                "etcd-operator", "external-controller", "gke", "inference-fleet", "ml-submit",
-                "ops-scripts", "partition-lab", "security-lab", "services", "serving-calc")
+                "etcd-operator", "external-controller", "gke", "inference-fleet", "infra-repo",
+                "ml-submit", "ops-scripts", "partition-lab", "security-lab", "services", "serving-calc")
 # Outputs that are JSON lists, with their full value.
 MATRICES = {"pipeline": SERVICES, "images": SERVICES, "runtime": VARIANTS,
             "go_services": GO_SERVICES, "terraform": TERRAFORM}
@@ -55,6 +56,7 @@ FLAGS = ("gates", "helm", "kustomize", "controls")
 # own directory only.
 
 EVERYTHING = "everything"
+_E = r"full-guide/examples/"
 _B = r"full-guide/examples/bookstore/"
 _P = r"full-guide/examples/bookstore-platform/"
 _SVC = "|".join(SERVICES)
@@ -83,6 +85,8 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     (_B + r"policy/", ("controls", "pipeline:catalog")),
     *[(_P + f"app/{s}/", (f"go_services:{s}",)) for s in GO_SERVICES],
     *[(re.escape(t) + "/", (f"terraform:{t}",)) for t in TERRAFORM],
+    # Both infra-repo roots use this module.
+    (_E + r"infra-repo/modules/", tuple(f"terraform:{t}" for t in TERRAFORM if "/infra-repo/" in t)),
 ]
 
 # A new service directory is unknown until it is listed above.

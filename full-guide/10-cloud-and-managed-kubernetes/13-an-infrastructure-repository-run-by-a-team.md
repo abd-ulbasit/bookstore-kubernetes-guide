@@ -148,9 +148,9 @@ bash full-guide/examples/security-lab/labs/10-13.sh
 ```
 
 It refuses any context whose name does not start with `kind-`. It downloads
-Terraform, checks the SHA-256, initialises with `-lockfile=readonly`, creates
-five namespaces named `p10-13-*` and deletes them on exit. Every secret value
-in it is made up.
+Terraform 1.14.8 and 1.15.0, checks each SHA-256, initialises with
+`-lockfile=readonly`, creates five namespaces named `p10-13-*` and deletes
+them on exit. Every secret value in it is made up.
 
 The pull request, the approval and the apply are **functions of the script,
 in one run**. A CI runner's cluster ends with its job, so nothing here hands a
@@ -161,14 +161,14 @@ The command blocks below are what the script prints as it runs them. They use
 shell functions and variables from the script (`as`, `plan_job`, `apply_job`,
 `$work`), so read them there; they are not for pasting into your own shell.
 The script runs them in `envs/dev/` of its own copy of the repository. The
-output blocks come from the [recorded transcript][transcript] of one [run][run] on a
-GitHub-hosted runner. A line `# ...` marks lines left out.
+output blocks come from the [recorded transcript][transcript] of one
+[run][run] on a GitHub-hosted runner. A line `# ...` marks lines left out.
 
 ### Lab header
 
 - **Terraform 1.14.8** ([release][tfrel]), with `hashicorp/kubernetes`
-  **3.6.0**, locked in each root. Newer Terraform releases exist and none of
-  what follows was retested on them.
+  **3.6.0**, locked in each root. Newer Terraform releases exist. One check
+  in step 5 is repeated with 1.15.0; nothing else was retested on them.
 - **kind v0.33.0**, one node, Kubernetes v1.37.0, `kubectl` v1.37.2, on
   linux/amd64 with 4 vCPU and about 16 GiB of memory.
 - **Cost:** none. No cloud account is involved.
@@ -178,10 +178,10 @@ pressure, and the script's working directory.
 
 <!-- gate: output -->
 ```text
-bookstore-control-plane: 581.3MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=7
-full avg10=0.00 avg60=0.00 avg300=0.00 total=6
-189M
+bookstore-control-plane: 576.7MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=3
+full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+334M
 ```
 
 **What did not work the first time.** The check that the plan identity is
@@ -334,6 +334,33 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p10-13-ci
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p10-13-dev
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p10-13-state-dev
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -450,11 +477,11 @@ subjects:
     namespace: p10-13-ci
 ```
 
-All three namespaces enforce the `restricted` Pod Security level. Both
-ServiceAccounts set `automountServiceAccountToken: false`: no Pod uses them,
-and the script asks for a one-hour token for each. `bootstrap/prod.yaml` is the
-same file with `-dev` replaced by `-prod`. The lab adds no NetworkPolicy to
-these namespaces; its one Pod, in step 7, needs no network.
+All three namespaces enforce the `restricted` Pod Security level and deny all
+Pod traffic with a [NetworkPolicy][c0206]; the one Pod, in step 7, needs no
+network. Both ServiceAccounts set `automountServiceAccountToken: false`: no
+Pod uses them, and the script asks for a one-hour token for each.
+`bootstrap/prod.yaml` is the same file with `-dev` replaced by `-prod`.
 
 ```bash
 for e in dev prod; do kubectl apply -f "$SRC/bootstrap/$e.yaml" | grep -cE 'created|unchanged|configured' | sed "s/^/$e: objects applied: /"; done
@@ -462,8 +489,8 @@ for e in dev prod; do kubectl apply -f "$SRC/bootstrap/$e.yaml" | grep -cE 'crea
 
 <!-- gate: output -->
 ```text
-dev: objects applied: 13
-prod: objects applied: 13
+dev: objects applied: 16
+prod: objects applied: 16
 ```
 
 ### Step 1: two identities, and what the read-only one can read
@@ -499,6 +526,12 @@ A pull request changes the default of `log_level` to `warn`, and the plan
 identity plans it. It has no rights on Leases, so it plans with `-lock=false`.
 The price is that such a plan can read state while an apply is writing it; the
 staleness check of step 2 covers what happens next.
+
+It also needs a state that exists. With no state Secret the backend first
+writes an empty one, under the lock ([source][bstate]), and `-lock=false` does
+not skip that. So in a new environment, and again after step 6 deletes the
+state, `init` and `plan` are refused for this identity. Let the apply identity
+run `terraform init` once first; the script does.
 
 ```bash
 as plan-dev terraform plan -no-color -lock=false -out=pr.tfplan | grep -E 'will be|log_level|^Plan:'
@@ -600,7 +633,7 @@ plan_job b.tfplan; apply_job b.tfplan; echo "apply job exit=$?"
 <!-- gate: output -->
 ```text
 Plan: 0 to add, 1 to change, 0 to destroy.
-approved: a.tfplan sha256 3af484144a4ee173...
+approved: a.tfplan sha256 93abdefbf4c3f14d...
 # ...
 Plan: 0 to add, 1 to change, 0 to destroy.
 b.tfplan: FAILED
@@ -621,12 +654,12 @@ approve a.tfplan; apply_job a.tfplan | tee "$work/stale.log"; echo "apply job ex
 
 <!-- gate: output -->
 ```text
-approved: b.tfplan sha256 c7eb8af6c7ac62f5...
+approved: b.tfplan sha256 4fed56f9c8b1974e...
 b.tfplan: OK
 Apply complete! Resources: 0 added, 1 changed, 0 destroyed.
 apply job exit=0
 # ...
-approved: a.tfplan sha256 3af484144a4ee173...
+approved: a.tfplan sha256 93abdefbf4c3f14d...
 a.tfplan: OK
 Error: Saved plan is stale
 apply job exit=1
@@ -647,7 +680,7 @@ apply_job c.tfplan; echo "apply job exit=$?"; live
 <!-- gate: output -->
 ```text
 Plan: 0 to add, 1 to change, 0 to destroy.
-approved: c.tfplan sha256 0bf2d13e3d603200...
+approved: c.tfplan sha256 97c2764e3a5dc8c0...
 # ...
 configmap/settings patched
 log_level=trace page_size=50
@@ -681,15 +714,19 @@ kubectl -n p10-13-state-dev get lease lock-tfstate-default-bookstore -o json |
 
 <!-- gate: output -->
 ```text
+Plan: 1 to add, 1 to change, 0 to destroy.
+# ...
+Plan: 1 to add, 1 to change, 0 to destroy.
+# ...
 {
-  "holderIdentity": "3b43ffc0-ee1d-f8ba-cab3-2b47ee869584",
+  "holderIdentity": "59ef75aa-b1e5-83d3-4e32-671a1792ecfd",
   "lockInfo": {
-    "ID": "3b43ffc0-ee1d-f8ba-cab3-2b47ee869584",
+    "ID": "59ef75aa-b1e5-83d3-4e32-671a1792ecfd",
     "Operation": "OperationTypeApply",
     "Info": "",
     "Who": "runner@runnervmee2he",
     "Version": "1.14.8",
-    "Created": "2026-12-24T04:10:25.969015837Z",
+    "Created": "2026-12-24T04:47:26.107649867Z",
     "Path": ""
   }
 }
@@ -709,7 +746,7 @@ as apply-dev terraform apply -no-color second.tfplan 2>&1 | tee "$work/locked.lo
 ```text
 Error: Error acquiring the state lock
 Error message: the state is already locked by another terraform client
-  ID:        3b43ffc0-ee1d-f8ba-cab3-2b47ee869584
+  ID:        59ef75aa-b1e5-83d3-4e32-671a1792ecfd
   Operation: OperationTypeApply
   Who:       runner@runnervmee2he
 ```
@@ -750,20 +787,23 @@ plan_job half.tfplan; approve half.tfplan
 <!-- gate: output -->
 ```text
 Plan: 1 to add, 0 to change, 0 to destroy.
-approved: half.tfplan sha256 0568af71114ccf78...
+approved: half.tfplan sha256 ebc078a6da124bd0...
 ```
 
-This is deliberate, with `SIGKILL`, so that Terraform cannot clean up:
+This is deliberate, with `SIGKILL`, so that Terraform cannot clean up. While
+the apply ran, the script noted its child processes, the provider plugins, in
+`plugin_pids`:
 
 ```bash
 kill -9 "$apply_pid"; sleep 10
 grep -E 'Creating|Still creating|complete' half.log | head -4
-pgrep -x terraform >/dev/null && echo 'terraform: running' || echo 'terraform: no process'
-pgrep -f 'terraform-provider-kubernetes' >/dev/null && echo 'provider plugin: still running' || echo 'provider plugin: no process'
+kill -0 "$apply_pid" 2>/dev/null && echo 'terraform: running' || echo 'terraform: no process'
+for p in $plugin_pids; do kill -0 "$p" 2>/dev/null && echo 'provider plugin: still running' || echo 'provider plugin: no process'; done
 ```
 
 <!-- gate: output -->
 ```text
+# ...
 kubernetes_persistent_volume_claim_v1.exports: Creating...
 kubernetes_persistent_volume_claim_v1.exports: Still creating... [00m10s elapsed]
 kubernetes_persistent_volume_claim_v1.exports: Still creating... [00m20s elapsed]
@@ -798,10 +838,10 @@ as apply-dev terraform plan -no-color 2>&1 | tee "$work/orphan.log" | grep -E '^
 ```text
 Error: Error acquiring the state lock
 Error message: the state is already locked by another terraform client
-  ID:        93ac36d3-d111-044f-ba2b-ced0b0daf570
+  ID:        e8a6da11-7478-3899-1a16-c9c10780d1f2
   Operation: OperationTypeApply
   Who:       runner@runnervmee2he
-  Created:   2026-12-24 04:11:16.295954469 +0000 UTC
+  Created:   2026-12-24 04:48:16.411675079 +0000 UTC
 ```
 
 The message is the same as in step 3, where the holder was alive. Terraform
@@ -816,14 +856,14 @@ kill -0 "$apply_pid" 2>/dev/null && echo "pid $apply_pid is alive" || echo "pid 
 
 <!-- gate: output -->
 ```text
-Who=runner@runnervmee2he Operation=OperationTypeApply Created=2026-12-24T04:11:16.295954469Z ID=93ac36d3-d111-044f-ba2b-ced0b0daf570
+Who=runner@runnervmee2he Operation=OperationTypeApply Created=2026-12-24T04:48:16.411675079Z ID=e8a6da11-7478-3899-1a16-c9c10780d1f2
 this host: runnervmee2he
-pid 13656 is gone
+pid 14344 is gone
 ```
 
 Here the check is one process on one host. In CI it is the job: find the run
-that started at `Created` and confirm that it has ended. Check for a surviving
-provider plugin too, since it is a separate process.
+whose apply step was running at `Created` and confirm that it has ended. Check
+for a surviving provider plugin too, since it is a separate process.
 
 [`force-unlock`][unlock] takes the lock ID and does not touch infrastructure.
 A wrong ID, deliberately, and then the right one:
@@ -887,10 +927,10 @@ paste -d' ' "$work/uids.before" <(cut -d' ' -f2 "$work/uids.after") | awk '{prin
 
 <!-- gate: output -->
 ```text
-ConfigMap/settings before b50d6e5a after b50d6e5a
-Secret/db before 8cd37806 after 8cd37806
-PersistentVolumeClaim/orders before 1181fcfb after 1181fcfb
-PersistentVolumeClaim/exports before b174ab1d after b174ab1d
+ConfigMap/settings before 632d9db2 after 632d9db2
+Secret/db before 58773dca after 58773dca
+PersistentVolumeClaim/orders before 8ce87e9d after 8ce87e9d
+PersistentVolumeClaim/exports before 92128331 after 92128331
 ```
 
 ### Step 5: a hand edit
@@ -936,13 +976,26 @@ Apply complete! Resources: 0 added, 0 changed, 0 destroyed.
 refresh-only plan exit=2, objects in resource_drift: 0
 ```
 
-**Nothing is listed, and the exit code is still 2.** With Terraform 1.14.8 and
-this provider, the exit code cannot be the drift signal. Reports of exit 2
-with no differences were filed against Terraform and closed
-([37406][i37406], [36403][i36403], [a fix merged in 2025][pr37886]). This
-chapter did not diagnose why the lab still sees it, so it says only what was
-recorded. [14.07][c1407] builds its nightly job on the exit code; before you
-copy it, run the check on an untouched environment and see what you get.
+**Nothing is listed, and the exit code is still 2.** This is a bug in the
+pinned version. Terraform 1.14 compares the two states in a way that can call
+equal states different ([37406][i37406]). The [fix][pr37886] shipped in
+[1.15.0][tf115], and 1.14.8 does not have it. The script's `drift_fixed`
+function runs the same check with 1.15.0, on a copy of the checkout that
+accepts that version, and writes no state:
+
+```bash
+drift_fixed
+```
+
+<!-- gate: output -->
+```text
+Terraform 1.15.0: refresh-only plan exit=0, objects in resource_drift: 0
+```
+
+The fix does not remove the first refresh-only apply: before it, 1.15.0 listed
+the same three objects and exited 2. The nightly job of [14.07][c1407] also
+pins 1.14.8. On this version judge by the list, or move the job to 1.15 or
+later.
 
 The signal that did follow reality was the list:
 
@@ -955,6 +1008,17 @@ edit debug; drift
 hand edit: log_level=debug
           ~ "log_level" = "info" -> "debug"
 refresh-only plan exit=2, objects in resource_drift: 1
+```
+
+With 1.15.0, the same hand edit:
+
+```bash
+drift_fixed
+```
+
+<!-- gate: output -->
+```text
+Terraform 1.15.0: refresh-only plan exit=2, objects in resource_drift: 1
 ```
 
 So alert on a non-empty `resource_drift`, keep exit 1 as "the check is
@@ -1075,9 +1139,20 @@ kubectl -n p10-13-state-dev delete secret tfstate-default-bookstore
 
 <!-- gate: output -->
 ```text
-{"serial":2,"lineage":"7609ef9d","resources":3}
+{"serial":2,"lineage":"adbab530","resources":3}
 # ...
 secret "tfstate-default-bookstore" deleted from p10-13-state-dev namespace
+```
+
+With no state, the plan identity cannot even plan, as step 1 said:
+
+```bash
+as plan-dev terraform plan -no-color -lock=false 2>&1 | tee "$work/nostate.log" | grep -A3 -E '^Error' | grep -v '^ *$' | cut -c1-200
+```
+
+<!-- gate: output -->
+```text
+Error: leases.coordination.k8s.io "lock-tfstate-default-bookstore" is forbidden: User "system:serviceaccount:p10-13-ci:plan-dev" cannot get resource "leases" in API group "coordination.k8s.io" in the 
 ```
 
 `lineage` identifies one state history and `serial` counts its versions.
@@ -1095,7 +1170,7 @@ Plan: 4 to add, 0 to change, 0 to destroy.
 Error: configmaps "settings" already exists
 Error: secrets "db" already exists
 Error: persistentvolumeclaims "orders" already exists
-{"serial":2,"lineage":"7dc6d65e","resources":1}
+{"serial":2,"lineage":"931e2fb0","resources":1}
 ```
 
 It adopts nothing. Terraform plans to create all four, fails on three names
@@ -1111,7 +1186,7 @@ as apply-dev terraform state push "$work/export.tfstate" 2>&1 | tee "$work/push.
 
 <!-- gate: output -->
 ```text
-Failed to write state: cannot import state with lineage "7609ef9d-5e27-94a4-a126-1e1a3d0fc2cb" over unrelated state with lineage "7dc6d65e-d350-f692-e468-dda01756a5e3"
+Failed to write state: cannot import state with lineage "adbab530-1cc0-46d9-517b-8caabcdeaa8a" over unrelated state with lineage "931e2fb0-f109-0d46-febf-a83fe67048e9"
 ```
 
 [`state push`][push] refuses a different lineage. `-force` disables that
@@ -1197,13 +1272,15 @@ Plan: 4 to import, 0 to add, 2 to change, 0 to destroy.
 Apply complete! Resources: 4 imported, 0 added, 2 changed, 0 destroyed.
 No changes. Your infrastructure matches the configuration.
 plan exit=0
-{"serial":2,"lineage":"0b59dd5e","resources":4}
+{"serial":2,"lineage":"17809b01","resources":4}
 ```
 
 The two "changes" set provider arguments that an import cannot read from an
 object. All four objects kept their UIDs. This works when you can list what
-the code manages and knows the ID format of each type. Terraform does not
-discover it for you.
+the code manages and know the ID format of each type. Terraform
+[1.14][tf114] can list existing objects with `terraform query`, but only for
+types whose provider supports it, and `hashicorp/kubernetes` 3.6.0 supports
+none.
 
 ### Step 7: a plan that destroys a volume
 
@@ -1287,6 +1364,10 @@ destroys() {
 }
 ```
 
+This version misses one case: a plan that deletes a namespace resource takes
+its claims with it and does not name them. The wrapper in
+[Rebuild it](#rebuild-it) refuses that too.
+
 ```bash
 as plan-dev terraform plan -no-color -lock=false -out=replace.tfplan | grep -E 'must be|forces replacement|^Plan:'
 destroys replace.tfplan
@@ -1342,7 +1423,7 @@ kubectl get pv -o jsonpath='{.items[*].spec.claimRef.name}' | grep -qw orders &&
 <!-- gate: output -->
 ```text
 module.app.kubernetes_persistent_volume_claim_v1.orders: Destroying... [id=p10-13-dev/orders]
-module.app.kubernetes_persistent_volume_claim_v1.orders: Destruction complete after 0s
+module.app.kubernetes_persistent_volume_claim_v1.orders: Destruction complete after 1s
 Apply complete! Resources: 0 added, 0 changed, 1 destroyed.
 volume: deleted
 ```
@@ -1506,9 +1587,9 @@ plan_job clean.tfplan; for m in tfplan tfstate tfstate-prev; do echo "$m: $(hits
 
 <!-- gate: output -->
 ```text
-uid before: 97b6f843-ec17-4810-b2a0-5dab4e171afb
+uid before: 93f12620-828d-4846-a3ce-537346c98a66
 Apply complete! Resources: 1 added, 1 changed, 1 destroyed.
-uid after:  8087e592-4cd1-4bfc-9fc3-a2ca7928b280
+uid after:  fda9a374-8d51-4399-989a-b7dfe6df2925
 keys of data in state: []
 No changes. Your infrastructure matches the configuration.
 tfplan: 0
@@ -1561,10 +1642,11 @@ FAIL: approved, but destroys a volume (replace-cbd): refused (wanted refused, go
 FAIL: approved, but destroys a volume (pv): refused (wanted refused, got applied, exit 0)
 FAIL: approved, but destroys a volume (namespace): refused (wanted refused, got applied, exit 0)
 FAIL: a plan that cannot be read is refused (wanted refused, got applied, exit 0)
+FAIL: a plan with no list of changes is refused (wanted refused, got applied, exit 0)
 FAIL: a failing terraform show is refused (wanted refused, got applied, exit 0)
 pass: a file swapped during the check is not applied
 pass: terraform's exit code reaches the caller (a stale plan stays a failure)
-failed: 9
+failed: 10
 exit=1
 ```
 
@@ -1584,6 +1666,7 @@ pass: approved, but destroys a volume (replace-cbd): refused
 pass: approved, but destroys a volume (pv): refused
 pass: approved, but destroys a volume (namespace): refused
 pass: a plan that cannot be read is refused
+pass: a plan with no list of changes is refused
 pass: a failing terraform show is refused
 pass: a file swapped during the check is not applied
 pass: terraform's exit code reaches the caller (a stale plan stays a failure)
@@ -1647,7 +1730,10 @@ state, the configuration, the lock file and the backend settings from
 - **Large state split into several Secrets** ([backend][backend]).
 - **Recovery from object versioning** on a cloud bucket. [14.01][c1401] owns
   it.
-- **Newer Terraform** than 1.14.8. None of the behaviour here was retested.
+- **The prod root.** The lab applies its bootstrap and tests access to its
+  state namespace, and never plans or applies it.
+- **Newer Terraform** than 1.14.8. Only the drift check of step 5 was repeated,
+  with 1.15.0.
 - **arm64 and macOS.** Only linux/amd64 was recorded.
 
 ## Production notes
@@ -1668,9 +1754,6 @@ state, the configuration, the lock file and the backend settings from
 > of changed objects. An apply can absorb a hand edit that nobody has looked
 > at.
 
-> **In production:** Add a default-deny NetworkPolicy to every namespace that
-> runs workloads ([02.06][c0206]). The lab does not.
-
 ## Quick Reference
 
 Placeholders, not captured output.
@@ -1684,7 +1767,7 @@ sha256sum pr.tfplan
 # can write to the file
 echo "<approved-sha256>  pr.tfplan" | sha256sum -c - && terraform apply pr.tfplan
 
-# drift: judge by the list, not by the exit code alone
+# drift: judge by the list; before 1.15 the exit code misleads
 terraform plan -lock=false -refresh-only -out=drift.tfplan
 terraform show -json drift.tfplan | jq '.resource_drift // [] | length'
 
@@ -1692,14 +1775,15 @@ terraform show -json drift.tfplan | jq '.resource_drift // [] | length'
 terraform force-unlock <lock-id>
 
 # destroyed volumes in a plan
-terraform show -json pr.tfplan | jq -r '.resource_changes[]?
-  | select(.type | startswith("kubernetes_persistent_volume"))
+terraform show -json pr.tfplan | jq -r '.resource_changes[]
+  | select(.type | test("^kubernetes_(persistent_volume|namespace)"))
   | select(.change.actions | index("delete")) | .address'
 ```
 
 Checklist:
 
-- [ ] The plan identity has no write verb and no Lease verb.
+- [ ] The plan identity has no write verb and no Lease verb, and the apply
+      identity has initialised the state.
 - [ ] State has a namespace or bucket per environment, with nothing else in it.
 - [ ] The apply job refuses any file but the approved one.
 - [ ] A destroyed volume stops the apply.
@@ -1732,8 +1816,8 @@ Checklist:
    file reviewed.
 3. Prove that the job or process that took it has ended. After the unlock,
    objects it created may be missing from the state; import them.
-4. Whether `resource_drift` in the plan JSON lists anything. In the recorded
-   run the exit code was 2 with an empty list.
+4. Whether `resource_drift` in the plan JSON lists anything. Before Terraform
+   1.15 the exit code can be 2 with an empty list, as in the recorded run.
 5. It removes the whole resource block, and the guard goes with it. A check on
    the plan JSON still sees the delete.
 6. Not until the Secret has been replaced once, and not after a later import.
@@ -1775,9 +1859,9 @@ cp full-guide/examples/infra-repo/rebuild/apply.sh ~/rebuild-10-13/
 bash full-guide/examples/infra-repo/rebuild/check.sh ~/rebuild-10-13/apply.sh
 ```
 
-In the recorded run the shipped file failed nine checks and the sealed answer,
+In the recorded run the shipped file failed ten checks and the sealed answer,
 base64 encoded under `rebuild/answer/` so that you do not read it by accident,
-passed all thirteen.
+passed all fourteen.
 
 [c0101]: ../01-core-workloads/01-pods.md
 [c0007]: ../00-foundations/07-local-cluster-setup.md
@@ -1794,7 +1878,7 @@ passed all thirteen.
 [transcript]: ../examples/security-lab/evidence/10-13.txt
 [apply]: ../examples/infra-repo/rebuild/apply.sh
 [check]: ../examples/infra-repo/rebuild/check.sh
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51506503512
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51511795824
 [tfrel]: https://github.com/hashicorp/terraform/releases/tag/v1.14.8
 [backend]: https://developer.hashicorp.com/terraform/language/backend/kubernetes
 [backends]: https://developer.hashicorp.com/terraform/language/backend
@@ -1811,8 +1895,9 @@ passed all thirteen.
 [stale]: https://github.com/hashicorp/terraform/blob/v1.14.8/internal/backend/local/backend_local.go
 [migrate]: https://github.com/hashicorp/terraform/blob/v1.14.8/internal/states/statemgr/migrate.go
 [i37406]: https://github.com/hashicorp/terraform/issues/37406
-[i36403]: https://github.com/hashicorp/terraform/issues/36403
 [pr37886]: https://github.com/hashicorp/terraform/pull/37886
+[tf114]: https://github.com/hashicorp/terraform/blob/v1.14.0/CHANGELOG.md
+[tf115]: https://github.com/hashicorp/terraform/blob/v1.15.0/CHANGELOG.md
 [pvcsrc]: https://github.com/hashicorp/terraform-provider-kubernetes/blob/v3.6.0/kubernetes/resource_kubernetes_persistent_volume_claim_v1.go
 [secretsrc]: https://github.com/hashicorp/terraform-provider-kubernetes/blob/v3.6.0/kubernetes/resource_kubernetes_secret_v1.go
 [rbacgp]: https://kubernetes.io/docs/concepts/security/rbac-good-practices/#listing-secrets

@@ -1,7 +1,7 @@
 # Runner recording for 10-cloud-and-managed-kubernetes/13-an-infrastructure-repository-run-by-a-team.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51506503512 (attempt 1)
-# Commit: ce82ce5f4a3df346396f39564bb0f74ee5051f43
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51511795824 (attempt 1)
+# Commit: ba91f639b6f9eade297ab52f31d7f3d3e81bc748
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -15,14 +15,15 @@
 #
 ## step 0: Terraform at a pinned release, two environments, two identities each
 verified terraform_1.14.8_linux_amd64.zip sha256 56a5d12f47cbc1c6bedb8f5426ae7d5df984d1929572c24b56f4c82e9f9bf709
+verified terraform_1.15.0_linux_amd64.zip sha256 dcd4b31225dd960404f744315c0c3823a7deeda43bca0256a17fc762092d7e1b
 $ terraform version | head -1; kubectl version 2>/dev/null | grep -E '^(Client|Server)'
 Terraform v1.14.8
 Client Version: v1.37.2
 Server Version: v1.37.0
 
 $ for e in dev prod; do kubectl apply -f "$SRC/bootstrap/$e.yaml" | grep -cE 'created|unchanged|configured' | sed "s/^/$e: objects applied: /"; done
-dev: objects applied: 13
-prod: objects applied: 13
+dev: objects applied: 16
+prod: objects applied: 16
 
 ## step 1: two identities, and what the read-only one can read
 prediction: the plan identity can plan, cannot change anything, and can read every secret value of its environment.
@@ -87,7 +88,7 @@ prediction: a second plan is refused by its hash, a stale plan by Terraform; a h
 ## step 2a: the plan job, and a reviewer approves that file by its SHA-256
 $ plan_job a.tfplan; approve a.tfplan
 Plan: 0 to add, 1 to change, 0 to destroy.
-approved: a.tfplan sha256 3af484144a4ee173...
+approved: a.tfplan sha256 93abdefbf4c3f14d...
 
 ## step 2b: deliberate: another commit is planned and offered to the apply job under the old approval
 $ plan_job b.tfplan; apply_job b.tfplan; echo "apply job exit=$?"
@@ -101,13 +102,13 @@ check ok: the unapproved plan changed nothing
 
 ## step 2c: deliberate: b is approved and applied first, then the older approved a
 $ approve b.tfplan; apply_job b.tfplan; echo "apply job exit=$?"
-approved: b.tfplan sha256 c7eb8af6c7ac62f5...
+approved: b.tfplan sha256 4fed56f9c8b1974e...
 b.tfplan: OK
 Apply complete! Resources: 0 added, 1 changed, 0 destroyed.
 apply job exit=0
 
 $ approve a.tfplan; apply_job a.tfplan | tee "$work/stale.log"; echo "apply job exit=${PIPESTATUS[0]}"
-approved: a.tfplan sha256 3af484144a4ee173...
+approved: a.tfplan sha256 93abdefbf4c3f14d...
 a.tfplan: OK
 Error: Saved plan is stale
 apply job exit=1
@@ -119,7 +120,7 @@ check ok: the newer value survived
 ## step 2d: what stale does not see: a hand edit after the plan, before the apply
 $ plan_job c.tfplan; approve c.tfplan
 Plan: 0 to add, 1 to change, 0 to destroy.
-approved: c.tfplan sha256 0bf2d13e3d603200...
+approved: c.tfplan sha256 97c2764e3a5dc8c0...
 
 $ kubectl -n p10-13-dev patch configmap settings --type=merge -p '{"data":{"log_level":"trace","page_size":"50"}}'; live
 configmap/settings patched
@@ -145,14 +146,14 @@ Plan: 1 to add, 1 to change, 0 to destroy.
 $ kubectl -n p10-13-state-dev get lease lock-tfstate-default-bookstore -o json |
   jq '{holderIdentity: .spec.holderIdentity, lockInfo: (.metadata.annotations["app.terraform.io/lock-info"] | fromjson)}'
 {
-  "holderIdentity": "3b43ffc0-ee1d-f8ba-cab3-2b47ee869584",
+  "holderIdentity": "59ef75aa-b1e5-83d3-4e32-671a1792ecfd",
   "lockInfo": {
-    "ID": "3b43ffc0-ee1d-f8ba-cab3-2b47ee869584",
+    "ID": "59ef75aa-b1e5-83d3-4e32-671a1792ecfd",
     "Operation": "OperationTypeApply",
     "Info": "",
     "Who": "runner@runnervmee2he",
     "Version": "1.14.8",
-    "Created": "2026-12-24T04:10:25.969015837Z",
+    "Created": "2026-12-24T04:47:26.107649867Z",
     "Path": ""
   }
 }
@@ -161,7 +162,7 @@ $ kubectl -n p10-13-state-dev get lease lock-tfstate-default-bookstore -o json |
 $ as apply-dev terraform apply -no-color second.tfplan 2>&1 | tee "$work/locked.log" | grep -E '^Error|ID:|Operation:|Who:'
 Error: Error acquiring the state lock
 Error message: the state is already locked by another terraform client
-  ID:        3b43ffc0-ee1d-f8ba-cab3-2b47ee869584
+  ID:        59ef75aa-b1e5-83d3-4e32-671a1792ecfd
   Operation: OperationTypeApply
   Who:       runner@runnervmee2he
 
@@ -183,14 +184,16 @@ check ok: only the first apply changed the cluster
 prediction: the lock stays with no process behind it, and the object the apply had created is not in the state.
 $ plan_job half.tfplan; approve half.tfplan
 Plan: 1 to add, 0 to change, 0 to destroy.
-approved: half.tfplan sha256 0568af71114ccf78...
+approved: half.tfplan sha256 ebc078a6da124bd0...
 
 ## step 4a: deliberate: the apply job is killed with SIGKILL while it waits
+check ok: the provider plugin was seen while the apply ran
+
 $ kill -9 "$apply_pid"; sleep 10
 grep -E 'Creating|Still creating|complete' half.log | head -4
-pgrep -x terraform >/dev/null && echo 'terraform: running' || echo 'terraform: no process'
-pgrep -f 'terraform-provider-kubernetes' >/dev/null && echo 'provider plugin: still running' || echo 'provider plugin: no process'
-full-guide/examples/security-lab/labs/10-13.sh: line 36: 13656 Killed                     KUBE_CONFIG_PATH="$work/apply-dev.kubeconfig" terraform apply -no-color half.tfplan > half.log 2>&1
+kill -0 "$apply_pid" 2>/dev/null && echo 'terraform: running' || echo 'terraform: no process'
+for p in $plugin_pids; do kill -0 "$p" 2>/dev/null && echo 'provider plugin: still running' || echo 'provider plugin: no process'; done
+full-guide/examples/security-lab/labs/10-13.sh: line 36: 14344 Killed                     KUBE_CONFIG_PATH="$work/apply-dev.kubeconfig" terraform apply -no-color half.tfplan > half.log 2>&1
 kubernetes_persistent_volume_claim_v1.exports: Creating...
 kubernetes_persistent_volume_claim_v1.exports: Still creating... [00m10s elapsed]
 kubernetes_persistent_volume_claim_v1.exports: Still creating... [00m20s elapsed]
@@ -215,10 +218,10 @@ check ok: the claim is not in the state
 $ as apply-dev terraform plan -no-color 2>&1 | tee "$work/orphan.log" | grep -E '^Error|ID:|Operation:|Who:|Created:'
 Error: Error acquiring the state lock
 Error message: the state is already locked by another terraform client
-  ID:        93ac36d3-d111-044f-ba2b-ced0b0daf570
+  ID:        e8a6da11-7478-3899-1a16-c9c10780d1f2
   Operation: OperationTypeApply
   Who:       runner@runnervmee2he
-  Created:   2026-12-24 04:11:16.295954469 +0000 UTC
+  Created:   2026-12-24 04:48:16.411675079 +0000 UTC
 
 check ok: the lock is still held
 
@@ -227,9 +230,9 @@ $ kubectl -n p10-13-state-dev get lease lock-tfstate-default-bookstore -o json |
   jq -r '.metadata.annotations["app.terraform.io/lock-info"] | fromjson | "Who=\(.Who) Operation=\(.Operation) Created=\(.Created) ID=\(.ID)"'
 echo "this host: $(uname -n)"
 kill -0 "$apply_pid" 2>/dev/null && echo "pid $apply_pid is alive" || echo "pid $apply_pid is gone"
-Who=runner@runnervmee2he Operation=OperationTypeApply Created=2026-12-24T04:11:16.295954469Z ID=93ac36d3-d111-044f-ba2b-ced0b0daf570
+Who=runner@runnervmee2he Operation=OperationTypeApply Created=2026-12-24T04:48:16.411675079Z ID=e8a6da11-7478-3899-1a16-c9c10780d1f2
 this host: runnervmee2he
-pid 13656 is gone
+pid 14344 is gone
 
 ## step 4e: deliberate: a wrong id is refused, the id from the Lease works
 $ as apply-dev terraform force-unlock -force 00000000-0000-0000-0000-000000000000 2>&1 | grep -E 'does not match|Failed'
@@ -258,10 +261,10 @@ plan exit=0
 
 $ echo "$before" >"$work/uids.before"; echo "$after" >"$work/uids.after"
 paste -d' ' "$work/uids.before" <(cut -d' ' -f2 "$work/uids.after") | awk '{print $1, "before", substr($2,1,8), "after", substr($3,1,8)}'
-ConfigMap/settings before b50d6e5a after b50d6e5a
-Secret/db before 8cd37806 after 8cd37806
-PersistentVolumeClaim/orders before 1181fcfb after 1181fcfb
-PersistentVolumeClaim/exports before b174ab1d after b174ab1d
+ConfigMap/settings before 632d9db2 after 632d9db2
+Secret/db before 58773dca after 58773dca
+PersistentVolumeClaim/orders before 8ce87e9d after 8ce87e9d
+PersistentVolumeClaim/exports before 92128331 after 92128331
 
 check ok: no object was recreated
 
@@ -277,12 +280,20 @@ labels: null -> {}
 
 check ok: an untouched environment is reported as changed
 
+$ drift_fixed
+Terraform 1.15.0: refresh-only plan exit=2, objects in resource_drift: 3
+
 ## step 5a2: record what the refresh reads, once, and ask again
 $ as apply-dev terraform apply -no-color -refresh-only -auto-approve | grep -E '^Apply complete|^Error'; drift
 Apply complete! Resources: 0 added, 0 changed, 0 destroyed.
 refresh-only plan exit=2, objects in resource_drift: 0
 
 check ok: nothing is listed as changed any more
+
+$ drift_fixed
+Terraform 1.15.0: refresh-only plan exit=0, objects in resource_drift: 0
+
+check ok: with the fix, an unchanged environment exits 0
 
 ## step 5a3: after a hand edit
 $ edit debug; drift
@@ -291,6 +302,11 @@ hand edit: log_level=debug
 refresh-only plan exit=2, objects in resource_drift: 1
 
 check ok: the hand edit is listed
+
+$ drift_fixed
+Terraform 1.15.0: refresh-only plan exit=2, objects in resource_drift: 1
+
+check ok: with the fix, a hand edit still exits 2
 
 ## step 5b: revert: a normal apply puts the code back on the cluster
 $ as apply-dev terraform apply -no-color -auto-approve | grep -E 'log_level|^Plan:|^Apply complete'; live; drift
@@ -352,10 +368,16 @@ check ok: after that apply the scheduled check no longer lists the edit
 prediction: a plain apply cannot adopt what exists; a push of the export needs the lineage to match; import blocks work without one; no object is recreated.
 ## step 6a: an exported copy, then the state Secret is deleted
 $ pull "$work/export.tfstate"; state_meta "$work/export.tfstate"
-{"serial":2,"lineage":"7609ef9d","resources":3}
+{"serial":2,"lineage":"adbab530","resources":3}
 
 $ kubectl -n p10-13-state-dev delete secret tfstate-default-bookstore
 secret "tfstate-default-bookstore" deleted from p10-13-state-dev namespace
+
+## step 6a2: deliberate: the plan identity, when there is no state yet
+$ as plan-dev terraform plan -no-color -lock=false 2>&1 | tee "$work/nostate.log" | grep -A3 -E '^Error' | grep -v '^ *$' | cut -c1-200
+Error: leases.coordination.k8s.io "lock-tfstate-default-bookstore" is forbidden: User "system:serviceaccount:p10-13-ci:plan-dev" cannot get resource "leases" in API group "coordination.k8s.io" in the 
+
+check ok: with no state, the plan identity is refused at the lock
 
 ## step 6b: deliberate: what a plain apply does with no state
 $ as apply-dev terraform apply -no-color -auto-approve 2>&1 | tee "$work/blind.log" | grep -E '^Plan:|^Error|^Apply complete' | cut -c1-160
@@ -364,13 +386,13 @@ Plan: 4 to add, 0 to change, 0 to destroy.
 Error: configmaps "settings" already exists
 Error: secrets "db" already exists
 Error: persistentvolumeclaims "orders" already exists
-{"serial":2,"lineage":"7dc6d65e","resources":1}
+{"serial":2,"lineage":"931e2fb0","resources":1}
 
 check ok: the existing names were refused
 
 ## step 6c: deliberate: push the export over what that apply left
 $ as apply-dev terraform state push "$work/export.tfstate" 2>&1 | tee "$work/push.log" | grep -E 'lineage|serial|Failed'
-Failed to write state: cannot import state with lineage "7609ef9d-5e27-94a4-a126-1e1a3d0fc2cb" over unrelated state with lineage "7dc6d65e-d350-f692-e468-dda01756a5e3"
+Failed to write state: cannot import state with lineage "adbab530-1cc0-46d9-517b-8caabcdeaa8a" over unrelated state with lineage "931e2fb0-f109-0d46-febf-a83fe67048e9"
 
 check ok: the push is refused for its lineage
 
@@ -415,7 +437,7 @@ Plan: 4 to import, 0 to add, 2 to change, 0 to destroy.
 Apply complete! Resources: 4 imported, 0 added, 2 changed, 0 destroyed.
 No changes. Your infrastructure matches the configuration.
 plan exit=0
-{"serial":2,"lineage":"0b59dd5e","resources":4}
+{"serial":2,"lineage":"17809b01","resources":4}
 
 check ok: no object was recreated
 
@@ -467,7 +489,7 @@ $ as apply-dev terraform apply -no-color remove.tfplan | grep -E 'Destr|^Apply c
 for i in $(seq 1 30); do kubectl get pv -o jsonpath='{.items[*].spec.claimRef.name}' | grep -qw orders || break; sleep 2; done
 kubectl get pv -o jsonpath='{.items[*].spec.claimRef.name}' | grep -qw orders && echo 'volume: still there' || echo 'volume: deleted'
 module.app.kubernetes_persistent_volume_claim_v1.orders: Destroying... [id=p10-13-dev/orders]
-module.app.kubernetes_persistent_volume_claim_v1.orders: Destruction complete after 0s
+module.app.kubernetes_persistent_volume_claim_v1.orders: Destruction complete after 1s
 Apply complete! Resources: 0 added, 0 changed, 1 destroyed.
 volume: deleted
 
@@ -551,9 +573,9 @@ as apply-dev terraform apply -no-color -auto-approve -replace=module.app.kuberne
 kubectl -n p10-13-dev get secret db -o jsonpath='uid after:  {.metadata.uid}{"\n"}'
 secret_in_state
 plan_job clean.tfplan; for m in tfplan tfstate tfstate-prev; do echo "$m: $(hits clean.tfplan $m "$TF_VAR_db_password")"; done
-uid before: 97b6f843-ec17-4810-b2a0-5dab4e171afb
+uid before: 93f12620-828d-4846-a3ce-537346c98a66
 Apply complete! Resources: 1 added, 1 changed, 1 destroyed.
-uid after:  8087e592-4cd1-4bfc-9fc3-a2ca7928b280
+uid after:  fda9a374-8d51-4399-989a-b7dfe6df2925
 keys of data in state: []
 No changes. Your infrastructure matches the configuration.
 tfplan: 0
@@ -584,10 +606,11 @@ FAIL: approved, but destroys a volume (replace-cbd): refused (wanted refused, go
 FAIL: approved, but destroys a volume (pv): refused (wanted refused, got applied, exit 0)
 FAIL: approved, but destroys a volume (namespace): refused (wanted refused, got applied, exit 0)
 FAIL: a plan that cannot be read is refused (wanted refused, got applied, exit 0)
+FAIL: a plan with no list of changes is refused (wanted refused, got applied, exit 0)
 FAIL: a failing terraform show is refused (wanted refused, got applied, exit 0)
 pass: a file swapped during the check is not applied
 pass: terraform's exit code reaches the caller (a stale plan stays a failure)
-failed: 9
+failed: 10
 exit=1
 
 $ "$SRC/rebuild/check.sh" "$work/answer.sh"; echo "exit=$?"
@@ -601,6 +624,7 @@ pass: approved, but destroys a volume (replace-cbd): refused
 pass: approved, but destroys a volume (pv): refused
 pass: approved, but destroys a volume (namespace): refused
 pass: a plan that cannot be read is refused
+pass: a plan with no list of changes is refused
 pass: a failing terraform show is refused
 pass: a file swapped during the check is not applied
 pass: terraform's exit code reaches the caller (a stale plan stays a failure)
@@ -617,6 +641,7 @@ pass: approved, but destroys a volume (replace-cbd): refused
 pass: approved, but destroys a volume (pv): refused
 pass: approved, but destroys a volume (namespace): refused
 pass: a plan that cannot be read is refused
+pass: a plan with no list of changes is refused
 pass: a failing terraform show is refused
 pass: a file swapped during the check is not applied
 pass: terraform's exit code reaches the caller (a stale plan stays a failure)
@@ -638,10 +663,10 @@ check ok: the claim is still there
 $ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' | grep -E 'control-plane|worker'
 cat /proc/pressure/memory
 du -sh "$work" | cut -f1
-bookstore-control-plane: 581.3MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=7
-full avg10=0.00 avg60=0.00 avg300=0.00 total=6
-189M
+bookstore-control-plane: 576.7MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=3
+full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+334M
 
 $ kubectl delete ns p10-13-dev p10-13-prod p10-13-state-dev p10-13-state-prod p10-13-ci --wait=true --timeout=180s
 kubectl get ns --no-headers | grep -c p10-13
