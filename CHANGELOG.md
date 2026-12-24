@@ -6,6 +6,26 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- The capstone moves from Kueue 0.17.0 to 0.21.2 and from
+  `kueue.x-k8s.io/v1beta1` to `v1beta2` (`cohort` is now `cohortName`).
+  13.02 says what to change in `v1beta1` manifests. The `labs/13-02.sh`
+  script is new and records the whole hands-on on a kind cluster, with
+  Crossplane installed and the sample tenant brought up. Part 12 ch.03 keeps
+  0.17.0 for its own steps.
+- Chapter 20.03, step 4: the report runs exactly twice from its own pgbench
+  client. As a weight in the mix it was missing from about one run in seven.
+  The lab was recorded again and the chapter's figures follow.
+
+### Fixed
+- Chapter 13.02 said the Crossplane provider identity cannot read Secrets. On
+  a real install it can read and change every Secret, through the system role
+  that Crossplane's RBAC manager binds to it. The chapter now shows that and
+  says the scope policy does not limit it.
+- Chapter 13.02 said a deleted NetworkPolicy returns within about a minute.
+  provider-kubernetes checks every 10 minutes by default; the lab measured
+  596 seconds.
+
 ### Security
 - `examples/gke/terraform`: the lab subnet now sends VPC Flow Logs (10 percent
   sampling, 10-minute aggregation, `enable_flow_logs`, billed per GiB) and
@@ -22,6 +42,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   base.
 
 ### Added
+- Chapter 12.10, step 11: a passage on the agent-sandbox API
+  (kubernetes-sigs/agent-sandbox v1.0.15), what it offers in place of the
+  hand-built Pod and which controls stay with you. Not run.
 - Chapter 04.05, a scheduler plugin in Go and native gangs, with
   `examples/scheduler-plugin` and `labs/04-05.sh`: Filter and Score measured
   against configuration alone, a queueing hint, a second scheduler with its own
