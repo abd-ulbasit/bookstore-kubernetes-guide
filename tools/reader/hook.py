@@ -97,6 +97,7 @@ def label(number: str, title: str) -> str:
 
 def on_page_content(html, page, **_):
     path = page.file.src_uri
+    html = html.replace("<th>#</th>", '<th class="count">#</th>')       # reader.css keeps it narrow
     sections = cut(html)
     if sections and not sections[0].title:
         sections[0].title = page.title
@@ -111,10 +112,11 @@ def on_page_content(html, page, **_):
         page.meta["hide"] = ["navigation"]            # the page is the menu
 
     if page.meta.get("search", {}).get("exclude"):
-        return
+        return html
     part = page.parent.title if page.parent else ""
     build.records += records.records(path, page.url, part, sections, build.terms.get(path, []))
     page.meta["search"] = {**page.meta.get("search", {}), "exclude": True}
+    return html
 
 
 def on_env(env, **_):

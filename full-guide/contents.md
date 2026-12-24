@@ -4,10 +4,9 @@ Every chapter, Part by Part. The [start page](README.md) says what you can do
 after each Part, and [Appendix E](appendix/E-learning-paths.md) picks chapters
 for a goal.
 
-> Chapter files are authored across the build phases; the structure and paths
-> below are final and stable. The example app under
-> [`examples/bookstore/`](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/tree/main/full-guide/examples/bookstore) grows cumulatively with the
-> chapters.
+The example app under
+[`examples/bookstore/`](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/tree/main/full-guide/examples/bookstore)
+grows with the chapters.
 
 ## Part 00: Foundations
 

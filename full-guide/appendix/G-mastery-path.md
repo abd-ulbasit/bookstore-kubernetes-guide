@@ -20,7 +20,8 @@ the platform, draw on the same chapters with a different selection. Keep
 on.
 
 A stage lists its chapters in reading order, each with a line on why it sits
-there. S10 groups its chapters and gives one line per group. A **checkpoint**
+there, and its size at the slower of the guide's two paces ([hours](#hours)).
+S10 groups its chapters and gives one line per group. A **checkpoint**
 is a short list of things you can show working on your own cluster, each with
 the command whose output shows it. It is not a grade. **Drills** are tasks
 with a time box and a pass condition that a command checks. S0, S1 and S3 have
@@ -886,23 +887,28 @@ Three assumptions sit behind it.
   tool versions and the commit, but not how long the run took.
 - Rough figures. Treat each total as a planning number, not a promise.
 
+This is the slow end. Most chapters also give an estimate of their own, for
+reading and a hands-on part, and those add up to far less. The last column has
+them. The start page and Appendix E show both as a range
+([how the hours are counted](../how-to-use.md#how-the-hours-are-counted)).
+
 Lines are the `wc -l` of each chapter file in the repository. A chapter counts
 as one lab when it has a transcript in the guide's evidence folder, and as none
 otherwise.
 
-| Stage | Chapters | Lines | Labs | Hours |
-|---|---|---|---|---|
-| S0 Set up the lab | 1 | 1,042 | 1 | 4.0 |
-| S1 Foundations | 15 | 15,088 | 14 | 57.1 |
-| S2 Networking and storage | 11 | 14,079 | 11 | 51.2 |
-| S3 Scheduling and the security baseline | 7 | 10,875 | 7 | 38.1 |
-| S4 The node, broken on purpose | 5 | 16,086 | 5 | 51.0 |
-| S5 The control plane, broken on purpose | 6 | 14,053 | 6 | 46.2 |
-| S6 Production readiness and recovery | 19 | 48,823 | 19 | 158.5 |
-| S7 Delivery and fleets | 12 | 34,957 | 12 | 111.9 |
-| S8 Extending Kubernetes | 10 | 26,991 | 10 | 87.1 |
-| S9 The GPU inference platform | 28 | 68,493 | 28 | 223.7 |
-| S10 Electives | 85 | 142,493 | 59 | 466.1 |
+| Stage | Chapters | Lines | Labs | Hours | By the chapters' own times |
+|---|---|---|---|---|---|
+| S0 Set up the lab | 1 | 1,042 | 1 | 4.0 | <!-- size:s0 -->1.2<!-- /size --> |
+| S1 Foundations | 15 | 15,088 | 14 | 57.1 | <!-- size:s1 -->12.1<!-- /size --> |
+| S2 Networking and storage | 11 | 14,079 | 11 | 51.2 | <!-- size:s2 -->12.9<!-- /size --> |
+| S3 Scheduling and the security baseline | 7 | 10,875 | 7 | 38.1 | <!-- size:s3 -->11.5<!-- /size --> |
+| S4 The node, broken on purpose | 5 | 16,086 | 5 | 51.0 | <!-- size:s4 -->6.3<!-- /size --> |
+| S5 The control plane, broken on purpose | 6 | 14,053 | 6 | 46.2 | <!-- size:s5 -->10.3<!-- /size --> |
+| S6 Production readiness and recovery | 19 | 48,823 | 19 | 158.5 | <!-- size:s6 -->36.5<!-- /size --> |
+| S7 Delivery and fleets | 12 | 34,957 | 12 | 111.9 | <!-- size:s7 -->24.0<!-- /size --> |
+| S8 Extending Kubernetes | 10 | 26,991 | 10 | 87.1 | <!-- size:s8 -->22.5<!-- /size --> |
+| S9 The GPU inference platform | 28 | 68,493 | 28 | 223.7 | <!-- size:s9 -->48.5<!-- /size --> |
+| S10 Electives | 85 | 142,493 | 59 | 466.1 | <!-- size:s10 -->182.7<!-- /size --> |
 
 The main route, S0 to S9, is 114 chapters, 250,487 lines and 113 labs: about
 828.7 hours. The electives, S10, are 85 chapters, 142,493 lines and 59 labs:

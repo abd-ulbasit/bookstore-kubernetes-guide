@@ -332,11 +332,11 @@ for Kubernetes.
 
 ### Build and run it locally
 
-> Prerequisites: a running Docker-compatible daemon (Docker Engine, or
-> Rancher Desktop/Podman/etc.). If `docker …` reports "Cannot connect to the
-> Docker daemon", start your engine first. If your engine does not expose the
-> default `/var/run/docker.sock`, point Docker at its socket via `DOCKER_HOST`
-> (see your engine's docs for the socket path).
+> Prerequisites: [the examples](../how-to-use.md#running-the-examples-locally)
+> and a running Docker-compatible daemon (Docker Engine, Rancher Desktop or
+> Podman). If `docker …` reports "Cannot connect to the Docker daemon", start
+> your engine first. If it does not expose `/var/run/docker.sock`, point Docker
+> at its socket with `DOCKER_HOST` (see your engine's docs for the path).
 
 The steps below run in the order the chapter's evidence transcript records
 them. Run each command against your own engine. The first part of the
@@ -398,8 +398,8 @@ versions or a cache cleanup, a final `USER root`, and a non-numeric user ID.
 ### Build the image
 
 ```sh
-# from the repo root
-cd full-guide/examples/bookstore/app
+# from the guide's folder, full-guide/
+cd examples/bookstore/app
 
 # Build the image (tag it exactly as later chapters expect)
 docker build -t bookstore/catalog:dev ./catalog

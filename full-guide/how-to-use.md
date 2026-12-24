@@ -19,22 +19,29 @@ The [table of contents](contents.md) lists every chapter.
 - **Search.** Press `/`, `s` or `f` and type a question, an error message or a
   chapter's number, such as `12.13`. The arrow keys move through the results
   and Enter opens one. A result names its Part, its chapter and its section.
-  The search runs in your browser, and what you type is sent nowhere.
+  The search runs in your browser, and no search service gets what you type.
+  Opening a result puts the words it matched into the address of the page.
 - **Meanings.** A term with a dotted underline has its meaning in the
   [glossary](appendix/B-glossary.md). Point at it, tap it or move to it with
   the Tab key. Escape closes the meaning.
 
 ### How the hours are counted
 
-The [start page](README.md) gives hours for each goal. A script adds up the
-"Estimated time" that each chapter gives for reading and for its hands-on
-part. "Half-day" counts as 4 hours, and a range counts as its middle. What a
-chapter adds in words, such as a second lab, is not counted, and neither are
-the few chapters whose estimate names no reading time. Two other counts in
-the guide differ. The table for the zero-to-production path in
-[appendix E](appendix/E-learning-paths.md#path-2) gives its own ranges, and
-[appendix G](appendix/G-mastery-path.md#hours) plans with a slower pace, by
-the length of each chapter and an hour for each lab, so its hours are higher.
+The [start page](README.md) and [appendix E](appendix/E-learning-paths.md) give
+hours as a range, from two counts that lie far apart. Both are estimates to
+plan with. Nobody has timed readers.
+
+- The **low end** adds up the "Estimated time" that each chapter gives for
+  reading and for its hands-on part. "Half-day" counts as 4 hours, and a range
+  counts as its middle. What a chapter adds in words, such as a second lab, is
+  not counted. The estimates of <!-- size:not-counted -->6 chapters (02.08, 19.07, 20.02, 20.03, 20.04, 20.05)<!-- /size -->
+  give no reading time, so these count as zero.
+- The **high end** is the pace of [appendix G](appendix/G-mastery-path.md#hours):
+  one hour for every 350 lines of a chapter, with its code and output, and one
+  hour for each lab.
+
+The paths of [appendix F](appendix/F-concept-map.md#section-4-topic-driven-reading-paths)
+name one rough figure each, which follows neither count.
 
 ## How chapters are structured
 
@@ -66,6 +73,7 @@ chapter's security dimension, sits before Further reading.
 ## Prerequisites
 
 - Comfort with a Unix-like command line and basic Linux/HTTP concepts.
+- **Git**, to get the manifests and the lab scripts.
 - **Docker** (or another OCI runtime): kind runs the cluster in containers.
 - **kubectl**: the Kubernetes CLI (install in [Part 00 ch.07](00-foundations/07-local-cluster-setup.md)).
 - **kind** for the local cluster.
@@ -76,6 +84,14 @@ chapter's security dimension, sits before Further reading.
 No cloud account is required for any hands-on.
 
 ## Running the examples locally
+
+Get the examples. The commands of a chapter start in the folder `full-guide/`,
+unless it says otherwise:
+
+```sh
+git clone https://github.com/abd-ulbasit/bookstore-kubernetes-guide.git
+cd bookstore-kubernetes-guide/full-guide
+```
 
 Install kind. Part 00 ch.07 also installs kubectl with a checksum check:
 
