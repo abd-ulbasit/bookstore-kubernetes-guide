@@ -39,7 +39,7 @@ TERRAFORM = tuple(f"full-guide/examples/{t}" for t in (
 TERRAFORM_NOT_IN_CI = ("full-guide/examples/bookstore/policy/terraform",)
 EXAMPLE_DIRS = ("aks", "bookstore", "bookstore-platform", "checkpoint-calc", "controller-engineering",
                 "etcd-operator", "external-controller", "gke", "inference-fleet", "infra-repo",
-                "ml-submit", "node-repair", "ops-scripts", "partition-lab", "security-lab", "services",
+                "llm-gateway", "ml-submit", "node-repair", "ops-scripts", "partition-lab", "security-lab", "services",
                 "serving-calc")
 # Outputs that are JSON lists, with their full value.
 MATRICES = {"pipeline": SERVICES, "images": SERVICES, "runtime": VARIANTS,

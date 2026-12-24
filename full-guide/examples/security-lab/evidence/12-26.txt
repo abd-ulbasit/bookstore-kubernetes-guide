@@ -1,0 +1,338 @@
+# Runner recording for 12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51544537302 (attempt 1)
+# Commit: acfad367ddd143821a53046c1c257eabd573d118
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/12-26.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: vet, staticcheck, the tests under the race detector, and a short fuzz run
+$ in_go "go version && go vet ./... && echo 'vet: clean' && go run honnef.co/go/tools/cmd/staticcheck@$STATICCHECK ./... && echo 'staticcheck: clean'" 2>&1 | grep -v '^go: downloading'
+go version go1.26.12 linux/amd64
+vet: clean
+staticcheck: clean
+
+$ in_go "go test -race -count=1 ./..." 2>&1 | grep -v '^go: downloading'
+?       bookstore.example/llm-gateway/cmd/gateway   [no test files]
+?       bookstore.example/llm-gateway/cmd/load  [no test files]
+ok      bookstore.example/llm-gateway/internal/gateway  2.535s
+
+$ in_go "go test -run='^\$' -fuzz=FuzzEvents -fuzztime=20s -parallel=2 ./internal/gateway" 2>&1 | grep -v '^go: downloading' | tail -n 3
+fuzz: elapsed: 21s, execs: 42116 (0/sec), new interesting: 52 (total: 54)
+PASS
+ok      bookstore.example/llm-gateway/internal/gateway  21.058s
+
+## step 0: tools, images, namespaces and two model simulators
+kind v0.33.0/kind-linux-amd64: SHA-256 as published
+kubectl https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl: SHA-256 as published
+two simulators (first token 300 ms, then 50 ms a token) and a client Pod are ready
+
+$ gateway
+
+## step 2: who the caller is, what a request may ask for, and who can reach the models
+$ gateway MAX_TOKENS=64
+
+$ client one -max 5
+client one -max 5 -key guessed-key
+client one -max 5 -tenant chat -forge batch
+usage_log
+status=200 first_piece_ms=305 total_ms=506 pieces=5 end=done usage_in=9 usage_out=5
+status=401 first_piece_ms=0 total_ms=4 pieces=0 end=refused retry_after="" body={"error":{"message":"unknown API key"}}
+status=200 first_piece_ms=306 total_ms=507 pieces=5 end=done usage_in=9 usage_out=5
+{"tenant":"chat","tokens_in":9,"tokens_out":5,"estimated":false,"first_token_ms":301,"total_ms":502,"end":"complete"}
+
+$ client one -max 100000                 # the gateway's cap is 64 here
+client one -words 20000                # a 100 kB prompt; the limit is 64 KiB
+status=200 first_piece_ms=305 total_ms=3468 pieces=64 end=done usage_in=9 usage_out=64
+status=413 first_piece_ms=0 total_ms=4 pieces=0 end=refused retry_after="" body={"error":{"message":"cannot read the body"}}
+
+# deliberate: the client Pod tries to reach a model server directly
+$ client get http://model.p12-26-models:8000/health; echo "exit=$?"
+error: Get "http://model.p12-26-models:8000/health": context deadline exceeded
+command terminated with exit code 1
+exit=1
+
+$ for verb in "list endpointslices.discovery.k8s.io" "watch endpointslices.discovery.k8s.io" "get pods" "get secrets"; do
+  echo "$verb: $(kubectl auth can-i $verb -n p12-26-models --as=system:serviceaccount:p12-26-gateway:llm-gateway)"
+done
+list endpointslices.discovery.k8s.io: yes
+watch endpointslices.discovery.k8s.io: yes
+get pods: no
+get secrets: no
+
+## step 3: pass the stream through: the client sees each piece when the gateway does
+$ gateway
+
+$ client one -max 12; usage_log
+client one -max 200; usage_log
+status=200 first_piece_ms=305 total_ms=858 pieces=12 end=done usage_in=9 usage_out=12
+{"tenant":"chat","tokens_in":9,"tokens_out":12,"estimated":false,"first_token_ms":301,"total_ms":855,"end":"complete"}
+status=200 first_piece_ms=306 total_ms=10297 pieces=200 end=done usage_in=9 usage_out=200
+{"tenant":"chat","tokens_in":9,"tokens_out":200,"estimated":false,"first_token_ms":301,"total_ms":10293,"end":"complete"}
+
+# deliberate: the logging middleware wraps the ResponseWriter and hides Flush
+$ gateway BROKEN=hide-flush
+
+$ client one -max 12; usage_log
+client one -max 200; usage_log
+status=200 first_piece_ms=860 total_ms=861 pieces=12 end=done usage_in=9 usage_out=12
+{"tenant":"chat","tokens_in":9,"tokens_out":12,"estimated":false,"first_token_ms":302,"total_ms":854,"end":"complete"}
+status=200 first_piece_ms=2062 total_ms=10300 pieces=200 end=done usage_in=9 usage_out=200
+{"tenant":"chat","tokens_in":9,"tokens_out":200,"estimated":false,"first_token_ms":301,"total_ms":10296,"end":"complete"}
+
+## step 4: the client leaves: the upstream call must end
+$ gateway
+
+$ before=$(model_metric vllm:generation_tokens_total)
+client one -max 200 -leave 1s          # 200 tokens take about 10 s
+sleep 1
+echo "1 s after the client left: running on the models=$(model_metric vllm:num_requests_running)"
+metrics '^gateway_inflight_requests '
+sleep 12
+echo "tokens the models finished for that request: $(( $(model_metric vllm:generation_tokens_total) - before ))"
+metrics '^gateway_orphaned_pieces_total '
+usage_log
+status=200 first_piece_ms=305 total_ms=1000 pieces=14 end=client_left 
+1 s after the client left: running on the models=0
+gateway_inflight_requests 0
+tokens the models finished for that request: 0
+gateway_orphaned_pieces_total 0
+{"tenant":"chat","tokens_in":5,"tokens_out":14,"estimated":true,"first_token_ms":301,"total_ms":997,"end":"client_gone"}
+
+# deliberate: the upstream call uses a context that the client cannot cancel
+$ gateway BROKEN=detached-context
+
+$ before=$(model_metric vllm:generation_tokens_total)
+client one -max 200 -leave 1s          # 200 tokens take about 10 s
+sleep 1
+echo "1 s after the client left: running on the models=$(model_metric vllm:num_requests_running)"
+metrics '^gateway_inflight_requests '
+sleep 12
+echo "tokens the models finished for that request: $(( $(model_metric vllm:generation_tokens_total) - before ))"
+metrics '^gateway_orphaned_pieces_total '
+usage_log
+status=200 first_piece_ms=305 total_ms=1000 pieces=14 end=client_left 
+1 s after the client left: running on the models=1
+gateway_inflight_requests 1
+tokens the models finished for that request: 200
+gateway_orphaned_pieces_total 187
+{"tenant":"chat","tokens_in":9,"tokens_out":200,"estimated":false,"first_token_ms":301,"total_ms":10296,"end":"client_gone"}
+
+## step 5: three clocks
+$ gateway TTFT_TIMEOUT=2s IDLE_TIMEOUT=1s TOTAL_TIMEOUT=60s
+
+# a healthy 10 s answer passes a 2 s first-token clock and a 1 s gap clock
+$ client one -max 200; usage_log
+status=200 first_piece_ms=305 total_ms=10300 pieces=200 end=done usage_in=9 usage_out=200
+{"tenant":"chat","tokens_in":9,"tokens_out":200,"estimated":false,"first_token_ms":301,"total_ms":10296,"end":"complete"}
+
+# deliberate: one clock for everything, set short enough to notice a dead model
+$ gateway BROKEN=one-clock TOTAL_TIMEOUT=5s
+
+$ client one -max 200; usage_log
+status=200 first_piece_ms=306 total_ms=5005 pieces=94 end=error_event {"error":{"type":"total_timeout"}}
+{"tenant":"chat","tokens_in":5,"tokens_out":94,"estimated":true,"first_token_ms":301,"total_ms":5000,"end":"total_timeout"}
+
+# deliberate: each clock set below what the simulator does, to see it fire
+$ gateway TTFT_TIMEOUT=100ms
+
+$ client one -max 20; usage_log
+status=504 first_piece_ms=0 total_ms=105 pieces=0 end=refused retry_after="" body={"error":{"message":"first_token_timeout"}}
+{"tenant":"chat","tokens_in":5,"tokens_out":0,"estimated":true,"first_token_ms":0,"total_ms":101,"end":"first_token_timeout"}
+
+$ gateway IDLE_TIMEOUT=20ms
+
+$ client one -max 20; usage_log
+status=200 first_piece_ms=305 total_ms=326 pieces=1 end=error_event {"error":{"type":"idle_timeout"}}
+{"tenant":"chat","tokens_in":5,"tokens_out":1,"estimated":true,"first_token_ms":301,"total_ms":322,"end":"idle_timeout"}
+
+## step 6: a client that stops reading holds a slot
+$ gateway SLOTS=1 WRITE_TIMEOUT=2s
+
+$ client stall -max 1200 -hold 40s > stall.txt 2>&1 &     # a 60 s answer
+sleep 30
+metrics '^gateway_inflight_requests '
+echo "running on the models=$(model_metric vllm:num_requests_running)"
+client one -max 5 -tenant batch                         # the gateway has one slot
+wait
+cat stall.txt; rm stall.txt
+usage_log 2
+gateway_inflight_requests 0
+running on the models=0
+status=200 first_piece_ms=305 total_ms=506 pieces=5 end=done usage_in=9 usage_out=5
+held 40s, read 64 bytes while holding and 47465 after, answer complete=false
+{"tenant":"chat","tokens_in":5,"tokens_out":205,"estimated":true,"first_token_ms":301,"total_ms":12546,"end":"client_slow"}
+{"tenant":"batch","tokens_in":9,"tokens_out":5,"estimated":false,"first_token_ms":302,"total_ms":503,"end":"complete"}
+
+# deliberate: no deadline on the writes
+$ gateway SLOTS=1 BROKEN=no-write-deadline
+
+$ client stall -max 1200 -hold 40s > stall.txt 2>&1 &     # a 60 s answer
+sleep 30
+metrics '^gateway_inflight_requests '
+echo "running on the models=$(model_metric vllm:num_requests_running)"
+client one -max 5 -tenant batch                         # the gateway has one slot
+wait
+cat stall.txt; rm stall.txt
+usage_log 2
+gateway_inflight_requests 1
+running on the models=1
+status=200 first_piece_ms=30515 total_ms=30716 pieces=5 end=done usage_in=9 usage_out=5
+held 40s, read 64 bytes while holding and 277655 after, answer complete=true
+{"tenant":"chat","tokens_in":9,"tokens_out":1200,"estimated":false,"first_token_ms":301,"total_ms":60510,"end":"complete"}
+{"tenant":"batch","tokens_in":9,"tokens_out":5,"estimated":false,"first_token_ms":302,"total_ms":30711,"end":"complete"}
+
+# a slow reader that does read, 2000 bytes a second, with the deadline on
+$ gateway SLOTS=1 WRITE_TIMEOUT=2s
+
+$ client stall -max 1200 -hold 40s -rate 2000
+usage_log
+held 40s, read 76074 bytes while holding and 0 after, answer complete=false
+{"tenant":"chat","tokens_in":5,"tokens_out":329,"estimated":true,"first_token_ms":301,"total_ms":18770,"end":"client_slow"}
+
+## step 7: the in-flight limit: 429 for one tenant's queue, 503 for the whole gateway
+$ gateway SLOTS=2 QUEUE_LEN=2 MAX_WAITING=3
+
+$ client many -tenant batch -n 8 -max 100 > batch.txt &
+sleep 1
+client many -tenant chat -n 4 -max 100
+wait
+cat batch.txt; rm batch.txt
+tenant=chat sent=4 wall_ms=14821 served=1 queue_wait_ms: median=9542 max=9542
+  1 x 200_done
+  3 x 503_refused retry_after="5" body={"error":{"message":"the gateway has too many requests waiting"}}
+tenant=batch sent=8 wall_ms=10555 served=4 queue_wait_ms: median=5274 max=5274
+  4 x 200_done
+  4 x 429_refused retry_after="1" body={"error":{"message":"this tenant has too many requests waiting"}}
+
+## step 8: fairness by tokens, two slots
+# deliberate: one queue, first come first served
+$ gateway SLOTS=2 BROKEN=fifo
+
+$ client many -tenant batch -n 12 -max 100 > batch.txt &     # 12 answers of 5 s
+sleep 1
+client many -tenant chat -n 8 -max 10                      # 8 answers of 0.8 s
+wait
+cat batch.txt; rm batch.txt
+tenant=chat sent=8 wall_ms=33654 served=8 queue_wait_ms: median=32140 max=32894
+  8 x 200_done
+tenant=batch sent=12 wall_ms=31645 served=12 queue_wait_ms: median=15817 max=26363
+  12 x 200_done
+
+# a queue per tenant, deficit round robin by token cost
+$ gateway SLOTS=2
+
+$ client many -tenant batch -n 12 -max 100 > batch.txt &     # 12 answers of 5 s
+sleep 1
+client many -tenant chat -n 8 -max 10                      # 8 answers of 0.8 s
+wait
+cat batch.txt; rm batch.txt
+tenant=chat sent=8 wall_ms=12564 served=8 queue_wait_ms: median=11052 max=11806
+  8 x 200_done
+tenant=batch sent=12 wall_ms=34663 served=12 queue_wait_ms: median=18835 max=29383
+  12 x 200_done
+
+## step 9: a budget of 350 tokens: reserve, call, settle
+# each request reserves about 105 tokens: 100 of max_tokens and the prompt
+$ gateway SLOTS=32 BUDGET=350 BUDGET_WINDOW=10m
+
+$ client many -n 20 -max 100
+tenant=chat sent=20 wall_ms=5290 served=3 queue_wait_ms: median=0 max=0
+  3 x 200_done
+  17 x 429_refused retry_after="82" body={"error":{"message":"token budget used up"}}
+
+# deliberate: check the budget, call the model, then charge
+$ gateway SLOTS=32 BUDGET=350 BUDGET_WINDOW=10m BROKEN=check-then-charge
+
+$ client many -n 20 -max 100
+tenant=chat sent=20 wall_ms=10618 served=20 queue_wait_ms: median=0 max=0
+  20 x 200_done
+
+# the honest limit: the budget is in the process, and here are two replicas
+$ gateway SLOTS=32 BUDGET=350 BUDGET_WINDOW=10m
+
+$ client many -n 30 -max 100
+tenant=chat sent=30 wall_ms=5305 served=6 queue_wait_ms: median=0 max=2
+  6 x 200_done
+  24 x 429_refused retry_after="57" body={"error":{"message":"token budget used up"}}
+
+## step 10: roll the model servers under load
+$ gateway SLOTS=8
+
+$ kubectl get endpointslices -n p12-26-models -l kubernetes.io/service-name=model -o json | jq -r '.items[].endpoints[] | "\(.targetRef.name) ready=\(.conditions.ready) serving=\(.conditions.serving) terminating=\(.conditions.terminating)"'
+model-85bd4c855-s9vgs ready=true serving=true terminating=false
+model-85bd4c855-w52x6 ready=true serving=true terminating=false
+
+$ client loop -for 40s -workers 4 -max 40 > loop.txt &       # 2.3 s answers
+sleep 5
+kubectl rollout restart deployment/model -n p12-26-models
+kubectl rollout status deployment/model -n p12-26-models --timeout=180s | tail -n 1
+wait
+cat loop.txt; rm loop.txt
+metrics '^gateway_requests_total'
+kubectl get endpointslices -n p12-26-models -l kubernetes.io/service-name=model -o json | jq -r '.items[].endpoints[] | "\(.targetRef.name) ready=\(.conditions.ready)"'
+deployment.apps/model restarted
+deployment "model" successfully rolled out
+requests=68 outcomes={"200_done":68}
+gateway_requests_total{end="complete",model="bookstore-sim",tenant="chat"} 68
+model-574b8b6864-jdvnx ready=true
+model-574b8b6864-v7l5c ready=true
+
+## step 11: one usage record, one span and a bounded set of series per request
+$ gateway
+
+$ client one -words 6 -max 20
+sleep 7                                   # spans are exported in batches
+kubectl logs -n p12-26-gateway deploy/llm-gateway | grep '"msg":"usage"' | tail -n 1
+kubectl logs -n p12-26-gateway deploy/llm-gateway | jq -c 'select(.SpanContext != null) | {Name, TraceID: .SpanContext.TraceID, Status: .Status.Code, Attributes: (.Attributes | add)}' | tail -n 1
+echo "lines with the prompt in them: $(kubectl logs -n p12-26-gateway deploy/llm-gateway | grep -c 'book book')"
+metrics '^gateway_(requests|tokens|refused)_total'
+status=200 first_piece_ms=304 total_ms=1259 pieces=20 end=done usage_in=11 usage_out=20
+{"time":"2026-12-24T08:39:59.927122331Z","level":"INFO","msg":"usage","tenant":"chat","model":"bookstore-sim","backend":"model-574b8b6864-v7l5c","tokens_in":11,"tokens_out":20,"estimated":false,"queued_ms":0,"first_token_ms":301,"total_ms":1255,"end":"complete","trace_id":"9919aa2fe7fa52aec2676ddbe6417312"}
+{"Name":"chat bookstore-sim","TraceID":"9919aa2fe7fa52aec2676ddbe6417312","Status":"Unset","Attributes":{"gen_ai.operation.name":"chat","gen_ai.provider.name":"vllm","gen_ai.request.model":"bookstore-sim","gen_ai.usage.input_tokens":11,"gen_ai.usage.output_tokens":20,"gen_ai.response.time_to_first_chunk":0.301289292,"gateway.tenant":"chat","gateway.end":"complete"}}
+lines with the prompt in them: 0
+gateway_requests_total{end="complete",model="bookstore-sim",tenant="chat"} 1
+gateway_tokens_total{direction="input",model="bookstore-sim",tenant="chat"} 11
+gateway_tokens_total{direction="output",model="bookstore-sim",tenant="chat"} 20
+
+## step 12: rebuild it: one retry before the first byte, within a budget
+# the acceptance checks fail on the program as shipped
+$ in_go "bash rebuild/check.sh" 2>&1 | grep -v '^go: downloading' | grep -E '^(--- FAIL|FAIL|ok|rebuild)|_test.go' | head -n 12
+--- FAIL: TestRetryBeforeTheFirstByte (0.00s)
+    rebuild_test.go:73: refuse: status 502, "{\"error\":{\"message\":\"upstream_error\"}}\n"
+    rebuild_test.go:76: refuse: calls [model-2:8000], want two different model servers
+--- FAIL: TestRetryOnlyOnce (0.00s)
+    rebuild_test.go:97: calls 1, status 502
+--- FAIL: TestRetryBudget (0.01s)
+    rebuild_test.go:112: 200 requests made 200 calls, want between 215 and 231
+FAIL
+FAIL    bookstore.example/llm-gateway/internal/gateway  0.021s
+FAIL
+
+# and pass with the sealed answer applied to a copy
+$ in_go "base64 -d rebuild/answer/retry.patch.b64 | git apply && bash rebuild/check.sh" 2>&1 | grep -v '^go: downloading' | tail -n 4
+ok      bookstore.example/llm-gateway/internal/gateway  0.023s
+ok      bookstore.example/llm-gateway/internal/gateway  0.741s
+rebuild: PASS
+
+## step 13: what the lab used
+$ gateway SLOTS=8
+
+$ client many -n 32 -max 100
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(kind get nodes --name "$(kubectl config current-context | sed 's/^kind-//')")
+cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+tenant=chat sent=32 wall_ms=21228 served=32 queue_wait_ms: median=10572 max=15893
+  32 x 200_done
+NAME                      MEM USAGE / LIMIT     CPU %
+bookstore-control-plane   693.9MiB / 15.61GiB   10.58%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=19
+full avg10=0.00 avg60=0.00 avg300=0.00 total=19
+
+lab 12-26: every check held
