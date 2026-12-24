@@ -1,0 +1,35 @@
+rule_files: [alerts.rules.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'modelrelease_info{release="v2", phase="NeedsPerson", reason="RouteTaken"}'
+        values: '1x10'
+      - series: 'modelrelease_info{release="v3", phase="RolledBack", reason="TooSlow"}'
+        values: '1x10'
+      - series: 'modelrelease_phase_start_seconds{release="v4", phase="Evaluating"}'
+        values: '0x40'
+      - series: 'modelrelease_phase_start_seconds{release="v5", phase="Released"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ModelReleaseNeedsPerson
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: ModelReleaseNeedsPerson
+        exp_alerts:
+          - exp_labels: {release: v2, reason: RouteTaken, severity: ticket}
+            exp_annotations: {summary: "release v2 is stopped: RouteTaken"}
+      - eval_time: 1m
+        alertname: ModelReleaseRolledBack
+        exp_alerts:
+          - exp_labels: {release: v3, reason: TooSlow, severity: ticket}
+            exp_annotations: {summary: "release v3 was rolled back: TooSlow"}
+      - eval_time: 30m
+        alertname: ModelReleaseStuck
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: ModelReleaseStuck
+        exp_alerts:
+          - exp_labels: {release: v4, phase: Evaluating, severity: page}
+            exp_annotations: {summary: "release v4 has been Evaluating for over 30 minutes"}

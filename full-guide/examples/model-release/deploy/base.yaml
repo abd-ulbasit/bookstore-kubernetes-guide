@@ -1,0 +1,68 @@
+# Namespaces, the model volume and the network rules of the three namespaces.
+# The model files and the question set are on the node at /models, each named
+# by its SHA-256, and every Pod that reads them mounts them read-only.
+apiVersion: v1
+kind: Namespace
+metadata: {name: p12-27-system, labels: {pod-security.kubernetes.io/enforce: restricted, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/warn: restricted}}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: p12-27-eval, labels: {pod-security.kubernetes.io/enforce: restricted, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/warn: restricted}}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: p12-27-serve, labels: {pod-security.kubernetes.io/enforce: restricted, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/warn: restricted}}
+---
+# A hostPath volume is not allowed in a restricted Pod. A claim is, and an
+# administrator decides what stands behind it.
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: p12-27-models-eval}
+spec:
+  capacity: {storage: 2Gi}
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  claimRef: {namespace: p12-27-eval, name: models}
+  hostPath: {path: /models, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: p12-27-models-serve}
+spec:
+  capacity: {storage: 2Gi}
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  claimRef: {namespace: p12-27-serve, name: models}
+  hostPath: {path: /models, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: models, namespace: p12-27-eval}
+spec: {accessModes: [ReadOnlyMany], storageClassName: "", resources: {requests: {storage: 2Gi}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: models, namespace: p12-27-serve}
+spec: {accessModes: [ReadOnlyMany], storageClassName: "", resources: {requests: {storage: 2Gi}}}
+---
+# Evaluation Pods parse a file nobody has vouched for: no traffic in or out.
+# Inside one Pod the scorer still reaches its engine on 127.0.0.1.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: nothing, namespace: p12-27-eval}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: p12-27-serve}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gateway-to-models, namespace: p12-27-serve}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}}]
+      ports: [{port: 8080, protocol: TCP}]

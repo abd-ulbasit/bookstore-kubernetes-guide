@@ -1,0 +1,79 @@
+# The two slots. Each starts with no replicas; the controller points one at a
+# file and starts it. The argument lists here are placeholders it replaces.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: llm-blue, namespace: p12-27-serve}
+spec:
+  replicas: 0
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: llm-blue}}
+  template:
+    metadata: {labels: {app: llm-blue}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        # The digest is checked before the engine reads the file.
+        - name: verify
+          image: p12-27/model-release:v1
+          command: [/scorer]
+          args: [verify]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 100m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts: [{name: models, mountPath: /models, readOnly: true}]
+      containers:
+        - name: llama
+          # ghcr.io/ggml-org/llama.cpp:server-v1.2.0
+          image: ghcr.io/ggml-org/llama.cpp@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 5}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
+          volumeMounts: [{name: models, mountPath: /models, readOnly: true}]
+      volumes: [{name: models, persistentVolumeClaim: {claimName: models, readOnly: true}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: llm-green, namespace: p12-27-serve}
+spec:
+  replicas: 0
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: llm-green}}
+  template:
+    metadata: {labels: {app: llm-green}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        # The digest is checked before the engine reads the file.
+        - name: verify
+          image: p12-27/model-release:v1
+          command: [/scorer]
+          args: [verify]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 100m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts: [{name: models, mountPath: /models, readOnly: true}]
+      containers:
+        - name: llama
+          # ghcr.io/ggml-org/llama.cpp:server-v1.2.0
+          image: ghcr.io/ggml-org/llama.cpp@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 5}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
+          volumeMounts: [{name: models, mountPath: /models, readOnly: true}]
+      volumes: [{name: models, persistentVolumeClaim: {claimName: models, readOnly: true}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: llm-blue, namespace: p12-27-serve}
+spec: {selector: {app: llm-blue}, ports: [{port: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: llm-green, namespace: p12-27-serve}
+spec: {selector: {app: llm-green}, ports: [{port: 8080}]}

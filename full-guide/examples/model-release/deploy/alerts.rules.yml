@@ -1,0 +1,16 @@
+groups:
+  - name: model-release
+    rules:
+      - alert: ModelReleaseNeedsPerson
+        expr: sum by (release, reason) (modelrelease_info{phase="NeedsPerson"}) > 0
+        for: 5m
+        labels: {severity: ticket}
+        annotations: {summary: "release {{ $labels.release }} is stopped: {{ $labels.reason }}"}
+      - alert: ModelReleaseRolledBack
+        expr: sum by (release, reason) (modelrelease_info{phase="RolledBack"}) > 0
+        labels: {severity: ticket}
+        annotations: {summary: "release {{ $labels.release }} was rolled back: {{ $labels.reason }}"}
+      - alert: ModelReleaseStuck
+        expr: time() - modelrelease_phase_start_seconds{phase=~"Verifying|Evaluating|Shifting"} > 1800
+        labels: {severity: page}
+        annotations: {summary: "release {{ $labels.release }} has been {{ $labels.phase }} for over 30 minutes"}
