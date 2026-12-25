@@ -71,48 +71,67 @@ test('the words of the switch are not in the search index', () => {
 // A reader tries a question before seeing its answer. A question is a numbered
 // item, a paragraph that starts with a bold number, or a heading under "Test
 // your understanding". Its answer is a fold-out inside the item or right after
-// it. A chapter whose answers must show goes here, with the reason.
+// it. Some chapters make the question the summary of its fold-out: there are no
+// questions to count then, so the check is that no paragraph stands outside a
+// fold-out once the first one has started (before it is the introduction, which
+// is not checked). A chapter whose answers must show, or that has no self-test,
+// goes here, with the reason.
 const SHOWN = {};
 
-/** The questions of a self-test that no fold-out follows, and the fold-outs. */
+/** What is wrong with the self-test of a chapter's page. */
 function selfTest(html) {
   const head = /<h([23]) id="test-your-understanding"/.exec(html);
-  if (!head) return null;
+  if (!head) return ['no self-test'];
   const rest = html.slice(head.index + head[0].length, html.indexOf('</article>'));
   const end = rest.search(new RegExp(`<h[1-${head[1]}][ >]`));
-  const tags = /<(\/?)(details|ol|ul|li|p|h3|h4)\b[^>]*>(<strong>\d+\.)?/g;
-  const lists = [];
+  const test = rest.slice(0, end < 0 ? rest.length : end);
+  const wrong = [];
+  const open = []; // the lists, items and fold-outs that are not closed yet
   const questions = [];
-  let closed = 0;
   let folds = 0;
-  for (const [, slash, name, numbered] of rest.slice(0, end < 0 ? rest.length : end).matchAll(tags)) {
-    if (name === 'details') {
-      if (slash) closed -= 1;
-      else {
-        if (!closed && questions.length) questions.at(-1).folded = true;
-        closed += 1;
-        folds += 1;
+  let loose = 0; // paragraphs outside a fold-out, after the first one
+  let start = 0;
+  for (const match of test.matchAll(/<(\/?)(details|ol|ul|li|p|h3|h4)\b[^>]*>(<strong>\d+\.)?/g)) {
+    const [, slash, name, numbered] = match;
+    const inside = open.includes('details');
+    if (slash && ['details', 'ol', 'ul', 'li'].includes(name)) {
+      // A </li> or </ol> inside a fold-out means the fold-out closed empty and
+      // its answer is on the page.
+      if (open.pop() !== name) return [`a fold-out is not closed where </${name}> comes`];
+      if (name === 'details') {
+        const body = test.slice(start, match.index).replace(/^[\s\S]*?<\/summary>/, '');
+        if (!body.replace(/<[^>]*>/g, '').trim() && !/<(img|svg)\b/.test(body)) wrong.push(`fold-out ${folds} is empty`);
       }
-    } else if (closed) continue;
-    else if (name === 'ol' || name === 'ul') {
-      if (slash) lists.pop();
-      else lists.push(name);
     } else if (slash) continue;
-    else if ((name === 'li' && lists.join() === 'ol') || (name === 'p' && numbered && !lists.length)
-      || name === 'h3' || name === 'h4') {
-      questions.push({ folded: false });
+    else if (name === 'details') {
+      if (!inside) {
+        if (questions.length) questions.at(-1).folded = true;
+        start = match.index;
+      }
+      open.push(name);
+      folds += 1;
+    } else {
+      const lists = open.filter((tag) => tag === 'ol' || tag === 'ul');
+      // The "Answers" heading of five chapters keeps its address; it is not a
+      // question, and the line under it is not an answer left outside.
+      if (match[0].includes('id="answers"')) continue;
+      if (!inside && ((name === 'li' && lists.join() === 'ol') || (name === 'p' && numbered && !lists.length)
+        || name === 'h3' || name === 'h4')) {
+        questions.push({ folded: false });
+      }
+      if (!inside && name === 'p' && folds) loose += 1;
+      if (name === 'ol' || name === 'ul' || name === 'li') open.push(name);
     }
   }
-  return { folds, shown: questions.flatMap((question, i) => (question.folded ? [] : [i + 1])) };
+  if (!folds) return ['no fold-out'];
+  const shown = questions.flatMap((question, i) => (question.folded ? [] : [i + 1]));
+  if (shown.length) wrong.push(`question ${shown.join(', ')} has no fold-out`);
+  if (!questions.length && loose) wrong.push(`${loose} paragraph(s) outside the fold-outs`);
+  return wrong;
 }
 
 test('every question of a self-test has its answer in a fold-out', () => {
-  const wrong = [];
-  for (const file of chapters) {
-    const found = selfTest(read(file));
-    if (!found || file in SHOWN) continue;
-    if (!found.folds) wrong.push(`${file}: no fold-out`);
-    else if (found.shown.length) wrong.push(`${file}: question ${found.shown.join(', ')}`);
-  }
+  const wrong = chapters.filter((file) => !(file in SHOWN))
+    .flatMap((file) => selfTest(read(file)).map((what) => `${file}: ${what}`));
   assert.deepEqual(wrong, []);
 });

@@ -2059,8 +2059,6 @@ spec:
 
 ## Test your understanding
 
-<a id="answers"></a>
-
 1. The lab reports busbw equal to algbw at two ranks. Why does the
    normalisation only show from three ranks on?
 
@@ -2168,6 +2166,10 @@ spec:
     larger than that is what raising it is for.
 
     </details>
+
+### Answers
+
+Each answer is in the fold-out under its question.
 
 ## Further reading
 

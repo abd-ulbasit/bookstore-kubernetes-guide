@@ -2221,14 +2221,16 @@ Checklist:
 
 4. **The baseline namespace admitted a default Pod with a warning, but refused
    the `hostPID` Pod. Which field refused it, and why was the default Pod
-   still admitted?** <details><summary>Show answer</summary>
+   still admitted?**
 
-   The `hostPID` Pod was refused for host namespaces, which `baseline` forbids.
-   The default Pod has no `securityContext` and no host field, so `baseline`
-   admits it. Its missing non-root, drop-all and escalation fields are a
-   `restricted` requirement, and `warn` reported them without refusing the Pod.
+    <details><summary>Show answer</summary>
 
-   </details>
+    The `hostPID` Pod was refused for host namespaces, which `baseline` forbids.
+    The default Pod has no `securityContext` and no host field, so `baseline`
+    admits it. Its missing non-root, drop-all and escalation fields are a
+    `restricted` requirement, and `warn` reported them without refusing the Pod.
+
+    </details>
 
 5. **A namespace passed a clean dry run of `enforce=restricted`. A CronJob in
    it is refused when it next fires. How can that happen?**

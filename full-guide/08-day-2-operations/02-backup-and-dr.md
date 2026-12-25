@@ -1902,17 +1902,19 @@ Checklist:
 6. **Your backup bucket is encrypted with a KMS key, and only the Velero
    account can write to it. A developer with read access to the bucket, and no
    cluster access, asks whether that protects the Secrets. What do you tell
-   them?** <details><summary>Show answer</summary>
+   them?**
 
-   Read access to the bucket is read access to the Secrets. Encryption at rest
-   protects the stored bytes from anyone without the key, but it does not stop
-   a principal the key policy lets decrypt. The backup holds each Secret as
-   base64, so anyone who can read a backup object can decode its values with
-   one command. Limit read to the restore identities, keep the key policy to
-   the same group, and exclude Secrets from the backup where another system
-   restores them. See [Backup security](#backup-security).
+    <details><summary>Show answer</summary>
 
-   </details>
+    Read access to the bucket is read access to the Secrets. Encryption at rest
+    protects the stored bytes from anyone without the key, but it does not stop
+    a principal the key policy lets decrypt. The backup holds each Secret as
+    base64, so anyone who can read a backup object can decode its values with
+    one command. Limit read to the restore identities, keep the key policy to
+    the same group, and exclude Secrets from the backup where another system
+    restores them. See [Backup security](#backup-security).
+
+    </details>
 
 7. **A drain stalls with one Pod Pending and the budget at zero allowed. Name
    the two objects involved and the one field that unblocks it. Why is raising

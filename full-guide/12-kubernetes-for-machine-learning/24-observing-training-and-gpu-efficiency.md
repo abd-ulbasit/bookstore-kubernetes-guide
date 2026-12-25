@@ -1746,8 +1746,6 @@ variable, which the PyTorch pages name differently (see
 
 ## Test your understanding
 
-<a id="answers"></a>
-
 1. **Security.** Why does the lab run `tc` from inside the kind node container
    rather than from a Pod, and what does `docker exec` into a node imply?
 
@@ -1849,6 +1847,10 @@ variable, which the PyTorch pages name differently (see
     ends this way.
 
     </details>
+
+### Answers
+
+Each answer is in the fold-out under its question.
 
 ## Further reading
 
