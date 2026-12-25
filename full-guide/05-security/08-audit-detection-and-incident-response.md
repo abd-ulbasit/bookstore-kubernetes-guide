@@ -94,6 +94,13 @@ a run.
 
 ## Lab: attack, harden, re-attack, evidence
 
+**Start here directly.** From the repository root, `make lab-start CH=05.08`
+makes a kind cluster of this lab's own, `p05-08-hand`, and you begin at the
+namespaces for the attack, respond and clean-up steps
+([how it works](../examples/labs/README.md)). Save the files and run the
+commands in `full-guide/`. The audit, Falco and Trivy Operator parts need the
+clusters that the header below describes, and are not part of it.
+
 ### Lab header
 
 - **Tier A, three recordings.** The attack and response steps ran on a
@@ -163,7 +170,7 @@ a run.
 
 The lab's app namespace enforces `restricted`. The attack namespace enforces
 `privileged`, because the attacks need privilege, and it holds only Pods marked
-as insecure on purpose.
+as insecure on purpose. Save this as `namespaces.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -189,7 +196,7 @@ metadata:
 The `builder` ServiceAccount stands for a build agent that may create Pods in
 the attack namespace. The `ops` ServiceAccount is a dedicated identity that can
 read one Secret in the app namespace. The attack in the next section borrows
-`ops` through a Pod that `builder` creates.
+`ops` through a Pod that `builder` creates. Save this as `identities.yaml`:
 
 <!-- gate: insecure-on-purpose -->
 ```yaml
@@ -258,6 +265,8 @@ roleRef:
   name: secret-reader
 ```
 
+Save the Secret that the attack is after as `secret.yaml`:
+
 ```yaml
 apiVersion: v1
 kind: Secret
@@ -271,7 +280,25 @@ stringData:
 
 The lab keeps each identity's kubeconfig in a scratch `work` directory. The
 `builder` kubeconfig carries a token for `builder`, so the commands below run
-as that identity.
+as that identity. `make_kubeconfig` copies the cluster and its CA from your
+own kubeconfig, removes the admin credential and adds a token. `CTX` is the
+name of your context. Apply the three files and make the `builder` kubeconfig,
+in one shell that you keep for the steps below:
+
+```bash
+kubectl apply -f namespaces.yaml
+kubectl apply -f identities.yaml -f secret.yaml
+mkdir -p work evidence
+kubectl config view --raw --minify > work/admin.kubeconfig
+CTX=$(kubectl config current-context)
+make_kubeconfig() {
+  cp work/admin.kubeconfig work/$1.kubeconfig
+  KUBECONFIG=work/$1.kubeconfig kubectl config unset users.$CTX
+  KUBECONFIG=work/$1.kubeconfig kubectl config set-credentials $1 --token="$2"
+  KUBECONFIG=work/$1.kubeconfig kubectl config set-context $CTX --user=$1
+}
+make_kubeconfig builder "$(kubectl create token builder -n attack --duration=30m)"
+```
 
 The lab cluster's DaemonSets in `kube-system` are the networking and proxy
 pieces. The quarantine step below depends on which of them enforces
@@ -342,21 +369,10 @@ spec:
         type: Directory
 ```
 
-The builder runs the Pod, then reads the `ops` token from inside it and builds
-a kubeconfig for `ops` from that token. `make_kubeconfig` copies the cluster and
-its CA from the lab's kubeconfig, removes the admin credential, and adds the
-token. `CTX` is the context name in that kubeconfig:
-
-```bash
-make_kubeconfig() {
-  cp work/admin.kubeconfig work/$1.kubeconfig
-  KUBECONFIG=work/$1.kubeconfig kubectl config unset users.$CTX
-  KUBECONFIG=work/$1.kubeconfig kubectl config set-credentials $1 --token="$2"
-  KUBECONFIG=work/$1.kubeconfig kubectl config set-context $CTX --user=$1
-}
-```
-
-The token never leaves the lab's `work` directory.
+Save it as `escape-node.yaml`. The builder runs the Pod, then reads the `ops`
+token from inside it and builds a kubeconfig for `ops` from that token, with
+`make_kubeconfig` from above. The token never leaves the lab's `work`
+directory.
 
 ```bash
 kubectl --kubeconfig=work/builder.kubeconfig apply -f escape-node.yaml
@@ -409,7 +425,7 @@ the attack namespace and whatever the cluster still remembers about it.
 The app namespace enforces `restricted`. The same privileged Pod, aimed at it,
 is refused by admission. The manifest is marked insecure because it is an
 attack, and it is expected to fail. A marked block that stops failing breaks
-the gates.
+the gates. Save it as `escape-app.yaml`:
 
 <!-- gate: insecure-on-purpose -->
 ```yaml
@@ -460,6 +476,7 @@ because nothing has been deleted yet.
 
 **Step 1: isolate the Pod's network.** Label the Pod so a NetworkPolicy selects
 it, then apply a policy that allows no ingress and no egress for that label.
+Save the policy below as `quarantine.yaml`.
 
 ```bash
 kubectl label pod escape-node -n attack quarantine=true
@@ -480,6 +497,7 @@ Address: 10.96.0.1
 ```
 
 ```yaml
+# Selects the labelled Pod and allows it nothing, in or out.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -581,7 +599,18 @@ quoting that page for it.
 
 The `builder` token was minted for the ServiceAccount, not for a Pod. Deleting
 and recreating the ServiceAccount is the rotation step that makes the old
-token useless:
+token useless. Save the account as `builder-sa.yaml`:
+
+```yaml
+# The builder account again, for the rotation.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: builder
+  namespace: attack
+```
+
+Then delete the old one and create it again:
 
 ```bash
 kubectl delete serviceaccount builder -n attack
@@ -619,6 +648,12 @@ mount, so the node is treated as compromised: drain it, replace it, and rotate
 what lived on it, including the kubelet's client certificate and any secret the
 node held. The lab does not run this step. Its throwaway cluster is deleted
 instead.
+
+**Check your work.** From the repository root, `make lab-check CH=05.08` tells
+you which points of the attack and the response are done and which are not
+yet. Run it before the clean-up, which removes what it reads. It does not
+cover the cordon, the audit log, Falco or Trivy Operator. The point about the
+level of `app` already passes once the namespaces are made.
 
 ### Audit: what the log shows
 
@@ -1446,6 +1481,7 @@ last. The throwaway cluster is deleted when the script created it.
 
 ```bash
 kubectl delete namespace attack app falco trivy
+rm -rf work evidence    # the kubeconfigs, their tokens and the captured files
 ```
 
 <!-- gate: output -->

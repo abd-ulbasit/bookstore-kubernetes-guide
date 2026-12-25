@@ -27,6 +27,8 @@ package-lock.json
 /full-guide/tls.crt
 /full-guide/tls.key
 /full-guide/cap-*.txt
+# Chapter 05.08 keeps kubeconfigs with tokens here while its lab runs.
+/full-guide/work/
 
 # Python
 __pycache__/
