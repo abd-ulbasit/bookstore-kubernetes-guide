@@ -2344,6 +2344,9 @@ in it failed. The lab removed Kyverno by hand again, in the safe order. **The
 rewritten Kyverno removal was not run to the end.** The order it uses ran for
 Gatekeeper, as above, and not for Kyverno.
 
+Run the block below after [break-glass](#when-the-engine-is-down-break-glass),
+the next section: its steps need this Kyverno and the `policy` namespace.
+
 The same order was run again later on a clean runner, as step 17h of the third
 recording, with the background controller on and the policies of the steps
 above installed. It left nothing. These commands remove the Kyverno that this
@@ -2351,7 +2354,8 @@ chapter installs, in that order:
 
 1. The policies, while the engine still runs. A rule that matches Namespaces
    or Pods is what puts those requests on Kyverno's webhooks.
-2. The lab namespaces, then the release without the chart's pre-delete hook.
+2. The namespaces the commands above created (the lab names them
+   `p05-07-*`), then the release without the chart's pre-delete hook.
 3. The `kyverno` namespace, so that no controller is left to write the webhook
    configurations back.
 4. What the release leaves: webhook configurations, CRDs and cluster roles.
@@ -2359,7 +2363,7 @@ chapter installs, in that order:
 ```sh
 kubectl delete clusterpolicy --all
 kubectl delete validatingpolicy --all
-kubectl delete namespace p05-07-open p05-07-kyverno p05-07-signed p05-07-policy p05-07-generated --ignore-not-found --wait=true
+kubectl delete namespace open kyverno-demo signed policy generated --ignore-not-found --wait=true
 helm uninstall kyverno --namespace kyverno --no-hooks --wait --timeout 3m
 kubectl delete namespace kyverno --wait=true
 kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found
@@ -2367,8 +2371,9 @@ kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io' | xargs -r kubec
 kubectl get clusterrole,clusterrolebinding -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found
 ```
 
-The recording named its own policies and its two namespaces where the block
+The recording named its own policies and its own two namespaces where the block
 has `--all` and five names, so those three lines are not the recorded ones.
+Nor is the last of the counts below: the recording counted `p05-07-` names.
 `--all` takes every Kyverno policy in the cluster, which is right only when the
 engine is going. The Kyverno [uninstall
 page](https://release-1-19-0.kyverno.io/docs/installation/uninstallation/)
@@ -2381,7 +2386,7 @@ the ConfigMap with it. The four counts at the end were all zero:
 kubectl get crd -o name | grep -cE 'kyverno\.io|wgpolicyk8s\.io'
 kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -ci kyverno
 kubectl get clusterrole,clusterrolebinding -o name | grep -ci kyverno
-kubectl get namespace -o name | grep -cE 'namespace/(kyverno|p05-07-)'
+kubectl get namespace -o name | grep -cE 'namespace/(kyverno|kyverno-demo|open|signed|policy|generated)$'
 ```
 
 <!-- gate: output -->
