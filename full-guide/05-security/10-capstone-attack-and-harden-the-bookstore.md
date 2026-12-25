@@ -1161,14 +1161,56 @@ kubectl auth can-i create pods --as=system:serviceaccount:p05-capstone:catalog-s
 
 1. The hardened foothold still mounts the catalog token. Name the control
    that stops it creating a Pod, and say which chapter teaches it.
+
+    <details><summary>Show answer</summary>
+
+    RBAC. The namespace has no `create pods` grant for `catalog-sa`, so the token
+    cannot create a Pod. The one right left to it is a named read, `get` on the
+    ConfigMap `catalog-config`. [Chapter 05.01](01-authn-authz-rbac.md) teaches
+    it.
+
+    </details>
+
 2. The hardened foothold's own call to the API server timed out in step 13.
    Name the control that caused it, and say why RBAC was not the first
    check that refused it.
+
+    <details><summary>Show answer</summary>
+
+    The base's default-deny NetworkPolicy denies the Pod's egress, and nothing
+    allows it to reach the API server. The request never arrived, so the network
+    answered before RBAC was asked anything.
+
+    </details>
+
 3. A reviewer asks why the borrowed Pod in step 4 was admitted when the
    namespace was labelled `privileged`. Answer in terms of what admission
    checks and what it does not.
+
+    <details><summary>Show answer</summary>
+
+    The API server authorised the create first, because `catalog-sa` may create
+    Pods. Admission then accepted it, because the namespace enforced
+    `privileged`. Pod Security admission reads the namespace labels when a Pod is
+    created, and `warn=restricted` only reports the violations and refuses
+    nothing. Creating a Pod does not check whether the caller may act as the
+    ServiceAccount that the Pod names, and Pod Security does not look at image
+    references.
+
+    </details>
+
 4. The digest policy exempts `bookstore/...` images. Say why that exemption is
    acceptable here, and what would make it unsafe.
+
+    <details><summary>Show answer</summary>
+
+    The local build produced the tags of those images, and chapter 07.03 is where
+    they get a digest in the pipeline. The rule looks only at the start of the
+    name, so any image whose name starts with `bookstore/` is admitted by tag. It
+    would be unsafe if such an image did not come from your own build, because a
+    tag can move to a different image between review and run.
+
+    </details>
 
 ## Further reading
 
