@@ -589,11 +589,12 @@ kube-scheduler: /etc/kubernetes/scheduler.conf
 ```
 
 The certificates directory lives on the control-plane node, not inside the Pod.
-List its file names from the node's container (names only, no key material is
-printed):
+List its file names from the node's container, which in kind has the node's
+name (names only, no key material is printed):
 
 ```sh
-docker exec <kind node container> ls /etc/kubernetes/pki
+NODE=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+docker exec "$NODE" ls /etc/kubernetes/pki
 ```
 
 <!-- gate: output -->
