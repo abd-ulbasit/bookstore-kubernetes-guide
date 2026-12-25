@@ -23,6 +23,7 @@ const contrast = (a, b) => {
 };
 const mix = (over, under, share) => over.map((c, i) => c * share + under[i] * (1 - share));
 const tint = Number(/\.tint \{[^}]*fill-opacity: (\.\d+)/.exec(css)[1]);
+const passed = Number(/\.dg-walk \.s\.on \{ opacity: (\.\d+)/.exec(css)[1]);
 
 const PLACES = ["bg", "group-0", "group-1", "group-2"];
 const TEXT = { text: ["card", "note", ...PLACES], detail: ["card", ...PLACES], label: PLACES, "group-text": PLACES,
@@ -43,6 +44,15 @@ for (const [scheme, c] of Object.entries({ light, dark })) {
     };
     on(TEXT, 4.5);
     on(LINES, 3);
+    // A step that a walk through a sequence has passed is see-through.
+    for (const place of PLACES) {
+      const under = rgb(c[place]);
+      const seen = (name) => mix(rgb(c[name]), under, passed);
+      for (const name of ["text", "detail", "accent"]) check(`passed ${name}`, place, contrast(seen(name), under), 4.5);
+      check("passed number", place, contrast(seen("on-accent"), seen("accent")), 4.5);
+      check("passed note", place, contrast(seen("text"), seen("note")), 4.5);
+      check("passed edge", place, contrast(seen("edge"), under), 3);
+    }
     for (const role of [...ROLES, "ask"]) {
       const colour = rgb(c[role]);
       check(role, "card", contrast(colour, rgb(c.card)), 3);

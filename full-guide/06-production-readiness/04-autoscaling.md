@@ -146,6 +146,7 @@ flowchart LR
     hpa -->|"ceil(replicas x N/20)"| pw
     keda -->|"N==0 for cooldown -> scale to 0;<br/>N>=1 -> scale 0->1"| pw
     pw -->|consume, drain| mq
+    %% icon: pw deploy
 ```
 
 ### Which autoscaler for what (ASCII)

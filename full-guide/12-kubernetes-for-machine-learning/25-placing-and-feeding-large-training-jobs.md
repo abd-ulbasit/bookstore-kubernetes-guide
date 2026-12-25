@@ -153,6 +153,9 @@ flowchart TD
   gang4["gang of 4 ranks"] -->|required: block| blkA
   gang4p["gang of 4 ranks"] -.->|preferred: block, may span blocks| blkA
   gang4p -.-> blkB
+  %% order: gang2 fleet
+  %% order: gang4 fleet
+  %% order: gang4p fleet
 ```
 
 ### The data path, with the wait measured

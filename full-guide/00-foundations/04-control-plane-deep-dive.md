@@ -320,7 +320,7 @@ the components redundantly. The decisive choice is **where etcd lives**:
 flowchart TB
     subgraph stacked["Stacked etcd (kubeadm default)"]
         direction TB
-        lb1["LB / VIP : :6443"]
+        lb1["LB / VIP :6443"]
         subgraph cpA["control-plane node 1"]
             a1["apiserver"]; c1["ctrl-mgr*"]; s1["scheduler*"]; e1[("etcd")]
         end
@@ -336,7 +336,7 @@ flowchart TB
 
     subgraph external["External etcd (isolated)"]
         direction TB
-        lb2["LB / VIP : :6443"]
+        lb2["LB / VIP :6443"]
         subgraph cpX["control-plane nodes (apiserver/ctrl-mgr*/scheduler*)"]
             x1["node 1"]; x2["node 2"]; x3["node 3"]
         end
@@ -347,6 +347,11 @@ flowchart TB
         cpX --> etcdC
         ee1 --- ee2 --- ee3
     end
+    %% order: a1 c1 s1 e1
+    %% order: a2 c2 s2 e2
+    %% order: a3 c3 s3 e3
+    %% beside: e1 e2 e3
+    %% beside: ee1 ee2 ee3
 ```
 
 `*` = controller-manager and scheduler run on every node but only the

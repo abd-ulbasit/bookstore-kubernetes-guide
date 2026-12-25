@@ -279,6 +279,7 @@ flowchart TB
     S --> prom
     T --> prom
     prom --> cost
+    %% icon: manifests git-branch
 ```
 
 ### MLOps maturity ladder L0 -> L3, with what each rung adds (ASCII)

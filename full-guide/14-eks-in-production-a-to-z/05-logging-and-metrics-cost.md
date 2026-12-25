@@ -224,9 +224,9 @@ flowchart LR
     end
 
     subgraph cw["CloudWatch Logs"]
-      cwcp["/aws/eks/<CLUSTER>/cluster<br/>retention 30d"]
+      cwcp["/aws/eks/#lt;CLUSTER#gt;/cluster<br/>retention 30d"]
       cwctrl["/aws/lb-controller<br/>/aws/karpenter<br/>retention 30d"]
-      cwapp["/aws/eks/<CLUSTER>/app<br/>retention 7d"]
+      cwapp["/aws/eks/#lt;CLUSTER#gt;/app<br/>retention 7d"]
     end
 
     subgraph loki["Loki (in-cluster)"]
@@ -254,6 +254,9 @@ flowchart LR
 
     note1["Retention cap is set by<br/>cloudwatch_log_group_retention_in_days<br/>in eks.tf (default 30)."]
     cwcp -.-> note1
+    %% icon: cwcp cloudwatch
+    %% icon: cwctrl cloudwatch
+    %% icon: cwapp cloudwatch
 ```
 
 ### Diagram B: cost-lever leverage table (ASCII)

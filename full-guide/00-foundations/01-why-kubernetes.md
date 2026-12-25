@@ -94,6 +94,7 @@ flowchart TD
     CT["<b>Containers</b><br/>Process-level isolation, share host kernel<br/>Seconds to start, tiny, identical dev/prod<br/>But who places/heals/scales 100s of them?"]
     OR["<b>Orchestration</b><br/>Kubernetes schedules + heals + scales<br/>Declarative desired state, self-correcting<br/>You describe intent; the cluster maintains it"]
     BM --> VM --> CT --> OR
+    %% icon: OR kubernetes
 ```
 
 - **Bare metal.** One workload per server so a crash or a noisy neighbor can't

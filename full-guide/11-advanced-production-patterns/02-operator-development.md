@@ -166,10 +166,8 @@ flowchart TB
       rec["Reconcile(ctx, req):<br/>Get CR -> if deleting: finalize -><br/>ensure finalizer -> CreateOrUpdate children<br/>-> write .status (conditions, observedGeneration)<br/>(level-triggered, idempotent)"]
       le["leader election (Lease)<br/>1 active replica"]
       inf --> wq --> rec
-      rec -->|"act: CreateOrUpdate + ownerRef"| world
       rec -->|"observe + Status().Update"| cr
       cr -->|"watch event -> enqueue key"| inf
-      world -->|"Owns(): child change -> enqueue owner"| inf
       le -.-> rec
     end
 
@@ -178,6 +176,8 @@ flowchart TB
       svc["Service tenant"]
       dep["Deployment tenant<br/>(restricted SC: runAsNonRoot,<br/>UID 65535, drop ALL, RO root FS)"]
     end
+    rec -->|"act: CreateOrUpdate + ownerRef"| world
+    world -->|"Owns(): child change -> enqueue owner"| inf
 ```
 
 ### Diagram B: Kubebuilder project tree (ASCII)

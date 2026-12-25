@@ -221,7 +221,7 @@ The Bookstore threat model holds the first row as I7 in
 ```mermaid
 flowchart TB
     clients["kubectl / controllers / kubelets"]
-    lb["API load balancer / VIP : :6443<br/>(active-active across apiservers)"]
+    lb["API load balancer / VIP :6443<br/>(active-active across apiservers)"]
 
     subgraph cp["3 control-plane nodes (stacked etcd — kubeadm default)"]
       direction TB
@@ -264,6 +264,9 @@ flowchart TB
     cm2 -. "leader Lease<br/>(coordination.k8s.io)" .-> a2
     a1 & a2 & a3 -->|"watch / bind / reconcile"| w1
     w1 --- w2
+    %% order: sc1 cm1 a1
+    %% order: sc2 cm2 a2
+    %% order: sc3 cm3 a3
 ```
 
 ### Diagram B: etcd member count → quorum / failure tolerance, and the maintenance loop (ASCII)

@@ -360,6 +360,7 @@ flowchart TB
   egress["default-deny egress: DNS, 443 to the internet, private ranges blocked"]
   trusted --- egress
   fork --- egress
+  %% icon: rolet boxes
 ```
 
 The second diagram shows the path from a commit to the cluster. A change must

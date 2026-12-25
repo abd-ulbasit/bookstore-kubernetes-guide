@@ -114,6 +114,10 @@ flowchart TB
     subgraph D["Work queue<br/>parallelism=N, completions unset"]
         d1["N Pods pull from a queue<br/>any Pod exiting 0 ⇒ done"] --> dC["Complete when work drained"]
     end
+    %% icon: c2 pod
+    %% icon: c3 pod
+    %% icon: c4 pod
+    %% icon: c5 pod
 ```
 
 ### CronJob trigger timeline (Mermaid)

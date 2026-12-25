@@ -111,6 +111,7 @@ flowchart TD
     C["<B>Step C</b><br/>old=1 new=4 rolling<br/>kept within surge and unavailable bounds"]
     F["<B>Finish</b><br/>old=0 new=4 Ready<br/>old RS scaled to 0 kept for rollback"]
     S --> P1 --> R --> A --> B --> C --> F
+    %% icon: R none
 ```
 
 ## Hands-on with the Bookstore

@@ -102,6 +102,7 @@ flowchart TB
     P0 -- mounts (sticky) --> V0
     P1 -- mounts (sticky) --> V1
     P2 -- mounts (sticky) --> V2
+    %% beside: SS HS
 ```
 
 ### Stable DNS per ordinal (ASCII)

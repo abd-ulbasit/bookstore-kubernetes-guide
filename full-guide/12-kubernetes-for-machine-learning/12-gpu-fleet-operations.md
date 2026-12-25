@@ -273,6 +273,7 @@ flowchart LR
   TK --> RP["Repair, then verify:<br/>driver reload or reboot, nvidia-smi"]
   RP --> K
   RP --> C2["Condition clears when NPD<br/>re-reads a clean log"]
+  %% order: K RP
 ```
 
 Training traffic does not have to share the Pod network. An all-reduce moves

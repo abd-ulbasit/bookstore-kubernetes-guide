@@ -256,6 +256,8 @@ flowchart LR
     M -->|each running sequence adds a token| S
     M --> T[Tokens streamed back]
     S -->|sequence ends| F[Blocks freed]
+    %% icon: A server
+    %% icon: S none
 ```
 
 A request waits in the queue until the scheduler has room for it. Room means

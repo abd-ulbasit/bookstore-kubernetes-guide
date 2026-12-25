@@ -52,12 +52,15 @@ export function measure(node, { override, narrow = false, icon = 34, maxTitle = 
   const chosen = pick(lines, node.shape, override);
   // One long sentence is not a name: it gets plain text.
   const long = lines.length === 1 && lines[0].length > 46;
+  // The items of a list start under each other and keep to one line each.
+  const list = lines.slice(1).some((l) => /^[-•*] /.test(l));
   const title = long ? [] : balance(lines[0], maxTitle * factor, SIZE.title, 700);
-  const detail = (long ? lines : lines.slice(1)).flatMap((l) => (long ? balance : wrap)(l, (maxDetail + (long ? 20 : 0)) * factor, SIZE.detail));
+  const detail = (long ? lines : lines.slice(1)).flatMap((l) =>
+    (long ? balance : wrap)(l, list ? 340 : (maxDetail + (long ? 20 : 0)) * factor, SIZE.detail));
   const content = Math.max(widest(title, SIZE.title, 700), widest(detail, SIZE.detail));
   const textHeight = title.length * TITLE_LINE + (title.length && detail.length ? 3 : 0) + detail.length * DETAIL_LINE;
   return {
-    ...node, ...chosen, look: "card", long, title, detail, textHeight, chip: icon,
+    ...node, ...chosen, look: "card", long, list, title, detail, textHeight, chip: icon,
     w: Math.ceil(content + 2 * PAD + (chosen.icon ? icon + 11 : 0)),
     h: Math.ceil(Math.max(textHeight, chosen.icon ? icon : 0) + 2 * PADY),
   };
@@ -95,8 +98,8 @@ export function box(b) {
     s += `<path class="bar" d="M${n(x + 1)},${n(y + radius + 2)}V${n(y + h - radius - 2)}"/>`;
   }
   if (b.icon) s += chip(b.icon, x + PAD, y + (h - b.chip) / 2, b.chip);
-  const anchor = b.icon ? "start" : "middle";
-  const tx = b.icon ? x + PAD + b.chip + 11 : x + w / 2;
+  const anchor = b.icon || b.list ? "start" : "middle";
+  const tx = b.icon ? x + PAD + b.chip + 11 : b.list ? x + PAD : x + w / 2;
   const ty = y + (h - b.textHeight) / 2;
   s += text(b.title, tx, ty, { size: SIZE.title, line: TITLE_LINE, weight: 700, anchor, cls: "t" });
   s += text(b.detail, tx, ty + (b.title.length ? b.title.length * TITLE_LINE + 3 : 0),
@@ -104,20 +107,26 @@ export function box(b) {
   return `<g class="n r-${b.role}">${s}</g>`;
 }
 
-/** A line through the points with round corners. */
-export function route(points, radius = 12) {
+/** A line through the points with round corners, and how long it is. */
+function route(points, radius = 12) {
   let d = `M${n(points[0].x)},${n(points[0].y)}`;
+  let length = points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - points[i].x, p.y - points[i].y), 0);
   for (let i = 1; i < points.length - 1; i++) {
     const [a, b, c] = [points[i - 1], points[i], points[i + 1]];
     const before = Math.hypot(b.x - a.x, b.y - a.y);
     const after = Math.hypot(c.x - b.x, c.y - b.y);
     const q = Math.min(radius, i === 1 ? before * 0.95 : before / 2, i === points.length - 2 ? after * 0.6 : after / 2);
     if (q < 0.5) { d += `L${n(b.x)},${n(b.y)}`; continue; }
+    length -= (2 - QUARTER) * q;
     d += `L${n(b.x - (b.x - a.x) / before * q)},${n(b.y - (b.y - a.y) / before * q)}` +
       `Q${n(b.x)},${n(b.y)} ${n(b.x + (c.x - b.x) / after * q)},${n(b.y + (c.y - b.y) / after * q)}`;
   }
-  return `${d}L${n(points.at(-1).x)},${n(points.at(-1).y)}`;
+  return { d: `${d}L${n(points.at(-1).x)},${n(points.at(-1).y)}`, length };
 }
+/** How long a corner drawn with Q is, when it cuts 1 px from each of its two sides. */
+const QUARTER = 1.6232;
+/** One dash and one gap of .dash in diagrams.css. */
+const DASH = 4 + 5;
 
 /** The end of a line that comes from a and stops at b. */
 export function head(a, b, kind) {
@@ -150,13 +159,16 @@ function straight(points) {
 }
 
 /** A connection: the line, stopped short of its arrow heads, then the heads. */
-export function edge(points, { head: end, tail, dashed, thick }) {
+export function edge(points, { head: end, tail, dashed, thick, meets }) {
   const p = straight(points);
   const [first, second, beforeLast, last] = [p[0], p[1], p.at(-2), p.at(-1)];
   if (end) p[p.length - 1] = towards(last, beforeLast, 7);
   if (tail) p[0] = towards(first, second, 7);
   const cls = `e${dashed ? " dash" : ""}${thick ? " thick" : ""}${end || tail ? "" : " still"}`;
-  return `<path class="${cls}" d="${route(p)}"/>${end ? head(beforeLast, last, end) : ""}${tail ? head(second, first, tail) : ""}`;
+  const { d, length } = route(p);
+  // Dashes count from the start of a line. Lines that end as one count from there.
+  const shift = dashed && meets === "to" ? ` stroke-dashoffset="${n(-length % DASH)}"` : "";
+  return `<path class="${cls}" d="${d}"${shift}/>${end ? head(beforeLast, last, end) : ""}${tail ? head(second, first, tail) : ""}`;
 }
 
 export const badge = (x, y, number) =>

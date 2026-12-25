@@ -321,6 +321,13 @@ flowchart LR
     deploy1 -.- rb1
     deploy2 -.- rb2
     deploy3 -.- rb3
+    %% order: rb1 rb2 rb3
+    %% beside: deploy1 rb1
+    %% beside: deploy2 rb2
+    %% beside: deploy3 rb3
+    %% icon: rb1 note
+    %% icon: rb2 note
+    %% icon: rb3 note
 ```
 
 ## Hands-on with the Bookstore Platform

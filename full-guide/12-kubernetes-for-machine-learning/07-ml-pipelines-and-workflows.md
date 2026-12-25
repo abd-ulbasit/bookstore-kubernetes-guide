@@ -212,7 +212,7 @@ flowchart TB
 
     submit --> ctl --> ws
     ws --> train --> pvc
-    pvc --> eval --> reg
+    pvc --> eval
     eval -- score --> reg
     reg --> cm
     reg --> promote --> serve

@@ -107,6 +107,8 @@ flowchart TB
     root --> indep
     note["Pick by lifetime FIRST. App data that must survive a Pod ⇒ PVC (ch.04),<br/>never emptyDir. hostPath ⇒ basically only node-agent DaemonSets."]
     hp -.-> note
+    %% icon: proj vol
+    %% icon: eph vol
 ```
 
 ### Pod ↔ volume mount lifecycle (ASCII)

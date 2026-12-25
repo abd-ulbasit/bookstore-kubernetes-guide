@@ -111,6 +111,10 @@ flowchart LR
     p3 -.-|"endpoint, idle for this flow"| es
     note["No NAT box, no proxy hop: the NODE's kernel rewrites the packet.<br/>targetPort 8080 = the Pod's port; port 80 = the Service's port."]
     ct -.-> note
+    %% order: es p1
+    %% order: es p3
+    %% order: ct p1
+    %% order: ct p3
 ```
 
 ### Service types ladder (ASCII)

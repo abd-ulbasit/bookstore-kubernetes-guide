@@ -173,7 +173,7 @@ flowchart LR
     isvc -->|"v1 protocol"| rec
     rec -->|"publish each prediction"| k1
     k1 --> ad
-    ad -->|"reference distribution"| mlflow
+    mlflow -->|"reference distribution"| ad
     ad -->|"publish drift events"| k2
     k2 --> es --> sen --> tr_dag
 

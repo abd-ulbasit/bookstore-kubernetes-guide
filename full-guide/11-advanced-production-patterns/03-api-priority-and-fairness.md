@@ -195,6 +195,9 @@ flowchart TB
     pb -->|"queue full for THIS flow"| r429
     pw -->|"within share"| handler
     pw -->|"share exhausted"| r429
+    %% icon: fb none
+    %% icon: pb none
+    %% icon: pw none
 ```
 
 ### Diagram B: the built-in flow schemas and where the operator lands (ASCII)
