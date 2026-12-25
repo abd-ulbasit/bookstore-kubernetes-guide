@@ -18,8 +18,8 @@ chapters and 420,547 words, and it is thorough.
 > - **On CPU and simulators:** Part 12, [12.11][c1211] to [12.27][c1227], is
 >   the counterpart. Its labs run on kind and on CPU runners, with simulated
 >   engines, stub exporters or a small model on the CPU, and every GPU path in
->   it is cited from upstream and marked not run. The notes under the table below say which
->   chapter stands in for which lab.
+>   it is cited from upstream and marked not run. The notes under the table
+>   below say which chapter stands in for which lab.
 > - **On the cloud side, from documentation:**
 >   [10.11 GKE operations for engineers who know EKS][c1011] and
 >   [10.12 AKS for engineers who know EKS][c1012] teach the managed cluster
