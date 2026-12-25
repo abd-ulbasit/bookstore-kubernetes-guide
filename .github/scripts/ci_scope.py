@@ -140,6 +140,9 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     # The AppProjects that 07.04 applies, and the Rollout that 07.05 applies.
     (_B + r"argocd/", ("labs:07.04",)),
     (_B + r"argocd/rollouts/", ("labs:07.05",)),
+    # 08.04 applies the second tenant, and 08.05 the database cluster.
+    (_B + r"operators/second-tenant\.yaml$", ("labs:08.04",)),
+    (_B + r"operators/cnpg-", ("labs:08.05",)),
     # 09.01 applies the prod overlay.
     (_B + r"kustomize/", ("labs:09.01",)),
     (_B + r"ci/", ("controls", "pipeline:*")),

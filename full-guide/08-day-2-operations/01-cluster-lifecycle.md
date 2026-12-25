@@ -228,12 +228,17 @@ beside it, so one node is not enough. Without `make lab-start`, save this as
 
 ```yaml
 # kind-three.yaml: one control plane and two workers
+# The zone labels are those of Part 04, whose labs can then use this cluster.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
   - role: control-plane
   - role: worker
+    labels:
+      topology.kubernetes.io/zone: zone-a
   - role: worker
+    labels:
+      topology.kubernetes.io/zone: zone-b
 ```
 
 Then create the cluster. It replaces a cluster named `bookstore` that you
