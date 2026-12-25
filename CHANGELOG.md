@@ -68,6 +68,15 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Part 17 gives the CPU counterpart as 12.11 to 12.27.
 - The line and hour figures of Appendix G match the chapter files again, and
   the page says when they were counted.
+- Chapters of Parts 00, 05 and 06, where a reader following the text did not
+  get the result: files that were applied but never saved or created,
+  variables and placeholders that nothing set, commands that were described
+  but not shown, reads that came before the thing was ready, and a catalog
+  rollout in 05.01 that could not finish without redis and its Service.
+- Chapter 06.04 step 0: the approval loop failed on a client certificate
+  request, and a second run overwrote the saved kubelet file.
+- Chapter 00.07: the watch of the first Pod now has its own block, with the
+  way to stop it.
 - Two arrows of the concept map pointed the wrong way: CI/CD builds on supply
   chain (07.03 lists 05.03 as a prerequisite), and fleets build on Argo CD
   (11.06 lists 07.04).
@@ -114,8 +123,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - `make lab-start CH=02.03` brings a local kind cluster to the first step of a
   chapter's lab, `make lab-check CH=02.03` checks the result point by point, and
-  `make lab-list` shows the chapters that have both: all of Parts 01, 02 and 03,
-  and 04.01 to 04.03. Each has one small file in `examples/labs` that names the
+  `make lab-list` shows the chapters that have both: 00.07 and 00.08, all of
+  Parts 01, 02 and 03, 04.01 to 04.03, 05.00 to 05.02, 05.05, 05.07, 05.08,
+  05.10, and 06.01 to 06.06. Each has one small file in `examples/labs` that names the
   chapter's own commands and copies none. The Part 04 labs use a three-node
   cluster, and lab-start refuses a cluster with another number of nodes. The `lab-commands` workflow proves every file on a runner: start,
   check, the chapter's commands, check, one thing broken, check, start again.
