@@ -483,17 +483,17 @@ def start(chapter_id: str) -> int:
     progress = Progress(f"lab-start-{lab.id}")
 
     fresh = lab.cluster not in kind_clusters()
-    if not fresh:
-        same_size(lab)
     if not fresh and lab.options.get("fresh"):
         with only(lab.cluster) as env:
             guard(lab.cluster, env, {load(i).cluster for i in lab_ids()})
             used = in_use(env)
         if used:
             print(f"This lab needs a new cluster, and {lab.cluster} has been used ({', '.join(used)}). "
-                  "It holds nothing but this lab, so it is made again.")
+                  "It is made again, and everything in it goes.")
             progress.do(f"delete the kind cluster {lab.cluster}", ["kind", "delete", "cluster", "--name", lab.cluster])
             fresh = True
+    if not fresh:
+        same_size(lab)
     if fresh:
         before, _ = current_context()
         config = lab.config
