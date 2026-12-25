@@ -10,7 +10,7 @@
 #
 # Kafka and PostgreSQL are pinned by digest. The Connect image is named by its
 # tag, against the guide's rule, because quay.io does not keep its digests: the
-# tag 3.8.0.Final is rebuilt every night and each older digest expires. A pin
+# tag 3.8.0.Final is rebuilt nearly every night and older digests expire. A pin
 # made one day answered 404 the next. The run prints the digest it pulled, so
 # the transcript says which bytes ran. Tag history:
 # https://quay.io/api/v1/repository/debezium/connect/tag/?specificTag=3.8.0.Final&onlyActiveTags=false

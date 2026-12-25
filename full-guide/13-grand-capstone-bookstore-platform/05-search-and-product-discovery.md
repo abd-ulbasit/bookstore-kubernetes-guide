@@ -599,7 +599,7 @@ as containers on a GitHub-hosted runner
 It used this chapter's topic rename and unwrap transforms, and it did not run
 Strimzi, the Meilisearch sink or the manifest above, which pins Debezium 2.6.2.
 It names the Connect image by tag, not by digest: quay.io rebuilds
-`3.8.0.Final` every night and lets the older digest expire, so a pin made one
+`3.8.0.Final` nearly every night and lets the older digest expire, so a pin made one
 day no longer pulled the next. The transcript prints the digest that ran.
 The inserted row arrived in `books.cdc`, shown here as headers, key and value:
 

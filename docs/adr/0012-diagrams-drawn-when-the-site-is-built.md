@@ -81,20 +81,21 @@ The styles are the ones Google served: Roboto 300, 400 and 700 and Roboto Mono
 400 and 700, each upright and italic, with `font-display: fallback`. No font
 file is committed.
 
-Every page preloads Roboto 400 and 700 (Latin), which every page shows.
-Measured in headless Chrome, median of five loads at 10 Mbit/s and 40 ms, on
-the start page, 01.01, 11.15 and 12.09 at 1440 and 390 px: without the preload
-a page shifts by up to 0.012 when these fonts arrive (layout shift); with it,
-the shift is 0.0000 in all eight cases, and the first paint is at most about
-85 ms later.
+Every page of the guide (not `404.html`) preloads Roboto 400 and 700 (Latin),
+which every page shows. Measured in headless Chrome, median of five loads at
+10 Mbit/s and 40 ms, on the start page, 01.01, 11.15 and 12.09 at 1440 and 390
+px: without the preload a page shifts by up to about 0.022 when these fonts
+arrive (layout shift, 11.15 at 1440 px); with it, the shift is 0.0000 in all
+eight cases, and the first paint is up to about 90 ms later.
 
 Before and after, the eight cases of the same pages, light and dark, have the
-same page heights, no element moves or grows by more than 0.16 px, and at most
+same page heights. No heading, paragraph, list item, table cell, code block,
+menu link or diagram label moves or grows by more than 0.16 px, and at most
 0.14% of the pixels of the first screen differ. Google sends Chrome one
 variable file per style, and the packages hold one file per weight. A first
-visit moves 6 KB more of fonts and their stylesheet on the start page at
-1440 px and 16 to 54 KB less on the other pages and widths. GitHub Pages lets
-a file be cached for ten minutes, after which the browser asks for each font
+visit moves 6 KB more of fonts and their stylesheet on the start page at 1440
+px and 16 to 54 KB less on the other pages and widths. GitHub Pages lets a
+file be cached for ten minutes, after which the browser asks for each font
 again and is answered "not modified" (about 215 bytes each); Google's font
 files were cached for a year.
 
