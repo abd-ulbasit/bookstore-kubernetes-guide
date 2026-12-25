@@ -140,6 +140,7 @@ flowchart TB
   readme --> tag
   tag -->|"ref= selects the tagged commit"| src
   src --> ct
+  %% icon: readme none
 ```
 
 The repository holds the module at `modules/cluster`, with the standard files

@@ -164,7 +164,7 @@ flowchart TB
             pg[("postgres<br/>StatefulSet + PVC")]
             rd[("redis<br/>cache")]
             mq[["rabbitmq<br/>queue"]]
-            np["NetworkPolicies<br/>(default-deny + allows)"]
+            np["NetworkPolicies<br/>(default-deny + allows)<br/>enforced on this namespace"]
         end
 
         velero["Velero<br/>(ns velero)<br/>scheduled backup"]
@@ -185,7 +185,6 @@ flowchart TB
     prom -.->|scrape| cat
     prom --> graf
     velero -.->|backup ns + PV| obj
-    np -.-|enforced on| bookns
 ```
 
 ### Part → concern → where it lives (ASCII)

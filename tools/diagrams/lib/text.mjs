@@ -79,11 +79,11 @@ export function width(text, size, weight = 400) {
   return widths.get(key) * size;
 }
 
-/** Break at spaces so that no line is wider than max, if the words allow it. A bullet stays with its word. */
+/** Break at spaces so that no line is wider than max, if the words allow it. A bullet or an arrow stays with the word after it. */
 export function wrap(text, max, size, weight = 400) {
   const out = [];
   let line = "";
-  for (const word of text.match(/(?:[-•*]\s+)?\S+/g) ?? []) {
+  for (const word of text.match(/(?:(?:[-•*→⇒]|->|=>)\s+)?\S+/g) ?? []) {
     const next = line ? `${line} ${word}` : word;
     if (line && width(next, size, weight) > max) {
       out.push(line);
@@ -110,14 +110,16 @@ export function balance(text, max, size, weight = 400) {
   return wrap(text, high, size, weight);
 }
 
+const COMMAND = /^(?:curl|docker|kubectl)\s/;
 /**
  * Lines an author broke by hand inside a sentence, joined again. A line goes
- * on when the one before has no end mark and it starts in lower case.
+ * on when the one before has no end mark and it starts in lower case, but not
+ * with the name of a command.
  */
 export function rejoin(lines) {
   const out = [];
   for (const line of lines) {
-    if (out.length && !/[.:;!?]$/.test(out.at(-1)) && /^[a-z(]/.test(line)) out.push(`${out.pop()} ${line}`);
+    if (out.length && !/[.:;!?]$/.test(out.at(-1)) && /^[a-z(]/.test(line) && !COMMAND.test(line)) out.push(`${out.pop()} ${line}`);
     else out.push(line);
   }
   return out;

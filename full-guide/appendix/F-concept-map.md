@@ -413,6 +413,7 @@ graph LR
     autoscale --> consume
     gosvc --> consume
     writes --> consume
+    %% icon: hard control-plane
 ```
 
 How to read the map: pick a node you already know, follow the outgoing arrows.

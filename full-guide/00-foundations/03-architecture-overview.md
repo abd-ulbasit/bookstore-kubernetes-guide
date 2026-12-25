@@ -138,6 +138,8 @@ flowchart TB
     k2 --> cri2 --> p2
     kp1 -. programs node networking .- p1
     kp2 -. programs node networking .- p2
+    %% order: cp nodes
+    %% icon: cri2 containerd
 ```
 
 Two rules this picture encodes. Internalize them now:

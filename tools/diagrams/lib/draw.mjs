@@ -19,6 +19,13 @@ export async function draw(source) {
     if (!ids.has(id)) throw new Error(`"%% icon: ${id} ${name}" names a box that the diagram does not have`);
     if (name !== "note" && name !== "none" && !ICONS[name]) throw new Error(`no icon is called "${name}"; CONTRIBUTING.md says where the names are`);
   }
+  for (const name of ["order", "beside"]) {
+    const unknown = model[name].flat().find((id) => !ids.has(id));
+    if (unknown !== undefined) throw new Error(`"%% ${name}:" names the box "${unknown}", which the diagram does not have`);
+    if (model[name].length && model.kind !== "flow") throw new Error(`"%% ${name}:" is for flowcharts and state diagrams`);
+  }
+  const alone = model.beside.find(([a, b]) => !model.edges.some((e) => (e.from === a && e.to === b) || (e.from === b && e.to === a)));
+  if (alone) throw new Error(`"%% beside:" needs a line between ${alone.join(" and ")}`);
   const words = describe(model);
   const svg = await { flow: drawFlow, sequence: drawSequence, pie: drawPie }[model.kind](model, words);
   const icons = [...new Set([...svg.matchAll(/href="@icons@\/([\w-]+)\.svg"/g)].map((m) => m[1]))].sort();

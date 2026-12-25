@@ -99,6 +99,8 @@ flowchart TB
     P1 --> P2 --> P3 --> P4
     note["Kubernetes core REQUIRES #1 and #2 to just work (CNI's job).<br/>#3 is kube-proxy (ch.02). #4 is Ingress/Gateway (ch.04/05)."]
     P4 -.-> note
+    %% icon: e1 pod
+    %% icon: e2 pod
 ```
 
 The whole of Part 02 is these four problems, in order: this chapter owns #1 and

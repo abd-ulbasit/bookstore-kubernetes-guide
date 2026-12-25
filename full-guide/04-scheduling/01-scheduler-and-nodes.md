@@ -129,6 +129,7 @@ flowchart TB
     reserve -.->|error -> Unreserve, requeue| backoff
     backoff -->|backoff elapsed| active
     unsched -->|cluster event:<br/>node added, Pod deleted, PVC bound| active
+    %% order: queue sched
 ```
 
 > Note the preemption edge: when `PostFilter` decides preemption can help, it

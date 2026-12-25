@@ -188,6 +188,8 @@ flowchart LR
   ia -.->|commits to| git
   nc -.->|alerts| sink[Alert sinks]
   hook[Webhook senders] -.->|Receiver| nc
+  %% order: git ia
+  %% order: oci ir
 ```
 
 ### One artifact, three checks (ASCII)

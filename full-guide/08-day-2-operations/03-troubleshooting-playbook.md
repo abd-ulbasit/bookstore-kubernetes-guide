@@ -152,7 +152,7 @@ flowchart TD
 
     phase -->|Pending| pend["kubectl describe pod → Events"]
     pend --> pendc{"Why unschedulable?"}
-    pendc -->|Insufficient cpu/mem| f1["raise limits / scale node /<br/>check ResourceQuota (Part 04/05)"]
+    pendc -->|Insufficient cpu/mem| f1["lower requests / scale node /<br/>check ResourceQuota (Part 04/05)"]
     pendc -->|no node matches<br/>affinity/taint| f2["fix nodeSelector/affinity/<br/>toleration (Part 04)"]
     pendc -->|PVC unbound /<br/>WaitForFirstConsumer| f3["check PVC/StorageClass<br/>(Part 03 ch.04)"]
     pendc -->|"violates PodSecurity restricted"| f4["fix securityContext<br/>(Part 05 ch.02)"]

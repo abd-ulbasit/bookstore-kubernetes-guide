@@ -138,6 +138,7 @@ sequenceDiagram
     S->>P: claim k1: the row exists
     P-->>S: body hash and stored response
     S-->>C: 201, Idempotent-Replayed: true
+    %% icon: S box
 ```
 
 ## Hands-on: a service that must count right

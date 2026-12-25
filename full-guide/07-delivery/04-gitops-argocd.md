@@ -142,6 +142,7 @@ flowchart LR
     ctrl -->|"selfHeal: revert to Git"| live
     api --- ctrl
     api --- redis
+    %% icon: api server
 ```
 
 ### The App-of-Apps tree with two projects (ASCII)

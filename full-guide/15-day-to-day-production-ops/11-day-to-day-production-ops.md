@@ -246,6 +246,7 @@ flowchart TB
     shape --> roadmap["Quarterly roadmap"]
     next -.-> cost
     roadmap -.-> next
+    %% order: weekly next
 ```
 
 ### Diagram B: the scaling-decision tree (ASCII)

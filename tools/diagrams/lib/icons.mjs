@@ -32,7 +32,7 @@ export const ICONS = {
   ...from("devicon", `istio cilium backstage harbor containerd keycloak kyverno falco thanos kubeflow knative
     loki=grafanaloki jaeger=jaegertracing opentofu flux=fluxcd`),
   // Plain glyphs from Lucide, drawn in the colour of the role.
-  ...from("lucide", `activity archive bell bot box boxes circle-check circle-question-mark circle-x clock cloud
+  ...from("lucide", `activity app-window archive bell bot box boxes circle-check circle-question-mark circle-x clock cloud
     container cpu credit-card database file-text gauge git-branch git-pull-request globe gpu hard-drive key-round
     laptop list-ordered lock monitor network package refresh-cw route scale scroll-text search server shield-check
     siren terminal triangle-alert user users webhook workflow`),
@@ -55,6 +55,7 @@ export const ROLES = ["client", "control", "workload", "data", "queue", "network
 // Phrases that hold a word of a later table but mean something else.
 const PHRASES = compile(`
 client    terminal          ^kubectl; ^git push
+client    app-window        client request; writers; readers
 control   refresh-cw        =operators; external secrets operator; sealed secrets controller; node-repair; applicationset controller
 network   istio             istio sidecar
 observe   activity          node-exporter; kube-state-metrics; metrics-server; dcgm exporter; cadvisor
@@ -72,6 +73,7 @@ workload  bot               model server; inferenceservice; vllm
 workload  container         log sidecar; sidecar; init container; catalog container
 deliver   workflow          CI Job; CI job; ci runner; ci scan; ci build
 workload  pod               catalog replica
+workload  ds                =node agent
 network   gauge             rate limit
 `);
 
@@ -90,16 +92,17 @@ network   svc               Service
 network   ing               Ingress
 network   route             HTTPRoute; GatewayClass
 data      pvc               persistentVolumeClaim; pvc
+data      archive           VolumeSnapshot; VolumeSnapshotContent
 data      pv                PersistentVolume; pv
 data      sc                StorageClass
 infra     cm                ConfigMap
-security  secret            Secret; ExternalSecret; SealedSecret
+security  secret            Secret
 security  sa                ServiceAccount; SA
 security  rb                RoleBinding; ClusterRoleBinding
 security  role              ClusterRole; RBAC
 control   quota             ResourceQuota
 control   limits            LimitRange
-control   crd               CustomResourceDefinition; crd; CompositeResourceDefinition
+control   crd               CustomResourceDefinition; crd; CompositeResourceDefinition; ExternalSecret; SealedSecret
 control   vpa               VPA
 control   hpa               HPA; HorizontalPodAutoscaler
 infra     ns                Namespace; namespace
@@ -110,7 +113,7 @@ const PRODUCTS = compile(`
 control   api               kube-apiserver; apiserver; api server; kubernetes api; k8s api
 control   sched             kube-scheduler; default-scheduler
 control   c-c-m             cloud-controller-manager
-control   c-m               kube-controller-manager
+control   c-m               kube-controller-manager; controller manager; ctrl-mgr
 control   kubelet           kubelet
 network   k-proxy           kube-proxy
 observe   bell              alertmanager
@@ -177,16 +180,17 @@ client    laptop            laptop
 workload  monitor           storefront; frontend
 workload  search            =search; search service
 workload  box               =catalog; =orders; payments-worker; payments-gateway; =recommendations; recommendations api; =events; =payments; webhook-receiver; orders-service; outbox-publisher; reviews-api; catalog-blue; catalog-green; catalog canary; payments-webhook-receiver
-control   refresh-cw        operator; controller; ctrl; reconciler; reconcile; ctrl-mgr; controller manager; karpenter; keda; kueue; kuberay; autoscaler; descheduler; informer; kured
+control   refresh-cw        operator; controller; ctrl; reconciler; reconcile; karpenter; keda; kueue; kuberay; autoscaler; descheduler; informer; kured
 control   etcd              etcd
 control   sched             scheduler
 control   control-plane     control plane; control-plane
 network   scale             load balancer; lb; vip
 network   route             gateway; nat; conntrack; proxy; transit gateway
 network   globe             dns; coredns; kube-dns; cdn; internet
-client    user              user; you; people; person; customer; client; caller; browser; shopper; developer; dev; engineer; attacker; admin; administrator; reader; writer; moderator; human; approver; reviewer; auditor; responder; team
+client    user              user; you; people; person; customer; browser; shopper; developer; dev; engineer; attacker; admin; administrator; reader; moderator; human; approver; reviewer; auditor; responder; team
+client    app-window        client; caller; writer
 network   network           cni; vpc; vnet; subnet; eni; nic; eth0; network; macvlan
-data      vol               volume; emptyDir; hostPath; volumesnapshot
+data      vol               volume; emptyDir; hostPath
 infra     container         container runtime; runc; container
 infra     gpu               gpu; device plugin; nvidia; nvidia.com/gpu
 infra     node              node
@@ -208,6 +212,7 @@ deliver   git-pull-request  pull request; pr
 deliver   git-branch        git; gitops; gitea; repository; repo
 deliver   archive           registry; ecr; mlflow
 deliver   package           image; chart; sbom; artifact; bundle
+infra     cloud             =cloud
 deliver   workflow          ci; pipeline; build; runner
 workload  bot               predictor; engine; llm
 data      database          database; db; tsdb; =store; object store; object storage; bucket; tempo
@@ -247,14 +252,14 @@ const ACTION = new RegExp(`^(?:${`abort accumulate ack add admit align allow ans
   bump charge check checks choose claim clean cleanup code config consolidate convert copy create cut day decide declare
   decode default defaults delete diagnose drain drop edit enforce escape evaluate evict exit fail fetch fill first fix flip for
   forecast forward generate get graceful hold if inject install installs keep kill lead limit load measure merge
-  move need observe on once only open pause pick place plan pop post-flight pre-flight promote provision pull(?!.request) push put
+  move need no observe on once only open pause pick place plan pop post-flight pre-flight promote provision pull(?!.request) push put
   raise rank read rebuild record recover refuse refused reject remove render repair request resolve restart restore
   retry return revoke right-size roll rollback rotate run scan scope score select send set shadow sign start starts stay steal
   stop submit swap sync taint take terminate test then train uncordon unpack update upgrade validate verify wait weight when
   widen wire write yes`.split(/\s+/).join("|")}|build the|per node|threat model|declarative api)(?![\\w-])`, "i");
 const NUMBER = /^(?:\d+[.)]\s*|step \w+\s*[:.-]\s*|(?:and|or|goal):\s*|L\d+\s+|\d+\s+(?=[a-z])|plane \d\w?\s*[-:]\s*)/i;
 // The words that name the thing end here.
-const STOP = /[(:,;/→⇒=]|\s[-—+&]\s|->|\s(?:on|in|at|for|with|from|to|by|of|per|that|then|and|or|via|using|is|are|stand-in|asks?|calls?|picks?|places?|mounts?|creates?|scales?|holds?|gets?|sees?|runs?|starts?|joins?|goes|stays?|fires?|opens?|passes|ends|reads?|writes?|verifies|checks?|adds\S*|deletes?|deleted|created|admitted|rejected|evicted|recorded|removed|before|after|within|as|when|if)(?=\s)/i;
+const STOP = /[(:,;/→⇒=]|\s(?:--|[-—+&])\s|->|\s(?:on|in|at|for|with|from|to|by|of|per|that|then|and|or|via|using|is|are|stand-in|asks?|calls?|picks?|places?|mounts?|creates?|scales?|holds?|gets?|sees?|runs?|starts?|joins?|goes|stays?|fires?|opens?|passes|ends|reads?|writes?|verifies|checks?|adds\S*|deletes?|deleted|created|admitted|rejected|evicted|recorded|removed|before|after|within|as|when|if)(?=\s)/i;
 
 /** The words that name the thing: "catalog Pods" of "catalog Pods :8080". */
 export function headPhrase(title) {
@@ -263,12 +268,16 @@ export function headPhrase(title) {
   return (cut > 0 ? bare.slice(0, cut) : bare).trim();
 }
 
+const CLOUDS = [/\b(?:AWS|EKS|Route53)\b/, /\b(?:GCP|GKE|Google)\b/, /\b(?:Azure|AKS|AGIC)\b/];
+const POD = KINDS.find((r) => r.icon === "pod");
+const CLOUD = WORDS.find((r) => r.icon === "cloud");
+
 /** { icon, role } for a box. icon is null when nothing fits. */
 export function pick(lines, shape, override) {
   const title = lines[0] ?? "";
   if (override !== undefined) {
-    const rule = RULES.find((r) => r.icon === override);
-    return { icon: override === "none" ? null : override, role: rule?.role ?? pick(lines, shape).role };
+    if (override === "none") return { icon: null, role: "plain" };
+    return { icon: override, role: RULES.find((r) => r.icon === override)?.role ?? pick(lines, shape).role };
   }
   if (shape === "diamond" || shape === "question") return { icon: "circle-question-mark", role: "ask" };
   const bare = title.replace(NUMBER, "");
@@ -278,13 +287,29 @@ export function pick(lines, shape, override) {
     return { icon: "crd", role: "control" };
   }
   let rule = null;
-  if (!ACTION.test(bare) && !/^[(/]/.test(bare)) rule = find(RULES, headPhrase(title));
+  if (!ACTION.test(bare) && !/^[(/]/.test(bare)) {
+    const head = headPhrase(title);
+    rule = /\bPods?$/.test(head) ? POD : find(RULES, head);
+    // "container runtime (containerd)": the product says more than the word.
+    if (WORDS.includes(rule) && rule.role !== "control") {
+      const product = (/\(([^)]+)\)$/.exec(title)?.[1] ?? lines[1] ?? "").replace(/^\(|\)$/g, "");
+      rule = PRODUCTS.find((r) => r.only(product)) ?? rule;
+    }
+    // A logo of one cloud would be wrong for a box that names two.
+    if (CLOUDS.filter((cloud) => cloud.test(title)).length > 1) rule = find(WORDS, title) ?? CLOUD;
+    // "storefront, catalog, orders" is none of the three.
+    const list = bare.replace(/\s*\(.*/, "").split(/,\s+|\s+and\s+/).map((item) => find(RULES, headPhrase(item)));
+    const icons = new Set(list.map((r) => r?.icon)).size;
+    if (list.length > 2 && list.every(Boolean) && list[0].role !== "client" &&
+      (icons > 2 || (icons > 1 && list.every((r) => r.role === "workload")))) rule = { ...list[0], icon: "boxes" };
+  }
   // A short title such as "Submit PyTorchJob", then a second line that is only
   // a product name, such as "(containerd)".
   if (!rule && title.split(/\s+/).length <= 6) rule = find(PRODUCTS, bare.split(/\s+/).slice(0, 3).join(" "));
   if (!rule && lines[1]) rule = PRODUCTS.find((r) => r.only(lines[1].replace(/^\(|\)$/g, "")));
   if (rule) return { icon: rule.icon, role: rule.role };
-  if (shape === "cylinder") return { icon: "database", role: "data" };
+  // The shape says that something is stored; "NodeRepair" is a custom kind.
+  if (shape === "cylinder") return /^(?:[A-Z][a-z]+){2,}$/.test(bare) ? { icon: "crd", role: "control" } : { icon: "database", role: "data" };
   return { icon: null, role: "plain" };
 }
 

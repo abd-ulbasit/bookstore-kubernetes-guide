@@ -231,10 +231,10 @@ flowchart LR
     end
 
     subgraph sign["CI: SBOM + sign"]
-      syft["syft <IMAGE> -o cyclonedx-json<br/>-> sbom.cdx.json"]
+      syft["syft #lt;IMAGE#gt; -o cyclonedx-json<br/>-> sbom.cdx.json"]
       gha_oidc["GitHub mints OIDC token<br/>for this workflow run"]
       fulcio["Fulcio signs short-lived cert<br/>(~10 min validity)<br/>cert identity = workflow"]
-      cosign_sign["cosign sign --recursive<br/><IMAGE>@<DIGEST>"]
+      cosign_sign["cosign sign --recursive<br/>#lt;IMAGE#gt;@#lt;DIGEST#gt;"]
       cosign_attest["cosign attest --type cyclonedx<br/>--predicate sbom.cdx.json"]
       rekor["Rekor transparency log<br/>(append-only, public)"]
     end
@@ -254,7 +254,7 @@ flowchart LR
     fulcio --> cosign_sign --> rekor
     cosign_attest --> rekor
 
-    rekor -. "signature published" .-> api
+    rekor -. "checked at admission" .-> kyv
     api --> kyv --> verify
     verify -- "yes (Enforce)" --> admit
     verify -- "no (Enforce)" --> reject

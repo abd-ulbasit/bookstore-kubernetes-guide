@@ -68,6 +68,14 @@ const boxesOf = (root) => [...root.querySelectorAll("g.n, g.s > g.note")].map((g
   return { g, x: cx - r, y: cy - r, w: 2 * r, h: 2 * r, r };
 });
 const words = (s) => s.match(/[\p{L}\p{N}]+/gu) ?? [];
+/** The points of a line. Its corners are the control points of the curves. */
+const pointsOf = (line) => line.getAttribute("d").match(/-?[\d.]+,-?[\d.]+/g).map((s) => s.split(",").map(Number));
+/** A label of the source as it should be drawn: without tags and Markdown marks. */
+const asDrawn = (label) => label.replace(/<\/?(?:b|i|u|em|strong|code|small|sub|sup)>/gi, "")
+  .replace(/(?<![\w/*])\*\*([^*]+)\*\*(?![\w/*])/g, "$1").replace(/`/g, "").replace(/\[([^\][]+)\]\([^()\s]+\)/g, "$1")
+  .replace(/#(\d+);/g, (_, code) => String.fromCodePoint(code)).replace(/&nbsp;|#nbsp;/g, " ")
+  .replace(/[#&]lt;/g, "<").replace(/[#&]gt;/g, ">").replace(/[#&]quot;/g, '"').replace(/&rarr;/g, "→").replace(/[#&]amp;/g, "&");
+const dense = (s) => s.replace(/\s+/g, "");
 const all = (check) => {
   const wrong = drawings.flatMap((d) => check(d).map((message) => `${d.at}: ${message}`));
   assert.deepEqual(wrong, []);
@@ -142,15 +150,24 @@ describe("the diagrams of the guide", () => {
     return wrong;
   }));
 
-  test("every word of every label is in the picture", () => all(({ root, model, text }) => {
-    const there = new Set([...root.querySelectorAll("text")].flatMap((t) => words(t.textContent)));
+  test("no line runs through the title of a group", () => all(({ root }) => {
+    const lines = [...root.querySelectorAll("path.e")].map(pointsOf);
+    return [...root.querySelectorAll("g.gt")].filter((g) => !g.closest(".f")).flatMap((g) => [...g.children]).filter((text) => {
+      const t = extent(text);
+      return lines.some((p) => p.slice(1).some(([x, y], i) => overlap(t, { x: Math.min(x, p[i][0]), y: Math.min(y, p[i][1]),
+        w: Math.abs(x - p[i][0]), h: Math.abs(y - p[i][1]) }, 0)));
+    }).map((text) => `a line runs through "${text.textContent}"`);
+  }));
+
+  test("every label is in the picture, to the last sign", () => all(({ root, model, text }) => {
+    const there = dense([...root.querySelectorAll("text")].map((t) => t.textContent).join(""));
     const parts = [...(model.nodes ?? []), ...(model.edges ?? []), ...(model.actors ?? []), ...(model.events ?? []),
                    ...(model.parts ?? []).map((p) => ({ lines: [p.name] }))];
     // Once from the parsed diagram, once straight from the quoted text of the source.
     const quoted = text.split("\n").filter((l) => !l.trim().startsWith("%%"))
-      .flatMap((l) => [...l.matchAll(/"([^"]+)"/g)].map((m) => m[1].replace(/<[^<>]*>|\]\([^)]*\)|#?&?\w+;/g, " ")));
-    return [...parts.flatMap((p) => p.lines ?? []), ...quoted].flatMap(words)
-      .filter((word) => !there.has(word)).map((word) => `"${word}" is missing`);
+      .flatMap((l) => [...l.matchAll(/"([^"]+)"/g)].flatMap((m) => m[1].split(/<br\s*\/?>/i).map(asDrawn)));
+    return [...parts.flatMap((p) => p.lines ?? []), ...quoted]
+      .filter((line) => !there.includes(dense(line))).map((line) => `"${line}" is missing`);
   }));
 
   test("every arrow has a line that starts and ends at its boxes", () => all(({ root, model }) => {
@@ -169,8 +186,9 @@ describe("the diagrams of the guide", () => {
       return x > b.x - 9 && x < b.x + b.w + 9 && y > b.y - 9 && y < b.y + b.h + 9;
     };
     return model.edges.flatMap((e, i) => {
-      const p = lines[i].getAttribute("d").match(/-?[\d.]+,-?[\d.]+/g).map((s) => s.split(",").map(Number));
-      return near(e.from, p[0]) && near(e.to, p.at(-1)) ? [] : [`the line from ${e.from} to ${e.to} misses a box`];
+      const p = pointsOf(lines[i]);
+      const tip = e.head === "arrow" ? pointsOf(lines[i].nextElementSibling)[1] : p.at(-1);
+      return near(e.from, p[0]) && near(e.to, p.at(-1)) && near(e.to, tip) ? [] : [`the line from ${e.from} to ${e.to} misses a box`];
     });
   }));
 

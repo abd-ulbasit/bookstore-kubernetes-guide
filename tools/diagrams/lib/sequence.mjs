@@ -1,5 +1,6 @@
 // Sequence diagrams: who says what to whom, in order from top to bottom.
 
+import { pick } from "./icons.mjs";
 import { FITS, SIZE, balance, width, widest } from "./text.mjs";
 import { badge, box, edge, head, measure, n, rect, svg, text } from "./svg.mjs";
 
@@ -17,7 +18,7 @@ export function arrangeSequence(model) {
 function place(model, size) {
   const actors = model.actors.map((a) => {
     const actor = measure({ id: a.id, lines: a.lines, shape: a.person ? "stadium" : "squareRect" },
-      { override: model.icons[a.id] === "note" ? undefined : model.icons[a.id] ?? (a.person ? "user" : undefined),
+      { override: model.icons[a.id] === "note" ? undefined : model.icons[a.id] ?? (a.person && pick(a.lines).role !== "client" ? "user" : undefined),
         icon: 28, maxTitle: size.name, maxDetail: size.name });
     return actor;
   });
@@ -80,7 +81,7 @@ function place(model, size) {
     const words = (lines) => lines.flatMap((l) => balance(l, 420, SIZE.detail));
     if (event.type === "open") {
       const lines = words(event.lines);
-      open.push({ y, from: 1e9, to: -1e9, parts: [{ y: y + 7, name: event.name, lines }] });
+      open.push({ y, from: 1e9, to: -1e9, parts: [{ y: y + 7, name: event.name === "rect" ? "" : event.name, lines }] });
       y += 20 + Math.max(1, lines.length) * LINE + 6;
     } else if (event.type === "next") {
       const lines = words(event.lines);

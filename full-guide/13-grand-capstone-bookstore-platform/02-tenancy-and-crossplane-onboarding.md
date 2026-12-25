@@ -205,6 +205,8 @@ flowchart TB
     func -.-> iam
     note["The cloud-resource step is COMMENTED in the source Composition.<br/>Uncomment + install the matching provider; the rest unchanged."]
     func -.-> note
+    %% order: rq lr rb np lq
+    %% order: cnpg s3 iam
 ```
 
 ### Diagram B: tenant resource matrix (ASCII)

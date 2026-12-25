@@ -169,6 +169,15 @@ flowchart TB
 
     note["On us-east failure: DNS health check removes us-east;<br/>an operator sets spec.replica.primary on one standby (eu-west in the drill);<br/>payments-worker re-deploys in the new writer region.<br/>Failover target: &lt;10 min for writers, &lt;5 min for readers."]
     us_pg -.-> note
+    %% order: us_pg eu_gw
+    %% order: us_pg ap_gw
+    %% order: us_gw us_sf us_ord us_ev us_pg
+    %% order: us_gw us_cat us_pgw us_rec us_pg
+    %% order: us_gw us_pw us_pg
+    %% order: eu_gw eu_sf eu_ord eu_ev eu_pg
+    %% order: eu_gw eu_cat eu_pgw eu_rec eu_pg
+    %% order: ap_gw ap_sf ap_ord ap_ev ap_pg
+    %% order: ap_gw ap_cat ap_pgw ap_rec ap_pg
 ```
 
 ### Diagram B: workload activity matrix (ASCII)

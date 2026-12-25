@@ -95,6 +95,7 @@ sequenceDiagram
     participant CD as CoreDNS Pods -- kube-dns Service
     participant API as kube-apiserver -- watches Services/EndpointSlices
 
+    Note over CD,API: CoreDNS watches Services and EndpointSlices here
     Note over APP,RC: app dials postgres -- 0 dots, below ndots 5
     APP->>RC: getaddrinfo postgres
     RC->>CD: query postgres.bookstore.svc.cluster.local -- search 1

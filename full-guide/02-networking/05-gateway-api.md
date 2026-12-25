@@ -108,6 +108,10 @@ flowchart TB
     hr --> so
     hr --> ss
     rg -.->|"would authorize a cross-ns backendRef"| hr
+    %% order: gw hr rg
+    %% icon: sc svc
+    %% icon: so svc
+    %% icon: ss svc
 ```
 
 ### Persona separation (ASCII)

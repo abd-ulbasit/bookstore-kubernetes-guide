@@ -153,7 +153,6 @@ flowchart TB
       wq["work-queue<br/>(rate-limited, dedup'd keys)"]
       rec["Reconcile():<br/>observe → diff spec vs world → act → write .status<br/>(level-triggered, idempotent)"]
       inf --> wq --> rec
-      rec -->|"act: create/heal"| world
       rec -->|"observe + write status"| cr
       cr -->|"watch event → enqueue key"| inf
     end
@@ -164,8 +163,10 @@ flowchart TB
       pvc[("per-instance PVCs")]
     end
 
+    rec -->|"act: create/heal"| world
     levels["Operator Capability Levels<br/>L1 Install -> L2 Upgrades -> L3 Lifecycle (failover/backup)<br/>-> L4 Insights (metrics) -> L5 Autopilot<br/>('use a MATURE operator' = high level)"]
     op -.-> levels
+    %% icon: levels none
 ```
 
 ### Diagram B: StatefulSet vs Operator decision (ASCII)

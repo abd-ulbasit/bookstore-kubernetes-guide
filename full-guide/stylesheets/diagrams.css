@@ -6,7 +6,8 @@
  * for light and once for dark, so one drawing serves both.
  *
  * Contrast, checked by tools/diagrams/test/colours.test.mjs:
- *   Text is at least 4.5:1 on what it sits on. Lines, arrow heads, the frames
+ *   Text is at least 4.5:1 on what it sits on, also in the steps that a walk
+ *   through a sequence has passed. Lines, arrow heads, the frames
  *   of groups, role bars and glyphs are at least 3:1. The thin outline and the
  *   shadow of a card are decoration: its text and place say what it is.
  * ============================================================================ */
@@ -133,12 +134,15 @@
 .dg .k { fill: var(--dg-accent); }
 .dg .count { fill: var(--dg-on-accent); }
 
-/* While walking through a sequence, what comes later is faint. The margin
+/* While walking through a sequence, what comes later is faint, and the step
+ * that is on has a heavier line and a ring around its number. The margin
  * keeps the step that is scrolled to clear of the site's header. */
 .dg .s { scroll-margin: 4rem 1rem; }
 .dg .dg-walk .s { opacity: .13; }
-.dg .dg-walk .s.on { opacity: .75; }
+.dg .dg-walk .s.on { opacity: .95; }
 .dg .dg-walk .s.now { opacity: 1; }
+.dg .dg-walk .now .e, .dg .dg-walk .now .note > .c { stroke-width: 2.8; }
+.dg .dg-walk .now .badge { stroke: var(--dg-accent); stroke-width: 6; stroke-opacity: .35; }
 .dg .dg-dot { fill: var(--dg-accent); }
 
 /* 3. The frame around it ---------------------------------------------------- */

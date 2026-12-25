@@ -21,6 +21,11 @@ const see = async (source) => {
   return { ...result, root: xml.parseFromString(result.svg, "image/svg+xml").documentElement };
 };
 const box = (root, title) => [...root.querySelectorAll("g.n")].find((g) => g.textContent.startsWith(title));
+const place = (root, title) => {
+  const c = box(root, title).querySelector(".c");
+  return Object.fromEntries(["x", "y", "width", "height"].map((name) => [name, Number(c.getAttribute(name))]));
+};
+const lines = (element) => [...element.querySelectorAll("text")].map((t) => t.textContent);
 const icon = (g) => g.querySelector("image")?.getAttribute("href") ?? (g.querySelector(".glyph") ? "glyph" : null);
 
 describe("fences", () => {
@@ -72,6 +77,31 @@ describe("icons", () => {
     assert.equal(of("something else", "with a Pod and a Secret in it"), null);
   });
 
+  test("the kind of thing, not a word in its name", () => {
+    const of = (title, shape = "rect") => pick(title.split("|"), shape).icon;
+    assert.equal(of("ctrl-mgr (standby)"), "c-m");
+    assert.equal(of("Container runtime (containerd)"), "containerd");
+    assert.equal(of("ExternalSecret db-credentials"), "crd", "not a Secret");
+    assert.equal(of("Job Pod"), "pod", "not a Job");
+    assert.equal(of("node agent"), "ds", "not a Node");
+    assert.equal(of("VolumeSnapshot"), "archive");
+    assert.equal(of("NodeRepair", "cylinder"), "crd", "not a database");
+    assert.equal(of("sessions", "cylinder"), "database");
+    assert.equal(of("no queue: send under the lock"), null);
+  });
+
+  test("a person only for people", () => {
+    const of = (title) => pick([title], "rect").icon;
+    for (const person of ["User", "you", "platform-team operator", "Browser"]) assert.equal(of(person), "user", person);
+    for (const program of ["gRPC client", "Client request", "writers", "Client"]) assert.equal(of(program), "app-window", program);
+  });
+
+  test("a list of different things gets no icon of one of them", () => {
+    const of = (title) => pick([title], "rect").icon;
+    assert.equal(of("storefront, catalog, orders, payments-worker"), "boxes");
+    assert.equal(of("AWS LB Controller / GKE / AGIC"), "refresh-cw", "three clouds, no logo of one");
+  });
+
   test("the author can set an icon, take it away, or ask for a note", async () => {
     const source = flow('a["kube-apiserver"] --> b["something"]');
     const before = (await see(source)).root;
@@ -91,7 +121,93 @@ describe("icons", () => {
   });
 });
 
+describe("text", () => {
+  const drawn = async (label) => lines((await see(flow(`a["${label}"]`))).root).join(" ");
+
+  test("signs that Markdown and Mermaid know are kept when they are only signs", async () => {
+    assert.equal(await drawn("paths: app/catalog/**"), "paths: app/catalog/**");
+    assert.equal(await drawn("kubectl exec pod -- sh"), "kubectl exec pod -- sh");
+    assert.equal(await drawn("a **bold** word"), "a bold word");
+    assert.equal(await drawn("syft #lt;IMAGE#gt;"), "syft <IMAGE>");
+    assert.equal(await drawn("Gateway 51-<br/>(data)"), "Gateway 51- (data)");
+  });
+
+  test("a word in < > that Mermaid would drop is an error", async () => {
+    await assert.rejects(draw(flow('a["syft <IMAGE> -o json"]')), /"<IMAGE>" is read as an HTML tag and gets lost; write #lt;IMAGE#gt;/);
+    await assert.rejects(draw(flow("a -->|to <HOST>| b")), /"<HOST>"/);
+    const { root } = await see("sequenceDiagram\n A->>B: GET /v2/<name>/manifests");
+    assert.ok(lines(root).join("").includes("/v2/<name>/manifests"), "a sequence keeps it");
+  });
+
+  test("a command keeps its own line, an arrow stays with the word after it", async () => {
+    const { root } = await see(flow('a["x"] --> note["no shell in it, so not exec sh<br/>kubectl debug --profile=restricted"]', 'a --> b["RoleBinding<br/>-> bookstore-platform-tenant-administrators"]'));
+    assert.ok(lines(box(root, "no shell")).includes("kubectl debug --profile=restricted"));
+    assert.ok(!lines(box(root, "RoleBinding")).includes("->"));
+  });
+
+  test("the items of a list start under each other", async () => {
+    const { root } = await see(flow('a["It makes:<br/>- one policy<br/>- auth/kubernetes/role/with-a-very-long-name"]'));
+    assert.deepEqual(lines(root), ["It makes:", "- one policy", "- auth/kubernetes/role/with-a-very-long-name"]);
+    assert.equal(root.querySelectorAll("[text-anchor=middle]").length, 0);
+    assert.equal(new Set([...root.querySelectorAll("text")].map((t) => t.getAttribute("x"))).size, 1);
+  });
+});
+
 describe("drawings", () => {
+  test("three lines with the same words say them once, two keep their own", async () => {
+    const said = async (...links) => lines((await see(flow(...links))).root).filter((t) => t === "all pass").length;
+    assert.equal(await said("a & b & c -->|all pass| d"), 1);
+    assert.equal(await said("d -->|all pass| a & b & c"), 1);
+    assert.equal(await said("a & b -->|all pass| d"), 2);
+    assert.equal(await said("q{ok?} -->|all pass| a & b & c"), 3);
+    const { root } = await see(flow("a & b & c -.->|all pass| d"));
+    assert.equal(root.querySelectorAll("path.dash[stroke-dashoffset]").length, 3, "the dashes of the shared part are in step");
+  });
+
+  test("%% order: puts one box before another, also against an arrow", async () => {
+    const source = flow('a["First"] --> b["Second"]');
+    const plain = (await see(source)).root;
+    assert.ok(place(plain, "First").x < place(plain, "Second").x);
+    const turned = (await see(`${source}\n%% order: b a`)).root;
+    assert.ok(place(turned, "First").x > place(turned, "Second").x);
+    const [start, end] = turned.querySelector("path.e").getAttribute("d").match(/-?[\d.]+(?=,)/g).map(Number);
+    assert.ok(start > end, "the arrow still runs from the first to the second");
+    const free = (await see(flow('a["First"]', 'b["Second"]', "%% order: b a"))).root;
+    assert.ok(place(free, "First").x > place(free, "Second").x);
+    assert.equal(free.querySelectorAll("path.e").length, 0, "and it draws no line of its own");
+  });
+
+  test("%% beside: puts two boxes side by side", async () => {
+    const source = flow('a["First"] --> b["Second"]', "b --> c");
+    const { root } = await see(`${source}\n%% beside: a b`);
+    const [a, b] = [place(root, "First"), place(root, "Second")];
+    assert.ok(a.x < b.x + b.width && b.x < a.x + a.width, "in one column");
+    assert.equal(root.querySelectorAll("path.e").length, 2);
+  });
+
+  test("such a comment about nothing is an error", async () => {
+    await assert.rejects(draw(flow("a --> b", "%% order: a c")), /"%% order:" names the box "c"/);
+    await assert.rejects(draw(flow("a --> b", "%% beside: a c")), /"%% beside:" names the box "c"/);
+    await assert.rejects(draw(flow("a --> b --> c", "%% beside: a c")), /needs a line between a and c/);
+    await assert.rejects(draw("sequenceDiagram\n A->>B: x\n %% order: A B"), /is for flowcharts and state diagrams/);
+  });
+
+  test("a box that asks is a question, whatever its shape", async () => {
+    const { root } = await see(flow('a{{"Day-30 gate<br/>Could I do it?"}} -->|yes| b["go on"]', "a -->|no| c", 'd{"What changed?"} --> e["Only the tag?"] --> f["Step 1: Check<br/>is it real?"]'));
+    const asks = (title) => box(root, title).classList.contains("r-ask");
+    assert.deepEqual(["Day-30 gate", "go on", "What changed?", "Only the tag?", "Step 1"].map(asks), [true, false, true, true, false]);
+  });
+
+  test("the title of a group makes way for the lines", async () => {
+    const { root } = await see(["flowchart TB", 'a --> b & c', 'subgraph g["The namespace of the team"]', "b", "c", "end"].join("\n"));
+    const patch = root.querySelector(".gt").previousElementSibling;
+    const [x, w] = ["x", "width"].map((name) => Number(patch.getAttribute(name)));
+    for (const line of root.querySelectorAll("path.e")) {
+      const [lx, ly] = line.getAttribute("d").match(/-?[\d.]+,-?[\d.]+/g).at(-1).split(",").map(Number);
+      assert.ok(lx < x || lx > x + w || ly < Number(patch.getAttribute("y")), `the line at ${lx}`);
+    }
+  });
+
   test("a long group title is wrapped, not cut", async () => {
     const title = "A group with a title that is very much longer than the one small box that is inside it";
     const { root } = await see(flow(`subgraph g["${title}"]`, "a", "end"));
@@ -128,6 +244,12 @@ describe("drawings", () => {
     const { root } = await see("sequenceDiagram\n A->>B: one\n Note over A: two\n B-->>A: three");
     assert.deepEqual([...root.querySelectorAll(".s")].map((s) => [...s.querySelectorAll("text:not(.count)")].map((t) => t.textContent).join(" ")),
       ["one", "two", "three"]);
+  });
+
+  test("a coloured part of a sequence is a frame without its colour", async () => {
+    const { root, text } = await see("sequenceDiagram\n rect rgb(191, 223, 255)\n A->>B: one\n end");
+    assert.equal(root.querySelectorAll(".f").length, 1);
+    assert.ok(![...lines(root), ...text].some((t) => /rgb|rect/.test(t)));
   });
 
   test("text from a source cannot become markup", async () => {

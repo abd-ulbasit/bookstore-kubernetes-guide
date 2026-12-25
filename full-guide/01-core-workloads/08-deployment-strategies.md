@@ -116,6 +116,10 @@ flowchart LR
     end
     before -->|"patch Service selector<br/>blue → green (atomic)"| after
     after -.->|"problem? flip back green → blue"| before
+    %% icon: b1 deploy
+    %% icon: g1 deploy
+    %% icon: b2 deploy
+    %% icon: g2 deploy
 ```
 
 ### Canary weight ramp (Mermaid)

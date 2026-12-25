@@ -189,8 +189,8 @@ flowchart TB
     istiod --> wp
     sf -->|"plaintext leaves Pod"| zta
     zta -->|"L7 (weighted canary)"| wp
-    wp -->|"mTLS (HBONE) SVID-authenticated"| ztb
-    ztb -->|"plaintext into Pod"| cat
+    wp -->|"mTLS (HBONE) SVID-authenticated"| zta
+    zta -->|"plaintext into Pod"| cat
     cat -->|"intercepted by node-local ztunnel"| zta
     zta -->|"mTLS (HBONE) SVID-authenticated"| ztb
     ztb -->|"plaintext into Pod"| pg

@@ -2,6 +2,7 @@
 // here draws. jsdom stands in for the browser that Mermaid expects.
 
 import { JSDOM } from "jsdom";
+import { rejoin } from "./text.mjs";
 
 const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
 for (const key of ["window", "document", "Element", "HTMLElement", "SVGElement", "Node", "DOMParser", "navigator"]) {
@@ -13,18 +14,21 @@ mermaid.initialize({ startOnLoad: false, securityLevel: "loose", htmlLabels: tru
 
 const ENTITIES = { quot: '"', amp: "&", lt: "<", gt: ">", nbsp: " ", apos: "'" };
 
+/** The tags that a label may have. They are taken out: the look is not the author's. */
+const TAG = /<\/?(?:b|i|em|strong|code|small|sub|sup|u|span)(?:\s[^<>]*)?>/gi;
+
 /** One label as clean lines of text: tags, Markdown marks and entities gone. */
 export function labelLines(label) {
   return String(label ?? "")
     .split(/<br\s*\/?>|\n/i)
     .map((line) => line
       .replace(/ﬂ°°(\d+)¶ß/g, "#$1;").replace(/ﬂ°(\w+)¶ß/g, "#$1;") // Mermaid's own coding of #35; and #quot;
-      .replace(/<\/?(?:b|i|em|strong|code|small|sub|sup|u|span)(?:\s[^>]*)?>/gi, "")
-      .replace(/\*\*|`/g, "")
+      .replace(TAG, "")
+      .replace(/(?<![\w/*])\*\*([^\s*](?:[^*]*[^\s*])?)\*\*(?![\w/*])/g, "$1") // bold, not the glob app/**
+      .replace(/`/g, "")
       .replace(/\[([^\][]+)\]\([^()\s]+\)/g, "$1") // a Markdown link keeps its words
       .replace(/#(\d+);|&#(\d+);/g, (_, a, b) => String.fromCodePoint(Number(a ?? b)))
       .replace(/[#&](quot|amp|lt|gt|nbsp|apos);/g, (_, name) => ENTITIES[name])
-      .replace(/\s+--\s+/g, ", ")
       .replace(/\s+/g, " ")
       .trim())
     .filter(Boolean);
@@ -35,6 +39,14 @@ export function iconOverrides(text) {
   const out = {};
   for (const [, id, name] of text.matchAll(/^[ \t]*%%[ \t]*icon:[ \t]*(\S+)[ \t]+(\S+)[ \t]*$/gm)) out[id] = name;
   return out;
+}
+
+/** `%% order: a b c` and `%% beside: a b c` lines, as pairs of neighbours. */
+export function pairs(text, name) {
+  return [...text.matchAll(new RegExp(`^[ \\t]*%%[ \\t]*${name}:[ \\t]*(\\S.*?)[ \\t]*$`, "gm"))].flatMap(([, ids]) => {
+    const list = ids.split(/\s+/);
+    return list.slice(1).map((id, i) => [list[i], id]);
+  });
 }
 
 /** A title that was broken in mid-sentence to fit a box, made whole again. */
@@ -48,7 +60,7 @@ export function wholeTitle(lines, question) {
     const asks = question && !title.includes("?") && /^[a-z]/.test(next) &&
       (next.endsWith("?") ? words > 1 || title.includes("/") : words > 2 && out.some((l) => l.includes("?")));
     if (!open && !goesOn && !asks) break;
-    out.splice(0, 2, /\S\/$|\w-$/.test(title) ? title + next : `${title} ${next}`);
+    out.splice(0, 2, /\S\/$/.test(title) || (/\w-$/.test(title) && /^\w/.test(next)) ? title + next : `${title} ${next}`);
   }
   return out;
 }
@@ -66,6 +78,14 @@ function flow(db, state) {
   const within = (parent) => groups.filter((g) => (g.parentId ?? null) === parent).flatMap((g) => [g, ...within(g.id)]);
   const nodes = [...within(null), ...data.nodes.filter((n) => !n.isGroup)];
   const known = new Set(groups.map((g) => g.id));
+  // A box that asks and has two or more answers is a question, whatever its shape.
+  const answers = (id) => edges.filter((e) => e.start === id && e.label).map((e) => labelLines(e.label).join(" "));
+  // So is a box that holds only a question and follows on another question.
+  const isQuestion = (n) => n?.shape === "diamond" || n?.shape === "question";
+  const follows = (n) => edges.some((e) => e.start === n.id) && edges.some((e) => e.end === n.id && isQuestion(data.nodes.find((m) => m.id === e.start)));
+  const asks = (n) => isQuestion(n) || (answers(n.id).length > 1 &&
+    (labelLines(n.label).some((l) => l.endsWith("?")) || ["yes", "no"].every((a) => answers(n.id).some((b) => b.toLowerCase().startsWith(a))))) ||
+    (/^[^:.?]+\?$/.test(rejoin(labelLines(n.label)).join("|")) && follows(n));
   return {
     kind: "flow",
     state,
@@ -73,8 +93,8 @@ function flow(db, state) {
     nodes: nodes.map((n) => ({
       id: n.id,
       // The start and the end of a state diagram have a name of Mermaid's, not a label.
-      lines: /^state(Start|End)$/.test(n.shape) ? [] : wholeTitle(labelLines(Array.isArray(n.description) ? [n.label, ...n.description].join("\n") : n.label), n.shape === "diamond"),
-      shape: n.shape,
+      lines: /^state(Start|End)$/.test(n.shape) ? [] : wholeTitle(labelLines(Array.isArray(n.description) ? [n.label, ...n.description].join("\n") : n.label), asks(n)),
+      shape: asks(n) ? "diamond" : n.shape,
       parent: known.has(n.parentId) ? n.parentId : null,
       group: Boolean(n.isGroup),
       dashed: /stroke-dasharray/.test(style(n)),
@@ -109,7 +129,8 @@ function sequence(db, text) {
   for (const m of db.getMessages()) {
     const lines = labelLines(typeof m.message === "string" ? m.message : m.message?.text);
     if (m.type === T.NOTE) events.push({ type: "note", from: m.from, to: m.to ?? m.from, place: ["left", "right", "over"][m.placement] ?? "over", lines });
-    else if (m.type in OPEN) events.push({ type: "open", name: OPEN[m.type], lines });
+    // The words after `rect` are a colour, which is not the author's here.
+    else if (m.type in OPEN) events.push({ type: "open", name: OPEN[m.type], lines: OPEN[m.type] === "rect" ? [] : lines });
     else if (NEXT.includes(m.type)) events.push({ type: "next", lines });
     else if (CLOSE.includes(m.type)) events.push({ type: "close" });
     else if (LINE.includes(m.type)) {
@@ -135,7 +156,11 @@ function sequence(db, text) {
 export async function parse(text) {
   if (text.includes("\\n")) throw new Error("a literal \\n in the text; use <br/> for a line break");
   const { type, db } = await mermaid.mermaidAPI.getDiagramFromText(text);
-  const common = { icons: iconOverrides(text), accTitle: db.getAccTitle?.() || "" };
+  // Here Mermaid reads <IMAGE> as an HTML tag and drops it without a word. In
+  // the other kinds it is text.
+  const lost = /^(?:flowchart|state)/.test(type) && /(?<!<)<\/?[A-Za-z][^<>\n]*>/.exec(text.replace(TAG, "").replace(/<br\s*\/?>/gi, " "));
+  if (lost) throw new Error(`"${lost[0]}" is read as an HTML tag and gets lost; write #lt;${lost[0].slice(1, -1)}#gt;`);
+  const common = { icons: iconOverrides(text), order: pairs(text, "order"), beside: pairs(text, "beside"), accTitle: db.getAccTitle?.() || "" };
   if (/^flowchart/.test(type)) return { ...flow(db, false), ...common };
   if (/^state/.test(type)) return { ...flow(db, true), ...common };
   if (type === "sequence") return { ...sequence(db, text), ...common };
