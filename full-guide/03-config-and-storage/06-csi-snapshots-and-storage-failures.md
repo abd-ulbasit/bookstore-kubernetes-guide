@@ -3534,7 +3534,7 @@ from the repository root, tells you which points of the lab are done and which
 are not yet. It reads the state the script left, not each step's output. Delete
 the cluster when you are done: `kind delete cluster --name p03-06-csi`.
 
-The script deletes the cluster when the run ends. Its exit trap starts a
+Without `LAB_KEEP`, the script deletes the cluster when the run ends. Its exit trap starts a
 stopped worker first, so a run that stopped in the middle of step 17 still
 deletes cleanly. The command is:
 
