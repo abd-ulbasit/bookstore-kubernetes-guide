@@ -58,7 +58,7 @@ Essentials closes sections and shortens long blocks. Nothing is deleted.**
   page at 1440 px goes from about 34,300 px to about 19,700 px.
 * **Good:** one text to correct. Addresses, anchors and the search index's
   records stay, apart from the two endings in titles.
-* **Good:** the other three chapters have no switch and are not changed.
+* **Good:** the other three chapters have no switch and nothing on them closes.
 * **Bad:** every new chapter needs an entry, and a renamed heading needs its
   id changed in the data. The checker says which.
 * **Bad:** someone has to judge what a first reading needs, and the checker

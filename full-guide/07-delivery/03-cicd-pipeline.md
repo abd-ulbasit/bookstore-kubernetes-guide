@@ -789,9 +789,9 @@ builds at its pinned version.
 
 ```sh
 pip install -q pre-commit==4.7.0
-rm -rf /tmp/bookstore
-cp -R examples/bookstore /tmp/bookstore && rm -rf /tmp/bookstore/ci/fixtures   # stands in for your repo
-(cd /tmp/bookstore && git init -q && git add -A && pre-commit run --all-files)
+P0703_DIR=$(mktemp -d)                  # its copy stands in for your repo
+cp -R examples/bookstore "$P0703_DIR/bookstore" && rm -rf "${P0703_DIR:?}/bookstore/ci/fixtures"
+(cd "$P0703_DIR/bookstore" && git init -q && git add -A && pre-commit run --all-files)
 ```
 
 <!-- gate: output -->
@@ -807,10 +807,10 @@ run time so this page holds no token. The hook fails, and installed as a
 commit hook it would stop the commit:
 
 ```sh
-(cd /tmp/bookstore \
+(cd "${P0703_DIR:?}/bookstore" \
   && printf 'GITHUB_TOKEN=ghp_%s\n' "$(printf 'NOTAREALTOKEN%.0s' 1 2 3)" > .env \
   && git add .env && pre-commit run gitleaks)
-rm -rf /tmp/bookstore
+rm -rf "${P0703_DIR:?}"; unset P0703_DIR
 ```
 
 <!-- gate: output -->

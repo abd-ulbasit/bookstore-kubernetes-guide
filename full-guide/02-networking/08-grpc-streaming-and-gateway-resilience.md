@@ -3416,8 +3416,8 @@ spec:
    run it.
 
 3. **Streams (steps 9 and 13).** In step 9 the route timeout cut a stream after
-   14 of 20 events, and in step 13 the `sse-bye` server stopped one after 6 of
-   30. Why does a transport signal not tell the client whether the stream
+   14 of 20 events, and in step 13 the `sse-bye` server stopped one after 6
+   of 30. Why does a transport signal not tell the client whether the stream
    finished, and which event does?
 
    *Answer:* The transport signal depends on the client and on how the body

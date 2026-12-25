@@ -61,7 +61,7 @@ and Part 16's labs L2 to L4 and Part 17's labs G1 to G8 have not run. The
 same subjects are taught from documentation or on simulators in
 [10.11](full-guide/10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md),
 [10.12](full-guide/10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md)
-and Part 12 (12.11 to 12.25). Their pages say what has been run so far.
+and Part 12 (12.11 to 12.27). Their pages say what has been run so far.
 
 ## Try the hands-on, zero setup
 
