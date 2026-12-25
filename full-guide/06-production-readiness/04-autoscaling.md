@@ -337,9 +337,9 @@ a request that waits for approval:
 for n in $(kubectl get nodes -o name | sed 's|node/||'); do
   docker exec "$n" sh -c 'cp /var/lib/kubelet/config.yaml /var/lib/kubelet/config.yaml.orig && echo "serverTLSBootstrap: true" >> /var/lib/kubelet/config.yaml && systemctl restart kubelet && grep serverTLSBootstrap /var/lib/kubelet/config.yaml'
 done
-until kubectl get csr | grep -q kubelet-serving; do sleep 2; done
+until kubectl get csr --field-selector spec.signerName=kubernetes.io/kubelet-serving -o name | grep -q .; do sleep 2; done
 sleep 10   # one request for each node
-kubectl get csr
+kubectl get csr --field-selector spec.signerName=kubernetes.io/kubelet-serving
 ```
 
 <!-- gate: output -->
@@ -362,12 +362,12 @@ node it names, and the names and addresses inside the request must be that
 node's own. The loop prints both for every request, and the approval follows:
 
 ```sh
-for c in $(kubectl get csr -o name); do
+for c in $(kubectl get csr --field-selector spec.signerName=kubernetes.io/kubelet-serving -o name); do
   u=$(kubectl get "$c" -o jsonpath='{.spec.username}')
   s=$(kubectl get "$c" -o jsonpath='{.spec.request}' | base64 -d | openssl req -noout -text | grep -A1 'Alternative Name' | tail -1 | sed 's/^ *//')
   echo "${c#*/} $u $s"
 done
-kubectl certificate approve $(kubectl get csr -o name)
+kubectl certificate approve $(kubectl get csr --field-selector spec.signerName=kubernetes.io/kubelet-serving -o name)
 ```
 
 <!-- gate: output -->
@@ -435,7 +435,7 @@ yourself, when you are done with this chapter:
 
 ```sh
 for n in $(kubectl get nodes -o name | sed 's|node/||'); do
-  docker exec "$n" sh -c 'if [ -f /var/lib/kubelet/config.yaml.orig ]; then mv /var/lib/kubelet/config.yaml.orig /var/lib/kubelet/config.yaml && systemctl restart kubelet; fi'
+  docker exec "$n" sh -c 'if [ -f /var/lib/kubelet/config.yaml.orig ]; then mv /var/lib/kubelet/config.yaml.orig /var/lib/kubelet/config.yaml && rm -f /var/lib/kubelet/pki/kubelet-server-* && systemctl restart kubelet; fi'
 done
 ```
 
