@@ -326,7 +326,7 @@ export LOST LOST_ID VIA
 run <<'CMD'
 echo "losing $LOST ($LOST_ID): container and data directory gone"
 docker rm -f "$LOST" >/dev/null
-rm -rf "$work/data/$LOST"
+rm -rf "${work:?}/data/${LOST:?}"
 etcdctl member list -w table
 etcdctl endpoint health -w table --command-timeout=3s
 CMD
@@ -430,7 +430,7 @@ OLD_CLUSTER=$(EP=https://p11-08-etcd1:2379 etcdctl endpoint status -w fields | g
 export OLD_CLUSTER
 run <<'CMD'
 docker rm -f p11-08-etcd1 p11-08-etcd2 p11-08-etcd3 >/dev/null
-rm -rf "$work/data"/p11-08-etcd*/etcd
+rm -rf "${work:?}/data"/p11-08-etcd*/etcd
 ls "$work/data"/p11-08-etcd1
 CMD
 TOKEN=p11-08-token-2

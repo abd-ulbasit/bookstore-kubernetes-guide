@@ -424,9 +424,9 @@ session creates the two scoped keys that the workloads use. The master key
 goes in a 0600 curl config file, so it stays out of the process list:
 
 ```sh
-WORK="$(mktemp -d)"
-chmod 700 "$WORK"
-AUTH_CONF="$WORK/master.conf"
+P1305_WORK="$(mktemp -d)"
+chmod 700 "$P1305_WORK"
+AUTH_CONF="$P1305_WORK/master.conf"
 (umask 077; printf 'header = "Authorization: Bearer %s"\n' \
   "$(kubectl -n bookstore-platform-search get secret meilisearch-master-key -o jsonpath='{.data.master-key}' | base64 -d)" > "$AUTH_CONF")
 
@@ -449,7 +449,7 @@ SEARCH_KEY="$(curl -s -K "$AUTH_CONF" -X POST http://localhost:7700/keys \
   -d '{"description":"books-v2 search service: search books-* only","actions":["search"],"indexes":["books-*"],"expiresAt":"2027-06-30T00:00:00Z"}' | jq -r .key)"
 
 # The search key is the one the service and step 6 use. Keep it in a 0600 file.
-SEARCH_AUTH="$WORK/search.conf"
+SEARCH_AUTH="$P1305_WORK/search.conf"
 (umask 077; printf 'header = "Authorization: Bearer %s"\n' "$SEARCH_KEY" > "$SEARCH_AUTH")
 ```
 
@@ -467,13 +467,13 @@ Run them against the Vault that
 installs.*
 
 ```sh
-printf '%s' "$SINK_KEY" > "$WORK/sink-key"
-printf '%s' "$SEARCH_KEY" > "$WORK/search-key"
-vault kv patch kv/bookstore-platform/meilisearch sink_key=@"$WORK/sink-key"
+printf '%s' "$SINK_KEY" > "$P1305_WORK/sink-key"
+printf '%s' "$SEARCH_KEY" > "$P1305_WORK/search-key"
+vault kv patch kv/bookstore-platform/meilisearch sink_key=@"$P1305_WORK/sink-key"
 vault kv put -mount=secret bookstore-platform/acme-books/meilisearch \
-  search_key=@"$WORK/search-key"
+  search_key=@"$P1305_WORK/search-key"
 unset SINK_KEY SEARCH_KEY
-rm -rf "$WORK"
+rm -rf "${P1305_WORK:-}"
 ```
 
 Write `master_key` the same way before the first ExternalSecret syncs: generate

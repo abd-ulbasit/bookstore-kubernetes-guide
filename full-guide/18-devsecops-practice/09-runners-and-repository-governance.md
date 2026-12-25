@@ -2489,9 +2489,11 @@ The commands below run from the lab's working directory, the one that holds
 Point GnuPG at a scratch home first, so that the lab's keys never enter your
 own keyring and `gpg --list-keys` lists only them. The path is under `/tmp`
 because GnuPG puts its sockets in this directory and they need a short path.
+`P1809_GPGDIR` remembers the directory this lab made, so that the cleanup
+removes that one and never a keyring of yours.
 
 ```bash
-export GNUPGHOME=$(mktemp -d /tmp/p1809gpg.XXXXXX) && chmod 700 "$GNUPGHOME"
+P1809_GPGDIR=$(mktemp -d /tmp/p1809gpg.XXXXXX) && export GNUPGHOME="$P1809_GPGDIR" && chmod 700 "$P1809_GPGDIR"
 ```
 
 #### Step 20: two keys, one trusted and one not
@@ -3285,11 +3287,16 @@ ClusterRoles left from the two charts: 0
 ```
 
 Last, stop the agent that GnuPG started and remove the scratch keyring from
-step 20, which holds the two throwaway keys:
+step 20, which holds the two throwaway keys. Both commands name
+`P1809_GPGDIR`, not `GNUPGHOME`: in a shell that did not run the start of
+Part 3 it is empty, nothing is removed, and your own keyring stays.
 
 ```bash
-gpgconf --kill gpg-agent
-rm -rf "$GNUPGHOME"
+if [ -n "${P1809_GPGDIR:-}" ]; then
+  gpgconf --homedir "$P1809_GPGDIR" --kill gpg-agent
+  rm -rf "$P1809_GPGDIR"
+  unset GNUPGHOME P1809_GPGDIR
+fi
 ```
 
 The run ends with the lab's own summary, `## lab complete: every check

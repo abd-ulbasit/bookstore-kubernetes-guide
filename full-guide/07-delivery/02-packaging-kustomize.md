@@ -875,8 +875,9 @@ pulls. Run the steps from `full-guide/`, in bash, because step 9f reads
 inside a block does not carry over to the next block. In one interactive
 shell, run each block as `( ... )`, or `cd` back to `full-guide/` after step
 9a and after step 9h. The commands stay the same. Set `work` to a new empty
-directory that nothing else uses, for example `work=$(mktemp -d)`, because
-step 9i empties it, and put `$work/bin` on your `PATH`
+directory that nothing else uses and mark it, with
+`work=$(mktemp -d) && touch "$work/.p07-02-scratch"`, because step 9i empties
+it and does nothing without the mark. Then put `$work/bin` on your `PATH`
 (`export PATH="$work/bin:$PATH"`). The transcript shows the directory as
 `<work>`. The two downloads are Linux amd64 builds and step 9i reads `/proc`,
 so run the steps on a Linux amd64 machine, or pick the matching release files
@@ -1764,7 +1765,8 @@ not support natively.
 
 The footprint lines read `/proc`, so they run on Linux only. A Mac has no
 `/proc`. The last command deletes everything under `$work`, which is why
-that directory must be one you made for this, and counts what is left.
+that directory must be one you made for this, and counts what is left. It runs
+only if the directory holds the mark from the start of this recording.
 The memory command passes `check=True`, so a failed `kubectl` stops it
 instead of printing a number. The transcript runs the footprint lines and
 the cleanup command as two runs, and the block marks the join with `# ...`.
@@ -1773,7 +1775,7 @@ the cleanup command as two runs, and the block marks the join with `# ...`.
 python3 -I -c 'import resource, subprocess; subprocess.run(["kubectl", "kustomize", "examples/bookstore/kustomize/overlays/prod"], stdout=subprocess.DEVNULL, check=True); print("peak resident memory of kubectl kustomize (prod overlay):", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "KiB")'
 grep -E 'MemTotal|MemAvailable' /proc/meminfo
 cat /proc/pressure/memory
-find "$work" -mindepth 1 -delete && echo "files left in the scratch directory: $(find "$work" -mindepth 1 | wc -l)"
+[ -f "$work/.p07-02-scratch" ] && find "$work" -mindepth 1 -delete && echo "files left in the scratch directory: $(find "$work" -mindepth 1 | wc -l)"
 ```
 
 <!-- gate: output -->

@@ -448,7 +448,7 @@ numeric user.
 
 ```sh
 REPO=/path/to/your/clone
-work=$(mktemp -d) && cd "$work"
+P0002_WORK=$(mktemp -d) && cd "$P0002_WORK"
 mkdir df
 cp -R "$REPO/full-guide/examples/bookstore/app/catalog" catalog
 ```
@@ -1540,7 +1540,7 @@ directory:
 ```sh
 kill "$SRV_PID"
 docker image ls -q --filter 'reference=p00-02-hyg/*' | sort -u | xargs -r docker image rm -f > /dev/null
-cd / && rm -rf "$work"
+cd / && rm -rf "${P0002_WORK:-}"
 ```
 
 This removes only the images tagged `p00-02-hyg/`. The base images that the
