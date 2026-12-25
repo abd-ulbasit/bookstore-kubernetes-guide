@@ -86,7 +86,7 @@ reader-test: ## Test the numbers of the start page and Appendices E and G, the s
 	$(PY) -m unittest discover -s tools/reader/test
 
 .PHONY: reader-test-site
-reader-test-site: $(READER_INSTALL) ## Test ./site: 152 search questions in Node, menu and meanings in Chrome (after make build).
+reader-test-site: $(READER_INSTALL) ## Test ./site: 157 search questions in Node, menu and meanings in Chrome (after make build).
 	$(NODE) --test --test-concurrency=1 tools/reader/test/*.test.mjs
 
 .PHONY: clean
