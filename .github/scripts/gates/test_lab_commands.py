@@ -266,6 +266,30 @@ class AClusterOfAnotherSize(WithFolder):
         self.assertEqual([other.id for other, _ in lab.to_remove(small, [small], [small, large])], ["02.01"])
 
 
+class AClusterWithOtherPorts(WithFolder):
+    """Four nodes each: the capstone publishes two node ports and 06.05 does not."""
+
+    def answers(self, listed):
+        def run(args, **_):
+            out = listed if args[0] == "docker" else "a\nb\nc\nd\n"
+            return subprocess.CompletedProcess(args, 0, out, "")
+        return mock.patch.object(lab, "run", side_effect=run)
+
+    PUBLISHED = "6443/tcp -> 127.0.0.1:5000\n30080/tcp -> 0.0.0.0:80\n30443/tcp -> 0.0.0.0:443\n"
+
+    def test_the_ports_of_a_config_are_read(self):
+        self.assertEqual(lab.load("09.01").ports, {"30080", "30443"})
+        self.assertEqual(lab.load("06.05").ports, set())
+
+    def test_each_refuses_the_cluster_of_the_other(self):
+        with self.answers("6443/tcp -> 127.0.0.1:5000\n"):
+            lab.same_size(lab.load("06.05"))
+            self.assertStops("of no lab(.|\n)*needs 30080, 30443(.|\n)*kind delete cluster", lab.same_size, lab.load("09.01"))
+        with self.answers(self.PUBLISHED):
+            lab.same_size(lab.load("09.01"))
+            self.assertStops("needs a cluster without them", lab.same_size, lab.load("06.05"))
+
+
 class TheProofComparesTheCluster(unittest.TestCase):
     def test_only_objects_that_someone_applied_count(self):
         self.assertEqual(lab_proof.rows("""
