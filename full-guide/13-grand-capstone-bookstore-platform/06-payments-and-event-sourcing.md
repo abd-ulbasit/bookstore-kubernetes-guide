@@ -225,7 +225,7 @@ namespace, the Strimzi CRDs (which are cluster-wide) and its client image.
 
 Set `DB_DSN` yourself before this step. It is the connection string of your
 database, at an address your machine can reach, for a role that may create
-tables. The script ends with `GRANT` lines for the roles `outbox` and
+tables. The SQL file ends with `GRANT` lines for the roles `outbox` and
 `payments_worker`, so both must exist first. The `outbox-publisher-db` Secret
 of step 4 is for the publisher, which may only read and mark outbox rows.
 
