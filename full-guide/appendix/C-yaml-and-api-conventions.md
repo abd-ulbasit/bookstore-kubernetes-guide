@@ -330,8 +330,10 @@ kubectl get deploy catalog -o yaml --show-managed-fields     # inspect ownership
 ### alpha / beta / stable and the deprecation/removal policy
 
 - **API maturity:** `v1alpha1` (off by default, may change/disappear, no
-  guarantees), `v1beta1` (on by default, may still change, deprecation notice
-  before removal), `v1` / stable / **GA** (long-term support).
+  guarantees), `v1beta1` (may still change, deprecation notice before removal;
+  a beta API that is new since Kubernetes 1.24 is off by default, older ones
+  stayed on, and [19.07](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md#which-api-versions-the-new-server-still-serves)
+  turns one on), `v1` / stable / **GA** (long-term support).
 - **The deprecation policy** (the part that bites in upgrades): a **GA** API
   version is supported for a defined window and **removed only after a
   deprecation period**; beta APIs likewise get notice. Removed examples you must
