@@ -210,11 +210,6 @@ html.es-short .md-typeset .es-switch [data-es-view="essentials"] {
   }
 }
 
-/* The questions of a self-test keep their numbers (view.py, numbering). */
-.es-short .md-typeset ol[data-es-from] {
-  counter-reset: list-item var(--es-from);
-}
-
 /* 6. Meanings (reader.css has the look of a marked term). -------------------- */
 
 .md-typeset a.es-meaning:not([href]) {
