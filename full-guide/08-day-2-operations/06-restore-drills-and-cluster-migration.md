@@ -242,6 +242,10 @@ The rebuild runs in the order the diagram shows, and each step has a reason:
 
 ## Hands-on: a restore drill on two kind clusters
 
+**Run it with its script.** The blocks below show what
+[labs/08-06.sh](../examples/security-lab/labs/08-06.sh) runs, so do not paste
+them as they stand.
+
 This lab runs the restore drill with real tools. It builds two kind
 clusters, a source and a destination, one after the other, and one object
 store outside both that each of them can reach. The source cluster takes a

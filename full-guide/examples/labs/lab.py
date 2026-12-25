@@ -29,6 +29,7 @@ import secrets
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -185,6 +186,11 @@ class Lab:
     def ports(self) -> set[str]:
         """The node ports that the lab's kind config publishes on your machine."""
         return set(re.findall(r"containerPort:[ \t]*(\d+)", self.config_text))
+
+    @property
+    def host_ports(self) -> list[str]:
+        """The ports of your machine that the lab's kind config takes."""
+        return re.findall(r"hostPort:[ \t]*(\d+)", self.config_text)
 
     @property
     def images(self) -> list[str]:
@@ -484,11 +490,14 @@ def start(chapter_id: str) -> int:
     progress = Progress(f"lab-start-{lab.id}")
 
     fresh = lab.cluster not in kind_clusters()
-    if not fresh and lab.options.get("fresh"):
+    if fresh:
+        ports_free(lab)
+    elif lab.options.get("fresh"):
         with only(lab.cluster) as env:
             guard(lab.cluster, env, {load(i).cluster for i in lab_ids()})
             used = in_use(env)
         if used:
+            ports_free(lab)
             print(f"This lab needs a new cluster, and {lab.cluster} has been used ({', '.join(used)}). "
                   "It is made again, and everything in it goes.")
             progress.do(f"delete the kind cluster {lab.cluster}", ["kind", "delete", "cluster", "--name", lab.cluster])
@@ -542,6 +551,29 @@ def start(chapter_id: str) -> int:
     if lab.checks:
         print(f"Then check your work: make lab-check CH={lab.id}")
     return 0
+
+
+def ports_free(lab: Lab) -> None:
+    """Stop before anything is deleted or created if something else answers on a port that the new cluster takes.
+
+    A cluster of the lab's own name does not count: it goes first, and its ports with it.
+    """
+    if not lab.host_ports:
+        return
+    listed = run(["docker", "port", f"{lab.cluster}-control-plane"]).stdout
+    own = set(re.findall(r":(\d+)$", listed, re.M))
+    busy = [port for port in lab.host_ports if port not in own and answers(int(port))]
+    if busy:
+        raise Stop(f"Something on your machine already uses port {' and port '.join(busy)}, and the cluster of chapter "
+                   f"{lab.id} needs it. Nothing was changed.\nTo find a container that has it: "
+                   f"docker ps --filter publish={busy[0]}\nTo find another program: "
+                   f"sudo lsof -nP -iTCP:{busy[0]} -sTCP:LISTEN\nStop it, then run: make lab-start CH={lab.id}")
+
+
+def answers(port: int) -> bool:
+    with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), timeout=2):
+        return True
+    return False
 
 
 def same_size(lab: Lab) -> None:

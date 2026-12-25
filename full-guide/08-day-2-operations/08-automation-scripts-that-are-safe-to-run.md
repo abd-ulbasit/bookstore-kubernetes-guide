@@ -150,6 +150,10 @@ Moto serves its API inside the test process, so nothing reaches an account.
 
 ## Hands-on: scripts that are safe to run
 
+**Run it with its script.** The blocks below show what
+[labs/08-08.sh](../examples/security-lab/labs/08-08.sh) runs, so do not paste
+them as they stand.
+
 This section runs the scripts from the chapter and checks each one before you
 trust it. One lab script runs it all, in two parts.
 

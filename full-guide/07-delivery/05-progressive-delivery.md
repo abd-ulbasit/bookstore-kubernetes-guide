@@ -1118,6 +1118,10 @@ kubectl get clusterrole,clusterrolebinding | grep -c argo-rollouts
 
 ### 5. Moving a service that is not on Kubernetes yet
 
+**Run it with its script.** The blocks of section 5 show what
+[labs/07-05-migrate.sh](../examples/security-lab/labs/07-05-migrate.sh) runs,
+so do not paste them as they stand.
+
 **Tier A (kind).** Run this only against a cluster and a Docker host you own.
 
 The strangler pattern moves a service out of an old system a piece at a time:

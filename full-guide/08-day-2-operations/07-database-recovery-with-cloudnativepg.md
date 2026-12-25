@@ -237,6 +237,11 @@ a second Cluster, and you decide which of the two to keep.
 
 ## Hands-on with the Bookstore
 
+**Run it with its script.** The blocks below show what
+[labs/08-07.sh](../examples/security-lab/labs/08-07.sh) runs, so do not paste
+them as they stand. Two other scripts run steps 13b to 13k and 16c to 16i, and
+those steps name them.
+
 This section builds a two-instance CloudNativePG database on a kind cluster,
 backs it up, restores it, breaks it in two ways and upgrades it. The lab script
 is [`labs/08-07.sh`][link-01]. It makes its own kind cluster and runs every

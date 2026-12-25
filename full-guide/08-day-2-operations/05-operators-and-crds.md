@@ -859,6 +859,10 @@ Cluster is gone, as above.
 
 ### 10. Delete an owner three ways
 
+**Run it with its script.** The blocks of steps 10 to 12 show what
+[labs/08-05-deletion.sh](../examples/security-lab/labs/08-05-deletion.sh) runs,
+so do not paste them as they stand.
+
 Transcript steps 12a to 12d. Steps 10 to 12 need a cluster you own, `kubectl`
 and `jq`. They install no operator, run no workload and pull no image, so a
 fresh kind cluster is enough, including the one from step 0.

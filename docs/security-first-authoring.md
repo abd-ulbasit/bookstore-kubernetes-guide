@@ -243,8 +243,8 @@ to 07.03 for the control itself and does not re-teach it.
 
 **Script labs.** When a shell block calls a function that only the chapter's
 lab script defines, the chapter carries the sentence "Run it with its script."
-or defines the function. `test_script_helpers.py` checks this outside Parts 07
-to 09, 16 and 17.
+or defines the function. `test_script_helpers.py` checks this outside Parts 16
+and 17.
 
 ## 8. Gate commands
 

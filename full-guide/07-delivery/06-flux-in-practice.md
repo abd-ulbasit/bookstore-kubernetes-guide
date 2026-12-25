@@ -225,6 +225,10 @@ run as the namespace's `default` account.
 
 ## Hands-on: Flux on one kind node
 
+**Run it with its script.** The blocks below show what
+[labs/07-06.sh](../examples/security-lab/labs/07-06.sh) runs, so do not paste
+them as they stand.
+
 This section runs Flux on a kind cluster with one node. Flux pulls a
 manifest set from a registry, verifies its signature and applies it. It then
 installs a chart, decrypts a Secret from Git, commits an image bump, sends and

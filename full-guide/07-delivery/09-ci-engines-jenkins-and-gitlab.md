@@ -383,6 +383,11 @@ volume or a bucket.
 
 ## Hands-on with the Bookstore
 
+**Run it with its script.** The blocks below show what
+[labs/07-09.sh](../examples/security-lab/labs/07-09.sh) and
+[labs/07-09-gitlab.sh](../examples/security-lab/labs/07-09-gitlab.sh) run, so
+do not paste them as they stand.
+
 The lab has three parts. Part A runs a Jenkins controller with its build
 agents on a kind cluster. The controller is installed from its Helm chart and
 configured as code, so no step needs the web interface, and a pipeline builds
