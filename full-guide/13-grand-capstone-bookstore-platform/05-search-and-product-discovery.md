@@ -594,20 +594,21 @@ curl -s -K "$SEARCH_AUTH" "http://localhost:7700/indexes/books-acme-books/search
 [13-05-debezium.sh](../examples/security-lab/labs/13-05-debezium.sh)
 ran PostgreSQL 16, one Kafka 4.4.0 broker and one Debezium 3.8.0 Connect worker
 as containers on a GitHub-hosted runner
-([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51750904025),
+([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51766792769),
 [transcript](../examples/security-lab/evidence/13-05.txt)).
 It used this chapter's topic rename and unwrap transforms, and it did not run
 Strimzi, the Meilisearch sink or the manifest above, which pins Debezium 2.6.2.
-It names the Connect image by tag, not by digest: quay.io rebuilds
-`3.8.0.Final` nearly every night and lets the older digest expire, so a pin made one
-day no longer pulled the next. The transcript prints the digest that ran.
+The worker is the one in the Kafka image, with Debezium's PostgreSQL plugin
+from Maven Central, checked by its SHA-512. Debezium's own image cannot be
+pinned for long: quay.io rebuilds its tag `3.8.0.Final` nearly every night and
+lets the older digests expire, so a pin made one day no longer pulled the next.
 The inserted row arrived in `books.cdc`, shown here as headers, key and value:
 
 <!-- gate: output -->
 
 ```text
 books connector=RUNNING task=RUNNING
-__debezium.context.connectorLogicalName:books,__debezium.context.taskId:0,__debezium.context.connectorName:postgresql,__debezium.context.runId:01a2ac34-a4e3-7e49-a75b-3f6370670a0a {"id":"k8s-in-action"}  {"id":"k8s-in-action","title":"Kubernetes in Action","author":"Marko Luksa","price":"49.99","tenant_id":"acme-books"}
+__debezium.context.connectorLogicalName:books,__debezium.context.taskId:0,__debezium.context.connectorName:postgresql,__debezium.context.runId:01a2aca5-9685-713e-ae93-3149a2c39557 {"id":"k8s-in-action"}  {"id":"k8s-in-action","title":"Kubernetes in Action","author":"Marko Luksa","price":"49.99","tenant_id":"acme-books"}
 books_pub|pgoutput|t
 ```
 
