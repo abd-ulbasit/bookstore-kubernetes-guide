@@ -439,6 +439,8 @@ spec:
   restartPolicy: Never
 ```
 
+Save it as `borrow.yaml`; step 13 applies it again.
+
 Pod creation checks the `create` verb on Pods. It does not ask whether the
 caller may act as the ServiceAccount named in the spec, and the catalog
 identity does not need to hold any extra right for that. So the create
@@ -977,6 +979,15 @@ RBAC allows. The server-side dry run of an apply is refused at its first read,
 because `apply` reads the object before it creates it, and this identity cannot
 read Pods. The last dry run is a create as an administrator. RBAC allows it,
 so admission runs and refuses the `hostPath` mount.
+
+```sh
+kubectl -n p05-capstone exec p05-capstone-foothold -- sh -c 'curl -sS --connect-timeout 5 --max-time 8 --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt -H "Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" -o /dev/null -w "API from the foothold: HTTP %{http_code}, curl exit %{exitcode}\n" https://kubernetes.default.svc/api/v1/namespaces/p05-capstone/pods; true'
+kubectl auth can-i create pods --as=system:serviceaccount:p05-capstone:catalog-sa -n p05-capstone
+kubectl auth can-i get secrets --as=system:serviceaccount:p05-capstone:catalog-sa -n p05-capstone
+kubectl auth can-i get configmap/catalog-config --as=system:serviceaccount:p05-capstone:catalog-sa -n p05-capstone
+kubectl apply -f borrow.yaml --dry-run=server --as=system:serviceaccount:p05-capstone:catalog-sa 2>&1 | cut -c1-200
+kubectl create -f borrow.yaml --dry-run=server 2>&1 | cut -c1-400
+```
 
 <!-- gate: output -->
 

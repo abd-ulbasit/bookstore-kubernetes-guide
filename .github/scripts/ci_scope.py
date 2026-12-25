@@ -117,6 +117,8 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     (_B + r"app/(%s)/" % _SVC, _BOOKSTORE_LABS),
     # 04.03 builds no image, and its lab-start applies this one file.
     (_B + r"raw-manifests/35-priorityclasses\.yaml$", ("labs:04.03",)),
+    # 05.02 builds no image, and its walk applies the data tier's manifests.
+    (_B + r"raw-manifests/", ("labs:05.02",)),
     (_B + r"helm/", ("runtime:helm", "helm")),
     # catalog is the pipeline leg that also reads the overlays, the policy and,
     # for secrets, every commit.

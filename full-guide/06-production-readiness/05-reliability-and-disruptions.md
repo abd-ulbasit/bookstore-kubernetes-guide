@@ -532,7 +532,7 @@ orders-775657dddc-9ftct 1/1 Running lab-worker2
 storefront-67f7fbd969-mmw6x 1/1 Running lab-worker2
 ```
 
-Set `NODE` to the worker you chose. The lab drained the first one:
+The commands pick a worker that runs a catalog Pod and not `postgres-0`:
 
 ```sh
 PG=$(kubectl get pod postgres-0 -n bookstore -o jsonpath='{.spec.nodeName}')
@@ -660,6 +660,8 @@ waits with it. Watch `kubectl get pods -o wide` during your drain.
 **Check your work.** From the repository root, `make lab-check CH=06.05` tells
 you which points of this lab are done and which are not yet.
 It covers steps 1 to 4. The later steps are scripts with clusters of their own.
+For the drain it reads only that a node was cordoned and then uncordoned, not
+that Pods were evicted.
 
 ### 5. Connection draining recap (why the PDB alone isn't enough)
 

@@ -449,7 +449,8 @@ rest are set by the manifest and checked by review, as the table above says.
 
 **Check your work.** Before you delete the namespace, run
 `make lab-check CH=00.08` from the repository root. It tells you which points
-of this lab are done and which are not yet.
+of this lab are done and which are not yet. The refusal of step 4 leaves
+nothing behind, so no point reads it.
 
 Deleting the namespace removes the Pod and the ServiceAccount with it.
 

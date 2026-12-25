@@ -29,10 +29,15 @@ package-lock.json
 /full-guide/cap-*.txt
 # Chapter 05.08 keeps kubeconfigs with tokens here while its lab runs.
 /full-guide/work/
+# Chapter 05.00 writes a token, a CA and a kubeconfig here.
+/full-guide/token.txt
+/full-guide/ca.crt
+/full-guide/stolen.kubeconfig
 /full-guide/tls/
 /full-guide/span.json
 /full-guide/cloud-integration.json
 /full-guide/kps.yaml
+/full-guide/eviction.json
 
 # Python
 __pycache__/

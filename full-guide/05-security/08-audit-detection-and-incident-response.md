@@ -610,6 +610,8 @@ kind: ServiceAccount
 metadata:
   name: builder
   namespace: attack
+  annotations:
+    incident-response: rotated   # tells this account from the first one
 ```
 
 Then delete the old one and create it again:

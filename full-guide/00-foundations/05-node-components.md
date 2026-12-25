@@ -335,10 +335,10 @@ work* on it:
 
 ```sh
 # Which node did the scheduler put it on? (the kubelet there now owns it)
-kubectl get pod catalog -o wide
+kubectl get pod catalog -n bookstore -o wide
 
 # The kubelet's view, narrated: sandbox create, image pull, container start, probes
-kubectl describe pod catalog            # see the Events section, bottom
+kubectl describe pod catalog -n bookstore  # see the Events section, bottom
 
 # kind nodes ARE containers; exec onto the node to see the runtime directly
 docker exec -it bookstore-control-plane bash      # kind node container

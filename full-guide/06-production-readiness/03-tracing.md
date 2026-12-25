@@ -817,7 +817,9 @@ kubectl exec -n bookstore span-sender -- curl -sS --max-time 10 \
 
 The Collector accepted the span. Now make the same Pod look like the catalog
 service. This step is a deliberate failure: the policy admits only the three
-emitting services.
+emitting services. The Bookstore's egress rule for spans, in
+`60-networkpolicy.yaml`, selects only those three too, so this request is
+stopped before it leaves.
 
 ```sh
 kubectl label pod span-sender -n bookstore app=catalog --overwrite
