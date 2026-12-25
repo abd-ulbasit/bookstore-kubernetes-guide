@@ -896,8 +896,13 @@ change on every run, and `$LAB_PASSWORD` is the string `password`. `$DEX_CA`
 is the CA file from step 6a, `$TOKEN_URL` is Dex's token endpoint through the
 port-forward of step 6c, and `$OIDC_KC` is the kubeconfig that step 6d
 writes. The token variables hold ID tokens, and the chapter never prints
-them. The blocks of this section report what the script ran and are not
-meant to be typed; run `labs/05-06-oidc.sh` to repeat them.
+them.
+
+**Run it with its script.** The blocks in this section show what
+[labs/05-06-oidc.sh](../examples/security-lab/labs/05-06-oidc.sh) runs, so do
+not paste them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/05-06-oidc.sh`.
 
 The transcript numbers these steps 6a to 6i, because they follow its step 6,
 the kubectl check, which is section 5 here. The steps keep the transcript's

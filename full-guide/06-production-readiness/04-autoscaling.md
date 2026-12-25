@@ -1103,6 +1103,10 @@ done
 
 ### 5. Serve a Prometheus query to the HPA
 
+**Run it with its script.** The blocks in steps 5 to 9 show what
+[labs/06-04-metrics.sh](../examples/security-lab/labs/06-04-metrics.sh) runs,
+so do not paste them one by one.
+
 Step 2 left the Pods metric `http_requests_per_second` out of the applied
 HPA and showed it as a fragment. A Pods metric is answered by the custom
 metrics API, `custom.metrics.k8s.io`. metrics-server serves only resource

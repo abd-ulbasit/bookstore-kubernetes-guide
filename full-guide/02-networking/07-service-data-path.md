@@ -223,6 +223,13 @@ Other flows age out on their own timeouts.
 
 ## Hands-on: the Service data path on three clusters
 
+**Run it with its script.** The blocks below show what
+[labs/02-07.sh](../examples/security-lab/labs/02-07.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/02-07.sh`.
+It needs a Linux host and makes its own clusters.
+
 This section builds three kind clusters, one at a time. Each one differs in
 one setting: kube-proxy in iptables mode, kube-proxy in nftables mode, and no
 kube-proxy at all, with Cilium doing the Service work in its place. Each step

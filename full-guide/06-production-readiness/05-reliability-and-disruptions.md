@@ -685,6 +685,10 @@ capacity loss**, and in-flight requests get to finish first. See
 
 ### 6. A rolling update measured through the ingress
 
+**Run it with its script.** The blocks in steps 6 to 11 show what
+[labs/06-05-zero-downtime.sh](../examples/security-lab/labs/06-05-zero-downtime.sh)
+runs, so do not paste them one by one.
+
 Steps 0 to 5 measured budgets and drains, not requests. The next six steps
 put traffic through an ingress and count the failed requests while a
 Deployment rolls and while a node drains. The count is the result. They come
@@ -1424,6 +1428,10 @@ Sizing for scarcity, tied to these numbers:
   step 5u waits forever.
 
 ### 12. A budget sized by quorum, on three etcd members
+
+**Run it with its script.** The blocks in this step show what
+[labs/06-05-quorum.sh](../examples/security-lab/labs/06-05-quorum.sh) runs,
+so do not paste them one by one.
 
 A budget follows what the application needs to keep working. For etcd that
 is the quorum, `(n/2)+1` with integer division, so three members tolerate the

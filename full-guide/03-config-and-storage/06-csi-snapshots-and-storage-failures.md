@@ -229,6 +229,11 @@ cloned claims survive deleting their source, so this chapter does not say.
 
 ## Hands-on: CSI on a lab cluster, then its failures
 
+**Run it with its script.** The blocks below show what
+[labs/03-06.sh](../examples/security-lab/labs/03-06.sh) runs, with
+[labs/03-06-teach.sh](../examples/security-lab/labs/03-06-teach.sh) for the
+two subsections the lab header names, so do not paste them one by one.
+
 This section builds a CSI driver on a kind cluster, adds the snapshot API and
 its controller, and then runs the driver under the `restricted` level the rest
 of the guide uses. The first refusal is the point. The driver needs privileges

@@ -2374,9 +2374,9 @@ kubectl delete noprivileged no-privileged
 kubectl delete constrainttemplate noprivileged
 helm uninstall gatekeeper --namespace gatekeeper-system --wait --timeout 4m
 kubectl delete namespace gatekeeper-system --wait=true
-kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -iE 'gatekeeper' | xargs kubectl delete --ignore-not-found
-kubectl get crd -o name | grep -E 'gatekeeper\.sh' | xargs kubectl delete --wait=true
-kubectl get clusterrole,clusterrolebinding -o name | grep -iE 'gatekeeper' | xargs kubectl delete --ignore-not-found
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -iE 'gatekeeper' | xargs -r kubectl delete --ignore-not-found
+kubectl get crd -o name | grep -E 'gatekeeper\.sh' | xargs -r kubectl delete --wait=true
+kubectl get clusterrole,clusterrolebinding -o name | grep -iE 'gatekeeper' | xargs -r kubectl delete --ignore-not-found
 kubectl delete namespace kyverno-demo --wait=true
 kubectl get crd -o name | grep -cE 'kyverno\.io|wgpolicyk8s\.io|gatekeeper\.sh'
 kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -ciE 'kyverno|gatekeeper'

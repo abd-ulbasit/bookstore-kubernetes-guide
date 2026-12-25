@@ -182,6 +182,10 @@ flowchart LR
 
 ## Hands-on with the Bookstore
 
+**Run it with its script.** The blocks below show what
+[labs/05-03.sh](../examples/security-lab/labs/05-03.sh) runs, so do not paste
+them one by one.
+
 **Tier A: kind, and a lab registry on the same Docker host.** Run this lab only
 against a kind cluster you own. The script refuses any kubectl context that is
 not a kind cluster, and it creates and deletes only namespaces and containers
@@ -356,6 +360,11 @@ justifications a reviewer chooses from, and the status and justification
 values it allows.
 
 ### Step 7b: a `not_affected` statement, backed by a call-path check
+
+**Run it with its script.** The blocks in this step show what
+[labs/05-03-vex.sh](../examples/security-lab/labs/05-03-vex.sh) runs, so do
+not paste them one by one. From `full-guide/`:
+`bash examples/security-lab/labs/05-03-vex.sh`.
 
 The step above ran on the catalog image. This one runs on the catalog's Go
 module list, with Syft reading the source directory, so it has no operating

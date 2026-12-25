@@ -705,6 +705,10 @@ starts no Pod, so it does not need the `demo.yaml` of the first lab.
 
 ### Run it
 
+**Run it with its script.** The blocks below show what
+[labs/00-04-watch.sh](../examples/security-lab/labs/00-04-watch.sh) runs, so
+do not paste them one by one.
+
 > **Lab, tier A.** One kind node, no Pods. Run it only against a cluster you
 > own. From the repository root, run
 > [`labs/00-04-watch.sh`](../examples/security-lab/labs/00-04-watch.sh):

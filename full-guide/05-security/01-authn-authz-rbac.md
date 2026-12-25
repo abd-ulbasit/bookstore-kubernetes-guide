@@ -384,6 +384,10 @@ pass after step 2, which is where they are made.
 
 ## Lab: escalation paths, attack and harden
 
+**Run it with its script.** The blocks in this lab show what
+[labs/05-01.sh](../examples/security-lab/labs/05-01.sh) runs, so do not paste
+them one by one.
+
 **Tier A.** The lab is
 [`labs/05-01.sh`](../examples/security-lab/labs/05-01.sh). Run it only against a
 cluster you own. The transcript is
@@ -790,6 +794,13 @@ cluster-admin rights, or any audit record. Those belong to other chapters or
 are cited to upstream.
 
 ## Lab: who is asking? Anonymous requests and workload certificates
+
+**Run it with its script.** The blocks in this lab show what
+[labs/05-01-authn.sh](../examples/security-lab/labs/05-01-authn.sh) runs, so
+do not paste them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/05-01-authn.sh`.
+It needs a `kind-` context on a cluster you own.
 
 **Tier A.** The script is
 [`labs/05-01-authn.sh`](../examples/security-lab/labs/05-01-authn.sh), and its

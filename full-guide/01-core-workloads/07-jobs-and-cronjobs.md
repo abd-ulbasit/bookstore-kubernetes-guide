@@ -634,6 +634,10 @@ The second command prints nothing. No Pod remains.
 
 ### 4a. One template, one rule at a time
 
+**Run it with its script.** The blocks in steps 4a to 4k show what
+[labs/01-07-failure.sh](../examples/security-lab/labs/01-07-failure.sh) runs,
+so do not paste them one by one.
+
 A Job's failure rules decide three things: whether a failed Pod uses up the
 retry budget, whether a replacement Pod starts, and when the Job ends. Batch
 work on spot or drained nodes needs an eviction to stay free. Work that fails
