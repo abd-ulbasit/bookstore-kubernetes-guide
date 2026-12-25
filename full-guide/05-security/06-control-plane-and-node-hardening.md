@@ -1994,8 +1994,8 @@ users:
 
    </details>
 
-6. **A token for the right user, with a valid signature, is refused with
-   401. Name two causes that the lab hit, and say how the API server log tells
+6. **A token for the right user, with a valid signature, is refused with 401.
+   Name two causes that the lab hit, and say how the API server log tells
    them apart.**
    <details><summary>Show answer</summary>
 
