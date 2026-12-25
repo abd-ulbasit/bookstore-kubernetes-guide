@@ -11,7 +11,8 @@ name: lab-commands
 # fails here too. A command that no check depends on can fail unnoticed.
 #
 # A draft proves only the chapters its files affect; a ready pull request that
-# changes one of the paths below proves all of them. The unit tests of the
+# changes one of the paths below proves all of them. A manual run proves all of
+# them too, or only those its "chapters" input names. The unit tests of the
 # runner need no cluster and run in security-gates (gates-test).
 #
 # Every action is pinned to a commit SHA; the trailing comment names the
@@ -23,7 +24,10 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'full-guide/examples/labs/**'
+      - 'full-guide/01-core-workloads/**'
       - 'full-guide/02-networking/**'
+      - 'full-guide/03-config-and-storage/**'
+      - 'full-guide/04-scheduling/**'
       - 'full-guide/examples/bookstore/raw-manifests/**'
       - 'full-guide/examples/bookstore/app/**'
       - 'full-guide/examples/security-lab/kind/**'
@@ -32,7 +36,13 @@ on:
       - '.github/scripts/ci_scope.py'
       - '.github/workflows/lab-commands.yml'
       - 'Makefile'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      chapters:
+        description: 'Chapters to prove, for example "02.03 02.07" (empty: all)'
+        type: string
+        required: false
+        default: ''
 
 permissions: {}
 
@@ -68,6 +78,8 @@ jobs:
           PR_DRAFT: ${{ github.event.pull_request.draft }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Empty for a pull request. ci_scope.py fails on a name it does not know.
+          CHAPTERS: ${{ inputs.chapters }}
         run: python3 .github/scripts/ci_scope.py decide lab-commands
 
   prove:
