@@ -146,6 +146,12 @@ a lab cluster and links to them rather than repeating them.
 
 ## Lab: attack, harden, re-attack, evidence
 
+**Start here directly.** From the repository root, `make lab-start CH=05.05`
+makes a kind cluster of this lab's own, `security-lab-kernel`, from
+[`kernel-cluster.yaml`](../examples/security-lab/kind/kernel-cluster.yaml), and
+you begin at step 1 ([how it works](../examples/labs/README.md)). Work in
+`full-guide/`.
+
 ### Lab header
 
 - **Tier A, run in two parts.** The seccomp steps (3 and 4) ran on a
@@ -343,7 +349,15 @@ spec:
 ```
 
 Save each block as `unconfined.yaml` and `runtimedefault.yaml`, apply them, and
-wait for both to be Ready. Then ask each Pod for its seccomp mode, from
+wait for both to be Ready:
+
+```sh
+kubectl apply -f unconfined.yaml -f runtimedefault.yaml
+kubectl -n kernel-attack wait --for=condition=Ready pod/unconfined --timeout=120s
+kubectl -n kernel-restricted wait --for=condition=Ready pod/runtimedefault --timeout=120s
+```
+
+Then ask each Pod for its seccomp mode, from
 `/proc/self/status`, and try one personality call. `setarch` with `-R` sets
 `ADDR_NO_RANDOMIZE`, which needs no capability, so the Pods have nothing to
 differ on except the filter.
@@ -375,7 +389,7 @@ case, so the refusal comes from the filter alone.
 
 Restricted also refuses the unconfined spec before any Pod runs. The lab copies
 the insecure Pod into `kernel-restricted` and asks the admission chain, with a
-server dry run that creates nothing.
+server dry run that creates nothing. Save it as `unconfined-restricted.yaml`:
 
 <!-- gate: insecure-on-purpose -->
 ```yaml
@@ -442,9 +456,17 @@ profile changes one thing from allowing everything: its default action is
 }
 ```
 
-Copy the file into the node, for example with `docker exec -i` and a redirect.
-That works on a local or a remote engine, where a bind mount would not. Then run
-the audited Pod. It is the baseline with its profile set to the file, and it is
+Copy the file into the node with `docker exec -i` and a redirect. That works on
+a local or a remote engine, where a bind mount would not. The profile is also
+in the repository, so copy it from there:
+
+```sh
+docker exec "$NODE" mkdir -p /var/lib/kubelet/seccomp/profiles
+docker exec -i "$NODE" sh -c 'cat > /var/lib/kubelet/seccomp/profiles/audit.json' \
+  < examples/security-lab/profiles/audit.json
+```
+
+Then run the audited Pod, saved as `audit.yaml`. It is the baseline with its profile set to the file, and it is
 a deliberate exception to `RuntimeDefault`: this profile allows every call and
 restricts nothing.
 
@@ -488,6 +510,11 @@ spec:
       emptyDir: {}
 ```
 
+```sh
+kubectl apply -f audit.yaml
+kubectl -n kernel-restricted wait --for=condition=Ready pod/audit --timeout=120s
+```
+
 Run a short workload in it, then read the kernel's audit records from the
 host's kernel log. Without an audit daemon, a seccomp `log` record goes to the
 kernel's printk path, and the kernel rate-limits that path. The lab records
@@ -496,6 +523,7 @@ from that epoch time, so the window holds on any host time zone. `-o cat`
 keeps only the record text, so no host name reaches the transcript.
 
 ```sh
+SINCE=$(date +%s)
 kubectl -n kernel-restricted exec audit -- sh -c 'id -u; cat /etc/passwd >/dev/null; ls / >/dev/null; echo done'
 journalctl -k -o cat --since "@$SINCE" --no-pager > audit-journal.txt
 grep -c 'type=1326' audit-journal.txt
@@ -541,7 +569,13 @@ baseline, and why neither is a model for a production profile.
 ```
 
 The lab installs that profile and prints it back from the node, so the
-transcript shows the file the node holds.
+transcript shows the file the node holds:
+
+```sh
+docker exec -i "$NODE" sh -c 'cat > /var/lib/kubelet/seccomp/profiles/deny-personality.json' \
+  < examples/security-lab/profiles/deny-personality.json
+docker exec "$NODE" cat /var/lib/kubelet/seccomp/profiles/deny-personality.json
+```
 
 In production nobody copies a profile file into a node by hand. The profile
 belongs to the node image, or to an operator that distributes it, and it is
@@ -608,6 +642,13 @@ spec:
   volumes:
     - name: tmp
       emptyDir: {}
+```
+
+Save it as `enforce.yaml`, apply it and wait for it:
+
+```sh
+kubectl apply -f enforce.yaml
+kubectl -n kernel-restricted wait --for=condition=Ready pod/enforce --timeout=120s
 ```
 
 Run the same workload, then the personality call, under the enforcing profile.
@@ -1069,6 +1110,10 @@ A Pod then uses the installed profile through a `Localhost` seccomp profile,
 whose path is relative to the node's profile directory (the project's example
 uses `operator/profile-complain-unsafe.json`).
 
+**Check your work.** From the repository root, `make lab-check CH=05.05` tells
+you which points of the seccomp part, steps 1 to 4, are done and which are not
+yet. Run it before the clean-up. It does not cover AppArmor or gVisor.
+
 ### Clean up
 
 The lab deletes its namespaces and the RuntimeClass, removes the node label,
@@ -1080,6 +1125,8 @@ no webhook, no CRD and no chart, so none of those remains to remove.
 ```sh
 kubectl delete ns kernel-attack kernel-restricted --wait=true
 kubectl delete runtimeclass gvisor --ignore-not-found
+docker exec "$NODE" rm -f /var/lib/kubelet/seccomp/profiles/audit.json \
+  /var/lib/kubelet/seccomp/profiles/deny-personality.json
 ```
 
 <!-- gate: output -->
