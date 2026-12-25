@@ -330,6 +330,16 @@ RABBITMQ_DEFAULT_PASS
 RABBITMQ_DEFAULT_USER
 ```
 
+This section needs the broker, orders and the worker running.
+[02.02](../02-networking/02-services.md) applied the first two, and
+[06.04](../06-production-readiness/04-autoscaling.md) applies the worker later.
+Apply it now if it is not there yet, with the image from Part 00:
+
+```sh
+kubectl apply -f examples/bookstore/raw-manifests/19-payments-worker-deploy.yaml
+kubectl rollout status deployment/payments-worker -n bookstore
+```
+
 The URL is in no manifest. The two workloads that use it name the key:
 
 ```sh
@@ -342,17 +352,8 @@ orders {"name":"AMQP_URL","valueFrom":{"secretKeyRef":{"key":"AMQP_URL","name":"
 payments-worker {"name":"AMQP_URL","valueFrom":{"secretKeyRef":{"key":"AMQP_URL","name":"db-credentials"}}}
 ```
 
-This section needs the broker, orders and the worker running.
-[02.02](../02-networking/02-services.md) applied the first two, and
-[06.04](../06-production-readiness/04-autoscaling.md) applies the worker later.
-Apply it now if it is not there yet, with the image from Part 00:
-
-```sh
-kubectl apply -f examples/bookstore/raw-manifests/19-payments-worker-deploy.yaml
-kubectl rollout status deployment/payments-worker -n bookstore
-```
-
-The file holds a demo broker password, as it holds a demo database password.
+`16-db-credentials.yaml` holds a demo broker password, as it holds a demo
+database password.
 Replace the broker's with a generated one. The broker creates its default user
 only when it starts with an empty data directory, and an `emptyDir` is empty at
 every Pod start, so a restart picks up the new Secret. Orders and the worker
