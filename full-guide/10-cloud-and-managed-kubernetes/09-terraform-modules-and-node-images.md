@@ -191,7 +191,7 @@ Part 2 adds pre-commit, so the same checks run before each commit.
 
 **Run it with its script.** The blocks below show what
 [labs/10-09.sh](../examples/security-lab/labs/10-09.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-09.sh`.
 The module is in [the examples tree][module-dir].
 

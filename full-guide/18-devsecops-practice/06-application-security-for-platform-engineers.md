@@ -955,7 +955,7 @@ goes with it.
 
 **Run it with its script.** The blocks below show what
 [labs/18-06.sh](../examples/security-lab/labs/18-06.sh) runs, so do not paste
-them one by one.
+them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/18-06.sh`.
 It needs a `kind-` context on a cluster you own.

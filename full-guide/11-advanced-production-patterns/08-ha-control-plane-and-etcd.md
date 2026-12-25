@@ -936,7 +936,7 @@ replaced within that window.
 
 **Run it with its script.** The blocks of steps 7a to 9d show what
 [labs/11-08-quorum.sh](../examples/security-lab/labs/11-08-quorum.sh) runs,
-so do not paste them one by one.
+so do not paste them as they stand.
 
 Sections 0 to 6 ran on one control-plane kind node. Sections 7 to 9 need more
 than one etcd member, so this part runs them on containers instead. Three
@@ -1988,7 +1988,7 @@ p11-08-etcd3
 
 **Run it with its script.** The blocks of steps 10a to 10h show what
 [labs/11-08-latency.sh](../examples/security-lab/labs/11-08-latency.sh) runs,
-so do not paste them one by one.
+so do not paste them as they stand.
 
 Steps 10a to 10h are a second script,
 [`labs/11-08-latency.sh`](../examples/security-lab/labs/11-08-latency.sh).

@@ -262,8 +262,8 @@ did not run on the recording, which is listed under "Cited, not run" below.
 
 **Run it with its script.** The blocks of steps 0a to 0f show what
 [labs/11-02-go.sh](../examples/security-lab/labs/11-02-go.sh) runs, so do not
-paste them one by one. The lab uses no cluster. Run it from `full-guide/`, or
-from anywhere in a checkout of the guide:
+paste them as they stand. The lab uses no cluster. Run it from `full-guide/`,
+or from anywhere in a checkout of the guide:
 
 ```sh
 bash examples/security-lab/labs/11-02-go.sh

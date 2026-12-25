@@ -599,7 +599,7 @@ terraform -chdir=<TERRAFORM_DIR> plan -refresh-only \
 
 **Run it with its script.** The blocks in steps 8a to 8k show what
 [labs/15-09-breakglass.sh](../examples/security-lab/labs/15-09-breakglass.sh)
-runs, so do not paste them one by one.
+runs, so do not paste them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/15-09-breakglass.sh`.
 It needs GNU `date` and makes its own kind cluster.

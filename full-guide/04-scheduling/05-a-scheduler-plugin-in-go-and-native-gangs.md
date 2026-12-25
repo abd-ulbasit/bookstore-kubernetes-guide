@@ -390,7 +390,7 @@ The module has no integration test. The lab below is the integration check.
 
 **Run it with its script.** The blocks below show what
 [labs/04-05.sh](../examples/security-lab/labs/04-05.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 ### Lab header
 

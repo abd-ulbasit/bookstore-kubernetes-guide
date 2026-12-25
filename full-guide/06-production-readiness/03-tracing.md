@@ -1038,7 +1038,7 @@ The payoff of one shared `trace_id`:
 
 **Run it with its script.** The blocks in steps 8a to 8g show what
 [labs/06-03-profiling.sh](../examples/security-lab/labs/06-03-profiling.sh)
-runs, so do not paste them one by one.
+runs, so do not paste them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/06-03-profiling.sh`.
 It needs Linux on amd64 and a `kind-` context on a cluster you own.
@@ -2062,7 +2062,7 @@ section describes.
 
 **Run it with its script.** The blocks in steps 9a to 9h show what
 [labs/06-03-collector.sh](../examples/security-lab/labs/06-03-collector.sh)
-runs, so do not paste them one by one.
+runs, so do not paste them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/06-03-collector.sh`.
 
@@ -2945,7 +2945,7 @@ for them. Each item names its source, or says that the chapter has none.
 
 **Run it with its script.** The blocks in steps 10a to 10g show what
 [labs/06-03-timing.sh](../examples/security-lab/labs/06-03-timing.sh) runs,
-so do not paste them one by one.
+so do not paste them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/06-03-timing.sh`.
 

@@ -257,6 +257,10 @@ caching, versioning and access checks that this diagram leaves out.
 
 ## Hands-on: one Bookstore secret, four ways
 
+**Run it with its script.** The blocks below show what
+[labs/11-11.sh](../examples/security-lab/labs/11-11.sh) runs, so do not paste
+them as they stand.
+
 This part runs one database password, the catalog service's, through four
 delivery paths. It then reads etcd after each, rotates the value, and runs
 Transit, a JWT login and OpenBao against the same Vault. Each Part is a

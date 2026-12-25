@@ -1190,7 +1190,7 @@ that in step 29. Plan the policy for the RDMA network as a separate object
 
 **Run it with its script.** The blocks below show what
 [labs/12-22.sh](../examples/security-lab/labs/12-22.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/12-22.sh`.
 
 The lab has three parts. Part A checks the arithmetic of this chapter against

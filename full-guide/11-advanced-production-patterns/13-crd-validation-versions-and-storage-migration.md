@@ -814,7 +814,7 @@ half. Steps 7 to 12 are the version and migration half.
 
 **Run it with its script.** The blocks below show what
 [labs/11-13.sh](../examples/security-lab/labs/11-13.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 ### Lab header
 

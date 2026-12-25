@@ -808,6 +808,7 @@ kubectl get nodes -L topology.kubernetes.io/zone   # node AZ spread (yours to en
 # Lab values for the commands below. GKE_VERSION is picked from the
 # get-server-config output, which lists the versions GKE offers.
 export CLUSTER_NAME=bookstore-lab LOCATION=asia-south1-a
+# RG is the resource group of your AKS cluster.
 
 # Provider control-plane ops you TRIGGER (provider performs CP; you roll nodes, except on Auto Mode, Autopilot, Automatic):
 # One minor per step (Part 08 ch.01); here 1.36 -> 1.37. eksctl only plans

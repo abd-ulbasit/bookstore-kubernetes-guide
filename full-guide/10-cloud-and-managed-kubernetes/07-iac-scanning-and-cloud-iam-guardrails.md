@@ -189,7 +189,7 @@ policy on purpose, and its `main.tf` says so in a `# WEAK ON PURPOSE` comment.
 
 **Run it with its script.** The blocks below show what
 [labs/10-07.sh](../examples/security-lab/labs/10-07.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-07.sh`.
 
 ### Part 1: two scanners, one weak fixture

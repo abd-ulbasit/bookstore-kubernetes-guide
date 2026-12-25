@@ -480,10 +480,13 @@ The gateway's certificate comes from the edge CA that
 certificate is checked and nothing is skipped with `-k`.
 `edge-ca.crt` does not exist until
 [13.07 step 2](07-edge-gateway-waf-rate-limiting.md) writes it, so come back
-to the calls below after that step.
+to the calls below after that step. The certificate is on the Gateway API
+gateway of 13.07, which carries copies of these policies
+(`edge/jwt-policies.yaml`), so the calls forward to its Service and not to the
+gateway of step 1. These calls were not run.
 
 ```sh
-kubectl -n istio-system port-forward svc/istio-ingressgateway 8443:443 >/dev/null 2>&1 &
+kubectl -n bookstore-platform port-forward svc/bookstore-platform-edge-istio 8443:443 >/dev/null 2>&1 &
 sleep 3
 
 API=https://bookstore-platform.example.com:8443/api/books

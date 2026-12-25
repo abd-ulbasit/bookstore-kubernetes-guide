@@ -226,8 +226,16 @@ namespace, the Strimzi CRDs (which are cluster-wide) and its client image.
 Set `DB_DSN` yourself before this step. It is the connection string of your
 database, at an address your machine can reach, for a role that may create
 tables. The SQL file ends with `GRANT` lines for the roles `outbox` and
-`payments_worker`, so both must exist first. The `outbox-publisher-db` Secret
-of step 4 is for the publisher, which may only read and mark outbox rows.
+`payments_worker`, so both must exist first. No manifest here creates them. If
+your database lacks them, a role that has `CREATEROLE` can:
+
+```sh
+psql "$DB_DSN" -c 'CREATE ROLE outbox'
+psql "$DB_DSN" -c 'CREATE ROLE payments_worker'
+```
+
+The `outbox-publisher-db` Secret of step 4 is for the publisher, which may only
+read and mark outbox rows.
 
 ```sh
 kubectl config use-context kind-bookstore-platform-us-east
@@ -310,14 +318,12 @@ Delete these two Secrets before ESO starts managing the same names.
 **(b) Mock Stripe.** `stripe-mock` answers the Stripe API without an account.
 Its image is pinned by digest (tag `v0.206.0`). It refused our first key,
 `sk_test_lab_only_not_a_key`, with a 401, and accepted `sk_test_labonly123`.
-Keep the part after `sk_test_` to letters and digits. Apply it, point the
-gateway at it, and create `stripe-api-key`
-with a test-shaped value through the same `read -rs` form as (a):
+Keep the part after `sk_test_` to letters and digits. Apply it, and create
+`stripe-api-key` with a test-shaped value through the same `read -rs` form as
+(a):
 
 ```sh
 kubectl apply -f examples/bookstore-platform/payments/stripe-mock.yaml
-kubectl -n bookstore-platform-payments set env deployment/payments-gateway \
-  STRIPE_API_BASE="http://stripe-mock:12111"
 ```
 
 `stripe-mock` returns its own status for a charge and does not model card
@@ -340,6 +346,14 @@ kubectl -n bookstore-platform-payments rollout status deployment/outbox-publishe
 kubectl -n bookstore-platform-payments rollout status deployment/payments-worker
 kubectl -n bookstore-platform-payments rollout status deployment/payments-webhook-receiver
 kubectl -n bookstore-platform-payments rollout status deployment/payments-gateway
+```
+
+On the mock path of step 3(b), point the gateway at `stripe-mock` now that its
+Deployment exists:
+
+```sh
+kubectl -n bookstore-platform-payments set env deployment/payments-gateway \
+  STRIPE_API_BASE="http://stripe-mock:12111"
 ```
 
 A Pod that mounts a Secret waits in `ContainerCreating` until ESO or Strimzi
@@ -617,7 +631,7 @@ lab namespace, and `$PSQL` runs `psql` against the lab's Postgres. Steps 8c,
 
 **Run it with its script.** The blocks below show what
 [labs/13-06-kafka.sh](../examples/security-lab/labs/13-06-kafka.sh) runs, so
-do not paste them one by one. From the root of the repository:
+do not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/13-06-kafka.sh`.
 
 **8a. Tools.** The lab starts from a cluster with no Strimzi CRDs, and the

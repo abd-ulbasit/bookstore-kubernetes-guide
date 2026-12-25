@@ -417,7 +417,7 @@ values file.
 
 **Run it with its script.** The blocks below show what
 [labs/11-15.sh](../examples/security-lab/labs/11-15.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 **To run it yourself.** Create the guide's kind cluster, as the header of
 [cluster-restricted-default.yaml][kind-config]

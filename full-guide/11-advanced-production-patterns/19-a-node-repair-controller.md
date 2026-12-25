@@ -168,7 +168,7 @@ flowchart LR
 
 **Run it with its script.** The blocks below show what
 [labs/11-19.sh](../examples/security-lab/labs/11-19.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 The controller is a Go module in [`examples/node-repair/`][src]. The lab is one
 script, [`11-19.sh`][script]. From the repository root:

@@ -109,7 +109,7 @@ old transaction, and a full pool in the application. Steps 11 to 13 cover them.
 
 **Run it with its script.** The blocks below show what
 [labs/20-03.sh](../examples/security-lab/labs/20-03.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 The lab starts a database, breaks it in known ways and fixes each one. Read each
 step and write your prediction before you look at its output in the chapter or

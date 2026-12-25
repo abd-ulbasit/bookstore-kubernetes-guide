@@ -790,7 +790,7 @@ the overload, not at rest. Its output is shown in Part 5.
 **Run it with its script.** The blocks below show what
 [labs/12-13.sh](../examples/security-lab/labs/12-13.sh) runs, and in Part 6
 what [labs/12-13-vllm.sh](../examples/security-lab/labs/12-13-vllm.sh) runs,
-so do not paste them one by one. From the root of the repository:
+so do not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/12-13.sh`, and for Part 6
 `bash full-guide/examples/security-lab/labs/12-13-vllm.sh`.
 

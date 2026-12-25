@@ -544,7 +544,7 @@ The temperature series name is the one dcgm-exporter 4.9.0 and later emit.
 
 **Run it with its script.** The blocks below show what
 [labs/12-12.sh](../examples/security-lab/labs/12-12.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/12-12.sh`.
 
 The lab has five parts. Part 1 checks the alert rules with promtool and seven

@@ -145,7 +145,7 @@ sequenceDiagram
 
 **Run it with its script.** The blocks below show what
 [labs/20-02.sh](../examples/security-lab/labs/20-02.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 The lab is a small Go service over PostgreSQL 16. It takes orders from
 tenants, subtracts stock, and stores one key per committed order. Its tests

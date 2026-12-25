@@ -306,7 +306,7 @@ outside it.
 
 **Run it with its script.** The blocks below show what
 [labs/20-01.sh](../examples/security-lab/labs/20-01.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 This section runs the lab. It breaks the repaired orders service one limit at
 a time, and runs the same load against it before and after. The unchanged

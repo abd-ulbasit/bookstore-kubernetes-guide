@@ -651,7 +651,7 @@ cited, not run.
 
 **Run it with its script.** The blocks of step 4a show what
 [labs/10-04-lb.sh](../examples/security-lab/labs/10-04-lb.sh) runs, so do not
-paste them one by one. From the root of the repository:
+paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-04-lb.sh`.
 The script holds the manifests of this part
 (`kind.yaml`, `app.yaml`, `lb-demo.yaml` and `lb-classed.yaml`), so they are

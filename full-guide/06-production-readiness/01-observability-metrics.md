@@ -1058,7 +1058,7 @@ It covers steps 1 to 6. Step 7 and after are a separate lab.
 
 **Run it with its script.** The blocks in sections 7 to 11 show what
 [labs/06-01-remote-write.sh](../examples/security-lab/labs/06-01-remote-write.sh)
-runs, so do not paste them one by one.
+runs, so do not paste them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/06-01-remote-write.sh`.
 It needs a `kind-` context on a cluster you can throw away.

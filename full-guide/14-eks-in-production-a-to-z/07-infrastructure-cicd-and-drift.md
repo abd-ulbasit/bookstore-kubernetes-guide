@@ -297,7 +297,10 @@ them. `<ORG>` and `<REPO>` are your GitHub organisation and repository.
 `<AWS_ACCOUNT_ID>` and `<REGION>` are the account and Region you deploy to.
 `<SECURITY_GROUP_ID>` is the group that the drift plan names.
 `<TFSTATE_BUCKET_NAME>` is your Terraform state bucket
-([14.01](./01-terraform-state-in-production.md)).
+([14.01](./01-terraform-state-in-production.md)); the role policy calls it
+`<STATE_BUCKET>`, and `<STATE_KMS_KEY_ARN>` is the key that encrypts it.
+`<GITHUB_ORG>` and `<GITHUB_REPO>` are the same as `<ORG>` and `<REPO>`, and
+`<NAME>` is a GitHub environment.
 
 ### 0. Prerequisites
 

@@ -184,7 +184,7 @@ flowchart LR
 
 **Run it with its script.** The blocks below show what
 [labs/05-03.sh](../examples/security-lab/labs/05-03.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 **Tier A: kind, and a lab registry on the same Docker host.** Run this lab only
 against a kind cluster you own. The script refuses any kubectl context that is

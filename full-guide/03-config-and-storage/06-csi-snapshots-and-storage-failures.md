@@ -232,7 +232,7 @@ cloned claims survive deleting their source, so this chapter does not say.
 **Run it with its script.** The blocks below show what
 [labs/03-06.sh](../examples/security-lab/labs/03-06.sh) runs, with
 [labs/03-06-teach.sh](../examples/security-lab/labs/03-06-teach.sh) for the
-two subsections the lab header names, so do not paste them one by one.
+two subsections the lab header names, so do not paste them as they stand.
 
 This section builds a CSI driver on a kind cluster, adds the snapshot API and
 its controller, and then runs the driver under the `restricted` level the rest

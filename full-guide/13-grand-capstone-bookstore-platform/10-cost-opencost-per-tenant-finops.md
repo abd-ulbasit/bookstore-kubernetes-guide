@@ -407,6 +407,7 @@ The rules in `opencost-tenant-aggregations.yaml` do the join:
 
 ```sh
 kubectl -n prometheus-system port-forward svc/kube-prometheus-stack-prometheus 9090:9090 &
+sleep 3
 
 # USD per hour, per tenant
 curl -s -G http://localhost:9090/api/v1/query \

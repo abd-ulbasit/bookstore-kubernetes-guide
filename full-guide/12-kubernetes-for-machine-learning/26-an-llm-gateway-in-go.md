@@ -173,6 +173,10 @@ cluster with the same binary.
 
 ## Hands-on with the Bookstore
 
+**Run it with its script.** The blocks below show what
+[labs/12-26.sh](../examples/security-lab/labs/12-26.sh) runs, so do not paste
+them as they stand.
+
 The lab gives the Bookstore an assistant's back end: two model servers and the
 gateway in front of them. The model servers are
 [llm-d-inference-sim][sim] v1.1.0, which keeps time and counts tokens. There is
@@ -192,8 +196,7 @@ remote Docker engine.
 
 The command blocks below are what the script prints as it runs them. `gateway`,
 `client`, `metrics`, `usage_log`, `model_metric` and `in_go` are shell functions
-defined in the script, so read them there. The blocks are not for pasting into
-your own shell.
+defined in the script, so read them there.
 
 - `gateway NAME=VALUE ...` applies the gateway's Deployment with exactly those
   settings and restarts it, so budgets and counters start at zero.

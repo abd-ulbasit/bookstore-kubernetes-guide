@@ -287,7 +287,9 @@ your repository (`<PLATFORM-REPO-URL>`, `<ORG>`, `<OWNER>`, `<REPO>`,
 (`<NEW-OWNER>`, `<NEW-OWNER-AWS-PROFILE>`, `<PREVIOUS-OWNER>`,
 `<PREVIOUS-OWNER-IDENTITY>`, `<GROUP-NAME>` and `<EACH-GROUP>` for their
 groups), a date (`<YYYY-MM-DD>`), and values that an earlier step prints
-(`<PR-NUMBER>`, `<pod>`, `<DIGEST>`).
+(`<PR-NUMBER>`, `<pod>`, `<DIGEST>`). The templates and sample output also
+use `<PEER>`, `<NAME>`, `<PREVIOUS-OWNER-NAME>`, `<YOUR-TEAM>` and
+`<timestamp>`.
 
 This walks a representative team-member's first 90 days against the
 **actual Bookstore Platform v2 codebase** at

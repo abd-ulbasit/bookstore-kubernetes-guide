@@ -825,6 +825,10 @@ where it backfires. To tell `OOMKilled` apart from `Evicted`, read
 
 ## Hands-on: three ranks, four faults and an idle GPU
 
+**Run it with its script.** The blocks below show what
+[labs/12-24.sh](../examples/security-lab/labs/12-24.sh) runs, so do not paste
+them as they stand.
+
 Steps 1 to 3 need no cluster. Steps 4 to 9 build a cluster, start a healthy
 job, show a denied request and start two Pods that ask for a GPU. Steps 10 to
 12 and 15 inject a slow node, a slow network, a starved loader and a hang,
@@ -837,9 +841,7 @@ refused connection and a job that exits.
 Run the lab from the repository root with
 `bash full-guide/examples/security-lab/labs/12-24.sh`. It takes about 13
 minutes on a 4 vCPU runner. Run it only against a machine you own: it creates
-and deletes a kind cluster and runs `docker exec` on the node. The command
-blocks below are excerpts from that script, not a session to paste line by
-line. The variables (`$NS`, `$OBS`, `$NODE`, `$V`, `$IMG`, `$STUB`), the files
+and deletes a kind cluster and runs `docker exec` on the node. The variables (`$NS`, `$OBS`, `$NODE`, `$V`, `$IMG`, `$STUB`), the files
 (`netpol.yaml`, `ranks.yaml`, `scrape.txt`) and the helpers (`pq` for one
 PromQL query, `byrank` for a per-rank result, `firing` for the alerts firing
 now) are defined in the script, which also holds every manifest in full, with

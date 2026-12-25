@@ -636,7 +636,7 @@ The second command prints nothing. No Pod remains.
 
 **Run it with its script.** The blocks in steps 4a to 4k show what
 [labs/01-07-failure.sh](../examples/security-lab/labs/01-07-failure.sh) runs,
-so do not paste them one by one.
+so do not paste them as they stand.
 
 A Job's failure rules decide three things: whether a failed Pod uses up the
 retry budget, whether a replacement Pod starts, and when the Job ends. Batch

@@ -757,7 +757,7 @@ while a rank is gone is the subject of
 
 **Run it with its script.** The blocks below show what
 [labs/12-21.sh](../examples/security-lab/labs/12-21.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/12-21.sh`.
 
 The lab builds a small training job and then gives it the failures a real run

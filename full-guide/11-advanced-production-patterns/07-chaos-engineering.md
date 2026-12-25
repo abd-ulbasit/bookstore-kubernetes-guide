@@ -397,6 +397,7 @@ A server dry run shows the rules the daemon breaks at `restricted`, the level
 the audit and warn labels use. Render the chart and dry-run the result:
 
 ```sh
+helm repo add chaos-mesh https://charts.chaos-mesh.org && helm repo update
 helm template chaos-mesh chaos-mesh/chaos-mesh --version 2.8.7 -n chaos-mesh \
   -f examples/bookstore/chaos/helm/chaos-mesh-values.yaml > chaos-mesh-rendered.yaml
 kubectl apply --dry-run=server -f chaos-mesh-rendered.yaml

@@ -196,7 +196,7 @@ The host-side tools reach them only through `kubectl port-forward`, bound to
 
 **Run it with its script.** The blocks below show what
 [labs/18-07.sh](../examples/security-lab/labs/18-07.sh) runs, so do not paste
-them one by one.
+them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/18-07.sh`.
 It needs Linux on amd64 and a `kind-` context on a cluster you own.

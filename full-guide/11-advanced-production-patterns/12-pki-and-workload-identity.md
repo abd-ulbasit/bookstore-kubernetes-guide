@@ -213,7 +213,7 @@ own cluster.
 
 **Run it with its script.** The blocks below show what
 [labs/11-12.sh](../examples/security-lab/labs/11-12.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/11-12.sh`. For steps 5a to 5g the
 script is `11-12-teach.sh`, run the same way. Both need a kubectl context on
 a kind cluster that you own.

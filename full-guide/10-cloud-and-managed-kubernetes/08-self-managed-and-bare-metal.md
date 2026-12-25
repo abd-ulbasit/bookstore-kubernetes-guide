@@ -522,7 +522,7 @@ refuses. Part 4 adds BGP, kube-vip and k3s.
 
 **Run it with its script.** The blocks of Parts 1 to 3 show what
 [labs/10-08.sh](../examples/security-lab/labs/10-08.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-08.sh`. It needs a Linux host
 with Docker and a kubectl context on a kind cluster you own. Part 4 has its
 own script.
@@ -1786,7 +1786,8 @@ the evidence gate checks it there. The Part 1 to 3 run is unchanged.
 [labs/10-08-bgp.sh](../examples/security-lab/labs/10-08-bgp.sh) runs, so do
 not paste them one by one. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-08-bgp.sh`. It needs a Linux
-host with Docker, and it makes and deletes its own clusters.
+host with Docker and Helm v3.22.1 (exactly), and it makes and deletes its own
+clusters.
 
 The commands keep the script's shell variables. `$FRR` is the router
 container `p10-08-bgp-frr`, `$CP` and `$WK` are the kind control plane and

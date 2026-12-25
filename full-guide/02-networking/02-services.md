@@ -614,7 +614,7 @@ you which points of steps 1 to 5 are done and which are not yet.
 
 **Run it with its script.** The blocks in steps 6a to 6l show what
 [labs/02-02-dualstack.sh](../examples/security-lab/labs/02-02-dualstack.sh)
-runs, so do not paste them one by one.
+runs, so do not paste them as they stand.
 
 Sections 1 to 5 ran on the Bookstore cluster. This section does not. It
 needs a dual-stack cluster with a small Service range and two zones, which

@@ -1194,7 +1194,7 @@ a kind cluster. Part A comes first, and Part B follows it.
 
 **Run it with its script.** The blocks below show what
 [labs/11-14.sh](../examples/security-lab/labs/11-14.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 The lab is `examples/security-lab/labs/11-14.sh`. Its recorded output is in
 `examples/security-lab/evidence/11-14.txt`. Each step below quotes that

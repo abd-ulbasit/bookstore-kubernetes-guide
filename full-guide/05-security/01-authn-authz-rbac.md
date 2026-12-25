@@ -386,7 +386,7 @@ pass after step 2, which is where they are made.
 
 **Run it with its script.** The blocks in this lab show what
 [labs/05-01.sh](../examples/security-lab/labs/05-01.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 **Tier A.** The lab is
 [`labs/05-01.sh`](../examples/security-lab/labs/05-01.sh). Run it only against a
@@ -797,7 +797,7 @@ are cited to upstream.
 
 **Run it with its script.** The blocks in this lab show what
 [labs/05-01-authn.sh](../examples/security-lab/labs/05-01-authn.sh) runs, so
-do not paste them one by one.
+do not paste them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/05-01-authn.sh`.
 It needs a `kind-` context on a cluster you own.

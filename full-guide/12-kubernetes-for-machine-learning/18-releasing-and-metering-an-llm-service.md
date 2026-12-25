@@ -208,7 +208,7 @@ flowchart LR
 
 **Run it with its script.** The blocks below show what
 [labs/12-18.sh](../examples/security-lab/labs/12-18.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/12-18.sh`.
 
 The lab releases a model in steps. It puts two versions of a simulated model

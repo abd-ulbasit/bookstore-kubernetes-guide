@@ -676,7 +676,7 @@ is involved; the recording's header says so.
 
 **Run it with its script.** The blocks of section 5b show what
 [labs/10-06-focus.sh](../examples/security-lab/labs/10-06-focus.sh) runs, so
-do not paste them one by one. From the root of the repository:
+do not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-06-focus.sh`.
 
 **The data.** The sample is the FinOps Foundation's
