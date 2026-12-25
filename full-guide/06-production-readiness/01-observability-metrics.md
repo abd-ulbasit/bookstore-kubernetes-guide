@@ -170,6 +170,10 @@ password, then measure and price what you send. Section 7 is a separate lab
 with a stand-in catalog in its own namespace, not the Bookstore. Its steps are
 17a to 17j of [the lab transcript][rw-evidence].
 
+**Start here directly.** From the repository root, `make lab-start CH=06.01`
+brings a local kind cluster to step 1, with step 0 done
+([how it works](../examples/labs/README.md)).
+
 ### 0. Prerequisites (self-bootstrapping, re-run after any kind recreate)
 
 ```sh
@@ -188,7 +192,9 @@ cd ../../..                                   # back to the guide repo root
 for i in catalog orders payments-worker storefront; do
   kind load docker-image bookstore/$i:dev --name bookstore
 done
+```
 
+```sh
 # The cumulative Bookstore chain, in dependency order (PSA-restricted ns first,
 # then SAs, config/secret, cluster-scoped, then workloads + Services):
 kubectl apply -f examples/bookstore/raw-manifests/00-namespace.yaml
@@ -234,6 +240,11 @@ helm repo update
 helm install metrics-server metrics-server/metrics-server \
   --version 3.14.0 \
   --namespace metrics-server
+```
+
+Then look at the Pod, and ask for the nodes' usage:
+
+```sh
 kubectl -n metrics-server get pods
 kubectl top nodes
 ```
@@ -1026,6 +1037,10 @@ CatalogAbsent   inactive    ok
 firing: this is what stops a momentary blip from paging anyone. The
 thresholds here are illustrative; [ch.05](05-reliability-and-disruptions.md)
 derives them from an actual SLO and error budget.
+
+**Check your work.** From the repository root, `make lab-check CH=06.01` tells
+you which points of this lab are done and which are not yet.
+It covers steps 1 to 6. Step 7 and after are a separate lab.
 
 ### 7. Send the samples to a backend that wants a password
 

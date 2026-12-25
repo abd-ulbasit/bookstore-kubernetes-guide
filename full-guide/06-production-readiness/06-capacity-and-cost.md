@@ -271,13 +271,21 @@ and the load Job were checked with server-side dry runs only, so neither ran.
 > on the transcript's numbers and on cited sources. No new recording was made,
 > `06-06-load.sh` did not change, and the lab did not run a fan-out or a hedge.
 
+**Start here directly.** From the repository root, `make lab-start CH=06.06`
+brings a local kind cluster to step 1, with step 0 done
+([how it works](../examples/labs/README.md)). It covers steps 1 to 5.
+
 ### 0. Prerequisites (self-bootstrapping)
 
 Bring up the cluster and the Bookstore with metrics-server and
 kube-prometheus-stack exactly as in [ch.01](01-observability-metrics.md)
 (steps 0-3, including the catalog `ServiceMonitor` so the series exist).
 Right-sizing requires the [ch.01](01-observability-metrics.md) metrics plane,
-and it is the input to everything below. kube-prometheus-stack is large, so
+and it is the input to everything below. The VPA recommender of section 4 reads
+the resource metrics API, which on kind stays down until the kubelets have
+serving certificates: also do
+[ch.04 step 0](04-autoscaling.md#0-prerequisites-self-bootstrapping)'s
+certificate commands. kube-prometheus-stack is large, so
 give it a cluster with room for it. The lab run for this chapter did not
 install it. It used a one-Deployment Prometheus stand-in in section 5, and
 OpenCost needs the real stack's scrape jobs before it starts.
@@ -926,6 +934,14 @@ and the mounted key is not used. The provider blocks in the file name the
 billing export that OpenCost queries. Their fields are in the
 [cloud-cost docs][opencost-cloud-costs].
 
+With no cloud account, make a file with an empty configuration. It names no
+billing export and holds no key, so OpenCost ingests no cloud cost, and the
+Secret and its mount work the same way:
+
+```sh
+[ -f cloud-integration.json ] || printf '{}\n' > cloud-integration.json
+```
+
 ```sh
 kubectl create namespace opencost
 kubectl label namespace opencost \
@@ -1262,6 +1278,10 @@ NAME                POD-SELECTOR                      AGE
 default-deny        <none>                            11m
 opencost-opencost   app.kubernetes.io/name=opencost   11m
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=06.06` tells
+you which points of this lab are done and which are not yet.
+It covers steps 1 to 5. The later steps are scripts.
 
 ### 6. Headroom for fast scale-up
 

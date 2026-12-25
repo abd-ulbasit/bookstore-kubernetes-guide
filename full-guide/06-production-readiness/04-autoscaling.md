@@ -210,6 +210,10 @@ image. With everything running, the recorded node
 container used 1.101 GiB of memory. Run the script only against a machine you
 own.
 
+**Start here directly.** From the repository root, `make lab-start CH=06.04`
+brings a local kind cluster to step 0, with the Bookstore and RabbitMQ
+running ([how it works](../examples/labs/README.md)). It covers steps 0 to 4.
+
 ### 0. Prerequisites (self-bootstrapping)
 
 Bring up the cluster and the Bookstore as in
@@ -333,6 +337,8 @@ a request that waits for approval:
 for n in $(kubectl get nodes -o name | sed 's|node/||'); do
   docker exec "$n" sh -c 'cp /var/lib/kubelet/config.yaml /var/lib/kubelet/config.yaml.orig && echo "serverTLSBootstrap: true" >> /var/lib/kubelet/config.yaml && systemctl restart kubelet && grep serverTLSBootstrap /var/lib/kubelet/config.yaml'
 done
+until kubectl get csr | grep -q kubelet-serving; do sleep 2; done
+sleep 10   # one request for each node
 kubectl get csr
 ```
 
@@ -424,7 +430,14 @@ kubectl -n metrics-server get deploy metrics-server -o jsonpath='{.spec.template
 
 The change stays on the cluster until you undo it. The lab put each original
 kubelet file back, restarted the kubelets, deleted the three requests and
-uninstalled metrics-server when it finished.
+uninstalled metrics-server when it finished. To put the kubelets back
+yourself, when you are done with this chapter:
+
+```sh
+for n in $(kubectl get nodes -o name | sed 's|node/||'); do
+  docker exec "$n" sh -c 'if [ -f /var/lib/kubelet/config.yaml.orig ]; then mv /var/lib/kubelet/config.yaml.orig /var/lib/kubelet/config.yaml && systemctl restart kubelet; fi'
+done
+```
 
 
 ### 1. Add the payments-worker Deployment
@@ -789,7 +802,45 @@ queue. Read on `orders` is the only grant. This lab run did not install KEDA
 on the shared lab cluster, and the scaler itself was not run. The render, the
 restricted dry run and the broker's grant above are the evidence in this
 chapter. The install, the scale-out and the scale-to-zero are not run here.
-Run them on a cluster you own, after the install above. Step 6 installs the
+Run them on a cluster you own, after the install above.
+
+The `bookstore` namespace is default-deny, and no rule of
+`60-networkpolicy.yaml` admits the KEDA operator to RabbitMQ. Without one the
+`ScaledObject` does not become ready. Save this as `keda-to-rabbitmq.yaml`:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keda-to-rabbitmq
+  namespace: bookstore
+spec:
+  podSelector:
+    matchLabels:
+      app: rabbitmq
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: keda
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keda-operator
+      ports:
+        - { protocol: TCP, port: 5672 }
+```
+
+Apply it and the two KEDA objects. The queue is empty, so after the cooldown
+KEDA takes payments-worker to no replicas:
+
+```sh
+kubectl apply -f keda-to-rabbitmq.yaml
+kubectl apply -f examples/bookstore/raw-manifests/83-keda-scaledobject.yaml
+kubectl wait --for=condition=Ready scaledobject/payments-worker -n bookstore --timeout=120s
+kubectl wait --for=jsonpath='{.spec.replicas}'=0 deployment/payments-worker -n bookstore --timeout=300s
+kubectl get scaledobject,hpa -n bookstore
+``` Step 6 installs the
 same chart and runs a Prometheus trigger through scale-out, scale-to-zero and
 fallback, so the KEDA mechanics have a recording there.
 
@@ -853,6 +904,7 @@ Job runs 180 seconds, and the HPA needs longer to reach its ceiling: the
 then 6, so edit `+ 180` to `+ 420` in the Job's loop and check the line:
 
 ```sh
+sed 's/+ 180 ))/+ 420 ))/' load-catalog.yaml > load-catalog.tmp && mv load-catalog.tmp load-catalog.yaml
 grep -n 'end=' load-catalog.yaml
 kubectl apply -f load-allow.yaml
 kubectl apply -f load-catalog.yaml
@@ -874,6 +926,7 @@ test. This request runs from the load Pod itself, through the two policies
 above:
 
 ```sh
+kubectl -n bookstore wait --for=condition=Ready pod -l job-name=load-catalog --timeout=120s
 kubectl -n bookstore exec job/load-catalog -- \
   curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://catalog.bookstore.svc.cluster.local/books
 ```
@@ -933,7 +986,16 @@ conditions once it has held at 6 for a minute:
 ```sh
 kubectl patch hpa catalog -n bookstore --type json \
   -p '[{"op":"replace","path":"/spec/metrics/0/resource/target/averageUtilization","value":5}]'
+```
+
+Watch the count climb, and press Ctrl+C once it shows 6:
+
+```sh
 kubectl get hpa catalog -n bookstore -w
+```
+
+```sh
+kubectl wait --for=jsonpath='{.status.currentReplicas}'=6 hpa/catalog -n bookstore --timeout=360s
 kubectl describe hpa catalog -n bookstore | sed -n '/^Conditions:/,$p'
 ```
 
@@ -1029,6 +1091,10 @@ it has no queue traffic to report.
 [03.02](../03-config-and-storage/02-secrets.md#the-broker-login) posts two
 orders and shows the worker consuming them. To drive the scaler in your load
 test, post orders as well as reading the catalog.
+
+**Check your work.** From the repository root, `make lab-check CH=06.04` tells
+you which points of this lab are done and which are not yet.
+It covers steps 0 to 4. Steps 5 to 9 are a script with a cluster of its own.
 
 ### 5. Serve a Prometheus query to the HPA
 

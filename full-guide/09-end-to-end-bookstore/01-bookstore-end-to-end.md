@@ -1253,8 +1253,8 @@ payments-worker   0/0     0            0           3m42s
 ```
 
 The catalog HPA still shows `<unknown>` for the Pods metric, for the reason
-given in (g). The fix belongs in `60-networkpolicy.yaml` and in the 06.04
-steps, which do not mention this policy yet. The lesson for a composed system
+given in (g). The fix belongs in `60-networkpolicy.yaml`; the 06.04
+steps now apply such a rule by hand. The lesson for a composed system
 is the check: read the status of every custom resource after the apply, and
 do not stop at the Pods.
 
