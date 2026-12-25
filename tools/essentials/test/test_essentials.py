@@ -183,6 +183,13 @@ class Marks(unittest.TestCase):
         self.assertEqual(out.count('<a class="es-meaning" data-href='), 1)
         self.assertEqual(out.count('<div class="meaning-card">'), 1)
 
+    def test_a_full_heading_does_not_hold_the_second_mark_back(self):
+        entries = self.entries[:4]
+        lost = meanings.Use(0, 1, 1, entries[0], True)
+        others = [meanings.Use(10 + n, 11 + n, 2, entry) for n, entry in enumerate(entries[1:])]
+        later = meanings.Use(20, 21, 2, entries[0])
+        self.assertEqual(meanings.again([lost, *others, later], [lost, *others]), [later])
+
     def test_no_second_mark_where_the_first_stays(self):
         self.assertEqual(self.marks("<p>A kubelet.</p>\n" + self.page("x", "The kubelet."))[1], [])
 
