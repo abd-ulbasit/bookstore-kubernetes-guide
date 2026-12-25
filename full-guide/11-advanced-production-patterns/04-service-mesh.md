@@ -424,6 +424,13 @@ step 3b checks the caller's identity, not its label.
 
 ### 2b. Read one SVID that ztunnel holds (a separate recording, Istio 1.32.1)
 
+**Run it with its script.** The blocks of section 2b that follow its `kind
+create cluster` command show what
+[labs/11-04-svid.sh](../examples/security-lab/labs/11-04-svid.sh) runs, so do
+not paste them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/11-04-svid.sh`. Make that cluster
+first. The script needs Linux on x86_64.
+
 Step 2 says that ambient keeps each workload's SVID in the node's ztunnel,
 not in the app Pod. This section reads one of those SVIDs from a real run.
 It is a separate recording, because the first recording did not install

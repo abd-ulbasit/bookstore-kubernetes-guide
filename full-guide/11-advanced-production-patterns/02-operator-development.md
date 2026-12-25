@@ -260,8 +260,10 @@ the one that runs. If that `go` is missing or older than 1.26, the script
 downloads the pinned 1.26.12 release and checks its SHA-256 first. That path
 did not run on the recording, which is listed under "Cited, not run" below.
 
-The lab uses no cluster. Run it from `full-guide/`, or from anywhere in a
-checkout of the guide:
+**Run it with its script.** The blocks of steps 0a to 0f show what
+[labs/11-02-go.sh](../examples/security-lab/labs/11-02-go.sh) runs, so do not
+paste them one by one. The lab uses no cluster. Run it from `full-guide/`, or
+from anywhere in a checkout of the guide:
 
 ```sh
 bash examples/security-lab/labs/11-02-go.sh
@@ -288,6 +290,13 @@ operator's module:
 
 ```sh
 OP=$PWD/examples/bookstore/operator
+```
+
+The script sets `GOPATH` and `GOCACHE` to folders of its own. By hand, set
+them to the ones your `go` uses before the footprint command below:
+
+```sh
+export GOPATH="$(go env GOPATH)" GOCACHE="$(go env GOCACHE)"
 ```
 
 The lab ends with its footprint. Both commands are in the script, and the
@@ -1125,10 +1134,11 @@ make test     # wraps: setup-envtest (PINNED) downloads apiserver+etcd;
 ```
 
 The author's run fetched the 1.37.0 envtest binaries with `setup-envtest` and
-ran the suite without a skip. Its verbose output ends like this:
+ran the suite without a skip. Its verbose output ends like this. Run it in the
+same directory, after `make test` has put `setup-envtest` in `bin/`:
 
 ```sh
-KUBEBUILDER_ASSETS=<the setup-envtest directory for 1.37.0> \
+KUBEBUILDER_ASSETS="$(bin/setup-envtest use 1.37.0 --bin-dir bin -p path)" \
   go test -count=1 -v ./internal/controller/ | grep -a -E '^(=== RUN|--- |PASS|FAIL|ok)'
 ```
 

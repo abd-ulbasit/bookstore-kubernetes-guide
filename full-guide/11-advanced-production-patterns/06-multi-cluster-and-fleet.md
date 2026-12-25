@@ -887,6 +887,13 @@ kind delete cluster --name bookstore-east
 
 ### 6. Two clusters, one mesh: Cilium ClusterMesh on kind
 
+**Run it with its script.** The blocks of sections 6 to 8 show what
+[labs/11-06-clustermesh.sh](../examples/security-lab/labs/11-06-clustermesh.sh)
+runs, so do not paste them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/11-06-clustermesh.sh`. It needs a
+Linux host with a local Docker engine, and it makes and deletes its own
+clusters.
+
 Section 5 said that a Service in one cluster is not reachable from another
 cluster on its own. Cilium's answer is ClusterMesh. Sections 6 to 8 run it on
 two kind clusters, and section 9 covers the MCS API as concepts only. The
@@ -1757,6 +1764,12 @@ builds a small one.
 The guidance's own example is 10 cells serving 100 requests, where one failed
 cell leaves 90% of the requests unaffected. That is its example, and the lab
 does not measure it.
+
+**Run it with its script.** The blocks of section 10 show what
+[labs/11-06-cells.sh](../examples/security-lab/labs/11-06-cells.sh) runs, so
+do not paste them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/11-06-cells.sh`. It needs a Linux
+host with a local Docker engine, and it makes and deletes its own clusters.
 
 **What this lab uses for a cell.** Each cell is a single-node kind cluster
 with the default CNI, so the two cells reuse the same Pod and Service ranges

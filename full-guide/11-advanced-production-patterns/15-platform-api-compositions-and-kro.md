@@ -400,7 +400,7 @@ This part runs the platform API on a one-node kind cluster. The lab is
 [labs/11-15.sh][lab-script], and every output block below is copied from its
 recording, [evidence/11-15.txt][lab-evidence], in the order the recording shows
 it, except the memory block in the lab header, which step 13 prints. A line
-that reads `# ...` marks lines left out. Commands you run are in `bash`
+that reads `# ...` marks lines left out. The commands are in `bash`
 blocks. A step that fails on purpose is labelled deliberate, in the script and
 here.
 
@@ -414,6 +414,10 @@ Gateway API and ServiceMonitor manifests, the Kueue chart, the Crossplane
 chart and the two tool binaries, are not printed, and their URLs and SHA-256
 values are in the script. A fence without a `kind:` line is a fragment or a
 values file.
+
+**Run it with its script.** The blocks below show what
+[labs/11-15.sh](../examples/security-lab/labs/11-15.sh) runs, so do not paste
+them one by one.
 
 **To run it yourself.** Create the guide's kind cluster, as the header of
 [cluster-restricted-default.yaml][kind-config]

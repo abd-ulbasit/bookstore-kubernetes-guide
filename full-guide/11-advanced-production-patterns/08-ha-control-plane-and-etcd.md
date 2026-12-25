@@ -934,6 +934,10 @@ replaced within that window.
 
 ### Sections 7 to 9, run on three containers
 
+**Run it with its script.** The blocks of steps 7a to 9d show what
+[labs/11-08-quorum.sh](../examples/security-lab/labs/11-08-quorum.sh) runs,
+so do not paste them one by one.
+
 Sections 0 to 6 ran on one control-plane kind node. Sections 7 to 9 need more
 than one etcd member, so this part runs them on containers instead. Three
 etcd members run as plain containers on one Docker network. A kind cluster
@@ -1982,6 +1986,10 @@ p11-08-etcd3
 
 #### 10a. Metrics on, fsync on
 
+**Run it with its script.** The blocks of steps 10a to 10h show what
+[labs/11-08-latency.sh](../examples/security-lab/labs/11-08-latency.sh) runs,
+so do not paste them one by one.
+
 Steps 10a to 10h are a second script,
 [`labs/11-08-latency.sh`](../examples/security-lab/labs/11-08-latency.sh).
 It starts the same three members as [7b](#7b-three-members-on-one-network),
@@ -2694,6 +2702,10 @@ own-goal. On **managed EKS/GKE/AKS you cannot do *either***: etcd is the
 provider's.
 
 ```sh
+# Fill in each <...> yourself. Member IDs and names come from etcdctl member
+# list, IPs are those of your nodes, DATE is in the snapshot file name, and
+# NEW-UNIQUE-TOKEN is any string the old cluster did not use.
+#
 # CASE A — ONE member dead, quorum STILL HELD (e.g. lost 1 of 3).
 #   DO NOT restore a snapshot. The cluster is fine; just replace the member
 #   (step 8c ran this, with the new member added as a learner):

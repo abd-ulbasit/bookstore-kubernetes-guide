@@ -672,6 +672,10 @@ tests, then the controller's tests against a real API server and etcd that
 controller and the fake API in a kind cluster of the lab's own, where every
 fault of this chapter is run in turn. Part A comes first.
 
+**Run it with its script.** The blocks below show what
+[labs/11-17.sh](../examples/security-lab/labs/11-17.sh) runs, so do not paste
+them one by one.
+
 The lab is `examples/security-lab/labs/11-17.sh`. Its recorded output is in
 `examples/security-lab/evidence/11-17.txt`. Each step below quotes that
 recording. Lines the script trimmed are marked `# ...`.
