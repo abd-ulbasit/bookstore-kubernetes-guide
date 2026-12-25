@@ -29,6 +29,7 @@ on:
       - 'full-guide/02-networking/**'
       - 'full-guide/03-config-and-storage/**'
       - 'full-guide/04-scheduling/**'
+      - 'full-guide/05-security/**'
       - 'full-guide/examples/bookstore/raw-manifests/**'
       - 'full-guide/examples/bookstore/app/**'
       - 'full-guide/examples/security-lab/kind/**'
