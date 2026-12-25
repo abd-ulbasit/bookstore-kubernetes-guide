@@ -1737,33 +1737,53 @@ a queue. A closed-loop client waits for each reply and hides it.
 1. Run 3 of the naive shutdown answered 398 requests with 503. What refused
    them, and what does the log not tell you?
 
-   Answer: The in-flight limiter (`error_class` is `overloaded`). The log does
-   not say why its slots and queue were full.
+    <details><summary>Show answer</summary>
+
+    The in-flight limiter (`error_class` is `overloaded`). The log does
+    not say why its slots and queue were full.
+
+    </details>
 
 2. Why does the repaired shutdown wait 5 seconds before it calls `Shutdown`?
 
-   Answer: The terminating Pod's endpoints are marked not ready, and the delay
-   lets that reach clients first.
+    <details><summary>Show answer</summary>
+
+    The terminating Pod's endpoints are marked not ready, and the delay
+    lets that reach clients first.
+
+    </details>
 
 3. `Shutdown` is still waiting on a request when the grace period ends. What
    ends the process?
 
-   Answer: The kubelet sends SIGKILL. `Shutdown` only waits; it does not stop
-   the work.
+    <details><summary>Show answer</summary>
+
+    The kubelet sends SIGKILL. `Shutdown` only waits; it does not stop
+    the work.
+
+    </details>
 
 4. Security: the public edge starts a new trace and keeps the caller's ID as a
    link. Why not continue the caller's trace?
 
-   Answer: Continuing a public request risks overhead attacks and forged
-   trace-id collisions. Keeping the caller's context as a link stops a caller
-   from choosing the trace.
+    <details><summary>Show answer</summary>
+
+    Continuing a public request risks overhead attacks and forged
+    trace-id collisions. Keeping the caller's context as a link stops a caller
+    from choosing the trace.
+
+    </details>
 
 5. Security: why does `orders` have no mounted token, and what does
    default-deny add?
 
-   Answer: With no mounted token, a compromised process has no credential for
-   the Kubernetes API. Default-deny stops any Pod without an allow rule from
-   reaching orders.
+    <details><summary>Show answer</summary>
+
+    With no mounted token, a compromised process has no credential for
+    the Kubernetes API. Default-deny stops any Pod without an allow rule from
+    reaching orders.
+
+    </details>
 
 ## Rebuild it
 

@@ -2777,108 +2777,140 @@ recorded RayService of step 10 has none. Step 9 ran it on a RayJob's cluster.
 
 ## Test your understanding
 
+<a id="answers"></a>
+
 1. The ClusterQueue of the lab holds 1700m of CPU, and the Workload of a
    third worker reports "400m more needed". Add up what the cluster reserves,
    and say why the autoscaler sidecar and the submitter count against quota.
 
+    <details><summary>Show answer</summary>
+
+    One worker reserves 1100m: the head's 500m, the sidecar's 100m and the
+    worker's 500m, and the lab's ClusterQueue read `cpu=1100m` for that
+    state. Two workers reserve 1600m. A third adds 500m, which makes 2100m,
+    and 400m of that is over 1700m, which is the message the Workload shows.
+    Kueue adds up the requests of every container in a Pod, so the sidecar
+    in the head Pod counts. A RayJob adds a `submitter` PodSet, and the
+    lab's Workload listed the PodSets `head`, `workers` and `submitter`. The
+    submitter asks for 50m. Count every PodSet before you size a queue.
+
+    </details>
+
 2. A worker Pod shows `0/1 SchedulingGated`. What is it waiting for, and what
    does the recording show happened to it once the demand had gone?
+
+    <details><summary>Show answer</summary>
+
+    It waits for Kueue: the Workload slice that holds the Pod is not admitted,
+    and the scheduling gate that Kueue put on the Pod stays until it is.
+    Nothing runs there. After the demand went, the recording shows the
+    cluster back at one worker, with the two workers that had run gone and the
+    Pod that had been gated now `Running`. `idleTimeoutSeconds` (30 s)
+    removes idle workers, and `RAY_AUTOSCALER_PENDING_NODE_IDLE_TIMEOUT_S`
+    (60 s, Ray 2.60.0 and autoscaler v2) is the setting meant to remove a
+    pending one. The recording does not show that timeout acting.
+
+    </details>
 
 3. In the lab, two 1-CPU bundles went to `PACK` and to `STRICT_PACK`, and
    three went to `STRICT_SPREAD`, all on nodes of one CPU. Which placed, which
    stayed pending, and why did `STRICT_SPREAD` wait under the quota?
 
+    <details><summary>Show answer</summary>
+
+    `PACK` is a preference. The autoscaler added a worker and the two bundles
+    were placed on two nodes, so `PACK` spread them. `STRICT_PACK` needs both
+    bundles on one node, and no node has two CPUs, so the group stayed
+    `PENDING` with no node placed. `STRICT_SPREAD` needs three nodes. The
+    quota held the head and two workers, so the third worker stayed gated and
+    the group stayed `PENDING` for the 60 s the lab waited.
+
+    </details>
+
 4. Kueue preempts `low-a` for a higher-priority RayJob. What does `low-a` keep
    from its first run, and why?
+
+    <details><summary>Show answer</summary>
+
+    Nothing that lived in its Pods. Kueue set `spec.suspend` to true and the
+    RayJob reported `Suspended`. KubeRay's controller deletes the RayCluster
+    and the submitter Job of a suspended RayJob and starts afresh when it is
+    unsuspended. The recording shows `low-a` `RUNNING` again and does not show
+    how far it had got. Anything it must keep has to live on storage that
+    survives the node, such as object storage or a replicated volume. Step 9's
+    single ReadWriteOnce claim is not that: it shows only the resume mechanism.
+
+    </details>
 
 5. A Ray Train run loses a worker after rank 0 printed epoch 7. One run
    restarts at `start_epoch=8` and another at `start_epoch=7`. Why do they
    differ, and what decides how much work is repeated?
 
+    <details><summary>Show answer</summary>
+
+    `start_epoch` is one past the last checkpoint Ray Train had registered
+    when the worker died. The recording restarted at `start_epoch=8`, so the
+    checkpoint after epoch 7 was registered and nothing was repeated. The
+    earlier recording restarted at `start_epoch=7`: the checkpoint after
+    epoch 6 was the last one registered, so epoch 7, which rank 0 had already
+    printed, ran again. The work repeated is the work since the last
+    registered checkpoint. Checkpoint more often to repeat less.
+    `FailureConfig(max_failures=N)` only sets how many restarts are allowed.
+
+    </details>
+
 6. GCS fault tolerance is on, and the head Pod is killed while an actor holds
    a counter. What does the new head keep, and what does it not keep? Which
    part of this lives in Redis?
+
+    <details><summary>Show answer</summary>
+
+    It keeps the actor's registration, because the GCS tables are in Redis, so
+    the named actor was found again. It does not keep the actor's state. The
+    counter went on at 4 because the actor's process was still alive on a
+    worker. If that worker had died, the count would have been lost. Whether
+    Redis itself keeps the keys across a restart is a Redis setting, and the
+    lab's Redis has none: a restart empties it.
+
+    </details>
 
 7. Security: KubeRay 1.8.0 with Ray 2.61.0 and no `authOptions` on the
    RayCluster. Is the job API protected, and by what? Can a Pod in another
    namespace submit a job? Can a Pod that carries the group label?
 
+    <details><summary>Show answer</summary>
+
+    It is not protected by a token: with `authOptions` unset, KubeRay 1.8.0
+    sets `RAY_AUTH_MODE=disabled` on the Ray containers, so the job API takes
+    requests with no credential. A Pod in another namespace got no answer,
+    because the policies drop the connection. A Pod that carries the group
+    label got HTTP 200 and submitted a job. So the NetworkPolicy by group label
+    is the only control, and it is only as strong as who may create Pods with
+    that label. Set `authOptions.mode: token`, which the lab showed returns
+    `401 Unauthorized` without the token. The token does not encrypt traffic,
+    so keep the NetworkPolicy too. The remote code execution through this API
+    is [CVE-2023-48022][nvd], which the vendor disputes.
+
+    </details>
+
 8. Security: the default KubeRay install grants the operator a ClusterRole
    that reads Secrets in every namespace. What does the scoped install change,
    and what does it leave in place?
 
-### Answers
+    <details><summary>Show answer</summary>
 
-1. One worker reserves 1100m: the head's 500m, the sidecar's 100m and the
-   worker's 500m, and the lab's ClusterQueue read `cpu=1100m` for that
-   state. Two workers reserve 1600m. A third adds 500m, which makes 2100m,
-   and 400m of that is over 1700m, which is the message the Workload shows.
-   Kueue adds up the requests of every container in a Pod, so the sidecar
-   in the head Pod counts. A RayJob adds a `submitter` PodSet, and the
-   lab's Workload listed the PodSets `head`, `workers` and `submitter`. The
-   submitter asks for 50m. Count every PodSet before you size a queue.
+    The default chart renders seven ClusterRoles, a ClusterRoleBinding, a Role
+    and a RoleBinding, and the Secret verbs (`create`, `delete`, `get`,
+    `list`, `update`, `watch`) sit in a ClusterRole, so they apply in every
+    namespace. The scoped install renders two Roles and two RoleBindings, and
+    the operator starts with `--watch-namespace p12-23-ray`. The CRDs stay
+    cluster scoped. The recording does not print the Secret verbs of the
+    scoped Role, so render it from `templates/multiple_namespaces_role.yaml`
+    (the command is in the section on the operator's RBAC) and read them before
+    you rely on it. The same six verbs appear there, only in the watched
+    namespace.
 
-2. It waits for Kueue: the Workload slice that holds the Pod is not admitted,
-   and the scheduling gate that Kueue put on the Pod stays until it is.
-   Nothing runs there. After the demand went, the recording shows the
-   cluster back at one worker, with the two workers that had run gone and the
-   Pod that had been gated now `Running`. `idleTimeoutSeconds` (30 s)
-   removes idle workers, and `RAY_AUTOSCALER_PENDING_NODE_IDLE_TIMEOUT_S`
-   (60 s, Ray 2.60.0 and autoscaler v2) is the setting meant to remove a
-   pending one. The recording does not show that timeout acting.
-
-3. `PACK` is a preference. The autoscaler added a worker and the two bundles
-   were placed on two nodes, so `PACK` spread them. `STRICT_PACK` needs both
-   bundles on one node, and no node has two CPUs, so the group stayed
-   `PENDING` with no node placed. `STRICT_SPREAD` needs three nodes. The
-   quota held the head and two workers, so the third worker stayed gated and
-   the group stayed `PENDING` for the 60 s the lab waited.
-
-4. Nothing that lived in its Pods. Kueue set `spec.suspend` to true and the
-   RayJob reported `Suspended`. KubeRay's controller deletes the RayCluster
-   and the submitter Job of a suspended RayJob and starts afresh when it is
-   unsuspended. The recording shows `low-a` `RUNNING` again and does not show
-   how far it had got. Anything it must keep has to live on storage that
-   survives the node, such as object storage or a replicated volume. Step 9's
-   single ReadWriteOnce claim is not that: it shows only the resume mechanism.
-
-5. `start_epoch` is one past the last checkpoint Ray Train had registered
-   when the worker died. The recording restarted at `start_epoch=8`, so the
-   checkpoint after epoch 7 was registered and nothing was repeated. The
-   earlier recording restarted at `start_epoch=7`: the checkpoint after
-   epoch 6 was the last one registered, so epoch 7, which rank 0 had already
-   printed, ran again. The work repeated is the work since the last
-   registered checkpoint. Checkpoint more often to repeat less.
-   `FailureConfig(max_failures=N)` only sets how many restarts are allowed.
-
-6. It keeps the actor's registration, because the GCS tables are in Redis, so
-   the named actor was found again. It does not keep the actor's state. The
-   counter went on at 4 because the actor's process was still alive on a
-   worker. If that worker had died, the count would have been lost. Whether
-   Redis itself keeps the keys across a restart is a Redis setting, and the
-   lab's Redis has none: a restart empties it.
-
-7. It is not protected by a token: with `authOptions` unset, KubeRay 1.8.0
-   sets `RAY_AUTH_MODE=disabled` on the Ray containers, so the job API takes
-   requests with no credential. A Pod in another namespace got no answer,
-   because the policies drop the connection. A Pod that carries the group
-   label got HTTP 200 and submitted a job. So the NetworkPolicy by group label
-   is the only control, and it is only as strong as who may create Pods with
-   that label. Set `authOptions.mode: token`, which the lab showed returns
-   `401 Unauthorized` without the token. The token does not encrypt traffic,
-   so keep the NetworkPolicy too. The remote code execution through this API
-   is [CVE-2023-48022][nvd], which the vendor disputes.
-
-8. The default chart renders seven ClusterRoles, a ClusterRoleBinding, a Role
-   and a RoleBinding, and the Secret verbs (`create`, `delete`, `get`,
-   `list`, `update`, `watch`) sit in a ClusterRole, so they apply in every
-   namespace. The scoped install renders two Roles and two RoleBindings, and
-   the operator starts with `--watch-namespace p12-23-ray`. The CRDs stay
-   cluster scoped. The recording does not print the Secret verbs of the
-   scoped Role, so render it from `templates/multiple_namespaces_role.yaml`
-   (the command is in the section on the operator's RBAC) and read them before
-   you rely on it. The same six verbs appear there, only in the watched
-   namespace.
+    </details>
 
 ## Further reading
 

@@ -3395,117 +3395,157 @@ spec:
 1. **Security.** The NetworkPolicy uses both a `namespaceSelector` and a
    `podSelector` in one `from` entry. Why not one of them alone?
 
-   *Answer:* Within one `from` entry the two selectors must both match (the
-   AND and OR rules are in [02.06's section on selectors][np-selectors] and in
-   the [Kubernetes NetworkPolicy documentation][k8s-netpol]). A
-   `podSelector` alone matches only Pods in the policy's own namespace. A
-   `namespaceSelector` alone admits every Pod in each matching namespace. The
-   first `from` entry admits the client Pods in this namespace. The second,
-   a `namespaceSelector` and a `podSelector` in one entry, admits only Pods
-   labelled `app.kubernetes.io/name=envoy` in `envoy-gateway-system`, which
-   is the proxy Pods. Written as two separate entries, the same selectors
-   would be an OR and would admit far more.
+    <details><summary>Show answer</summary>
+
+    Within one `from` entry the two selectors must both match (the
+    AND and OR rules are in [02.06's section on selectors][np-selectors] and in
+    the [Kubernetes NetworkPolicy documentation][k8s-netpol]). A
+    `podSelector` alone matches only Pods in the policy's own namespace. A
+    `namespaceSelector` alone admits every Pod in each matching namespace. The
+    first `from` entry admits the client Pods in this namespace. The second,
+    a `namespaceSelector` and a `podSelector` in one entry, admits only Pods
+    labelled `app.kubernetes.io/name=envoy` in `envoy-gateway-system`, which
+    is the proxy Pods. Written as two separate entries, the same selectors
+    would be an OR and would admit far more.
+
+    </details>
 
 2. **Security.** The lab's gateway-to-backend hop is plaintext h2c. What
    changes if that hop must be encrypted?
 
-   *Answer:* The hop needs TLS on the backend and a BackendTLSPolicy that tells
-   the gateway how to trust the backend's certificate. A NetworkPolicy does not
-   encrypt the traffic, so it stays in place but no longer carries the
-   confidentiality argument. This chapter cites BackendTLSPolicy and does not
-   run it.
+    <details><summary>Show answer</summary>
+
+    The hop needs TLS on the backend and a BackendTLSPolicy that tells
+    the gateway how to trust the backend's certificate. A NetworkPolicy does not
+    encrypt the traffic, so it stays in place but no longer carries the
+    confidentiality argument. This chapter cites BackendTLSPolicy and does not
+    run it.
+
+    </details>
 
 3. **Streams (steps 9 and 13).** In step 9 the route timeout cut a stream after
    14 of 20 events, and in step 13 the `sse-bye` server stopped one after 6
    of 30. Why does a transport signal not tell the client whether the stream
    finished, and which event does?
 
-   *Answer:* The transport signal depends on the client and on how the body
-   ends. In step 9 and in the `sse-exit` and `sse-ignore` runs of step 13, the
-   lab's reader raised `IncompleteRead` (`http_end=cut (IncompleteRead)`), but
-   the lab does not know that a curl, Go or Node client would, and a
-   close-delimited body shows only a closed connection. In the `sse-bye` run
-   the server ended the stream on purpose, so the reader saw
-   `http_end=clean` with only 6 of 30 events. Only `event: done` shows that the
-   stream completed. `event: bye` (step 13, `sse-bye`: 6 of 30 events,
-   `bye_event=True`, `done_event=False`) shows a deliberate stop, so the client
-   resumes with `Last-Event-ID`. A client that took `bye` for completion would
-   accept 6 of 30 events as the full result.
+    <details><summary>Show answer</summary>
+
+    The transport signal depends on the client and on how the body
+    ends. In step 9 and in the `sse-exit` and `sse-ignore` runs of step 13, the
+    lab's reader raised `IncompleteRead` (`http_end=cut (IncompleteRead)`), but
+    the lab does not know that a curl, Go or Node client would, and a
+    close-delimited body shows only a closed connection. In the `sse-bye` run
+    the server ended the stream on purpose, so the reader saw
+    `http_end=clean` with only 6 of 30 events. Only `event: done` shows that the
+    stream completed. `event: bye` (step 13, `sse-bye`: 6 of 30 events,
+    `bye_event=True`, `done_event=False`) shows a deliberate stop, so the client
+    resumes with `Last-Event-ID`. A client that took `bye` for completion would
+    accept 6 of 30 events as the full result.
+
+    </details>
 
 4. **Retry budget arithmetic (steps 16 and 17).** Step 16 makes 1600 upstream
    requests and step 17 makes 488. Where does each number come from?
 
-   *Answer:* Each of the 400 client requests gets one attempt and three
-   retries, so 400 times 4 is 1600. With the budget, the upstream count is 488,
-   which is 400 first attempts plus 88 retries. The budget limits concurrent
-   retries to 20 percent of active requests, with a minimum of 3, so the
-   retries are capped rather than eliminated.
+    <details><summary>Show answer</summary>
+
+    Each of the 400 client requests gets one attempt and three
+    retries, so 400 times 4 is 1600. With the budget, the upstream count is 488,
+    which is 400 first attempts plus 88 retries. The budget limits concurrent
+    retries to 20 percent of active requests, with a minimum of 3, so the
+    retries are capped rather than eliminated.
+
+    </details>
 
 5. **One channel (step 5).** One channel sent 300 calls and every call went to
    one Pod. The 300 channels spread across three Pods. Why does one channel
    stay on one Pod?
 
-   *Answer:* kube-proxy balances connections, not calls. A channel is one
-   HTTP/2 connection, and all its RPCs travel over that connection, so they
-   land on the Pod the connection reached. Each new channel opens a new
-   connection, and each connection can land on a different Pod. The connection
-   level is covered in
-   [chapter 02.02](02-services.md) and
-   [chapter 02.07](07-service-data-path.md).
+    <details><summary>Show answer</summary>
+
+    kube-proxy balances connections, not calls. A channel is one
+    HTTP/2 connection, and all its RPCs travel over that connection, so they
+    land on the Pod the connection reached. Each new channel opens a new
+    connection, and each connection can land on a different Pod. The connection
+    level is covered in
+    [chapter 02.02](02-services.md) and
+    [chapter 02.07](07-service-data-path.md).
+
+    </details>
 
 6. **MaxConnectionAge jitter (step 8).** Why does production use jitter on
    the connection age, and why not a fixed 5 s?
 
-   *Answer:* With a fixed age, every connection opened at the same moment
-   expires at the same moment, and every client reconnects together. The
-   jitter spreads the expiries across roughly ten percent around the age.
-   Five seconds was chosen so the rotation was visible in the lab, and every
-   rotation costs a new connection.
+    <details><summary>Show answer</summary>
+
+    With a fixed age, every connection opened at the same moment
+    expires at the same moment, and every client reconnects together. The
+    jitter spreads the expiries across roughly ten percent around the age.
+    Five seconds was chosen so the rotation was visible in the lab, and every
+    rotation costs a new connection.
+
+    </details>
 
 7. **The 06.05 boundary.** A backend Pod is replaced in the middle of a long
    SSE stream. Which part of that is
    [chapter 06.05](../06-production-readiness/05-reliability-and-disruptions.md)
    and which part is this chapter?
 
-   *Answer:* Chapter 06.05 covers the Pod's side of the restart: the disruption
-   budget, graceful shutdown and the preStop hook. This chapter covers what the
-   stream does at the gateway and the client: the end marker, `Last-Event-ID`
-   on reconnect, and the request timeout that can cut a stream on its own.
+    <details><summary>Show answer</summary>
+
+    Chapter 06.05 covers the Pod's side of the restart: the disruption
+    budget, graceful shutdown and the preStop hook. This chapter covers what the
+    stream does at the gateway and the client: the end marker, `Last-Event-ID`
+    on reconnect, and the request timeout that can cut a stream on its own.
+
+    </details>
 
 8. **Outlier ejection with one bad Pod (step 19).** The bad Pod received 4 of
    the 304 upstream requests, and every client request returned 200. Why 4,
    and why 304?
 
-   *Answer:* The passive check ejects a Pod after 3 consecutive 5xx responses,
-   so the bad Pod is removed after three failures. Retries sent those failed
-   requests to healthy Pods, so the clients saw 200 each time. The total is
-   300 successful attempts on the two good Pods plus the 4 attempts on the bad
-   one. The fourth was probably already in flight when the ejection happened,
-   with 30 clients at once, but the lab did not trace it. The lab set
-   `maxEjectionPercent` to 50. It did not test the default of 10 percent, so
-   the chapter does not say what the default would have done with one Pod of
-   three.
+    <details><summary>Show answer</summary>
+
+    The passive check ejects a Pod after 3 consecutive 5xx responses,
+    so the bad Pod is removed after three failures. Retries sent those failed
+    requests to healthy Pods, so the clients saw 200 each time. The total is
+    300 successful attempts on the two good Pods plus the 4 attempts on the bad
+    one. The fourth was probably already in flight when the ejection happened,
+    with 30 clients at once, but the lab did not trace it. The lab set
+    `maxEjectionPercent` to 50. It did not test the default of 10 percent, so
+    the chapter does not say what the default would have done with one Pod of
+    three.
+
+    </details>
 
 9. **Why 27 and not 9 (step 20e).** The `/g3` route, with three client
    attempts and `numRetries: 2` at the gateway, gave 9 backend requests for
    each client request. The `/all3` route gave 27. What was added, and what
    would 64 need?
 
-   *Answer:* The `/all3` route adds a second hop that makes three attempts. It
-   is a third layer, so the count is 3 x 3 x 3 = 27. For 64 each of the three
-   layers needs four attempts, which is the `/all4` route: client 4, gateway
-   `numRetries: 3` and a second hop with 4. `numRetries` counts retries, so the
-   attempts are one more.
+    <details><summary>Show answer</summary>
+
+    The `/all3` route adds a second hop that makes three attempts. It
+    is a third layer, so the count is 3 x 3 x 3 = 27. For 64 each of the three
+    layers needs four attempts, which is the `/all4` route: client 4, gateway
+    `numRetries: 3` and a second hop with 4. `numRetries` counts retries, so the
+    attempts are one more.
+
+    </details>
 
 10. **Why 150.0 s of backend work against 8.5 s, when the client saw a failure
     both times (step 20d).** What did passing the deadline on change?
 
-    *Answer:* The client sent the header to both second hops. The one that
+    <details><summary>Show answer</summary>
+
+    The client sent the header to both second hops. The one that
     ignored it (`apid0`) kept three tries going, and the backend had no signal
     that the caller had left. The one that passed the deadline on (`apid1`)
     gave the backend a stop time, and the backend stopped at it. The 8.5 s is
     ten tries of about 850 ms each. The client's timeout ended only its own
     wait.
+
+    </details>
 
 ## Further reading
 

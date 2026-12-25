@@ -2736,87 +2736,127 @@ Checklist:
 
 ## Test your understanding
 
-**1. The queue has quota for 64 GPUs, and the fleet has 32. Why is that
-allowed?**
+1. **The queue has quota for 64 GPUs, and the fleet has 32. Why is that
+   allowed?**
 
-The quota is an admission budget for the queue, not a promise that the
-hardware exists. Kueue admits against quota, but a TAS workload also needs free
-capacity in one domain. In step 9 quota is available and the required gang
-still waits, because no block has room for it.
+    <details><summary>Show answer</summary>
 
-**2. Why does cordoning one node change where a gang can be placed?**
+    The quota is an admission budget for the queue, not a promise that the
+    hardware exists. Kueue admits against quota, but a TAS workload also needs free
+    capacity in one domain. In step 9 quota is available and the required gang
+    still waits, because no block has room for it.
 
-A cordoned node has `.spec.unschedulable` set to true, so Kueue leaves its
-GPUs out of the domain count. In step 9, each block loses a node, 24 GPUs stay
-free, and no single block has the 16 that a required four-rank gang needs.
+    </details>
 
-**3. What is the difference between required and preferred?**
+2. **Why does cordoning one node change where a gang can be placed?**
 
-Required means every Pod of the PodSet must sit in one domain at the named
-level, or the PodSet waits. Preferred tries the named level and then the levels
-above it, and if the PodSet does not fit at the highest level it is admitted
-across several domains. Step 8 has a gang that prefers one rack and cannot have
-it, and step 10 admits the four-rank gang across both blocks.
+    <details><summary>Show answer</summary>
 
-**4. What can hot swap not do?**
+    A cordoned node has `.spec.unschedulable` set to true, so Kueue leaves its
+    GPUs out of the domain count. In step 9, each block loses a node, 24 GPUs stay
+    free, and no single block has the 16 that a required four-rank gang needs.
 
-By the docs it cannot replace more than one failed node unless the alpha gate
-is on, and it may find no replacement for a gang that covers a whole rack or
-block. Step 13 shows the second case: block `b1` has one live node for a gang
-of three, so the gang is evicted and admitted again in the other block. The
-step cannot separate the two causes, and the one-failure limit rests on the
-docs.
+    </details>
 
-**5. Why is the cold cache epoch slower than the warm one, and why can it be
-slower than no cache at all?**
+3. **What is the difference between required and preferred?**
 
-The cold epoch fetches every shard from the bucket and also writes each one
-into the node-local cache. The warm epoch reads from the local volume. In
-step 20 the cold epoch was also slower than the same run with no cache in
-step 19, in every recording that reached Part B. The lab did not isolate the
-cause.
+    <details><summary>Show answer</summary>
 
-**6. Is an `emptyDir` or a PVC better for a training cache?**
+    Required means every Pod of the PodSet must sit in one domain at the named
+    level, or the PodSet waits. Preferred tries the named level and then the levels
+    above it, and if the PodSet does not fit at the highest level it is admitted
+    across several domains. Step 8 has a gang that prefers one rack and cannot have
+    it, and step 10 admits the four-rank gang across both blocks.
 
-An `emptyDir` is removed with its Pod, so a Pod that is evicted and started
-again starts with an empty cache. A PVC outlives the Pod, but a node-local
-volume ties the replacement Pod to the node that holds it, which can work
-against placement. Choose the volume with placement in mind.
+    </details>
 
-**7. A loader must read D = 10 GiB in T = 120 seconds with N = 4 readers. What
-rate does each reader need?**
+4. **What can hot swap not do?**
 
-These numbers are hypothetical. D is 10,240 MiB, so r = D / (T * N) =
-10,240 / (120 * 4) = 21.33 MiB/s per reader. If each reader measures 15 MiB/s
-under your access pattern, the epoch takes about 171 seconds, and the storage
-tier is the bottleneck.
+    <details><summary>Show answer</summary>
 
-**8. Who may set the required topology annotation, and which control enforces
-it?**
+    By the docs it cannot replace more than one failed node unless the alpha gate
+    is on, and it may find no replacement for a gang that covers a whole rack or
+    block. Step 13 shows the second case: block `b1` has one live node for a gang
+    of three, so the gang is evicted and admitted again in the other block. The
+    step cannot separate the two causes, and the one-failure limit rests on the
+    docs.
 
-Only a JobSet in a namespace labelled `ml.bookstore/topology-gangs=allowed`
-may carry `podset-required-topology`. A ValidatingAdmissionPolicy (step 6)
-enforces it, and step 11 shows an unlabelled namespace refused. The policy
-covers one annotation key and JobSets only. Plain Jobs need a rule of their
-own, and so do Kueue's `kueue.x-k8s.io/podset-slice-` keys, a gap read from
-Kueue's validation code and not run.
+    </details>
 
-**9. What does the pinned manifest digest protect against?**
+5. **Why is the cold cache epoch slower than the warm one, and why can it be
+   slower than no cache at all?**
 
-It protects against training on a shard set other than the one the team
-verified. Step 22 runs a Job pinned to the wrong digest, and that Job refuses
-to train. The pin does not say that the digest was the right one to pin. The
-per-shard hashes in the manifest are what catch a changed cache file (step 21).
+    <details><summary>Show answer</summary>
 
-**10. Which policy would have to allow the probe of step 16, and what would a
-Pod of `p12-25-data` without the loader label meet?**
+    The cold epoch fetches every shard from the bucket and also writes each one
+    into the node-local cache. The warm epoch reads from the local volume. In
+    step 20 the cold epoch was also slower than the same run with no cache in
+    step 19, in every recording that reached Part B. The lab did not isolate the
+    cause.
 
-Garage's ingress is isolated by `default-deny`, and the only allow rule,
-`garage-from-loaders`, matches loader Pods of the same namespace. The probe
-from `p12-25-tenant` matches no allow rule, so it is dropped. The evidence is an
-`nc` exit of 1 plus the loader Jobs of step 17 reaching the same name and port.
-A Pod of `p12-25-data` without the loader label would match no allow rule
-either, and the lab does not run that case.
+    </details>
+
+6. **Is an `emptyDir` or a PVC better for a training cache?**
+
+    <details><summary>Show answer</summary>
+
+    An `emptyDir` is removed with its Pod, so a Pod that is evicted and started
+    again starts with an empty cache. A PVC outlives the Pod, but a node-local
+    volume ties the replacement Pod to the node that holds it, which can work
+    against placement. Choose the volume with placement in mind.
+
+    </details>
+
+7. **A loader must read D = 10 GiB in T = 120 seconds with N = 4 readers. What
+   rate does each reader need?**
+
+    <details><summary>Show answer</summary>
+
+    These numbers are hypothetical. D is 10,240 MiB, so r = D / (T * N) =
+    10,240 / (120 * 4) = 21.33 MiB/s per reader. If each reader measures 15 MiB/s
+    under your access pattern, the epoch takes about 171 seconds, and the storage
+    tier is the bottleneck.
+
+    </details>
+
+8. **Who may set the required topology annotation, and which control enforces
+   it?**
+
+    <details><summary>Show answer</summary>
+
+    Only a JobSet in a namespace labelled `ml.bookstore/topology-gangs=allowed`
+    may carry `podset-required-topology`. A ValidatingAdmissionPolicy (step 6)
+    enforces it, and step 11 shows an unlabelled namespace refused. The policy
+    covers one annotation key and JobSets only. Plain Jobs need a rule of their
+    own, and so do Kueue's `kueue.x-k8s.io/podset-slice-` keys, a gap read from
+    Kueue's validation code and not run.
+
+    </details>
+
+9. **What does the pinned manifest digest protect against?**
+
+    <details><summary>Show answer</summary>
+
+    It protects against training on a shard set other than the one the team
+    verified. Step 22 runs a Job pinned to the wrong digest, and that Job refuses
+    to train. The pin does not say that the digest was the right one to pin. The
+    per-shard hashes in the manifest are what catch a changed cache file (step 21).
+
+    </details>
+
+10. **Which policy would have to allow the probe of step 16, and what would a
+    Pod of `p12-25-data` without the loader label meet?**
+
+    <details><summary>Show answer</summary>
+
+    Garage's ingress is isolated by `default-deny`, and the only allow rule,
+    `garage-from-loaders`, matches loader Pods of the same namespace. The probe
+    from `p12-25-tenant` matches no allow rule, so it is dropped. The evidence is an
+    `nc` exit of 1 plus the loader Jobs of step 17 reaching the same name and port.
+    A Pod of `p12-25-data` without the loader label would match no allow rule
+    either, and the lab does not run that case.
+
+    </details>
 
 ## Further reading
 

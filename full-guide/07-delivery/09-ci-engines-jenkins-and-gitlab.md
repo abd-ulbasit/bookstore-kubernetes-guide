@@ -4274,85 +4274,117 @@ Checklist before a Jenkins or GitLab change reaches a cluster:
    namespace, even with `restrictedPssSecurityContext` on the cloud. Why, and
    what does the ValidatingAdmissionPolicy change?
 
-   The namespace is `privileged`, so Pod Security does not refuse a privileged
-   or hostPath Pod there. `restrictedPssSecurityContext` only sets fields the
-   Pod leaves unset, so a Pod that asks for `privileged: true` keeps it. The
-   ValidatingAdmissionPolicy bound to the namespace holds it to baseline
-   except the pinned builder, and it refused the hostPath shape while it still
-   admitted the builder's own shape and a real second build. It narrows the
-   gap the namespace label leaves open. It does not close it, because the
-   exception is for the pinned image and not for its command.
+    <details><summary>Show answer</summary>
+
+    The namespace is `privileged`, so Pod Security does not refuse a privileged
+    or hostPath Pod there. `restrictedPssSecurityContext` only sets fields the
+    Pod leaves unset, so a Pod that asks for `privileged: true` keeps it. The
+    ValidatingAdmissionPolicy bound to the namespace holds it to baseline
+    except the pinned builder, and it refused the hostPath shape while it still
+    admitted the builder's own shape and a real second build. It narrows the
+    gap the namespace label leaves open. It does not close it, because the
+    exception is for the pinned image and not for its command.
+
+    </details>
 
 2. The policy admits the pinned builder with `Unconfined` seccomp and
    AppArmor. What does it still not stop, and what is the real boundary?
 
-   It does not stop anyone who may create a Pod in the namespace from giving
-   the pinned image any command. The probe `limit-builder-command` is
-   admitted, and a Jenkinsfile runs its shell steps inside the builder with
-   exec, which no admission policy sees. It checks none of the command, args,
-   environment, ServiceAccount name, node name, priority class, `runAsGroup` 0
-   or token audience, and not the image of the other containers. It acts only
-   on new and updated Pods, and it is a CEL copy of baseline that drifts when
-   the standard changes. The real boundary is one namespace for each level of
-   trust and RBAC that lets only the controller's ServiceAccount create Pods
-   there. User namespaces (`hostUsers: false`) are a further layer to
-   evaluate: 05.02 recorded such a Pod failing to start on kind, and this
-   chapter did not try it.
+    <details><summary>Show answer</summary>
+
+    It does not stop anyone who may create a Pod in the namespace from giving
+    the pinned image any command. The probe `limit-builder-command` is
+    admitted, and a Jenkinsfile runs its shell steps inside the builder with
+    exec, which no admission policy sees. It checks none of the command, args,
+    environment, ServiceAccount name, node name, priority class, `runAsGroup` 0
+    or token audience, and not the image of the other containers. It acts only
+    on new and updated Pods, and it is a CEL copy of baseline that drifts when
+    the standard changes. The real boundary is one namespace for each level of
+    trust and RBAC that lets only the controller's ServiceAccount create Pods
+    there. User namespaces (`hostUsers: false`) are a further layer to
+    evaluate: 05.02 recorded such a Pod failing to start on kind, and this
+    chapter did not try it.
+
+    </details>
 
 3. The lab's rootless builder drops ALL capabilities and adds two back. Which
    two, and what did the lab show about them?
 
-   SETUID and SETGID. Writing the UID and GID mapping needs them. The lab's
-   working form drops ALL, adds back exactly those two, and keeps
-   `allowPrivilegeEscalation: true`. The committed transcript shows that
-   turning escalation off makes `newuidmap` fail with "Could not set caps".
-   Dropping every capability failed in an earlier recording that is not in
-   the transcript, so the need for both capabilities is the reasoning from
-   the Linux pages, backed by that earlier run.
+    <details><summary>Show answer</summary>
+
+    SETUID and SETGID. Writing the UID and GID mapping needs them. The lab's
+    working form drops ALL, adds back exactly those two, and keeps
+    `allowPrivilegeEscalation: true`. The committed transcript shows that
+    turning escalation off makes `newuidmap` fail with "Could not set caps".
+    Dropping every capability failed in an earlier recording that is not in
+    the transcript, so the need for both capabilities is the reasoning from
+    the Linux pages, backed by that earlier run.
+
+    </details>
 
 4. A Secret is mounted into a Pod in a shared namespace. What does the mount
    protect, and what does it not?
 
-   The mount limits what the kubelet hands one Pod. It does not stop any other
-   Pod created in that namespace from mounting the same Secret, because
-   creating a Pod is enough. No right to read Secrets is needed. Protect it
-   with one namespace for each level of trust, and control who can edit
-   Jenkinsfiles.
+    <details><summary>Show answer</summary>
+
+    The mount limits what the kubelet hands one Pod. It does not stop any other
+    Pod created in that namespace from mounting the same Secret, because
+    creating a Pod is enough. No right to read Secrets is needed. Protect it
+    with one namespace for each level of trust, and control who can edit
+    Jenkinsfiles.
+
+    </details>
 
 5. A GitLab job sets `needs: []`. What does that do?
 
-   It starts the job at once, without waiting for the jobs in earlier stages.
-   The job still runs in its own Pod, under the same Pod Security level as the
-   rest of the namespace.
+    <details><summary>Show answer</summary>
+
+    It starts the job at once, without waiting for the jobs in earlier stages.
+    The job still runs in its own Pod, under the same Pod Security level as the
+    rest of the namespace.
+
+    </details>
 
 6. The GitLab Runner chart's `rbac.rules` default is an empty list. Why is
    that a problem?
 
-   With `rbac.create` on and the list empty, the chart renders one rule that
-   grants every verb on every resource of the core API group in the job
-   namespace, which includes Secrets. Once you add a rule, a field you leave
-   out is a wildcard too: a missing or empty `apiGroups` means the core
-   group, a missing `resources` means `*`, and a missing `verbs` means `*`.
-   This is the chart's `templates/role.yaml` at 0.96.0. List every key in
-   every rule, as the lab's values file does.
+    <details><summary>Show answer</summary>
+
+    With `rbac.create` on and the list empty, the chart renders one rule that
+    grants every verb on every resource of the core API group in the job
+    namespace, which includes Secrets. Once you add a rule, a field you leave
+    out is a wildcard too: a missing or empty `apiGroups` means the core
+    group, a missing `resources` means `*`, and a missing `verbs` means `*`.
+    This is the chart's `templates/role.yaml` at 0.96.0. List every key in
+    every rule, as the lab's values file does.
+
+    </details>
 
 7. Where does each engine keep its state, and what does that mean for backup?
 
-   Jenkins keeps its jobs, configuration and secrets in `$JENKINS_HOME` on the
-   controller's volume. Back that up, and keep `secrets/master.key` and
-   `secrets/hudson.util.Secret` in a separate backup, since they decrypt the
-   stored credentials. GitLab keeps its state in the GitLab server, not in the
-   job Pods. The runner's job Pods are deleted after each job, so they hold
-   nothing you need to back up.
+    <details><summary>Show answer</summary>
+
+    Jenkins keeps its jobs, configuration and secrets in `$JENKINS_HOME` on the
+    controller's volume. Back that up, and keep `secrets/master.key` and
+    `secrets/hudson.util.Secret` in a separate backup, since they decrypt the
+    stored credentials. GitLab keeps its state in the GitLab server, not in the
+    job Pods. The runner's job Pods are deleted after each job, so they hold
+    nothing you need to back up.
+
+    </details>
 
 8. A build reports "built". What turns that into "verified" for the recorded
    digest?
 
-   The digest the build recorded must equal the digest the registry reports
-   for the pushed tag. The lab read the registry independently, with a
-   request for the manifest, and compared its `Docker-Content-Digest` with the
-   digest the build wrote to its artifact. A match is the verification. A
-   build log that says it pushed is not.
+    <details><summary>Show answer</summary>
+
+    The digest the build recorded must equal the digest the registry reports
+    for the pushed tag. The lab read the registry independently, with a
+    request for the manifest, and compared its `Docker-Content-Digest` with the
+    digest the build wrote to its artifact. A match is the verification. A
+    build log that says it pushed is not.
+
+    </details>
 
 ## Further reading
 

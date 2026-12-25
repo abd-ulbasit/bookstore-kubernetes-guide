@@ -1774,28 +1774,54 @@ Secure forms only.
 
 1. The `healthz` endpoint does no scoring, but its p99 was 50.0 ms. What
    causes that, and where in the code would you look first?
+
+    <details><summary>Show answer</summary>
+
+    A CPU-bound handler holds the one event loop thread, so the health check
+    waits behind it. Look for work that runs without an `await`.
+
+    </details>
+
 2. Debug mode is on in staging and logs nothing for the scoring handler. Why,
    and what should the alert watch instead?
+
+    <details><summary>Show answer</summary>
+
+    The stall is about 52 ms, under the 100 ms debug threshold. Alert on the
+    handler's p99 instead.
+
+    </details>
+
 3. A debug container runs as root with CAP_SYS_PTRACE and shares the process
    namespace with the service. What can an attacker who controls that
    container do to the service, and which capability allows it?
+
+    <details><summary>Show answer</summary>
+
+    It can read the service's memory, which may hold request data and loaded
+    credentials, and it can write that memory to change what the service does.
+    `CAP_SYS_PTRACE` allows both: [capabilities(7)][caps].
+
+    </details>
+
 4. Why must the cProfile run be separate from the timed run?
+
+    <details><summary>Show answer</summary>
+
+    The tracing profiler adds overhead to every call, so its timings do not
+    match the timed run.
+
+    </details>
+
 5. The old code passed the 2 ms time limit. What does that say about what a
    time limit can catch?
 
-Answers:
+    <details><summary>Show answer</summary>
 
-1. A CPU-bound handler holds the one event loop thread, so the health check
-   waits behind it. Look for work that runs without an `await`.
-2. The stall is about 52 ms, under the 100 ms debug threshold. Alert on the
-   handler's p99 instead.
-3. It can read the service's memory, which may hold request data and loaded
-   credentials, and it can write that memory to change what the service does.
-   `CAP_SYS_PTRACE` allows both: [capabilities(7)][caps].
-4. The tracing profiler adds overhead to every call, so its timings do not
-   match the timed run.
-5. A wide time limit catches only large regressions. A count limit does not
-   move with load, so it can be set close enough to catch small ones.
+    A wide time limit catches only large regressions. A count limit does not
+    move with load, so it can be set close enough to catch small ones.
+
+    </details>
 
 ## Further reading
 

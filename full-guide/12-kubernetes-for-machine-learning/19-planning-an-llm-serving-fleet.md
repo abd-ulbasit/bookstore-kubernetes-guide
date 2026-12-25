@@ -2260,69 +2260,101 @@ Allow only the pools to reach them.
 
 ## Test your understanding
 
-**1. Why is the mix's planning point 2 users, not the knee at 4?**
+1. **Why is the mix's planning point 2 users, not the knee at 4?**
 
-At 4 users the mix's TTFT p95 is 4.19 s, above the 2.5 s SLO, so that point
-cannot be planned even though it is the knee. At 2 users TTFT p95 is 2.46 s,
-which meets the SLO. The plan takes 2 users at 0.793 requests per second.
+    <details><summary>Show answer</summary>
 
-**2. How many replicas does a peak of 20 requests per second need, with the
-recorded rates?**
+    At 4 users the mix's TTFT p95 is 4.19 s, above the 2.5 s SLO, so that point
+    cannot be planned even though it is the knee. At 2 users TTFT p95 is 2.46 s,
+    which meets the SLO. The plan takes 2 users at 0.793 requests per second.
 
-On the mix, ceil(20 / 0.793) = 26. On short prompts, ceil(20 / 2.276) = 9.
+    </details>
 
-**3. What is the GPUs-per-replica rule for Qwen2.5-32B-Instruct, and which
-degrees does the script try?**
+2. **How many replicas does a peak of 20 requests per second need, with the
+   recorded rates?**
 
-The smallest valid tensor-parallel degree that fits. The model has 40
-attention heads and 8 KV heads, so the valid degrees up to 64 are 1, 2, 4, 8
-and 40. A degree of 3 does not divide the 40 attention heads, and 5 divides
-them but not the 8 KV heads. A degree of 16 is not valid either: 16 does not
-divide 40. A degree of 40 is valid, because it divides the 40 attention heads
-and is a multiple of the 8 KV heads, so each KV head is replicated on 5 ranks.
-The lab got 2 for 64 sequences of 4,096 tokens and 8 for 32 sequences of
-32,768 tokens, on 80 GiB GPUs.
+    <details><summary>Show answer</summary>
 
-**4. How many nodes does a 9-replica fleet need for N+1 and for a zone loss,
-with 8-GPU whole-node replicas in 3 zones?**
+    On the mix, ceil(20 / 0.793) = 26. On short prompts, ceil(20 / 2.276) = 9.
 
-10 nodes for N+1 (80 GPUs) and 15 nodes for a zone loss (120 GPUs). The lab
-printed both from `zones`.
+    </details>
 
-**5. Which region counts keep every region at or under 75 percent in normal
-load, and which uses the fewest replicas?**
+3. **What is the GPUs-per-replica rule for Qwen2.5-32B-Instruct, and which
+   degrees does the script try?**
 
-The recorded runs are 2 regions at 50 percent, 3 at 67 and 4 at 75. All three
-qualify. Four regions use the fewest replicas: 4 each, 16 in all, against 18
-for 3 regions and 24 for 2. More regions means fewer replicas and a higher
-normal load per region.
+    <details><summary>Show answer</summary>
 
-**6. What is the SLO-met cost on Azure H100 on demand at an SLO factor of
-0.97?**
+    The smallest valid tensor-parallel degree that fits. The model has 40
+    attention heads and 8 KV heads, so the valid degrees up to 64 are 1, 2, 4, 8
+    and 40. A degree of 3 does not divide the 40 attention heads, and 5 divides
+    them but not the 8 KV heads. A degree of 16 is not valid either: 16 does not
+    divide 40. A degree of 40 is valid, because it divides the 40 attention heads
+    and is a multiple of the 8 KV heads, so each KV head is replicated on 5 ranks.
+    The lab got 2 for 64 sequences of 4,096 tokens and 8 for 32 sequences of
+    32,768 tokens, on 80 GiB GPUs.
 
-15.977 / (14,991.62 x 0.97 x 3600) x 10^6 = 0.3052 USD per million SLO-met
-tokens, down from 0.4626 at 0.64. The formula is the cost formula in the
-cost section, which the lab's unit test checks against 12.08.
+    </details>
 
-**7. Why is the gap between the 25 and 5 Gbit/s rows a network sizing fact,
-and what does it rest on?**
+4. **How many nodes does a 9-replica fleet need for N+1 and for a zone loss,
+   with 8-GPU whole-node replicas in 3 zones?**
 
-At 25 Gbit/s the transfer takes 23 percent of one prefill, and at 5 Gbit/s it
-takes 115 percent, longer than the prefill itself. The link therefore
-decides whether the split pays. The percentages rest on a prefill of 10,000
-tokens per second. Halve that speed and both shares halve.
+    <details><summary>Show answer</summary>
 
-**8. Which control keeps one tenant's prefix from serving another tenant's
-request, and why must a connector's transfer ports stay off the outside
-network?**
+    10 nodes for N+1 (80 GPUs) and 15 nodes for a zone loss (120 GPUs). The lab
+    printed both from `zones`.
 
-`cache_salt`: a request reuses a cached prefix only when its salt matches
-([prefix caching][e-pc]). The connector's ports stay internal because the
-security guide lists KV cache transfer among the communications that are
-insecure by default, with messages sent unencrypted ([security guide][e1]).
-Which ports depend on the connector: `VLLM_NIXL_SIDE_CHANNEL_PORT` for NIXL, for
-example. The guide's 14579 is the `kv_port` field in the
-`--kv-transfer-config` JSON, not a flag.
+    </details>
+
+5. **Which region counts keep every region at or under 75 percent in normal
+   load, and which uses the fewest replicas?**
+
+    <details><summary>Show answer</summary>
+
+    The recorded runs are 2 regions at 50 percent, 3 at 67 and 4 at 75. All three
+    qualify. Four regions use the fewest replicas: 4 each, 16 in all, against 18
+    for 3 regions and 24 for 2. More regions means fewer replicas and a higher
+    normal load per region.
+
+    </details>
+
+6. **What is the SLO-met cost on Azure H100 on demand at an SLO factor of
+   0.97?**
+
+    <details><summary>Show answer</summary>
+
+    15.977 / (14,991.62 x 0.97 x 3600) x 10^6 = 0.3052 USD per million SLO-met
+    tokens, down from 0.4626 at 0.64. The formula is the cost formula in the
+    cost section, which the lab's unit test checks against 12.08.
+
+    </details>
+
+7. **Why is the gap between the 25 and 5 Gbit/s rows a network sizing fact,
+   and what does it rest on?**
+
+    <details><summary>Show answer</summary>
+
+    At 25 Gbit/s the transfer takes 23 percent of one prefill, and at 5 Gbit/s it
+    takes 115 percent, longer than the prefill itself. The link therefore
+    decides whether the split pays. The percentages rest on a prefill of 10,000
+    tokens per second. Halve that speed and both shares halve.
+
+    </details>
+
+8. **Which control keeps one tenant's prefix from serving another tenant's
+   request, and why must a connector's transfer ports stay off the outside
+   network?**
+
+    <details><summary>Show answer</summary>
+
+    `cache_salt`: a request reuses a cached prefix only when its salt matches
+    ([prefix caching][e-pc]). The connector's ports stay internal because the
+    security guide lists KV cache transfer among the communications that are
+    insecure by default, with messages sent unencrypted ([security guide][e1]).
+    Which ports depend on the connector: `VLLM_NIXL_SIDE_CHANNEL_PORT` for NIXL, for
+    example. The guide's 14579 is the `kv_port` field in the
+    `--kv-transfer-config` JSON, not a flag.
+
+    </details>
 
 ## Further reading
 

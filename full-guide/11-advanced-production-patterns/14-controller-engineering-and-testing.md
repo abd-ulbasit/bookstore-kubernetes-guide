@@ -3091,82 +3091,151 @@ The checklist before you merge a controller:
 
 ## Test your understanding
 
-1. Why does `/metrics` need a token, and what grants it? The secure filter
-   checks the bearer token with TokenReview and checks the request with
-   SubjectAccessReview. A ClusterRole grants `get` on the non-resource URL
-   `/metrics` to the scraper's ServiceAccount. A request with no token gets
-   401, and a valid token that lacks the grant gets 403 (step 13).
+1. Why does `/metrics` need a token, and what grants it?
 
-2. Why a Role and a scoped cache? The controller needs list and watch only
-   in the namespaces it serves. A cache that covers every namespace holds
-   every object of the type in memory, and cache size drives memory. Both the
-   RBAC and the cache should cover the same set of namespaces.
+    <details><summary>Show answer</summary>
 
-3. What does the `-k` curl prove, and what does it not? `-k` skips
-   certificate verification. The lab uses it because the certificate is
-   self-signed on loopback, as the command's comment says. The 401 proves
-   that the port speaks TLS and asks for a token. It does not prove that the
-   server is the controller, because the client never checked. The bearer
-   token was sent to a server nobody verified. Trust the CA before you send
-   a token.
+    The secure filter
+    checks the bearer token with TokenReview and checks the request with
+    SubjectAccessReview. A ClusterRole grants `get` on the non-resource URL
+    `/metrics` to the scraper's ServiceAccount. A request with no token gets
+    401, and a valid token that lacks the grant gets 403 (step 13).
 
-4. What must a 409 retry read, and from where? A 409 means the write carried
-   an old `resourceVersion`, so the retry must read the latest version. The
-   cache is where the old version came from, and it can return that same
-   version for a short time, so a cached retry may conflict again. A read
-   from the API server returns the current version at the price of one call
-   per attempt. With read-your-writes on, a cached re-read is enough for
-   conflicts that the controller's own writes cause.
+    </details>
 
-5. Why is `RequeueAfter` the fix, and what is the other fix? A Secret that
-   arrives later causes no event for the controller unless something watches
-   Secrets. `RequeueAfter` asks for another pass after a delay, so the
-   controller checks again without a watch. The other fix is a watch on
-   Secrets that maps each Secret to its Shelf, with
-   `EnqueueRequestsFromMapFunc` and a field index. That path is cited, not
-   run.
+2. Why a Role and a scoped cache?
 
-6. What does the 1.36 rule do when the cache is behind? The controller does
-   not sync the object. It skips and tries again later. The skip is counted
-   in `<controller>_stale_sync_skips_total`.
+    <details><summary>Show answer</summary>
+
+    The controller needs list and watch only
+    in the namespaces it serves. A cache that covers every namespace holds
+    every object of the type in memory, and cache size drives memory. Both the
+    RBAC and the cache should cover the same set of namespaces.
+
+    </details>
+
+3. What does the `-k` curl prove, and what does it not?
+
+    <details><summary>Show answer</summary>
+
+    `-k` skips
+    certificate verification. The lab uses it because the certificate is
+    self-signed on loopback, as the command's comment says. The 401 proves
+    that the port speaks TLS and asks for a token. It does not prove that the
+    server is the controller, because the client never checked. The bearer
+    token was sent to a server nobody verified. Trust the CA before you send
+    a token.
+
+    </details>
+
+4. What must a 409 retry read, and from where?
+
+    <details><summary>Show answer</summary>
+
+    A 409 means the write carried
+    an old `resourceVersion`, so the retry must read the latest version. The
+    cache is where the old version came from, and it can return that same
+    version for a short time, so a cached retry may conflict again. A read
+    from the API server returns the current version at the price of one call
+    per attempt. With read-your-writes on, a cached re-read is enough for
+    conflicts that the controller's own writes cause.
+
+    </details>
+
+5. Why is `RequeueAfter` the fix, and what is the other fix?
+
+    <details><summary>Show answer</summary>
+
+    A Secret that
+    arrives later causes no event for the controller unless something watches
+    Secrets. `RequeueAfter` asks for another pass after a delay, so the
+    controller checks again without a watch. The other fix is a watch on
+    Secrets that maps each Secret to its Shelf, with
+    `EnqueueRequestsFromMapFunc` and a field index. That path is cited, not
+    run.
+
+    </details>
+
+6. What does the 1.36 rule do when the cache is behind?
+
+    <details><summary>Show answer</summary>
+
+    The controller does
+    not sync the object. It skips and tries again later. The skip is counted
+    in `<controller>_stale_sync_skips_total`.
+
+    </details>
 
 7. Why did the release run take under 1 s, and the run without release 15 s?
-   With `--release-on-cancel=true`, the leader gives up the Lease on SIGTERM,
-   so the standby takes over at its next attempt. Without it, the Lease must
-   run out. The lease is 15 s, and the standby waits for it to expire before
-   it takes over (step 14).
 
-8. What can an upgrade test not see? The step 10 test starts v1, builds the
-   objects, and then replaces v1 with v2. It does not see a fault that only
-   shows when v2 creates objects from scratch, or a timing fault under load.
-   The test covers one path through the upgrade and nothing else.
+    <details><summary>Show answer</summary>
 
-9. What makes kubeconform reject a misspelt custom-resource field? Two
-   things. The schema must be derived from the CRD, and it must be closed.
-   `crd2schema` closes the nested objects with `additionalProperties: false`,
-   and `-strict` then rejects a field the schema does not name. The template
-   `schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json` finds the schema
-   for each kind (step 5).
+    With `--release-on-cancel=true`, the leader gives up the Lease on SIGTERM,
+    so the standby takes over at its next attempt. Without it, the Lease must
+    run out. The lease is 15 s, and the standby waits for it to expire before
+    it takes over (step 14).
+
+    </details>
+
+8. What can an upgrade test not see?
+
+    <details><summary>Show answer</summary>
+
+    The step 10 test starts v1, builds the
+    objects, and then replaces v1 with v2. It does not see a fault that only
+    shows when v2 creates objects from scratch, or a timing fault under load.
+    The test covers one path through the upgrade and nothing else.
+
+    </details>
+
+9. What makes kubeconform reject a misspelt custom-resource field?
+
+    <details><summary>Show answer</summary>
+
+    Two
+    things. The schema must be derived from the CRD, and it must be closed.
+    `crd2schema` closes the nested objects with `additionalProperties: false`,
+    and `-strict` then rejects a field the schema does not name. The template
+    `schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json` finds the schema
+    for each kind (step 5).
+
+    </details>
 
 10. A person who may create Shelves and read ConfigMaps, but not Secrets,
     names someone else's Secret in a Shelf. What stops the copy, and what does
-    not? The controller reads only Secrets that carry the opt-in label, so any
+    not?
+
+    <details><summary>Show answer</summary>
+
+    The controller reads only Secrets that carry the opt-in label, so any
     other gets `SecretNotAllowed` and nothing is written (step 12b). A Role
     cannot do it: it does not match labels, and `resourceNames` limits `list`
     and `watch` only for a client that sends a `metadata.name` field selector.
     The copy into a ConfigMap is safe here only because the value is a public
     ISBN.
 
+    </details>
+
 11. A Shelf is named after an existing ConfigMap. Why is the apply with
-    `ForceOwnership` the danger, and what does the controller do now? Force
+    `ForceOwnership` the danger, and what does the controller do now?
+
+    <details><summary>Show answer</summary>
+
+    Force
     settles every conflict in the controller's favour, so the Shelf takes the
     fields and adds an owner reference, and deleting the Shelf then deletes
     the ConfigMap. The controller reads the object first and writes only one
     that does not exist or that it controls, and otherwise reports
     `ConfigMapConflict` (step 12c).
 
+    </details>
+
 12. Why must the renew deadline stay below the lease duration, and what
-    stands in the gap? The leader gives up when renewals keep failing for the
+    stands in the gap?
+
+    <details><summary>Show answer</summary>
+
+    The leader gives up when renewals keep failing for the
     renew deadline, and the process exits ([internal.go][crt-mgr]). A standby
     may take over only after the lease duration has passed since it last saw
     a change. client-go rejects a configuration where the lease duration is
@@ -3181,12 +3250,20 @@ The checklist before you merge a controller:
     standby act at its next poll. This answer is from the code, not from a
     run.
 
+    </details>
+
 13. Why can a handover with release on cancel still take about a retry
-    period? A release writes an empty holder and a duration of 1 s, so a
+    period?
+
+    <details><summary>Show answer</summary>
+
+    A release writes an empty holder and a duration of 1 s, so a
     standby takes the Lease at its next poll, not at once. The interval
     between polls is 2.0 to 4.4 s at the defaults, so the wait is between 0
     and 4.4 s. This answer is from the code, not from a run. The 0 s in step
     14 is one sample, not a bound.
+
+    </details>
 
 ## Further reading
 

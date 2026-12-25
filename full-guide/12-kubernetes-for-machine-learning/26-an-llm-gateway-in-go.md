@@ -1568,36 +1568,68 @@ Checklist:
 
 1. Your dashboard shows a first-token time of 300 ms and users say the answer
    appears all at once after several seconds. Name two places to look.
+
+    <details><summary>Show answer</summary>
+
+    A wrapper around the response writer without `Unwrap`, in the gateway or in
+    middleware; and any proxy between the client and the gateway that buffers.
+    The gateway's own first-token number is taken before its write.
+
+    </details>
+
 2. A colleague detaches the upstream context so that usage is always exact. What
    does this cost, and what would you do instead?
+
+    <details><summary>Show answer</summary>
+
+    The model generates the rest of every abandoned answer and the slot stays
+    taken: in the lab the model produced all 200 tokens, and the gateway read 184
+    of the pieces after the client had gone. Charge the estimate,
+    mark it, and reconcile with the model server's counters.
+
+    </details>
+
 3. Why is the gap clock stopped while the gateway writes to the client?
+
+    <details><summary>Show answer</summary>
+
+    Otherwise a slow reader would look like a stalled model. The write deadline
+    covers the reader.
+
+    </details>
+
 4. A caller sends `X-Tenant-ID: batch` with the `chat` key. Who is charged, and
    what reaches the model server? What would change if the gateway copied the
    client's headers upstream?
+
+    <details><summary>Show answer</summary>
+
+    `chat` is charged, and no client header reaches the model server. With copied
+    headers, anything behind the gateway that trusts that header could be told
+    the wrong tenant.
+
+    </details>
+
 5. You scale the gateway from two replicas to six. What happens to the budget,
    and to the pressure on the model servers?
+
+    <details><summary>Show answer</summary>
+
+    Each tenant may use three times as many tokens per window, and the models may
+    receive three times as many requests at once, unless you divide the settings
+    or share them.
+
+    </details>
+
 6. An access policy lets every Pod in the gateway's namespace reach the models.
    What does that break?
 
-**Answers**
+    <details><summary>Show answer</summary>
 
-1. A wrapper around the response writer without `Unwrap`, in the gateway or in
-   middleware; and any proxy between the client and the gateway that buffers.
-   The gateway's own first-token number is taken before its write.
-2. The model generates the rest of every abandoned answer and the slot stays
-   taken: in the lab the model produced all 200 tokens, and the gateway read 184
-   of the pieces after the client had gone. Charge the estimate,
-   mark it, and reconcile with the model server's counters.
-3. Otherwise a slow reader would look like a stalled model. The write deadline
-   covers the reader.
-4. `chat` is charged, and no client header reaches the model server. With copied
-   headers, anything behind the gateway that trusts that header could be told
-   the wrong tenant.
-5. Each tenant may use three times as many tokens per window, and the models may
-   receive three times as many requests at once, unless you divide the settings
-   or share them.
-6. Any Pod there can call a model with no key, no budget and no record. The
-   policy selects both the namespace and the gateway's label.
+    Any Pod there can call a model with no key, no budget and no record. The
+    policy selects both the namespace and the gateway's label.
+
+    </details>
 
 ## Further reading
 

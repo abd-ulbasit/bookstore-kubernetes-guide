@@ -1406,56 +1406,80 @@ pipeline as `terraform test`, and fail the build on a non-zero exit.
 1. The cluster will run 300 nodes, and the pod CIDR is a /16 with 256
    blocks. Does it fit, and what do you change?
 
-   **Answer.** It does not fit. Under overlay each node takes one /24, so a
-   /16 gives at most 256 nodes, and 300 nodes need more blocks before the
-   surge nodes are counted. For a new cluster, choose a /15 or larger, which
-   holds 512 blocks, and count the surge nodes too. An existing Linux-only
-   overlay cluster can expand its pod CIDR to a contiguous superset, for
-   example 10.244.0.0/16 to 10.244.0.0/15. Expansion is not supported with
-   Windows or hybrid pools, IPv6 pod CIDRs or several pod CIDR blocks, and
-   shrinking or replacing the range is not supported at all. Each node's /24
-   stays fixed ([overlay page][overlay]).
+    <details><summary>Show answer</summary>
+
+    It does not fit. Under overlay each node takes one /24, so a
+    /16 gives at most 256 nodes, and 300 nodes need more blocks before the
+    surge nodes are counted. For a new cluster, choose a /15 or larger, which
+    holds 512 blocks, and count the surge nodes too. An existing Linux-only
+    overlay cluster can expand its pod CIDR to a contiguous superset, for
+    example 10.244.0.0/16 to 10.244.0.0/15. Expansion is not supported with
+    Windows or hybrid pools, IPv6 pod CIDRs or several pod CIDR blocks, and
+    shrinking or replacing the range is not supported at all. Each node's /24
+    stays fixed ([overlay page][overlay]).
+
+    </details>
 
 2. Security: what does disabling local accounts leave open, and what do you do
    on a cluster that already exists?
 
-   **Answer.** It removes the `--admin` path, which is not auditable even
-   with Entra ID integration. What remains is Entra ID sign-in, and members
-   of the Entra admin group can still get non-admin credentials, so review
-   that group. On an existing cluster, rotate the cluster certificates after
-   you disable local accounts.
+    <details><summary>Show answer</summary>
+
+    It removes the `--admin` path, which is not auditable even
+    with Entra ID integration. What remains is Entra ID sign-in, and members
+    of the Entra admin group can still get non-admin credentials, so review
+    that group. On an existing cluster, rotate the cluster certificates after
+    you disable local accounts.
+
+    </details>
 
 3. Security: why is Azure Kubernetes Service RBAC Writer not a read-only role
    for Secrets, and what else does a Reader need to start?
 
-   **Answer.** Writer can read Secrets and run Pods as any ServiceAccount in
-   the namespace, so it gives the namespace's ServiceAccount identities, not
-   only the ability to change workloads. Reader cannot see Secrets. Neither
-   role lets a person fetch a kubeconfig, so pair either one with the Cluster
-   User Role.
+    <details><summary>Show answer</summary>
+
+    Writer can read Secrets and run Pods as any ServiceAccount in
+    the namespace, so it gives the namespace's ServiceAccount identities, not
+    only the ability to change workloads. Reader cannot see Secrets. Neither
+    role lets a person fetch a kubeconfig, so pair either one with the Cluster
+    User Role.
+
+    </details>
 
 4. What is the kubenet date, and what is the move?
 
-   **Answer.** Kubenet retires on 31 March 2028. Move to Azure CNI Overlay
-   before then, with the Cilium data plane as the Azure issue recommends. The
-   move is also a capacity and policy change: kubenet has a 400 node limit
-   and no Azure network policy.
+    <details><summary>Show answer</summary>
+
+    Kubenet retires on 31 March 2028. Move to Azure CNI Overlay
+    before then, with the Cilium data plane as the Azure issue recommends. The
+    move is also a capacity and policy change: kubenet has a 400 node limit
+    and no Azure network policy.
+
+    </details>
 
 5. Why not install your own Gatekeeper beside the add-on?
 
-   **Answer.** The add-on extends Gatekeeper v3, and Azure does not support a
-   Gatekeeper installed outside it. Use the add-on's assignments and
-   exclusions.
+    <details><summary>Show answer</summary>
+
+    The add-on extends Gatekeeper v3, and Azure does not support a
+    Gatekeeper installed outside it. Use the add-on's assignments and
+    exclusions.
+
+    </details>
 
 6. What does a passing mock test prove, and what does it not prove?
 
-   **Answer.** It proves that the root's arguments match the real provider
-   schema, that the variable validation and the test assertions hold for the
-   planned values, and that the secure settings are in the plan. It does not
-   prove that Azure accepts the plan, that an RBAC role assignment has
-   propagated, that the network path works, or that a workload behaves as
-   planned. The mock never calls the Azure API, so only a real plan and a real
-   apply can show those.
+    <details><summary>Show answer</summary>
+
+    It proves that the root's arguments match the real provider
+    schema, that the variable validation and the test assertions hold for the
+    planned values, and that the secure settings are in the plan. It does not
+    prove that Azure accepts the plan, that an RBAC role assignment has
+    propagated, that the network path works, or that a workload behaves as
+    planned. The mock never calls the Azure API, so only a real plan and a real
+    apply can show those.
+
+    </details>
 
 ## Further reading
 

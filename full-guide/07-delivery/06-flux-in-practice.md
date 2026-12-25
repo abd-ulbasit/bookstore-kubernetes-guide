@@ -2535,70 +2535,98 @@ Checklist for each tenant before it reconciles:
 1. Version 1.2.0 is pushed without a signature. The cluster keeps running
    1.1.0. Why?
 
-   **Answer.** The OCIRepository verifies with `provider: cosign`. The unsigned
-   1.2.0 fails that check, `SourceVerified` reports the failure, and the source
-   keeps serving the last artifact that passed. The Kustomizations read the
-   source's artifact, so they never see 1.2.0. Step 8 shows `ready=False` and
-   `serving=1.1.0`. Source:
-   <https://fluxcd.io/flux/components/source/ocirepositories/>
+    <details><summary>Show answer</summary>
+
+    The OCIRepository verifies with `provider: cosign`. The unsigned
+    1.2.0 fails that check, `SourceVerified` reports the failure, and the source
+    keeps serving the last artifact that passed. The Kustomizations read the
+    source's artifact, so they never see 1.2.0. Step 8 shows `ready=False` and
+    `serving=1.1.0`. Source:
+    <https://fluxcd.io/flux/components/source/ocirepositories/>
+
+    </details>
 
 2. A Kustomization has no `serviceAccountName`, and kustomize-controller runs
    with `--default-service-account=default`. Whose rights apply?
 
-   **Answer.** The `default` ServiceAccount in the Kustomization's own
-   namespace, which has no permissions. Without the flag, the controller
-   applies with its own identity, which is bound to `cluster-admin`. The flag
-   makes the missing field fall back to an account with no rights, so the
-   Kustomization fails instead of acting with the controller's power. Step 16
-   shows that failure. Source:
-   <https://fluxcd.io/flux/installation/configuration/multitenancy/>
+    <details><summary>Show answer</summary>
+
+    The `default` ServiceAccount in the Kustomization's own
+    namespace, which has no permissions. Without the flag, the controller
+    applies with its own identity, which is bound to `cluster-admin`. The flag
+    makes the missing field fall back to an account with no rights, so the
+    Kustomization fails instead of acting with the controller's power. Step 16
+    shows that failure. Source:
+    <https://fluxcd.io/flux/installation/configuration/multitenancy/>
+
+    </details>
 
 3. Why does `--no-cross-namespace-refs=true` matter on a shared cluster?
 
-   **Answer.** A tenant can create a Kustomization in its own namespace, and
-   that Kustomization can name a source in another namespace. The flag makes
-   the controller refuse the reference, so tenants cannot use other tenants'
-   sources or subscribe to their events. Every controller that takes a
-   reference needs it: the multitenancy page lists kustomize, helm,
-   notification and the image controllers. Step 16 shows the refusal. Source:
-   <https://fluxcd.io/flux/installation/configuration/multitenancy/>
+    <details><summary>Show answer</summary>
+
+    A tenant can create a Kustomization in its own namespace, and
+    that Kustomization can name a source in another namespace. The flag makes
+    the controller refuse the reference, so tenants cannot use other tenants'
+    sources or subscribe to their events. Every controller that takes a
+    reference needs it: the multitenancy page lists kustomize, helm,
+    notification and the image controllers. Step 16 shows the refusal. Source:
+    <https://fluxcd.io/flux/installation/configuration/multitenancy/>
+
+    </details>
 
 4. A HelmRelease shows `Stalled`, and its retries are used up. What makes it
    move again?
 
-   **Answer.** A `Stalled` HelmRelease has stopped retrying the input it has.
-   Move it by changing the input: a chart version that becomes ready, or a
-   changed spec. In the lab, chart 0.2.1 corrected the probe, and the release
-   upgraded. Source: <https://fluxcd.io/flux/components/helm/helmreleases/>
+    <details><summary>Show answer</summary>
+
+    A `Stalled` HelmRelease has stopped retrying the input it has.
+    Move it by changing the input: a chart version that becomes ready, or a
+    changed spec. In the lab, chart 0.2.1 corrected the probe, and the release
+    upgraded. Source: <https://fluxcd.io/flux/components/helm/helmreleases/>
+
+    </details>
 
 5. A SOPS-encrypted Secret is committed to Git. What can someone who reads the
    repository learn from the file?
 
-   **Answer.** They can read the Secret's name and namespace, the key names
-   under `stringData`, the age recipient and the file's structure. They cannot
-   read the values, because `--encrypted-regex` limits encryption to `data`
-   and `stringData`, and SOPS encrypts those values. Anyone who holds the
-   matching age private key can decrypt them. Source:
-   <https://fluxcd.io/flux/guides/mozilla-sops/>
+    <details><summary>Show answer</summary>
+
+    They can read the Secret's name and namespace, the key names
+    under `stringData`, the age recipient and the file's structure. They cannot
+    read the values, because `--encrypted-regex` limits encryption to `data`
+    and `stringData`, and SOPS encrypts those values. Anyone who holds the
+    matching age private key can decrypt them. Source:
+    <https://fluxcd.io/flux/guides/mozilla-sops/>
+
+    </details>
 
 6. What did the lab not measure?
 
-   **Answer.** One single-node kind cluster, in three runs. The node container's
-   memory went from 528 MiB before Flux to a sampled peak of 1105 MiB, a
-   difference of 577 MiB in the final run and 575 MiB and 585 MiB in the
-   first two. The lab did
-   not measure a production cluster, real workload load or several clusters,
-   and it did not run the Gitea chart. Treat the numbers as the footprint of
-   this lab.
+    <details><summary>Show answer</summary>
+
+    One single-node kind cluster, in three runs. The node container's
+    memory went from 528 MiB before Flux to a sampled peak of 1105 MiB, a
+    difference of 577 MiB in the final run and 575 MiB and 585 MiB in the
+    first two. The lab did
+    not measure a production cluster, real workload load or several clusters,
+    and it did not run the Gitea chart. Treat the numbers as the footprint of
+    this lab.
+
+    </details>
 
 7. In step 10 the HelmRelease shows `Stalled=True` and `Remediated=True` at the
    same time. How do the two fit together?
 
-   **Answer.** `Remediated=True` with `RollbackSucceeded` says Flux rolled the
-   release back to the last good revision. `Stalled=True` with
-   `RetriesExceeded` says the retries for chart 0.2.0 ran out, so Flux stopped
-   trying that input. The release is safe and not progressing, which is why
-   step 11 needed a new chart version.
+    <details><summary>Show answer</summary>
+
+    `Remediated=True` with `RollbackSucceeded` says Flux rolled the
+    release back to the last good revision. `Stalled=True` with
+    `RetriesExceeded` says the retries for chart 0.2.0 ran out, so Flux stopped
+    trying that input. The release is safe and not progressing, which is why
+    step 11 needed a new chart version.
+
+    </details>
 
 ## Further reading
 

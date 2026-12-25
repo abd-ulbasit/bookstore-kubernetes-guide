@@ -2640,72 +2640,108 @@ spec:
 1. Step 4 reports capacity 4 and allocatable 4. Which call tells the kubelet
    about the four devices, and over which socket does it travel?
 
-   The plugin calls `Register` on `kubelet.sock`. The plugin's log shows
-   `Register: kubelet accepted example.com/gpu` with the endpoint
-   `fake-gpu.sock`.
+    <details><summary>Show answer</summary>
+
+    The plugin calls `Register` on `kubelet.sock`. The plugin's log shows
+    `Register: kubelet accepted example.com/gpu` with the endpoint
+    `fake-gpu.sock`.
+
+    </details>
 
 2. After step 8 deletes the DaemonSet, why does the node still report capacity
    4?
 
-   The kubelet keeps the endpoint for `endpointStopGracePeriod` after the
-   connection is lost, and marks the devices unhealthy. Allocatable falls, and
-   capacity stays until the resource is dropped.
+    <details><summary>Show answer</summary>
+
+    The kubelet keeps the endpoint for `endpointStopGracePeriod` after the
+    connection is lost, and marks the devices unhealthy. Allocatable falls, and
+    capacity stays until the resource is dropped.
+
+    </details>
 
 3. Why did `gpu-orphan` end as Failed with `UnexpectedAdmissionError`, while
    `gpu-late` stayed Pending?
 
-   `gpu-orphan` has `nodeName` set, so the scheduler never saw it, and the
-   kubelet's own `Allocate` refused it at admission. `gpu-late` went through
-   the scheduler, which saw no allocatable device and kept the Pod Pending.
+    <details><summary>Show answer</summary>
+
+    `gpu-orphan` has `nodeName` set, so the scheduler never saw it, and the
+    kubelet's own `Allocate` refused it at admission. `gpu-late` went through
+    the scheduler, which saw no allocatable device and kept the Pod Pending.
+
+    </details>
 
 4. In step 11 the claim still lists `held-pod` in `reservedFor` after the
    normal delete. What is the Pod doing, and why can the claim not be
    released?
 
-   The Pod is terminating: it still has a deletion timestamp 45 seconds after
-   the delete, past the 30 second grace period. The driver that must unprepare
-   the device is not on the node, which is the probable reason the claim stays
-   held. The lab inferred the cause from the state and did not read the
-   kubelet's log.
+    <details><summary>Show answer</summary>
+
+    The Pod is terminating: it still has a deletion timestamp 45 seconds after
+    the delete, past the 30 second grace period. The driver that must unprepare
+    the device is not on the node, which is the probable reason the claim stays
+    held. The lab inferred the cause from the state and did not read the
+    kubelet's log.
+
+    </details>
 
 5. How many Pods can share one claim, and where is that limit written?
 
-   At most 256. The limit is the size of `status.reservedFor`, and each Pod
-   that uses the claim has an entry there.
+    <details><summary>Show answer</summary>
+
+    At most 256. The limit is the size of `status.reservedFor`, and each Pod
+    that uses the claim has an entry there.
+
+    </details>
 
 6. (Security) The step 11 force delete released the claim at once. What
    should you check before you force delete, and what does the kubectl warning
    say about the container?
 
-   Check `reservedFor`, the Pod's phase and whether the driver can still
-   unprepare. The warning says the force delete does not wait for confirmation
-   that the resource stopped, so it may keep running.
+    <details><summary>Show answer</summary>
+
+    Check `reservedFor`, the Pod's phase and whether the driver can still
+    unprepare. The warning says the force delete does not wait for confirmation
+    that the resource stopped, so it may keep running.
+
+    </details>
 
 7. (Security) The plugin's namespace enforces `privileged`, yet step 4 also
    gives it a default-deny NetworkPolicy and `warn` and `audit` at
    `restricted`. Why keep all three?
 
-   Privilege is granted to one namespace only. The `warn` and `audit` labels
-   keep a record of every field that a restricted workload would have to
-   change, and the default-deny policy limits what the privileged Pod can
-   reach over the network. The driver's namespace in step 9 has no such
-   policy, because its plugin must reach the API server and the lab did not
-   test an egress allow.
+    <details><summary>Show answer</summary>
+
+    Privilege is granted to one namespace only. The `warn` and `audit` labels
+    keep a record of every field that a restricted workload would have to
+    change, and the default-deny policy limits what the privileged Pod can
+    reach over the network. The driver's namespace in step 9 has no such
+    policy, because its plugin must reach the API server and the lab did not
+    test an egress allow.
+
+    </details>
 
 8. (Security) A claim sets `adminAccess: true`, and its namespace has no
    admin-access label. What happens, and who may use admin access in a
    namespace that has the label?
 
-   The API server refuses the claim (step 12). In a labelled namespace, only
-   users allowed to create claims there can use it, so keep the label to the
-   monitoring namespace.
+    <details><summary>Show answer</summary>
+
+    The API server refuses the claim (step 12). In a labelled namespace, only
+    users allowed to create claims there can use it, so keep the label to the
+    monitoring namespace.
+
+    </details>
 
 9. In step 14 `share-b` stayed Pending in the first run and ran in the
    recorded one. What changed in the claim?
 
-   The first run named no compute, so the claim took the default of 100, the
-   whole device. The recorded run asks for compute `20` in each claim, so
-   both fit on `gpu-0`.
+    <details><summary>Show answer</summary>
+
+    The first run named no compute, so the claim took the default of 100, the
+    whole device. The recorded run asks for compute `20` in each claim, so
+    both fit on `gpu-0`.
+
+    </details>
 
 ## Further reading
 

@@ -2493,81 +2493,109 @@ Checklist before you run a training job on a shared cluster:
 
 ## Test your understanding
 
-**1. A rank is deleted with `kubectl delete pod`. Another is evicted through
-the Eviction API. Which one spends the restart budget?**
+1. **A rank is deleted with `kubectl delete pod`. Another is evicted through
+   the Eviction API. Which one spends the restart budget?**
 
-The plain delete. A plain delete sets no `DisruptionTarget` condition, so the
-child Job's `podFailurePolicy` rule does not match it, and the default
-`RestartJobSet` counts the restart. The eviction gets
-`DisruptionTarget/EvictionByEvictionAPI`, the `FailJob` rule fails the Job with
-the reason `PodFailurePolicy`, and the JobSet rule restarts without counting.
-The lab's counters after two evictions and one plain delete read `restarts` 3
-and `restartsCountTowardsMax` 1.
+    <details><summary>Show answer</summary>
 
-**2. In the lab, a 2 s grace period lost 22 steps. What lost them, and what
-would have cut the loss?**
+    The plain delete. A plain delete sets no `DisruptionTarget` condition, so the
+    child Job's `podFailurePolicy` rule does not match it, and the default
+    `RestartJobSet` counts the restart. The eviction gets
+    `DisruptionTarget/EvictionByEvictionAPI`, the `FailJob` rule fails the Job with
+    the reason `PodFailurePolicy`, and the JobSet rule restarts without counting.
+    The lab's counters after two evictions and one plain delete read `restarts` 3
+    and `restartsCountTowardsMax` 1.
 
-The last committed checkpoint was step 48, and the run had reached step 70 when
-the flush was cut off. The flush needs about 3.6 s here and the Pod had 2 s, so
-it never committed, and `step-000070.partial` was left beside the older
-checkpoint. A grace period longer than one save would have lost nothing, as the
-30 s run did. Saving more often would also have cut the loss, since the
-periodic interval was 40 steps. Young and Daly pick that interval from a write
-time and a failure rate. The lab injects its failures, so it has no failure
-rate to feed the formula, and the example fleet of 2,078 s says nothing about
-this run.
+    </details>
 
-**3. What is the `.partial` suffix for?**
+2. **In the lab, a 2 s grace period lost 22 steps. What lost them, and what
+   would have cut the loss?**
 
-It marks a save that has not finished. A rank writes into `step-N.partial`,
-and only the rename to `step-N` makes it a checkpoint that a resume may load.
-The lab's killed save left `step-000070.partial` in the run directory, and the
-latest pointer stayed on `step-000048`. The rename also fails if `step-N`
-already exists, which is why the lab removes the old directory first.
+    <details><summary>Show answer</summary>
 
-**4. Why can a TrainJob not carry a per-rank restart rule?**
+    The last committed checkpoint was step 48, and the run had reached step 70 when
+    the flush was cut off. The flush needs about 3.6 s here and the Pod had 2 s, so
+    it never committed, and `step-000070.partial` was left beside the older
+    checkpoint. A grace period longer than one save would have lost nothing, as the
+    30 s run did. Saving more often would also have cut the loss, since the
+    periodic interval was 40 steps. Young and Daly pick that interval from a write
+    time and a failure rate. The lab injects its failures, so it has no failure
+    rate to feed the formula, and the example fleet of 2,078 s says nothing about
+    this run.
 
-A TrainJob makes one replicated Job, with `parallelism` set to `numNodes`.
-A rule that restarts one rank needs a child Job for that rank, because
-`RestartJob` acts on a child Job, and that action is alpha. The TrainJob spec
-has no `failurePolicy` field, and its `runtimePatches` change only the
-runtime's template. The policy that a TrainJob gets is the one in its runtime.
-A per-rank rule is written in a JobSet you control, with one child Job per
-rank, as the lab's step 15 does.
+    </details>
 
-**5. Security. What do the NetworkPolicy and the `restricted` level stop on the
-checkpoint path, and what do they not stop?**
+3. **What is the `.partial` suffix for?**
 
-They keep other Pods from reaching the ranks over the network, and they stop a
-rank from running as root, from escalating privilege and from writing to its
-root filesystem. They do not check the contents of the checkpoint volume. A
-rank, or anything else that can mount the claim, can write a `step-N`
-directory with crafted shards, and the next resume loads it. Mitigate that
-outside the Pod security settings. Let only the training Pods mount the claim.
-Keep a checksum or a signed manifest for each committed checkpoint and verify
-it before a load. Keep the write access to the runtimes narrow. The lab applies
-the NetworkPolicy and the `restricted` level and runs none of these
-mitigations.
+    <details><summary>Show answer</summary>
 
-**6. The calculator's example fleet shows training goodput of 88.3% at a
-7,200 s interval and 93.4% at 2,078 s. How many points does the longer interval
-lose, and why?**
+    It marks a save that has not finished. A rank writes into `step-N.partial`,
+    and only the rename to `step-N` makes it a checkpoint that a resume may load.
+    The lab's killed save left `step-000070.partial` in the run directory, and the
+    latest pointer stayed on `step-000048`. The rename also fails if `step-N`
+    already exists, which is why the lab removes the old directory first.
 
-5.1 points (93.4 minus 88.3). The longer interval pays less for checkpoint
-writes (0.8% against 2.9%), but it loses far more to failures (10.8% against
-3.7%). Each failure rewinds to the last checkpoint, so the rework grows with
-the interval. The Young interval balances the two costs.
+    </details>
 
-**7. Why did the elastic drill keep rank 0 running when rank 1 was lost, and
-why could it not when rank 0 was lost?**
+4. **Why can a TrainJob not carry a per-rank restart rule?**
 
-The shape has one child Job per rank and a `RestartJob` rule, so only the
-failed rank's Job is recreated, and the surviving agent re-forms the group at
-one rank and later admits the replacement. Rank 0's agent hosts the c10d store,
-because its machine matches `--rdzv-endpoint`. When rank 0 was lost, rank 1
-could not reach the store and exited with `RendezvousConnectionError`, so both
-Jobs restarted. Under the default `RestartJobSet`, the survivor would have been
-recreated in both cases.
+    <details><summary>Show answer</summary>
+
+    A TrainJob makes one replicated Job, with `parallelism` set to `numNodes`.
+    A rule that restarts one rank needs a child Job for that rank, because
+    `RestartJob` acts on a child Job, and that action is alpha. The TrainJob spec
+    has no `failurePolicy` field, and its `runtimePatches` change only the
+    runtime's template. The policy that a TrainJob gets is the one in its runtime.
+    A per-rank rule is written in a JobSet you control, with one child Job per
+    rank, as the lab's step 15 does.
+
+    </details>
+
+5. **Security. What do the NetworkPolicy and the `restricted` level stop on the
+   checkpoint path, and what do they not stop?**
+
+    <details><summary>Show answer</summary>
+
+    They keep other Pods from reaching the ranks over the network, and they stop a
+    rank from running as root, from escalating privilege and from writing to its
+    root filesystem. They do not check the contents of the checkpoint volume. A
+    rank, or anything else that can mount the claim, can write a `step-N`
+    directory with crafted shards, and the next resume loads it. Mitigate that
+    outside the Pod security settings. Let only the training Pods mount the claim.
+    Keep a checksum or a signed manifest for each committed checkpoint and verify
+    it before a load. Keep the write access to the runtimes narrow. The lab applies
+    the NetworkPolicy and the `restricted` level and runs none of these
+    mitigations.
+
+    </details>
+
+6. **The calculator's example fleet shows training goodput of 88.3% at a
+   7,200 s interval and 93.4% at 2,078 s. How many points does the longer interval
+   lose, and why?**
+
+    <details><summary>Show answer</summary>
+
+    5.1 points (93.4 minus 88.3). The longer interval pays less for checkpoint
+    writes (0.8% against 2.9%), but it loses far more to failures (10.8% against
+    3.7%). Each failure rewinds to the last checkpoint, so the rework grows with
+    the interval. The Young interval balances the two costs.
+
+    </details>
+
+7. **Why did the elastic drill keep rank 0 running when rank 1 was lost, and
+   why could it not when rank 0 was lost?**
+
+    <details><summary>Show answer</summary>
+
+    The shape has one child Job per rank and a `RestartJob` rule, so only the
+    failed rank's Job is recreated, and the surviving agent re-forms the group at
+    one rank and later admits the replacement. Rank 0's agent hosts the c10d store,
+    because its machine matches `--rdzv-endpoint`. When rank 0 was lost, rank 1
+    could not reach the store and exited with `RendezvousConnectionError`, so both
+    Jobs restarted. Under the default `RestartJobSet`, the survivor would have been
+    recreated in both cases.
+
+    </details>
 
 ## Further reading
 

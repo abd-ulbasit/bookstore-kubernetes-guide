@@ -3020,110 +3020,142 @@ Checklist, for the GPU health section of a platform's runbook:
 
 ## Test your understanding
 
+<a id="answers"></a>
+
 1. Why does NPD run in a namespace labelled `privileged` when the stub
    exporter and the trainer do not, and what does its registry entry hold?
 
+    <details><summary>Show answer</summary>
+
+    NPD reads its log through a `hostPath` volume, and the Pod Security
+    Standards forbid that volume type in the Baseline and `restricted` levels.
+    The lab's server dry run says so: `restricted volume types (volume
+    "gpulog" uses restricted volume type "hostPath")`. The lab gives NPD its own
+    namespace, with `enforce` at `privileged` and `audit` and `warn` still at
+    `restricted`, so the DaemonSet's one exception is the volume. The container
+    itself runs as a numeric non-root user, drops all capabilities, sets
+    `allowPrivilegeEscalation` to false and has a read-only root filesystem.
+    The entry in `security/namespace-exceptions.yaml` holds the namespace, the
+    level, the reason, the upstream source, the chapter and an expiry no more
+    than 12 months out ([05.09][p05-09]). The registry gate fails an entry that
+    is past its date or no longer used, so the exception is renewed or removed
+    on purpose.
+
+    </details>
+
 2. Why does a default-deny NetworkPolicy not protect `net1`, and what could?
+
+    <details><summary>Show answer</summary>
+
+    A NetworkPolicy selects traffic on the Pod network, and a Multus secondary
+    network is outside that model: the NetworkAttachmentDefinition is a custom
+    resource, and the MultiNetworkPolicy project says that it does not support
+    Network Policies. The lab shows it. The intruder timed out on `eth0` and
+    reached the target on `net1` with an HTTP response. What could protect `net1`
+    is control at the network it sits on: a segment that holds only the ranks,
+    attaching `net1` only to the Pods that need it, and an enforcer that works on
+    that network. MultiNetworkPolicy is one, and its project describes it as not
+    yet stable, so test your enforcer before you rely on it.
+
+    </details>
 
 3. Why must Xid 31 not page, while Xid 79 must?
 
+    <details><summary>Show answer</summary>
+
+    Xid 31 is a GPU memory page fault, which the NVIDIA catalog marks as
+    usually an application fault. The lab wrote it and got an Event, and the
+    condition stayed `False`. Xid 79 means the GPU has fallen off the bus, so the
+    node cannot run GPU work and the Pods on it must move. The rule is an
+    allowlist of such codes, so 31 stays quiet because it is not on the list,
+    and so does a code nobody listed. A page means a person
+    must act now. A page for an application fault sends the on-call engineer to a
+    node that needs no repair, and teaches them to doubt the next page. The rule
+    test in step 4 checks the other side: a test that expects Xid 31 to page
+    fails, which is the proof that the rule does not page for it.
+
+    </details>
+
 4. Why do the drained Pods go Pending, and what should you buy or reserve?
+
+    <details><summary>Show answer</summary>
+
+    The cluster has one GPU node. The worker carries the `NoSchedule` taint and
+    is unschedulable, so the scheduler reports `0/2 nodes are available: 1
+    node(s) had untolerated taint(s), 1 node(s) were unschedulable.` Nothing
+    else can take the work. Keep spare GPU capacity in each pool, sized to what
+    the training needs, or accept that a repair is also an outage and write that
+    in the runbook.
+
+    </details>
 
 5. Why does `GLOO_SOCKET_IFNAME` matter, and what do the counters prove that
    the sum check does not?
 
+    <details><summary>Show answer</summary>
+
+    `GLOO_SOCKET_IFNAME` tells gloo which interface to use for its socket
+    traffic. The lab ran the same all-reduce twice. With `net1`, rank 0's
+    transmit counter grew by 1345 MiB on `net1` and about 1 KiB on `eth0`. With
+    `eth0`, the same job moved 1345 MiB on `eth0` and nothing on `net1`. The
+    counters prove which path carried the data. The check that the sum is
+    correct proves only that the arithmetic worked, and it passes on either
+    interface. The PyTorch documentation also says that every process must list
+    the same number of interfaces when you give a list.
+
+    </details>
+
 6. Which names changed in dcgm-exporter 4.9.0, and what happens to a rule
    that uses an old name?
 
+    <details><summary>Show answer</summary>
+
+    The default metrics were renamed. `DCGM_FI_DEV_XID_ERRORS` became
+    `DCGM_FI_DEV_XID_ERROR`, and `DCGM_FI_DEV_GPU_TEMP` became
+    `DCGM_FI_DEV_GPU_TEMP_CELSIUS`. Some units changed too:
+    `DCGM_FI_DEV_GPU_UTIL` (percent) is now `DCGM_FI_DEV_GPU_UTIL_RATIO`
+    (0 to 1), and `DCGM_FI_DEV_FB_USED` (MiB) is now
+    `DCGM_FI_DEV_FB_USED_BYTES`. A rule that uses an old name matches no series.
+    The query returns an empty result, the alert never fires, and no error is
+    printed. That is the silence. A rule that keeps an old unit is silent in
+    another way: it compares a 0 to 1 ratio against a percent threshold. Two
+    guards are in the lab: `GPUExporterAbsent`, which fires when nodes advertise
+    GPUs and no temperature series arrives at all, and the check in step 9 that
+    every name a rule uses is served by the exporter.
+
+    </details>
+
 7. What can `restartPolicyRules` express, and what can it not express?
+
+    <details><summary>Show answer</summary>
+
+    `restartPolicyRules` can match an exit code with `In` or `NotIn`, and act
+    with `Restart`, or with `RestartAllContainers` when its feature gate is on.
+    Rules are evaluated in order, the first match applies, and the container's
+    `restartPolicy` applies when none matches. The only condition is `exitCodes`,
+    so it cannot match on log text, a metric, a node condition or an Xid. In the
+    lab, exit 42 restarted the container in place (`restarts=1`) and exit 1 did
+    not (`restarts=0`). That proves the exit code decides the restart, and
+    nothing else. It does not repair a GPU: the taint, the drain and the repair
+    stay with the node-level remediation.
+
+    </details>
 
 8. Why can the remediation ServiceAccount patch nodes but not read Secrets,
    and what can it still do that you might not want?
 
-### Answers
+    <details><summary>Show answer</summary>
 
-1. NPD reads its log through a `hostPath` volume, and the Pod Security
-   Standards forbid that volume type in the Baseline and `restricted` levels.
-   The lab's server dry run says so: `restricted volume types (volume
-   "gpulog" uses restricted volume type "hostPath")`. The lab gives NPD its own
-   namespace, with `enforce` at `privileged` and `audit` and `warn` still at
-   `restricted`, so the DaemonSet's one exception is the volume. The container
-   itself runs as a numeric non-root user, drops all capabilities, sets
-   `allowPrivilegeEscalation` to false and has a read-only root filesystem.
-   The entry in `security/namespace-exceptions.yaml` holds the namespace, the
-   level, the reason, the upstream source, the chapter and an expiry no more
-   than 12 months out ([05.09][p05-09]). The registry gate fails an entry that
-   is past its date or no longer used, so the exception is renewed or removed
-   on purpose.
+    The identity needs the verbs a taint and a drain use. Patching nodes lets it
+    set a taint, and creating an eviction lets it drain a Pod. The checks return
+    `no` for deleting nodes, reading Secrets and creating Pods, so a stolen
+    token for it cannot read credentials or start new workloads. The `auth
+    can-i` checks are the proof, because reading a Role is not enough when a
+    bound ClusterRole can grant more than its name suggests. What it can still do
+    is patch any field of any node and evict Pods in any namespace, because RBAC
+    cannot narrow `patch` to the taints field. That is a limit of the stand-in.
 
-2. A NetworkPolicy selects traffic on the Pod network, and a Multus secondary
-   network is outside that model: the NetworkAttachmentDefinition is a custom
-   resource, and the MultiNetworkPolicy project says that it does not support
-   Network Policies. The lab shows it. The intruder timed out on `eth0` and
-   reached the target on `net1` with an HTTP response. What could protect `net1`
-   is control at the network it sits on: a segment that holds only the ranks,
-   attaching `net1` only to the Pods that need it, and an enforcer that works on
-   that network. MultiNetworkPolicy is one, and its project describes it as not
-   yet stable, so test your enforcer before you rely on it.
-
-3. Xid 31 is a GPU memory page fault, which the NVIDIA catalog marks as
-   usually an application fault. The lab wrote it and got an Event, and the
-   condition stayed `False`. Xid 79 means the GPU has fallen off the bus, so the
-   node cannot run GPU work and the Pods on it must move. The rule is an
-   allowlist of such codes, so 31 stays quiet because it is not on the list,
-   and so does a code nobody listed. A page means a person
-   must act now. A page for an application fault sends the on-call engineer to a
-   node that needs no repair, and teaches them to doubt the next page. The rule
-   test in step 4 checks the other side: a test that expects Xid 31 to page
-   fails, which is the proof that the rule does not page for it.
-
-4. The cluster has one GPU node. The worker carries the `NoSchedule` taint and
-   is unschedulable, so the scheduler reports `0/2 nodes are available: 1
-   node(s) had untolerated taint(s), 1 node(s) were unschedulable.` Nothing
-   else can take the work. Keep spare GPU capacity in each pool, sized to what
-   the training needs, or accept that a repair is also an outage and write that
-   in the runbook.
-
-5. `GLOO_SOCKET_IFNAME` tells gloo which interface to use for its socket
-   traffic. The lab ran the same all-reduce twice. With `net1`, rank 0's
-   transmit counter grew by 1345 MiB on `net1` and about 1 KiB on `eth0`. With
-   `eth0`, the same job moved 1345 MiB on `eth0` and nothing on `net1`. The
-   counters prove which path carried the data. The check that the sum is
-   correct proves only that the arithmetic worked, and it passes on either
-   interface. The PyTorch documentation also says that every process must list
-   the same number of interfaces when you give a list.
-
-6. The default metrics were renamed. `DCGM_FI_DEV_XID_ERRORS` became
-   `DCGM_FI_DEV_XID_ERROR`, and `DCGM_FI_DEV_GPU_TEMP` became
-   `DCGM_FI_DEV_GPU_TEMP_CELSIUS`. Some units changed too:
-   `DCGM_FI_DEV_GPU_UTIL` (percent) is now `DCGM_FI_DEV_GPU_UTIL_RATIO`
-   (0 to 1), and `DCGM_FI_DEV_FB_USED` (MiB) is now
-   `DCGM_FI_DEV_FB_USED_BYTES`. A rule that uses an old name matches no series.
-   The query returns an empty result, the alert never fires, and no error is
-   printed. That is the silence. A rule that keeps an old unit is silent in
-   another way: it compares a 0 to 1 ratio against a percent threshold. Two
-   guards are in the lab: `GPUExporterAbsent`, which fires when nodes advertise
-   GPUs and no temperature series arrives at all, and the check in step 9 that
-   every name a rule uses is served by the exporter.
-
-7. `restartPolicyRules` can match an exit code with `In` or `NotIn`, and act
-   with `Restart`, or with `RestartAllContainers` when its feature gate is on.
-   Rules are evaluated in order, the first match applies, and the container's
-   `restartPolicy` applies when none matches. The only condition is `exitCodes`,
-   so it cannot match on log text, a metric, a node condition or an Xid. In the
-   lab, exit 42 restarted the container in place (`restarts=1`) and exit 1 did
-   not (`restarts=0`). That proves the exit code decides the restart, and
-   nothing else. It does not repair a GPU: the taint, the drain and the repair
-   stay with the node-level remediation.
-
-8. The identity needs the verbs a taint and a drain use. Patching nodes lets it
-   set a taint, and creating an eviction lets it drain a Pod. The checks return
-   `no` for deleting nodes, reading Secrets and creating Pods, so a stolen
-   token for it cannot read credentials or start new workloads. The `auth
-   can-i` checks are the proof, because reading a Role is not enough when a
-   bound ClusterRole can grant more than its name suggests. What it can still do
-   is patch any field of any node and evict Pods in any namespace, because RBAC
-   cannot narrow `patch` to the taints field. That is a limit of the stand-in.
+    </details>
 
 ## Further reading
 
