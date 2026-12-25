@@ -97,6 +97,16 @@
     }
   }
 
+  /* An answer between two questions of a self-test ends the list, and the next
+     one starts at 1 again. The line above names questions by their numbers, so
+     the short view counts on; the full one stays as it was. */
+  function numbers() {
+    for (const list of content.querySelectorAll("ol[data-es-from]")) {
+      if (short()) list.setAttribute("start", list.dataset.esFrom);
+      else list.removeAttribute("start");
+    }
+  }
+
   function apply() {
     for (const choice of switcher.querySelectorAll("button")) {
       choice.setAttribute("aria-pressed", String((choice.dataset.esView === "essentials") === short()));
@@ -106,6 +116,7 @@
       draw(section);
     }
     meanings();
+    numbers();
     note();
   }
 

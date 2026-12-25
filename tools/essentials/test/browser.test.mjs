@@ -265,6 +265,17 @@ test('the self-test line and the notes stand only in the short view', async () =
   await close();
 });
 
+test('a self-test keeps its question numbers, only in the short view', async () => {
+  const { page, close } = await site.visit(chapterWith(/<ol data-es-from=/));
+  const list = page.locator('ol[data-es-from]').first();
+  assert.equal(await list.getAttribute('start'), null);
+  await essentials(page).click();
+  assert.equal(await list.getAttribute('start'), await list.getAttribute('data-es-from'));
+  await full(page).click();
+  assert.equal(await list.getAttribute('start'), null);
+  await close();
+});
+
 test('a term marked in a closed section is marked again further on, only here', async () => {
   const address = chapterWith(/class="es-meaning"/);
   const { page, close } = await site.visit(address);

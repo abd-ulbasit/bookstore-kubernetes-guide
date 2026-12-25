@@ -299,8 +299,8 @@ def leads_to(href: str, page_url: str) -> str:
 def numbering(html: str, markdown: str, test: Heading, until: int) -> list[tuple[int, int, str]]:
     """The questions of a self-test as the Markdown numbers them. An answer
     between two questions ends the list, and the next one starts at 1 again, so
-    the line that names "question 7" would name nothing. Only the short view
-    counts on (essentials.css). Nothing changes if the two do not line up."""
+    the line that names "question 7" would name nothing. essentials.js counts
+    them on in the short view only. Nothing changes if the two do not line up."""
     section = re.search(r"(?mi)^#{2,4}[ \t]+test your understanding[^\n]*$((?s:.*?))(?=^#{1,2}[ \t]|\Z)", markdown, re.S)
     if not section:
         return []
@@ -327,8 +327,8 @@ def numbering(html: str, markdown: str, test: Heading, until: int) -> list[tuple
         return []
     edits, first = [], 0
     for place, start, items in lists:
-        if items and written[first] != start:
-            edits.append((place, place, f' data-es-from="{written[first]}" style="--es-from:{written[first] - 1}"'))
+        if items and start == 1 and written[first] != 1:
+            edits.append((place, place, f' data-es-from="{written[first]}"'))
         first += items
     return edits
 
