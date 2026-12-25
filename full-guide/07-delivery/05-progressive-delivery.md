@@ -732,6 +732,22 @@ spec:
 EOF
 ```
 
+Wait until Prometheus scrapes the catalog before you start a canary.
+`helm install --wait` in step 2 does not wait for the Prometheus server, which
+the operator creates afterwards, and the server needs a while to load the
+ServiceMonitor. On the lab's runners the first sample came about three minutes
+after step 2. A canary analysed before then has no series, reads as silent and
+is rolled back. This loop asks Prometheus for up to ten minutes and prints one
+line when the catalog is there:
+
+```sh
+for i in $(seq 1 60); do
+  kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=up%7Bnamespace%3D%22bookstore%22%7D' 2>/dev/null \
+    | grep -q '"job":"catalog"' && { echo "Prometheus scrapes the catalog"; break; }
+  sleep 10
+done
+```
+
 Now trigger a **real canary** with a new image reference. A new tag is a new
 Pod template, so the Rollout starts the canary steps. The bytes are the same as
 the stable image, so healthy metrics should promote it. In production CI pushes
