@@ -1792,9 +1792,9 @@ suffixes of object names in what is printed.
 cert-manager handles a challenge in a fixed order. It creates the solver and
 presents the challenge. It then runs a self check, a GET request from the
 cert-manager controller to the solver's name. Only when the self check passes
-does it ask the ACME server to validate the name [18]. A failing self check
+does it ask the ACME server to validate the name \[[18]\]. A failing self check
 is retried every 10 seconds, with no limit, until the problem is fixed or the
-Order is deleted [18].
+Order is deleted \[[18]\].
 
 **Step 5a: cert-manager and Pebble, with default-deny.** The script creates
 the two namespaces, both `restricted`, and installs cert-manager as in Part 2.
@@ -2073,7 +2073,7 @@ kubectl get certificate shop -n "$NS" -o json | jq -c '.status | {failedIssuance
 
 The failed Order is not retried. After a failed issuance, cert-manager waits
 before it tries again with a new request. The delay grows exponentially, from
-1 hour up to 32 hours by default [21]. cert-manager works it out from the
+1 hour up to 32 hours by default \[[21]\]. cert-manager works it out from the
 count and the time above.
 
 **Step 5e: the fix admits the ACME server too.** `solver-fix.yaml` is a merge
@@ -2190,8 +2190,8 @@ creating the solver. If the attempt failed, the reason holds that error, so chec
 the namespace before the network.
 
 For a pending Challenge, check the NetworkPolicy, the `ingressClassName`
-[20] and DNS. The recorded run broke only the NetworkPolicy. Deleting the
-Challenge of a failed Order does nothing [19]. Fix the route first, then run
+\[[20]\] and DNS. The recorded run broke only the NetworkPolicy. Deleting the
+Challenge of a failed Order does nothing \[[19]\]. Fix the route first, then run
 `cmctl renew` to skip the wait.
 
 ### Part 5: a signer for PodCertificateRequest
@@ -4126,7 +4126,7 @@ several things a production system needs, and the callouts below name them.
 > **In production: allow the path through your ingress.** With an ingress
 > controller or Gateway, the self check and the ACME server both reach the
 > solver through it. Admit its Pods in the solver's NetworkPolicy, and give the
-> cert-manager controller egress on port 80 for the self check [20], [22].
+> cert-manager controller egress on port 80 for the self check \[[20]\], \[[22]\].
 > This lab has no ingress controller, so cert-manager and Pebble connect to the
 > solver Pod directly, and the rule names both. In step 5c, admitting only
 > cert-manager passed the self check and failed validation. If the name resolves
@@ -4144,10 +4144,10 @@ several things a production system needs, and the callouts below name them.
 > **In production: keep lifetimes short and renew early.** The lab's leaf
 > lasts one hour, and ztunnel reports `"leaf_valid_seconds":3600` for the same
 > identity. Short lifetimes make revocation needed less often, because a
-> stolen certificate expires soon anyway [1]. Set `renewBefore`, or
+> stolen certificate expires soon anyway \[[1]\]. Set `renewBefore`, or
 > `renewBeforePercentage`, so renewal starts well before expiry. The
 > cert-manager page recommends the percentage form to avoid renewal loops
-> [2].
+> \[[2]\].
 
 > **In production: alert before expiry, not after it.** Part 2, step 6 reads
 > three series from cert-manager's metrics endpoint:
@@ -4160,17 +4160,17 @@ several things a production system needs, and the callouts below name them.
 
 > **In production: match cert-manager to your Kubernetes version.** The
 > cert-manager release page lists 1.21 as supported on Kubernetes 1.33 to 1.36
-> [3]. The lab ran cert-manager 1.21.3 on Kubernetes v1.37.0, which is
+> \[[3]\]. The lab ran cert-manager 1.21.3 on Kubernetes v1.37.0, which is
 > outside that table. Everything in the transcript worked, and that is all it
 > shows: this chapter makes no claim that cert-manager 1.21 supports 1.37.
-> Istio 1.32 documents support for Kubernetes 1.33 to 1.37 [4].
+> Istio 1.32 documents support for Kubernetes 1.33 to 1.37 \[[4]\].
 
 > **In production: trust bundles hold roots only, and the default package
 > ages.** The lab builds its bundle from root certificates alone, `root.crt`
 > and then `root2.crt`, so no intermediate enters it. trust-manager's default
 > public CA package is a file that goes stale. Its chart v0.26.0 installs
 > trixie 20250419-deb13u1.1 by default, and charts v0.25.0 and earlier install
-> a package affected by an emergency distrust [5]. Read the age of the
+> a package affected by an emergency distrust \[[5]\]. Read the age of the
 > package on a schedule. Part 3, step 5 shows the package image a Pod used by
 > name only, because the chart pins it by digest and the Pod carries no tag.
 > The tag comes from the comment beside the pinned digest in the values, or
@@ -4199,15 +4199,15 @@ several things a production system needs, and the callouts below name them.
 
 > **In production: plan for certificates you cannot revoke.** Kubernetes has
 > no client certificate revocation. Issue 18982, "Support for managing revoked
-> certs" [6], opened in December 2015 and is still open. CIS Kubernetes
+> certs" \[[6]\], opened in December 2015 and is still open. CIS Kubernetes
 > Benchmark item 3.1.1 says client certificates cannot be revoked when a user
-> leaves, so they are not suitable for users [7]. The lab's revocation step
+> leaves, so they are not suitable for users \[[7]\]. The lab's revocation step
 > makes the same point: revocation needs a CRL that every verifier fetches,
 > and expiry needs nothing.
 
 > **In production: public certificates get shorter.** The Let's Encrypt
 > profiles page says Baseline Requirements limit validity to 100 days from
-> March 15, 2027, and to 47 days from March 15, 2029 [8]. Renewal that a
+> March 15, 2027, and to 47 days from March 15, 2029 \[[8]\]. Renewal that a
 > person does by hand does not fit those lifetimes, so automate it before the
 > first date.
 
@@ -4242,7 +4242,7 @@ cmctl check api --wait=2m
 ```
 
 For ACME, the chain continues into Orders and Challenges. Read those objects,
-not the verbose logs, as the troubleshooting guide advises [9].
+not the verbose logs, as the troubleshooting guide advises \[[9]\].
 
 ```bash
 kubectl get challenge -n "$NS_PKI" | sed -E 's/shop-[0-9]+-[0-9]+/shop-<n>-<n>/'
@@ -4462,7 +4462,7 @@ transcript.
     (audience=["p11-12-demo"])`. It does not stop a stolen token replayed to
     the service it names. The lab's token carries `"aud":["p11-12-demo"]` and
     `"lifetime_seconds":300`, and the check printed `SVID is valid.` A JWT-SVID
-    is a bearer token, and the JWT-SVID standard [10] warns that it is open
+    is a bearer token, and the JWT-SVID standard \[[10]\] warns that it is open
     to replay. Keep its lifetime short, and bind each token to one audience.
 
     </details>
@@ -4489,7 +4489,7 @@ transcript.
     <details><summary>Show answer</summary>
 
     No. cert-manager runs the self check before it asks the ACME server to
-    validate [18]. The self check is cert-manager's own GET request to the
+    validate \[[18]\]. The self check is cert-manager's own GET request to the
     solver's name, and it timed out, so the Challenge stays pending. Look at
     the route from cert-manager to the solver: the NetworkPolicy, the
     `ingressClassName` and DNS.
@@ -4511,26 +4511,26 @@ transcript.
 
 ## Further reading
 
-- cert-manager documentation [11], with its release support table [3].
-- SPIRE concepts [12], for the server, the agent and the registration
+- cert-manager documentation \[[11]\], with its release support table \[[3]\].
+- SPIRE concepts \[[12]\], for the server, the agent and the registration
   entries.
-- The PodCertificateRequest v1 reference [13], for the fields a signer
+- The PodCertificateRequest v1 reference \[[13]\], for the fields a signer
   reads and the rules on unknown keys.
 - The Kubernetes v1.37 blog post on pod certificates and cluster trust
-  bundles [14], for the feature's status and its lifetime limits.
-- The X509-SVID standard [15] and the JWT-SVID standard [10], for what a
+  bundles \[[14]\], for the feature's status and its lifetime limits.
+- The X509-SVID standard \[[15]\] and the JWT-SVID standard \[[10]\], for what a
   valid SVID must carry.
-- The OWASP Non-Human Identities Top 10 2025 [16], for the identity risks
+- The OWASP Non-Human Identities Top 10 2025 \[[16]\], for the identity risks
   that certificates and tokens create, such as long-lived secrets and
   offboarding.
-- cert-manager's page on ACME Orders and Challenges [18], for the states
+- cert-manager's page on ACME Orders and Challenges \[[18]\], for the states
   and the self check.
-- The cert-manager ACME troubleshooting guide [19], for reading Challenge
+- The cert-manager ACME troubleshooting guide \[[19]\], for reading Challenge
   reasons and why deleting one does not help.
-- The HTTP-01 solver settings [20], for `ingressClassName` and how the
+- The HTTP-01 solver settings \[[20]\], for `ingressClassName` and how the
   solver is exposed.
-- The cert-manager FAQ [21], for the issuance backoff and `cmctl renew`.
-- cert-manager's best-practice page [22], for the NetworkPolicy rules its
+- The cert-manager FAQ \[[21]\], for the issuance backoff and `cmctl renew`.
+- cert-manager's best-practice page \[[22]\], for the NetworkPolicy rules its
   own Pods need, including egress for the HTTP-01 self check.
 
 [run-5a-5g]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51187144593

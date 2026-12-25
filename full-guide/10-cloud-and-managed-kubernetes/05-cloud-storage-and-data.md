@@ -629,23 +629,23 @@ reading lists by name. Each page was checked 2026-12-21.
 
 An RDS IAM token is used only to authenticate. It "doesn't affect the session
 after it is established", so an open connection outlives its token. The token
-is about 1 KB, so the driver must not truncate it [1]. Cloud SQL has two IAM
+is about 1 KB, so the driver must not truncate it \[[1]\]. Cloud SQL has two IAM
 forms. Automatic IAM uses the proxy with `--auto-iam-authn`. Manual IAM uses
 an OAuth 2.0 token from `gcloud sql generate-login-token` as the password.
-The IAM logins page gives no token lifetime, so none is stated here [2]. An
+The IAM logins page gives no token lifetime, so none is stated here \[[2]\]. An
 Entra token for Azure goes in as the password, is valid for 5 to 60 minutes,
-and should be fetched just before the connection and not stored [19]. RDS
+and should be fetched just before the connection and not stored \[[19]\]. RDS
 Proxy pools connections and can require IAM authentication from its clients.
-Towards the database it uses IAM or credentials from Secrets Manager [7].
+Towards the database it uses IAM or credentials from Secrets Manager \[[7]\].
 
 The Cloud SQL Auth Proxy runs as a native sidecar, an entry under
 `initContainers` with `restartPolicy: Always`. The hop from the application
 to the proxy is not encrypted, so the proxy belongs in the same Pod, and it
-does not pool connections [13]. On Cloud Service Mesh or Istio the GKE page
+does not pool connections \[[13]\]. On Cloud Service Mesh or Istio the GKE page
 puts the proxy under `containers` instead, and removes
 `restartPolicy: Always`, because Cloud Service Mesh does not support
-sidecars in `initContainers` [3]. The fragment below follows the shape of
-the GKE page [3]. It is illustrative and was not applied. The instance name and
+sidecars in `initContainers` \[[3]\]. The fragment below follows the shape of
+the GKE page \[[3]\]. It is illustrative and was not applied. The instance name and
 the digest are placeholders. The GKE page sets only `runAsNonRoot`. The rest
 of the fields are this guide's baseline, and they were not tried with the
 proxy. The identity the proxy uses is a Workload Identity setup, covered in
@@ -725,7 +725,7 @@ them.
 
 [01.01 step 3][ch-01-01-s3] builds a native sidecar, which is stable since
 Kubernetes 1.33 and on in 1.37. The sidecar page adds two points that matter
-here [4]. A sidecar does not block Job completion. And the kubelet starts the
+here \[[4]\]. A sidecar does not block Job completion. And the kubelet starts the
 next container once the sidecar has started, which means its process is
 running (or its `startupProbe` has passed), not that it is listening. The
 app can dial `localhost:5432` before the proxy listens, which is the usual
@@ -745,7 +745,7 @@ app started 2026-12-21T16:08:08Z exitCode=0
 The Pod reached `Succeeded`, so the sidecar did not hold the Job open, and the
 sidecar form was admitted at `restricted` on Kubernetes 1.37.0. Both
 containers started within the same second. That is too close to show the
-start order. The kubelet rule in [4] sets the order. The stand-in run does not
+start order. The kubelet rule in \[[4]\] sets the order. The stand-in run does not
 test it.
 
 ### 8. The connection budget as arithmetic, and a pooler in front
@@ -804,7 +804,7 @@ pool size, plus the surge
 during a rolling update, plus admin and migration sessions. The sum must stay
 under `max_connections` minus the reserved slots. The lab used `Recreate`, so
 the surge term is arithmetic only here. `max_connections` can only be set at
-server start, so raising it needs a restart [5]. A restart is not a quick fix.
+server start, so raising it needs a restart \[[5]\]. A restart is not a quick fix.
 
 Lab step 6f put a PgBouncer Pooler in front of the same database. It is the
 Pooler that [08.07 Step 14][step-14] builds, and that step has the manifest.
@@ -834,17 +834,17 @@ and they count against `max_connections` too. With a pooler the sum becomes the
 pool size times the user and database pairs times the pooler instances, plus
 the pooler's own connections (3 in this lab), plus admin sessions. The
 PgBouncer setting that caps the server side of one database is
-`max_db_connections`. Its default is 0, which means unlimited [6]. The pool
+`max_db_connections`. Its default is 0, which means unlimited \[[6]\]. The pool
 size alone is not a cap on the total.
 
 The pooler has limits of its own. Transaction mode does not keep session
 state from one transaction to the next, as [08.07 Step 14][step-14] explains
-[6]. The lab's pool values are its own choice. PgBouncer's defaults are
+\[[6]\]. The lab's pool values are its own choice. PgBouncer's defaults are
 `default_pool_size` 20, `max_client_conn` 100 and `query_wait_timeout` 120
-seconds [6]. A CloudNativePG Pooler defaults to a pool size of 10 [14]. RDS
+seconds \[[6]\]. A CloudNativePG Pooler defaults to a pool size of 10 \[[14]\]. RDS
 Proxy is the managed form of the same idea. Its limits
 include one target instance per proxy, and a statement over 16 KB pins the
-session [7].
+session \[[7]\].
 
 ### 9. Rotating the password, and what the application must do
 
@@ -884,7 +884,7 @@ The 62 seconds is one recording. Over four recordings the file reader came
 back after 82, 56, 81 and 62 seconds, so read it as a range of about 1 to 1.5
 minutes. The bound comes from Kubernetes. A Secret volume updates "using an
 eventually-consistent approach", and the delay can be as long as the kubelet
-sync period plus the cache propagation delay [8]. The Secrets chapter
+sync period plus the cache propagation delay \[[8]\]. The Secrets chapter
 ([03.02][ch-03-02]) covers the mount forms, and a `subPath` mount never
 receives the update, so it is the wrong mount for a rotated credential.
 
@@ -895,7 +895,7 @@ restart, because the file still held the old password until the volume
 updated. The
 held connection never failed. A password is checked when a connection opens,
 so an open connection keeps working. The IAM token page says the same of its
-tokens [1].
+tokens \[[1]\].
 
 What the application must do follows from that:
 
@@ -904,11 +904,11 @@ What the application must do follows from that:
   file still holds the old value, back off and try again, because the kubelet
   delay is outside the application. AWS Secrets Manager says the same of its
   single-user rotation: there is a short window between the database change
-  and the secret update, and a retry strategy covers it [9].
+  and the secret update, and a retry strategy covers it \[[9]\].
 - Consider two database users that alternate. AWS Secrets Manager calls this
   the alternating users strategy and describes it as appropriate for
   applications that require high availability: both credentials stay valid
-  after a rotation [9]. This chapter did not run it.
+  after a rotation \[[9]\]. This chapter did not run it.
 - Where the provider allows it, mint a token for each new connection instead
   of storing a password. Section 7 has the lifetimes.
 
@@ -916,9 +916,9 @@ In a real cluster the Secret comes from External Secrets. Its
 `refreshInterval` sets how often the operator syncs it from the source. See
 [15.05][ch-15-05] for that setup. The lab patched the Secret by hand, so a
 patch stood in for what the operator writes, and the operator's sync timing
-was not run here [10]. For CloudNativePG, a changed password in a Secret with
+was not run here \[[10]\]. For CloudNativePG, a changed password in a Secret with
 the label `cnpg.io/reload: "true"` is applied at once. Without the label, the
-change waits for a later reconciliation [11]. The lab's Secret carried the
+change waits for a later reconciliation \[[11]\]. The lab's Secret carried the
 label, so the database side of the change was prompt. The lab did not run the
 case without the label.
 
@@ -958,24 +958,24 @@ retries add up across layers. The client rules:
 - Reconnect after a reset, and retry with backoff and jitter. The budget must
   be longer than the failover. RDS Multi-AZ DB instance failover typically
   takes 60 to 120 seconds, and its DNS change means existing connections must be
-  re-established [12].
+  re-established \[[12]\].
 - A JVM can cache DNS. Set `networkaddress.cache.ttl` to 60 seconds or less
-  [12].
+  \[[12]\].
 - PgBouncer caches name lookups for `dns_max_ttl` (default 15 s) and ignores
-  the record's TTL [6]. A pooler in front of a managed endpoint follows a
+  the record's TTL \[[6]\]. A pooler in front of a managed endpoint follows a
   failover at that pace, not at the record's.
 - Through the Cloud SQL Auth Proxy, a failover loses all existing connections,
-  so the reconnect rule applies there too [13].
+  so the reconnect rule applies there too \[[13]\].
 - A dead connection can hang instead of resetting. Set TCP keepalive or a
   socket timeout, and give the pool a maximum connection lifetime so it
   resolves DNS again after a failover. PgBouncer's `server_lifetime` defaults
-  to 3600 seconds [6]. The keepalive and lifetime advice is this guide's, not
+  to 3600 seconds \[[6]\]. The keepalive and lifetime advice is this guide's, not
   something the lab ran.
 
 ### 11. TLS: `verify-full`, the CA bundle and what rotates
 
 Lab step 6i read the CA. Its Secret holds two keys, `ca.crt` and `ca.key`, so a
-client needs the certificate only [22]. The key stays with the operator. The lab
+client needs the certificate only \[[22]\]. The key stays with the operator. The lab
 copied `ca.crt` into a ConfigMap and mounted that in its TLS client. The
 server certificate names the Services:
 
@@ -1000,9 +1000,9 @@ Lab steps 6j to 6m ran the same query with different CA files and settings. Two
 results are deliberate failures, and the text says which. `prefer` with a
 wrong CA file connected without SSL. The measured result is `ssl=false`. The
 libpq documentation says `prefer` tries SSL first and, if that fails, a
-non-SSL connection [21], and the server here accepts plaintext. On RDS for
+non-SSL connection \[[21]\], and the server here accepts plaintext. On RDS for
 PostgreSQL 15 and later, `rds.force_ssl` defaults to 1, so the server there
-refuses a plaintext connection [18]. That does not make `prefer` safe. It
+refuses a plaintext connection \[[18]\]. That does not make `prefer` safe. It
 falls back on any SSL failure, and a man in the middle can cause one, while
 `rds.force_ssl` is enforced by the server and not by the attacker in the
 path.
@@ -1019,7 +1019,7 @@ command terminated with exit code 2
 ```
 
 `require` with a root file checked the certificate the way `verify-ca` does,
-so it failed with the wrong CA [21]. `verify-full` with the wrong CA also
+so it failed with the wrong CA \[[21]\]. `verify-full` with the wrong CA also
 failed (deliberate). With the right CA it passed:
 
 <!-- gate: output -->
@@ -1064,7 +1064,7 @@ ssl=true TLSv1.3
 So `verify-full` to the Pooler's name fails (deliberate). `verify-ca` passes,
 and so does `verify-full` to `db-rw` when the address is the Pooler's. The
 CloudNativePG documentation says the Pooler reuses the cluster's certificates
-by default [14]. That is what this lab's Pooler did. This chapter does not
+by default \[[14]\]. That is what this lab's Pooler did. This chapter does not
 claim it for other poolers.
 
 Provider CA bundles differ, and each rotates on its own schedule. All three
@@ -1072,26 +1072,26 @@ are cited:
 
 - RDS: the global bundle holds the three RDS roots (`rds-ca-rsa2048-g1`,
   `rds-ca-rsa4096-g1` and `rds-ca-ecc384-g1`). Trust the roots only, not the
-  intermediates [15]. RDS rotates the server certificate itself (valid 1 year,
+  intermediates \[[15]\]. RDS rotates the server certificate itself (valid 1 year,
   or 3 years on engines that cannot rotate without restart), so a trust store
-  that holds only the roots survives it [15]. For `verify-full`, the host name
+  that holds only the roots survives it \[[15]\]. For `verify-full`, the host name
   must be the endpoint in the certificate: RDS Proxy cannot be used with
-  custom DNS when SSL host name validation is on [7], and an IAM token must be
-  generated for the instance endpoint, not a custom Route 53 name [1]. The RDS
+  custom DNS when SSL host name validation is on \[[7]\], and an IAM token must be
+  generated for the instance endpoint, not a custom Route 53 name \[[1]\]. The RDS
   bundle is the trust anchor for the instance endpoint. RDS Proxy presents ACM
-  certificates, so the RDS bundle is not the root for a proxy endpoint [15].
+  certificates, so the RDS bundle is not the root for a proxy endpoint \[[15]\].
 - Azure Database for PostgreSQL: the root CAs are DigiCert Global Root G2 and
   Microsoft RSA Root CA 2017. Intermediates and server certificates rotate
   without notice, so do not pin them. The Azure page writes
   `sslmode=verify-all`, which is not a libpq value. libpq's is `verify-full`,
-  and this chapter uses that [16]. The page also notes that with private
+  and this chapter uses that \[[16]\]. The page also notes that with private
   endpoints or virtual network integration the DNS name may not match the
   certificate. It then accepts `verify-ca` (root CA checked, name not) in
-  place of `verify-full` [16].
+  place of `verify-full` \[[16]\].
 - Cloud SQL: with a per-instance CA, the CA check alone verifies identity.
   With a shared CA the host name must be checked too. Rotation creates the new
   CA in the "Upcoming" slot, updates every client, then completes the
-  rotation [17].
+  rotation \[[17]\].
 
 **Cited, not run.** Each item below rests on the page named, checked
 2026-12-21, and nothing in the lab shows it:
@@ -1482,7 +1482,7 @@ Checklist:
     The server-side total is that 10 times the user and database pairs times
     the pooler instances, plus the pooler's own connections. That total is not
     capped unless `max_db_connections` is set, and its default 0 means
-    unlimited [6]. In the lab, 32 client connections held 3 server connections
+    unlimited \[[6]\]. In the lab, 32 client connections held 3 server connections
     for `app`, plus 3 of the pooler's own.
 
     </details>

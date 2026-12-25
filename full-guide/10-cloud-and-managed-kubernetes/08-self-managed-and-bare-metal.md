@@ -1784,7 +1784,7 @@ the evidence gate checks it there. The Part 1 to 3 run is unchanged.
 
 **Run it with its script.** The blocks of Part 4 show what
 [labs/10-08-bgp.sh](../examples/security-lab/labs/10-08-bgp.sh) runs, so do
-not paste them one by one. From the root of the repository:
+not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-08-bgp.sh`. It needs a Linux
 host with Docker and Helm v3.22.1 (exactly), and it makes and deletes its own
 clusters.

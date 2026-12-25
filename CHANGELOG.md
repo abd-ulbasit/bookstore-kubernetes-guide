@@ -82,6 +82,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   12.06 and 12.07 never built the serving image; 13.05 deleted a key file it
   read later; 13.06 wrote Secrets before their namespace and patched a
   Deployment before it existed; 13.07 sent a URL that curl rejects.
+- Numbered citations in 10.05 and 11.12 keep their brackets on the site. In
+  10.05 "unlimited [6]" read as "unlimited 6".
 - 05.07 removes Gatekeeper with `xargs -r`, and the 05.06 lab script now
   deletes its node-proxy ClusterRole as well as the binding.
 - Self-test answers render on the site. Code, bold, links and lists showed as

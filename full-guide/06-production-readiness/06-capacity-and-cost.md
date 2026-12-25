@@ -2720,7 +2720,7 @@ relies on instead.
 
 **Run it with its script.** The blocks in this section show what
 [labs/06-06-load.sh](../examples/security-lab/labs/06-06-load.sh) runs, so do
-not paste them one by one.
+not paste them as they stand.
 
 Section 1 measured what catalog uses under a curl loop. This section asks
 the other question: how much one Pod can carry before its latency climbs, and

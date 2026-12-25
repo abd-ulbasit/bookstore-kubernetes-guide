@@ -363,7 +363,7 @@ values it allows.
 
 **Run it with its script.** The blocks in this step show what
 [labs/05-03-vex.sh](../examples/security-lab/labs/05-03-vex.sh) runs, so do
-not paste them one by one. From `full-guide/`:
+not paste them as they stand. From `full-guide/`:
 `bash examples/security-lab/labs/05-03-vex.sh`.
 
 The step above ran on the catalog image. This one runs on the catalog's Go

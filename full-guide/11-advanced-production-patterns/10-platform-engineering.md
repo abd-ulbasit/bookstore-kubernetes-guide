@@ -973,7 +973,7 @@ CNI enforces NetworkPolicy.
 
 **Run it with its script.** The blocks of steps 7a to 7l show what
 [labs/11-10-dora.sh](../examples/security-lab/labs/11-10-dora.sh) runs, so do
-not paste them one by one.
+not paste them as they stand.
 
 The script makes its own working directory, so
 you can start it from any directory; the recording started it from the
