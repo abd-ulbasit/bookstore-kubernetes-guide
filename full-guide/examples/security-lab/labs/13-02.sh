@@ -3,7 +3,8 @@
 # charts checked against a pinned SHA-256, Crossplane's RBAC manager off and its RBAC written by
 # hand, the provider ClusterRole and the scope policy tried with dry runs as the provider's
 # identity, and then the Composition brings a tenant up. The run fails if the provider can read
-# a Secret, by can-i or by a real request with its own token. The tenant's
+# a Secret, by can-i or by a real request with its own token. Crossplane and the
+# provider run with --debug here, so that reconcile errors reach their logs. The tenant's
 # LocalQueue is kueue.x-k8s.io/v1beta2, a Job is admitted through it, a deleted NetworkPolicy comes
 # back, and deleting the tenant removes the namespace. It ends by showing what the API server says
 # to a v1beta1 manifest.
@@ -107,6 +108,15 @@ metadata: { name: provider-kubernetes }
 spec:
   serviceAccountTemplate:
     metadata: { name: provider-kubernetes }
+  # Lab only: reconcile errors are logged at debug level.
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              args: [--debug]
 ---
 apiVersion: pkg.crossplane.io/v1
 kind: Provider
@@ -130,7 +140,7 @@ spec:
   credentials: { source: InjectedIdentity }
 EOF
 run <<'CMD'
-helm install crossplane crossplane-2.4.3.tgz -n crossplane-system -f crossplane-values.yaml --wait --timeout 5m | grep -E '^(NAME|NAMESPACE|STATUS)'
+helm install crossplane crossplane-2.4.3.tgz -n crossplane-system -f crossplane-values.yaml --set 'args={--debug}' --wait --timeout 5m | grep -E '^(NAME|NAMESPACE|STATUS)'
 kubectl get deployment -n crossplane-system -o name
 kubectl apply -f examples/bookstore-platform/crossplane/crossplane-rbac.yaml
 kubectl apply -f provider.yaml
@@ -209,6 +219,20 @@ kubectl get clusterrole -o name | grep crossplane
 kubectl auth can-i get secrets -A --as=system:serviceaccount:crossplane-system:crossplane
 kubectl describe clusterrole crossplane | grep -E '^Name:|Resources|secrets'
 CMD
+# Crossplane's own identity: what else the chart's ClusterRole allows, and one real
+# impersonated request with its own token.
+export XP="system:serviceaccount:crossplane-system:crossplane"
+run <<'CMD'
+kubectl auth can-i impersonate serviceaccounts -n kube-system --as="$XP"
+kubectl auth can-i create deployments -n kube-system --as="$XP"
+kubectl auth can-i create mutatingwebhookconfigurations --as="$XP"
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > ca.crt
+kubectl --kubeconfig=xp.kubeconfig config set-cluster lab --server="$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.server}')" --certificate-authority=ca.crt --embed-certs=true
+kubectl --kubeconfig=xp.kubeconfig config set-credentials crossplane --token="$(kubectl create token crossplane -n crossplane-system --duration=10m)"
+kubectl --kubeconfig=xp.kubeconfig config set-context crossplane --cluster=lab --user=crossplane
+kubectl --kubeconfig=xp.kubeconfig config use-context crossplane
+kubectl --kubeconfig=xp.kubeconfig auth whoami --as=system:serviceaccount:kube-system:default -o jsonpath='{.status.userInfo.username}{"\n"}'
+CMD
 echo '## step 8: the provider scope policy'
 run <<'CMD'
 kubectl apply -f examples/bookstore-platform/crossplane/provider-scope-policy.yaml
@@ -218,7 +242,19 @@ kubectl create rolebinding bookstore-tenant-admin -n bookstore-platform-acme-boo
 kubectl create rolebinding self-grant -n bookstore-platform-acme-books --clusterrole=bookstore-platform-tenant-admin --serviceaccount=crossplane-system:provider-kubernetes --dry-run=server --as="$PROV"
 kubectl label namespace bookstore-platform-untenanted probe=1 --dry-run=server --as="$PROV"
 kubectl label namespace bookstore-platform-acme-books probe=1 --dry-run=server --as="$PROV"
+kubectl label namespace bookstore-platform-acme-books bookstore-platform.example.com/tenant=globex --overwrite --dry-run=server --as="$PROV"
 CMD
+# The policy must keep refusing: each request is tried as the provider and must fail with its message.
+denied() { # WHY ARGS...
+  local why=$1 out; shift
+  out=$(kubectl "$@" --dry-run=server --as="$PROV" 2>&1) && return 1
+  case "$out" in *"$why"*) return 0 ;; *) return 1 ;; esac
+}
+check "a RoleBinding outside a tenant namespace is refused" denied "bind roles only in a tenant namespace" create rolebinding bookstore-tenant-admin -n bookstore-platform-untenanted --clusterrole=bookstore-platform-tenant-admin --group=oidc:tenant-acme-books-admins
+check "updating a namespace that is no tenant's is refused" denied "only tenant namespaces" label namespace bookstore-platform-untenanted probe=1
+check "changing the tenant label is refused" denied "tenant label" label namespace bookstore-platform-acme-books bookstore-platform.example.com/tenant=globex --overwrite
+check "removing the tenant label is refused" denied "tenant label" label namespace bookstore-platform-acme-books bookstore-platform.example.com/tenant-
+echo
 
 echo '## step 9: deliberate check, a second identity bound to the same ClusterRole is not matched'
 run <<'CMD'
@@ -358,18 +394,28 @@ CMD
 check "the deleted NetworkPolicy is back" kubectl get networkpolicy default-deny -n $NS
 
 echo '## step 13b: did either controller hit a refusal?'
-# Forbidden lines in the two controllers' logs, then restarts of every Crossplane pod.
+# Both run with --debug, so reconcile errors are in the logs. Forbidden lines there, in the events
+# and in the objects' conditions, then restarts of every Crossplane pod.
 run <<'CMD'
 kubectl logs -n crossplane-system deployment/crossplane --all-containers | grep -ci forbidden
 kubectl logs -n crossplane-system -l pkg.crossplane.io/provider=provider-kubernetes --tail=-1 | grep -ci forbidden
+kubectl get events -A -o custom-columns=MESSAGE:.message | grep -ci forbidden
+kubectl get bookstoretenants,objects.kubernetes.crossplane.io,providerconfigs.kubernetes.crossplane.io -o jsonpath='{range .items[*]}{.status.conditions}{"\n"}{end}' | grep -ci forbidden
 kubectl get pods -n crossplane-system -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount
 CMD
-kubectl logs -n crossplane-system deployment/crossplane --all-containers > xp.log 2>&1
-check "Crossplane's log was read" test -s xp.log
-kubectl logs -n crossplane-system -l pkg.crossplane.io/provider=provider-kubernetes --tail=-1 > prov.log 2>&1
-check "the provider's log was read" test -s prov.log
-none_forbidden() { ! grep -i forbidden xp.log prov.log; }
-check "no refusal in either log" none_forbidden
+read_xp() { kubectl logs -n crossplane-system deployment/crossplane --all-containers > xp.log && test -s xp.log; }
+read_prov() { kubectl logs -n crossplane-system -l pkg.crossplane.io/provider=provider-kubernetes --tail=-1 > prov.log && test -s prov.log; }
+read_events() { kubectl get events -A -o custom-columns=MESSAGE:.message > events.txt && test -s events.txt; }
+read_conditions() { kubectl get bookstoretenants,objects.kubernetes.crossplane.io,providerconfigs.kubernetes.crossplane.io -o jsonpath='{range .items[*]}{.status.conditions}{"\n"}{end}' > conditions.txt && test -s conditions.txt; }
+check "Crossplane's log was read" read_xp
+check "the provider's log was read" read_prov
+check "Crossplane logged at debug level" grep -q DEBUG xp.log
+check "the provider logged at debug level" grep -q DEBUG prov.log
+check "the events were read" read_events
+check "the conditions were read" read_conditions
+none_forbidden() { local f; for f in xp.log prov.log events.txt conditions.txt; do [ -f "$f" ] || return 1; done; ! grep -i forbidden xp.log prov.log events.txt conditions.txt; }
+check "no refusal in the logs, events or conditions" none_forbidden
+none_forbidden 2>/dev/null | head -5
 echo
 
 echo '## step 14: delete the tenant'

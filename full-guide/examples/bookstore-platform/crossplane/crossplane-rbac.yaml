@@ -11,7 +11,9 @@
 #
 # Neither role below names Secrets. The Crossplane chart's own ClusterRole
 # does: it gives Crossplane itself get, list, watch, create, update, patch and
-# delete on Secrets in every namespace, with the manager on or off.
+# delete on Secrets in every namespace, every verb on ServiceAccounts (which
+# includes impersonate) and write access to Deployments and admission webhooks,
+# with the manager on or off. Treat that identity as cluster-admin.
 #
 # Apply (after the chart, before the Provider):
 #   kubectl apply -f examples/bookstore-platform/crossplane/crossplane-rbac.yaml
@@ -71,6 +73,14 @@ rules:
   - apiGroups: [kubernetes.crossplane.io, kubernetes.m.crossplane.io]
     resources: [objects/status, providerconfigs/status]
     verbs: [update, patch]
+  # Namespaced Objects may use a ClusterProviderConfig, which has its own
+  # controller: it adds an in-use finalizer and writes status.
+  - apiGroups: [kubernetes.m.crossplane.io]
+    resources: [clusterproviderconfigs]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [kubernetes.m.crossplane.io]
+    resources: [clusterproviderconfigs/status]
+    verbs: [update, patch]
   # One usage record per Object that uses a ProviderConfig.
   - apiGroups: [kubernetes.crossplane.io, kubernetes.m.crossplane.io]
     resources: [providerconfigusages]
@@ -79,7 +89,7 @@ rules:
     resources: [observedobjectcollections]
     verbs: [get, list, watch]
   - apiGroups: [kubernetes.m.crossplane.io]
-    resources: [observedobjectcollections, clusterproviderconfigs]
+    resources: [observedobjectcollections]
     verbs: [get, list, watch]
   # Needed where the OwnerReferencesPermissionEnforcement admission plugin is on.
   - apiGroups: [kubernetes.crossplane.io, kubernetes.m.crossplane.io]

@@ -14,7 +14,9 @@
 #     tenant-admin can read Secrets, so without the last rule the provider
 #     could bind the role to itself and then read them.
 #   - Namespaces may be updated or deleted by the provider only when they are
-#     tenant namespaces.
+#     tenant namespaces, and an update must keep the tenant label as it was.
+#     Otherwise the provider could relabel a namespace and then bind another
+#     tenant's admin group there.
 #
 # The match is one identity, written out in full:
 #   system:serviceaccount:crossplane-system:provider-kubernetes
@@ -75,6 +77,15 @@ spec:
         (has(oldObject.metadata.labels) &&
          'bookstore-platform.example.com/tenant' in oldObject.metadata.labels)
       message: "The provider may update or delete only tenant namespaces."
+    - expression: >-
+        request.resource.resource != 'namespaces' || request.operation != 'UPDATE' ||
+        !has(oldObject.metadata.labels) ||
+        !('bookstore-platform.example.com/tenant' in oldObject.metadata.labels) ||
+        (has(object.metadata.labels) &&
+         'bookstore-platform.example.com/tenant' in object.metadata.labels &&
+         object.metadata.labels['bookstore-platform.example.com/tenant'] ==
+           oldObject.metadata.labels['bookstore-platform.example.com/tenant'])
+      message: "The provider may not change or remove a namespace's tenant label."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

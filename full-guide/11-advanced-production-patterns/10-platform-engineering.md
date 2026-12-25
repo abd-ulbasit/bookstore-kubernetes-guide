@@ -454,9 +454,8 @@ enforce, audit and warn, and the registry needs no exception for it. The probe
 renders the RBAC manager, which the chart enables by default. The install below
 turns it off, for the reason in the next paragraph.
 
-Crossplane's RBAC manager gives each provider the rights its package asks for.
-For provider-kubernetes, that request includes Secrets, ConfigMaps, events and
-leases in every namespace. The first lab install ran with the manager on, and
+Crossplane's RBAC manager adds Secrets, ConfigMaps, events and leases in every
+namespace to the role of every provider, whatever its package asks for. The first lab install ran with the manager on, and
 the rights check in step 4 answered `yes` to `get secrets -A` for the
 provider. The install below turns the manager off, so the only binding for the
 provider is the one this chapter writes:

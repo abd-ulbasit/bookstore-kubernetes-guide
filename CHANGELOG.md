@@ -14,9 +14,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `crossplane/crossplane-rbac.yaml` holds the rules that replace the manager's,
   and the Argo CD Application sets the same value. The scope policy now also
   refuses a RoleBinding for any subject but the tenant's admin group, because
-  tenant-admin reads Secrets and the provider could bind it to itself. The
-  chart still gives Crossplane's own ServiceAccount every Secret, and the
-  chapter says so.
+  tenant-admin reads Secrets and the provider could bind it to itself, and
+  refuses a change to a namespace's tenant label. The chart still gives
+  Crossplane's own ServiceAccount every Secret, `impersonate` on any
+  ServiceAccount and more: the chapter now says to treat it as cluster-admin.
 
 ### Changed
 - The capstone moves from Kueue 0.17.0 to 0.21.2 and from
