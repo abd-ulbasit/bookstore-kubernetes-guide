@@ -242,8 +242,9 @@ makes a fresh cluster for this lab, `bookstore-02-08`, and leaves your
 `bookstore` cluster alone ([how it works](../examples/labs/README.md)). Then run
 the script as below, without the two `kind` commands.
 
-**Run it.** The script [`labs/02-08.sh`](../examples/security-lab/labs/02-08.sh)
-runs every step of the lab, and the steps below are its commentary. Make a
+**Run it with its script.** The blocks below show what
+[labs/02-08.sh](../examples/security-lab/labs/02-08.sh) runs, so do not paste
+them one by one. The steps below are its commentary. Make a
 fresh kind cluster with the restricted-default configuration of
 [00.07](../00-foundations/07-local-cluster-setup.md), and not the cluster from
 [02.05](05-gateway-api.md). The cluster config mounts a file by a path

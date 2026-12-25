@@ -1056,6 +1056,13 @@ It covers steps 1 to 6. Step 7 and after are a separate lab.
 
 ### 7. Send the samples to a backend that wants a password
 
+**Run it with its script.** The blocks in sections 7 to 11 show what
+[labs/06-01-remote-write.sh](../examples/security-lab/labs/06-01-remote-write.sh)
+runs, so do not paste them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/06-01-remote-write.sh`.
+It needs a `kind-` context on a cluster you can throw away.
+
 This section is a separate lab, not the Bookstore, and it is marked
 script-only: the chapter shows commands and output, and the manifests are in
 the lab script, [labs/06-01-remote-write.sh][rw-script]. The steps are 17a to

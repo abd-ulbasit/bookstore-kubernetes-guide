@@ -443,6 +443,13 @@ The Bookstore namespace and its Services stay, because later chapters use them.
 
 ## Operating CoreDNS, run
 
+**Run it with its script.** The blocks below show what
+[labs/02-03-coredns.sh](../examples/security-lab/labs/02-03-coredns.sh) runs,
+so do not paste them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/02-03-coredns.sh`.
+It needs a `kind-` context on a cluster you own.
+
 This is a tier A lab: a kind cluster of one node, Kubernetes v1.37.0, with
 kube-proxy in iptables mode and CoreDNS v1.14.6. Run it only against a
 cluster you own. The script is
@@ -452,8 +459,9 @@ the recorded output is in
 are 6a to 6i, the letters the transcript uses. The script writes each
 manifest below to a scratch directory, which the commands call `$work`, and
 it sets `$CORP_IP`, `$NODE` and the other shell variables the commands use.
-To follow along by hand, save each manifest to a file and apply it into the
-namespace the step names.
+To follow one step by hand, take the variables it uses from
+the script, save its manifest to a file and apply it into the namespace the
+step names.
 
 Every Pod here carries the baseline from
 [01.01](../01-core-workloads/01-pods.md#baseline), and this section does not

@@ -1246,6 +1246,9 @@ already running, on a schedule and after changes. Trivy Operator writes a
 `ConfigAuditReport` for each workload's spec and a `VulnerabilityReport` for
 each image. The lab installs it after Falco is gone, so that one heavy install
 at a time shares the cluster, and points it at the `attack` namespace only.
+Save the first block below as `trivy-ns.yaml` and the second as
+`trivy-values.yaml`, and apply `trivy-ns.yaml` before the install, so that the
+namespace exists with its labels.
 
 ```yaml
 apiVersion: v1
@@ -1330,6 +1333,17 @@ that carries the operator's pod settings, applied as a server dry run in a
 restricted namespace. The same Pod without `runAsNonRoot` is refused. The
 `helm template` count from that recording is not repeated, because it was
 taken on the misplaced values.
+
+The two probe files are not printed here. The lab script holds the first one,
+and the second is the same Pod without that line. From `full-guide/`, write
+both, with the namespace of this chapter:
+
+```bash
+LAB=examples/security-lab/labs/05-08.sh
+sed -n '/^cat > "$WORK\/operator-probe.yaml" <<.YAML.$/,/^YAML$/p' "$LAB" |
+  sed -e '1d;$d' -e 's/namespace: p05-08-trivy/namespace: trivy/' > operator-probe.yaml
+sed '/runAsNonRoot: true/d' operator-probe.yaml > operator-probe-root.yaml
+```
 
 ```bash
 kubectl apply -f trivy-ns.yaml

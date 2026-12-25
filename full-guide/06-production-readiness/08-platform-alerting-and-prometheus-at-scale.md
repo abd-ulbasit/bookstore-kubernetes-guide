@@ -707,6 +707,12 @@ lab, so treat them as a next step, not a measured result.
 
 ## Hands-on: the alert baseline on a one-node cluster
 
+**Run it with its script.** The blocks below show what
+[labs/06-08.sh](../examples/security-lab/labs/06-08.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/06-08.sh`.
+
 This lab builds the alert path on a cluster of its own: one kind node,
 Prometheus, Alertmanager and a webhook receiver, with no operator. It renders
 the kubernetes-mixin and the etcd mixin into plain rule files, checks them
@@ -722,8 +728,8 @@ runs a bad release against the same Prometheus, and shows a relabel drop,
 Every manifest in the lab is shown in full, with the baseline from
 [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline) on each Pod.
 Ordinary fields are not re-explained here. The fields that differ, and why,
-are named where they appear. Run the script, or the commands below it, only
-on a machine you own.
+are named where they appear. Run the lab only on a
+machine you own.
 
 ### Lab header
 

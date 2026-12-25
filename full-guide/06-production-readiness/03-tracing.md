@@ -1036,6 +1036,13 @@ The payoff of one shared `trace_id`:
 
 ### 8a. Profiles, the fourth signal {#profiling-service}
 
+**Run it with its script.** The blocks in steps 8a to 8g show what
+[labs/06-03-profiling.sh](../examples/security-lab/labs/06-03-profiling.sh)
+runs, so do not paste them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/06-03-profiling.sh`.
+It needs Linux on amd64 and a `kind-` context on a cluster you own.
+
 Metrics say that a service is slow. Logs say what one request did. A trace
 says where that request spent its time across services. None of the three
 says which function burns the CPU or which allocation holds the memory. A
@@ -2053,6 +2060,12 @@ section describes.
 
 ### 9. The Collector in two tiers {#collector-steps}
 
+**Run it with its script.** The blocks in steps 9a to 9h show what
+[labs/06-03-collector.sh](../examples/security-lab/labs/06-03-collector.sh)
+runs, so do not paste them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/06-03-collector.sh`.
+
 Steps 9a to 9h run the Collector in two tiers, in a kind cluster of their
 own. Steps 9c and 9g are deliberate failures, and step 9b ends with a
 deliberate refused connection. Step 9c routes by service name
@@ -2929,6 +2942,12 @@ for them. Each item names its source, or says that the chapter has none.
   which `restricted` refuses, so it was not run.
 
 ### 10. One request, timed hop by hop {#timing}
+
+**Run it with its script.** The blocks in steps 10a to 10g show what
+[labs/06-03-timing.sh](../examples/security-lab/labs/06-03-timing.sh) runs,
+so do not paste them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/06-03-timing.sh`.
 
 Step 9 timed the Collector tiers. This step times one request twice: from
 outside with curl, and from inside with the spans of each hop. curl reports

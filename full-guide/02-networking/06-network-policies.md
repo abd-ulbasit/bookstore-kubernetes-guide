@@ -661,6 +661,13 @@ you which points of this lab are done and which are not yet.
 
 ### 6a to 6h. Cluster-scoped policy above and below the namespace
 
+**Run it with its script.** The blocks in steps 6a to 6h show what
+[labs/02-06-admin.sh](../examples/security-lab/labs/02-06-admin.sh) runs, so
+do not paste them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/02-06-admin.sh`.
+It needs a `kind-` context on a cluster you own.
+
 These steps run the cluster-scoped API described in
 [the subsection below](#cluster-policy-above-and-below-the-namespace). They
 use three namespaces, `p02-06-web`, `p02-06-client` and `p02-06-other`,

@@ -2609,6 +2609,9 @@ seconds in four recordings. The overprovisioner went to 3. Then the lab
 suspended the before-peak CronJob, so it would not fire again, and ran the
 after-peak one by hand.
 
+In the second command, set `JOB` first: it is the name of a Job that the first
+command lists with `1` under `SUCCEEDED`.
+
 ```sh
 kubectl -n "$NS" get jobs -o custom-columns=NAME:.metadata.name,SUCCEEDED:.status.succeeded,OWNER:.metadata.ownerReferences[0].name
 kubectl -n "$NS" logs job/"$JOB"
@@ -2714,6 +2717,10 @@ relies on instead.
   `--expendable-pods-priority-cutoff` default.
 
 ### 7. Load, the knee and the headroom arithmetic
+
+**Run it with its script.** The blocks in this section show what
+[labs/06-06-load.sh](../examples/security-lab/labs/06-06-load.sh) runs, so do
+not paste them one by one.
 
 Section 1 measured what catalog uses under a curl loop. This section asks
 the other question: how much one Pod can carry before its latency climbs, and

@@ -388,6 +388,10 @@ The module has no integration test. The lab below is the integration check.
 
 ## Hands-on
 
+**Run it with its script.** The blocks below show what
+[labs/04-05.sh](../examples/security-lab/labs/04-05.sh) runs, so do not paste
+them one by one.
+
 ### Lab header
 
 **Tier A** (kind). Run it only against clusters you own. The recorded run was
