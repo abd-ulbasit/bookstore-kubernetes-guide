@@ -304,8 +304,9 @@ apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
   - role: control-plane
     extraPortMappings:
-      - { containerPort: 30080, hostPort: 80,  protocol: TCP }   # Traefik web NodePort
-      - { containerPort: 30443, hostPort: 443, protocol: TCP }   # Traefik websecure NodePort
+      # 127.0.0.1: without it kind publishes on every interface of your machine
+      - { containerPort: 30080, hostPort: 80,  listenAddress: "127.0.0.1", protocol: TCP }   # Traefik web
+      - { containerPort: 30443, hostPort: 443, listenAddress: "127.0.0.1", protocol: TCP }   # Traefik websecure
   - role: worker
     labels:
       topology.kubernetes.io/zone: zone-a
@@ -504,8 +505,10 @@ kubectl label namespace argo-rollouts pod-security.kubernetes.io/enforce=restric
 
 **4) KEDA, event-driven scaling.** Label `keda` `restricted`, then install
 with `--version "$KEDA_CHART_VERSION"` as
-[06.04](../06-production-readiness/04-autoscaling.md) does. It ran on the
-runner, and (g) shows its scaler at work.
+[06.04](../06-production-readiness/04-autoscaling.md) does. Save its
+`keda-values.yaml`, then run its blocks that add the chart repository, create
+and label the namespace and install the chart. It ran on the runner, and (g)
+shows its scaler at work.
 
 **5) Kyverno, policy.** Label `kyverno` `restricted`, then install with
 `--version "$KYVERNO_CHART_VERSION"`, with the second block below. The policy set and its Audit report belong
@@ -1234,13 +1237,19 @@ prod overlay inherits it. Until those copies match the raw file, the prod HPA
 can scale out on CPU and will not scale in.
 
 **KEDA, refused by the default-deny policy.** The scaler's broker credential is
-a RabbitMQ user of its own, as 06.04 step 3 creates it, and the apply creates
-the `TriggerAuthentication` and the `ScaledObject`. The `ScaledObject` did not
+a RabbitMQ user of its own, in a Secret named `rabbitmq-conn`. Before the
+apply below, run the block of
+[06.04 step 3](../06-production-readiness/04-autoscaling.md#3-keda-scale-payments-worker-on-rabbitmq-queue-depth)
+that begins `PW=`: it makes the user and the Secret. The apply creates the
+`TriggerAuthentication` and the `ScaledObject`. The `ScaledObject` did not
 become ready. Its conditions name the cause: the KEDA operator, in the `keda`
 namespace, could not open a connection to RabbitMQ in `bookstore`.
 
 ```sh
 kubectl apply -f examples/bookstore/raw-manifests/83-keda-scaledobject.yaml
+# KEDA's first answer takes a while: the connection has to time out
+kubectl wait --for=condition=Ready=False scaledobject/payments-worker \
+  -n bookstore --timeout=300s
 kubectl -n bookstore get scaledobject payments-worker \
   -o jsonpath='{range .status.conditions[*]}{.type}{" "}{.status}{" "}{.reason}{" "}{.message}{"\n"}{end}'
 ```
@@ -1376,10 +1385,14 @@ background scan to write its reports, and summed them:
 
 ```sh
 kubectl apply -f examples/bookstore/raw-manifests/70-kyverno-policy.yaml
-# The reports come from a background scan, so wait for the first one:
-for i in $(seq 60); do
-  kubectl get policyreport -n bookstore -o name | grep -q . && break
-  sleep 5
+# The reports come from a background scan, one for each object. Wait until
+# their number is above zero and the same as 30 seconds before:
+last=0
+for i in $(seq 20); do
+  n=$(kubectl get policyreport -n bookstore -o name | grep -c .) || true
+  [ "$n" -gt 0 ] && [ "$n" = "$last" ] && break
+  last=$n
+  sleep 30
 done
 kubectl get clusterpolicy
 kubectl get policyreport -n bookstore -o json | jq -c '[.items[].summary] | {pass: (map(.pass) | add), fail: (map(.fail) | add)}'

@@ -266,6 +266,14 @@ class AClusterOfAnotherSize(WithFolder):
         self.assertEqual([other.id for other, _ in lab.to_remove(small, [small], [small, large])], ["02.01"])
 
 
+class ClustersOfThreeNodes(unittest.TestCase):
+    """The runner takes a cluster of three nodes from 08.01 for Part 04, and the other way round."""
+
+    def test_the_two_configs_give_the_same_zones(self):
+        zones = [re.findall(r"zone: (zone-\w)", lab.load(chapter).config_text) for chapter in ("04.02", "08.01")]
+        self.assertEqual(zones, [["zone-a", "zone-b"]] * 2)
+
+
 class AClusterWithOtherPorts(WithFolder):
     """Four nodes each: the capstone publishes two node ports and 06.05 does not."""
 
@@ -288,6 +296,15 @@ class AClusterWithOtherPorts(WithFolder):
         with self.answers(self.PUBLISHED):
             lab.same_size(lab.load("09.01"))
             self.assertStops("needs a cluster without them", lab.same_size, lab.load("06.05"))
+
+    def test_a_one_node_cluster_with_published_ports_serves_the_labs_of_one_node(self):
+        def run(args, **_):  # the cluster of chapter 02.04, step 1
+            out = self.PUBLISHED if args[0] == "docker" else "bookstore-control-plane\n"
+            return subprocess.CompletedProcess(args, 0, out, "")
+        with mock.patch.object(lab, "run", side_effect=run):
+            for chapter in ("01.01", "02.04", "02.05", "05.01", "08.02"):
+                with self.subTest(chapter=chapter):
+                    lab.same_size(lab.load(chapter))
 
 
 class TheProofComparesTheCluster(unittest.TestCase):

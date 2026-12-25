@@ -431,6 +431,9 @@ for p in general baseline restricted netadmin sysadmin; do
   kubectl debug -n bookstore "$POD" --image="$DBG" --profile="$p" \
     -c "dbg-$p" --target=catalog -- sleep 600
 done
+# The admitted container needs a moment to run, so wait for it
+kubectl wait pod/"$POD" -n bookstore --timeout=60s \
+  --for=jsonpath='{.status.ephemeralContainerStatuses[?(@.name=="dbg-restricted")].state.running.startedAt}'
 kubectl describe pod -n bookstore "$POD" | sed -n '/^Ephemeral Containers:/,/^Conditions:/p'
 ```
 

@@ -37,6 +37,7 @@ on:
       - 'full-guide/examples/bookstore/raw-manifests/**'
       - 'full-guide/examples/bookstore/app/**'
       - 'full-guide/examples/bookstore/kustomize/**'
+      - 'full-guide/examples/bookstore/operators/**'
       - 'full-guide/examples/bookstore/helm/**'
       - 'full-guide/examples/bookstore/argocd/**'
       - 'full-guide/examples/bookstore/security-lab/**'

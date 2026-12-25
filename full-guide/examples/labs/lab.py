@@ -547,7 +547,9 @@ def same_size(lab: Lab) -> None:
     """Refuse a cluster of another shape: the lab's steps would not work on it, and only the reader may delete it.
 
     The shape is the number of nodes and, among the labs that share this
-    cluster's name, the ports that one of their configs publishes.
+    cluster's name and that number, the ports that one of their configs
+    publishes. A cluster for one node with ports, as chapter 02.04 has the
+    reader make it, is fine for the labs of one node.
     """
     result = run(["kind", "get", "nodes", "--name", lab.cluster])
     have, want = len(result.stdout.split()), lab.nodes
@@ -555,7 +557,8 @@ def same_size(lab: Lab) -> None:
         raise Stop(f"The kind cluster {lab.cluster} has {have} node(s), and chapter {lab.id} needs {want}. "
                    "Nothing was changed.\nTo replace it, which removes everything in it: "
                    f"kind delete cluster --name {lab.cluster}\nThen run: make lab-start CH={lab.id}")
-    known = set().union(*(other.ports for other in map(load, lab_ids()) if other.cluster == lab.cluster))
+    known = set().union(*(other.ports for other in map(load, lab_ids())
+                          if (other.cluster, other.nodes) == (lab.cluster, lab.nodes)))
     if not known:
         return
     listed = run(["docker", "port", f"{lab.cluster}-control-plane"]).stdout

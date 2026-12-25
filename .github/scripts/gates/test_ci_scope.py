@@ -141,6 +141,12 @@ class Rules(ScopeCase):
                            (f"{BOOKSTORE}/argocd/rollouts/catalog-rollout.yaml", ["07.04", "07.05"])):
             self.assertEqual(decide(path).values["labs"], labs)
 
+    def test_the_operator_files_prove_the_labs_that_apply_them(self):
+        for name, lab in (("second-tenant.yaml", "08.04"), ("cnpg-cluster.yaml", "08.05"),
+                          ("cnpg-networkpolicy.yaml", "08.05")):
+            with self.subTest(name=name):
+                self.assertIn(lab, decide(f"{BOOKSTORE}/operators/{name}").values["labs"])
+
     def test_lab_files_prove_every_lab_and_their_page_none(self):
         self.assertOnly(decide(f"{EXAMPLES}/labs/lab.py"), gates=True, labs=list(cs.LABS))
         self.assertOnly(decide(f"{EXAMPLES}/labs/README.md"), gates=True)
