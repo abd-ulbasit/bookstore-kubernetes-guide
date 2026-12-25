@@ -61,6 +61,12 @@
   min-width: 0;
 }
 
+/* Without JavaScript the theme keeps the chapter's name in the header, unseen,
+   and a long one makes a phone's page scroll sideways. */
+.md-header__title {
+  overflow: hidden;
+}
+
 /* 2. Search results --------------------------------------------------------- */
 
 /* A long question ends before the two buttons on it, not under them. */
@@ -149,6 +155,10 @@ a.meaning + .meaning-card {
 }
 
 @media print {
+  .md-clipboard,
+  .md-code__nav {
+    display: none;
+  }
   .md-typeset a.meaning {
     text-decoration: none;
   }

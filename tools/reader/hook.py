@@ -9,6 +9,8 @@ replaced (full-guide/javascripts/search-worker.js).
 Menu. Which Part is under which tab is in full-guide/.pages. The labels of the
 chapters and the order of "Next" are made here.
 
+Not found. The theme's 404 page only says so; it gets links.
+
 Meanings. The first use of a glossary term in a chapter shows its definition
 (meanings.py). They are added after the search records are cut, so search finds
 a definition once, in Appendix B.
@@ -27,6 +29,7 @@ import subprocess
 import tempfile
 from html import escape
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from mkdocs.exceptions import PluginError
 from mkdocs.utils import get_relative_url
@@ -46,6 +49,7 @@ TRANSLATIONS = {
     "search.result.other": "# pages, best match first",
 }
 
+NOT_FOUND = "<h1>404 - Not found</h1>"
 PART = re.compile(r"^\d\d-[^/]+/")
 
 log = logging.getLogger("mkdocs.hooks.reader")
@@ -161,7 +165,20 @@ def on_post_page(output, page, **_):
     return use_worker(output, page.file.src_uri)
 
 
-def on_post_template(output_content, template_name, **_):
+def ways_on(output: str, site_url: str) -> str:
+    """Give the "not found" page somewhere to go. It can stand at any address,
+    so its links start at the root of the site."""
+    if NOT_FOUND not in output:
+        raise PluginError("404.html: Material writes its heading in a new way")
+    root = urlsplit(site_url or "/").path.rstrip("/") + "/"
+    return output.replace(NOT_FOUND, NOT_FOUND + (
+        f'\n<p>Go to the <a href="{root}">start page</a> or the '
+        f'<a href="{root}contents/">table of contents</a>, or press <kbd>/</kbd> to search.</p>'))
+
+
+def on_post_template(output_content, template_name, config, **_):
+    if template_name == "404.html":
+        output_content = ways_on(output_content, config.site_url)
     return use_worker(output_content, template_name)
 
 

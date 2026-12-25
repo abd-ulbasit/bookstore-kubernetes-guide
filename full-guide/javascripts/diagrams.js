@@ -21,12 +21,13 @@
 
   /* One dialog for the page. The drawing itself moves into it and back, with
    * its buttons, so a step or the dots stay as they are. */
-  let dialog;
+  let dialog, whole;
   function enlarge(figure, view, tools, opener) {
     if (!dialog) {
       dialog = make("dialog", "dg dg-dialog");
       dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
       document.body.append(dialog);
+      whole = button("Whole drawing", () => fit(!dialog.classList.contains("dg-fit")));
     }
     const close = button("Close", () => dialog.close());
     const text = figure.querySelector(".dg-text");
@@ -35,12 +36,17 @@
     dialog.style.cssText = figure.style.cssText;
     dialog.style.minHeight = "";
     opener.hidden = true;
-    tools.append(close);
+    const box = view.querySelector("svg").viewBox.baseVal;
+    view.style.setProperty("--dg-ratio", box.width / box.height);
+    fit(false);
+    tools.append(whole, close);
     dialog.append(tools, view);
     dialog.showModal();
+    whole.hidden = view.scrollWidth <= view.clientWidth + 1 && view.scrollHeight <= view.clientHeight + 1;
     close.focus();
     dialog.addEventListener("close", () => {
       close.remove();
+      whole.remove();
       opener.hidden = false;
       figure.insertBefore(view, text);
       figure.insertBefore(tools, text);
@@ -48,6 +54,12 @@
       scrollable(view);
       opener.focus({ preventScroll: true });
     }, { once: true });
+  }
+
+  /* All of a drawing at once, however small, or at a size to read. */
+  function fit(on) {
+    dialog.classList.toggle("dg-fit", on);
+    whole.setAttribute("aria-pressed", String(on));
   }
 
   /* A box that scrolls must be reachable with the keyboard. */
