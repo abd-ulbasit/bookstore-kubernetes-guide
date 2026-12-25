@@ -831,6 +831,21 @@ helm template vpa fairwinds-stable/vpa --version 5.1.0 --namespace vpa \
 357:              memory: 1000Mi
 ```
 
+The `VerticalPodAutoscaler` object needs its CRD. Before the chart is
+installed, the server refuses it, the same way it refuses the Gateway API and
+KEDA objects elsewhere in the guide. This refusal is expected. The file
+is the object shown after the install:
+
+```sh
+kubectl apply --dry-run=server -f vpa.yaml
+```
+
+<!-- gate: output -->
+```text
+error: resource mapping not found for name: "catalog" namespace: "bookstore" from "vpa.yaml": no matches for kind "VerticalPodAutoscaler" in version "autoscaling.k8s.io/v1"
+ensure CRDs are installed first
+```
+
 The install creates cluster-scoped objects: the VPA CRDs and ClusterRoles. On
 a shared cluster, check with its owner first. Before you install, a server dry
 run of the rendered chart shows the admission result. The lab run rendered it
@@ -874,20 +889,6 @@ helm install vpa fairwinds-stable/vpa --version 5.1.0 --namespace vpa \
 
 The lab run stopped at the dry run and did not install the recommender, so
 this install is not captured output.
-
-The `VerticalPodAutoscaler` object needs its CRD. Before the chart is
-installed, the server refuses it, the same way it refuses the Gateway API and
-KEDA objects elsewhere in the guide. This refusal is expected:
-
-```sh
-kubectl apply --dry-run=server -f vpa.yaml
-```
-
-<!-- gate: output -->
-```text
-error: resource mapping not found for name: "catalog" namespace: "bookstore" from "vpa.yaml": no matches for kind "VerticalPodAutoscaler" in version "autoscaling.k8s.io/v1"
-ensure CRDs are installed first
-```
 
 After the install, apply the recommender for the catalog Deployment:
 
