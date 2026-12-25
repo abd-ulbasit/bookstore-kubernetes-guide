@@ -305,6 +305,12 @@ and [`DR-RUNBOOK.md`](../examples/bookstore/operators/DR-RUNBOOK.md). It does
 > [14.14](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md)
 > covers cloud buckets, keys and IAM.
 
+**Start here directly.** From the repository root, `make lab-start CH=08.02`
+brings a local kind cluster to step 1, with step 0 done
+([how it works](../examples/labs/README.md)). It covers step 2: the Velero
+install and its network policies, which need no bucket. Steps 3 and 4 need one,
+and a CSI driver that can take snapshots.
+
 ### 0. Prerequisites: fresh cluster + the four images + the app (self-bootstrapping)
 
 ```sh
@@ -316,7 +322,9 @@ cd examples/bookstore/app
 for s in catalog orders payments-worker storefront; do docker build -t bookstore/$s:dev ./$s; done
 cd ../../..
 for s in catalog orders payments-worker storefront; do kind load docker-image bookstore/$s:dev --name bookstore; done
+```
 
+```sh
 # the standard prereq → workload chain (same as ch.01 step 1):
 kubectl apply -f examples/bookstore/raw-manifests/00-namespace.yaml
 kubectl apply -f examples/bookstore/raw-manifests/05-serviceaccounts-rbac.yaml
@@ -336,7 +344,9 @@ kubectl apply -f examples/bookstore/raw-manifests/21-db-migrate-job.yaml
 # catalog/orders can become Ready: wait for it BEFORE the deploy wait:
 kubectl wait --for=condition=complete job/db-migrate -n bookstore --timeout=120s
 kubectl wait --for=condition=available deploy --all -n bookstore --timeout=180s
+```
 
+```sh
 # seed a row so "data loss" is observable later:
 kubectl exec -n bookstore postgres-0 -- psql -U bookstore -d bookstore -c \
   "CREATE TABLE IF NOT EXISTS dr_demo(note text); INSERT INTO dr_demo VALUES ('before-backup');"
@@ -611,7 +621,9 @@ Create the namespace and the credentials Secret, then install the chart. The
 store's bucket, region, endpoint and key come from your store. The key should
 write to the Velero bucket and nothing else. The prompts keep the values out of
 shell history, and the Secret keeps them out of the chart values, so
-`helm get values` never shows them.
+`helm get values` never shows them. With no bucket, press Enter at all five
+prompts: each then takes the placeholder in its line, and the store's address
+does not resolve, as in the lab run.
 
 ```sh
 kubectl apply -f velero-namespace.yaml
@@ -621,6 +633,11 @@ printf 'Store region: '; read -r VELERO_REGION
 printf 'S3 endpoint URL: '; read -r VELERO_S3_URL
 printf 'Access key ID: '; read -rs VELERO_ACCESS_KEY; echo
 printf 'Secret access key: '; read -rs VELERO_SECRET_KEY; echo
+VELERO_BUCKET=${VELERO_BUCKET:-velero-lab}
+VELERO_REGION=${VELERO_REGION:-us-east-1}
+VELERO_S3_URL=${VELERO_S3_URL:-https://s3.invalid}
+VELERO_ACCESS_KEY=${VELERO_ACCESS_KEY:-placeholder}
+VELERO_SECRET_KEY=${VELERO_SECRET_KEY:-placeholder}
 
 umask 077
 CREDS_FILE="$(mktemp)"
@@ -707,11 +724,22 @@ Installing Velero created the `velero.io` CRDs (`Backup`, `Restore`,
 manifests below dry-runnable. Before the install, a client dry-run prints `no
 matches for kind "Backup"`.
 
-Apply the NetworkPolicies once you have replaced the placeholder ranges:
+Apply the NetworkPolicies with the API server's address in place of its
+placeholder range. On kind the address is the control-plane node's, which the
+first command reads. If you have a store, put its range into the file first. On
+another cluster, replace both ranges by hand, with the port your API server
+listens on:
 
 ```sh
-kubectl apply -f velero-netpol.yaml
+API_IP=$(kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes \
+  -o jsonpath='{.items[0].endpoints[0].addresses[0]}')
+sed "s#192.0.2.0/24#$API_IP/32#" velero-netpol.yaml | kubectl apply -f -
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=08.02` tells
+you which points of this lab are done and which are not yet. It covers step 2,
+on the default path. Run it before the clean-up in step 6. It asks the store
+nothing: `Unavailable` passes as well as `Available`.
 
 #### The exceptions: storage that cannot keep snapshots
 
