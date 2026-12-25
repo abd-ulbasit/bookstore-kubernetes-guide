@@ -160,6 +160,11 @@ class Search(unittest.TestCase):
         for word in ("graph-text", "graph-svg", "graph-line", "Read this diagram"):
             self.assertNotIn(word, text)
 
+    def test_an_answer_in_a_list_item_stays_out(self):
+        page = ("<h1>T</h1><ol><li><p>Q</p><p><details><summary>Show answer</summary></p>"
+                "<p>secret-answer</p><ul><li>secret-item</li></ul></details></li><li><p>next</p></li></ol>")
+        self.assertEqual(" ".join(cut(page)[0].prose.split()), "Q next")
+
     def test_planted_faults_stay_out(self):
         self.assertEqual(records.records("examples/services/unfamiliar/README.md", "x/", "", cut(self.page), []), [])
 
@@ -317,6 +322,10 @@ class Meanings(unittest.TestCase):
                      "<details><summary>CNI</summary><p>CNI</p></details>", '<p class="admonition-title">CNI</p>',
                      '<h2>Test your understanding</h2><ol><li><p>What does a CNI do?</p></li></ol><h3>CNI</h3><p>CNI</p>'):
             self.assertEqual(self.marked(html), [], html)
+
+    def test_an_answer_in_a_list_item_stays_unmarked(self):
+        self.assertEqual(self.marked("<ol><li><p>Q</p><p><details><summary>Show answer</summary></p>"
+                                     "<p>A CNI.</p></details></li></ol>"), [])
 
     def test_marks_go_on_after_them(self):
         self.assertEqual(self.marked("<table><tr><td>CNI</td><td>a CNI</td></tr></table>"), ["CNI"])
