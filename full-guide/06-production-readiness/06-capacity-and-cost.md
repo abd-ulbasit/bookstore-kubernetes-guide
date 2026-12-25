@@ -565,6 +565,11 @@ CPU, then ask for 1 more. The lab namespace had no other Pods, so the numbers
 in the message are this run's; yours depend on what else runs there. The
 filler is a stand-in that only sleeps:
 
+> **With the Bookstore running,** the quota has less room than the lab's empty
+> namespace had. The filler itself can then be refused, with a message that
+> names `limits.cpu` as well as `requests.cpu`. That is the same control, one
+> Pod earlier: the `wait` and `delete` commands then find no `quota-filler`.
+
 ```yaml
 apiVersion: v1
 kind: Pod
@@ -903,6 +908,8 @@ spec:
 
 ```sh
 kubectl apply -f vpa.yaml
+# the first recommendation takes a minute or so
+kubectl wait --for=condition=RecommendationProvided vpa/catalog -n bookstore --timeout=300s
 kubectl describe vpa catalog -n bookstore
 # Recommendation -> Target: cpu/memory it suggests from observed history.
 # Compare it to the section 2 values; they should be in the same ballpark.
