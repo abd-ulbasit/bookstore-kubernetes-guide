@@ -903,7 +903,7 @@ them.
 
 **Run it with its script.** The blocks in this section show what
 [labs/05-06-oidc.sh](../examples/security-lab/labs/05-06-oidc.sh) runs, so do
-not paste them one by one.
+not paste them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/05-06-oidc.sh`.
 

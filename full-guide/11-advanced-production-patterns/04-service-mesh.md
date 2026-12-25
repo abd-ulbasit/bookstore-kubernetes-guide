@@ -427,7 +427,7 @@ step 3b checks the caller's identity, not its label.
 **Run it with its script.** The blocks of section 2b between its `kind create
 cluster` and `kind delete cluster` commands show what
 [labs/11-04-svid.sh](../examples/security-lab/labs/11-04-svid.sh) runs, so do
-not paste them one by one. From the root of the repository:
+not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/11-04-svid.sh`. Make that cluster
 first. The script needs Linux on x86_64.
 
