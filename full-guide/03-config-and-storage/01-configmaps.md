@@ -136,6 +136,11 @@ kubectl apply -f examples/bookstore/raw-manifests/05-serviceaccounts-rbac.yaml
 kubectl apply -f examples/bookstore/raw-manifests/12-redis.yaml
 ```
 
+**Start here directly.** From the repository root, `make lab-start CH=03.01`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)). The earlier chapters have applied
+`catalog-config` by then, so step 1 reports it as unchanged.
+
 ### 1. Externalize catalog's non-secret config
 
 The catalog binary ([`app/catalog/main.go`](../examples/bookstore/app/catalog/main.go))
@@ -543,6 +548,10 @@ To change this config, create `catalog-config-v2`, point the Deployment at it,
 and roll out. The docs say immutable ConfigMaps improve cluster performance
 "by closing watches for ConfigMaps marked as immutable", which reduces load
 on the kube-apiserver.
+
+**Check your work.** From the repository root, `make lab-check CH=03.01` tells
+you which points of this lab are done and which are not yet. Run it before the
+command below removes the inspection objects.
 
 Remove the inspection objects when you are done:
 
