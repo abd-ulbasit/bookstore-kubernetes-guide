@@ -115,6 +115,12 @@ installs Gatekeeper beside it to show that the rule ports, then removes it.
 
 ## Lab: attack, harden, re-attack
 
+**Start here directly.** From the repository root, `make lab-start CH=05.07`
+makes a kind cluster of this lab's own, `p05-07`, with `restricted` as its
+default, and you begin at the open namespace, which the next pages attack
+([how it works](../examples/labs/README.md)). Save the files and run the
+commands in `full-guide/`.
+
 ### Lab header
 
 - **Tier A, two modes.** The lab runs against a kind cluster that you own. You
@@ -287,6 +293,7 @@ describes the field, and the lab does not send traffic to it.
 ```yaml
 # INSECURE ON PURPOSE: a Service that asks for an external IP. Lab cluster only.
 apiVersion: v1
+# The first Service, sent before any policy exists.
 kind: Service
 metadata:
   name: catalog-ext
@@ -303,7 +310,7 @@ spec:
 
 The address is from a documentation range that no real host should use, and the
 lab sends no traffic to it. The API server admits the Service, and it warns that
-the field is deprecated:
+the field is deprecated. Save it as `attack-service.yaml`:
 
 ```sh
 kubectl apply -f attack-service.yaml
@@ -326,6 +333,7 @@ seccomp profile.
 ```yaml
 # INSECURE ON PURPOSE: a Pod that leaves out the baseline. Lab cluster only.
 # The default ServiceAccount token is mounted and seccomp is unset.
+# The first Pod, sent before any policy exists.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -341,8 +349,11 @@ spec:
 The lab reads the Pod's own process status and its token directory. It does not
 use the token.
 
+Save it as `attack-forgetful.yaml`, apply it and wait for it:
+
 ```sh
 kubectl apply -f attack-forgetful.yaml
+kubectl -n open wait --for=condition=Ready pod/forgetful --timeout=120s
 kubectl -n open exec forgetful -- sh -c 'grep Seccomp: /proc/self/status | tr "\t" " "; ls /var/run/secrets/kubernetes.io/serviceaccount/ 2>/dev/null | tr "\n" " "; echo'
 kubectl -n open get pod forgetful -o jsonpath='{.spec.volumes[*].name}{"\n"}'
 ```
@@ -372,7 +383,7 @@ namespaces with different actions.
 
 The policy below refuses a Service that sets `externalIPs`, in every namespace
 that carries the lab label. The binding's `namespaceSelector` is what makes the
-label matter.
+label matter. Save it as `vap-no-external-ips.yaml`:
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -413,7 +424,7 @@ refusing.
 
 The second policy is the digest rule. [05.03](03-supply-chain.md) explains why
 a mutable tag is unsafe. A digest names the bytes, so the cluster can require
-one:
+one. Save it as `vap-digest-pinned.yaml`:
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -470,7 +481,8 @@ sets `automountServiceAccountToken` to `false` when the Pod does not say.
 Each policy runs only when a condition holds. `matchConditions` is the guard,
 and the mutation is an apply configuration that the API server merges with the
 server-side apply strategy. A field the apply configuration does not name is
-left alone, and a field it names is set.
+left alone, and a field it names is set. Save the first policy and its binding
+as `map-automount-off.yaml`:
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -509,7 +521,11 @@ spec:
     namespaceSelector:
       matchLabels:
         lab-policies: "true"
----
+```
+
+Save the second as `map-seccomp.yaml`:
+
+```yaml
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
 metadata:
@@ -570,6 +586,7 @@ started to apply to it.
 ```sh
 kubectl apply -f vap-no-external-ips.yaml -f vap-digest-pinned.yaml -f map-automount-off.yaml -f map-seccomp.yaml
 kubectl label namespace open lab-policies=true
+sleep 10    # the API server needs a few seconds to start using a new policy
 ```
 
 <!-- gate: output -->
@@ -590,7 +607,7 @@ namespace/p05-07-open labeled
 ### Re-attack: the same namespace, now with the policies
 
 Run the Service attack again. A new name is needed, because applying the first
-Service unchanged would not reach admission at all.
+Service unchanged would not reach admission at all. Save it as `attack-service-2.yaml`:
 
 <!-- gate: insecure-on-purpose -->
 
@@ -628,7 +645,8 @@ one command, which is the point of naming it.
 
 The digest rule is next. This Pod is complete and passes the `restricted` level.
 The only thing wrong with it is the tag, and the digest rule is the control that
-refuses it. Nothing else in the Pod is insecure, so it carries no marker:
+refuses it. Nothing else in the Pod is insecure, so it carries no marker. Save
+it as `tag-only.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -697,8 +715,11 @@ spec:
       command: ["sleep", "3600"]
 ```
 
+Save it as `forgetful-2.yaml`, apply it and wait for it:
+
 ```sh
 kubectl apply -f forgetful-2.yaml
+kubectl -n open wait --for=condition=Ready pod/forgetful-2 --timeout=120s
 kubectl -n open get pod forgetful-2 -o jsonpath='{.spec.automountServiceAccountToken}{" "}{.spec.securityContext.seccompProfile.type}{"\n"}'
 kubectl -n open exec forgetful-2 -- sh -c 'grep Seccomp: /proc/self/status | tr "\t" " "; ls /var/run/secrets/kubernetes.io/serviceaccount/ 2>/dev/null | tr "\n" " "; echo'
 kubectl -n open get pod forgetful-2 -o jsonpath='{.spec.volumes[*].name}{"\n"}'
@@ -725,7 +746,8 @@ the volume is a separate part of the Pod.
 
 The control that does work for the token is the manifest. A Pod that sets
 `automountServiceAccountToken: false` itself never asks for the volume. The
-baseline Pod below does exactly that, with the rest of the baseline in full:
+baseline Pod below does exactly that, with the rest of the baseline in full.
+Save it as `baseline.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -763,6 +785,7 @@ spec:
 
 ```sh
 kubectl apply -f baseline.yaml
+kubectl -n open wait --for=condition=Ready pod/baseline --timeout=120s
 kubectl -n open exec baseline -- sh -c 'ls /var/run/secrets/kubernetes.io/serviceaccount 2>&1; echo'
 ```
 
@@ -776,6 +799,11 @@ Check the stored object and the running process, as the lab does, not the file
 in the repository. A reviewer who reads a manifest sees the fields its author
 wrote. The shift-left section below is how a repository catches a Pod that
 leaves them out, before it is applied.
+
+**Check your work.** From the repository root, `make lab-check CH=05.07` tells
+you which points of the built-in policies, from the open namespace to here, are
+done and which are not yet. The engines below are installed and removed again,
+and it does not cover them.
 
 ### Kyverno: the project's engine
 
