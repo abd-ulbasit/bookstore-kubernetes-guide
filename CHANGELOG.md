@@ -1049,7 +1049,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and print, and readers no longer load Mermaid (3.6 MB). Each drawing can be
   enlarged, has its content as text, and scrolls inside its own box on a phone.
   Sequence diagrams can be read step by step. The Markdown keeps its Mermaid
-  blocks, and GitHub shows them as before. `make diagrams` draws, and
+  blocks, and GitHub draws them as before. `make diagrams` draws, and
   `make serve` and `make build` run it first; `make site-mermaid`,
   `make validate-mermaid` and `validate-mermaid.mjs` are gone.
 - The guide's address is <https://k8s-guide.basit.engineer/>. The old GitHub
@@ -1069,6 +1069,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   chapters. No word of them changed.
 - Three diagrams (10.12, 14.12, 18.06) no longer set pale fills of their own,
   which left light text on a light box in dark mode.
+- Twelve diagrams say what their chapters mean. 14.05 and 14.12 had lost the
+  placeholders in their labels. 08.05 and 11.02 showed the namespace of the
+  workload inside that of the operator. The arrows were wrong in 11.04 (the way
+  from the waypoint to a Pod on the same node), 13.08 (who reads the reference
+  data) and 14.12 (the transparency log calls nobody). 08.03 advised higher
+  limits for a Pod that no node has room for; it needs lower requests. 00.04,
+  02.03, 09.01, 11.08 and 12.07 had small slips.
 - CI runs fewer jobs for the same checks (PRs 246 and 251). A draft pull
   request runs only the checks its changed files affect, a newer push cancels
   the older run, and caches are saved on main only. govulncheck and the image

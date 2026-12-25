@@ -155,7 +155,7 @@ Every commit to `main` runs:
 - `mkdocs build --strict`: no broken internal links, no missing nav refs
 - **Every diagram is drawn and tested**: a Mermaid block that does not parse
   fails the build, and so does a drawing with overlapping boxes, text outside
-  its box, or a missing word or arrow
+  its box, a line through a title, or a missing label or arrow
 - Helm/Kustomize/Terraform shape checks (nightly + on PR)
 - gitleaks secret scan over the full git history (every PR + nightly)
 - External link-check (weekly)

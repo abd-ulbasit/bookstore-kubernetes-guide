@@ -7,7 +7,7 @@
 
 ## Context
 
-The guide has 237 Mermaid diagrams on 186 pages. Until now the reader's
+The guide has 239 Mermaid diagrams on 187 pages. Until now the reader's
 browser drew them. That had costs:
 
 * Each page with a diagram loaded `mermaid.min.js`: 3.6 MB, 989 KB compressed.
@@ -28,8 +28,9 @@ too, and GitHub draws these blocks.
 **We will draw every diagram when the site is built, with our own small
 program, and put the drawings into the pages.**
 
-1. **The Markdown does not change.** The fences stay, and GitHub shows them as
-   before.
+1. **The Markdown stays Mermaid.** GitHub draws the fences as before. What only
+   our program needs, such as an icon or the order of two boxes, goes into a
+   Mermaid comment, which GitHub ignores.
 2. **[`tools/diagrams`](../../tools/diagrams/) draws them.** Mermaid 11.17.2 is
    used only as the parser. elkjs finds the places of boxes and lines. The
    program writes the SVG itself, in one look, "Cards": a colour for the role
@@ -41,9 +42,11 @@ program, and put the drawings into the pages.**
 4. **An MkDocs hook puts them in.** A drawing is named by the SHA-256 of its
    source. The hook looks it up, and a missing one fails the build. Drawings
    are not committed.
-5. **A block that cannot be drawn is an error**, with its file and line. This
-   replaces the parse check of ADR 0003. Flowcharts, sequence diagrams, state
-   diagrams and pies are drawn, which is all that the guide uses.
+5. **A block that cannot be drawn is an error**, with its file and line, and so
+   is a placeholder like `<IMAGE>` in a flowchart, which Mermaid drops without
+   a word. This replaces the parse check of ADR 0003. Flowcharts, sequence
+   diagrams, state diagrams and pies are drawn, which is all that the guide
+   uses.
 6. **Every drawing has its text.** A title and a description for screen
    readers, and the same facts under "Read this diagram as text". Both are
    made from the parsed diagram, so they cannot drift from it.
@@ -66,24 +69,28 @@ GitHub does not document it, so this is what we observed, not a known rule.
 ## Consequences
 
 * **Good:** readers load no diagram library. In exchange a page with a diagram
-  is larger, by 9.6 KB in the median (2.1 KB compressed), and one
-  stylesheet and one script (4.9 KB together, compressed) come with the site.
+  is larger, by 9.7 KB in the median (2.1 KB compressed), and one stylesheet
+  and one script (5.0 KB together, compressed) come with the site.
 * **Good:** tests read the drawings. No two boxes overlap, no text leaves its
-  box, and every word and every arrow of the source is there, on all 237
-  diagrams in every pull request that touches the guide.
+  box, no line runs through the title of a group, and every label and every
+  arrow of the source is there, on all 239 diagrams in every pull request that
+  touches the guide.
 * **Good:** text never falls under 10 px. A drawing that is too wide scrolls
   inside its own box.
 * **Bad:** we own a drawing program, with rules for layout, icons and
   descriptions. A kind of diagram that it does not know needs code first.
+* **Bad:** the layout program does not know what a diagram means. In 14
+  diagrams an author's comment had to say what comes first, or what stands side
+  by side.
 * **Bad:** the site and GitHub show the same diagram in two looks. An author
   has to check the one on the site too.
 * **Bad:** the parser is read through functions of Mermaid that are not a
   public API. A new major version may need changes, so Dependabot does not
   offer it.
 * **Bad:** building the site needs Node 24. Drawing all diagrams took
-  14 seconds on an Apple M1 Pro; later runs draw only what changed.
-* **Follow-ups:** 23 drawings are wider than the text column on a
-  laptop and scroll there. The concept map in appendix F is by far the widest
+  16 seconds on an Apple M1 Pro; later runs draw only what changed.
+* **Follow-ups:** 22 drawings are wider than the text column on a laptop and
+  scroll there. The concept map in appendix F is by far the widest
   and would read better as several diagrams.
 
 ## Alternatives considered

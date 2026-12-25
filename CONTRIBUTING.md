@@ -81,6 +81,14 @@ the page. To draw without a site, run `make diagrams`.
 * **The first line of a label is the title** and is bold. What follows a
   `<br/>` is detail. Keep the title short, and name the thing: `catalog Pod`.
   A label of one line with more than 46 characters is plain text.
+* **Write a placeholder as `#lt;IMAGE#gt;`** in a flowchart or a state diagram.
+  Mermaid takes `<IMAGE>` for an HTML tag and drops it, on GitHub too, so the
+  build fails on it.
+* **A question gets a frame of its own** when it is a `{diamond}`, or when it
+  has two or more labelled answers and either ends with a question mark or
+  offers yes and no.
+* **Three or more arrows with the same words** that start or end at one box
+  meet at the words, which are written once.
 * **Colours and icons come from the title.** `StatefulSet`, `Redis` or
   `kubectl` get their icon, and a box that no rule knows gets none. Colours in
   `classDef` or `style` count only on GitHub. A dashed outline
@@ -97,7 +105,19 @@ the page. To draw without a site, run `make diagrams`.
   The first word is the id of the box, the second the name of the icon. The
   names are in `ICONS` in
   [`tools/diagrams/lib/icons.mjs`](tools/diagrams/lib/icons.mjs). `none` takes
-  the icon away, and `note` draws the box as a remark.
+  the icon away and the colour with it, and `note` draws the box as a remark.
+* **To correct the order**, add a comment too. Without one, a drawing runs the
+  way the arrows point.
+
+  ```text
+  %% order: apiserver nodes
+  %% beside: statefulset service
+  ```
+
+  `order` puts the first box or subgraph before the next, also when the arrow
+  between them points the other way. `beside` puts boxes that a line joins side
+  by side in one row, or in one column when the drawing runs from left to
+  right. Use them when a picture misleads, not for taste.
 * **A box that holds a sentence is drawn as a note:** more than twelve words
   that end with a full stop, or a box whose id is `note`.
 * **Check the text version.** Under each drawing, "Read this diagram as text"
