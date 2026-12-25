@@ -10,7 +10,13 @@ name: link-check
 on:
   schedule:
     - cron: '0 4 * * 1'    # Mondays 04:00 UTC
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'digest-pins asks the registries only, and opens no link issue'
+        type: choice
+        options: ['all', 'digest-pins']
+        default: 'all'
   # On PR, only when the changed files might include new links.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -29,6 +35,7 @@ concurrency:
 
 jobs:
   lychee:
+    if: ${{ inputs.only != 'digest-pins' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -77,3 +84,17 @@ jobs:
           labels: |
             link-rot
             automated
+
+  digest-pins:
+    name: image digest pins still answer
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ask each registry for every pinned manifest
+        run: python3 .github/scripts/check_digest_pins.py
