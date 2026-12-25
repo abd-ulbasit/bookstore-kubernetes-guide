@@ -217,7 +217,9 @@ installs Gatekeeper beside it to show that the rule ports, then removes it.
   Namespace. Step 17e took the admission controller down, showed the requests
   that failed, and recovered it. Step 17f scaled the controller to zero and
   back. Step 17g replaced the allow-list with a `ValidatingPolicy`. Step 17h
-  removed Kyverno and counted what was left.
+  removed Kyverno and counted what was left. Step 17i, a later and separate
+  recording, ran the block of [Removing an engine](#removing-an-engine) as the
+  page prints it.
 - **What did not run, third recording.** The failure path of the script's exit
   trap, the cleanup that brings a wedged engine back before the removal, was
   not exercised on the runner. `generateExisting`, `Audit` for the allow-list,
@@ -2371,16 +2373,23 @@ kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io' | xargs -r kubec
 kubectl get clusterrole,clusterrolebinding -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found
 ```
 
-The recording named its own policies and its own two namespaces where the block
-has `--all` and five names, so those three lines are not the recorded ones.
-Nor is the last of the counts below: the recording counted `p05-07-` names.
+That recording named its own policies and namespaces. The block above and the
+four counts below were run later as printed, line by line, by
+[`labs/05-07-remove.sh`](../examples/security-lab/labs/05-07-remove.sh), step
+17i, on Linux on a runner
+([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51750909037),
+[transcript](../examples/security-lab/evidence/05-07.txt)). It installed the
+same Kyverno and made the five namespaces and four policies under this
+chapter's names. Every line exited 0, and the counts went from 22, 8, 20 and 6
+to zero. It was not run on macOS, whose `xargs` accepts `-r` and does not run
+the command on empty input in any case.
 `--all` takes every Kyverno policy in the cluster, which is right only when the
 engine is going. The Kyverno [uninstall
 page](https://release-1-19-0.kyverno.io/docs/installation/uninstallation/)
 gives `helm uninstall` and then the webhook configurations that can stay
 behind. Helm printed that it kept the `kyverno` ConfigMap because of its
 resource policy, and the removal went on, because the namespace deletion took
-the ConfigMap with it. The four counts at the end were all zero:
+the ConfigMap with it. In both runs the four counts at the end were all zero:
 
 ```sh
 kubectl get crd -o name | grep -cE 'kyverno\.io|wgpolicyk8s\.io'
@@ -2398,8 +2407,8 @@ kubectl get namespace -o name | grep -cE 'namespace/(kyverno|kyverno-demo|open|s
 0
 ```
 
-That run is a separate script from the one this section describes, so the
-script's own removal step, F5, still has not run to the end.
+Those runs are of separate scripts from the one this section describes, so
+that script's own removal step, F5, still has not run to the end.
 
 ### When the engine is down: break-glass
 

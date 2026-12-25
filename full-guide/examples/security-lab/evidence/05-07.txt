@@ -2328,3 +2328,118 @@ kubectl get namespace -o name | grep -cE 'namespace/(kyverno|p05-07-)'
 0
 
 ## done
+
+# Runner recording for 05-security/07-admission-control-and-policy-as-code.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51750909037 (attempt 1)
+# Commit: c3ec10d3afd48dbe65705670330a63cdd6133129
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/05-07-remove.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 17i: the removal block of the chapter, run as printed
+$ uname -sr
+kubectl version --client | head -1
+helm version --short
+Linux 7.0.0-1021-aws
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+
+# Setup: the Kyverno of step 17a, the namespaces and four policies.
+
+kyverno-3.9.2.tgz: OK
+clusterpolicy.kyverno.io/default-data-class created
+clusterpolicy.kyverno.io/default-deny created
+clusterpolicy.kyverno.io/allowed-registries created
+validatingpolicy.policies.kyverno.io/allowed-registries-cel created
+
+# What there is to remove.
+
+$ kubectl get clusterpolicy,validatingpolicy -o name | sort
+kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{" "}{.rules[*].resources}{"\n"}{end}'
+kubectl -n generated get networkpolicy -o name
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io/allowed-registries
+clusterpolicy.kyverno.io/default-data-class
+clusterpolicy.kyverno.io/default-deny
+validatingpolicy.policies.kyverno.io/allowed-registries-cel
+protect-generation-labels.kyverno.svc ["*/*"]
+validate.kyverno.svc-fail ["namespaces"] ["pods","pods/ephemeralcontainers","replicationcontrollers"] ["daemonsets","deployments","replicasets","statefulsets"] ["cronjobs","jobs"] ["networkpolicies"]
+vpol.validate.kyverno.svc-fail ["pods"] ["daemonsets","deployments","replicasets","statefulsets"] ["cronjobs"] ["jobs"]
+networkpolicy.networking.k8s.io/default-deny
+
+# The four counts before the removal.
+
+$ kubectl get crd -o name | grep -cE 'kyverno\.io|wgpolicyk8s\.io'
+22
+$ kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -ci kyverno
+8
+$ kubectl get clusterrole,clusterrolebinding -o name | grep -ci kyverno
+20
+$ kubectl get namespace -o name | grep -cE 'namespace/(kyverno|kyverno-demo|open|signed|policy|generated)$'
+6
+
+# The chapter's removal block, one line at a time.
+
+$ kubectl delete clusterpolicy --all
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io "allowed-registries" deleted
+clusterpolicy.kyverno.io "default-data-class" deleted
+clusterpolicy.kyverno.io "default-deny" deleted
+
+$ kubectl delete validatingpolicy --all
+validatingpolicy.policies.kyverno.io "allowed-registries-cel" deleted
+
+$ kubectl delete namespace open kyverno-demo signed policy generated --ignore-not-found --wait=true
+namespace "open" deleted
+namespace "kyverno-demo" deleted
+namespace "signed" deleted
+namespace "policy" deleted
+namespace "generated" deleted
+
+$ helm uninstall kyverno --namespace kyverno --no-hooks --wait --timeout 3m
+These resources were kept due to the resource policy:
+[ConfigMap] kyverno
+
+release "kyverno" uninstalled
+
+$ kubectl delete namespace kyverno --wait=true
+namespace "kyverno" deleted
+
+$ kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found
+validatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-cel-exception-validating-webhook-cfg" deleted
+validatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-exception-validating-webhook-cfg" deleted
+validatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-global-context-validating-webhook-cfg" deleted
+validatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-policy-validating-webhook-cfg" deleted
+validatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-resource-validating-webhook-cfg" deleted
+mutatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-policy-mutating-webhook-cfg" deleted
+mutatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-resource-mutating-webhook-cfg" deleted
+mutatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-verify-mutating-webhook-cfg" deleted
+
+$ kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io' | xargs -r kubectl delete --wait=true
+
+$ kubectl get clusterrole,clusterrolebinding -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found
+
+# The chapter's four counts. Each listing is checked first, because a failed
+# kubectl also counts 0.
+
+$ kubectl get crd -o name | grep -cE 'kyverno\.io|wgpolicyk8s\.io'
+0
+
+$ kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -ci kyverno
+0
+
+$ kubectl get clusterrole,clusterrolebinding -o name | grep -ci kyverno
+0
+
+$ kubectl get namespace -o name | grep -cE 'namespace/(kyverno|kyverno-demo|open|signed|policy|generated)$'
+0
+
+the block removed Kyverno: every line exited 0 and the four counts are 0
