@@ -36,7 +36,8 @@ FLAGS = ("gates", "helm", "kustomize", "controls", "gauntlet")
 LISTS = ("pipeline", "images", "runtime", "go_services", "terraform", "labs")
 # 01.06 builds no Bookstore image and applies no Bookstore manifest.
 BOOKSTORE_LABS = ["01.01", "01.02", "01.03", "01.04", "01.05", "01.07", "01.08",
-                  "02.01", "02.02", "02.03", "02.04", "02.05", "02.06"]
+                  "02.01", "02.02", "02.03", "02.04", "02.05", "02.06",
+                  "03.01", "03.02", "03.03", "03.04", "03.05"]
 
 
 def decide(*paths):
@@ -110,7 +111,8 @@ class Rules(ScopeCase):
         for path, labs in {
                 "full-guide/01-core-workloads/03-resources-and-qos.md": ["01.03", "01.05", "01.07", "01.08"],
                 "full-guide/01-core-workloads/06-daemonsets.md": ["01.06"],
-                "full-guide/02-networking/02-services.md": ["02.02", "02.03", "02.04", "02.05", "02.06"],
+                "full-guide/02-networking/02-services.md": ["02.02", "02.03", "02.04", "02.05", "02.06",
+                                                            "03.01", "03.02", "03.03", "03.04", "03.05"],
                 "full-guide/02-networking/06-network-policies.md": ["02.06"],
                 "full-guide/02-networking/07-service-data-path.md": ["02.07"]}.items():
             with self.subTest(path=path):
@@ -120,6 +122,7 @@ class Rules(ScopeCase):
         self.assertOnly(decide(f"{EXAMPLES}/labs/lab.py"), gates=True, labs=list(cs.LABS))
         self.assertOnly(decide(f"{EXAMPLES}/labs/README.md"), gates=True)
         self.assertOnly(decide(f"{EXAMPLES}/security-lab/labs/02-08.sh"), gates=True, labs=["02.08"])
+        self.assertOnly(decide(f"{EXAMPLES}/security-lab/labs/03-06.sh"), gates=True, labs=["03.06"])
 
     def test_helm(self):
         self.assertOnly(decide(f"{BOOKSTORE}/helm/bookstore/values.yaml"), gates=True, helm=True,

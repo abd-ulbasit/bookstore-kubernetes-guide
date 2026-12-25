@@ -32,6 +32,7 @@ on:
       - 'full-guide/examples/bookstore/app/**'
       - 'full-guide/examples/security-lab/kind/**'
       - 'full-guide/examples/security-lab/labs/02-08.sh'
+      - 'full-guide/examples/security-lab/labs/03-06.sh'
       - '.github/scripts/lab_proof.py'
       - '.github/scripts/ci_scope.py'
       - '.github/workflows/lab-commands.yml'

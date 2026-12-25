@@ -118,11 +118,12 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     (_B + r"kustomize/", ("kustomize", "pipeline:catalog", *[f"runtime:{v}" for v in KUSTOMIZE_VARIANTS])),
     (r"full-guide/examples/security-lab/kind/", ("runtime:*", "labs:*")),
     # lab-start and lab-check: a chapter's text is part of its own lab and of
-    # every lab that starts from its result. 02.08's lab is a script.
+    # every lab that starts from its result. The labs of 02.08 and 03.06 are scripts.
     (_E + r"labs/(?!README\.md$)", ("labs:*",)),
     *[(re.escape(f"full-guide/{LABS[lab]['chapter']}"),
        tuple(f"labs:{later}" for later in LABS if lab in lab_and_before(later))) for lab in LABS],
     (_E + r"security-lab/labs/02-08\.sh$", ("labs:02.08",)),
+    (_E + r"security-lab/labs/03-06\.sh$", ("labs:03.06",)),
     (_B + r"ci/", ("controls", "pipeline:*")),
     (_B + r"policy/", ("controls", "pipeline:catalog")),
     *[(_P + f"app/{s}/", (f"go_services:{s}",)) for s in GO_SERVICES],

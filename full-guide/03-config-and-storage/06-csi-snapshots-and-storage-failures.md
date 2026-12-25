@@ -240,6 +240,58 @@ transcript, except for two shell functions, `watch_pvc` and `free_ratio`,
 whose bodies are printed once before their first use. The output blocks are
 copied from the same transcript, line for line.
 
+**Start here directly.** The script makes and deletes a cluster of its own, so
+nothing from an earlier chapter is needed. To keep what it builds and have it
+checked, let `make lab-start CH=03.06` make the cluster
+([how it works](../examples/labs/README.md)) and run the script with
+`LAB_KEEP=1`. From the repository root:
+
+```bash
+LAB_KEEP=1 bash full-guide/examples/security-lab/labs/03-06.sh
+```
+
+With `LAB_KEEP=1` the script takes the cluster of that name, deletes no
+cluster, and leaves the state after step 18. It needs a cluster in which it has
+not run yet. To run it again, use `make lab-start` again. The cluster that
+`make lab-start` makes has the nodes and the Pod Security default of the
+script's own, from this file. The script turns etcd's disk flush off, as the
+lab header explains, and so does the file:
+
+```yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: p03-06-csi
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraMounts:
+      - hostPath: <repo>/full-guide/examples/security-lab/kind/pod-security-admission.yaml
+        containerPath: /etc/kubernetes/policies/pod-security-admission.yaml
+        readOnly: true
+    kubeadmConfigPatches:
+      - |
+        apiVersion: kubeadm.k8s.io/v1beta4
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            - name: admission-control-config-file
+              value: /etc/kubernetes/policies/pod-security-admission.yaml
+          extraVolumes:
+            - name: pod-security-config
+              hostPath: /etc/kubernetes/policies
+              mountPath: /etc/kubernetes/policies
+              readOnly: true
+              pathType: DirectoryOrCreate
+        etcd:
+          local:
+            extraArgs:
+              # Lab cluster only: never on a cluster whose data you need.
+              - name: unsafe-no-fsync
+                value: "true"
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+```
+
 ### Lab header
 
 - **Tier A, on kind.** The script
@@ -3476,6 +3528,11 @@ chapter [08.06](../08-day-2-operations/06-restore-drills-and-cluster-migration.m
 this.
 
 ### Clean up
+
+**Check your work.** After a run with `LAB_KEEP=1`, `make lab-check CH=03.06`,
+from the repository root, tells you which points of the lab are done and which
+are not yet. It reads the state the script left, not each step's output. Delete
+the cluster when you are done: `kind delete cluster --name p03-06-csi`.
 
 The script deletes the cluster when the run ends. Its exit trap starts a
 stopped worker first, so a run that stopped in the middle of step 17 still
