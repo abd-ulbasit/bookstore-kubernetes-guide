@@ -41,8 +41,8 @@ a command line, Git and Docker, no Kubernetes knowledge and no cloud account.
 -   **[Serve ML and LLM workloads](appendix/G-mastery-path.md#s9-the-gpu-inference-platform)**
 
     From GPUs and queues to an LLM service with its own scaling, routing and
-    budget. No GPU needed. Builds on stages S0 to S8,
-    <!-- size:before-models -->86 chapters<!-- /size -->.
+    budget. No GPU needed. Builds on stages
+    S0 to S8, <!-- size:before-models -->86 chapters<!-- /size -->.
 
     <!-- size:models -->28 chapters, about 50 hours<!-- /size -->
 
@@ -50,16 +50,15 @@ a command line, Git and Docker, no Kubernetes knowledge and no cloud account.
 
     Learn how [nodes](appendix/G-mastery-path.md#s4-the-node-broken-on-purpose)
     and the [control plane](appendix/G-mastery-path.md#s5-the-control-plane-broken-on-purpose)
-    fail, then repair clusters against the clock. Builds on stages S0 to S3,
-    <!-- size:before-repair -->34 chapters<!-- /size -->.
+    fail, then repair clusters against the clock. Builds on stages
+    S0 to S3, <!-- size:before-repair -->34 chapters<!-- /size -->.
 
     <!-- size:repair -->11 chapters, about 15 hours<!-- /size -->, then <!-- size:scenarios -->14 of the 46 broken clusters, about 4 hours<!-- /size -->
 
 </div>
 
 The hours add up the times that the chapters give. Reading every line and
-running every lab takes longer: the full course in production is then
-<!-- size:upper-production -->about 460 hours<!-- /size -->.
+running every lab takes longer: the full course in production is then <!-- size:upper-production -->about 460 hours<!-- /size -->.
 [The longer figure for each goal](how-to-use.md#how-the-hours-are-counted).
 
 ## What you can do after each Part
