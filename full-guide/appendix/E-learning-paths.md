@@ -2,11 +2,12 @@
 
 > Ordered ways through **this guide**. Every link is a real chapter in this
 > repository; the guide is standalone, so these map *its* chapters; they do not
-> assume any other notes. Three paths: a one-week **Fast track**, the full
-> **Zero-to-production** arc, and a **Platform/SRE/ops** track. The security
-> route is Appendix F, Path 4. Each path lists ordered chapter links, a one-line
-> "why this order", what it honestly **skips**, and ends at the same finish
-> line: the
+> assume any other notes. Four paths: a one-week **Fast track**, the full
+> **Zero-to-production** arc, a **Platform/SRE/ops** track, and a track for
+> **Go services, controllers and an LLM platform**. The security route is
+> Appendix F, Path 4. Each path lists ordered chapter links, a one-line "why
+> this order", and what it honestly **skips**. The first three end at the same
+> finish line: the
 > [end-to-end Bookstore](../09-end-to-end-bookstore/01-bookstore-end-to-end.md)
 > (the right finish for Parts 00 - 09; readers continuing into the
 > **production-reality** material then cross into the
@@ -262,19 +263,74 @@ assumes you have read those in Parts 02 and 03.
 
 ---
 
+<a id="path-4"></a>
+
+## Path 4: Go services, controllers and an LLM platform
+
+For a reader who writes Go services and controllers and runs an LLM serving
+platform on the cluster. Assumes Parts 00 to 07. The track is <!-- size:llm-platform -->21 chapters, about 35 hours<!-- /size -->
+([how they are counted](../how-to-use.md#how-the-hours-are-counted)).
+
+| # | Chapter | Why here |
+|---|---|---|
+| 1 | [02.08 gRPC streaming and gateway resilience](../02-networking/08-grpc-streaming-and-gateway-resilience.md) | Deadlines, long streams and retries, which the services below assume |
+| 2 | [08.05 Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) | The operator pattern from the side of the one who uses it |
+| 3 | [11.01 Admission webhooks](../11-advanced-production-patterns/01-admission-webhooks.md) | The webhook plumbing that the operator chapter reuses |
+| 4 | [11.02 Operator development](../11-advanced-production-patterns/02-operator-development.md) | Write a controller, with the Go basics if you need them |
+| 5 | [20.01 A Go service that survives production](../20-services-behind-the-platform/01-a-go-service-that-survives-production.md) | Timeouts, admission of requests and shutdown |
+| 6 | [20.02 Writes that stay correct](../20-services-behind-the-platform/02-writes-that-stay-correct.md) | Idempotency keys and concurrent writes |
+| 7 | [11.13 CRD validation, versions and storage migration](../11-advanced-production-patterns/13-crd-validation-versions-and-storage-migration.md) | An API that can change after people use it |
+| 8 | [11.14 Controller engineering and testing](../11-advanced-production-patterns/14-controller-engineering-and-testing.md) | Reconcile correctness, and tests without a cluster |
+| 9 | [11.17 Controllers for external systems](../11-advanced-production-patterns/17-controllers-for-external-systems.md) | Calls that fail half way, and deletion that cleans up |
+| 10 | [04.05 A scheduler plugin in Go, and native gangs](../04-scheduling/05-a-scheduler-plugin-in-go-and-native-gangs.md) | Placement in your own code |
+| 11 | [12.06 Model serving and inference](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md) | The serving objects the rest of the track builds on |
+| 12 | [12.09 Securing LLM serving and the model supply chain](../12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md) | vLLM under `restricted`, and model files by digest |
+| 13 | [12.13 Operating an inference engine](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md) | The metrics of the engine, and where it saturates |
+| 14 | [12.14 Autoscaling and cold start for inference](../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md) | Scale on the queue, and time a cold start |
+| 15 | [12.15 Inference routing and multi-host serving](../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md) | Routing by queue and cache, and a model that spans Pods |
+| 16 | [19.01 Kubelet configuration and eviction](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md) | `OOMKilled` against `Evicted`, which the next chapter uses |
+| 17 | [12.17 Serving a model on several GPUs](../12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md) | What fits on a card, and which memory ran out |
+| 18 | [12.18 Releasing and metering an LLM service](../12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md) | A gated rollout and a token budget per tenant |
+| 19 | [12.19 Planning an LLM serving fleet](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) | From a knee and a forecast to replicas, GPUs and a bill |
+| 20 | [12.26 An LLM gateway in Go](../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md) | Streaming, budgets and shared slots, written by you |
+| 21 | [12.27 A model release controller](../12-kubernetes-for-machine-learning/27-a-model-release-controller.md) | The release of 12.18 as a controller |
+
+**Why this order:** each chapter comes after the listed ones that its
+prerequisites name: the operator before the service that borrows its Go basics,
+the controllers before the release controller, and the serving chapters before
+the gateway.
+**Skips (be honest):** most of the model side of Part 12, GPU node operations
+and training
+([12.10](../12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md)
+to 12.12, 12.16 and 12.20 to 12.25), the rest of Parts 11, 19 and 20, and
+Part 13. Some listed chapters name prerequisites from after Part 07 that the
+table leaves out:
+[11.04](../11-advanced-production-patterns/04-service-mesh.md) (for 02.08),
+[12.02](../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md) (for 12.17),
+[12.04](../12-kubernetes-for-machine-learning/04-distributed-training.md) (for 12.06),
+[12.07](../12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md) (for 12.09),
+[12.08](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) and
+[12.16](../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md) (for 12.19), and
+[11.19](../11-advanced-production-patterns/19-a-node-repair-controller.md) (for 12.27).
+Read the part a chapter names when you reach it.
+
+---
+
 ## Choosing a path
 
 ```text
  Just need to deploy something soon ............ Path 1 (Fast track)
  Learning Kubernetes properly, end to end ...... Path 2 (Zero-to-production) ← the default
  Platform/SRE building & operating clusters ... Path 3 (Platform/SRE/ops)
+ Go services, controllers and an LLM platform .. Path 4 (Go and LLM)
  Securing workloads or delivery pipelines ...... Appendix F, Path 4 (Security)
 ```
 
-Every path finishes at the **[end-to-end Bookstore](../09-end-to-end-bookstore/01-bookstore-end-to-end.md)**:
+Paths 1 to 3 finish at the **[end-to-end Bookstore](../09-end-to-end-bookstore/01-bookstore-end-to-end.md)**:
 the Bookstore stood up from zero with GitOps, observed, autoscaled, hardened,
 and DR-drilled. If you can do that end-to-end and explain *why* each step is
-there, the path worked. Readers who then take **Parts 10 - 12** (cloud /
+there, the path worked. Path 4 ends at 12.27, a controller that releases a
+model. Readers who then take **Parts 10 - 12** (cloud /
 advanced production / ML) close on the **[Bookstore Platform v2 grand
 capstone](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)**:
 the production reality: N tenants across three regions with the day-2 runbook,
