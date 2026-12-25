@@ -141,6 +141,10 @@ ConfigMap from [ch.01](01-configmaps.md) and the Secret-built `DB_DSN` from
 chapter. The inspection Pods run in a scratch namespace, so the `bookstore`
 namespace holds only the catalog.
 
+**Start here directly.** From the repository root, `make lab-start CH=03.03`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)).
+
 ### 1. The catalog's volumes
 
 `10-catalog-deploy.yaml` already declares the catalog's two volumes. The
@@ -842,6 +846,11 @@ written down. [Part 01 ch.06](../01-core-workloads/06-daemonsets.md) covers
 node agents.
 
 ### 8. Clean up
+
+**Check your work.** From the repository root, `make lab-check CH=03.03` tells
+you which points of this lab are done and which are not yet. Run it before the
+command below. One point reads the event of the eviction in step 5, which the
+cluster keeps for one hour.
 
 ```sh
 kubectl delete namespace volumes-scratch --wait=true
