@@ -92,8 +92,19 @@ class StartPage(unittest.TestCase):
     def test_the_high_end_is_the_pace_of_appendix_g(self):
         """Appendix G is worked out by hand, so it may lag behind an edited chapter a little."""
         said = re.search(r"about ([\d.]+) hours", start_page.section(self.pages["appendix/G-mastery-path.md"], "### S9"))
-        high = re.search(r"to (\d+) hours", self.sizes["models"])
+        high = re.search(r"(\d+) hours", self.sizes["upper-models"])
         self.assertAlmostEqual(float(said[1]), int(high[1]), delta=10)
+
+    def test_a_goal_has_one_figure_and_the_longer_one_is_named_apart(self):
+        how = self.pages["how-to-use.md"]
+        for name in ("first-app", "production", "platform", "models", "repair"):
+            main = int(re.search(r"about (\d+) hours", self.sizes[name])[1])
+            upper = int(re.search(r"\d+", self.sizes[f"upper-{name}"])[0])
+            self.assertLess(main, upper, name)
+            for slot in (name, f"upper-{name}"):
+                self.assertIn(f"<!-- size:{slot} -->", how, slot)
+        for name, page in self.pages.items():
+            self.assertNotRegex(" ".join(slot[3] for slot in start_page.SLOT.finditer(page)), r"\d to \d", name)
 
     def test_the_full_course_leaves_no_chapter_out(self):
         table = start_page.section(self.pages["appendix/E-learning-paths.md"], "## Path 2")

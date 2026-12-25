@@ -6,10 +6,10 @@
 A size stands between <!-- size:NAME --> and <!-- /size --> on one of PAGES. The
 chapters of a goal are the ones that its path lists in Appendix E or G.
 
-Hours are a range, because the guide counts them in two ways that differ by a
-factor of three to six. The low end adds up the "Estimated time" of each chapter
-(hours.py says what that leaves out). The high end is the pace of Appendix G,
-which is PACE lines of a chapter an hour and one hour for each lab.
+A goal has one main figure: the sum of the "Estimated time" of its chapters
+(hours.py says what that leaves out). Reading every line and running every lab
+takes longer. That upper figure (`upper-NAME`) is the pace of Appendix G, which
+is PACE lines of a chapter an hour and one hour for each lab.
 """
 
 from __future__ import annotations
@@ -76,12 +76,11 @@ def sizes(guide: Path = GUIDE) -> dict[str, str]:
             raise SystemExit(f"a path lists chapters that do not exist: {unknown or 'none at all'}")
         return sum(estimated[code] for code in listed), sum(planned[code] for code in listed)
 
-    def span(listed: list[str]) -> str:
-        low, high = total(listed)
-        return f"{rough(low)} to {rough(high)}"
-
     def size(listed: list[str]) -> str:
-        return f"{len(listed)} chapters, about {span(listed)} hours"
+        return f"{len(listed)} chapters, about {rough(total(listed)[0])} hours"
+
+    def upper(listed: list[str]) -> str:
+        return f"about {rough(total(listed)[1])} hours"
 
     stages = [from_stage(section(mastery, f"### S{number}")) for number in range(10)]
     main_route = [code for stage in stages for code in stage]
@@ -90,18 +89,17 @@ def sizes(guide: Path = GUIDE) -> dict[str, str]:
         r"^\| \d+ \| [^|]+ \| [a-z]+ \| (\d+) \| S(\d+) \|$", section(mastery, "### The scenario table"), re.M)]
     fair = [box for box, stage in boxes if stage <= 5]
     path = {number: from_table(section(paths, f"## Path {number}")) for number in (1, 2, 3)}
+    goals = {"first-app": path[1], "production": path[2], "platform": path[3], "models": stages[9],
+             "repair": stages[4] + stages[5]}
     return {
-        "first-app": size(path[1]),
-        "production": size(path[2]),
-        "platform": size(path[3]),
-        "models": size(stages[9]),
+        **{name: size(listed) for name, listed in goals.items()},
+        **{f"upper-{name}": upper(listed) for name, listed in goals.items()},
         "before-repair": f"{sum(map(len, stages[:4]))} chapters",
         "before-models": f"{sum(map(len, stages[:9]))} chapters",
-        "repair": size(stages[4] + stages[5]),
         "scenarios": f"{len(fair)} of the {len(boxes)} broken clusters, about {rough(sum(fair) / 60)} hours",
         "guide": f"{len(estimated)} chapters",
         "not-counted": f"{len(silent)} chapters ({', '.join(silent)})",
-        **{f"part-{part}": span([code for code in path[2] if code.startswith(part)])
+        **{f"part-{part}": f"{total([code for code in path[2] if code.startswith(part)])[0]:.0f}"
            for part in sorted({code[:2] for code in path[2]})},
         **{f"s{number}": f"{total(stage)[0]:.1f}" for number, stage in enumerate(stages)},
     }

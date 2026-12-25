@@ -889,8 +889,9 @@ Three assumptions sit behind it.
 
 This is the slow end. Most chapters also give an estimate of their own, for
 reading and a hands-on part, and those add up to far less. The last column has
-them. The start page and Appendix E show both as a range
-([how the hours are counted](../how-to-use.md#how-the-hours-are-counted)).
+them. The start page and Appendix E show those for each goal and path, and
+[how the hours are counted](../how-to-use.md#how-the-hours-are-counted) sets
+both figures side by side.
 
 Lines are the `wc -l` of each chapter file in the repository. A chapter counts
 as one lab when it has a transcript in the guide's evidence folder, and as none
@@ -902,7 +903,7 @@ otherwise.
 | S1 Foundations | 15 | 15,088 | 14 | 57.1 | <!-- size:s1 -->12.1<!-- /size --> |
 | S2 Networking and storage | 11 | 14,079 | 11 | 51.2 | <!-- size:s2 -->12.9<!-- /size --> |
 | S3 Scheduling and the security baseline | 7 | 10,875 | 7 | 38.1 | <!-- size:s3 -->11.5<!-- /size --> |
-| S4 The node, broken on purpose | 5 | 16,086 | 5 | 51.0 | <!-- size:s4 -->6.3<!-- /size --> |
+| S4 The node, broken on purpose | 5 | 16,086 | 5 | 51.0 | <!-- size:s4 -->6.2<!-- /size --> |
 | S5 The control plane, broken on purpose | 6 | 14,053 | 6 | 46.2 | <!-- size:s5 -->10.3<!-- /size --> |
 | S6 Production readiness and recovery | 19 | 48,823 | 19 | 158.5 | <!-- size:s6 -->36.5<!-- /size --> |
 | S7 Delivery and fleets | 12 | 34,957 | 12 | 111.9 | <!-- size:s7 -->24.0<!-- /size --> |
