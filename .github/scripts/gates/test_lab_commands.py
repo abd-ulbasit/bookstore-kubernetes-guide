@@ -196,6 +196,8 @@ class WhatKubectlSays(unittest.TestCase):
 class StartingAgain(unittest.TestCase):
     """What lab-start removes from a cluster on which any of the labs was done."""
 
+    DATABASE = ("statefulset/postgres", "service/postgres", "job/db-migrate", "persistentvolumeclaim/data-postgres-0")
+
     def removed(self, chapter_id):
         one = lab.load(chapter_id)
         everyone = [lab.load(i) for i in lab.lab_ids()]
@@ -214,9 +216,9 @@ class StartingAgain(unittest.TestCase):
                            "persistentvolumeclaim/data-postgres-0", "deployment/catalog", "helm uninstall traefik")
 
     def test_an_earlier_lab_keeps_what_this_one_starts_from_and_loses_the_rest(self):
-        self.assertRemoves("02.03", "pod/client", "namespace netdemo", keeps=("postgres", "40-services.yaml", "deployment/"))
+        self.assertRemoves("02.03", "pod/client", "namespace netdemo", keeps=(*self.DATABASE, "40-services.yaml", "deployment/"))
         self.assertRemoves("02.05", "ingress/bookstore", "rewrite-api-prefix", "p02-traefik2",
-                           keeps=("helm uninstall", "secret/bookstore-tls", "postgres", "deployment/"))
+                           keeps=("helm uninstall", "secret/bookstore-tls", *self.DATABASE, "deployment/"))
 
     def test_the_last_lab_goes_first(self):
         order = [line.split()[0] for line in self.removed("02.01")]

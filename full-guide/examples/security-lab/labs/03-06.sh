@@ -27,6 +27,11 @@
 # node is a container on the machine that runs kind, so node commands are
 # docker exec, docker stop and docker rm. Nothing here reaches a cloud.
 #
+# LAB_KEEP=1 leaves the result in the cluster, for `make lab-check CH=03.06`.
+# The script then also takes a cluster of this name that is already there and
+# has not run the lab, such as the one `make lab-start CH=03.06` makes, and it
+# deletes no cluster.
+#
 # The cluster. etcd runs with unsafe-no-fsync: the lab cluster is disposable and
 # the lab host's disk is slow. Never set it on a cluster whose data you need.
 # The Pod Security default is the one of examples/security-lab/kind/.
@@ -92,9 +97,14 @@ work=$(mktemp -d) && cd "$work" || exit 1
 mkdir bin policies up
 export KUBECONFIG="$work/kubeconfig"
 export PATH="$work/bin:$PATH"
-have_cluster=0
+have_cluster=0 made_cluster=0
 cleanup() {
-  if [ "$have_cluster" = 1 ]; then docker start "$WK" >/dev/null 2>&1; kind delete cluster --name "$CLUSTER" >/dev/null 2>&1; fi
+  if [ "$have_cluster" = 1 ]; then
+    docker start "$WK" >/dev/null 2>&1
+    [ -n "${LAB_KEEP:-}" ] || kind delete cluster --name "$CLUSTER" >/dev/null 2>&1
+  fi
+  # A cluster that was made here and is kept has a mount of a file in $work.
+  if [ -n "${LAB_KEEP:-}" ] && [ "$made_cluster" = 1 ]; then echo "kept: $work"; return; fi
   cd / && rm -rf "$work"
 }
 trap cleanup EXIT
@@ -144,9 +154,18 @@ kind version; kubectl version --client | head -1
 CMD
 
 echo '## step 2: a kind cluster of its own: one control plane, one worker, etcd without fsync'
+reuse=0
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
-  echo "refusing to run: a kind cluster named $CLUSTER already exists; delete it first" >&2
-  exit 2
+  if [ -z "${LAB_KEEP:-}" ]; then
+    echo "refusing to run: a kind cluster named $CLUSTER already exists; delete it first" >&2
+    exit 2
+  fi
+  kind export kubeconfig --name "$CLUSTER" --kubeconfig "$KUBECONFIG" || exit 2
+  if kubectl get namespace p03-06-app >/dev/null 2>&1; then
+    echo "refusing to run: the lab has run in $CLUSTER; start again: make lab-start CH=03.06" >&2
+    exit 2
+  fi
+  reuse=1
 fi
 cp "$PSA" policies/pod-security-admission.yaml
 cat >kind.yaml <<YAML
@@ -185,9 +204,12 @@ nodes:
 YAML
 t0=$SECONDS
 have_cluster=1   # set before the create, so an interrupt during it still deletes the cluster
+if [ "$reuse" = 0 ]; then
+made_cluster=1
 run <<'CMD'
 kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
 CMD
+fi
 ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in
   kind-*) echo "kubectl context: $ctx"; echo ;;
@@ -844,7 +866,11 @@ check "the replacement volume is new" sh -c 'kubectl logs deploy/localdb | grep 
 
 echo "checks failed: $FAILS"
 echo "total run time: $((SECONDS-t0)) seconds"
+if [ -n "${LAB_KEEP:-}" ]; then
+  echo 'LAB_KEEP is set: the cluster and what is in it stay'
+else
 run <<'CMD'
 kind delete cluster --name p03-06-csi 2>&1 | head -n 1
 CMD
 have_cluster=0
+fi
