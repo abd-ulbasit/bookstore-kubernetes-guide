@@ -505,6 +505,8 @@ spec:
         sizeLimit: 16Mi
 EOF
 kubectl wait pod/disk-fill -n volumes-scratch --for='jsonpath={.status.reason}=Evicted' --timeout=300s
+# The reason is set before the container's end is recorded: wait for that too.
+kubectl wait pod/disk-fill -n volumes-scratch --for='jsonpath={.status.containerStatuses[0].state.terminated.exitCode}' --timeout=300s
 kubectl get pod disk-fill -n volumes-scratch
 kubectl get pod disk-fill -n volumes-scratch -o jsonpath='{.status.message}{"\n"}'
 kubectl delete pod disk-fill -n volumes-scratch --now
