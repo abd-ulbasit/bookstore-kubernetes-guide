@@ -210,9 +210,9 @@ Healthy. Both clusters sit on the same Docker network.
 
 ## Hands-on: previews and waves
 
-**Run it with its script.** The blocks below show what
-[labs/07-07.sh](../examples/security-lab/labs/07-07.sh) runs, so do not paste
-them as they stand.
+**Run it with its script.** The first block below starts it. The others show
+what [labs/07-07.sh](../examples/security-lab/labs/07-07.sh) runs, so do not
+paste them as they stand.
 
 Part A builds preview environments on one kind cluster. Part B builds two
 clusters and rolls a change across them in waves. The two parts are one

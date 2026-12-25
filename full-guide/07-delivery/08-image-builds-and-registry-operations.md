@@ -172,7 +172,8 @@ level admits for that Job and not the least that buildah needs.
 
 ## Hands-on with the Bookstore
 
-**Run it with its script.** The blocks below show what
+**Run it with its script.** Two blocks below create the cluster and start the
+scripts. The others show what
 [labs/07-08.sh](../examples/security-lab/labs/07-08.sh) and
 [labs/07-08-base-bump.sh](../examples/security-lab/labs/07-08-base-bump.sh)
 run, so do not paste them as they stand.

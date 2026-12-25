@@ -868,9 +868,19 @@ command terminated with exit code 7
 On your cluster the operator's own Pod answers, so expect other numbers: `400`
 where the lab shows `404`, because the operator serves TLS on that port and the
 request is plain HTTP, and `200` from the health port, with and without the
-policy. A later run of these commands on a GitHub runner gave exactly that. It
-also applied `probe.yaml` while the policy was in place, and the Pod got its
-`managed-by` label, so the apiserver's own calls pass the first rule there.
+policy. A later run of these commands on a GitHub runner gave exactly that.
+
+Now check the apiserver's own calls, with the policy in place:
+
+```sh
+kubectl apply -f probe.yaml
+kubectl get pod probe -n bookstore -o jsonpath='{.metadata.labels}'; echo
+kubectl delete pod probe -n bookstore
+```
+
+The `managed-by` label shows that the call reached the webhook, as it did in
+that run. If the first rule did not name the apiserver's address, the apply
+would fail, because the validating webhook is set to `Fail`.
 
 ### Who may change the configuration
 

@@ -350,10 +350,16 @@ class APortThatIsTaken(WithFolder):
             port = server.getsockname()[1]
         self.check(port)
 
-    def test_nothing_is_deleted_before_the_question(self):
+    def test_it_comes_before_anything_is_deleted_created_or_switched(self):
+        for clusters in (["bookstore"], []):
+            with self.subTest(clusters=clusters):
+                self.start_with(clusters)
+
+    def start_with(self, clusters):
         done = []
-        with mock.patch.object(lab, "need"), mock.patch.object(lab, "kind_clusters", lambda: ["bookstore"]), \
-                mock.patch.object(lab, "only", lambda _: contextlib.nullcontext({})), mock.patch.object(lab, "guard"), \
+        with mock.patch.object(lab, "need"), mock.patch.object(lab, "kind_clusters", lambda: clusters), \
+                mock.patch.object(lab, "only", lambda _: contextlib.nullcontext({})), \
+                mock.patch.object(lab, "guard", lambda *_: done.append("guard")), \
                 mock.patch.object(lab, "in_use", lambda _: ["bookstore"]), \
                 mock.patch.object(lab, "answers", lambda _: True), \
                 mock.patch.object(lab, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
