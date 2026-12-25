@@ -69,6 +69,9 @@ describes the format under "Add a chapter". When you write or change a lab:
 * **Say how to remove what the lab makes,** under `clean` and `undo`,
   cluster-wide objects and volumes included: another lab's start runs them on
   the same cluster.
+* **One cluster per shape:** lab-start takes a cluster that has the lab's
+  name, number of nodes and published ports. Two kind configs that agree in
+  these must give the same node labels and taints.
 * **Name one thing that breaks the result,** under `[proof]`, and the check that
   must then fail.
 * **Prove it on a cluster:** `python3 .github/scripts/lab_proof.py 02.03`, or

@@ -168,7 +168,7 @@ kind delete cluster --name bookstore
 You can also begin in the middle of the guide. From the root of the repository,
 `make lab-start CH=02.03` brings a kind cluster to the first step of that
 chapter's lab, and `make lab-check CH=02.03` checks the result. Many chapters
-of Parts 00 to 06 have these commands so far.
+of Parts 00 to 09 have these commands so far.
 [Start any lab, and check it](examples/labs/README.md) explains them and says
 what else they need.
 

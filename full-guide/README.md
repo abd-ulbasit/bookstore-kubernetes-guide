@@ -143,7 +143,7 @@ the [table of contents](contents.md).
 - <a id="how-chapters-are-structured"></a><a id="callout-legend"></a><a id="prerequisites"></a><a id="running-the-examples-locally"></a><a id="reading-this-guide-as-a-rendered-site"></a>**[How to use this guide](how-to-use.md)**: what a chapter holds, what you need on your machine, how to run the examples, and how to find things on the site.
 - **[Start any lab, and check it](examples/labs/README.md)**: begin a lab in
   the middle of the guide with one command, and check its result with another.
-  Many chapters of Parts 00 to 06, 08 and 09 have these commands so far.
+  Many chapters of Parts 00 to 09 have these commands so far.
 - <a id="the-bookstore-application"></a><a id="target-architecture"></a><a id="how-the-app-evolves-the-narrative"></a><a id="example-app-manifests"></a>**[The Bookstore application](the-bookstore.md)**: the services, the architecture and how the app grows, and [its manifests](contents.md#example-app-and-manifests).
 - <a id="what-this-guide-is"></a><a id="who-its-for"></a>**[About this guide](about.md)**: what it is, who it is for, and how to report a mistake.
 - <a id="appendix"></a>**[The appendices](contents.md#appendix)**: a [kubectl cheatsheet](appendix/A-kubectl-cheatsheet.md), a [glossary](appendix/B-glossary.md), [learning paths](appendix/E-learning-paths.md) and the [mastery path](appendix/G-mastery-path.md) through every chapter.

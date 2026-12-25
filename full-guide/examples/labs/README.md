@@ -15,9 +15,12 @@ chapters' own commands need more:
 
 | Tool | Chapters |
 |---|---|
-| `helm` | 02.04 to 02.06, 06.01 to 06.04, 06.06, 08.02, 08.05, 09.01 |
-| `openssl` | 02.04 to 02.06, 03.02, 06.01, 06.03, 06.04, 06.06, 08.05, 09.01 |
+| `helm` | 02.04 to 02.06, 06.01 to 06.04, 06.06, 07.01, 07.04, 07.05, 08.02, 08.05, 09.01 |
+| `openssl` | 02.04 to 02.06, 03.02, 06.01, 06.03, 06.04, 06.06, 07.01, 08.05, 09.01 |
 | `jq` | 06.01, 06.02, 09.01 |
+
+Some steps of 07.02 and 07.05 scan with `trivy`, and one of 07.04 uses the
+`argocd` client. No point of `lab-check` needs either.
 
 Chapter [00.07](../../00-foundations/07-local-cluster-setup.md) installs the
 tools for the local cluster.
@@ -33,6 +36,7 @@ So far these chapters have the commands:
 | 04, scheduling | 04.01 to 04.03. 04.04 and 04.05 run as scripts that make and delete clusters of their own |
 | 05, security | 05.00 to 05.02, 05.05, 05.07, 05.08 and 05.10. Not 05.03, 05.04, 05.06 or 05.09 |
 | 06, production readiness | 06.01 to 06.06. 06.07 and 06.08 have scripts that check themselves |
+| 07, delivery | 07.01, 07.02, 07.04 and 07.05. 07.03 mostly scans files, and 07.06 to 07.09 are scripts that clean up after themselves |
 | 08, day 2 operations | 08.01 to 08.05. 08.06 to 08.08 are scripts that make and delete what they use and check themselves |
 | 09, end to end | 09.01. lab-start makes the cluster and the images, and you assemble the rest |
 
@@ -50,7 +54,7 @@ that runs, prints what is in the cluster, and names the step to begin with.
   Loki chart of chapter 06.02, stay in the cluster, with the admission policy
   that comes with those of the Gateway API: other work may depend on them.
 - **It can delete your Bookstore data.** Do not keep anything you need in the
-  guide's cluster. The starts of 00.07, 05.01 and the labs of Parts 06 and
+  guide's cluster. The starts of 00.07, 05.01 and the labs of Parts 06, 07 and
   08 that you do not build on can delete it too, and 09.01 makes a used cluster
   again. A start in Part 01 deletes the `bookstore` namespace, with
   its database (01.06 keeps the namespace and removes the workloads and the
@@ -69,8 +73,9 @@ that runs, prints what is in the cluster, and names the step to begin with.
   throwaway certificate and its key. A file of the same name is overwritten.
   Git ignores all of them.
 - **Part 04 needs three nodes.** Its labs use a cluster that is also named
-  `bookstore`, with the config the chapter shows, and chapter 06.05 needs one
-  with four nodes, as 08.01 needs one with three. 09.01 has four nodes too and
+  `bookstore`, with the config the chapter shows. 08.01 has three nodes too,
+  with the same zones, so one cluster serves it and Part 04. Chapter 06.05
+  needs one with four nodes. 09.01 has four nodes too and
   publishes ports 80 and 443 of your machine. If the cluster you have has another
   number of nodes, or other published ports, lab-start changes nothing and prints
   the command that deletes it. The same happens when you go back to a lab for
