@@ -467,6 +467,8 @@ subjects:
     namespace: bookstore-perf
 ```
 
+Save it as `pprof-reader.yaml`.
+
 ```sh
 kubectl apply -f pprof-reader.yaml
 TOKEN=$(kubectl -n bookstore-perf create token pprof-reader --duration=600s)
@@ -558,6 +560,8 @@ spec:
     count/pods: "20"
 ```
 
+Save it as `object-cap.yaml`.
+
 ```sh
 kubectl apply -f object-cap.yaml
 kubectl -n bookstore-perf get resourcequota object-cap
@@ -609,6 +613,8 @@ subjects:
     name: perf-reader
     namespace: bookstore-perf
 ```
+
+Save it as `perf-reader.yaml`.
 
 Ask the apiserver what that identity may do, with `--as`:
 

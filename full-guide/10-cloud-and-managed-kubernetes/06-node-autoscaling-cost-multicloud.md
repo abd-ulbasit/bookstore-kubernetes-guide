@@ -391,6 +391,8 @@ spec:
           emptyDir: {}
 ```
 
+Save it as `overflow-demo.yaml`.
+
 ```sh
 kubectl apply -f overflow-demo.yaml
 kubectl -n overflow-lab describe pod -l app=overflow-demo | sed -n '/^Events:/,$p'

@@ -212,6 +212,8 @@ metadata:
     pod-security.kubernetes.io/warn-version: latest
 ```
 
+Save it as `00-traefik-namespace.yaml`.
+
 ```sh
 kubectl apply -f 00-traefik-namespace.yaml
 ```
@@ -258,6 +260,8 @@ resources:                     # the baseline's requests and memory limit
   limits:
     memory: 256Mi
 ```
+
+Save it as `traefik-values.yaml`.
 
 Each setting answers a threat from the table above:
 

@@ -488,6 +488,8 @@ spec:
       emptyDir: {}
 ```
 
+Save it as `legacy-amd64-on-arm64.yaml`.
+
 Apply and watch:
 
 ```bash

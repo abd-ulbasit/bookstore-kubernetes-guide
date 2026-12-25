@@ -297,6 +297,8 @@ spec:
         privileged: true
 ```
 
+Save it as `escape-privileged.yaml`.
+
 ```sh
 kubectl apply -f escape-privileged.yaml
 kubectl wait --for=condition=Ready pod/escape-privileged -n p05-02-attack --timeout=120s
@@ -361,6 +363,8 @@ spec:
       image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
       command: ["sleep", "3600"]
 ```
+
+Save it as `escape-hostpid.yaml`.
 
 ```sh
 kubectl apply -f escape-hostpid.yaml
@@ -435,6 +439,8 @@ spec:
         type: Directory
 ```
 
+Save it as `escape-hostpath.yaml`.
+
 The reads below print the Pod's user, its capability set, the node's hostname,
 the key's owner and mode, and the first ten bytes of the cluster CA key, which
 are the PEM armour. No key material reaches the transcript:
@@ -503,6 +509,8 @@ spec:
         type: Directory
 ```
 
+Save it as `escape-hostpath-nonroot.yaml`.
+
 ```sh
 kubectl apply -f escape-hostpath-nonroot.yaml
 kubectl wait --for=condition=Ready pod/escape-hostpath-nonroot -n p05-02-attack --timeout=120s
@@ -567,6 +575,8 @@ spec:
         type: File
 ```
 
+Save it as `escape-socket.yaml`.
+
 ```sh
 kubectl apply -f escape-socket.yaml
 kubectl wait --for=condition=Ready pod/escape-socket -n p05-02-attack --timeout=120s
@@ -615,6 +625,8 @@ spec:
       securityContext:
         privileged: true
 ```
+
+Save it as `escape-node.yaml`.
 
 ```sh
 kubectl apply -f escape-node.yaml
@@ -922,6 +934,8 @@ spec:
       emptyDir: {}
 ```
 
+Save it as `userns-probe.yaml`.
+
 ```sh
 kubectl apply -f userns-probe.yaml
 kubectl wait --for=condition=Ready pod/userns-probe -n p05-02-restricted --timeout=60s
@@ -976,6 +990,8 @@ spec:
       image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
       command: ["sleep", "3600"]
 ```
+
+Save it as `victim-baseline.yaml`.
 
 ```sh
 kubectl apply -f victim-baseline.yaml
@@ -1888,6 +1904,8 @@ metadata:
   name: p05-02-exempt-rc
 handler: runc
 ```
+
+Save it as `runtimeclass.yaml`.
 
 ```sh
 kubectl apply -f runtimeclass.yaml
