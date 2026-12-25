@@ -304,7 +304,8 @@ predictor yet.
 To see that the code runs, the lab builds a model file that is a pickle which
 calls `exec`. The file prints one line, then tries to write under the root
 filesystem. Its opcodes are disassembled first, and nothing runs while they are
-read.
+read. That file is not in the repository, so in the command below put the
+path of a model file of your own in place of the placeholder.
 
 ```sh
 # pickletools reads the opcodes and does not execute them.
@@ -531,9 +532,14 @@ spec:
             sizeLimit: 64Mi
 ```
 
-Apply the Deployment and its Service:
+Build the serving image and load it into your kind cluster. Then apply the
+ServiceAccount, the allow-list and the quota of `recommender-security.yaml`,
+which the Deployment needs, and the Deployment and its Service:
 
 ```sh
+docker build -t bookstore/recommender-serve:dev examples/bookstore/ml/serve
+kind load docker-image bookstore/recommender-serve:dev --name bookstore
+kubectl apply -f examples/bookstore/ml/serve/recommender-security.yaml
 kubectl apply -f examples/bookstore/ml/serve/recommender-deployment.yaml
 kubectl apply -f examples/bookstore/ml/serve/recommender-service.yaml
 kubectl rollout status deploy/recommender -n bookstore-ml --timeout=120s
@@ -897,6 +903,11 @@ that admits it, and the token is the check that admits the request. Keep both,
 and remember that the policy depends on the cluster enforcing it.
 
 ### 7. Route to a pool of model servers with the Gateway API Inference Extension
+
+**Run it with its script.** The blocks in sections 7 and 8 show what
+[labs/12-06-inference-gw.sh](../examples/security-lab/labs/12-06-inference-gw.sh)
+runs, so do not paste them one by one. The "To run it" paragraph at the start
+of the hands-on has the command.
 
 Steps 12a to 12i of the lab transcript build this route. The model servers are
 simulators that mimic vLLM without GPUs, so this section shows how requests

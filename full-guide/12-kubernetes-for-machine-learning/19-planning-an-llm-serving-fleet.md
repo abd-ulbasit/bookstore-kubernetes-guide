@@ -1005,6 +1005,10 @@ setup is in [12.15][c15] and is not repeated here.
 
 ## Hands-on: a simulated fleet, its capacity script and a P/D run
 
+**Run it with its script.** The blocks below show what
+[labs/12-19.sh](../examples/security-lab/labs/12-19.sh) runs, so do not paste
+them one by one.
+
 This lab runs a simulated fleet on a kind cluster. Run it only against a
 cluster you own. The script refuses to run unless the kubectl context starts
 with `kind-`. It also refuses a remote Docker engine: two guard lines, before

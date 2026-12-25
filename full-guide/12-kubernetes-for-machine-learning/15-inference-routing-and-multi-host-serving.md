@@ -268,6 +268,11 @@ each step.
 
 ## Hands-on with the Bookstore
 
+**Run it with its script.** The blocks below show what
+[labs/12-15.sh](../examples/security-lab/labs/12-15.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/12-15.sh`.
+
 This lab runs the inference route on a kind cluster, then a multi-host group
 on a second one. The model servers are replicas of `llm-d-inference-sim`, a
 simulator that answers the chat completions API the way a model server does,

@@ -544,7 +544,7 @@ and the Job itself.
 
 ```sh
 docker build -t bookstore/recommender-train:dev examples/bookstore/ml/train
-kind load docker-image bookstore/recommender-train:dev   # only if using kind
+kind load docker-image bookstore/recommender-train:dev --name bookstore
 kubectl apply -f examples/bookstore/ml/train/recommender-train-job.yaml
 kubectl wait --for=condition=complete job/recommender-train -n bookstore-ml --timeout=300s
 ```
@@ -1414,7 +1414,7 @@ helm install kuberay-operator kuberay/kuberay-operator --version 1.7.1 \
 
 # Build the image, then train (CPU/kind: the artifact path)
 docker build -t bookstore/recommender-train:dev examples/bookstore/ml/train
-kind load docker-image bookstore/recommender-train:dev
+kind load docker-image bookstore/recommender-train:dev --name bookstore
 kubectl apply -f examples/bookstore/ml/train/recommender-train-job.yaml
 kubectl wait --for=condition=complete job/recommender-train -n bookstore-ml --timeout=300s
 

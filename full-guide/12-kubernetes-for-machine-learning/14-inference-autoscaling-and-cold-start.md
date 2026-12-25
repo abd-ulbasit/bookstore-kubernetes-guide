@@ -805,6 +805,11 @@ the time to Ready from its own start, and size the probe from that.
 
 ## Hands-on: scaling a simulated engine, and cold-starting weights
 
+**Run it with its script.** The blocks below show what
+[labs/12-14.sh](../examples/security-lab/labs/12-14.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/12-14.sh`.
+
 This section walks the transcript in order. The lab script builds two kind
 clusters, one after the other. Part A is one node with Prometheus, KEDA,
 prometheus-adapter and the simulator. It covers the HPA, the ramp, scale to

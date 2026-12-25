@@ -699,6 +699,11 @@ Four decisions shape this section.
   `TopologyPlacementFailed` from the reason alone, and no placement failure was
   run in this chapter's lab.
 
+**Run it with its script.** The blocks below show what
+[labs/12-03-submit.sh](../examples/security-lab/labs/12-03-submit.sh) runs, so
+do not paste them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/12-03-submit.sh`.
+
 What ran: transcript steps 8a to 8m, on one GitHub-hosted runner, as
 [`labs/12-03-submit.sh`](../examples/security-lab/labs/12-03-submit.sh). The
 script exited 0 and printed `checks failed: 0`. The runner job took a little

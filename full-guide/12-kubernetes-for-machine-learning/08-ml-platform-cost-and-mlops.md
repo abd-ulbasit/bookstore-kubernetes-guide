@@ -776,8 +776,11 @@ Section 1 installed OpenCost on a cluster with no GPU, so it had no GPU to
 charge for. This part gives the lab's kind node a GPU that does not exist,
 puts two teams on it, and reads what OpenCost charges each of them. Every
 number below belongs to the stand-in, not to a card. The lab is
-[`12-08-cost.sh`][lab-script]. Run it from `full-guide/`, against a kind
-cluster you can throw away (it refuses any other context):
+[`12-08-cost.sh`][lab-script].
+
+**Run it with its script.** The blocks after the next one show what that
+script runs, so do not paste them one by one. Run it from `full-guide/`,
+against a kind cluster you can throw away (it refuses any other context):
 
 ```sh
 bash examples/security-lab/labs/12-08-cost.sh

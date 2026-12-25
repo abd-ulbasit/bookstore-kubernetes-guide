@@ -298,6 +298,11 @@ separately.
 
 ## Hands-on: a signed model behind a hardened endpoint
 
+**Run it with its script.** The blocks below show what
+[labs/12-09.sh](../examples/security-lab/labs/12-09.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/12-09.sh`.
+
 This lab builds the chain from the first diagram on one kind node. Then it
 starts vLLM behind a gateway and shows each boundary refusing a bad input.
 Some steps are deliberate failures, and the transcript labels each one as

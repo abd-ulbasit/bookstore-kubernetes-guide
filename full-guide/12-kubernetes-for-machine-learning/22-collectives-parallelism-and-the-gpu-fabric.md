@@ -1188,6 +1188,11 @@ that in step 29. Plan the policy for the RDMA network as a separate object
 
 ## Hands-on: the arithmetic, a sweep and a Pod that asks for a fabric
 
+**Run it with its script.** The blocks below show what
+[labs/12-22.sh](../examples/security-lab/labs/12-22.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/12-22.sh`.
+
 The lab has three parts. Part A checks the arithmetic of this chapter against
 published figures, with no cluster. Part B runs an all-reduce sweep on a kind
 cluster, first at two ranks and then at four, and fits a latency term and a
