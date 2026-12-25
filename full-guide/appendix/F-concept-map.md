@@ -262,7 +262,7 @@ flowchart TB
     subgraph p05["Part 05: Security"]
         attacker["Attacker view and goals (05.00)"]
         rbac["Authn, authz and RBAC (05.01)"]
-        psa["Pod Security Admission, escape, user namespaces (05.02)"]
+        psa["Pod Security Admission<br/>escape, user namespaces (05.02)"]
         supply["Supply chain, SBOM, signing (05.03)"]
         secrets["Secrets at rest and KMS (05.04)"]
         sandbox["Kernel isolation (05.05)"]
@@ -270,7 +270,7 @@ flowchart TB
         admit["Admission control and policy as code (05.07)"]
         detect["Audit logs and runtime detection (05.08)"]
         vuln["Running security on a platform team (05.09)"]
-        capstone["Capstone: attack and harden the bookstore (05.10)"]
+        capstone["Capstone<br/>attack and harden the bookstore (05.10)"]
     end
     threat --> attacker
     api --> rbac

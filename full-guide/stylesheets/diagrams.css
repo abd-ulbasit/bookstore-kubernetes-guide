@@ -255,7 +255,8 @@
   margin-bottom: .2em;
 }
 
-/* Enlarged: at least the drawn size, up to 1.6 times when there is room. */
+/* Enlarged: at least the drawn size, up to 1.6 times when there is room in
+ * both directions. "Whole drawing" shows one that is larger than the window. */
 .dg-dialog {
   box-sizing: border-box;
   width: 96vw;
@@ -281,12 +282,21 @@
 }
 .dg-dialog .dg-view {
   flex: 1;
+  min-height: 0;
   overflow: auto;
+  container-type: size;
 }
 .dg-dialog .dg-view > svg {
   width: 100%;
   min-width: var(--dg-max);
-  max-width: calc(var(--dg-max) * 1.6);
+  max-width: max(var(--dg-max), min(var(--dg-max) * 1.6, 100cqh * var(--dg-ratio)));
+}
+.dg-dialog.dg-fit .dg-view {
+  overflow: hidden;
+}
+.dg-dialog.dg-fit .dg-view > svg {
+  height: 100%;
+  min-width: 0;
 }
 
 /* 4. On paper --------------------------------------------------------------- */

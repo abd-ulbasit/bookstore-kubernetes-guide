@@ -324,6 +324,40 @@ test('without JavaScript a drawing and its text version are there to read', asyn
   await close();
 });
 
+test('an enlarged tall drawing is not made bigger than the window holds, and can be seen whole', async () => {
+  const { page, errors, close } = await site.visit('appendix/F-concept-map/', { width: 1440, height: 900 });
+  const figure = page.locator('figure.dg').first();
+  await figure.locator('.dg-button', { hasText: 'Enlarge' }).click();
+  const dialog = page.locator('dialog.dg-dialog');
+  const size = () => dialog.locator('.dg-view').evaluate((view) => {
+    const svg = view.querySelector('svg');
+    return {
+      drawn: parseFloat(getComputedStyle(view.closest('dialog')).getPropertyValue('--dg-max')),
+      width: svg.getBoundingClientRect().width, height: svg.getBoundingClientRect().height,
+      room: view.clientHeight,
+    };
+  });
+  const read = await size();
+  assert.ok(read.height > read.room, 'the overview of the concept map is taller than the window');
+  assert.ok(Math.abs(read.width - read.drawn) < 1, `${read.width} px, drawn at ${read.drawn}`);
+  const whole = dialog.getByRole('button', { name: 'Whole drawing' });
+  await whole.click();
+  assert.equal(await whole.getAttribute('aria-pressed'), 'true');
+  const all = await size();
+  assert.ok(all.height <= all.room + 1 && all.height < read.height, `${all.height} px in ${all.room}`);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  assert.equal(await figure.locator('.dg-button', { hasText: 'Whole drawing' }).count(), 0);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('a page that is not there links the start page and the table of contents', async () => {
+  const { page, close } = await site.visit('404.html');
+  const links = await page.locator('article a').evaluateAll((all) => all.map((a) => a.getAttribute('href')));
+  assert.deepEqual(links, ['/', '/contents/']);
+  await close();
+});
+
 test('every map of the concept map fits the text column at 1440 px', async (t) => {
   const { page, close } = await site.visit('appendix/F-concept-map/', LAPTOP);
   const maps = await page.locator('figure.dg .dg-view').evaluateAll((views) => views.map((view) => {
