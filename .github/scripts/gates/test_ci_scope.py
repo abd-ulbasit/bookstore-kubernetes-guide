@@ -42,7 +42,7 @@ BOOKSTORE_LABS = ["00.07", "00.08", "01.01", "01.02", "01.03", "01.04", "01.05",
                   "05.01", "05.10",
                   "06.01", "06.02", "06.03", "06.04", "06.05", "06.06",
                   "07.01", "07.02", "07.05",
-                  "08.02", "08.03", "08.04", "08.05"]
+                  "08.02", "08.03", "08.04", "08.05", "09.01"]
 
 
 def decide(*paths):
@@ -131,7 +131,7 @@ class Rules(ScopeCase):
                 "full-guide/02-networking/06-network-policies.md": ["02.06"],
                 "full-guide/02-networking/07-service-data-path.md": ["02.07"],
                 # Other labs run blocks of this chapter, without starting from it.
-                "full-guide/06-production-readiness/04-autoscaling.md": ["06.04", "06.06"],
+                "full-guide/06-production-readiness/04-autoscaling.md": ["06.04", "06.06", "09.01"],
                 "full-guide/06-production-readiness/06-capacity-and-cost.md": ["06.04", "06.06"]}.items():
             with self.subTest(path=path):
                 self.assertOnly(decide(path), gates=True, labs=labs)
@@ -154,7 +154,7 @@ class Rules(ScopeCase):
     def test_kustomize_also_runs_the_repo_wide_pipeline_leg(self):
         self.assertOnly(decide(f"{BOOKSTORE}/kustomize/base/a.yaml"), gates=True, kustomize=True,
                         runtime=["kustomize-dev", "kustomize-staging", "kustomize-prod"],
-                        images=list(cs.SERVICES), pipeline=["catalog"], labs=["05.10", "07.02"])
+                        images=list(cs.SERVICES), pipeline=["catalog"], labs=["05.10", "07.02", "09.01"])
 
     def test_kind_config_runs_every_runtime_variant(self):
         self.assertOnly(decide(f"{EXAMPLES}/security-lab/kind/cluster-restricted-default.yaml"), gates=True,
@@ -467,7 +467,7 @@ class WorkflowsAreCovered(unittest.TestCase):
         paths = data.get("on", data.get(True))["pull_request"]["paths"]
         for part in ("00-foundations", "01-core-workloads", "02-networking", "03-config-and-storage",
                      "04-scheduling", "05-security", "06-production-readiness", "07-delivery",
-                     "08-day-2-operations"):
+                     "08-day-2-operations", "09-end-to-end-bookstore"):
             with self.subTest(part=part):
                 self.assertTrue((REPO / "full-guide" / part).is_dir())
                 self.assertIn(f"full-guide/{part}/**", paths)

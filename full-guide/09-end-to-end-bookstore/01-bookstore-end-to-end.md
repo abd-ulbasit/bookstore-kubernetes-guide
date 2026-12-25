@@ -267,12 +267,17 @@ runner, on a kind cluster of one control plane and three workers built from the
 config in (a), with the chapter's own names. It installed Traefik,
 kube-prometheus-stack, Argo CD, Argo Rollouts, KEDA, Kyverno and the Velero
 controller, applied the prod overlay with the prefix strip, and ran the checks
-in (e) to (h), (j) and (k). It added two things the chapter does not list. A
-metrics-server comes first, because the HPA in (g) needs a resource metrics API.
-A lab-only NetworkPolicy appears in (g), where the default-deny policy
-refuses the KEDA operator. What neither recording executed is labelled **cited,
+in (e) to (h), (j) and (k). A metrics-server goes first, item 0 of (c), because
+the HPA in (g) needs a resource metrics API. A lab-only NetworkPolicy appears
+in (g), where the default-deny policy refuses the KEDA operator. What neither recording executed is labelled **cited,
 not run**: the GitOps form with a Git remote, the canary release, the backup
 and the restore, and the node drain.
+
+**Start here directly.** From the repository root, `make lab-start CH=09.01`
+makes the cluster of (a) and does (b), the four images. The rest is yours to
+assemble, from (c) ([how it works](../examples/labs/README.md)). It needs
+ports 80 and 443 of your machine to be free, and it makes a cluster named
+`bookstore` that you have used again, so keep nothing in it.
 
 ### (a) Cluster: a multi-node kind cluster
 
@@ -394,8 +399,16 @@ exception above `restricted` gets one entry in
 `security/namespace-exceptions.yaml`, with its reason and an expiry within 12
 months ([00.08](../00-foundations/08-security-foundations.md)).
 
+**0) metrics-server, the resource metrics API.** The HPA in (g) reads CPU
+through it. Install it into a namespace of its own as [06.01 step
+1](../06-production-readiness/01-observability-metrics.md#1-metrics-server-the-resource-metrics-plane)
+does, then give the kubelets serving certificates that it can verify, with the
+commands of [06.04 step
+0](../06-production-readiness/04-autoscaling.md#0-prerequisites-self-bootstrapping).
+
 **1) Traefik, the edge.** [02.04](../02-networking/04-ingress.md) owns this
-install. Traefik runs under `restricted`, so its namespace carries those labels:
+install. Traefik runs under `restricted`, so its namespace carries those labels.
+Save this as `traefik-namespace.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -495,7 +508,7 @@ with `--version "$KEDA_CHART_VERSION"` as
 runner, and (g) shows its scaler at work.
 
 **5) Kyverno, policy.** Label `kyverno` `restricted`, then install with
-`--version "$KYVERNO_CHART_VERSION"`. The policy set and its Audit report belong
+`--version "$KYVERNO_CHART_VERSION"`, with the second block below. The policy set and its Audit report belong
 to
 [05.07](../05-security/07-admission-control-and-policy-as-code.md). The runner installed it with one replica
 of each of its four controllers (`--set admissionController.replicas=1` and the
@@ -516,6 +529,15 @@ helm show chart kyverno/kyverno --version "$KYVERNO_CHART_VERSION" \
 appVersion: v1.19.2
 name: kyverno
 version: 3.9.2
+```
+
+```sh
+kubectl create namespace kyverno
+kubectl label namespace kyverno pod-security.kubernetes.io/enforce=restricted
+helm install kyverno kyverno/kyverno --version "$KYVERNO_CHART_VERSION" \
+  --namespace kyverno --wait \
+  --set admissionController.replicas=1 --set backgroundController.replicas=1 \
+  --set cleanupController.replicas=1 --set reportsController.replicas=1
 ```
 
 **6) Velero, backup.** Install from
@@ -639,8 +661,19 @@ the `traefik-rewrite` component ([02.04](../02-networking/04-ingress.md),
 step 6). Add `../../components/traefik-rewrite` under `components:` in
 `examples/bookstore/kustomize/overlays/prod/kustomization.yaml`. With the
 component, the prod render has 49 objects: the 48 of the plain overlay plus the
-Middleware. The runner counted them after making the two edits to its copy of
-the tree:
+Middleware. These commands add the line, and add it only once:
+
+```sh
+P=examples/bookstore/kustomize/overlays/prod/kustomization.yaml
+if ! grep -q 'components/traefik-rewrite' "$P"; then
+  awk '{ print } $0 == "  - images" { print "  - ../../components/traefik-rewrite" }' "$P" > prod.yaml \
+    && cp prod.yaml "$P"
+  rm prod.yaml
+fi
+```
+
+The runner counted the objects after making the two edits to its copy of the
+tree:
 
 ```sh
 kubectl kustomize examples/bookstore/kustomize/overlays/prod | grep -c '^kind:'
@@ -658,8 +691,24 @@ entries in
 `examples/bookstore/kustomize/overlays/prod/images/kustomization.yaml` with
 `newTag: dev` entries for `bookstore/catalog`, `bookstore/orders`,
 `bookstore/payments-worker` and `bookstore/storefront`. The images from (b)
-then serve the run. This is a local override, and its revert is at the end of
-the block.
+then serve the run. This is a local override, and its revert is further down.
+These commands write the file:
+
+```sh
+cat > examples/bookstore/kustomize/overlays/prod/images/kustomization.yaml <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+images:
+- name: bookstore/catalog
+  newTag: dev
+- name: bookstore/orders
+  newTag: dev
+- name: bookstore/payments-worker
+  newTag: dev
+- name: bookstore/storefront
+  newTag: dev
+EOF
+```
 
 **kind only: the database Secret.** The prod overlay removes the in-repo demo
 Secret in `16-db-credentials.yaml`, because prod receives `db-credentials` from
@@ -862,7 +911,8 @@ kubectl logs pod/edge-client -n client
 ```
 
 The Pod is restricted and carries the baseline. It uses a digest-pinned
-`curlimages/curl` (8.10.1):
+`curlimages/curl` (8.10.1). Save it as `edge-client.yaml` before you run the
+commands above:
 
 ```yaml
 apiVersion: v1
@@ -969,7 +1019,8 @@ done
 bookstore namespace that matches no allow rule has no path to Postgres. DNS
 still resolves, because `allow-dns-egress` admits it, so the Pod fails at the
 TCP connect. This is a deliberate action: the Pod is built to be refused, and
-its `|| echo` lets it exit cleanly, so the wait and the log can read the result:
+its `|| echo` lets it exit cleanly, so the wait and the log can read the result.
+Save it as `npblock.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1199,7 +1250,7 @@ A timeout on a Service address is the signature of a NetworkPolicy drop. The
 payments-worker. Nothing admits the KEDA operator, so the connection hangs. The
 Pod and the scaler look healthy and only the object's status shows the failure.
 A rule for the operator, added for the lab only and not shipped, shows that the
-missing rule is the whole cause:
+missing rule is the whole cause. Save it as `lab-allow-keda-to-rabbitmq.yaml`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -1231,6 +1282,7 @@ cooldown:
 
 ```sh
 kubectl apply -f lab-allow-keda-to-rabbitmq.yaml
+kubectl wait --for=condition=Ready scaledobject/payments-worker -n bookstore --timeout=300s
 kubectl get scaledobject,hpa -n bookstore
 kubectl get deploy payments-worker -n bookstore
 ```
@@ -1316,6 +1368,11 @@ background scan to write its reports, and summed them:
 
 ```sh
 kubectl apply -f examples/bookstore/raw-manifests/70-kyverno-policy.yaml
+# The reports come from a background scan, so wait for the first one:
+for i in $(seq 60); do
+  kubectl get policyreport -n bookstore -o name | grep -q . && break
+  sleep 5
+done
 kubectl get clusterpolicy
 kubectl get policyreport -n bookstore -o json | jq -c '[.items[].summary] | {pass: (map(.pass) | add), fail: (map(.fail) | add)}'
 kubectl get policyreport -n bookstore -o json \
@@ -1343,6 +1400,12 @@ Every failure is the digest rule. The Bookstore's images are
 `bookstore/<service>:dev`, tags and not digests, and the policy reports exactly
 that and nothing else. The other rules pass. The header of `70-` explains why
 the policy is in Audit mode, and why Enforce would block the guide's own images.
+
+**Check your work.** From the repository root, `make lab-check CH=09.01` tells
+you which points of the run are done and which are not yet. It reads the edge,
+the NetworkPolicy, Prometheus, the HPA, KEDA and Kyverno, so (c) to (h). It
+does not read Argo CD, Argo Rollouts or Velero, which nothing in the run uses
+before the cited steps. Run it before (l).
 
 ### (i) Progressive delivery
 

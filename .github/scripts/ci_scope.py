@@ -140,6 +140,8 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     # The AppProjects that 07.04 applies, and the Rollout that 07.05 applies.
     (_B + r"argocd/", ("labs:07.04",)),
     (_B + r"argocd/rollouts/", ("labs:07.05",)),
+    # 09.01 applies the prod overlay.
+    (_B + r"kustomize/", ("labs:09.01",)),
     (_B + r"ci/", ("controls", "pipeline:*")),
     (_B + r"policy/", ("controls", "pipeline:catalog")),
     *[(_P + f"app/{s}/", (f"go_services:{s}",)) for s in GO_SERVICES],
