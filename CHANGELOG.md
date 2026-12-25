@@ -20,6 +20,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ServiceAccount and more: the chapter now says to treat it as cluster-admin.
 
 ### Changed
+- The concept map in Appendix F was one picture too wide to read. It is now one
+  map of how the Parts build on each other and 16 small maps of their concepts,
+  with a dashed box where an arrow comes from another Part.
+- A card of the start page shows one figure for its hours. The longer figure
+  stands under the cards and in "How to use this guide".
+- The site's name has a colon where it had a dash, like the start page.
 - The capstone moves from Kueue 0.17.0 to 0.21.2 and from
   `kueue.x-k8s.io/v1beta1` to `v1beta2` (`cohort` is now `cohortName`).
   13.02 says what to change in `v1beta1` manifests. The `labs/13-02.sh`
@@ -31,6 +37,14 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The lab was recorded again and the chapter's figures follow.
 
 ### Fixed
+- Two arrows of the concept map pointed the wrong way: CI/CD builds on supply
+  chain (07.03 lists 05.03 as a prerequisite), and fleets build on Argo CD
+  (11.06 lists 07.04).
+- Appendix C said that beta APIs are on by default. A beta API that is new
+  since Kubernetes 1.24 is off.
+- Part 17 said that Part 12 has 25 chapters. It has 27.
+- The start page and "How to use this guide" link the page on `make lab-start`
+  and `make lab-check`.
 - Chapter 13.02 said a deleted NetworkPolicy returns within about a minute.
   provider-kubernetes checks every 10 minutes by default, and the lab measured
   just under that.
@@ -68,9 +82,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shows its definition and the chapter that covers it. Appendix B stays the only
   source, and each of its rows now has an address of its own.
 - A start page with one start and five goals, each with its number of chapters
-  and its hours as a range: the times that the chapters give, and the slower
-  pace of Appendix G. `make start-page` reads both from the chapters and from
-  the paths in Appendices E and G, writes them there too, and CI checks them.
+  and its hours: the times that the chapters give, added up. The longer figure,
+  at the pace of Appendix G, stands under the goals and in "How to use this
+  guide". `make start-page` reads both from the chapters and from the paths in
+  Appendices E and G, writes them there too, and CI checks them.
   Path 2 of Appendix E now lists 04.05. The full
   table of contents, the description of the Bookstore and the instructions
   that were on that page are now [contents](full-guide/contents.md),
