@@ -96,5 +96,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Ask each registry for every pinned manifest
+      - name: Ask each registry for every pin written as a full image reference
         run: python3 .github/scripts/check_digest_pins.py
