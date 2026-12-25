@@ -339,7 +339,8 @@ cluster from 00.07. Check the context before any mutating command.
 **Start here directly.** From the repository root, `make lab-start CH=00.08`
 brings a local kind cluster to step 1, with the catalog image that step 5
 needs loaded ([how it works](../examples/labs/README.md)). It makes the
-cluster if you deleted it at the end of 00.07.
+cluster if you deleted it at the end of 00.07. On a cluster that has been
+used, it first removes what other labs left, a Bookstore database included.
 
 ### 1. Confirm the context
 
