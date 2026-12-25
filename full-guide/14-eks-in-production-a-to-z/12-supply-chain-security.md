@@ -664,6 +664,8 @@ spec:
       emptyDir: {}
 ```
 
+Save it as `unsigned-demo.yaml`.
+
 ```bash
 kubectl apply -f unsigned-demo.yaml
 kubectl -n bookstore get policyreport

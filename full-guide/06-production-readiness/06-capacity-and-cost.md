@@ -409,6 +409,8 @@ spec:
           emptyDir: {}
 ```
 
+Save it as `load-catalog.yaml`.
+
 ```sh
 kubectl apply -f load-allow.yaml
 kubectl apply -f load-catalog.yaml
@@ -523,6 +525,8 @@ spec:
       emptyDir: {}
 ```
 
+Save it as `catalog-rightsize-check.yaml`.
+
 ```sh
 kubectl apply --dry-run=server -f catalog-rightsize-check.yaml
 ```
@@ -599,6 +603,8 @@ spec:
         requests: { cpu: 1500m, memory: 64Mi }
         limits: { cpu: 2, memory: 64Mi }
 ```
+
+Save it as `quota-filler.yaml`.
 
 ```sh
 kubectl apply -f quota-filler.yaml
@@ -681,6 +687,8 @@ spec:
     requests.storage: 10Gi          # total storage requested across all claims
 ```
 
+Save it as `spend-quota.yaml`.
+
 `services.loadbalancers` refuses a cloud load balancer. A `LoadBalancer`
 Service also takes a node port unless you turn that off, so
 `services.nodeports` refuses it too; the refusal below names both.
@@ -713,6 +721,8 @@ spec:
       port: 80
       targetPort: 8080
 ```
+
+Save it as `catalog-public.yaml`.
 
 ```sh
 cat catalog-public.yaml | kubectl apply -f -
@@ -907,6 +917,8 @@ spec:
   updatePolicy: { updateMode: "Off" }     # recommend only: never evicts
 ```
 
+Save it as `vpa.yaml`.
+
 ```sh
 kubectl apply -f vpa.yaml
 # the first recommendation takes a minute or so
@@ -1091,6 +1103,8 @@ spec:
   podSelector: {}
   policyTypes: ["Ingress", "Egress"]
 ```
+
+Save it as `opencost-default-deny.yaml`.
 
 ```sh
 kubectl apply -f opencost-default-deny.yaml
