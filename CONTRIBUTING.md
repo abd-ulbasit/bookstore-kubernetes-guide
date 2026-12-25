@@ -41,6 +41,9 @@ the versions in `.devcontainer/devcontainer.json` is the manual equivalent.
    make diagrams-test         # when you touched a diagram or tools/diagrams
    make reader-test           # start page numbers, search records, glossary marks
    make reader-test-site      # search, menu and meanings on ./site; needs Chrome
+   make essentials-check      # when you added a chapter or changed a heading
+   make essentials-test       # when you touched tools/essentials
+   make essentials-test-site  # the short view on ./site; needs Chrome
    helm lint full-guide/examples/bookstore/helm/bookstore
    make gates-registry
    make gates-static SCOPE=05-security/02-pod-security.md   # your chapter
@@ -164,6 +167,50 @@ in [ADR 0013](docs/adr/0013-search-menu-and-meanings.md).
   `EVERYDAY`, `SENSE` or `NEVER` in
   [`tools/reader/meanings.py`](tools/reader/meanings.py).
 * `make build` without Chrome is fine. Only `make reader-test-site` opens it.
+
+## The short view of a chapter
+
+A chapter has a switch, "Full | Essentials". Essentials closes the sections
+that a first reading can skip and shortens long blocks. What closes is in
+[`tools/essentials/data`](tools/essentials/data/), one file per Part, keyed by
+the chapter's path under `full-guide`. Why it works this way is in
+[ADR 0014](docs/adr/0014-a-short-view-of-a-chapter.md).
+
+```json
+{
+  "02-networking/02-services.md": {
+    "fold": [{"id": "further-reading", "why": "reading list"}],
+    "self_test": [{"questions": "5 and 6", "needs": ["HEADING-ID"]}],
+    "notes": [{"at": "HEADING-ID", "text": "One sentence, shown there."}],
+    "note": "For authors. It is never shown."
+  }
+}
+```
+
+An id is the anchor of a heading, the part of its address after `#`.
+`make essentials-check CH=02.02` lists a chapter's headings with their ids,
+their words and which are closed. `self_test`, `notes` and `note` are optional.
+`make essentials-check` checks the data without building the site, and the
+build and CI fail on the same faults.
+
+* **A new chapter** needs an entry in the file of its Part, at least
+  `{"fold": []}`. A renamed chapter needs its key renamed.
+* **A changed heading** has a new anchor, so change the id wherever the entry
+  names it. The checker suggests the new one when it is close to the old.
+* **Close** what a first reading can do without: the reading list, internals
+  that the mental model already covers, a second lab, a comparison, a record of
+  what was cited and not run.
+* **Keep open** what the rest depends on: the threats and controls, a warning,
+  and every step that saves a file, or makes or removes an object, that a later
+  step in the open text uses. A chain of steps that need each other stays open
+  or closes as a whole.
+* **Close a section, not its parts.** A fold inside a fold is an error.
+* **Read the short view once** (`make serve`, then the Essentials button). If a
+  kept step shows the trace of a closed one, say so in a note at its heading.
+* **If a self-test question needs a closed section,** name both in `self_test`.
+  The short view then says so above the questions.
+* A chapter whose short view saves less than a tenth of the page has no switch.
+  Its entry is still needed.
 
 ## How checks run
 

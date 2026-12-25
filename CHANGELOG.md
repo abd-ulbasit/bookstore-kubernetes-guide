@@ -20,6 +20,14 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ServiceAccount and more: the chapter now says to treat it as cluster-admin.
 
 ### Changed
+- Most chapters have a switch under the title, "Full | Essentials". Full is
+  the default and shows what the chapter showed before. Essentials closes the
+  sections that a first reading can skip (their titles open them) and shows
+  the first lines of long blocks. 196 of 199 chapters have it; in the median of
+  those the page at 1440 px goes from about 34,300 px to about 19,700 px. The
+  choice is kept in the browser. See ADR 0014.
+- Headings on the site, its list of headings and its search results no longer
+  end in "(Mermaid)" or "(ASCII)". The Markdown and every anchor are unchanged.
 - The concept map in Appendix F was one picture too wide to read. It is now one
   map of how the Parts build on each other and 16 small maps of their concepts,
   with a dashed box where an arrow comes from another Part.
