@@ -285,7 +285,8 @@ and it is the input to everything below. The VPA recommender of section 4 reads
 the resource metrics API, which on kind stays down until the kubelets have
 serving certificates: also do
 [ch.04 step 0](04-autoscaling.md#0-prerequisites-self-bootstrapping)'s
-certificate commands. kube-prometheus-stack is large, so
+certificate commands. Skip them if you have done them on this cluster.
+kube-prometheus-stack is large, so
 give it a cluster with room for it. The lab run for this chapter did not
 install it. It used a one-Deployment Prometheus stand-in in section 5, and
 OpenCost needs the real stack's scrape jobs before it starts.

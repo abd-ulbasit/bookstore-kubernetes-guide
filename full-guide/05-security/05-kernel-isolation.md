@@ -522,7 +522,9 @@ host's kernel log. Without an audit daemon, a seccomp `log` record goes to the
 kernel's printk path, and the kernel rate-limits that path. The lab records
 the time with `SINCE=$(date +%s)` before the workload and reads the journal
 from that epoch time, so the window holds on any host time zone. `-o cat`
-keeps only the record text, so no host name reaches the transcript.
+keeps only the record text, so no host name reaches the transcript. The
+`journalctl` lines need a Linux host. On another system, leave them out; no
+point of `lab-check` reads them.
 
 ```sh
 SINCE=$(date +%s)

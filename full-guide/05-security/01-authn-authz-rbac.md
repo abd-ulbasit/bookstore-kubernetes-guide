@@ -171,7 +171,8 @@ sleep, volumes, labels, the Part 04 scheduling layer) is unchanged.
 **Start here directly.** From the repository root, `make lab-start CH=05.01`
 brings the guide's kind cluster to step 1, with the catalog image built and
 loaded ([how it works](../examples/labs/README.md)). It removes a `bookstore`
-namespace that an earlier lab left, database included.
+namespace that an earlier lab left, database included. Step 2 creates the
+namespace again, and the commands of step 1 run without it.
 
 ### 1. Inspect the pipeline you already depend on
 
@@ -378,8 +379,8 @@ which the lab creates from the same manifests. The commands above name the
 **Check your work.** From the repository root, `make lab-check CH=05.01` tells
 you which points of steps 1 to 4 are done and which are not yet. It does not
 cover the two labs below, whose scripts check themselves and remove what they
-made. The points about ServiceAccounts and RoleBindings already pass after
-step 2, which is where they are made.
+made. The points about ServiceAccounts, the Role and the RoleBinding already
+pass after step 2, which is where they are made.
 
 ## Lab: escalation paths, attack and harden
 

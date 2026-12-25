@@ -113,11 +113,11 @@ class Rules(ScopeCase):
 
     def test_raw_manifests(self):
         self.assertOnly(decide(f"{BOOKSTORE}/raw-manifests/10-x.yaml"), gates=True,
-                        runtime=["raw"], images=list(cs.SERVICES), labs=BOOKSTORE_LABS)
+                        runtime=["raw"], images=list(cs.SERVICES), labs=sorted(BOOKSTORE_LABS + ["05.02"]))
 
     def test_the_priority_classes_also_prove_the_lab_that_only_applies_them(self):
         self.assertEqual(decide(f"{BOOKSTORE}/raw-manifests/35-priorityclasses.yaml").values["labs"],
-                         sorted(BOOKSTORE_LABS + ["04.03"]))
+                         sorted(BOOKSTORE_LABS + ["04.03", "05.02"]))
 
     def test_a_chapter_proves_its_lab_and_the_labs_that_start_from_it(self):
         for path, labs in {

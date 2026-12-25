@@ -631,20 +631,20 @@ kubectl apply --dry-run=client -n bookstore \
 kubectl apply -n bookstore -f examples/bookstore/raw-manifests/01-catalog-pod.yaml
 ```
 
-Watch the reconciliation loop converge, from `Pending` through
-`ContainerCreating` to `Running`. The watch does not end by itself, so press
-Ctrl-C when the Pod runs:
-
-```sh
-kubectl get pod catalog -n bookstore -w
-```
-
 The node lists the image. The `dev` line is the one you need:
 
 <!-- gate: output -->
 ```text
 # ...
 docker.io/bookstore/catalog                     dev                  1fd7038d36fd7       7MB
+```
+
+Watch the reconciliation loop converge, from `Pending` through
+`ContainerCreating` to `Running`. The watch does not end by itself, so press
+Ctrl-C when the Pod runs:
+
+```sh
+kubectl get pod catalog -n bookstore -w
 ```
 
 Once the Pod shows `Running`, it reports the state below:
@@ -858,7 +858,8 @@ kubectl delete pod probe -n bookstore
 **Check your work.** Before you delete the cluster, run
 `make lab-check CH=00.07` from the repository root. It tells you which points
 of this lab are done and which are not yet. The point about the API server's
-default holds as soon as the cluster exists.
+default holds as soon as the cluster exists. No point reads the refused Pod of
+step 4 or the NetworkPolicy of step 8.
 
 A local cluster is disposable: deleting and recreating is the normal way to
 get a clean slate:

@@ -335,7 +335,7 @@ a request that waits for approval:
 
 ```sh
 for n in $(kubectl get nodes -o name | sed 's|node/||'); do
-  docker exec "$n" sh -c 'cp /var/lib/kubelet/config.yaml /var/lib/kubelet/config.yaml.orig && echo "serverTLSBootstrap: true" >> /var/lib/kubelet/config.yaml && systemctl restart kubelet && grep serverTLSBootstrap /var/lib/kubelet/config.yaml'
+  docker exec "$n" sh -c '[ -f /var/lib/kubelet/config.yaml.orig ] || cp /var/lib/kubelet/config.yaml /var/lib/kubelet/config.yaml.orig; grep -q "^serverTLSBootstrap: true" /var/lib/kubelet/config.yaml || echo "serverTLSBootstrap: true" >> /var/lib/kubelet/config.yaml; systemctl restart kubelet && grep serverTLSBootstrap /var/lib/kubelet/config.yaml'
 done
 until kubectl get csr --field-selector spec.signerName=kubernetes.io/kubelet-serving -o name | grep -q .; do sleep 2; done
 sleep 10   # one request for each node
@@ -432,15 +432,9 @@ kubectl -n metrics-server get deploy metrics-server -o jsonpath='{.spec.template
 
 The change stays on the cluster until you undo it. The lab put each original
 kubelet file back, restarted the kubelets, deleted the three requests and
-uninstalled metrics-server when it finished. To put the kubelets back
-yourself, when you are done with this chapter:
-
-```sh
-for n in $(kubectl get nodes -o name | sed 's|node/||'); do
-  docker exec "$n" sh -c 'if [ -f /var/lib/kubelet/config.yaml.orig ]; then mv /var/lib/kubelet/config.yaml.orig /var/lib/kubelet/config.yaml && rm -f /var/lib/kubelet/pki/kubelet-server-* && systemctl restart kubelet; fi'
-done
-```
-
+uninstalled metrics-server when it finished. Keep the change while you work
+through this chapter; the commands that put the kubelets back are at the end
+of step 4.
 
 ### 1. Add the payments-worker Deployment
 
@@ -1097,6 +1091,15 @@ test, post orders as well as reading the catalog.
 **Check your work.** From the repository root, `make lab-check CH=06.04` tells
 you which points of this lab are done and which are not yet.
 It covers steps 0 to 4. Steps 5 to 9 are a script with a cluster of its own.
+
+To put the kubelets back yourself, after `lab-check`, when you no longer need
+the metrics API on this cluster:
+
+```sh
+for n in $(kubectl get nodes -o name | sed 's|node/||'); do
+  docker exec "$n" sh -c 'if [ -f /var/lib/kubelet/config.yaml.orig ]; then mv /var/lib/kubelet/config.yaml.orig /var/lib/kubelet/config.yaml && rm -f /var/lib/kubelet/pki/kubelet-server-* && systemctl restart kubelet; fi'
+done
+```
 
 ### 5. Serve a Prometheus query to the HPA
 
