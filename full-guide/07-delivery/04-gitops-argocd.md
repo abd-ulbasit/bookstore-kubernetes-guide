@@ -410,12 +410,19 @@ Test the mapping without a login. Argo CD can evaluate its own policy:
 
 ```sh
 kubectl -n argocd exec deploy/argocd-server -- \
-  argocd admin settings rbac can role:bookstore-syncer sync applications bookstore/bookstore-prod
+  argocd admin settings rbac can role:bookstore-syncer sync applications bookstore/bookstore-prod \
+  --namespace argocd
 kubectl -n argocd exec deploy/argocd-server -- \
-  argocd admin settings rbac can role:bookstore-syncer sync applications bookstore/bookstore-dev
+  argocd admin settings rbac can role:bookstore-syncer sync applications bookstore/bookstore-dev \
+  --namespace argocd
+kubectl -n argocd exec deploy/argocd-server -- \
+  argocd admin settings rbac can role:bookstore-viewer sync applications bookstore/bookstore-dev \
+  --namespace argocd
 ```
 
-The command prints `Yes` or `No`, and a denial exits with status 1. The lab
+The command prints `Yes` or `No`, and a denial exits with status 1.
+`--namespace argocd` tells it where to read the policy; without it, or a
+`--policy-file`, it prints its help and no answer. The lab
 ran the production check, the dev check, and a viewer asking to sync dev. The
 syncer is denied production and allowed dev. The viewer is denied the sync:
 
@@ -1985,7 +1992,8 @@ argocd app diff bookstore-prod                # desired (Git) vs live
 argocd app sync bookstore-prod                # a platform role, after review
 argocd app terminate-op bookstore-prod        # stop an operation that is still retrying
 kubectl -n argocd exec deploy/argocd-server -- \
-  argocd admin settings rbac can role:bookstore-syncer sync applications bookstore/bookstore-prod
+  argocd admin settings rbac can role:bookstore-syncer sync applications bookstore/bookstore-prod \
+  --namespace argocd
 argocd app history bookstore-dev              # rollback = git revert, not this
 kubectl -n argocd get application <app> -o json | jq -c '.status.operationState | {phase, retryCount, message}'
 git revert --no-edit <sha>                    # the fix: a new commit that the loop syncs
