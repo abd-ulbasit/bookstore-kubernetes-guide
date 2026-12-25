@@ -248,6 +248,10 @@ that line. The fourth got curl exit code 7 in step 10b. After a review the
 label of the check of each hop's own time changed, and this recording
 replaced the third run's.
 
+**Start here directly.** From the repository root, `make lab-start CH=06.03`
+brings a local kind cluster to step 1, with step 0 done
+([how it works](../examples/labs/README.md)). It covers steps 1 to 5.
+
 ### 0. Prerequisites (self-bootstrapping)
 
 Bring up the cluster + Bookstore as in
@@ -289,7 +293,7 @@ needs it. The Collector gets `ca.crt` to check Tempo's certificate, and the
 services that send spans get it in step 4.
 
 ```sh
-mkdir tls && cd tls
+mkdir -p tls && cd tls
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=tracing-lab-ca" \
   -keyout ca.key -out ca.crt
 printf 'subjectAltName=DNS:tempo.tracing.svc.cluster.local,DNS:tempo.tracing.svc,DNS:tempo\n' > san-tempo.cnf
@@ -306,6 +310,7 @@ kubectl -n tracing create secret generic tempo-tls \
 kubectl -n tracing create secret generic otel-collector-tls \
   --from-file=tls.crt=otel.crt --from-file=tls.key=otel.key \
   --from-file=ca.crt=ca.crt
+cd ..   # back to full-guide/, where the next steps save their files
 ```
 
 The Collector's certificate also lists `localhost`, for a manual test over
@@ -692,10 +697,10 @@ enforces nothing, so check enforcement before you rely on the rules.
 ### 4. Send spans from a service that emits them {#send-spans}
 
 Each service that exports spans needs the CA, so copy `ca.crt` into the
-`bookstore` namespace. Run this from the `tls` directory:
+`bookstore` namespace:
 
 ```sh
-kubectl -n bookstore create secret generic otel-ca --from-file=ca.crt=ca.crt
+kubectl -n bookstore create secret generic otel-ca --from-file=ca.crt=tls/ca.crt
 ```
 
 A stand-in Pod labelled `app: orders` plays the orders service. It has its own
@@ -793,7 +798,7 @@ text:
 }
 ```
 
-Save the JSON block above as `span.json` in the same directory.
+Save the JSON block above as `span.json`.
 
 ```sh
 kubectl apply -f span-sender.yaml
@@ -831,8 +836,11 @@ curl: (28) Connection timed out after 10001 milliseconds
 The refusal is silent. curl gets no reply and waits out its timeout. The
 `sleep` matters. In the lab, a request sent straight after the label change
 still got through, and the same request sent after the 20-second wait timed
-out. Restore the label with `app=orders --overwrite`, and the same request
-succeeds again.
+out. Restore the label, and the same request succeeds again:
+
+```sh
+kubectl label pod span-sender -n bookstore app=orders --overwrite
+```
 
 ### 5. Check what Tempo stores {#what-tempo-stores}
 
@@ -941,6 +949,10 @@ ts=2026-10-31T03:02:29Z level=info msg="Starting UDP server for Compact Thrift" 
 ts=2026-10-31T03:02:29Z level=info msg="Starting HTTP server for Jaeger Thrift" component=tempo endpoint=0.0.0.0:14268
 ts=2026-10-31T03:02:29Z level=info msg="Starting gRPC server for Jaeger Protobuf" component=tempo endpoint=0.0.0.0:14250
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=06.03` tells
+you which points of this lab are done and which are not yet.
+It covers steps 1 to 5.
 
 ### 6. How the Go services would emit spans (illustrative) {#propagation}
 

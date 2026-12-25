@@ -158,6 +158,10 @@ with a value it should never log; (3) remove values at the source, then at the
 agent; (4) run Loki and an Alloy agent that reads through the API; (5) query
 one request; (6) show the denied paths; (7) show what a log reader can see.
 
+**Start here directly.** From the repository root, `make lab-start CH=06.02`
+brings a local kind cluster to step 1, with step 0 done
+([how it works](../examples/labs/README.md)).
+
 ### 0. Prerequisites
 
 Bring up the Bookstore as the earlier chapters did: the `bookstore` namespace
@@ -272,6 +276,7 @@ spec:
 
 ```sh
 kubectl apply -f dsn-demo.yaml
+sleep 15   # the container has to start before it has a log
 kubectl -n bookstore logs dsn-demo --tail=3
 ```
 
@@ -767,6 +772,7 @@ spec:
 
 ```sh
 kubectl apply -f leaky-app.yaml
+kubectl -n bookstore wait --for=condition=Ready pod/leaky-app --timeout=120s
 kubectl -n bookstore logs leaky-app --tail=1
 ```
 
@@ -780,7 +786,10 @@ is why the source matters. Now query the store. The lab has no Grafana, so the
 query goes to the Loki API through a port-forward. Grafana's Explore sends the
 same LogQL.
 
+Give the agent about half a minute to read the new Pod and push its lines.
+
 ```sh
+sleep 30
 kubectl -n logging port-forward svc/loki 3100:3100 &
 curl -sG http://127.0.0.1:3100/loki/api/v1/query_range \
   --data-urlencode 'query={namespace="bookstore", app="leaky-app"} |= "FAKE-PLANTED-PASSWORD"' \
@@ -867,6 +876,7 @@ spec:
 ```sh
 kubectl apply -f loadgen.yaml
 kubectl -n bookstore wait --for=condition=complete job/loadgen --timeout=180s
+sleep 20   # the agent pushes the new lines
 curl -sG http://127.0.0.1:3100/loki/api/v1/query_range \
   --data-urlencode 'query={namespace="bookstore", app="orders"} | json | msg="order placed"' \
   --data-urlencode 'since=30m' --data-urlencode 'limit=3' | jq -r '.data.result[].values[][1]'
@@ -1001,6 +1011,8 @@ Apply both.
 
 ```sh
 kubectl apply -f probe-client.yaml -f probe-bookstore.yaml
+kubectl -n client wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe-client --timeout=120s
+kubectl -n bookstore wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe-bookstore --timeout=120s
 kubectl -n client logs probe-client
 kubectl -n bookstore logs probe-bookstore
 ```
@@ -1082,6 +1094,10 @@ holds it. That is the reach of `pods/log`. The fix is the one in step 3: the
 app does not write the value. Scoping the Role to one namespace limits who
 sees it, and the agent's ClusterRole, which is wider, is the reason the store
 needs the tight network path above.
+
+**Check your work.** From the repository root, `make lab-check CH=06.02` tells
+you which points of this lab are done and which are not yet.
+Run it before the commands below, which delete what it reads.
 
 Clean up:
 

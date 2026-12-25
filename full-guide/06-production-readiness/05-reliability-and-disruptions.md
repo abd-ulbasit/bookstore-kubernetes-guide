@@ -216,6 +216,10 @@ the transcript header gives the run URL. The header also names the worker that
 held two members, `p06-05-q-worker2`. The scheduler decides that, so run the
 script to see your own spread.
 
+**Start here directly.** From the repository root, `make lab-start CH=06.05`
+brings a local kind cluster of four nodes to step 1, with step 0 done
+([how it works](../examples/labs/README.md)). It covers steps 1 to 4.
+
 ### 0. Prerequisites: a multi-node cluster (self-bootstrapping)
 
 A single-node kind cluster cannot demonstrate a drain (no other node to
@@ -245,11 +249,15 @@ cd examples/bookstore/app
 for s in catalog orders payments-worker storefront; do docker build -t bookstore/$s:dev ./$s; done
 cd ../../..
 for s in catalog orders payments-worker storefront; do kind load docker-image bookstore/$s:dev --name bookstore; done
+```
+
+```sh
 kubectl apply -f examples/bookstore/raw-manifests/00-namespace.yaml
 kubectl apply -f examples/bookstore/raw-manifests/05-serviceaccounts-rbac.yaml
 kubectl apply -f examples/bookstore/raw-manifests/15-catalog-config.yaml
 kubectl apply -f examples/bookstore/raw-manifests/16-db-credentials.yaml
 kubectl apply -f examples/bookstore/raw-manifests/35-priorityclasses.yaml
+kubectl apply -f examples/bookstore/raw-manifests/12-redis.yaml   # catalog is Ready only with its cache
 kubectl apply -f examples/bookstore/raw-manifests/20-postgres-statefulset.yaml
 kubectl rollout status statefulset/postgres -n bookstore
 kubectl apply -f examples/bookstore/raw-manifests/10-catalog-deploy.yaml
@@ -527,7 +535,9 @@ storefront-67f7fbd969-mmw6x 1/1 Running lab-worker2
 Set `NODE` to the worker you chose. The lab drained the first one:
 
 ```sh
-NODE=<a worker that runs a catalog Pod but not postgres-0>
+PG=$(kubectl get pod postgres-0 -n bookstore -o jsonpath='{.spec.nodeName}')
+NODE=$(kubectl get pods -n bookstore -l app=catalog -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' \
+  | grep -v -x "$PG" | sort | uniq -c | sort -rn | awk 'NR==1 {print $2}')
 echo "draining $NODE"
 ```
 
@@ -646,6 +656,10 @@ stand-ins had no spread constraint, so the replacements went to the other
 worker at once. On a cluster where catalog does carry the constraint, a
 replacement can stay Pending while the drained node is cordoned, and the drain
 waits with it. Watch `kubectl get pods -o wide` during your drain.
+
+**Check your work.** From the repository root, `make lab-check CH=06.05` tells
+you which points of this lab are done and which are not yet.
+It covers steps 1 to 4. The later steps are scripts with clusters of their own.
 
 ### 5. Connection draining recap (why the PDB alone isn't enough)
 
