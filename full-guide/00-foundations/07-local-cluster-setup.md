@@ -173,6 +173,11 @@ catalog image. On a cluster that has been used it first deletes the
 
 ### 1. Install `kubectl`
 
+In zsh, the shell of a new terminal on macOS, first run
+`setopt interactive_comments`. Without it, zsh does not accept the comments in
+this guide's command blocks when you paste them
+([more](../how-to-use.md#running-the-examples-locally)).
+
 ```sh
 # macOS (Homebrew)
 brew install kubectl

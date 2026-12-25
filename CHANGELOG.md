@@ -29,6 +29,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   order the lab recorded.
 - 11.11 shows the command that applies the Pod again after step 31, which
   step 32 needs.
+- "How to use this guide" and 00.07 give the zsh setting that lets a reader
+  paste command blocks that hold comments.
 
 ### Changed
 - Self-tests: the answers are in fold-outs under their questions. In 24

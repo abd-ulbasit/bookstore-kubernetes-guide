@@ -111,6 +111,18 @@ git clone https://github.com/abd-ulbasit/bookstore-kubernetes-guide.git
 cd bookstore-kubernetes-guide/full-guide
 ```
 
+Many command blocks have comments. zsh, the shell of a new terminal on macOS,
+does not accept a comment that you type or paste: it passes the `#` to the
+command, and an apostrophe in the comment opens a quotation that swallows the
+lines after it. Turn comments on, for this terminal and for later ones:
+
+```sh
+setopt interactive_comments
+echo 'setopt interactive_comments' >> ~/.zshrc
+```
+
+bash accepts them as it is.
+
 Install kind. Part 00 ch.07 also installs kubectl with a checksum check:
 
 ```sh
