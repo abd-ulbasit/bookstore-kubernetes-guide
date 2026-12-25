@@ -275,7 +275,9 @@ bash examples/security-lab/labs/11-11.sh
 Commands are in `bash` blocks, and a line that starts with `$` is where the
 script printed a command. Each output block is copied from the lab transcript.
 A line `# ...` marks a line left out. A step that fails on purpose is labelled
-as a deliberate failure.
+as a deliberate failure. The blocks of the Parts below report what
+`labs/11-11.sh` ran, with its own helpers, variables and generated files, so
+read them and run the script rather than typing them.
 
 ### Lab header
 
@@ -1907,6 +1909,10 @@ lab-sentinel-7f3a91
 ```
 
 ### Part 6: which pattern leaves material in etcd
+
+This Part reports what `labs/11-11.sh` did in Steps 30 to 32. Its `etcd_row`
+and `until_ok` helpers and its `NEWPW` and `t0` variables are the script's,
+so the blocks are not meant to be typed.
 
 Most patterns in this chapter end in a Kubernetes Secret that the API server
 stores. Sealed Secrets also stores the SealedSecret, which holds ciphertext,
