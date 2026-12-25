@@ -1088,16 +1088,20 @@ signatures, or both. Neither was run here.
 
 ## Hands-on: the GKE root under terraform test, and a scanner
 
-Run [labs/10-11.sh][lab] to reproduce this. It downloads and verifies the
-tools, builds `tfbad`, `tfscan` and `private.tfvars`, keeps its own kubeconfig
-and checks the kubectl context. The commands below are an excerpt of what it
-ran, and several depend on files and variables that only the script creates
-(`tfbad`, `tfscan`, `private.tfvars`, `dl/gwapi.yaml`, `dl/cilium.tgz`, `$GW`
-and `mem.txt`). Copy them by hand only with `KUBECONFIG` exported before step
-8 (`export KUBECONFIG=$PWD/kubeconfig`), so that the `kind-p10-11-c` cluster
-that step 8 creates goes into that file and not into your default kubeconfig,
-and check that `kubectl config current-context` prints `kind-p10-11-c`. Several of the steps create
-cluster-scoped objects in whatever context is current.
+**Run it with its script.** The blocks below show what
+[labs/10-11.sh](../examples/security-lab/labs/10-11.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/10-11.sh`.
+It downloads and verifies the tools, builds `tfbad`, `tfscan` and
+`private.tfvars`, keeps its own kubeconfig and checks the kubectl context.
+The blocks are an excerpt of what it ran, and several depend on files and
+variables that only the script creates (`tfbad`, `tfscan`, `private.tfvars`,
+`dl/gwapi.yaml`, `dl/cilium.tgz`, `$GW` and `mem.txt`). If you copy one by
+hand, do it only with `KUBECONFIG` exported before step 8 (`export
+KUBECONFIG=$PWD/kubeconfig`), so that the `kind-p10-11-c` cluster that step 8
+creates goes into that file and not into your default kubeconfig, and check
+that `kubectl config current-context` prints `kind-p10-11-c`. Several of the
+steps create cluster-scoped objects in whatever context is current.
 
 Steps 2 to 7 are recorded on the GKE root as it was at commit `9fd08a7`, and
 the script reads that version from git history, not from your checkout. On a
@@ -1139,11 +1143,12 @@ The versions in this run:
   the Hubble CLI v1.20.6.
 - agnhost 2.56 and curl 8.22.0, both pinned by digest.
 
-Steps 7a to 7f come from a second script,
-[labs/10-11-scan-fix.sh][lab-fix], recorded on 2026-12-23 on a runner with no
-cluster ([run 51213035378][run-fix]). It uses the same Terraform and Trivy
-pins. After `labs/10-11.sh` was changed to read the old root from history, it
-was run again, and its output for steps 1 to 7 was identical to the committed
+Steps 7a to 7f come from a second script, [labs/10-11-scan-fix.sh][lab-fix]
+(run it with `bash full-guide/examples/security-lab/labs/10-11-scan-fix.sh`),
+recorded on 2026-12-23 on a runner with no cluster ([run
+51213035378][run-fix]). It uses the same Terraform and Trivy pins. After
+`labs/10-11.sh` was changed to read the old root from history, it was run
+again, and its output for steps 1 to 7 was identical to the committed
 transcript ([run 51210289620][run-again]).
 
 Steps 1 to 15 were recorded on a GitHub-hosted runner with 4 vCPU and about

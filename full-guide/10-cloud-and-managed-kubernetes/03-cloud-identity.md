@@ -471,6 +471,7 @@ cluster before Pods can use it ([ch.02](02-provisioning-and-iac.md) covers
 cluster creation).
 
 ```sh
+# RG and CLUSTER_NAME are the resource group and name of your cluster.
 ISSUER=$(az aks show -g $RG -n $CLUSTER_NAME --query oidcIssuerProfile.issuerUrl -o tsv)
 az identity create -g $RG -n bookstore-catalog
 CID=$(az identity show -g $RG -n bookstore-catalog --query clientId -o tsv)
@@ -653,6 +654,14 @@ GitHub Enterprise Server, and the IDs cannot be removed from the `repo`
 segment even with customised claims. The changelog says that "a new preview
 endpoint" shows the prefix under the new format, but it names no endpoint.
 
+**Run it with its script.** The blocks of this local test, and those of the
+cluster side in 2f, 2g and 2h, show what
+[labs/10-03-ci-federation.sh](../examples/security-lab/labs/10-03-ci-federation.sh)
+runs, so do not paste them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/10-03-ci-federation.sh`. It needs
+a kubectl context on a kind cluster, and it refuses to start if the namespace
+`p10-03-federation` exists.
+
 The lab tried two conditions on four made-up payloads. The payloads have
 the shape of GitHub's token and use the example names and IDs of GitHub's
 documentation: owner `octo-org` (123456) and repository `octo-repo`
@@ -736,7 +745,8 @@ Before a repository opts in, ask GitHub what it reports. Step 3 of the
 runner-side workflow in 2f makes this call with the job's own token. The
 workflow's log prints the `Authorization` header as `***`, so the transcript
 has it that way; the command below is the workflow's line with the variable
-in place:
+in place. To run it yourself, first set `GH_TOKEN` to a GitHub token and
+`GH_REPO` to your `owner/name`:
 
 ```sh
 curl -sS --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GH_REPO/actions/oidc/customization/sub" | jq -S .
@@ -1345,6 +1355,7 @@ hop limit to 1, so that the session-token response cannot cross the extra hop
 a Pod's network adds (cited in Further reading):
 
 ```sh
+# <instance-id> is the EC2 instance ID of the node, such as i-0abc.
 aws ec2 modify-instance-metadata-options --instance-id <instance-id> \
   --http-tokens required --http-put-response-hop-limit 1
 ```
@@ -1375,6 +1386,8 @@ credentials, and the node's instance identity token (cited). Check the mode of
 each node pool first:
 
 ```sh
+# <POOL-NAME> is a name from gcloud container node-pools list, and
+# <LOCATION> is the region or zone of the cluster.
 gcloud container node-pools describe <POOL-NAME> \
   --cluster $CLUSTER_NAME --location <LOCATION> \
   --format='yaml(config.workloadMetadataConfig)'

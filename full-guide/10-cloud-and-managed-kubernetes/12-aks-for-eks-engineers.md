@@ -786,6 +786,11 @@ never asks Azure, so the lab needs no Azure account. The steps below are
 copied from the recorded transcript of the lab script,
 [examples/security-lab/labs/10-12.sh](../examples/security-lab/labs/10-12.sh).
 
+**Run it with its script.** The blocks below show what
+[labs/10-12.sh](../examples/security-lab/labs/10-12.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/10-12.sh`.
+
 ### Lab header
 
 Tier A, cluster none. The transcript header line `Tier A: a kind cluster of 0

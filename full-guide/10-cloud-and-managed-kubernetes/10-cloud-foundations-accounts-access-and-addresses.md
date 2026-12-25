@@ -1328,6 +1328,12 @@ AWS documentation takes over. The lab is scripted, so you can run it yourself
 from [labs/10-10.sh][lab-script]. The output this section quotes is in
 [evidence/10-10.txt][lab-evidence].
 
+**Run it with its script.** The blocks below show what
+[labs/10-10.sh](../examples/security-lab/labs/10-10.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/10-10.sh`. It needs a local
+Docker engine.
+
 ### Lab header
 
 - **Tier A, no cluster.** The recording's header says "a kind cluster of 0
