@@ -27,6 +27,7 @@ point at.
 | [0011](0011-part-20-services.md) | Part 20, services behind the platform | Accepted |
 | [0012](0012-diagrams-drawn-when-the-site-is-built.md) | Diagrams drawn when the site is built | Accepted |
 | [0013](0013-search-menu-and-meanings.md) | Search in small pieces, seven tabs, and the glossary in the text | Accepted |
+| [0014](0014-a-short-view-of-a-chapter.md) | A short view of a chapter, made from the full one | Accepted |
 
 ## Format
 

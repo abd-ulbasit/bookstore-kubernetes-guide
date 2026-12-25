@@ -24,6 +24,12 @@ The [table of contents](contents.md) lists every chapter.
 - **Meanings.** A term with a dotted underline has its meaning in the
   [glossary](appendix/B-glossary.md). Point at it, tap it or move to it with
   the Tab key. Escape closes the meaning.
+- **Full or Essentials.** Under the title of most chapters are two buttons with
+  reading times. Full is the whole chapter and what you get until you choose.
+  Essentials closes the sections that a first reading can skip and shows the
+  first lines of long blocks. Nothing is removed: a closed title opens with a
+  click, and so does a link or a search result that leads into it. Your browser
+  keeps the choice for all chapters, and nothing about what you read is kept.
 
 ### How the hours are counted
 
