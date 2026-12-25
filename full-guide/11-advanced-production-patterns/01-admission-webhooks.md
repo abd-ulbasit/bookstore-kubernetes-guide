@@ -406,8 +406,8 @@ restricted-compliant: `runAsNonRoot`, UID 65532, `drop: ["ALL"]`, seccomp
 [ch.02](02-operator-development.md) covers the operator side in depth):
 
 ```sh
-# The cluster is there since step 1 and cert-manager since step 2. Load the operator image
-# (the four app images are not needed here: the webhook acts on any Pod).
+# The cluster is there since step 1 and cert-manager since step 2. The four app
+# images are not needed here: the webhook acts on any Pod.
 cd examples/bookstore/operator
 docker build -t bookstore/operator:dev .
 cd ../../..
