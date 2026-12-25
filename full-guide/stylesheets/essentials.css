@@ -1,0 +1,216 @@
+/* ============================================================================
+ * essentials.css: a chapter's short view, "Essentials" (tools/essentials).
+ *
+ * <html> gets es-js when a script runs on a page with the switch, es-short when
+ * the reader chose the short view, and es-ready when essentials.js has closed
+ * the sections. Without a script none of this is seen: the page is whole.
+ *
+ * Every colour is a --paper-* value of paper-theme.css.
+ * ============================================================================ */
+
+/* 1. Nothing extra without a script, or in the full view. -------------------- */
+
+.es-switch,
+.md-typeset .es-only,
+.md-typeset .es-more,
+.es-mark {
+  display: none;
+}
+.es-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 2. The switch. ------------------------------------------------------------- */
+
+.es-js .md-typeset .es-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin: .8rem 0 1rem;
+}
+.md-typeset .es-switch button {
+  flex: 1 1 0;
+  min-width: 7rem;
+  max-width: 13rem;
+  padding: .35rem .7rem;
+  color: var(--paper-text);
+  font: inherit;
+  font-size: .7rem;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  background-color: transparent;
+  border: .05rem solid var(--paper-line);
+  border-radius: .3rem;
+}
+.md-typeset .es-switch button:hover {
+  border-color: var(--paper-link);
+}
+.es-switch .es-name {
+  display: block;
+  font-weight: 700;
+}
+.es-switch .es-time {
+  display: block;
+  color: var(--paper-muted);
+}
+/* The chosen one. Keyed on <html>, so it is right before essentials.js runs. */
+html:not(.es-short) .md-typeset .es-switch [data-es-view="full"],
+html.es-short .md-typeset .es-switch [data-es-view="essentials"] {
+  background-color: var(--paper-tint);
+  border-color: var(--paper-link);
+  box-shadow: inset 0 0 0 .05rem var(--paper-link);
+}
+.es-short .md-typeset p.es-only {
+  display: block;
+}
+.md-typeset .es-line,
+.md-typeset .es-note,
+.md-typeset .es-selftest {
+  color: var(--paper-muted);
+  font-size: .7rem;
+}
+.md-typeset .es-line {
+  margin-top: -.4rem;
+}
+.md-typeset .es-note,
+.md-typeset .es-selftest {
+  padding-left: .6rem;
+  border-left: .1rem solid var(--paper-line);
+}
+
+/* 3. Closed sections. -------------------------------------------------------- */
+
+@media screen {
+  html.es-short:not(.es-ready) .es-body {
+    display: none;
+  }
+  .es-short .md-typeset .es-fold {
+    cursor: pointer;
+  }
+  .es-short .md-typeset .es-fold:not(.es-open) {
+    margin-top: 1em;
+    margin-bottom: .4em;
+    color: var(--paper-muted);
+    font-weight: 400;
+  }
+  /* What a click does, in a word. The button says it with aria-expanded. */
+  .es-short .md-typeset .es-fold::after {
+    content: "Show";
+    content: "Show" / "";
+    display: inline-block;
+    margin-left: .5rem;
+    padding: 0 .4rem;
+    color: var(--paper-link);
+    font-size: .6rem;
+    font-weight: 400;
+    letter-spacing: 0;
+    line-height: 1.7;
+    vertical-align: middle;
+    border: .05rem solid var(--paper-line);
+    border-radius: .25rem;
+  }
+  .es-short .md-typeset .es-fold.es-open::after {
+    content: "Hide";
+    content: "Hide" / "";
+  }
+  .es-short .md-typeset .es-fold:not(.es-open):hover::after {
+    border-color: var(--paper-link);
+  }
+}
+.md-typeset .es-toggle {
+  display: inline;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+/* In the menu's list of this page. Smaller and quieter, still readable. */
+.es-short .md-nav--secondary .md-nav__link.es-quiet {
+  color: var(--paper-muted);
+  font-size: .9em;
+  font-weight: 400;
+}
+
+/* 4. Links into a closed section. -------------------------------------------- */
+
+.es-short .md-typeset .es-mark {
+  display: inline;
+}
+.es-short .md-typeset a.es-seen .es-mark {
+  display: none;
+}
+.es-mark::after {
+  content: "+";
+  content: "+" / "";
+  margin-left: .1em;
+  font-size: .75em;
+  font-weight: 700;
+  vertical-align: super;
+  line-height: 0;
+}
+
+/* 5. Long blocks. ------------------------------------------------------------ */
+
+@media screen {
+  /* 1.4 is the line height of code; .772em is Material's padding above it. */
+  .es-short .md-typeset .es-long:not(.es-all) > pre > code {
+    max-height: calc(var(--es-lines) * 1.4em + .772em);
+    padding-bottom: 0;
+    overflow-y: hidden;
+  }
+  .es-short .md-typeset .es-long:not(.es-all) > .es-more {
+    display: block;
+    margin: -.6em 0 1em;
+    padding: .15rem .7rem;
+    color: var(--paper-link);
+    font: inherit;
+    font-size: .65rem;
+    cursor: pointer;
+    background-color: transparent;
+    border: .05rem solid var(--paper-line);
+    border-radius: .25rem;
+  }
+  .es-short .md-typeset .es-long:not(.es-all) > .es-more:hover {
+    border-color: var(--paper-link);
+  }
+}
+
+/* 6. Meanings (reader.css has the look of a marked term). -------------------- */
+
+.md-typeset a.es-meaning:not([href]) {
+  color: inherit;
+}
+
+/* 7. Paper. ------------------------------------------------------------------ */
+
+@media print {
+  .md-typeset .es-switch,
+  .es-js .md-typeset .es-switch,
+  .md-typeset .es-line,
+  .es-short .md-typeset p.es-line,
+  .es-short .md-typeset .es-mark {
+    display: none;
+  }
+  /* A closed section prints as its title. */
+  html.es-short .es-body[hidden],
+  html.es-short:not(.es-ready) .es-body {
+    display: none !important;
+  }
+  .es-short .md-typeset .es-fold:not(.es-open)::after {
+    content: " (in the full chapter)";
+    color: var(--paper-muted);
+    font-size: .7rem;
+    font-weight: 400;
+  }
+}

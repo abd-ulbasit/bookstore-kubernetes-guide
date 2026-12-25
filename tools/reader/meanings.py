@@ -13,6 +13,10 @@ What is marked, and what is not:
     When there are more, the ones that fewer chapters use come first, and the
     others wait for their next use further down.
 
+The short view of a chapter closes sections (tools/essentials). A term that is
+marked in a closed one is marked once more where it next stands in the text
+that stays. That second mark is plain text in the full view.
+
 Which words count as a use of a term: see `forms`.
 """
 
@@ -95,7 +99,9 @@ VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "met
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 SKIP_TAGS = HEADINGS | {"a", "button", "code", "details", "figure", "kbd", "label", "noscript", "pre", "samp",
                         "script", "style", "summary", "svg", "template", "th"}
-SKIP_CLASS = re.compile(r'\bclass="[^"]*\b(?:mermaid|admonition-title|md-annotation|footnote)\b')
+SKIP_CLASS = re.compile(r'\bclass="[^"]*\b(?:mermaid|admonition-title|md-annotation|footnote|es-added)\b')
+# A section that the short view closes, as tools/essentials/view.py writes it.
+CLOSED = re.compile(r'<div class="es-body".*?</div><!--es-->', re.S)
 INLINE = {"a", "abbr", "b", "code", "del", "em", "i", "mark", "s", "small", "span", "strong", "sub", "sup", "u"}
 SENTENCE_START = re.compile(r"""(?:^|[.!?:;|])["'(\s]*$""")
 # "the IAM Role", "a Transit Gateway"; but "The Service" is the Service.
@@ -124,6 +130,7 @@ class Use:
     end: int
     section: int
     entry: glossary.Entry
+    closed: bool = False       # in a section that the short view closes
 
 
 def initials(phrase: str) -> str:
@@ -228,6 +235,7 @@ def scan(html: str, path: str, book: Book) -> list[Use]:
     lower, own = html.lower(), explained(html, book)
     skip: list[str] = []                   # the open tags inside a skipped element
     section, quiet, cells = 0, 0, 0
+    closed = [found.span() for found in CLOSED.finditer(html)]
     before, heading = "", ""               # the paragraph so far; "2Title" in a heading
 
     def means(form: Form, said: str, end: int) -> bool:
@@ -259,7 +267,8 @@ def scan(html: str, path: str, book: Book) -> list[Use]:
                 continue
             if means(form, before + text[:word.start()], offset + end):
                 seen.add((section, form.entry))
-                uses.append(Use(offset + word.start(), offset + end, section, form.entry))
+                hidden = any(start <= offset < stop for start, stop in closed)
+                uses.append(Use(offset + word.start(), offset + end, section, form.entry, hidden))
         before = (before + text)[-2 * NEAR:]
 
     for token in TOKEN.finditer(html):
@@ -319,27 +328,45 @@ def choose(uses: list[Use], chapters_using: dict[glossary.Entry, int]) -> list[U
     return sorted(chosen, key=lambda use: use.start)
 
 
+def again(uses: list[Use], chosen: list[Use]) -> list[Use]:
+    """The marks that only the short view shows: each term whose mark is in a
+    closed section, at its first use in the text that stays, where the heading
+    there has room for one more."""
+    shown = collections.Counter(use.section for use in chosen if not use.closed)
+    lost = {use.entry for use in chosen if use.closed}
+    extra = []
+    for use in uses:
+        if use.entry in lost and not use.closed and shown[use.section] < PER_SECTION:
+            lost.remove(use.entry)
+            shown[use.section] += 1
+            extra.append(use)
+    return extra
+
+
 def short(definition: str) -> str:
     """A definition without its list of other places to read, "(Also see ...)"."""
     return re.sub(r"\s*\((?:Also|See also|Introduced|Read) .*\)\.?$", "", definition, flags=re.S)
 
 
-def mark(html: str, uses: list[Use], root: str, names: dict[str, str]) -> str:
+def mark(html: str, uses: list[Use], root: str, names: dict[str, str], extra: list[Use] = ()) -> str:
     """The page with its terms marked, and their definitions after the text.
 
     `root` leads from the page to the site's root; `names` gives the title of a
-    page by its source path.
+    page by its source path. `extra` are the marks of `again`: essentials.js
+    makes each a link while the short view is shown.
     """
     if not uses:
         return html
     book = root + glossary.page_url(glossary.SOURCE)
     out, last, definitions = [], 0, []
-    for use in uses:
+    for use in sorted([*uses, *extra], key=lambda use: use.start):
         entry, name = use.entry, "meaning-" + use.entry.anchor[5:]
-        out += [html[last:use.start],
-                f'<a class="meaning" href="{book}#{entry.anchor}" aria-describedby="{name}">',
-                html[use.start:use.end], "</a>"]
+        opening = (f'<a class="es-meaning" data-href="{book}#{entry.anchor}" data-card="{name}">' if use in extra else
+                   f'<a class="meaning" href="{book}#{entry.anchor}" aria-describedby="{name}">')
+        out += [html[last:use.start], opening, html[use.start:use.end], "</a>"]
         last = use.end
+        if use in extra:
+            continue                                  # its card is there already
         places: dict[str, str] = {}
         for path, anchor in entry.covered:
             places.setdefault(path, anchor)
