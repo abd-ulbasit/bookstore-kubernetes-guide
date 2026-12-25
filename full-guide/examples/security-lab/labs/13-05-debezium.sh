@@ -6,8 +6,14 @@
 # It creates containers named p13-05-*, a volume p13-05-data and an internal
 # network p13-05-net (no route out, no published port), and removes them all on
 # exit. Nothing reaches a cloud. It needs docker, openssl, about 3 GB of disk and
-# 2.5 GiB of memory. All images are pinned by digest. One broker and no TLS are
-# for this lab only.
+# 2.5 GiB of memory. One broker and no TLS are for this lab only.
+#
+# Kafka and PostgreSQL are pinned by digest. The Connect image is named by its
+# tag, against the guide's rule, because quay.io does not keep its digests: the
+# tag 3.8.0.Final is rebuilt every night and each older digest expires. A pin
+# made one day answered 404 the next. The run prints the digest it pulled, so
+# the transcript says which bytes ran. Tag history:
+# https://quay.io/api/v1/repository/debezium/connect/tag/?specificTag=3.8.0.Final&onlyActiveTags=false
 #
 # What it shows:
 #   1  Kafka Connect with the PostgreSQL connector, and a role that may replicate
@@ -24,7 +30,7 @@ fail() { echo "FAILED: $1" >&2; exit 1; }
 # apache/kafka:4.4.0, postgres:16.16-alpine, debezium/connect:3.8.0.Final (quay.io)
 KAFKA=apache/kafka@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
 PG=postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
-CONNECT=quay.io/debezium/connect@sha256:c8b66df3143a57f59c4f4a9b6b00e0428fda348e56c03dcd5c8a8fe2ef8d00d8
+CONNECT=quay.io/debezium/connect:3.8.0.Final   # a tag on purpose: see the header
 NET=p13-05-net VOL=p13-05-data BROKER=p13-05-kafka DB=p13-05-db CON=p13-05-connect
 
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
@@ -122,6 +128,9 @@ CREATE PUBLICATION books_pub FOR TABLE books;
 CREATE PUBLICATION outbox_asis FOR TABLE bookstore_platform.outbox;
 CREATE PUBLICATION outbox_named FOR TABLE bookstore_platform.outbox;
 SQL
+run <<'CMD'
+docker image inspect --format '{{join .RepoDigests "\n"}}' "$CONNECT"
+CMD
 run <<'CMD'
 rest http://localhost:8083/connector-plugins | tr '}' '\n' | grep -o 'postgresql.PostgresConnector[^}]*'
 sql -At -c "SELECT rolname || ' superuser=' || rolsuper || ' replication=' || rolreplication FROM pg_roles WHERE rolname = 'debezium'" -c "SHOW wal_level"
