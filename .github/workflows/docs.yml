@@ -94,7 +94,7 @@ jobs:
       - name: Install the search indexer
         run: make site-search
       - run: mkdocs build --strict
-      # 152 questions with the chapter a reader should get, asked of the index
+      # 157 questions with the chapter a reader should get, asked of the index
       # that was just built, and the site in the runner's own Chrome.
       - name: Search, menu, start page and meanings on the built site
         run: make reader-test-site

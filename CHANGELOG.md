@@ -25,6 +25,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with a dashed box where an arrow comes from another Part.
 - A card of the start page shows one figure for its hours. The longer figure
   stands under the cards and in "How to use this guide".
+- An enlarged drawing is no longer made bigger than the window holds, and
+  "Whole drawing" shows one that is larger than the window.
+- Printing leaves out the copy buttons of code blocks.
+- The "not found" page links the start page and the table of contents.
 - The site's name has a colon where it had a dash, like the start page.
 - The capstone moves from Kueue 0.17.0 to 0.21.2 and from
   `kueue.x-k8s.io/v1beta1` to `v1beta2` (`cohort` is now `cohortName`).
@@ -92,7 +96,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   [the Bookstore](full-guide/the-bookstore.md) and
   [how to use this guide](full-guide/how-to-use.md). Old links into the page
   still work.
-- `tools/reader`: 152 search questions with the chapter each should lead to, and
+- `tools/reader`: 157 search questions with the chapter each should lead to, and
   tests of the search, the menu, the start page and the meanings, which CI runs
   on the built site (`make reader-test`, `make reader-test-site`). See
   [ADR 0013](docs/adr/0013-search-menu-and-meanings.md).
@@ -1095,12 +1099,6 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The menu has seven tabs instead of one per Part, with the Parts' names instead
   of their folders' names, and the left column shows the Parts of the open tab.
   No address changed.
-- Diagrams are drawn by one pinned Mermaid that the site serves itself, 11.17.2
-  from `.github/scripts/package-lock.json`, the copy CI validates them with.
-  Until now Material fetched an unpinned `mermaid@11` from unpkg while CI
-  validated with 10.9.8 (ADR 0003, update of 2026-12-25). Labels keep their
-  line breaks again, and the branch titles, lifelines and arrowheads of
-  sequence diagrams follow the theme in light and dark.
 - The guide's address is <https://k8s-guide.basit.engineer/>. The old GitHub
   Pages address redirects there. `site_url` and the documents that name the
   address follow, which mends the sitemap and the styling of the "not found"
@@ -1418,8 +1416,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Appendix B: four definitions. An EndpointSlice lists the endpoints that are not
   ready, too (02.07), so a failing readiness probe marks an endpoint instead of
   removing it (06.05). OIDC identifies workloads to a cloud and not only people
-  to the API server (10.03). Beta API versions are off by default unless they
-  came before v1.22 (19.07).
+  to the API server (10.03). A beta API that is new since Kubernetes 1.24 is off
+  by default (19.07).
 - Chapters 00.04, 11.08, 11.09 and the glossary: from 1.38 the API server
   answers consistent single reads from its watch cache by default
   (`ConsistentGetFromCache`, Beta), except for resources encrypted at rest. The
