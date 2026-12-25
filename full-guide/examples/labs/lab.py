@@ -166,6 +166,16 @@ class Lab:
         return self.options.get("cluster", "bookstore")
 
     @property
+    def config(self) -> str:
+        return self.options.get("kind-config", KIND_CONFIG)
+
+    @property
+    def nodes(self) -> int:
+        """How many nodes the lab's kind config makes. Labs that differ here cannot share a cluster."""
+        text = self.yaml(self.config) if self.config in self.files else (GUIDE / self.config).read_text(encoding="utf-8")
+        return len(re.findall(r"^[ \t]*-[ \t]*\{?[ \t]*role:", text, re.M)) or 1
+
+    @property
     def images(self) -> list[str]:
         return self.options.get("images", "").split()
 
@@ -463,6 +473,8 @@ def start(chapter_id: str) -> int:
     progress = Progress(f"lab-start-{lab.id}")
 
     fresh = lab.cluster not in kind_clusters()
+    if not fresh and not lab.options.get("fresh"):
+        same_size(lab)
     if not fresh and lab.options.get("fresh"):
         with only(lab.cluster) as env:
             guard(lab.cluster, env, {load(i).cluster for i in lab_ids()})
@@ -474,7 +486,7 @@ def start(chapter_id: str) -> int:
             fresh = True
     if fresh:
         before, _ = current_context()
-        config = lab.options.get("kind-config", KIND_CONFIG)
+        config = lab.config
         with tempfile.TemporaryDirectory(prefix="lab-") as folder:
             if config in lab.files:  # the chapter prints its own cluster
                 Path(folder, config).write_text(lab.yaml(config), encoding="utf-8")
@@ -521,6 +533,16 @@ def start(chapter_id: str) -> int:
     return 0
 
 
+def same_size(lab: Lab) -> None:
+    """Refuse a cluster of another size: the lab's steps would not work on it, and only the reader may delete it."""
+    result = run(["kind", "get", "nodes", "--name", lab.cluster])
+    have, want = len(result.stdout.split()), lab.nodes
+    if result.returncode or have != want:
+        raise Stop(f"The kind cluster {lab.cluster} has {have} node(s), and chapter {lab.id} needs {want}. "
+                   "Nothing was changed.\nTo replace it, which removes everything in it: "
+                   f"kind delete cluster --name {lab.cluster}\nThen run: make lab-start CH={lab.id}")
+
+
 def in_use(env: dict) -> list[str]:
     """The namespaces that a new kind cluster does not have."""
     names = run(["kubectl", "get", "namespaces", "-o", "name"], env=env).stdout.split()
@@ -531,12 +553,15 @@ def in_use(env: dict) -> list[str]:
 def to_remove(lab: Lab, chain: list[Lab], everyone: list[Lab]) -> list[tuple[Lab, Step]]:
     """What a start removes from a cluster that has been used, the last lab first.
 
+    Only labs whose kind config has as many nodes count: no other lab can have
+    run on this cluster, and its `undo` could remove what this one builds on.
+
     Every lab on the cluster loses what only that lab needs (`clean`), also the
     ones before this one: the Ingress of 02.04 must not be there in 02.05. The
     labs before this one keep the rest, and all others lose that too (`undo`).
     """
     kept = {member.id for member in chain if member.id != lab.id}
-    return [(other, step) for other in reversed(everyone) if other.cluster == lab.cluster
+    return [(other, step) for other in reversed(everyone) if (other.cluster, other.nodes) == (lab.cluster, lab.nodes)
             for part in (("clean",) if other.id in kept else ("clean", "undo"))
             for step in compile_steps(other, other.steps.get(part, ""))]
 

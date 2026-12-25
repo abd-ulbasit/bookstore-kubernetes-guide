@@ -228,6 +228,31 @@ class StartingAgain(unittest.TestCase):
         self.assertEqual({line.split()[0] for line in self.removed("02.07")} - {"02.07"}, set())
 
 
+class AClusterOfAnotherSize(WithFolder):
+    THREE = LAB + "kind-config = examples/security-lab/kind/cluster-three-node.yaml\n"
+
+    def test_the_nodes_of_a_config_are_counted(self):
+        self.assertEqual(self.lab(LAB).nodes, 1)
+        self.assertEqual(self.lab(self.THREE).nodes, 3)
+
+    def test_it_is_refused_and_nothing_is_deleted(self):
+        one = self.lab(self.THREE)
+        answer = subprocess.CompletedProcess([], 0, "bookstore-control-plane\n", "")
+        with mock.patch.object(lab, "run", return_value=answer) as run:
+            self.assertStops("has 1 node.*needs 3(.|\n)*kind delete cluster --name bookstore", lab.same_size, one)
+        run.assert_called_once_with(["kind", "get", "nodes", "--name", "bookstore"])
+
+    def test_the_right_size_passes(self):
+        answer = subprocess.CompletedProcess([], 0, "a\nb\nc\n", "")
+        with mock.patch.object(lab, "run", return_value=answer):
+            lab.same_size(self.lab(self.THREE))
+
+    def test_a_lab_of_another_size_is_not_undone(self):
+        small, large = self.lab(LAB + "[steps]\nundo = kubectl delete pod one\n", "02.01"), self.lab(self.THREE)
+        self.assertEqual(lab.to_remove(large, [large], [small, large]), [])
+        self.assertEqual([other.id for other, _ in lab.to_remove(small, [small], [small, large])], ["02.01"])
+
+
 class TheProofComparesTheCluster(unittest.TestCase):
     def test_only_objects_that_someone_applied_count(self):
         self.assertEqual(lab_proof.rows("""
