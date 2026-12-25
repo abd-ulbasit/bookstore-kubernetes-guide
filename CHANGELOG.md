@@ -176,8 +176,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rollout, and its copy command names a container and a copy. 08.05 waits for
   the failover instead of watching without end. 09.01 lists metrics-server among
   the components, gives Kyverno's install and the two edits of the prod overlay
-  as commands, names four files to save and waits for KEDA and the policy
-  reports.
+  as commands, names four files to save and waits for Prometheus, KEDA and the
+  policy reports.
 
 ### Added
 - `make lab-start CH=02.03` brings a local kind cluster to the first step of a
