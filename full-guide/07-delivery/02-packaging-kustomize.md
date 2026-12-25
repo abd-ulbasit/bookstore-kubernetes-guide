@@ -853,8 +853,8 @@ autoscaling against `catalog-stable` in the overlay if you want it.
 
 **Check your work.** From the repository root, `make lab-check CH=07.02` tells
 you which points of this lab are done and which are not yet. It reads steps 2
-and 4, so run it before the clean-up below. The other steps change only scratch
-files and leave nothing in the cluster to read.
+and 4. Run it before the KEDA install of step 9, which adds the autoscaler that
+step 2 does not have, and before the clean-up below.
 
 Clean up the throwaway namespace and the scratch copies first:
 
