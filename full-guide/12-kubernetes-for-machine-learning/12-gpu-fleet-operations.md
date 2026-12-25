@@ -3020,8 +3020,6 @@ Checklist, for the GPU health section of a platform's runbook:
 
 ## Test your understanding
 
-<a id="answers"></a>
-
 1. Why does NPD run in a namespace labelled `privileged` when the stub
    exporter and the trainer do not, and what does its registry entry hold?
 
@@ -3156,6 +3154,10 @@ Checklist, for the GPU health section of a platform's runbook:
     cannot narrow `patch` to the taints field. That is a limit of the stand-in.
 
     </details>
+
+### Answers
+
+Each answer is in the fold-out under its question.
 
 ## Further reading
 

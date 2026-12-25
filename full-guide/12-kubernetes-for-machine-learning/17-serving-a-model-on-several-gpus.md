@@ -2350,8 +2350,6 @@ Checklist before a multi-GPU replica is applied:
 
 ## Test your understanding
 
-<a id="answers"></a>
-
 1. A 70B model in BF16 on 80 GiB cards. Which tensor-parallel degrees serve it
    at `--max-model-len 8192`, and why not 3?
 
@@ -2448,6 +2446,10 @@ Checklist before a multi-GPU replica is applied:
     this lab.
 
     </details>
+
+### Answers
+
+Each answer is in the fold-out under its question.
 
 ## Further reading
 

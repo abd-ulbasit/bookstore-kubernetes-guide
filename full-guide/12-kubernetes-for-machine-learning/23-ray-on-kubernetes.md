@@ -2777,8 +2777,6 @@ recorded RayService of step 10 has none. Step 9 ran it on a RayJob's cluster.
 
 ## Test your understanding
 
-<a id="answers"></a>
-
 1. The ClusterQueue of the lab holds 1700m of CPU, and the Workload of a
    third worker reports "400m more needed". Add up what the cluster reserves,
    and say why the autoscaler sidecar and the submitter count against quota.
@@ -2911,6 +2909,10 @@ recorded RayService of step 10 has none. Step 9 ran it on a RayJob's cluster.
     namespace.
 
     </details>
+
+### Answers
+
+Each answer is in the fold-out under its question.
 
 ## Further reading
 
