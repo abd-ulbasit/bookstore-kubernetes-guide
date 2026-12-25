@@ -186,6 +186,23 @@ html.es-short .md-typeset .es-switch [data-es-view="essentials"] {
   }
 }
 
+/* On a phone the word stands under its title, at the left, for every title,
+   and the button of a full-width block keeps off the edge. */
+@media screen and (max-width: 44.984375em) {
+  .es-short .md-typeset .es-fold::after {
+    display: block;
+    width: fit-content;
+    margin: .15rem 0 0;
+  }
+  /* The permalink, unseen until touched, must not take a line of its own. */
+  .es-short .md-typeset .es-fold .headerlink {
+    position: absolute;
+  }
+  .es-short .md-content__inner > .es-long:not(.es-all) > .es-more {
+    margin-left: .8rem;
+  }
+}
+
 /* 6. Meanings (reader.css has the look of a marked term). -------------------- */
 
 .md-typeset a.es-meaning:not([href]) {
