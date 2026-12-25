@@ -362,8 +362,12 @@ Burstable
 137
 ```
 
-The quota counts both Pods while `memhog` is still there. It holds 1550m of
-`requests.cpu`: 1500m for `cpu-fill` and 50m for `memhog`.
+A quota counts only Pods that have not ended, as the
+[resource quota](https://kubernetes.io/docs/concepts/policy/resource-quotas/)
+docs say. `memhog` has failed, so the quota drops it soon after the kill. The
+run below read the quota before that. It counts both Pods and holds 1550m of
+`requests.cpu`: 1500m for `cpu-fill` and 50m for `memhog`. A later read shows
+one Pod and 1500m.
 
 <!-- gate: output -->
 ```text
@@ -454,8 +458,9 @@ The first Pod fails the `LimitRange`: its memory limit is above the 1Gi `max`,
 and the message says `maximum memory usage per Container is 1Gi, but limit is
 1536Mi`. That refusal does not depend on quota room, because the check is per
 container. The second Pod fits the `LimitRange` on its own. It fails the quota
-because `cpu-fill` and `memhog` already hold 1550m of the namespace's 2 cores,
-and the message names the quota, the amount requested and the amount in use.
+because `cpu-fill` alone holds 1500m of the namespace's 2 cores, so 800m more
+does not fit. The `used` figure above, 1550m, still counts `memhog`. Once the
+quota has dropped it, the message says 1500m. The message names the quota, the amount requested and the amount in use.
 
 Clean up the two Pods. The quota and the limits stay, and the rest of the guide
 runs under them.
