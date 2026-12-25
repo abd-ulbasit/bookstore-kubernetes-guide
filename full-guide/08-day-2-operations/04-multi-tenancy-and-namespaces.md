@@ -218,6 +218,10 @@ The output blocks in this section were captured on a lab cluster with a
 different name, and its namespaces carried a lab prefix. So no block shows a
 namespace name. The commands print the names you will use.
 
+**Start here directly.** From the repository root, `make lab-start CH=08.04`
+brings a local kind cluster to step 1, with step 0 done
+([how it works](../examples/labs/README.md)). It covers steps 1 to 3.
+
 ### 0. Prerequisites: fresh cluster + images + the Bookstore (self-bootstrapping)
 
 ```sh
@@ -227,7 +231,9 @@ cd examples/bookstore/app
 for s in catalog orders payments-worker storefront; do docker build -t bookstore/$s:dev ./$s; done
 cd ../../..
 for s in catalog orders payments-worker storefront; do kind load docker-image bookstore/$s:dev --name bookstore; done
+```
 
+```sh
 kubectl apply -f examples/bookstore/raw-manifests/00-namespace.yaml
 kubectl apply -f examples/bookstore/raw-manifests/05-serviceaccounts-rbac.yaml
 kubectl apply -f examples/bookstore/raw-manifests/15-catalog-config.yaml
@@ -626,6 +632,12 @@ kubectl get nodes
 #   insufficient: add node isolation (taints/pools, Part 04 ch.02), a virtual
 #   control plane (vCluster), or SEPARATE CLUSTERS. See How it works.
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=08.04` tells
+you which points of this lab are done and which are not yet. It covers steps 1
+to 3, as far as they leave something in the cluster: the tenant, the Pod that
+fills its quota, and who can reach that Pod. It does not repeat the `auth
+can-i` questions. Run it before the clean-up, which follows step 7.
 
 ### 4. How envs differ from tenants (the structural point, made concrete)
 
