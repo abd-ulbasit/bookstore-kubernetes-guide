@@ -564,6 +564,7 @@ first denied call is deliberate: it shows the check working.
 
 ```sh
 kubectl port-forward -n bookstore-ml svc/recommender 18080:8080 &
+sleep 3
 TOKEN=$(kubectl get secret recommender-caller-token -n bookstore-ml \
   -o jsonpath='{.data.token}' | base64 -d)
 
@@ -2608,6 +2609,7 @@ kubectl apply -f examples/bookstore/ml/serve/pickle-check.yaml
 
 # Call the endpoint: probes open, everything else with the token
 kubectl port-forward -n bookstore-ml svc/recommender 18080:8080 &
+sleep 3
 TOKEN=$(kubectl get secret recommender-caller-token -n bookstore-ml \
   -o jsonpath='{.data.token}' | base64 -d)
 curl -s -H "Authorization: Bearer $TOKEN" \
