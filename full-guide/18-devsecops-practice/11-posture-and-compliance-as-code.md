@@ -195,7 +195,7 @@ runbook, see [14.17][x1] and
 
 **Run it with its script.** The blocks below show what
 [labs/18-11.sh](../examples/security-lab/labs/18-11.sh) runs, so do not paste
-them one by one.
+them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/18-11.sh`.
 It needs Linux on amd64 and a `kind-` context on a cluster you own. Steps 33a

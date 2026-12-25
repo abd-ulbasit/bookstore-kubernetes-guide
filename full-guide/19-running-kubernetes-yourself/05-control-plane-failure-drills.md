@@ -587,7 +587,7 @@ in mind. [Chapter 05.06][ch0506] covers the risk.
 
 **Run it with its script.** The blocks below show what
 [labs/19-05.sh](../examples/security-lab/labs/19-05.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 This part breaks a control plane on purpose and repairs it. The lab builds a
 kind cluster of its own, so it touches no cluster you already have. Each fault

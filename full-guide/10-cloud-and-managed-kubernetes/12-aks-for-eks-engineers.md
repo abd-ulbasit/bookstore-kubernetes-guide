@@ -788,7 +788,7 @@ copied from the recorded transcript of the lab script,
 
 **Run it with its script.** The blocks below show what
 [labs/10-12.sh](../examples/security-lab/labs/10-12.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-12.sh`.
 
 ### Lab header

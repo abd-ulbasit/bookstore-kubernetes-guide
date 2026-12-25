@@ -287,7 +287,7 @@ say which versions may sit together are the same as the manual upgrade in
 
 **Run it with its script.** The blocks below show what
 [labs/19-08.sh](../examples/security-lab/labs/19-08.sh) runs, so do not paste
-them one by one.
+them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/19-08.sh`.
 

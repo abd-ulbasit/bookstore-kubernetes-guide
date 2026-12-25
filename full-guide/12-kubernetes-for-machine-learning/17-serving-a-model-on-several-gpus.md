@@ -1166,7 +1166,7 @@ section.
 **Run it with its script.** The blocks below show what
 [labs/12-17.sh](../examples/security-lab/labs/12-17.sh) runs for Parts A and
 B, and [labs/12-17-vllm.sh](../examples/security-lab/labs/12-17-vllm.sh) for
-Part C, so do not paste them one by one. From the root of the repository:
+Part C, so do not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/12-17.sh`, and for Part C
 `bash full-guide/examples/security-lab/labs/12-17-vllm.sh`.
 

@@ -889,7 +889,7 @@ kind delete cluster --name bookstore-east
 
 **Run it with its script.** The blocks of sections 6 to 8 show what
 [labs/11-06-clustermesh.sh](../examples/security-lab/labs/11-06-clustermesh.sh)
-runs, so do not paste them one by one. From the root of the repository:
+runs, so do not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/11-06-clustermesh.sh`. It needs a
 Linux host with a local Docker engine, and it makes and deletes its own
 clusters.
@@ -937,8 +937,8 @@ kind nodes are containers on one Docker network, which gives the node-to-node
 reachability.
 
 The commands below use `A` and `B` for the two kube contexts, `CA` and `CB`
-for the two cluster names and `NS` for the namespace. The script sets them, and
-you set them to follow along:
+for the two cluster names and `NS` for the namespace. The script sets them;
+this is what they hold:
 
 ```bash
 CA=p11-06-a CB=p11-06-b A=kind-$CA B=kind-$CB NS=p11-06-app
@@ -1767,7 +1767,7 @@ does not measure it.
 
 **Run it with its script.** The blocks of section 10 show what
 [labs/11-06-cells.sh](../examples/security-lab/labs/11-06-cells.sh) runs, so
-do not paste them one by one. From the root of the repository:
+do not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/11-06-cells.sh`. It needs a Linux
 host with a local Docker engine, and it makes and deletes its own clusters.
 

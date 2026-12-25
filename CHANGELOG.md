@@ -20,6 +20,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ServiceAccount and more: the chapter now says to treat it as cluster-admin.
 
 ### Added
+- A lab that a script runs now says so, "Run it with its script.", before the
+  blocks it quotes, and "How to use" explains the two kinds of lab. A unit test
+  asks for the sentence where a chapter calls a function that only its lab
+  script defines (Parts 07 to 09, 16 and 17 are not covered).
+- Typed labs say what a reader fills in: placeholders, variables and file
+  names that were missing in Parts 05, 10 to 15 and appendix C.
 - A weekly job asks the registries whether every digest written as a full
   image reference still answers. Pins split across chart values, `--set` flags
   or a `digest:` field are not asked.
@@ -70,6 +76,14 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The lab was recorded again and the chapter's figures follow.
 
 ### Fixed
+- Typed steps that failed or could not be followed: 11.02 ran no envtest
+  specs with a relative `--bin-dir`; 11.07 used the Chaos Mesh chart before
+  adding its repository; 12.04 loaded an image into the wrong kind cluster;
+  12.06 and 12.07 never built the serving image; 13.05 deleted a key file it
+  read later; 13.06 wrote Secrets before their namespace and patched a
+  Deployment before it existed; 13.07 sent a URL that curl rejects.
+- 05.07 removes Gatekeeper with `xargs -r`, and the 05.06 lab script now
+  deletes its node-proxy ClusterRole as well as the binding.
 - Self-test answers render on the site. Code, bold, links and lists showed as
   Markdown source in more than half of the fold-outs, and placeholders such as
   `<pod>` were read as HTML and disappeared. Question numbers that started

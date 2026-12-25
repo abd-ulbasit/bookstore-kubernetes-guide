@@ -548,7 +548,7 @@ as Terraform roots and measures them.
 
 **Run it with its script.** The blocks of section 2a show what
 [labs/10-02-scale.sh](../examples/security-lab/labs/10-02-scale.sh) runs, so
-do not paste them one by one. From the root of the repository:
+do not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-02-scale.sh`.
 
 #### Lab header

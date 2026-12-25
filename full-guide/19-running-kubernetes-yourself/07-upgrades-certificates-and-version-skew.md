@@ -237,7 +237,7 @@ after a manual renewal unless you can confirm the new serial.
 
 **Run it with its script.** The blocks below show what
 [labs/19-07.sh](../examples/security-lab/labs/19-07.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 This section runs the upgrade on a kind cluster of one control plane node and
 one worker. Both start at v1.36.4, and the control plane moves to v1.37.4.

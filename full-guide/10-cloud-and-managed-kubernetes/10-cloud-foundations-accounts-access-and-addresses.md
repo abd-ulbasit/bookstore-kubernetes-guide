@@ -1330,7 +1330,7 @@ from [labs/10-10.sh][lab-script]. The output this section quotes is in
 
 **Run it with its script.** The blocks below show what
 [labs/10-10.sh](../examples/security-lab/labs/10-10.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-10.sh`. It needs a local
 Docker engine.
 

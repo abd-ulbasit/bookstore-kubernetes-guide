@@ -657,7 +657,7 @@ endpoint" shows the prefix under the new format, but it names no endpoint.
 **Run it with its script.** The blocks of this local test, and those of the
 cluster side in 2f, 2g and 2h, show what
 [labs/10-03-ci-federation.sh](../examples/security-lab/labs/10-03-ci-federation.sh)
-runs, so do not paste them one by one. From the root of the repository:
+runs, so do not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-03-ci-federation.sh`. It needs
 a kubectl context on a kind cluster, and it refuses to start if the namespace
 `p10-03-federation` exists.

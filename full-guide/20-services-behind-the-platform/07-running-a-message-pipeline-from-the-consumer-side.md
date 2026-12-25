@@ -136,6 +136,10 @@ The slow-batch loop. No step in it crashes a process.
 
 ## Hands-on: one consumer, the ways it falls behind and fails
 
+**Run it with its script.** The blocks below show what
+[labs/20-07.sh](../examples/security-lab/labs/20-07.sh) runs, so do not paste
+them as they stand.
+
 The consumer is a Go module in [`examples/services/consumer/`][src]. The lab is
 one script, [`20-07.sh`][script]. From the repository root:
 
@@ -154,8 +158,8 @@ ACLs.
 
 The command blocks below are what the script prints as it runs them. Names
 such as `client`, `consume`, `val`, `sql`, `kt`, `logs`, `drain` and
-`takeover` are shell functions defined in the script, so read them there; the
-blocks are not for pasting into your own shell. `client lag` and
+`takeover` are shell functions defined in the script, so read them there.
+`client lag` and
 `client replay` are subcommands of the program. The output blocks come from the
 [recorded transcript][transcript] of one [run][run] on a GitHub-hosted runner
 with 4 vCPU and about 16 GiB of memory. A line `# ...` marks lines left out.

@@ -701,7 +701,7 @@ Four decisions shape this section.
 
 **Run it with its script.** The blocks below show what
 [labs/12-03-submit.sh](../examples/security-lab/labs/12-03-submit.sh) runs, so
-do not paste them one by one. From the root of the repository:
+do not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/12-03-submit.sh`.
 
 What ran: transcript steps 8a to 8m, on one GitHub-hosted runner, as

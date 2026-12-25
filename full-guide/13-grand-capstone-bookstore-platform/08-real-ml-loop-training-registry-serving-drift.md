@@ -434,7 +434,8 @@ kubectl -n bookstore-platform-ml patch inferenceservice recommender --type merge
 edge's certificate against that CA; it does not skip the check with `-k`.
 The tenant token stays out of the argument list: it goes in a 0600 curl
 config file. `JWT` is the tenant token: set it with `JWT="$TOKEN"` after
-[13.04 step 3](04-real-auth-keycloak-irsa-istio-jwt.md).
+[13.04 step 3](04-real-auth-keycloak-irsa-istio-jwt.md). The token lasts 900
+seconds, so run that step again if it is older.
 
 ```sh
 JWT_AUTH="$(mktemp)"

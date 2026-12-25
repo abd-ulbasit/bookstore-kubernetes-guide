@@ -335,7 +335,7 @@ curl -s --cacert edge-ca.crt -o /dev/null -w "%{http_code}\n" https://localhost:
 # 200
 
 # 5b — SQL injection (403, rule 942100)
-curl -s --cacert edge-ca.crt -o /dev/null -w "%{http_code}\n" "https://localhost:8443/api/v2/search?q=1' OR '1'='1"
+curl -s --cacert edge-ca.crt -o /dev/null -w "%{http_code}\n" "https://localhost:8443/api/v2/search?q=1%27%20OR%20%271%27%3D%271"
 # 403
 
 # 5c — XSS (403, rule 941100)
@@ -363,7 +363,8 @@ kubectl -n bookstore-platform logs -l gateway.networking.k8s.io/gateway-name=boo
 ### 6. Test per-tenant rate limit
 
 ```sh
-# The token of ch.13.04 step 3. Run that step again if TOKEN is gone.
+# The token of ch.13.04 step 3. It lasts 900 seconds: run that step again
+# if TOKEN is gone or more than 15 minutes old.
 JWT="$TOKEN"
 
 # Hammer the API: 105 requests in <10s. The local rate limiter is
@@ -433,8 +434,9 @@ Pod. `$GW` is the gateway Service address, `$R1` and `$R2` are the
 addresses of the two replica Pods, and `$PORT` is the port a replica
 listens on.
 
-**Run it.** The script runs every step of the lab, and what follows is
-commentary on its output. Use a fresh kind cluster, not the one from steps 1
+**Run it with its script.** The script runs every step of the lab, and what
+follows shows what it runs and prints, so do not paste those blocks as they
+stand. Use a fresh kind cluster, not the one from steps 1
 to 7: step 1 of this chapter installs the Gateway API CRDs, and the script
 refuses to start when any exist. Make the cluster from the
 restricted-default configuration of
@@ -1254,7 +1256,7 @@ kubectl -n bookstore-platform get wasmplugin,envoyfilter
 
 # Test (port-forward)
 kubectl -n bookstore-platform port-forward svc/bookstore-platform-edge-istio 8443:443 >/dev/null 2>&1 &
-curl -s --cacert edge-ca.crt "https://localhost:8443/api/v2/search?q=1' OR '1'='1"   # 403 from WAF
+curl -s --cacert edge-ca.crt "https://localhost:8443/api/v2/search?q=1%27%20OR%20%271%27%3D%271"   # 403 from WAF
 ```
 
 Minimal fragments (the full files are in `edge/`):

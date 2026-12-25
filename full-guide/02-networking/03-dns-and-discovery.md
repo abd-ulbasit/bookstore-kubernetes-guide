@@ -445,7 +445,7 @@ The Bookstore namespace and its Services stay, because later chapters use them.
 
 **Run it with its script.** The blocks below show what
 [labs/02-03-coredns.sh](../examples/security-lab/labs/02-03-coredns.sh) runs,
-so do not paste them one by one.
+so do not paste them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/02-03-coredns.sh`.
 It needs a `kind-` context on a cluster you own.

@@ -262,7 +262,9 @@ INSPECT:
 ## Hands-on with the Bookstore Platform
 
 **Placeholders.** `<REGISTRY>` below is the host name of your own container
-registry.
+registry, `<REPO>` or `<IMAGE>` the repository in it and `<TAG>` your tag.
+`<INDEX-DIGEST>` is the digest of the multi-arch index, which
+`imagetools inspect` prints, and `<NAME>` is your Deployment.
 
 ### 0. Prerequisites
 

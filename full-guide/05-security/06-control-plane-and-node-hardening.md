@@ -134,6 +134,9 @@ patching and hardening, and this chapter does not teach either as a lab:
 > shares that machine's kernel. The probes run from a Pod on the node network
 > or through kubectl, and nothing here reaches a cloud or runs a kernel
 > exploit.
+> The script's clean-up has changed since the recording: it now deletes the
+> `p05-06-node-proxy` ClusterRole as well as its binding, so the transcript
+> shows the older command.
 >
 > **Section 6 (steps 6a to 6i).** Those steps ran later, on a GitHub Actions
 > runner, from

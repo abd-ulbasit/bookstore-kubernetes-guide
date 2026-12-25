@@ -154,6 +154,10 @@ flowchart LR
 
 ## Hands-on: a release controller and its gate
 
+**Run it with its script.** The blocks below show what
+[labs/12-27.sh](../examples/security-lab/labs/12-27.sh) runs, so do not paste
+them as they stand.
+
 The program is the Go module in [`examples/model-release/`][src]. The lab is
 one script, [`12-27.sh`][script]. Make a kind cluster as in [00.07][c0007] and
 run the script against it:
@@ -176,8 +180,7 @@ they need. Steps are numbered 1 to 10 and 12 to 18; there is no step 11.
 
 The command blocks are what the script runs. Names such as `tidy`, `scorer`,
 `evalsize`, `load_summary`, `weights` and `owners` are programs built by the
-script or shell functions in it, so read them there. The blocks are not for
-pasting into your own shell. The output blocks come from the
+script or shell functions in it, so read them there. The output blocks come from the
 [recorded transcript][transcript] of one [run][run]. A line `# ...` marks lines
 left out.
 

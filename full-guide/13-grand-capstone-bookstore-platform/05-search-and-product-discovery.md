@@ -662,8 +662,8 @@ the only egress allowed.
 ### 8. Curl the v2 endpoint through the Istio gateway
 
 Use the token from [13.04 step 3](04-real-auth-keycloak-irsa-istio-jwt.md),
-which that step keeps in `TOKEN`; run it again in this shell if the variable
-is gone. [13.07 step 2](07-edge-gateway-waf-rate-limiting.md) writes
+which that step keeps in `TOKEN`; it lasts 900 seconds, so run it again if the
+variable is gone or more than 15 minutes old. [13.07 step 2](07-edge-gateway-waf-rate-limiting.md) writes
 `edge-ca.crt`, so run this step after it, from the same directory, with the
 port-forward of 13.07 step 5.
 

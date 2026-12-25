@@ -241,6 +241,11 @@ to 07.03 for the control itself and does not re-teach it.
   framing and no course-outline language.
 - Add no example or demo files unless a chapter needs them.
 
+**Script labs.** When a shell block calls a function that only the chapter's
+lab script defines, the chapter carries the sentence "Run it with its script."
+or defines the function. `test_script_helpers.py` checks this outside Parts 07
+to 09, 16 and 17.
+
 ## 8. Gate commands
 
 Run from the repository root with Python 3.12 and PyYAML. `PY=` picks the

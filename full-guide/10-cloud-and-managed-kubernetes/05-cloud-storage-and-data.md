@@ -607,7 +607,7 @@ of the snapshot identity.
 
 **Run it with its script.** The blocks of sections 7 to 11 (lab steps 6a to
 6p) show what [labs/10-05-db.sh](../examples/security-lab/labs/10-05-db.sh)
-runs, so do not paste them one by one. From the root of the repository:
+runs, so do not paste them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-05-db.sh`. It needs Linux on
 x86_64 with Docker, and it makes and deletes its own kind cluster.
 

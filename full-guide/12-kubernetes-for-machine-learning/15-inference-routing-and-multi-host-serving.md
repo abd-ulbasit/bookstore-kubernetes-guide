@@ -270,7 +270,7 @@ each step.
 
 **Run it with its script.** The blocks below show what
 [labs/12-15.sh](../examples/security-lab/labs/12-15.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/12-15.sh`.
 
 This lab runs the inference route on a kind cluster, then a multi-host group

@@ -1038,7 +1038,7 @@ correct rule that pages the wrong team does not protect the budget.
 
 **Run it with its script.** The blocks below show what
 [labs/06-07.sh](../examples/security-lab/labs/06-07.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 This lab turns the arithmetic above into commands you can run and check.
 Parts 1 to 3 need no cluster. Part 4 runs the burn-rate gate on a kind

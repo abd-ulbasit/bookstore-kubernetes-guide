@@ -907,8 +907,8 @@ and remember that the policy depends on the cluster enforcing it.
 
 **Run it with its script.** The blocks in sections 7 and 8 show what
 [labs/12-06-inference-gw.sh](../examples/security-lab/labs/12-06-inference-gw.sh)
-runs, so do not paste them one by one. The "To run it" paragraph at the start
-of the hands-on has the command.
+runs, so do not paste them as they stand. The "To run it" paragraph at the
+start of the hands-on has the command and says how to follow by hand.
 
 Steps 12a to 12i of the lab transcript build this route. The model servers are
 simulators that mimic vLLM without GPUs, so this section shows how requests

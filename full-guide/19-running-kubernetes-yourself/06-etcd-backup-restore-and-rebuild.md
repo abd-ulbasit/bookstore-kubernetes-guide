@@ -240,6 +240,10 @@ flowchart LR
 
 ## Hands-on: etcd, a restore and a rebuild on one-node kind clusters
 
+**Run it with its script.** The blocks below show what
+[labs/19-06.sh](../examples/security-lab/labs/19-06.sh) runs, so do not paste
+them as they stand.
+
 The lab is one script. It makes three one-node kind clusters of its own, one
 at a time, runs a step on each, and deletes everything when it ends. The
 steps read the keyspace, make a snapshot, restore it, schedule an encrypted

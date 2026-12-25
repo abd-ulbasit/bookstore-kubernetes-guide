@@ -103,6 +103,12 @@ No cloud account is required for any hands-on.
 
 ## Running the examples locally
 
+The labs come in two kinds. In some you type the steps, and the chapter gives
+the commands and files. A lab that says **Run it with its script** is run by a
+script in `examples/security-lab/labs/`, and its blocks show what that script
+runs and prints: they use functions, variables and files that only the script
+has, so run the script and read the blocks beside its output.
+
 Get the examples. The commands of a chapter start in the folder `full-guide/`,
 unless it says otherwise:
 

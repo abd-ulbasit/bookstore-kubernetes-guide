@@ -392,7 +392,7 @@ and what they leave behind.
 
 **Run it with its script.** The blocks below show what
 [labs/18-10.sh](../examples/security-lab/labs/18-10.sh) runs, so do not paste
-them one by one.
+them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/18-10.sh`.
 It needs Linux on x86-64, and its cluster parts need a `kind-` context.

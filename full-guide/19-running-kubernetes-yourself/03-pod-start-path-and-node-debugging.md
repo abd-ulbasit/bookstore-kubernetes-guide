@@ -217,11 +217,13 @@ containerd's, and the next sections show how to read each one.
 
 **Run it with its script.** The blocks below show what
 [labs/19-03.sh](../examples/security-lab/labs/19-03.sh) runs, so do not paste
-them one by one.
+them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/19-03.sh`.
 Some steps come from a second and a third script, which the text below
-names.
+names; each makes its own cluster:
+`bash full-guide/examples/security-lab/labs/19-03-exhaustion.sh` and
+`bash full-guide/examples/security-lab/labs/19-03-teach.sh`.
 
 This lab starts Pods on a kind cluster of its own and reads each start from
 two ends. The API shows what the kubelet reported, as events and conditions.

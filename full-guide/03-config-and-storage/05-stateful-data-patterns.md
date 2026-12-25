@@ -930,7 +930,7 @@ the guide uses.
 
 **Run it with its script.** The blocks in this section show what
 [labs/03-05-valkey.sh](../examples/security-lab/labs/03-05-valkey.sh) runs,
-so do not paste them one by one.
+so do not paste them as they stand.
 
 Sections 1 to 6 ran one Postgres Pod. This section runs a different data
 tier: a Valkey primary, two replicas and three Sentinels. It does not need

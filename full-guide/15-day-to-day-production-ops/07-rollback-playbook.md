@@ -593,7 +593,7 @@ scripts for them yet.
 
 **Run it with its script.** The blocks in steps 5a to 5l show what
 [labs/15-07-migrations.sh](../examples/security-lab/labs/15-07-migrations.sh)
-runs, so do not paste them one by one.
+runs, so do not paste them as they stand.
 
 Steps 5a to 5l run the schema changes that the review standard below
 warns about, against a table that is being written to while they run. The

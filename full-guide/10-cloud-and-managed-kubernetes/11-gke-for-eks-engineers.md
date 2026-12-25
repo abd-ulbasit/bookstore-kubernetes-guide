@@ -1090,7 +1090,7 @@ signatures, or both. Neither was run here.
 
 **Run it with its script.** The blocks below show what
 [labs/10-11.sh](../examples/security-lab/labs/10-11.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/10-11.sh`.
 It downloads and verifies the tools, builds `tfbad`, `tfscan` and
 `private.tfvars`, keeps its own kubeconfig and checks the kubectl context.

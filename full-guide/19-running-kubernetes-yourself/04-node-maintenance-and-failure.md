@@ -652,7 +652,7 @@ that can move.
 
 **Run it with its script.** The blocks below show what
 [labs/19-04.sh](../examples/security-lab/labs/19-04.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 This lab drains a worker, loses a worker, replaces it, reboots two workers
 under a lock and reads the shutdown settings. It runs on a kind cluster of

@@ -660,7 +660,7 @@ sources more honestly.
 
 **Run it with its script.** The blocks in steps 6a to 6o show what
 [labs/15-11-remediation.sh](../examples/security-lab/labs/15-11-remediation.sh)
-runs, so do not paste them one by one.
+runs, so do not paste them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/15-11-remediation.sh`.
 It needs a `kind-` context on a cluster you own.

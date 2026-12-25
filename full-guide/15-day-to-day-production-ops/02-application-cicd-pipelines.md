@@ -552,7 +552,7 @@ makes the safe pattern *enforceable at admission* via Kyverno
 
 **Run it with its script.** The blocks in sections 4 to 6 show what
 [labs/15-02-actions.sh](../examples/security-lab/labs/15-02-actions.sh) runs,
-so do not paste them one by one.
+so do not paste them as they stand.
 From the root of the repository:
 `bash full-guide/examples/security-lab/labs/15-02-actions.sh`.
 

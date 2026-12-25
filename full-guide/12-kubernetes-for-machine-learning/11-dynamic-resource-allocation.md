@@ -217,7 +217,7 @@ the force-delete row in the table.
 
 **Run it with its script.** The blocks below show what
 [labs/12-11.sh](../examples/security-lab/labs/12-11.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/12-11.sh`.
 
 This part runs the device plugin API against a real kubelet. You build a

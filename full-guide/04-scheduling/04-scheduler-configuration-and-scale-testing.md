@@ -212,7 +212,7 @@ result only.
 
 **Run it with its script.** The blocks below show what
 [labs/04-04.sh](../examples/security-lab/labs/04-04.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 The lab is `labs/04-04.sh`. It makes two kind clusters of its own,
 `p04-04-sched` for Part A (sections 1 to 11) and `p04-04-karp` for Part B

@@ -672,7 +672,7 @@ commit to it.
 
 **Run it with its script.** The blocks below show what
 [labs/12-25.sh](../examples/security-lab/labs/12-25.sh) runs, so do not paste
-them one by one. From the root of the repository:
+them as they stand. From the root of the repository:
 `bash full-guide/examples/security-lab/labs/12-25.sh`.
 
 The lab runs the placement rules on eight fake nodes, and then the data path
@@ -2548,9 +2548,9 @@ production cluster, which carries far more objects.
 ### Cleanup
 
 The script removes the kind cluster, the training image and its work directory
-when it exits, whether it passed or not. If you run the steps by hand, delete
-the cluster (`kind delete cluster --name p12-25-tas`), the image
-`p12-25/data:dev` and your work directory when you finish. Nothing in the lab
+when it exits, whether it passed or not. If the script was stopped before it
+could, delete the cluster (`kind delete cluster --name p12-25-tas`), the image
+`p12-25/data:dev` and its work directory. Nothing in the lab
 touched a cloud account, so nothing there needs cleaning up.
 
 ## Cited, not run

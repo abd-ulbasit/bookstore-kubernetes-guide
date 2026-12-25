@@ -778,9 +778,10 @@ puts two teams on it, and reads what OpenCost charges each of them. Every
 number below belongs to the stand-in, not to a card. The lab is
 [`12-08-cost.sh`][lab-script].
 
-**Run it with its script.** The blocks after the next one show what that
-script runs, so do not paste them one by one. Run it from `full-guide/`,
-against a kind cluster you can throw away (it refuses any other context):
+**Run it with its script.** The blocks after the next one, up to section 2,
+show what that script runs, so do not paste them as they stand. Run it from
+`full-guide/`, against a kind cluster you can throw away (it refuses any other
+context):
 
 ```sh
 bash examples/security-lab/labs/12-08-cost.sh

@@ -674,7 +674,7 @@ fault of this chapter is run in turn. Part A comes first.
 
 **Run it with its script.** The blocks below show what
 [labs/11-17.sh](../examples/security-lab/labs/11-17.sh) runs, so do not paste
-them one by one.
+them as they stand.
 
 The lab is `examples/security-lab/labs/11-17.sh`. Its recorded output is in
 `examples/security-lab/evidence/11-17.txt`. Each step below quotes that

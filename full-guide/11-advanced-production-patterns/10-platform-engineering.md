@@ -2085,7 +2085,7 @@ the platform is a product that others use.
 
 **Run it with its script.** The blocks of steps 7m to 7s show what
 [labs/11-10-adoption.sh](../examples/security-lab/labs/11-10-adoption.sh)
-runs, so do not paste them one by one.
+runs, so do not paste them as they stand.
 
 The section has its own script,
 `examples/security-lab/labs/11-10-adoption.sh`, and its own recording, steps

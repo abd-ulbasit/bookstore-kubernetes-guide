@@ -598,12 +598,13 @@ groups them into six lab parts.
   the check scripts are not committed under `examples/bookstore` or added to
   the guide's CI.
 
-**Run it.** Steps 3 onward below are the script's output, not commands to type
-in an empty directory. The script writes `requirements.txt`, the report
-scripts, `reviews.py`, `threat-model/` and `stale_demo.py` itself, and it
-makes and activates its own virtual environment, so it does not touch the
-system Python (a bare `pip install` into a distribution-managed Python fails
-under PEP 668). It needs Python 3.11 to 3.14 and network access. Locally:
+**Run it with its script.** Steps 3 onward below are the script's output, not
+commands to type in an empty directory. The script writes `requirements.txt`,
+the report scripts, `reviews.py`, `threat-model/` and `stale_demo.py` itself,
+and it makes and activates its own virtual environment, so it does not touch
+the system Python (a bare `pip install` into a distribution-managed Python
+fails under PEP 668). It needs Python 3.11 to 3.14 and network access.
+Locally:
 
 ```bash
 bash full-guide/examples/security-lab/labs/18-01.sh
