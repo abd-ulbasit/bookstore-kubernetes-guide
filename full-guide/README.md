@@ -33,27 +33,27 @@ a command line, Git and Docker, no Kubernetes knowledge and no cloud account.
 -   **[Build and run a platform](appendix/E-learning-paths.md#path-3)**
 
     For engineers who run clusters for other teams: policy, delivery, day-2
-    work, nodes and GPUs. Assumes Parts 00 to 03, and six more chapters of
-    Part 12 for its last fifteen.
+    work, nodes and GPUs. Assumes Parts 00 to 03. Its last fifteen chapters
+    also need six earlier chapters of Part 12.
 
     <!-- size:platform -->64 chapters, about 95 hours<!-- /size -->
 
 -   **[Serve ML and LLM workloads](appendix/G-mastery-path.md#s9-the-gpu-inference-platform)**
 
     From GPUs and queues to an LLM service with its own scaling, routing and
-    budget. No GPU needed. Builds on stages
-    S0 to S8, <!-- size:before-models -->86 chapters<!-- /size -->.
+    budget. No GPU needed. Before it, read the first <!-- size:before-models -->86 chapters<!-- /size -->
+    of the [mastery path](appendix/G-mastery-path.md), its stages S0 to S8.
 
     <!-- size:models -->28 chapters, about 50 hours<!-- /size -->
 
--   **[Practise fixing broken clusters](appendix/G-mastery-path.md#the-troubleshooting-gauntlet)**
+-   **[Practise fixing broken clusters](appendix/G-mastery-path.md#s4-the-node-broken-on-purpose)**
 
     Learn how [nodes](appendix/G-mastery-path.md#s4-the-node-broken-on-purpose)
     and the [control plane](appendix/G-mastery-path.md#s5-the-control-plane-broken-on-purpose)
-    fail, then repair clusters against the clock. Builds on stages
-    S0 to S3, <!-- size:before-repair -->34 chapters<!-- /size -->.
+    fail, then repair clusters against the clock. Before it, read the first <!-- size:before-repair -->34 chapters<!-- /size -->
+    of the [mastery path](appendix/G-mastery-path.md), its stages S0 to S3.
 
-    <!-- size:repair -->11 chapters, about 15 hours<!-- /size -->, then <!-- size:scenarios -->14 of the 46 broken clusters, about 4 hours<!-- /size -->
+    <!-- size:repair -->11 chapters, about 15 hours<!-- /size -->, then [<!-- size:scenarios -->14 of the 46 broken clusters, about 4 hours<!-- /size -->](appendix/G-mastery-path.md#the-troubleshooting-gauntlet)
 
 </div>
 
