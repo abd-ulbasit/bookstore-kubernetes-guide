@@ -47,10 +47,10 @@ questions on demand**, and Kubernetes acts on the answers:
 - **Liveness: "are you wedged?"** Fail repeatedly → kubelet **kills and
   restarts the container** (same Pod, same node). For unrecoverable internal
   hangs only.
-- **Readiness: "should you get traffic *right now*?"** Fail → the Pod is
-  **removed from Service endpoints** (no traffic) but **not restarted**. For
-  transient "busy / dependency down / draining" states. This is the probe that
-  sets the `Ready` condition from [ch.01](01-pods.md).
+- **Readiness: "should you get traffic *right now*?"** Fail → the Pod's
+  endpoint is **marked not ready** (no traffic), and the Pod is **not
+  restarted**. For transient "busy / dependency down / draining" states. This is
+  the probe that sets the `Ready` condition from [ch.01](01-pods.md).
 - **Startup: "have you finished booting?"** While it has not yet succeeded,
   **liveness and readiness are suspended**. For slow-starting apps, so a long
   boot is not misread as a liveness failure.
@@ -142,7 +142,8 @@ changes a field in that file.
 
 **Start here directly.** From the repository root, `make lab-start CH=01.02`
 brings a local kind cluster to step 1
-([how it works](../examples/labs/README.md)).
+([how it works](../examples/labs/README.md)). It first deletes the
+`bookstore` namespace, with everything in it, the database included.
 
 The file in step 1 names no namespace, so make `bookstore` the default one, as
 [01.01](01-pods.md#restricted-namespace) does. After `lab-start` your context
@@ -438,7 +439,7 @@ Schedule/tuning fields (apply to all three probe *kinds*):
 | `initialDelaySeconds` | wait after container start before first probe | prefer a `startupProbe` over a large value here |
 | `periodSeconds` | seconds between probes (default 10) | tighter = faster detection, more load |
 | `timeoutSeconds` | per-probe timeout (default 1) | raise for slow handlers; too low = false failures |
-| `failureThreshold` | consecutive failures before acting (default 3) | liveness: restart the container; readiness: remove the Pod from endpoints |
+| `failureThreshold` | consecutive failures before acting (default 3) | liveness: restart the container; readiness: stop traffic to the Pod |
 | `successThreshold` | consecutive successes to be "passing" (default 1) | **must be 1 for liveness & startup** |
 | `terminationGracePeriodSeconds` (probe-level) | grace before a probe-triggered kill | only liveness and startup failures kill, so readiness ignores it |
 
@@ -453,9 +454,11 @@ The three probe **kinds** use the same fields but mean different things:
   outage cause** (a slow dependency makes every replica fail liveness and
   restart-loop simultaneously). Liveness should test *only the process itself*,
   never downstream dependencies.
-- **`readinessProbe`** failure ⇒ Pod removed from all Service EndpointSlices;
-  it keeps running and is re-added on success. This is the *only* probe that
-  may legitimately check dependencies (DB/cache reachable), and is how rolling
+- **`readinessProbe`** failure ⇒ the Pod stays in its Services' EndpointSlices
+  with `ready: false` and gets no traffic
+  ([02.07 step 6](../02-networking/07-service-data-path.md) shows it). It keeps
+  running and is ready again on success. This is the *only* probe that may
+  legitimately check dependencies (DB/cache reachable), and is how rolling
   updates ([ch.04](04-replicasets-and-deployments.md)) avoid sending traffic to
   not-yet-ready new Pods.
 
@@ -639,7 +642,7 @@ drain. Every container in the Pod shares this one budget, sidecars included.
   through the control plane). Probe results update
   `status.containerStatuses[].ready` and the Pod's `Ready` condition; the
   **EndpointSlice controller** ([Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md))
-  watches that and adds/removes the Pod IP from Service EndpointSlices. So
+  watches that and sets the Pod's `ready` condition in the EndpointSlices. So
   "readiness controls traffic" is two decoupled loops: kubelet writes
   readiness; endpoint controller reacts. There is inherent propagation delay
   (probe period + watch + kube-proxy program time), the reason for the

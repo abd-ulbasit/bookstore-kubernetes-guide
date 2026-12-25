@@ -145,6 +145,13 @@ class ReadingALabFile(WithFolder):
                          LAB + f"[check A]\nstep = 1.\nhint = h\nexpect = x\nget = {query}\n")
         self.assertStops("would read a Secret", self.lab, LAB + f"[values]\npassword = {query}\n")
         self.lab(LAB + "[values]\ncertificate = secret tls -o jsonpath={.data.tls\\.crt}\n")
+        for query in ("secrets -n a -o yaml", "secret/x -o yaml", "secrets.v1. -o yaml", "pods,secrets -o yaml",
+                      "--raw /api/v1/namespaces/a/secrets"):
+            with self.subTest(query=query):
+                self.assertStops("would print a Secret", self.lab,
+                                 LAB + f"[check A]\nstep = 1.\nhint = h\nexpect = x\nget = {query}\n")
+        # A name that only holds the word is another object.
+        self.lab(LAB + "[check A]\nstep = 1.\nhint = h\nexpect = x\nget = role secret-lister -n a\n")
 
     def test_a_chapter_without_a_file_says_so(self):
         self.assertStops("Chapter 05.02 .* has no lab-start and lab-check", lab.load, "05.02")
@@ -198,6 +205,8 @@ class StartingAgain(unittest.TestCase):
 
     DATABASE = ("statefulset/postgres", "service/postgres", "job/db-migrate", "persistentvolumeclaim/data-postgres-0")
 
+    DEPLOYMENTS = ("deployment/orders", "deployment/storefront", "deployment/catalog")  # what 02.02 runs
+
     def removed(self, chapter_id):
         one = lab.load(chapter_id)
         everyone = [lab.load(i) for i in lab.lab_ids()]
@@ -216,9 +225,9 @@ class StartingAgain(unittest.TestCase):
                            "persistentvolumeclaim/data-postgres-0", "deployment/catalog", "helm uninstall traefik")
 
     def test_an_earlier_lab_keeps_what_this_one_starts_from_and_loses_the_rest(self):
-        self.assertRemoves("02.03", "pod/client", "namespace netdemo", keeps=(*self.DATABASE, "40-services.yaml", "deployment/"))
+        self.assertRemoves("02.03", "pod/client", "namespace netdemo", keeps=(*self.DATABASE, "40-services.yaml", *self.DEPLOYMENTS))
         self.assertRemoves("02.05", "ingress/bookstore", "rewrite-api-prefix", "p02-traefik2",
-                           keeps=("helm uninstall", "secret/bookstore-tls", *self.DATABASE, "deployment/"))
+                           keeps=("helm uninstall", "secret/bookstore-tls", *self.DATABASE, *self.DEPLOYMENTS))
 
     def test_the_last_lab_goes_first(self):
         order = [line.split()[0] for line in self.removed("02.01")]

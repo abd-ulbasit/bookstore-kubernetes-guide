@@ -11,9 +11,17 @@ make lab-check CH=02.03      # check the result, one line per point
 ```
 
 They need `docker`, `kind`, `kubectl`, `make` and Python 3.8 or newer, and
-`helm` and `openssl` from chapter 02.04 on. Chapter
-[00.07](../../00-foundations/07-local-cluster-setup.md) installs the tools. So
-far Part 02 has the commands; the other Parts follow.
+`helm` and `openssl` for chapters 02.04 to 02.06. Chapter
+[00.07](../../00-foundations/07-local-cluster-setup.md) installs the tools.
+
+So far these chapters have the commands:
+
+| Part | Chapters |
+|---|---|
+| 01, core workloads | 01.01 to 01.08 |
+| 02, networking | 02.01 to 02.08 |
+| 03, config and storage | 03.01 to 03.06 |
+| 04, scheduling | 04.01 to 04.03. 04.04 and 04.05 run as scripts that make and delete clusters of their own |
 
 ## `make lab-start`
 
@@ -22,12 +30,18 @@ Bookstore images, and applies what the earlier chapters applied. It waits until
 that runs, prints what is in the cluster, and names the step to begin with.
 
 - **It always returns to the first step.** Run it again to start over: it
-  removes what this lab and later ones left, and says what it removed. For
-  chapters 02.01 and 02.02 that includes the Bookstore's database. It also
-  removes what an earlier lab left and this one must not find, such as the
-  Ingress of chapter 02.04 when you start 02.05. Only the definitions (CRDs)
-  that chapters 02.04 and 02.05 install stay in the cluster, with the admission
-  policy that comes with those of the Gateway API: other work may depend on them.
+  removes what this lab and every lab it does not build on left, and says what
+  it removed. It also removes what an earlier lab left and this one must not
+  find, such as the Ingress of chapter 02.04 when you start 02.05. Only the
+  definitions (CRDs) that chapters 02.04 and 02.05 install stay in the cluster,
+  with the admission policy that comes with those of the Gateway API: other work
+  may depend on them.
+- **It can delete your Bookstore data.** Do not keep anything you need in the
+  guide's cluster. A start in Part 01 deletes the `bookstore` namespace, with
+  its database (01.06 keeps the namespace and removes the workloads and the
+  database that other labs left). A start of 02.01, 02.02 or 04.02 removes the
+  database too, and so can the start of any other lab that does not build on
+  the one that made it.
 - **It applies the chapters' own files and commands.** Nothing is copied, so
   the state is the one the text describes.
 - **It never touches another cluster.** Its commands run with a kubeconfig that
@@ -39,6 +53,11 @@ that runs, prints what is in the cluster, and names the step to begin with.
   for them: manifests that the chapter tells you to save, and in chapter 02.04 a
   throwaway certificate and its key. A file of the same name is overwritten.
   Git ignores all of them.
+- **Part 04 needs three nodes.** Its labs use a cluster that is also named
+  `bookstore`, with the config the chapter shows. If the cluster you have has
+  another number of nodes, lab-start changes nothing and prints the command that
+  deletes it. The same happens when you go back to Parts 01 to 03 on the
+  three-node cluster.
 - **Some labs have a cluster of their own,** such as `p02-07-i` for chapter
   02.07. Then it prepares that one, and makes it again if it was used. Each
   cluster takes memory, so delete the ones you are done with:
@@ -79,7 +98,8 @@ where it began, its check also passes before you do that step. So `passed` means
 that the result is there, not that you ran the step.
 
 Some steps are one script that checks itself and cleans up, such as steps 6a to
-6h of chapter 02.06. `lab-check` does not cover those.
+6h of chapter 02.06, steps 4a to 4k of chapter 01.07 and section 7 of chapter
+03.05. `lab-check` does not cover those.
 
 ## Add a chapter
 

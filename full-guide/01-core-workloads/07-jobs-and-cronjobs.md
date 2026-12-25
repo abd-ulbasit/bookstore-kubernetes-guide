@@ -147,7 +147,8 @@ are relative to it. This chapter needs what 01.01 to 01.05 left running: the
 
 **Start here directly.** From the repository root, `make lab-start CH=01.07`
 brings a local kind cluster to step 1
-([how it works](../examples/labs/README.md)).
+([how it works](../examples/labs/README.md)). It first deletes the
+`bookstore` namespace, with everything in it, the database included.
 
 Steps 1 to 4 need that setup. The failure-rule steps, 4a to 4k, do not. They
 are scripted in `examples/security-lab/labs/01-07-failure.sh`, and they need

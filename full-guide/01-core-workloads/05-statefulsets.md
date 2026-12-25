@@ -171,7 +171,10 @@ the registry, so no `kind load` is needed. It is pinned by digest, as the
 **Start here directly.** From the repository root, `make lab-start CH=01.05`
 brings a local kind cluster to "Apply, and wait
 for a query"
-([how it works](../examples/labs/README.md)).
+([how it works](../examples/labs/README.md)). It first deletes the
+`bookstore` namespace, with everything in it, the database included.
+The points of `lab-check` already pass after "Apply, and wait", so a pass does
+not show that the claim outlived the StatefulSet.
 
 > **Credentials come from a Secret.** `POSTGRES_USER`, `POSTGRES_PASSWORD` and
 > `POSTGRES_DB` come from `db-credentials`, one `secretKeyRef` per key. The

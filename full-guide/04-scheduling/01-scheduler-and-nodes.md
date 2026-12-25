@@ -692,7 +692,10 @@ namespace is sensitive, and the policy refuses it:
 
 ```sh
 # A new policy takes a few seconds to act. Wait until a dry run is refused.
-until ! kubectl apply --dry-run=server -f pin-demo.yaml >/dev/null 2>&1; do sleep 1; done
+for _ in $(seq 30); do
+  kubectl apply --dry-run=server -f pin-demo.yaml >/dev/null 2>&1 || break
+  sleep 1
+done
 kubectl apply -f pin-demo.yaml
 kubectl -n bookstore get pods -l app=sched-demo -o wide
 ```

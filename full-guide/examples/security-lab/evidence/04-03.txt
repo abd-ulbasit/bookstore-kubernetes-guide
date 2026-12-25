@@ -152,6 +152,10 @@ sf-sched-control-plane   node-role.kubernetes.io/control-plane   <none>
 sf-sched-worker          <none>                                  <none>
 sf-sched-worker2         <none>                                  <none>
 # ---- Section 2 on the cluster the ch.02 lab leaves behind ----
+# Note added on 2026-12-25; nothing below it was changed. This part was recorded
+# before the shipped catalog and storefront files set nodeTaintsPolicy: Honor
+# (commit 3e28cee8), which is why its last listing shows one Pending Pod of
+# each. With the current files every replica runs on the general worker.
 # This part ran on the same cluster as the 04-02.txt transcript, straight
 # after its last section and before its cleanup, in that run's namespace,
 # p04-fix-02, with its substitutions: PriorityClasses prefixed

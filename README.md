@@ -146,7 +146,8 @@ points:
 
 You can begin in the middle. `make lab-start CH=02.03` brings a local kind
 cluster to the first step of that chapter's lab, and `make lab-check CH=02.03`
-checks the result. `make lab-list` shows the chapters that have both, and
+checks the result. Parts 01 to 03 and chapters 04.01 to 04.03 have both so far;
+`make lab-list` shows them, and
 [this page](full-guide/examples/labs/README.md) explains them.
 
 ## Quality gates

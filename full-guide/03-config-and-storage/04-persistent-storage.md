@@ -787,6 +787,17 @@ note.txt
 directory removed
 ```
 
+A run of this step that stopped partway can leave volumes behind, because the
+class keeps them, and a later claim of the class could take one. With the claims
+of the step gone, delete every volume of the class. The directories on the node
+stay until the cluster is deleted:
+
+```sh
+for pv in $(kubectl get pv -o jsonpath='{.items[?(@.spec.storageClassName=="bookstore-retain")].metadata.name}'); do
+  kubectl delete pv "$pv"
+done
+```
+
 **Check your work.** From the repository root, `make lab-check CH=03.04` tells
 you which points of this lab are done and which are not yet. Run it before the
 commands below, which delete what it reads.
