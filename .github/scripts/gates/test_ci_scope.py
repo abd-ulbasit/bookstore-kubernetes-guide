@@ -465,7 +465,8 @@ class WorkflowsAreCovered(unittest.TestCase):
         data = self.workflows["lab-commands"]
         paths = data.get("on", data.get(True))["pull_request"]["paths"]
         for part in ("00-foundations", "01-core-workloads", "02-networking", "03-config-and-storage",
-                     "04-scheduling", "05-security", "06-production-readiness", "07-delivery"):
+                     "04-scheduling", "05-security", "06-production-readiness", "07-delivery",
+                     "08-day-2-operations"):
             with self.subTest(part=part):
                 self.assertTrue((REPO / "full-guide" / part).is_dir())
                 self.assertIn(f"full-guide/{part}/**", paths)

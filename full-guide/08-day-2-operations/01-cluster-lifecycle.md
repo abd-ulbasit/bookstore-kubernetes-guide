@@ -218,6 +218,32 @@ named `bookstore`. The namespace the commands name, `drain-demo`, was
 `p08-01-drain` in that run. Node and pod names below come from that
 cluster, with its name shortened to `lab`, and yours will differ.
 
+**Start here directly.** From the repository root, `make lab-start CH=08.01`
+brings a local kind cluster of three nodes to step 1
+([how it works](../examples/labs/README.md)). It covers steps 1 to 4.
+
+**A cluster with two workers.** Step 4 needs a node to drain and another one
+beside it, so one node is not enough. Without `make lab-start`, save this as
+`kind-three.yaml`:
+
+```yaml
+# kind-three.yaml: one control plane and two workers
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
+```
+
+Then create the cluster. It replaces a cluster named `bookstore` that you
+already have, and everything in it:
+
+```sh
+kind delete cluster --name bookstore
+kind create cluster --name bookstore --config kind-three.yaml
+```
+
 ### 1. See the cluster's version and node versions
 
 The first day-2 question is always "what version is this, exactly?"
@@ -455,13 +481,15 @@ drain-demo-7549c4bbd6-nn5qk   lab-worker2   Running
 ### 4. Drain a worker under a PodDisruptionBudget
 
 Drain a worker that runs one of the drill's replicas. The listing above shows
-which. `--pod-selector` limits the drain to this drill's Pods, so other
-workloads on the node are left alone. Cordon first so that nothing new lands on
-the node, then drain. Replace `<worker>` with the node name:
+which, and the first command below takes the node of the first replica.
+`--pod-selector` limits the drain to this drill's Pods, so other workloads on
+the node are left alone. Cordon first so that nothing new lands on the node,
+then drain. The drain is meant to fail after its 45 seconds:
 
 ```sh
-kubectl cordon <worker>
-kubectl drain <worker> --ignore-daemonsets --delete-emptydir-data --pod-selector app=drain-demo --timeout=45s
+WORKER=$(kubectl get pods -n drain-demo -l app=drain-demo -o jsonpath='{.items[0].spec.nodeName}')
+kubectl cordon "$WORKER"
+kubectl drain "$WORKER" --ignore-daemonsets --delete-emptydir-data --pod-selector app=drain-demo --timeout=45s
 ```
 
 <!-- gate: output -->
@@ -508,7 +536,7 @@ drain-demo   2               N/A               0                     52s
 the nodes are schedulable again:
 
 ```sh
-kubectl uncordon <worker>
+kubectl uncordon "$WORKER"
 kubectl get nodes -o custom-columns=NAME:.metadata.name,UNSCHEDULABLE:.spec.unschedulable
 ```
 
@@ -523,6 +551,12 @@ lab-control-plane   <none>
 lab-worker          <none>
 lab-worker2         <none>
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=08.01` tells
+you which points of this lab are done and which are not yet. Run it before the
+clean-up at the end of the hands-on. It covers steps 1 to 4. For the drain it
+reads only that a node was cordoned and then uncordoned: a refused eviction
+leaves nothing in the cluster to read.
 
 ### 5. CVE response: triage, patch, drain, verify
 
