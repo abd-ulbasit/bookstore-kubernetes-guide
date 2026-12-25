@@ -66,7 +66,9 @@ describes the format under "Add a chapter". When you write or change a lab:
 * **Name one thing that breaks the result,** under `[proof]`, and the check that
   must then fail.
 * **Prove it on a cluster:** `python3 .github/scripts/lab_proof.py 02.03`, or
-  the `lab-commands` workflow of a draft pull request.
+  the `lab-commands` workflow of a draft pull request. Without a pull request,
+  run it on a branch: `gh workflow run lab-commands.yml --ref BRANCH
+  -f chapters="02.03 02.07"`. An empty input means every chapter.
 * **Add the two short lines to the chapter:** near the top of the lab how to
   start here directly, and at its end how to check the work.
 

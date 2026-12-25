@@ -199,6 +199,34 @@ class Events(ScopeCase):
         self.assertEverything(self.outputs(BASE_SHA=""))
 
 
+class NamedChapters(ScopeCase):
+    """The `chapters` input of a manual run of lab-commands."""
+
+    def outputs(self, chapters, event="workflow_dispatch", **env):
+        return cs.from_event({"EVENT_NAME": event, "CHAPTERS": chapters, **env}, lambda base, head: ["README.md"])
+
+    def test_only_the_named_labs_once_each_and_in_order(self):
+        out = self.outputs("  02.07 02.01\n02.07 ")
+        self.assertEqual(out.values["labs"], ["02.01", "02.07"])
+        self.assertFalse(out.full)
+        self.assertEqual(cs.summary("lab-commands", out, draft=False),
+                         "Manual run of the named chapters only: 02.01, 02.07.")
+
+    def test_empty_means_all(self):
+        for chapters in ("", "  "):
+            with self.subTest(chapters=chapters):
+                self.assertEverything(self.outputs(chapters))
+
+    def test_an_unknown_name_is_an_error_even_beside_a_known_one(self):
+        for chapters in ("99.99", "02.01 02.99", "02.01,02.07", "all", "$(id)"):
+            with self.subTest(chapters=chapters), self.assertRaises(ValueError):
+                self.outputs(chapters)
+
+    def test_a_pull_request_does_not_read_it(self):
+        self.assertEverything(self.outputs("02.07", event="pull_request", PR_DRAFT="false"))
+        self.assertOnly(self.outputs("99.99", event="pull_request", PR_DRAFT="true", BASE_SHA="b", HEAD_SHA="h"))
+
+
 class GitDiff(ScopeCase):
     """The real `git diff`, so that renames and deletions are seen."""
 
@@ -266,6 +294,22 @@ class Command(unittest.TestCase):
         self.assertEqual(json.loads(out["runtime"]), list(cs.VARIANTS))
         self.assertEqual(out["changed_dirs"], "all")
         self.assertIn("everything runs", summary)
+
+    def test_named_chapters_become_the_matrix(self):
+        _, out, summary = self.run_script("decide", "lab-commands", EVENT_NAME="workflow_dispatch", CHAPTERS="02.07")
+        self.assertEqual(json.loads(out["labs"]), ["02.07"])
+        self.assertIn("02.07", summary)
+
+    def test_an_unknown_chapter_fails_and_writes_no_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp, "out")
+            proc = subprocess.run([sys.executable, str(SCRIPT), "decide", "lab-commands"], capture_output=True,
+                                  text=True, cwd=tmp, env={**os.environ, "GITHUB_OUTPUT": str(out),
+                                                           "EVENT_NAME": "workflow_dispatch",
+                                                           "CHAPTERS": "02.07 99.99"})
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("'99.99'", proc.stderr)
+            self.assertFalse(out.exists())
 
     def test_summary_names_what_a_draft_skipped(self):
         text = cs.summary("example-trees-check", cs.decide(["README.md"]), draft=True)
@@ -377,6 +421,24 @@ class WorkflowsAreCovered(unittest.TestCase):
         for lab, options in cs.LABS.items():
             with self.subTest(lab=lab):
                 self.assertIn(f"full-guide/{options['chapter'].split('/')[0]}/**", paths)
+
+    def test_the_chapters_input_reaches_the_scope_through_the_environment_only(self):
+        data = self.workflows["lab-commands"]
+        inputs = data.get("on", data.get(True))["workflow_dispatch"]["inputs"]
+        self.assertEqual((inputs["chapters"]["required"], inputs["chapters"]["default"]), (False, ""))
+        steps = [step for job in data["jobs"].values() for step in job["steps"]]
+        decide_step = next(s for s in data["jobs"]["scope"]["steps"] if s.get("id") == "decide")
+        self.assertEqual(decide_step["env"]["CHAPTERS"], "${{ inputs.chapters }}")
+        for step in steps:
+            self.assertNotIn("inputs.", step.get("run", ""))
+
+    def test_the_parts_that_are_getting_labs_start_the_workflow(self):
+        data = self.workflows["lab-commands"]
+        paths = data.get("on", data.get(True))["pull_request"]["paths"]
+        for part in ("01-core-workloads", "02-networking", "03-config-and-storage", "04-scheduling"):
+            with self.subTest(part=part):
+                self.assertTrue((REPO / "full-guide" / part).is_dir())
+                self.assertIn(f"full-guide/{part}/**", paths)
 
     def test_discovery_goes_through_the_draft_filter(self):
         steps = self.workflows["security-scan"]["jobs"]["scope"]["steps"]

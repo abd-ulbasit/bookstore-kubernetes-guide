@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Decide which checks a pull request run needs.
 
-A ready pull request, a push, a schedule or a manual run: everything. A draft:
+A ready pull request, a push, a schedule or a manual run: everything, except
+that a manual run of lab-commands can name its chapters. A draft:
 only what the changed files affect. GitHub refuses to merge a draft, so the
 head that is merged has had the full set.
 
@@ -232,11 +233,26 @@ def changed_files(base: str, head: str, cwd=None) -> list[str]:
     return [p for p in out.decode("utf-8", "surrogateescape").split("\0") if p]
 
 
+def only_labs(names: list[str]) -> Scope:
+    """A manual run that names chapters: those labs. An unknown name raises, it is never dropped."""
+    unknown = sorted(set(names) - set(LABS))
+    if unknown:
+        raise ValueError(f"no lab file for {', '.join(map(repr, unknown))}; there are: {' '.join(LABS)}")
+    scope = everything("the run names its chapters")
+    scope.full = False
+    scope.values["labs"] = [lab for lab in LABS if lab in names]
+    return scope
+
+
 def is_draft(env) -> bool:
     return env.get("EVENT_NAME") == "pull_request" and env.get("PR_DRAFT") == "true"
 
 
 def from_event(env, diff=changed_files) -> Scope:
+    # Only lab-commands sets CHAPTERS, from the input of a manual run.
+    names = env.get("CHAPTERS", "").split()
+    if names and env.get("EVENT_NAME") == "workflow_dispatch":
+        return only_labs(names)
     if not is_draft(env):
         return everything("this is not a draft pull request")
     base, head = env.get("BASE_SHA", ""), env.get("HEAD_SHA", "")
@@ -249,6 +265,8 @@ def from_event(env, diff=changed_files) -> Scope:
 
 
 def summary(workflow: str, scope: Scope, draft: bool) -> str:
+    if not draft and not scope.full:
+        return f"Manual run of the named chapters only: {', '.join(scope.values['labs'])}."
     if not draft:
         return "Full run: every check in this workflow runs."
     if scope.full:
@@ -286,7 +304,11 @@ def append(variable: str, text: str) -> None:
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["decide"] and len(argv) == 2:
-        scope = from_event(os.environ)
+        try:
+            scope = from_event(os.environ)
+        except ValueError as exc:  # a chapter that was asked for and is not there
+            print(f"Cannot run: {exc}", file=sys.stderr)
+            return 1
         lines = [f"full={str(scope.full).lower()}"]
         lines += [f"{k}={json.dumps(v)}" for k, v in scope.values.items()]
         lines.append("changed_dirs=" + ("all" if scope.changed_dirs == "all" else json.dumps(scope.changed_dirs)))
