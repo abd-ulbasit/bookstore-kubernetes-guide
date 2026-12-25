@@ -33,6 +33,7 @@ on:
       - 'full-guide/06-production-readiness/**'
       - 'full-guide/07-delivery/**'
       - 'full-guide/08-day-2-operations/**'
+      - 'full-guide/09-end-to-end-bookstore/**'
       - 'full-guide/examples/bookstore/raw-manifests/**'
       - 'full-guide/examples/bookstore/app/**'
       - 'full-guide/examples/bookstore/kustomize/**'
