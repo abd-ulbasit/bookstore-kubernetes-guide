@@ -1506,7 +1506,7 @@ member is still listed as started, and its health check fails.
 ```sh
 echo "losing $LOST ($LOST_ID): container and data directory gone"
 docker rm -f "$LOST" >/dev/null
-rm -rf "$work/data/$LOST"
+rm -rf "${work:?}/data/${LOST:?}"
 etcdctl member list -w table
 etcdctl endpoint health -w table --command-timeout=3s
 ```
@@ -1819,7 +1819,7 @@ directory:
 
 ```sh
 docker rm -f p11-08-etcd1 p11-08-etcd2 p11-08-etcd3 >/dev/null
-rm -rf "$work/data"/p11-08-etcd*/etcd
+rm -rf "${work:?}/data"/p11-08-etcd*/etcd
 ls "$work/data"/p11-08-etcd1
 ```
 

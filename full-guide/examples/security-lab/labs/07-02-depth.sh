@@ -22,6 +22,7 @@ cd "$(dirname "$0")/../../.." || exit 2
 [ -d examples/bookstore/kustomize ] || { echo "run this from the guide's full-guide/ directory" >&2; exit 2; }
 export KUBECONFIG=/dev/null
 work=$(mktemp -d) && trap 'rm -rf "$work"' EXIT
+touch "$work/.p07-02-scratch"
 export work
 export PATH="$work/bin:$PATH"
 
@@ -413,6 +414,6 @@ grep -E 'MemTotal|MemAvailable' /proc/meminfo
 cat /proc/pressure/memory
 CMD
 run <<'CMD'
-find "$work" -mindepth 1 -delete && echo "files left in the scratch directory: $(find "$work" -mindepth 1 | wc -l)"
+[ -f "$work/.p07-02-scratch" ] && find "$work" -mindepth 1 -delete && echo "files left in the scratch directory: $(find "$work" -mindepth 1 | wc -l)"
 CMD
 echo '## done'
