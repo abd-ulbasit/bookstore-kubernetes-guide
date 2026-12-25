@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@fontsource/roboto": "5.3.1",
+    "@fontsource/roboto-mono": "5.3.1",
     "@iconify-json/devicon": "1.2.95",
     "@iconify-json/logos": "1.2.21",
     "@iconify-json/lucide": "1.2.169",

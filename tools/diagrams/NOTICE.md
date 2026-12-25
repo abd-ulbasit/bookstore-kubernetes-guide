@@ -1,7 +1,8 @@
-# Icons and fonts in the drawn diagrams
+# Icons in the drawn diagrams, and the site's fonts
 
-The diagrams of the guide use icons of other projects. The site serves this
-file next to them, at `assets/diagrams/NOTICE.txt`.
+The diagrams of the guide use icons of other projects, and the site uses two
+fonts of other projects. The site serves this file at
+`assets/diagrams/NOTICE.txt`.
 
 | What | From | Licence |
 |---|---|---|
@@ -13,8 +14,20 @@ file next to them, at `assets/diagrams/NOTICE.txt`.
 The versions of the npm packages are in `package-lock.json`. `lib/icons.mjs`
 says which package each icon comes from.
 
-Text is measured with Roboto from the npm package `@fontsource/roboto`
-(OFL-1.1). The font files are used while drawing and are not part of the site.
+## Fonts
+
+| What | From | Licence |
+|---|---|---|
+| Roboto, the text of the site and of the diagrams. Copyright 2011 The Roboto Project Authors | [googlefonts/roboto-classic](https://github.com/googlefonts/roboto-classic), npm package `@fontsource/roboto` | SIL Open Font License 1.1 |
+| Roboto Mono, the code of the site. Copyright 2015 The Roboto Mono Project Authors | [googlefonts/robotomono](https://github.com/googlefonts/robotomono), npm package `@fontsource/roboto-mono` | SIL Open Font License 1.1 |
+
+The site serves the woff2 files of these packages unchanged, from
+`assets/fonts/`, and text is measured with the same Roboto while drawing. The
+licence asks that its text and the copyright line go wherever the font files
+go, and that the fonts are not sold by themselves. Each package's licence file
+holds both and is served next to the fonts, as
+`assets/fonts/LICENSE-roboto.txt` and `assets/fonts/LICENSE-roboto-mono.txt`.
+Neither font declares a Reserved Font Name.
 
 ## Trademarks
 

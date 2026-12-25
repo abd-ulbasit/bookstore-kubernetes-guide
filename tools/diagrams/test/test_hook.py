@@ -78,6 +78,30 @@ class Build(unittest.TestCase):
         for name in ("redis.svg", "NOTICE.txt", "LICENSE-kubernetes-icons.txt"):
             self.assertTrue((self.dir / "site/assets/diagrams" / name).is_file(), name)
 
+    def test_the_site_serves_its_fonts(self):
+        run = self.build(index="text\n", part__page="text\n")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        fonts = self.dir / "site/assets/fonts"
+        css = (fonts / "fonts.css").read_text()
+        files = re.findall(r"url\(([^)]+)\)", css)
+        for name in files:
+            self.assertTrue((fonts / name).is_file(), name)
+        # Each style that the site got from Google Fonts, in every character set.
+        for family, package, weights in (("Roboto", "roboto", (300, 400, 700)), ("Roboto Mono", "roboto-mono", (400, 700))):
+            sets = json.loads((TOOL / "node_modules/@fontsource" / package / "unicode.json").read_text())
+            for style in ("normal", "italic"):
+                for weight in weights:
+                    for name, characters in sets.items():
+                        self.assertIn(f'@font-face{{font-family:"{family}";font-style:{style};font-weight:{weight};'
+                                      f'font-display:fallback;src:url({package}-{name}-{weight}-{style}.woff2) '
+                                      f'format("woff2");unicode-range:{characters}}}', css)
+            self.assertIn("SIL OPEN FONT LICENSE", (fonts / f"LICENSE-{package}.txt").read_text())
+        self.assertIn(':root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}', css)
+        page = (self.dir / "site/part/page/index.html").read_text()
+        for name in ("roboto-latin-400-normal.woff2", "roboto-latin-700-normal.woff2"):
+            self.assertIn(f'<link rel="preload" href="../../assets/fonts/{name}" as="font" type="font/woff2" crossorigin>', page)
+        self.assertNotIn("fonts.googleapis.com", page)
+
     def test_the_words_of_a_drawing_are_not_in_the_search_index(self):
         self.draw("pie")
         run = self.build(index="# Title\n\nbefore\n\n" + fence("pie") + "\nafter\n")
