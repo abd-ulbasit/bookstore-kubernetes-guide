@@ -231,7 +231,7 @@ class StartingAgain(unittest.TestCase):
     def test_an_earlier_lab_keeps_what_this_one_starts_from_and_loses_the_rest(self):
         self.assertRemoves("02.03", "pod/client", "namespace netdemo", keeps=(*self.DATABASE, "40-services.yaml", *self.DEPLOYMENTS))
         self.assertRemoves("02.05", "ingress/bookstore", "rewrite-api-prefix", "p02-traefik2",
-                           keeps=("helm uninstall", "secret/bookstore-tls", *self.DATABASE, *self.DEPLOYMENTS))
+                           keeps=("helm uninstall traefik", "secret/bookstore-tls", *self.DATABASE, *self.DEPLOYMENTS))
 
     def test_the_last_lab_goes_first(self):
         order = [line.split()[0] for line in self.removed("02.01")]
