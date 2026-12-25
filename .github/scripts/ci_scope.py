@@ -127,6 +127,10 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
        tuple(f"labs:{later}" for later in LABS if lab in lab_and_before(later))) for lab in LABS],
     (_E + r"security-lab/labs/02-08\.sh$", ("labs:02.08",)),
     (_E + r"security-lab/labs/03-06\.sh$", ("labs:03.06",)),
+    # 05.10 applies the capstone overlays, which build on the kustomize base,
+    # and 05.05 copies the seccomp profiles into its node.
+    (_B + r"(kustomize|security-lab)/", ("labs:05.10",)),
+    (_E + r"security-lab/profiles/", ("labs:05.05",)),
     (_B + r"ci/", ("controls", "pipeline:*")),
     (_B + r"policy/", ("controls", "pipeline:catalog")),
     *[(_P + f"app/{s}/", (f"go_services:{s}",)) for s in GO_SERVICES],
