@@ -292,6 +292,8 @@ restriction, with a placeholder for your admin range:
 
 ```sh
 # AKS, cited and not run: limit the public API server to one network.
+# Set RESOURCE_GROUP and CLUSTER_NAME to your cluster's, and ADMIN_CIDR to
+# your admin range, before you run it.
 az aks update \
   --resource-group $RESOURCE_GROUP \
   --name $CLUSTER_NAME \
@@ -317,6 +319,7 @@ digests that the registries returned for the pinned tags on 2026-10-31.
 ```sh
 # Chart versions are the current releases from `helm show chart`, checked
 # 2026-10-31. Run `helm show chart` again before you copy them.
+# Set CLUSTER_NAME, AWS_REGION and VPC_ID to your cluster's values first.
 
 kubectl create namespace aws-load-balancer-controller
 kubectl label namespace aws-load-balancer-controller \
@@ -1372,6 +1375,7 @@ VM-to-VM row. The GKE health check and backend policy objects are in
 ```sh
 # Add-ons via Helm, PINNED (never releases/latest/download/<PINNED>.yaml).
 # Each add-on has its own namespace labelled restricted. Step 2 has the full flags.
+# Set CLUSTER_NAME, AWS_REGION and VPC_ID to your cluster's values first.
 kubectl create namespace aws-load-balancer-controller
 kubectl label namespace aws-load-balancer-controller pod-security.kubernetes.io/enforce=restricted
 helm install aws-load-balancer-controller eks/aws-load-balancer-controller \

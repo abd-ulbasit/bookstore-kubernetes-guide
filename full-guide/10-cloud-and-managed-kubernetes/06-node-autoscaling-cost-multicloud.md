@@ -437,6 +437,7 @@ used for KEDA/kube-prometheus-stack/Velero):
 # controller calls EC2 through IRSA or Pod Identity (ch.03), so no static key
 # is needed. The node IAM role, the karpenter.sh/discovery tags and the SQS
 # interruption queue must already exist (ch.02).
+# Set CLUSTER_NAME to your cluster's name first.
 helm registry logout public.ecr.aws    # anonymous pull, as Karpenter's docs do
 
 # Namespace first, labelled restricted. The chart's template already sets the
