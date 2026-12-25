@@ -15,9 +15,9 @@ chapters' own commands need more:
 
 | Tool | Chapters |
 |---|---|
-| `helm` | 02.04 to 02.06, 06.01 to 06.04, 06.06 |
-| `openssl` | 02.04 to 02.06, 03.02, 06.01, 06.03, 06.04, 06.06 |
-| `jq` | 06.01, 06.02 |
+| `helm` | 02.04 to 02.06, 06.01 to 06.04, 06.06, 08.02, 08.05, 09.01 |
+| `openssl` | 02.04 to 02.06, 03.02, 06.01, 06.03, 06.04, 06.06, 08.05, 09.01 |
+| `jq` | 06.01, 06.02, 09.01 |
 
 Chapter [00.07](../../00-foundations/07-local-cluster-setup.md) installs the
 tools for the local cluster.
@@ -33,6 +33,8 @@ So far these chapters have the commands:
 | 04, scheduling | 04.01 to 04.03. 04.04 and 04.05 run as scripts that make and delete clusters of their own |
 | 05, security | 05.00 to 05.02, 05.05, 05.07, 05.08 and 05.10. Not 05.03, 05.04, 05.06 or 05.09 |
 | 06, production readiness | 06.01 to 06.06. 06.07 and 06.08 have scripts that check themselves |
+| 08, day 2 operations | 08.01 to 08.05. 08.06 to 08.08 are scripts that make and delete what they use and check themselves |
+| 09, end to end | 09.01. lab-start makes the cluster and the images, and you assemble the rest |
 
 ## `make lab-start`
 
@@ -48,8 +50,9 @@ that runs, prints what is in the cluster, and names the step to begin with.
   Loki chart of chapter 06.02, stay in the cluster, with the admission policy
   that comes with those of the Gateway API: other work may depend on them.
 - **It can delete your Bookstore data.** Do not keep anything you need in the
-  guide's cluster. The starts of 00.07, 05.01 and the labs of Part 06 that
-  you do not build on can delete it too. A start in Part 01 deletes the `bookstore` namespace, with
+  guide's cluster. The starts of 00.07, 05.01 and the labs of Parts 06 and
+  08 that you do not build on can delete it too, and 09.01 makes a used cluster
+  again. A start in Part 01 deletes the `bookstore` namespace, with
   its database (01.06 keeps the namespace and removes the workloads and the
   database that other labs left). A start of 02.01, 02.02 or 04.02 removes the
   database too, and so can the start of any other lab that does not build on
@@ -67,9 +70,11 @@ that runs, prints what is in the cluster, and names the step to begin with.
   Git ignores all of them.
 - **Part 04 needs three nodes.** Its labs use a cluster that is also named
   `bookstore`, with the config the chapter shows, and chapter 06.05 needs one
-  with four nodes. If the cluster you have has another number of nodes,
-  lab-start changes nothing and prints the command that deletes it. The same
-  happens when you go back to a lab for one node.
+  with four nodes, as 08.01 needs one with three. 09.01 has four nodes too and
+  publishes ports 80 and 443 of your machine. If the cluster you have has another
+  number of nodes, or other published ports, lab-start changes nothing and prints
+  the command that deletes it. The same happens when you go back to a lab for
+  one node. 09.01 alone deletes a used cluster itself and makes it again.
 - **Some labs have a cluster of their own,** such as `p02-07-i` for chapter
   02.07. Then it prepares that one, and makes it again if it was used. Each
   cluster takes memory, so delete the ones you are done with:
