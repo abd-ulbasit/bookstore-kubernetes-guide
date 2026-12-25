@@ -18,7 +18,7 @@
     "why": "further reading"
    }
   ],
-  "note": "Steps 5 and 6 are one chain; keeps more than the aim."
+  "note": "Steps 5 and 6 are one chain, so more than usual stays open."
  },
  "04-scheduling/02-affinity-taints-topology.md": {
   "fold": [
@@ -39,7 +39,13 @@
     "why": "further reading"
    }
   ],
-  "note": "Steps 1 to 5 build the Bookstore layout; keeps more than the aim."
+  "notes": [
+   {
+    "at": "6-watch-ignoredduringexecution-actually-mean-what-it-says",
+    "text": "This step is closed here, and `make lab-check` does not need it. Run `make lab-check CH=04.02` from the repository root after step 5."
+   }
+  ],
+  "note": "Steps 1 to 5 build the Bookstore layout, so more than usual stays open."
  },
  "04-scheduling/03-priority-and-preemption.md": {
   "fold": [
@@ -52,13 +58,13 @@
     "why": "further reading"
    }
   ],
-  "note": "Steps 3, 5 and 6 are one chain; keeps more than the aim."
+  "note": "Steps 3, 5 and 6 are one chain, so more than usual stays open."
  },
  "04-scheduling/04-scheduler-configuration-and-scale-testing.md": {
   "fold": [
    {
     "id": "6-preemption-and-its-metrics",
-    "why": "second showing of preemption (04.03)"
+    "why": "shows preemption a second time; chapter 04.03 covers it"
    },
    {
     "id": "7-gpu-capacity-on-fake-nodes",
@@ -74,7 +80,7 @@
    },
    {
     "id": "11-what-part-a-cost",
-    "why": "footprint"
+    "why": "only measures what the lab used"
    },
    {
     "id": "hands-on-karpenters-kwok-provider",
@@ -87,6 +93,14 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "5",
+    "needs": [
+     "8-3000-pods-on-200-fake-nodes"
+    ]
    }
   ]
  },
@@ -121,6 +135,6 @@
     "why": "further reading"
    }
   ],
-  "note": "One long chain (plugin, then gangs); keeps far more than the aim."
+  "note": "One long chain (plugin, then gangs), so more than usual stays open."
  }
 }

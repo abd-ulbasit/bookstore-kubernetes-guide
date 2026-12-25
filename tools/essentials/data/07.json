@@ -15,23 +15,23 @@
    },
    {
     "id": "helm-3-and-helm-4",
-    "why": "4a edge cases"
+    "why": "edge cases that build on step 4a"
    },
    {
     "id": "cancelled-is-not-killed",
-    "why": "4a edge cases"
+    "why": "edge cases that build on step 4a"
    },
    {
     "id": "a-first-install-that-is-killed",
-    "why": "4a edge cases"
+    "why": "edge cases that build on step 4a"
    },
    {
     "id": "last-resort-delete-the-release-secret",
-    "why": "4a edge cases"
+    "why": "edge cases that build on step 4a"
    },
    {
     "id": "cited-not-run-4a",
-    "why": "4a edge cases"
+    "why": "edge cases that build on step 4a"
    },
    {
     "id": "7-helm-4-beside-helm-3",
@@ -66,6 +66,16 @@
     "why": "further reading"
    }
   ],
+  "self_test": [
+   {
+    "questions": "10, 11 and 12",
+    "needs": [
+     "1f-mirror-the-chart-and-pin-everything-by-digest",
+     "7b-chart-tests-a-pass-and-a-fail",
+     "7e-what-breaks-and-what-does-not"
+    ]
+   }
+  ],
   "note": "Step 6 stays because it holds the helm uninstall that cleans up the lab."
  },
  "07-delivery/02-packaging-kustomize.md": {
@@ -93,6 +103,14 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6, 7, 8 and 9",
+    "needs": [
+     "kustomize-depth-with-no-cluster-steps-9a-to-9i"
+    ]
    }
   ],
   "note": "Step 9 stays because it installs KEDA and holds the lab clean-up."
@@ -135,6 +153,14 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "8, 9 and 10",
+    "needs": [
+     "before-the-pipeline-the-inner-loop"
+    ]
+   }
   ]
  },
  "07-delivery/04-gitops-argocd.md": {
@@ -150,6 +176,14 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6 and 7",
+    "needs": [
+     "6a-refuse-commits-the-project-does-not-trust-gnupg-signatures"
+    ]
    }
   ]
  },
@@ -170,6 +204,15 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "2 and 6",
+    "needs": [
+     "2b-prove-the-gates-promql-offline-no-cluster",
+     "5-moving-a-service-that-is-not-on-kubernetes-yet"
+    ]
    }
   ]
  },
@@ -204,7 +247,15 @@
     "why": "further reading"
    }
   ],
-  "note": "One lab chain: install, artifacts, HelmRelease, tenant lockdown and clean-up stay, so it keeps about 70 percent."
+  "self_test": [
+   {
+    "questions": "5",
+    "needs": [
+     "12-gitea-as-a-git-source-and-a-sops-secret"
+    ]
+   }
+  ],
+  "note": "One lab chain: install, artifacts, HelmRelease, tenant lockdown and clean-up stay, so more than usual stays open."
  },
  "07-delivery/07-preview-environments-and-upgrade-waves.md": {
   "fold": [
@@ -235,6 +286,15 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "4 and 6",
+    "needs": [
+     "part-a-step-12-deliberate-a-git-server-the-allow-list-does-not-name",
+     "how-it-works-under-the-hood"
+    ]
    }
   ],
   "note": "Previews and waves are one script chain and both are the topic, so most of it stays."
@@ -284,6 +344,15 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "3 and 5",
+    "needs": [
+     "buildah",
+     "multi-arch-qemu-against-native"
+    ]
    }
   ],
   "note": "The Kaniko section stays: the later tag and garbage-collection steps use its images."

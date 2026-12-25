@@ -42,7 +42,21 @@
     "why": "reading list"
    }
   ],
-  "note": "Overhead step stays: clean-up deletes its file. More is kept than the aim."
+  "self_test": [
+   {
+    "questions": "5",
+    "needs": [
+     "node-resource-managers"
+    ]
+   }
+  ],
+  "notes": [
+   {
+    "at": "step-12-the-footprint-and-cleanup",
+    "text": "The file `30-cpu.conf` in this output comes from step 10, which is closed here. You will not see it if you skipped that step."
+   }
+  ],
+  "note": "Overhead step stays: clean-up deletes its file, so more than usual stays open."
  },
  "19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md": {
   "fold": [
@@ -95,7 +109,19 @@
     "why": "reading list"
    }
   ],
-  "note": "Slightly above the aim: weight, PSI and throttling steps are core."
+  "self_test": [
+   {
+    "questions": "5, 6, 8 and 9",
+    "needs": [
+     "the-go-runtime-under-a-cpu-limit-steps-5c-and-5d",
+     "who-may-read-the-kubelets-endpoints-step-6d",
+     "memory-qos-on-137-the-gate-is-on-nothing-is-written-steps-7-and-7b",
+     "opting-in-throttling-factor-and-tiered-reservation-step-7c",
+     "gomemlimit-against-the-memory-limit-step-7e"
+    ]
+   }
+  ],
+  "note": "The weight, pressure and throttling steps are core and stay open."
  },
  "19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md": {
   "fold": [
@@ -121,7 +147,7 @@
    },
    {
     "id": "perf-and-bpftrace-where-to-go-next",
-    "why": "pointer only"
+    "why": "only points elsewhere"
    },
    {
     "id": "the-containerd-configuration-step-21",
@@ -154,6 +180,24 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "3, 6, 7, 8, 9 and 10",
+    "needs": [
+     "exec-format-error-the-wrong-architecture-step-13",
+     "exhaustion-inside-the-pod-boundary-steps-20b-to-20g",
+     "a-pull-through-mirror-and-hoststoml-step-22",
+     "the-mirror-stops-step-23",
+     "serial-and-parallel-image-pulls-steps-24-to-24c"
+    ]
+   }
+  ],
+  "notes": [
+   {
+    "at": "footprint-and-cleanup-step-25",
+    "text": "The mirror container in this output comes from a step that is closed here. If you skipped it, you have no mirror to measure or remove."
    }
   ]
  },
@@ -200,7 +244,16 @@
     "why": "reading list"
    }
   ],
-  "note": "Eviction, node loss and replacement are core, so more is kept than the aim."
+  "self_test": [
+   {
+    "questions": "5, 6 and 7",
+    "needs": [
+     "kured-a-sentinel-a-lock-a-drain-and-a-reboot",
+     "part-5-graceful-shutdown-settings-on-a-kind-node"
+    ]
+   }
+  ],
+  "note": "Eviction, node loss and replacement are core, so more than usual stays open."
  },
  "19-running-kubernetes-yourself/05-control-plane-failure-drills.md": {
   "fold": [
@@ -210,7 +263,7 @@
    },
    {
     "id": "nodelogquery-and-why-it-does-not-help-when-the-api-is-down",
-    "why": "does not help here"
+    "why": "a feature that does not help in this case"
    },
    {
     "id": "fault-2b-the-controller-managers-manifest-moved-out",
@@ -218,11 +271,11 @@
    },
    {
     "id": "fault-3-etcd-out-of-space",
-    "why": "etcd NOSPACE also owned by 11.08"
+    "why": "chapter 11.08 also covers the etcd NOSPACE alarm"
    },
    {
     "id": "fault-4-a-client-certificate-that-expires",
-    "why": "certificates recur in 19.07"
+    "why": "chapter 19.07 covers certificates again"
    },
    {
     "id": "cited-not-run",
@@ -235,6 +288,16 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "3, 5 and 7",
+    "needs": [
+     "nodelogquery-and-why-it-does-not-help-when-the-api-is-down",
+     "fault-3-etcd-out-of-space",
+     "fault-4-a-client-certificate-that-expires"
+    ]
    }
   ],
   "note": "Kept: typo and scheduler faults plus the runbook."
@@ -251,7 +314,7 @@
    },
    {
     "id": "4b-deliberate-failure-read-a-revision-after-compaction-removed-it",
-    "why": "internals failure"
+    "why": "a failure deep in the internals"
    },
    {
     "id": "6-the-storage-metrics-against-etcd",
@@ -279,11 +342,11 @@
    },
    {
     "id": "10d-footprint",
-    "why": "footprint only"
+    "why": "only measures what the lab used"
    },
    {
     "id": "12-footprint-of-the-rebuilt-cluster",
-    "why": "footprint only"
+    "why": "only measures what the lab used"
    },
    {
     "id": "13-deliberate-failure-a-different-encryption-key",
@@ -308,6 +371,16 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6, 9 and 10",
+    "needs": [
+     "6c-where-etcd-sits-and-what-etcd-measures-here",
+     "6f-deliberate-failure-a-test-with-no-fdatasync",
+     "14-deliberate-failure-another-node-name"
+    ]
    }
   ],
   "note": "Backup to rebuild is one chain (steps 7 to 11), so more is kept."
@@ -348,7 +421,7 @@
    },
    {
     "id": "step-26-what-it-used",
-    "why": "footprint only"
+    "why": "only measures what the lab used"
    },
    {
     "id": "cited-not-run",
@@ -363,7 +436,17 @@
     "why": "reading list"
    }
   ],
-  "note": "The upgrade lab is one long chain, so more is kept than the aim."
+  "self_test": [
+   {
+    "questions": "1, 2 and 6",
+    "needs": [
+     "step-12-renew-by-hand-and-what-the-running-components-present",
+     "step-19-which-certificates-the-upgrade-renewed",
+     "step-25-what-upload-certs-leaves-in-the-cluster"
+    ]
+   }
+  ],
+  "note": "The upgrade lab is one long chain, so more than usual stays open."
  },
  "19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md": {
   "fold": [
@@ -373,7 +456,7 @@
    },
    {
     "id": "step-10-memory-with-both-clusters-up",
-    "why": "footprint only"
+    "why": "only measures what the lab used"
    },
    {
     "id": "steps-14-and-15-cluster-autoscaler-run-in-the-management-cluster",
@@ -389,7 +472,7 @@
    },
    {
     "id": "step-20-the-footprint-of-the-whole-run",
-    "why": "footprint only"
+    "why": "only measures what the lab used"
    },
    {
     "id": "cited-not-run",
@@ -402,6 +485,15 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "2, 3 and 8",
+    "needs": [
+     "steps-14-and-15-cluster-autoscaler-run-in-the-management-cluster",
+     "step-19-clusterctl-move-to-a-directory"
+    ]
    }
   ]
  }

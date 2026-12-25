@@ -53,6 +53,15 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "5 and 6",
+    "needs": [
+     "4-a-composite-action-for-the-steps-the-go-services-share",
+     "6-release-notes-and-a-version-tag-tied-to-the-digest"
+    ]
+   }
   ]
  },
  "15-day-to-day-production-ops/03-image-signing-and-provenance.md": {
@@ -82,8 +91,7 @@
     "id": "further-reading",
     "why": "further reading"
    }
-  ],
-  "note": "Short lab chain."
+  ]
  },
  "15-day-to-day-production-ops/05-production-secrets-vault-eso.md": {
   "fold": [
@@ -120,6 +128,14 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "3",
+    "needs": [
+     "5-blue-green-for-a-schema-coupled-release-and-the-database-beneath-it"
+    ]
+   }
   ]
  },
  "15-day-to-day-production-ops/07-rollback-playbook.md": {
@@ -153,7 +169,7 @@
     "why": "further reading"
    }
   ],
-  "note": "Above target: the migration lab is the chapter's captured result; locks, concurrent index and backfill stay."
+  "note": "More than usual stays open: the migration lab is the chapter's captured result; locks, concurrent index and backfill stay."
  },
  "15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md": {
   "fold": [
@@ -192,11 +208,11 @@
    },
    {
     "id": "8g-remove-a-binding-while-the-credential-lives",
-    "why": "edge case, needs 8e"
+    "why": "edge case that needs step 8e"
    },
    {
     "id": "8h-expiry-proved",
-    "why": "needs the certificate from 8e"
+    "why": "needs the certificate made in step 8e"
    },
    {
     "id": "8i-what-the-log-holds-for-failures",
@@ -204,7 +220,7 @@
    },
    {
     "id": "8j-the-sweep-and-the-query-again",
-    "why": "sweep; teardown 8k is kept"
+    "why": "the sweep; the teardown in step 8k stays open"
    },
    {
     "id": "cited-not-run-steps-8a-to-8k",
@@ -219,7 +235,17 @@
     "why": "further reading"
    }
   ],
-  "note": "Slightly above target: hotfix steps and the token grant stay."
+  "self_test": [
+   {
+    "questions": "6 and 7",
+    "needs": [
+     "8g-remove-a-binding-while-the-credential-lives",
+     "8h-expiry-proved",
+     "8i-what-the-log-holds-for-failures"
+    ]
+   }
+  ],
+  "note": "More than usual stays open: hotfix steps and the token grant stay."
  },
  "15-day-to-day-production-ops/10-incident-response-and-on-call.md": {
   "fold": [
@@ -266,7 +292,7 @@
    },
    {
     "id": "6n-the-footprint",
-    "why": "footprint"
+    "why": "only measures what the lab used"
    },
    {
     "id": "cited-not-run-steps-6a-to-6o",
@@ -285,13 +311,21 @@
     "why": "further reading"
    }
   ],
-  "note": "Above target: the remediation lab is the only run part, and 6a to 6h is one chain."
+  "self_test": [
+   {
+    "questions": "7",
+    "needs": [
+     "6i-a-destructive-runbook-waits-for-a-human"
+    ]
+   }
+  ],
+  "note": "More than usual stays open: the remediation lab is the only run part, and 6a to 6h is one chain."
  },
  "15-day-to-day-production-ops/12-capstone-first-90-days.md": {
   "fold": [
    {
     "id": "day-7-trace-one-production-pr-end-to-end-through-the-cicd-pipeline",
-    "why": "repeats the 15.01 trace"
+    "why": "repeats the trace from chapter 15.01"
    },
    {
     "id": "day-70-75-lead-a-chaos-game-day-on-staging",
@@ -303,7 +337,7 @@
    },
    {
     "id": "what-we-did-not-build",
-    "why": "deferred scope"
+    "why": "work that is left for later"
    },
    {
     "id": "closing-the-day-to-day-ops-thread",
@@ -317,7 +351,6 @@
     "id": "further-reading",
     "why": "further reading"
    }
-  ],
-  "note": "A plan, not a lab chain."
+  ]
  }
 }

@@ -156,7 +156,7 @@
     "why": "reading list"
    }
   ],
-  "note": "Lab is one pipeline chain, so more is kept than the range."
+  "note": "Lab is one pipeline chain, so more than usual stays open."
  },
  "14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md": {
   "fold": [
@@ -239,7 +239,7 @@
     "why": "reading list"
    }
   ],
-  "note": "Lab is one multi-region chain, so more is kept than the range."
+  "note": "Lab is one multi-region chain, so more than usual stays open."
  },
  "14-eks-in-production-a-to-z/12-supply-chain-security.md": {
   "fold": [
@@ -383,7 +383,7 @@
    },
    {
     "id": "what-we-did-not-build",
-    "why": "deferred work list"
+    "why": "list of work that is left for later"
    },
    {
     "id": "closing-the-production-a-z-thread",
@@ -394,6 +394,6 @@
     "why": "reading list"
    }
   ],
-  "note": "The 90-day runbook and drill are the core result, so more is kept than the range."
+  "note": "The 90-day runbook and drill are the core result, so more than usual stays open."
  }
 }

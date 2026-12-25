@@ -89,6 +89,14 @@
     "why": "further reading"
    }
   ],
+  "self_test": [
+   {
+    "questions": "4",
+    "needs": [
+     "7-jwks-rotation-what-happens-what-to-do"
+    ]
+   }
+  ],
   "note": "Lab steps build all three identity planes, so most is kept."
  },
  "13-grand-capstone-bookstore-platform/05-search-and-product-discovery.md": {
@@ -134,6 +142,15 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "6 and 7",
+    "needs": [
+     "8-run-the-delivery-semantics-on-three-brokers",
+     "what-each-acknowledgement-promises"
+    ]
+   }
   ]
  },
  "13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md": {
@@ -157,6 +174,14 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6",
+    "needs": [
+     "8-local-against-global-rate-limiting-run-on-envoy-gateway"
+    ]
    }
   ],
   "note": "Step 8 is the only captured run here; steps 1 to 7 are illustrative."
@@ -232,6 +257,18 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "7, 8 and 9",
+    "needs": [
+     "8b-the-receiver-started-with-deduplication",
+     "8d-the-trap-different-external-labels-are-not-deduplicated",
+     "8g-the-queue-settings-that-matter-and-what-to-alert-on",
+     "8h-the-receiver-goes-away-for-90-seconds-and-the-wal-covers-it",
+     "how-it-works-under-the-hood"
+    ]
+   }
   ]
  },
  "13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md": {
@@ -252,8 +289,7 @@
     "id": "further-reading",
     "why": "further reading"
    }
-  ],
-  "note": "Short lab chain."
+  ]
  },
  "13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md": {
   "fold": [
@@ -273,8 +309,7 @@
     "id": "further-reading",
     "why": "further reading"
    }
-  ],
-  "note": "Short lab chain."
+  ]
  },
  "13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md": {
   "fold": [
@@ -288,7 +323,7 @@
    },
    {
     "id": "what-we-did-not-build",
-    "why": "deferred scope"
+    "why": "work that is left for later"
    },
    {
     "id": "closing-the-platform-v2-thread",

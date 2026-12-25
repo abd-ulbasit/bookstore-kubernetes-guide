@@ -3,10 +3,9 @@
   "fold": [
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
-  ],
-  "note": "short chapter, only further reading folded"
+  ]
  },
  "00-foundations/02-containers-and-images.md": {
   "fold": [
@@ -28,7 +27,7 @@
    },
    {
     "id": "a-deleted-file-is-still-in-the-image",
-    "why": "needs folded chain files; layer edge case"
+    "why": "layer edge case; it needs files from the closed steps before it"
    },
    {
     "id": "the-same-service-built-naively",
@@ -40,7 +39,7 @@
    },
    {
     "id": "a-base-image-policy",
-    "why": "policy depth; cleans up folded chain"
+    "why": "more policy detail; it also cleans up after the closed steps before it"
    },
    {
     "id": "cited-not-run",
@@ -48,7 +47,17 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "5, 6 and 7",
+    "needs": [
+     "what-a-dockerignore-keeps-out-of-the-image",
+     "a-deleted-file-is-still-in-the-image",
+     "the-same-service-built-naively"
+    ]
    }
   ],
   "note": "hygiene steps share a work dir made in the .dockerignore step, so the whole chain folds together with its cleanup"
@@ -57,10 +66,9 @@
   "fold": [
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
-  ],
-  "note": "short chapter"
+  ]
  },
  "00-foundations/04-control-plane-deep-dive.md": {
   "fold": [
@@ -70,11 +78,19 @@
    },
    {
     "id": "how-it-works-under-the-hood",
-    "why": "restates internals covered per component"
+    "why": "restates internals that the component chapters cover"
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "3, 7, 8 and 9",
+    "needs": [
+     "list-and-watch-on-the-wire"
+    ]
    }
   ]
  },
@@ -98,7 +114,7 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ],
   "note": "mostly core concepts; little is deep, so most is kept"
@@ -115,7 +131,15 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6, 7 and 8",
+    "needs": [
+     "server-side-apply-run"
+    ]
    }
   ]
  },
@@ -123,7 +147,7 @@
   "fold": [
    {
     "id": "8-prove-a-networkpolicy-is-enforced",
-    "why": "self-cleaning proof; 02.06 teaches policies"
+    "why": "a proof that cleans up after itself; chapter 02.06 teaches policies"
    },
    {
     "id": "how-it-works-under-the-hood",
@@ -131,7 +155,7 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ],
   "note": "setup chapter: every other step is needed by later chapters"
@@ -148,7 +172,7 @@
    },
    {
     "id": "the-principles-against-the-devsecops-manifesto",
-    "why": "side mapping to a manifesto"
+    "why": "side comparison with a manifesto"
    },
    {
     "id": "how-it-works-under-the-hood",
@@ -156,7 +180,7 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ]
  }

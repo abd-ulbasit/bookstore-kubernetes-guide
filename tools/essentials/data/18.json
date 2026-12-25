@@ -7,7 +7,7 @@
    },
    {
     "id": "cvss-v40-base-environmental-and-what-a-score-is-not",
-    "why": "scoring detail, retaught in 18.04"
+    "why": "scoring detail that chapter 18.04 teaches again"
    },
    {
     "id": "lab-part-4-cvss-v40-base-and-environmental",
@@ -49,6 +49,16 @@
     "id": "further-reading",
     "why": "reading list"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "4, 6 and 7",
+    "needs": [
+     "cvss-v40-base-environmental-and-what-a-score-is-not",
+     "lab-part-4-cvss-v40-base-and-environmental",
+     "lab-part-6-the-stale-model-check"
+    ]
+   }
   ]
  },
  "18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md": {
@@ -86,7 +96,18 @@
     "why": "reading list"
    }
   ],
-  "note": "Parts 1, 2 and 4 form the core chain; kept share stays slightly above the aim."
+  "self_test": [
+   {
+    "questions": "2, 4 and 5",
+    "needs": [
+     "zero-trust-mapped-to-nist-sp-800-207",
+     "champions-interaction-modes-and-review-tiers",
+     "the-record-an-approver-writes-and-the-check-that-reads-its-date",
+     "part-3-who-may-override-the-gate-steps-16-to-23"
+    ]
+   }
+  ],
+  "note": "Parts 1, 2 and 4 form the core chain; more than usual stays open."
  },
  "18-devsecops-practice/03-maturity-drivers-and-metrics.md": {
   "fold": [
@@ -139,7 +160,15 @@
     "why": "reading list"
    }
   ],
-  "note": "Scorecard and stack are one long chain, so more is kept than the aim."
+  "self_test": [
+   {
+    "questions": "2",
+    "needs": [
+     "part-5-restricted-share-and-the-violation-trend-steps-8-and-8b"
+    ]
+   }
+  ],
+  "note": "Scorecard and stack are one long chain, so more than usual stays open."
  },
  "18-devsecops-practice/04-vulnerability-management-at-scale.md": {
   "fold": [
@@ -183,6 +212,15 @@
     "id": "further-reading",
     "why": "reading list"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "3 and 5",
+    "needs": [
+     "part-7-when-the-fix-is-not-a-bump",
+     "how-it-works-under-the-hood"
+    ]
+   }
   ]
  },
  "18-devsecops-practice/05-dependency-attacks-and-update-automation.md": {
@@ -218,6 +256,16 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "3, 5 and 6",
+    "needs": [
+     "part-3-the-go-checksum-database-against-a-proxy-that-lies",
+     "part-5-an-existence-and-age-check-on-an-agents-pull-request",
+     "part-8-vetting-a-third-party-chart-before-adoption"
+    ]
    }
   ],
   "note": "Part 1 starts the server and Part 7 is the only update automation, so more is kept."
@@ -281,7 +329,15 @@
     "why": "reading list"
    }
   ],
-  "note": "Host lab and cluster SSRF lab are both core, so more is kept than the aim."
+  "self_test": [
+   {
+    "questions": "7",
+    "needs": [
+     "bandit-on-the-ml-python"
+    ]
+   }
+  ],
+  "note": "Host lab and cluster SSRF lab are both core, so more than usual stays open."
  },
  "18-devsecops-practice/07-api-security-and-dast.md": {
   "fold": [
@@ -314,7 +370,15 @@
     "why": "reading list"
    }
   ],
-  "note": "ZAP section holds the lab clean-up, so it stays; more is kept than the aim."
+  "self_test": [
+   {
+    "questions": "3",
+    "needs": [
+     "a-guessable-hmac-secret"
+    ]
+   }
+  ],
+  "note": "The ZAP section holds the lab clean-up, so it stays and more than usual stays open."
  },
  "18-devsecops-practice/08-the-pipeline-as-a-target.md": {
   "fold": [
@@ -349,6 +413,15 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6, 7 and 8",
+    "needs": [
+     "part-3-a-reusable-workflow-released-as-a-version",
+     "part-5-on-github-token-limits-and-harden-runner-in-block-mode"
+    ]
    }
   ]
  },
@@ -385,6 +458,15 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6",
+    "needs": [
+     "step-29-strict-mode-refuses-the-same-signed-head-deliberate",
+     "step-30-a-signed-seal-commit-stops-strict-mode-looking-behind-it"
+    ]
    }
   ],
   "note": "Part 3 stays: the shared clean-up removes the keyring its first step sets."
@@ -428,7 +510,21 @@
     "why": "reading list"
    }
   ],
-  "note": "Baseline, hook, build and leak response are kept, so slightly above the aim."
+  "self_test": [
+   {
+    "questions": "9",
+    "needs": [
+     "stage-4-did-anyone-use-it-provider-audit-logs-cited-not-run"
+    ]
+   }
+  ],
+  "notes": [
+   {
+    "at": "clean-up",
+    "text": "If you skipped the closed part that installs Reloader, `helm uninstall reloader` reports an error."
+   }
+  ],
+  "note": "Baseline, hook, build and leak response are kept, so more than usual stays open."
  },
  "18-devsecops-practice/11-posture-and-compliance-as-code.md": {
   "fold": [
@@ -438,15 +534,15 @@
    },
    {
     "id": "nodes-for-in-scope-workloads",
-    "why": "3a extensions: nodes, audit, HIPAA"
+    "why": "extensions of part 3a: nodes, audit logs and HIPAA"
    },
    {
     "id": "audit-logs-and-secrets-at-rest",
-    "why": "3a extensions: nodes, audit, HIPAA"
+    "why": "extensions of part 3a: nodes, audit logs and HIPAA"
    },
    {
     "id": "hipaa-technical-safeguards-mapped",
-    "why": "3a extensions: nodes, audit, HIPAA"
+    "why": "extensions of part 3a: nodes, audit logs and HIPAA"
    },
    {
     "id": "part-4-the-evidence-bundle",
@@ -463,6 +559,15 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "2, 3 and 5",
+    "needs": [
+     "part-2-scanners-that-read-the-api-beside-kube-bench",
+     "audit-logs-and-secrets-at-rest"
+    ]
    }
   ],
   "note": "Part 4 reads Part 2 output, so both are folded together. Part 3a scope, matrix and drift are kept (own script, needs nothing folded) for self-test 6 and 7."
@@ -502,6 +607,14 @@
     "why": "reading list"
    }
   ],
-  "note": "The game day holds the lab clean-up and Part 3 is long, so much more is kept."
+  "self_test": [
+   {
+    "questions": "2",
+    "needs": [
+     "part-5-tetragon-sigkill-against-falco"
+    ]
+   }
+  ],
+  "note": "The game day holds the lab clean-up and part 3 is long, so much more stays open."
  }
 }

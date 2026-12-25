@@ -19,7 +19,13 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
+   }
+  ],
+  "notes": [
+   {
+    "at": "3-see-the-cni-on-the-node",
+    "text": "This step is closed here because it only looks at the node. After step 2, run `make lab-check CH=02.01` from the repository root to check the lab."
    }
   ]
  },
@@ -35,11 +41,19 @@
    },
    {
     "id": "address-families-servicecidr-and-where-traffic-goes",
-    "why": "internals of the folded step 6"
+    "why": "internals of step 6, which is closed"
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "7 and 8",
+    "needs": [
+     "6-address-plan-dual-stack-and-traffic-distribution"
+    ]
    }
   ]
  },
@@ -51,7 +65,15 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6, 7 and 8",
+    "needs": [
+     "operating-coredns-run"
+    ]
    }
   ]
  },
@@ -71,7 +93,7 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ],
   "note": "one long chain; step 8 kept because it holds the Ingress-or-Gateway warning"
@@ -88,7 +110,7 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ],
   "note": "short lab, both attachment steps carry the controls"
@@ -101,7 +123,7 @@
    },
    {
     "id": "cluster-policy-above-and-below-the-namespace",
-    "why": "theory for the folded 6a-6h"
+    "why": "theory for steps 6a to 6h, which are closed"
    },
    {
     "id": "cited-not-run",
@@ -109,7 +131,16 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6, 7 and 8",
+    "needs": [
+     "6a-to-6h-cluster-scoped-policy-above-and-below-the-namespace",
+     "cluster-policy-above-and-below-the-namespace"
+    ]
    }
   ],
   "note": "step 6 kept: it removes the probe Pod that step 1 made"
@@ -138,7 +169,7 @@
    },
    {
     "id": "steps-18-23-and-24-what-the-host-keeps-after-cilium-is-gone",
-    "why": "host checks for folded Cilium cluster"
+    "why": "host checks for the Cilium cluster, whose steps are closed"
    },
    {
     "id": "cited-not-run",
@@ -162,10 +193,20 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ],
-  "note": "iptables cluster is one chain: 6a-6c set state for later steps, step 10 holds its deletion; keeps more than 60%"
+  "self_test": [
+   {
+    "questions": "4, 7 and 8",
+    "needs": [
+     "reading-the-table-not-filling-it",
+     "steps-18-23-and-24-what-the-host-keeps-after-cilium-is-gone",
+     "the-ipvs-timeline-reconciled"
+    ]
+   }
+  ],
+  "note": "The iptables cluster is one chain: steps 6a to 6c set state for later steps and step 10 deletes it."
  },
  "02-networking/08-grpc-streaming-and-gateway-resilience.md": {
   "fold": [
@@ -215,9 +256,24 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ],
-  "note": "three independent failure themes; slightly over 60%"
+  "self_test": [
+   {
+    "questions": "6 and 10",
+    "needs": [
+     "step-8-maxconnectionage-and-goaway",
+     "part-c-second-half-jitter-deadlines-and-amplification-steps-20a-to-20h"
+    ]
+   }
+  ],
+  "notes": [
+   {
+    "at": "hands-on-grpc-streams-and-a-retry-storm-at-the-gateway",
+    "text": "`make lab-check CH=02.08` also checks the limit set in step 20, which is closed here. The script runs that step with all the others, so the check still applies."
+   }
+  ],
+  "note": "Three failure themes that do not depend on each other, so more than usual stays open."
  }
 }

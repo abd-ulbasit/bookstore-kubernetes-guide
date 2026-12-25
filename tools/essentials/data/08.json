@@ -42,6 +42,15 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "7 and 8",
+    "needs": [
+     "dr-tiers-what-each-one-buys",
+     "7-a-zone-evacuation-on-kind"
+    ]
+   }
   ]
  },
  "08-day-2-operations/03-troubleshooting-playbook.md": {
@@ -79,7 +88,23 @@
     "why": "further reading"
    }
   ],
-  "note": "The NotReady runbook is kept for the self-test, with the namespaces it needs; slightly over 75%."
+  "self_test": [
+   {
+    "questions": "7 and 9",
+    "needs": [
+     "the-rbac-and-the-daemonset",
+     "two-deliberate-checks-what-the-namespace-has-to-allow",
+     "reading-what-npd-raises"
+    ]
+   }
+  ],
+  "notes": [
+   {
+    "at": "runbook-step-5-when-it-is-not-a-stopped-kubelet",
+    "text": "node-problem-detector is installed in a section that is closed here. If you skipped it, the two commands that delete `npd.yaml` and `npd-rbac.yaml` have nothing to remove."
+   }
+  ],
+  "note": "The NotReady runbook is kept for the self-test, with the namespaces it needs; more than usual stays open."
  },
  "08-day-2-operations/04-multi-tenancy-and-namespaces.md": {
   "fold": [
@@ -98,6 +123,14 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6",
+    "needs": [
+     "5-a-virtual-cluster-per-team"
+    ]
    }
   ],
   "note": "Step 7 stays because the lab clean-up sits under its Cited, not run heading."
@@ -128,6 +161,15 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "7 and 8",
+    "needs": [
+     "11-a-finalizer-whose-controller-is-gone",
+     "12-an-unavailable-apiservice-holds-namespace-deletion"
+    ]
+   }
   ]
  },
  "08-day-2-operations/06-restore-drills-and-cluster-migration.md": {
@@ -155,6 +197,14 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6 and 7",
+    "needs": [
+     "11-copy-a-volume-with-pv-migrate"
+    ]
    }
   ],
   "note": "One drill chain: backup, restore and rebuild all build on each other, so most stays."
@@ -209,6 +259,15 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "10 and 11",
+    "needs": [
+     "steps-13b-to-13k-synchronous-against-asynchronous-replication-measured",
+     "steps-16c-to-16i-a-wrong-key-in-the-backup-secret"
+    ]
+   }
   ]
  },
  "08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md": {
@@ -258,6 +317,16 @@
     "why": "further reading"
    }
   ],
-  "note": "Bash, Python helpers and CronJob form one chain, so it keeps more."
+  "self_test": [
+   {
+    "questions": "4, 6 and 7",
+    "needs": [
+     "part-a-a-cloud-api-offline",
+     "step-24-deliberate-a-label-without-a-role",
+     "part-b-server-side-apply-from-python"
+    ]
+   }
+  ],
+  "note": "Bash, Python helpers and CronJob form one chain, so more than usual stays open."
  }
 }
