@@ -13,6 +13,7 @@ import contextlib
 import io
 import json
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -317,6 +318,49 @@ class AClusterWithOtherPorts(WithFolder):
             for chapter in ("01.01", "02.04", "02.05", "05.01", "08.02"):
                 with self.subTest(chapter=chapter):
                     lab.same_size(lab.load(chapter))
+
+
+class APortThatIsTaken(WithFolder):
+    """09.01 takes ports 80 and 443. A start that cannot have them deletes nothing."""
+
+    def setUp(self):
+        super().setUp()
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        self.port = str(server.getsockname()[1])
+
+    def check(self, port, listed=""):
+        answer = subprocess.CompletedProcess([], 0, listed, "")
+        config = f"extraPortMappings:\n- {{ containerPort: 30080, hostPort: {port} }}\n"
+        with mock.patch.object(lab.Lab, "config_text", config), mock.patch.object(lab, "run", return_value=answer):
+            lab.ports_free(self.lab(LAB))
+
+    def test_the_ports_of_the_capstone_are_read(self):
+        self.assertEqual(lab.load("09.01").host_ports, ["80", "443"])
+        self.assertEqual(lab.load("06.05").host_ports, [])
+
+    def test_another_program_on_the_port_stops_the_start(self):
+        self.assertStops(f"already uses port {self.port}(.|\n)*Nothing was changed", self.check, self.port)
+
+    def test_the_cluster_that_goes_may_have_it(self):
+        self.check(self.port, f"6443/tcp -> 127.0.0.1:5000\n30080/tcp -> 127.0.0.1:{self.port}\n")
+
+    def test_a_free_port_passes(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            port = server.getsockname()[1]
+        self.check(port)
+
+    def test_nothing_is_deleted_before_the_question(self):
+        done = []
+        with mock.patch.object(lab, "need"), mock.patch.object(lab, "kind_clusters", lambda: ["bookstore"]), \
+                mock.patch.object(lab, "only", lambda _: contextlib.nullcontext({})), mock.patch.object(lab, "guard"), \
+                mock.patch.object(lab, "in_use", lambda _: ["bookstore"]), \
+                mock.patch.object(lab, "answers", lambda _: True), \
+                mock.patch.object(lab, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                mock.patch.object(lab.Progress, "do", lambda _, label, *__: done.append(label)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertStops("port 80 and port 443", lab.start, "09.01")
+        self.assertEqual(done, [])
 
 
 class TheProofComparesTheCluster(unittest.TestCase):

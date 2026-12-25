@@ -172,6 +172,11 @@ level admits for that Job and not the least that buildah needs.
 
 ## Hands-on with the Bookstore
 
+**Run it with its script.** The blocks below show what
+[labs/07-08.sh](../examples/security-lab/labs/07-08.sh) and
+[labs/07-08-base-bump.sh](../examples/security-lab/labs/07-08-base-bump.sh)
+run, so do not paste them as they stand.
+
 The main lab is one script, [labs/07-08.sh][lab-script] (a short second one
 records [the base image move](#the-base-image-moved-to-static-debian13)). The
 main script starts a registry container on the kind network, makes four

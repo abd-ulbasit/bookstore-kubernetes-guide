@@ -1814,6 +1814,10 @@ revision.
 
 ### 4a. A release stuck in pending-upgrade
 
+**Run it with its script.** The blocks of 4a show what
+[labs/07-01-teach.sh](../examples/security-lab/labs/07-01-teach.sh) runs, so do
+not paste them as they stand.
+
 Helm records the new revision as `pending-upgrade`, with the description
 `Preparing upgrade`, before it applies anything (`upgrade.go`, further
 reading). Only the running helm process moves that status on. If that process
@@ -2492,6 +2496,10 @@ kind delete cluster --name bookstore
 ```
 
 ### 7. Helm 4 beside Helm 3
+
+**Run it with its script.** The blocks of 7 to 7e show what
+[labs/07-01-helm4.sh](../examples/security-lab/labs/07-01-helm4.sh) runs, so do
+not paste them as they stand.
 
 The latest Helm 4 release is v4.3.3, published 2026-12-06, together with
 Helm 3.22.2. Both are security releases for seven advisories, and the lab runs

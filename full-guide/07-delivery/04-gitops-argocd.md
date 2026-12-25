@@ -636,6 +636,10 @@ check on what the controller accepts from the repository.
 
 ### 6a. Refuse commits the project does not trust: GnuPG signatures
 
+**Run it with its script.** The blocks of 6a show what
+[labs/07-04-gpg.sh](../examples/security-lab/labs/07-04-gpg.sh) runs, so do not
+paste them as they stand.
+
 A commit is the production control plane. Whatever is on the tracked branch
 is what the controller renders and applies, so the commit is where a change
 is approved or refused. Step 6 sets the Git credential to read-only. That
@@ -1648,6 +1652,10 @@ revert.
 > upstream behaviour, and it is cited above.
 
 ### 7a. Deliberate: a sync that fails
+
+**Run it with its script.** The blocks of 7a show what
+[labs/07-04-teach.sh](../examples/security-lab/labs/07-04-teach.sh) runs, so do
+not paste them as they stand.
 
 This recording fails a sync on purpose, fixes it with `git revert`, and times
 each way the fix reaches the cluster. The steps are 11a to 11j in the

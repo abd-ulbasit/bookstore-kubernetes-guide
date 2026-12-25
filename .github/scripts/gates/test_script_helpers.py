@@ -18,8 +18,8 @@ from pathlib import Path
 GUIDE = Path(__file__).resolve().parents[3] / "full-guide"
 LABS = GUIDE / "examples/security-lab/labs"
 SENTENCE = "Run it with its script."
-# Part 07 to 09 and 16 to 17 are not covered yet.
-SKIPPED_PARTS = {"07", "08", "09", "16", "17"}
+# The labs of Parts 16 and 17 need a cloud account and are not covered.
+SKIPPED_PARTS = {"16", "17"}
 # Scripts wrap these to add a flag or a guard; typed, they run the real tool.
 PROGRAMS = {"cilium", "curl", "docker", "git", "helm", "kind", "kubectl",
             "terraform"}

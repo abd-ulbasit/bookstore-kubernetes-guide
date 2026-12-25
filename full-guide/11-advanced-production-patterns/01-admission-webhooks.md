@@ -783,11 +783,31 @@ the test below on your cluster before you rely on the policy.
 
 The lab cluster enforces the policy. The test used a stand-in server with the
 webhook's labels and port, a Service with the webhook's name, a client Pod in
-an unlabelled namespace, and a host-network Pod. Run the two clients as Pods
-that sleep and carry `curl` (the `curlimages/curl` image does), one of them
-with `hostNetwork: true`, both in a `webhook-test` namespace that has no Pod
-Security label. On your cluster, the operator's own Pod plays the stand-in's
-role:
+an unlabelled namespace, and a host-network Pod. On your cluster, the operator's
+own Pod plays the stand-in's role. Start the two clients in a namespace with no
+Pod Security label, because `baseline` and `restricted` both refuse a
+host-network Pod:
+
+```sh
+CURL=curlimages/curl:8.10.1@sha256:d9b4541e214bcd85196d6e92e2753ac6d0ea699f0af5741f8c6cccbfcf00ef4b
+kubectl create namespace webhook-test
+kubectl run client -n webhook-test --image="$CURL" --command -- sleep 3600
+kubectl run host-client -n webhook-test --image="$CURL" \
+  --overrides='{"spec":{"hostNetwork":true}}' --command -- sleep 3600
+kubectl wait pod/client pod/host-client -n webhook-test --for=condition=Ready --timeout=120s
+```
+
+Send the three requests, then apply the policy and send them again. Save the
+policy above as `webhook-netpol.yaml`. The `sed` puts your node's address into
+it:
+
+```sh
+NODE_IP=$(kubectl get nodes -l node-role.kubernetes.io/control-plane \
+  -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+sed "s#172.18.0.2/32#$NODE_IP/32#" webhook-netpol.yaml | kubectl apply -f -
+```
+
+The three requests:
 
 ```sh
 CIP=$(kubectl get service bookstore-operator-webhook-service -n bookstore-operator-system -o jsonpath='{.spec.clusterIP}')

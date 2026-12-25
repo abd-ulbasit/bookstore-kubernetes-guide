@@ -286,6 +286,10 @@ a service that is broken on purpose. Those steps are labelled **deliberate**.
 
 ### Before the pipeline: the inner loop
 
+**Run it with its script.** The blocks of steps 0a to 0i show what
+[labs/07-03-inner-loop.sh](../examples/security-lab/labs/07-03-inner-loop.sh)
+runs, so do not paste them as they stand.
+
 The stages below run on the pipeline's schedule: a commit, a runner and one
 job per stage. The inner loop is what a developer runs before any of that. It
 is the time from saving a file to seeing the new answer from a running Pod.
