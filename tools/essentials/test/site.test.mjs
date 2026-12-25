@@ -135,3 +135,52 @@ test('every question of a self-test has its answer in a fold-out', () => {
     .flatMap((file) => selfTest(read(file)).map((what) => `${file}: ${what}`));
   assert.deepEqual(wrong, []);
 });
+
+// An answer is Markdown inside <details>. Python-Markdown reads it only if the
+// whole fold-out is indented four spaces in a list item, or, outside a list, if
+// its tag has markdown="1". Otherwise the reader sees the source.
+
+/** The HTML of every fold-out of a page. */
+function foldOuts(html) {
+  const found = [];
+  const open = [];
+  for (const match of html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '').matchAll(/<(\/?)details\b[^>]*>/g)) {
+    if (!match[1]) open.push(match.index);
+    else if (open.length) found.push(match.input.slice(open.pop(), match.index + match[0].length));
+  }
+  return found;
+}
+
+/** The text of a fold-out, without code and drawings. */
+const prose = (fold) => fold.replace(/<(pre|code|svg)\b[\s\S]*?<\/\1>/g, ' x ').replace(/<[^>]*>/g, '');
+const RAW = {
+  'a backtick pair': /`[^`]+`/,
+  'bold': /\*\*[^*\s][^*]*\*\*/,
+  'a link': /\[[^\]]*\]\([^)\s]+\)|\[[^\]]+\]\[[^\]]*\]/,
+};
+
+test('no fold-out shows raw Markdown', () => {
+  let seen = 0;
+  const wrong = pages.flatMap((file) => foldOuts(read(file)).flatMap((fold, i) => {
+    seen += 1;
+    const text = prose(fold);
+    const what = Object.keys(RAW).filter((name) => RAW[name].test(text));
+    return what.length ? [`${file}: fold-out ${i + 1} shows ${what.join(', ')}`] : [];
+  }));
+  assert.ok(seen > chapters.length, `${seen} fold-outs`);
+  assert.equal(wrong.length, 0, `${wrong.length} of ${seen} fold-outs:\n${wrong.join('\n')}`);
+});
+
+test('every fold-out is HTML around its answer, not the source of one', () => {
+  const wrong = pages.flatMap((file) => {
+    const html = read(file);
+    // Indented too far, a fold-out is a code block that shows its own tags.
+    const asCode = [...html.matchAll(/<pre\b[\s\S]*?<\/pre>/g)].filter(([block]) => /&lt;summary\b/.test(block))
+      .map(() => `${file}: a fold-out is shown as code`);
+    // Text straight after the summary was never read as Markdown.
+    const bare = foldOuts(html).flatMap((fold, i) => (/<\/summary>(\s|<\/p>)*[^<\s]/.test(fold)
+      ? [`${file}: fold-out ${i + 1} has text that is in no element`] : []));
+    return [...asCode, ...bare];
+  });
+  assert.equal(wrong.length, 0, `${wrong.length}:\n${wrong.join('\n')}`);
+});
