@@ -97,7 +97,7 @@ class StartPage(unittest.TestCase):
 
     def test_a_goal_has_one_figure_and_the_longer_one_is_named_apart(self):
         how = self.pages["how-to-use.md"]
-        for name in ("first-app", "production", "platform", "models", "repair"):
+        for name in ("first-app", "production", "platform", "models", "repair", "llm-platform"):
             main = int(re.search(r"about (\d+) hours", self.sizes[name])[1])
             upper = int(re.search(r"\d+", self.sizes[f"upper-{name}"])[0])
             self.assertLess(main, upper, name)

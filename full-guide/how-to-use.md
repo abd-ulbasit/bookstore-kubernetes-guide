@@ -1,9 +1,10 @@
 # How to use this guide
 
 Read the parts in order: each builds on the last, and the Bookstore manifests
-are cumulative. If you only have a week, or you have a role in mind,
-[appendix E](appendix/E-learning-paths.md) gives ordered fast-track and
-platform paths. For the long, ordered route through every chapter, with
+are cumulative. If you only have a week, or one kind of work in mind,
+[appendix E](appendix/E-learning-paths.md) gives ordered paths: a fast track,
+the full course, a platform track, and a track for Go services, controllers and
+an LLM platform. For the long, ordered route through every chapter, with
 checkpoints, hours and a troubleshooting gauntlet to practise on, read
 [appendix G](appendix/G-mastery-path.md). Keep
 [appendix A](appendix/A-kubectl-cheatsheet.md) and
@@ -45,6 +46,7 @@ takes longer:
 | Build and run a platform | <!-- size:platform -->64 chapters, about 95 hours<!-- /size --> | <!-- size:upper-platform -->about 535 hours<!-- /size --> |
 | Serve ML and LLM workloads | <!-- size:models -->28 chapters, about 50 hours<!-- /size --> | <!-- size:upper-models -->about 225 hours<!-- /size --> |
 | Practise fixing broken clusters | <!-- size:repair -->11 chapters, about 15 hours<!-- /size --> | <!-- size:upper-repair -->about 95 hours<!-- /size --> |
+| Go services and an LLM platform (appendix E, Path 4) | <!-- size:llm-platform -->21 chapters, about 35 hours<!-- /size --> | <!-- size:upper-llm-platform -->about 175 hours<!-- /size --> |
 
 Both are estimates to plan with. Nobody has timed readers.
 

@@ -91,9 +91,9 @@ def sizes(guide: Path = GUIDE) -> dict[str, str]:
     boxes = [(int(box), int(stage)) for box, stage in re.findall(
         r"^\| \d+ \| [^|]+ \| [a-z]+ \| (\d+) \| S(\d+) \|$", section(mastery, "### The scenario table"), re.M)]
     fair = [box for box, stage in boxes if stage <= 5]
-    path = {number: from_table(section(paths, f"## Path {number}")) for number in (1, 2, 3)}
+    path = {number: from_table(section(paths, f"## Path {number}")) for number in (1, 2, 3, 4)}
     goals = {"first-app": path[1], "production": path[2], "platform": path[3], "models": stages[9],
-             "repair": stages[4] + stages[5]}
+             "repair": stages[4] + stages[5], "llm-platform": path[4]}
     return {
         **{name: size(listed) for name, listed in goals.items()},
         **{f"upper-{name}": upper(listed) for name, listed in goals.items()},
