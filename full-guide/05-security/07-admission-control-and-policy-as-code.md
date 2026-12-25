@@ -2517,12 +2517,15 @@ configurations stay, what that does to writes, and the documented way out.
 The steps ran on the third recording's Kyverno, with the `ClusterPolicy`
 allow-list in place.
 
-If you deleted `default-deny` for the Gatekeeper section, apply it again first.
-A rule that matches Namespaces is what puts them on Kyverno's webhooks:
+Bring the cluster to that state first. Put the `ClusterPolicy` allow-list back
+in place of the `ValidatingPolicy`, and apply `default-deny` again, which you
+deleted for the Gatekeeper section. A rule that matches Namespaces is what puts
+them on Kyverno's webhooks:
 
 ```sh
-kubectl apply -f policy-default-deny.yaml
-kubectl wait --for=condition=Ready clusterpolicy/default-deny --timeout=120s
+kubectl delete validatingpolicy allowed-registries-cel --ignore-not-found
+kubectl apply -f policy-allowed-registries.yaml -f policy-default-deny.yaml
+kubectl wait --for=condition=Ready clusterpolicy/allowed-registries clusterpolicy/default-deny --timeout=120s
 ```
 
 Kyverno installs eight webhook configurations. The recording listed them right
