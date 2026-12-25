@@ -100,6 +100,10 @@ Step 2 below shows why the way you measure matters as much as the change.
 
 ## Hands-on: state a target, then measure
 
+**Run it with its script.** The blocks below show what
+[labs/20-05.sh](../examples/security-lab/labs/20-05.sh) runs, so do not paste
+them one by one.
+
 The lab is [`labs/20-05.sh`][lab]. Its code is in
 [`examples/services/faster/`][code]. Run it from the repository root:
 

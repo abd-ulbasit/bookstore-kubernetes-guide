@@ -585,6 +585,10 @@ in mind. [Chapter 05.06][ch0506] covers the risk.
 
 ## Hands-on: four faults on a kind control plane
 
+**Run it with its script.** The blocks below show what
+[labs/19-05.sh](../examples/security-lab/labs/19-05.sh) runs, so do not paste
+them one by one.
+
 This part breaks a control plane on purpose and repairs it. The lab builds a
 kind cluster of its own, so it touches no cluster you already have. Each fault
 is a deliberate action, labelled as one, and each is followed by what the node

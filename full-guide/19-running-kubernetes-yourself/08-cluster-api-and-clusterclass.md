@@ -285,6 +285,12 @@ say which versions may sit together are the same as the manual upgrade in
 
 ## Hands-on: a workload cluster from a ClusterClass
 
+**Run it with its script.** The blocks below show what
+[labs/19-08.sh](../examples/security-lab/labs/19-08.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/19-08.sh`.
+
 In this lab you run a management cluster with Cluster API and the Docker
 provider. From one ClusterClass it creates a workload cluster. The class is
 the template: it names the control plane, the workers and the Pod Security

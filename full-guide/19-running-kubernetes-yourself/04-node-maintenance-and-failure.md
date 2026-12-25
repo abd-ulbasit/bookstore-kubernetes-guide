@@ -650,6 +650,10 @@ that can move.
 
 ## Hands-on: a lost node and a replaced node on a kind cluster
 
+**Run it with its script.** The blocks below show what
+[labs/19-04.sh](../examples/security-lab/labs/19-04.sh) runs, so do not paste
+them one by one.
+
 This lab drains a worker, loses a worker, replaces it, reboots two workers
 under a lock and reads the shutdown settings. It runs on a kind cluster of
 three nodes and quotes a recorded transcript. Part 1 shows the eviction API

@@ -193,6 +193,15 @@ runbook, see [14.17][x1] and
 
 ## Hands-on: posture as code on a kind cluster
 
+**Run it with its script.** The blocks below show what
+[labs/18-11.sh](../examples/security-lab/labs/18-11.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/18-11.sh`.
+It needs Linux on amd64 and a `kind-` context on a cluster you own. Steps 33a
+to 33j come from
+[labs/18-11-scope.sh](../examples/security-lab/labs/18-11-scope.sh).
+
 This section runs a posture check on a kind cluster and wires it into a CI
 gate. The gate checks a node against a CIS Benchmark, fails on any new
 failing check, and fails again when an accepted failure's date has passed.
