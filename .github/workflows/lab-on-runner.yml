@@ -469,6 +469,9 @@ jobs:
           IN_SCRIPT: ${{ steps.check.outputs.script }}
           LAB_SUMMARY: ${{ runner.temp }}/summary.md
           LAB_WORK: ${{ runner.temp }}/lab-work
+          # The context of the cluster this job made, for the scripts that
+          # refuse any context they were not told about (05-07).
+          LAB_CONTEXT: ${{ steps.check.outputs.cluster == 'kind' && 'kind-bookstore' || '' }}
         run: |
           mkdir -p out
           set +e
