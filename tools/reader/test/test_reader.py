@@ -106,6 +106,13 @@ class StartPage(unittest.TestCase):
         for name, page in self.pages.items():
             self.assertNotRegex(" ".join(slot[3] for slot in start_page.SLOT.finditer(page)), r"\d to \d", name)
 
+    def test_hours_are_added_up_exactly(self):
+        """375 minutes are 6.25 hours on every Python, not 6.2500000001 on some."""
+        stage = start_page.from_stage(start_page.section(self.pages["appendix/G-mastery-path.md"], "### S4"))
+        chapters = hours.chapters(GUIDE)
+        total = sum(hours.minutes(chapters[code].read_text(encoding="utf-8")) or 0 for code in stage)
+        self.assertEqual(self.sizes["s4"], f"{total / 60:.1f}")
+
     def test_the_full_course_leaves_no_chapter_out(self):
         table = start_page.section(self.pages["appendix/E-learning-paths.md"], "## Path 2")
         self.assertEqual(start_page.from_table(table), [code for code in hours.chapters(GUIDE) if code < "10"])
