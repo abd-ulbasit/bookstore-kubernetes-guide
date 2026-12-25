@@ -146,6 +146,7 @@ html.es-short .md-typeset .es-switch [data-es-view="essentials"] {
 
 .es-short .md-typeset .es-mark {
   display: inline;
+  position: relative;      /* holds .es-sr inside a table that scrolls sideways */
 }
 .es-short .md-typeset a.es-seen .es-mark {
   display: none;
@@ -194,9 +195,12 @@ html.es-short .md-typeset .es-switch [data-es-view="essentials"] {
     width: fit-content;
     margin: .15rem 0 0;
   }
-  /* The permalink, unseen until touched, must not take a line of its own. */
+  /* The permalink, unseen until touched, must not take a line of its own.
+     With no width it wraps with the last word and stays in the margin. */
   .es-short .md-typeset .es-fold .headerlink {
-    position: absolute;
+    display: inline-block;
+    width: 0;
+    margin-left: 0;
   }
   .es-short .md-content__inner > .es-long:not(.es-all) > .es-more {
     margin-left: .8rem;

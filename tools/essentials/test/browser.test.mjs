@@ -317,6 +317,23 @@ test('a phone holds both views without scrolling sideways', async () => {
   assert.ok(await fits());
   await essentials(page).tap();
   assert.ok(await fits());
+  // The longest closed titles of some chapters, where a permalink could stick out.
+  for (const file of withSwitch.slice(0, 12)) {
+    await page.goto(site.base + file.replace(/index\.html$/, ''));
+    await page.locator('html.es-ready').waitFor({ state: 'attached' });
+    const over = await page.locator('.es-fold .headerlink').evaluateAll((all) => all.filter(
+      (link) => link.getBoundingClientRect().left + link.scrollWidth > window.innerWidth).map((link) => link.hash));
+    assert.deepEqual(over, [], file);
+  }
+  // A marked link in a table that scrolls sideways must not widen the page.
+  const tabled = withSwitch.filter((file) => /<td>(?:(?!<\/td>).)*class="es-to/s.test(read(file))).slice(0, 8);
+  assert.ok(tabled.length, 'a marked link in a table');
+  for (const file of tabled) {
+    await page.goto(site.base + file.replace(/index\.html$/, ''));
+    await page.locator('html.es-ready').waitFor({ state: 'attached' });
+    assert.ok(await fits(), file);
+  }
+  await page.goto(site.base + CHAPTER);
   await page.locator('.es-toggle').first().tap();
   assert.ok(await fits());
   await close();
