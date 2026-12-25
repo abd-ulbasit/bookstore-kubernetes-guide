@@ -558,13 +558,13 @@ kubectl -n kafka-system get kafkaconnector
 
 ### 6. Walk a row through the pipeline
 
-Set `DB_DSN` yourself, because no Secret in this tree holds it. It is the
-connection string of the database that the connector reads (`database.dbname`
-in `debezium-connector.yaml`), for a role that may insert into `public.books`,
-at an address your machine can reach. The table needs the columns `id`,
-`title`, `author`, `price` and `tenant_id`, and no manifest here creates it.
-The last line removes the directory that holds the search key file from step
-4.
+Set `DB_DSN` yourself, because no Secret in this tree is made for it. It is
+the connection string of the database that the connector reads
+(`database.dbname` in `debezium-connector.yaml`), for a role that may insert
+into `public.books`, at an address your machine can reach. The table needs the
+columns `id`, `title`, `author`, `price` and `tenant_id`, and no manifest here
+creates it. The last line removes the directory that holds the search key file
+from step 4.
 
 ```sh
 # Insert a row into the books table of that database.
