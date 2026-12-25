@@ -280,6 +280,10 @@ failures in the live Bookstore with `kubectl set image`, `kubectl patch` and
 > and the cluster at the end. The commands in the node-health steps name those
 > namespaces, so their output does too.
 
+**Start here directly.** From the repository root, `make lab-start CH=08.03`
+brings a local kind cluster to step 1, with step 0 done
+([how it works](../examples/labs/README.md)). It covers steps 1 to 6.
+
 ### 0. Prerequisites: a cluster you own and the catalog's dependencies
 
 Create a kind cluster you own (tier A; run this only against a cluster you own),
@@ -484,12 +488,12 @@ process, use a copy. `--copy-to` creates a new Pod **in the same namespace**, so
 the copy is held to the same rules as the original:
 
 ```sh
-kubectl debug -n bookstore "$POD" --copy-to=<COPY-NAME> \
+kubectl debug -n bookstore "$POD" --copy-to=catalog-debug \
   --set-image=catalog="$DBG" --profile=restricted -- sleep 600
-kubectl delete pod -n bookstore <COPY-NAME>
+kubectl delete pod -n bookstore catalog-debug
 ```
 
-Replace `<COPY-NAME>` with a name of your choosing. The copy inherits the
+The copy inherits the
 catalog Pod's pod-level securityContext, so its busybox container runs as 65532
 for the same reason the ephemeral container does. Delete the copy when you
 finish, since it is a second Pod that holds the same Secrets.
@@ -564,6 +568,9 @@ event.
 # DELIBERATE FAILURE: point catalog at a tag that does not exist.
 kubectl set image deploy/catalog catalog=bookstore/catalog:nonexistent -n bookstore
 
+# The rollout stalls, so this gives up after 60 seconds with an error:
+kubectl rollout status deploy/catalog -n bookstore --timeout=60s
+
 # DIAGNOSE (method: observe, then describe and Events; no logs, the container never ran):
 kubectl get pods -n bookstore -l app=catalog     # the new Pod: ImagePullBackOff
 kubectl describe pod -n bookstore -l app=catalog | sed -n '/^Events:/,$p'
@@ -625,6 +632,9 @@ printed:
 kubectl set env deploy/catalog -n bookstore \
   "DB_DSN=host=postgres.bookstore.svc.cluster.local port=5432 sslmode=bogus"
 
+# The new Pod crashes, so this gives up after 60 seconds with an error:
+kubectl rollout status deploy/catalog -n bookstore --timeout=60s
+
 # DIAGNOSE (method: status, then PREVIOUS logs, because the process exits):
 kubectl get pods -n bookstore -l app=catalog     # the new Pod: CrashLoopBackOff
 CRASH=$(kubectl get pods -n bookstore -l app=catalog \
@@ -680,6 +690,9 @@ different from a crash, and the next section shows it.
 # DELIBERATE FAILURE: point the readiness probe at a path the app does not serve.
 kubectl patch deploy/catalog -n bookstore --type=json -p='[
   {"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/wrong"}]'
+
+# The new Pod never becomes Ready, so this gives up after 60 seconds with an error:
+kubectl rollout status deploy/catalog -n bookstore --timeout=60s
 
 # DIAGNOSE (method: Running but not Ready, then describe the probe, then Endpoints):
 kubectl get pods -n bookstore -l app=catalog     # one new Pod 0/1 READY; old Pods 1/1
@@ -754,7 +767,7 @@ cannot use the very small limit an OOM drill would need. Diagnose OOMKilled
 from the same fields the tree names:
 
 ```sh
-kubectl describe pod -n bookstore <POD> | grep -A3 'Last State'
+kubectl describe pod -n bookstore -l app=catalog | grep -A3 'Last State'
 #   Last State: Terminated   Reason: OOMKilled   Exit Code: 137
 ```
 
@@ -770,6 +783,15 @@ kubectl get pods -n bookstore                    # all Running and Ready, as in 
 kubectl get deploy catalog -n bookstore -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 #   bookstore/catalog:dev   ← reverted; NO canonical manifest was ever edited
 git status --porcelain -- examples/bookstore/    # prints nothing when no file changed
+```
+
+**Check your work.** From the repository root, `make lab-check CH=08.03` tells
+you which points of this lab are done and which are not yet. It covers steps 1
+to 6. For each of the three failures it looks for the ReplicaSet the failure
+left behind, and its last point, that the catalog is as the manifest has it,
+also holds before you start. Run it before you delete the cluster:
+
+```sh
 kind delete cluster --name bookstore
 ```
 
