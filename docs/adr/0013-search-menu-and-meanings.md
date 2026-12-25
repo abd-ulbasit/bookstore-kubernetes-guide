@@ -54,11 +54,13 @@ glossary meanings in the text, all with one MkDocs hook in `tools/reader/`.**
 4. **Start page.** `full-guide/README.md` has two sentences, one start, five
    goals and a line per Part. The chapters of a goal are the ones that its path
    in Appendix E or G lists. The guide counted hours in two ways that lie far
-   apart, so they are a range: the sum of the chapters' "Estimated time" lines,
-   and the pace of Appendix G by length and labs. `make start-page` writes the
-   numbers, there and in both appendices, and CI checks them. What the page held
-   before is in `how-to-use.md`, `contents.md`, `the-bookstore.md` and
-   `about.md`, and the old anchors still lead there.
+   apart. A goal shows one of them, the sum of the chapters' "Estimated time"
+   lines: a range such as "about 100 to 460 hours" does not help anybody plan.
+   The other, the pace of Appendix G by length and labs, stands under the goals
+   and, goal by goal, in `how-to-use.md`. `make start-page` writes the numbers,
+   there and in both appendices, and CI checks them. What the page held before
+   is in `how-to-use.md`, `contents.md`, `the-bookstore.md` and `about.md`, and
+   the old anchors still lead there.
 5. **Meanings.** Appendix B stays the only source. The build marks the first
    use of a term in a chapter, at most three under a heading and the rarer
    ones first. A mark is a link to the row in Appendix B, so it works without

@@ -28,17 +28,27 @@ The [table of contents](contents.md) lists every chapter.
 ### How the hours are counted
 
 The [start page](README.md) and [appendix E](appendix/E-learning-paths.md) give
-hours as a range, from two counts that lie far apart. Both are estimates to
-plan with. Nobody has timed readers.
+one figure for a goal or a path: the "Estimated time" that its chapters give for
+reading and for hands-on, added up. Reading every line and running every lab
+takes longer:
 
-- The **low end** adds up the "Estimated time" that each chapter gives for
-  reading and for its hands-on part. "Half-day" counts as 4 hours, and a range
-  counts as its middle. What a chapter adds in words, such as a second lab, is
-  not counted. The estimates of <!-- size:not-counted -->6 chapters (02.08, 19.07, 20.02, 20.03, 20.04, 20.05)<!-- /size -->
+| Goal | By the chapters' own times | Every line and every lab |
+|---|---|---|
+| Get a first app running | <!-- size:first-app -->14 chapters, about 20 hours<!-- /size --> | <!-- size:upper-first-app -->about 60 hours<!-- /size --> |
+| Run it safely in production | <!-- size:production -->72 chapters, about 100 hours<!-- /size --> | <!-- size:upper-production -->about 460 hours<!-- /size --> |
+| Build and run a platform | <!-- size:platform -->64 chapters, about 95 hours<!-- /size --> | <!-- size:upper-platform -->about 535 hours<!-- /size --> |
+| Serve ML and LLM workloads | <!-- size:models -->28 chapters, about 50 hours<!-- /size --> | <!-- size:upper-models -->about 225 hours<!-- /size --> |
+| Practise fixing broken clusters | <!-- size:repair -->11 chapters, about 15 hours<!-- /size --> | <!-- size:upper-repair -->about 95 hours<!-- /size --> |
+
+Both are estimates to plan with. Nobody has timed readers.
+
+- **The chapters' own times.** "Half-day" counts as 4 hours, and a range counts
+  as its middle. What a chapter adds in words, such as a second lab, is not
+  counted. The estimates of <!-- size:not-counted -->6 chapters (02.08, 19.07, 20.02, 20.03, 20.04, 20.05)<!-- /size -->
   give no reading time, so these count as zero.
-- The **high end** is the pace of [appendix G](appendix/G-mastery-path.md#hours):
-  one hour for every 350 lines of a chapter, with its code and output, and one
-  hour for each lab.
+- **Every line and every lab** is the pace of
+  [appendix G](appendix/G-mastery-path.md#hours): one hour for every 350 lines of
+  a chapter, with its code and output, and one hour for each lab.
 
 The paths of [appendix F](appendix/F-concept-map.md#section-4-topic-driven-reading-paths)
 name one rough figure each, which follows neither count.

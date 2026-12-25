@@ -156,7 +156,11 @@ test('the start page is short, and its first screen has the start and all five g
   assert.ok(screens <= 4, `${screens} screens`);
   const goals = page.locator('.goals > ul > li');
   assert.equal(await goals.count(), 5);
-  for (const goal of await goals.all()) assert.match(await goal.innerText(), /\d+ chapters, about \d+ to \d+ hours/);
+  for (const goal of await goals.all()) {
+    const text = await goal.innerText();
+    assert.match(text, /\d+ chapters, about \d+ hours/);
+    assert.doesNotMatch(text, /\d+ to \d+ hours/, 'one figure for each goal, not a range');
+  }
   for (const part of [page.locator('.start-here a'), ...await goals.all()]) {
     const { y, height } = await part.boundingBox();
     assert.ok(y + height <= LAPTOP.height, `ends at ${y + height}: ${await part.innerText()}`);

@@ -140,11 +140,12 @@ in [ADR 0013](docs/adr/0013-search-menu-and-meanings.md).
   folder place it. A new Part needs a `.pages` file with its title, a place in
   `full-guide/.pages`, a line on the start page and a section in
   `full-guide/contents.md`.
-* **Hours are never typed.** The start page and Appendix E give them as a range:
-  the "Estimated time" lines of the chapters, and the pace of Appendix G by
-  their length. If you change a chapter's estimate, its length by a lot, or a
-  path in Appendix E or G, run `make start-page`. CI fails while a page shows
-  other numbers.
+* **Hours are never typed.** The start page and Appendix E give one figure for
+  a goal or a path, the "Estimated time" lines of its chapters added up. The
+  longer figure, at the pace of Appendix G, stands under the goals and in
+  `full-guide/how-to-use.md`. If you change a chapter's estimate, its length by
+  a lot, or a path in Appendix E or G, run `make start-page`. CI fails while a
+  page shows other numbers.
 * **Search questions** are in
   [`tools/reader/search-questions.json`](tools/reader/search-questions.json).
   For a new chapter, add what a reader would type to find it. If a question
