@@ -66,6 +66,42 @@ same for manifests under `.github/`
 ([dependabot-core issue 15721](https://github.com/dependabot/dependabot-core/issues/15721)).
 GitHub does not document it, so this is what we observed, not a known rule.
 
+### The fonts come from the site (added 2026-12-25)
+
+A drawing is as wide as its words are in Roboto. The site used to take Roboto
+and Roboto Mono from Google Fonts, and where a browser blocked that host, the
+wider system font put long labels about 2 px over the edge of their cards
+(measured on 11.15).
+
+**The site serves both fonts itself.** `theme.font` is `false`, and the hook
+copies the woff2 files of `@fontsource/roboto` and `@fontsource/roboto-mono`
+from the locked install into `assets/fonts/`, with one `@font-face` per style,
+weight and character set, so that a browser downloads only what a page shows.
+The styles are the ones Google served: Roboto 300, 400 and 700 and Roboto Mono
+400 and 700, each upright and italic, with `font-display: fallback`. No font
+file is committed.
+
+Every page preloads Roboto 400 and 700 (Latin), which every page shows.
+Measured in headless Chrome, median of five loads at 10 Mbit/s and 40 ms, on
+the start page, 01.01, 11.15 and 12.09 at 1440 and 390 px: without the preload
+a page shifts by up to 0.012 when these fonts arrive (layout shift); with it,
+the shift is 0.0000 in all eight cases, and the first paint is at most about
+85 ms later.
+
+Before and after, the eight cases of the same pages, light and dark, have the
+same page heights, no element moves or grows by more than 0.16 px, and at most
+0.14% of the pixels of the first screen differ. Google sends Chrome one
+variable file per style, and the packages hold one file per weight. A first
+visit moves 6 KB more of fonts and their stylesheet on the start page at
+1440 px and 16 to 54 KB less on the other pages and widths. GitHub Pages lets
+a file be cached for ten minutes, after which the browser asks for each font
+again and is answered "not modified" (about 215 bytes each); Google's font
+files were cached for a year.
+
+Tests: no page or stylesheet of the built site names a Google font host, and
+with every other host refused the fonts load and the labels on 11.15 stay
+inside their cards.
+
 ## Consequences
 
 * **Good:** readers load no diagram library. In exchange a page with a diagram
@@ -75,6 +111,8 @@ GitHub does not document it, so this is what we observed, not a known rule.
   box, no line runs through the title of a group, and every label and every
   arrow of the source is there, on all 239 diagrams in every pull request that
   touches the guide.
+* **Good:** a reader's browser asks Google nothing for the fonts, and a
+  blocked host no longer changes how a drawing fits.
 * **Good:** text never falls under 10 px. A drawing that is too wide scrolls
   inside its own box.
 * **Bad:** we own a drawing program, with rules for layout, icons and
