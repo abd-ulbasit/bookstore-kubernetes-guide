@@ -535,8 +535,9 @@ diff "$S/dev.yaml" "$S/bad.yaml"
 <           readOnlyRootFilesystem: true
 ```
 
-The render succeeds, and the diff is one line. Nothing errors: a `remove` of a
-field that exists is valid, and Kustomize does not know which fields are
+The render succeeds, and the diff is one line. The line number in its header
+moves when the manifests change, so yours can differ. Nothing errors: a
+`remove` of a field that exists is valid, and Kustomize does not know which fields are
 controls. A review that reads the replica counts and the image pins never
 reaches this line.
 
