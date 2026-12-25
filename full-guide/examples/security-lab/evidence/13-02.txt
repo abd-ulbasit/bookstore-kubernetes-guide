@@ -1,7 +1,7 @@
 # Runner recording for 13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51684556671 (attempt 1)
-# Commit: b55192b8f4f40fdfae323ce70bb72d87ab315eff
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51689358322 (attempt 1)
+# Commit: c245ce561ff9cdbfa7d731bb2b401c95b02f2540
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -36,7 +36,7 @@ NAMESPACE: kueue-system
 STATUS: deployed
 $ kubectl get pods -n kueue-system -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image
 NAME                                        READY   IMAGE
-kueue-controller-manager-5d78cbc698-h2cwk   true    registry.k8s.io/kueue/kueue:v0.21.2@sha256:7df5b566a921c7ce1be9cc8813c424ea829f0cd9504d3a01d3e07d9cc7ee0d3d
+kueue-controller-manager-5d78cbc698-7zrt4   true    registry.k8s.io/kueue/kueue:v0.21.2@sha256:7df5b566a921c7ce1be9cc8813c424ea829f0cd9504d3a01d3e07d9cc7ee0d3d
 $ kubectl get crd clusterqueues.kueue.x-k8s.io localqueues.kueue.x-k8s.io resourceflavors.kueue.x-k8s.io -o jsonpath='{range .items[*]}{.metadata.name}{range .spec.versions[*]} {.name} served={.served} storage={.storage}{end}{"\n"}{end}'
 clusterqueues.kueue.x-k8s.io v1beta2 served=true storage=true
 localqueues.kueue.x-k8s.io v1beta2 served=true storage=true
@@ -71,7 +71,7 @@ $ kubectl delete namespace crossplane-values-check
 namespace "crossplane-values-check" deleted
 
 ## step 5: Crossplane without its RBAC manager, the hand-written RBAC, the provider and the function
-$ helm install crossplane crossplane-2.4.3.tgz -n crossplane-system -f crossplane-values.yaml --wait --timeout 5m | grep -E '^(NAME|NAMESPACE|STATUS)'
+$ helm install crossplane crossplane-2.4.3.tgz -n crossplane-system -f crossplane-values.yaml --set 'args={--debug}' --wait --timeout 5m | grep -E '^(NAME|NAMESPACE|STATUS)'
 NAME: crossplane
 NAMESPACE: crossplane-system
 STATUS: deployed
@@ -192,6 +192,26 @@ Name:         crossplane
   Resources                                                     Non-Resource URLs  Resource Names  Verbs
   secrets                                                       []                 []              [get list watch create update patch delete]
 
+$ kubectl auth can-i impersonate serviceaccounts -n kube-system --as="$XP"
+yes
+$ kubectl auth can-i create deployments -n kube-system --as="$XP"
+yes
+$ kubectl auth can-i create mutatingwebhookconfigurations --as="$XP"
+Warning: resource 'mutatingwebhookconfigurations' is not namespace scoped in group 'admissionregistration.k8s.io'
+
+yes
+$ kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > ca.crt
+$ kubectl --kubeconfig=xp.kubeconfig config set-cluster lab --server="$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.server}')" --certificate-authority=ca.crt --embed-certs=true
+Cluster "lab" set.
+$ kubectl --kubeconfig=xp.kubeconfig config set-credentials crossplane --token="$(kubectl create token crossplane -n crossplane-system --duration=10m)"
+User "crossplane" set.
+$ kubectl --kubeconfig=xp.kubeconfig config set-context crossplane --cluster=lab --user=crossplane
+Context "crossplane" created.
+$ kubectl --kubeconfig=xp.kubeconfig config use-context crossplane
+Switched to context "crossplane".
+$ kubectl --kubeconfig=xp.kubeconfig auth whoami --as=system:serviceaccount:kube-system:default -o jsonpath='{.status.userInfo.username}{"\n"}'
+system:serviceaccount:kube-system:default
+
 ## step 8: the provider scope policy
 $ kubectl apply -f examples/bookstore-platform/crossplane/provider-scope-policy.yaml
 validatingadmissionpolicy.admissionregistration.k8s.io/bookstore-platform-provider-scope created
@@ -210,6 +230,14 @@ The namespaces "bookstore-platform-untenanted" is invalid: : ValidatingAdmission
 [exit 1]
 $ kubectl label namespace bookstore-platform-acme-books probe=1 --dry-run=server --as="$PROV"
 namespace/bookstore-platform-acme-books labeled (server dry run)
+$ kubectl label namespace bookstore-platform-acme-books bookstore-platform.example.com/tenant=globex --overwrite --dry-run=server --as="$PROV"
+The namespaces "bookstore-platform-acme-books" is invalid: : ValidatingAdmissionPolicy 'bookstore-platform-provider-scope' with binding 'bookstore-platform-provider-scope' denied request: The provider may not change or remove a namespace's tenant label.
+[exit 1]
+
+check: a RoleBinding outside a tenant namespace is refused: ok
+check: updating a namespace that is no tenant's is refused: ok
+check: changing the tenant label is refused: ok
+check: removing the tenant label is refused: ok
 
 ## step 9: deliberate check, a second identity bound to the same ClusterRole is not matched
 $ kubectl create clusterrolebinding lookalike-check --clusterrole=bookstore-platform-provider-kubernetes --serviceaccount=crossplane-system:provider-kubernetes-abc123 --serviceaccount=other:provider-kubernetes
@@ -248,7 +276,7 @@ bookstoretenant.platform.bookstore.example.com/acme-books condition met
 $ sleep 30
 $ kubectl get bookstoretenant acme-books
 NAME         SYNCED   READY   COMPOSITION                     AGE
-acme-books   True     True    bookstore-tenant-cluster-only   32s
+acme-books   True     True    bookstore-tenant-cluster-only   33s
 $ kubectl get ns bookstore-platform-acme-books -o jsonpath='{.metadata.labels}' | tr ',' '\n'; echo
 {"app.kubernetes.io/part-of":"bookstore-platform"
 "bookstore-platform.example.com/scope":"tenant"
@@ -265,7 +293,7 @@ NAME                             REQUEST                                        
 resourcequota/bookstore-tenant   pods: 0/20, requests.cpu: 0/1, requests.memory: 0/1Gi   limits.cpu: 0/2, limits.memory: 0/2Gi   32s
 
 NAME                          CREATED AT
-limitrange/bookstore-tenant   2026-12-24T23:17:06Z
+limitrange/bookstore-tenant   2026-12-24T23:54:07Z
 
 NAME                                                           ROLE                                          AGE
 rolebinding.rbac.authorization.k8s.io/bookstore-tenant-admin   ClusterRole/bookstore-platform-tenant-admin   32s
@@ -364,10 +392,10 @@ job.batch "queue-probe" deleted from bookstore-platform-acme-books namespace
 $ kubectl delete networkpolicy default-deny -n bookstore-platform-acme-books
 networkpolicy.networking.k8s.io "default-deny" deleted from bookstore-platform-acme-books namespace
 
-default-deny present again after 581 seconds (polled every 5)
+default-deny present again after 560 seconds (polled every 5)
 $ kubectl get networkpolicy -n bookstore-platform-acme-books
 NAME           POD-SELECTOR   AGE
-default-deny   <none>         4s
+default-deny   <none>         2s
 
 check: the deleted NetworkPolicy is back: ok
 ## step 13b: did either controller hit a refusal?
@@ -377,15 +405,25 @@ $ kubectl logs -n crossplane-system deployment/crossplane --all-containers | gre
 $ kubectl logs -n crossplane-system -l pkg.crossplane.io/provider=provider-kubernetes --tail=-1 | grep -ci forbidden
 0
 [exit 1]
+$ kubectl get events -A -o custom-columns=MESSAGE:.message | grep -ci forbidden
+0
+[exit 1]
+$ kubectl get bookstoretenants,objects.kubernetes.crossplane.io,providerconfigs.kubernetes.crossplane.io -o jsonpath='{range .items[*]}{.status.conditions}{"\n"}{end}' | grep -ci forbidden
+0
+[exit 1]
 $ kubectl get pods -n crossplane-system -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount
-NAME                                                        RESTARTS
-crossplane-6f68cff46-98nqn                                  0
-function-patch-and-transform-2656df90e52f-8b5fd7768-wp7nl   0
-provider-kubernetes-2d25dda0c83d-79cb766789-bchfr           0
+NAME                                                         RESTARTS
+crossplane-56c775b55f-zt5d2                                  0
+function-patch-and-transform-2656df90e52f-695889c57b-hrn46   0
+provider-kubernetes-2d25dda0c83d-555bdb4bcd-bwwbc            0
 
 check: Crossplane's log was read: ok
 check: the provider's log was read: ok
-check: no refusal in either log: ok
+check: Crossplane logged at debug level: ok
+check: the provider logged at debug level: ok
+check: the events were read: ok
+check: the conditions were read: ok
+check: no refusal in the logs, events or conditions: ok
 
 ## step 14: delete the tenant
 $ kubectl delete bookstoretenant acme-books
@@ -411,7 +449,7 @@ ensure CRDs are installed first
 [exit 1]
 $ kubectl apply --dry-run=server -f half-converted.yaml
 resourceflavor.kueue.x-k8s.io/default-cpu unchanged (server dry run)
-The request is invalid: patch: Invalid value: "{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"kind\":\"ClusterQueue\",\"metadata\":{\"annotations\":{\"kubectl.kubernetes.io/last-applied-configuration\":\"{\\\"apiVersion\\\":\\\"kueue.x-k8s.io/v1beta2\\\",\\\"kind\\\":\\\"ClusterQueue\\\",\\\"metadata\\\":{\\\"annotations\\\":{},\\\"labels\\\":{\\\"app.kubernetes.io/part-of\\\":\\\"bookstore-platform\\\"},\\\"name\\\":\\\"bookstore-platform-ml-cq\\\"},\\\"spec\\\":{\\\"cohort\\\":\\\"bookstore-platform-cohort\\\",\\\"namespaceSelector\\\":{\\\"matchLabels\\\":{\\\"app.kubernetes.io/part-of\\\":\\\"bookstore-platform\\\"}},\\\"preemption\\\":{\\\"reclaimWithinCohort\\\":\\\"LowerPriority\\\",\\\"withinClusterQueue\\\":\\\"LowerPriority\\\"},\\\"queueingStrategy\\\":\\\"BestEffortFIFO\\\",\\\"resourceGroups\\\":[{\\\"coveredResources\\\":[\\\"cpu\\\",\\\"memory\\\"],\\\"flavors\\\":[{\\\"name\\\":\\\"default-cpu\\\",\\\"resources\\\":[{\\\"name\\\":\\\"cpu\\\",\\\"nominalQuota\\\":\\\"8\\\"},{\\\"name\\\":\\\"memory\\\",\\\"nominalQuota\\\":\\\"16Gi\\\"}]}]}]}}\\n\"},\"creationTimestamp\":\"2026-12-24T23:16:10Z\",\"finalizers\":[\"kueue.x-k8s.io/resource-in-use\"],\"generation\":1,\"labels\":{\"app.kubernetes.io/part-of\":\"bookstore-platform\"},\"managedFields\":[{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:metadata\":{\"f:annotations\":{\".\":{},\"f:kubectl.kubernetes.io/last-applied-configuration\":{}},\"f:labels\":{\".\":{},\"f:app.kubernetes.io/part-of\":{}}},\"f:spec\":{\".\":{},\"f:cohortName\":{},\"f:flavorFungibility\":{\".\":{},\"f:whenCanBorrow\":{},\"f:whenCanPreempt\":{}},\"f:namespaceSelector\":{},\"f:preemption\":{\".\":{},\"f:borrowWithinCohort\":{\".\":{},\"f:policy\":{}},\"f:reclaimWithinCohort\":{},\"f:withinClusterQueue\":{}},\"f:queueingStrategy\":{},\"f:resourceGroups\":{},\"f:stopPolicy\":{}}},\"manager\":\"kubectl-client-side-apply\",\"operation\":\"Update\",\"time\":\"2026-12-24T23:16:10Z\"},{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:status\":{\".\":{},\"f:admittedWorkloads\":{},\"f:conditions\":{\".\":{},\"k:{\\\"type\\\":\\\"Active\\\"}\":{\".\":{},\"f:lastTransitionTime\":{},\"f:message\":{},\"f:observedGeneration\":{},\"f:reason\":{},\"f:status\":{},\"f:type\":{}}},\"f:flavorsReservation\":{\".\":{},\"k:{\\\"name\\\":\\\"default-cpu\\\"}\":{\".\":{},\"f:name\":{},\"f:resources\":{\".\":{},\"k:{\\\"name\\\":\\\"cpu\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}},\"k:{\\\"name\\\":\\\"memory\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}}}}},\"f:flavorsUsage\":{\".\":{},\"k:{\\\"name\\\":\\\"default-cpu\\\"}\":{\".\":{},\"f:name\":{},\"f:resources\":{\".\":{},\"k:{\\\"name\\\":\\\"cpu\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}},\"k:{\\\"name\\\":\\\"memory\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}}}}},\"f:pendingWorkloads\":{},\"f:reservingWorkloads\":{}}},\"manager\":\"kueue\",\"operation\":\"Update\",\"subresource\":\"status\",\"time\":\"2026-12-24T23:17:46Z\"}],\"name\":\"bookstore-platform-ml-cq\",\"resourceVersion\":\"1619\",\"uid\":\"415f55c0-2448-47b4-b13e-4dd63a66ce71\"},\"spec\":{\"cohort\":\"bookstore-platform-cohort\",\"flavorFungibility\":{\"whenCanBorrow\":\"MayStopSearch\",\"whenCanPreempt\":\"TryNextFlavor\"},\"namespaceSelector\":{\"matchLabels\":{\"app.kubernetes.io/part-of\":\"bookstore-platform\"}},\"preemption\":{\"borrowWithinCohort\":{\"policy\":\"Never\"},\"reclaimWithinCohort\":\"LowerPriority\",\"withinClusterQueue\":\"LowerPriority\"},\"queueingStrategy\":\"BestEffortFIFO\",\"resourceGroups\":[{\"coveredResources\":[\"cpu\",\"memory\"],\"flavors\":[{\"name\":\"default-cpu\",\"resources\":[{\"name\":\"cpu\",\"nominalQuota\":\"8\"},{\"name\":\"memory\",\"nominalQuota\":\"16Gi\"}]}]}],\"stopPolicy\":\"None\"},\"status\":{\"admittedWorkloads\":0,\"conditions\":[{\"lastTransitionTime\":\"2026-12-24T23:16:10Z\",\"message\":\"Can admit new workloads\",\"observedGeneration\":1,\"reason\":\"Ready\",\"status\":\"True\",\"type\":\"Active\"}],\"flavorsReservation\":[{\"name\":\"default-cpu\",\"resources\":[{\"borrowed\":\"0\",\"name\":\"cpu\",\"total\":\"0\"},{\"borrowed\":\"0\",\"name\":\"memory\",\"total\":\"0\"}]}],\"flavorsUsage\":[{\"name\":\"default-cpu\",\"resources\":[{\"borrowed\":\"0\",\"name\":\"cpu\",\"total\":\"0\"},{\"borrowed\":\"0\",\"name\":\"memory\",\"total\":\"0\"}]}],\"pendingWorkloads\":0,\"reservingWorkloads\":0}}": strict decoding error: unknown field "spec.cohort"
+The request is invalid: patch: Invalid value: "{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"kind\":\"ClusterQueue\",\"metadata\":{\"annotations\":{\"kubectl.kubernetes.io/last-applied-configuration\":\"{\\\"apiVersion\\\":\\\"kueue.x-k8s.io/v1beta2\\\",\\\"kind\\\":\\\"ClusterQueue\\\",\\\"metadata\\\":{\\\"annotations\\\":{},\\\"labels\\\":{\\\"app.kubernetes.io/part-of\\\":\\\"bookstore-platform\\\"},\\\"name\\\":\\\"bookstore-platform-ml-cq\\\"},\\\"spec\\\":{\\\"cohort\\\":\\\"bookstore-platform-cohort\\\",\\\"namespaceSelector\\\":{\\\"matchLabels\\\":{\\\"app.kubernetes.io/part-of\\\":\\\"bookstore-platform\\\"}},\\\"preemption\\\":{\\\"reclaimWithinCohort\\\":\\\"LowerPriority\\\",\\\"withinClusterQueue\\\":\\\"LowerPriority\\\"},\\\"queueingStrategy\\\":\\\"BestEffortFIFO\\\",\\\"resourceGroups\\\":[{\\\"coveredResources\\\":[\\\"cpu\\\",\\\"memory\\\"],\\\"flavors\\\":[{\\\"name\\\":\\\"default-cpu\\\",\\\"resources\\\":[{\\\"name\\\":\\\"cpu\\\",\\\"nominalQuota\\\":\\\"8\\\"},{\\\"name\\\":\\\"memory\\\",\\\"nominalQuota\\\":\\\"16Gi\\\"}]}]}]}}\\n\"},\"creationTimestamp\":\"2026-12-24T23:53:10Z\",\"finalizers\":[\"kueue.x-k8s.io/resource-in-use\"],\"generation\":1,\"labels\":{\"app.kubernetes.io/part-of\":\"bookstore-platform\"},\"managedFields\":[{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:metadata\":{\"f:annotations\":{\".\":{},\"f:kubectl.kubernetes.io/last-applied-configuration\":{}},\"f:labels\":{\".\":{},\"f:app.kubernetes.io/part-of\":{}}},\"f:spec\":{\".\":{},\"f:cohortName\":{},\"f:flavorFungibility\":{\".\":{},\"f:whenCanBorrow\":{},\"f:whenCanPreempt\":{}},\"f:namespaceSelector\":{},\"f:preemption\":{\".\":{},\"f:borrowWithinCohort\":{\".\":{},\"f:policy\":{}},\"f:reclaimWithinCohort\":{},\"f:withinClusterQueue\":{}},\"f:queueingStrategy\":{},\"f:resourceGroups\":{},\"f:stopPolicy\":{}}},\"manager\":\"kubectl-client-side-apply\",\"operation\":\"Update\",\"time\":\"2026-12-24T23:53:10Z\"},{\"apiVersion\":\"kueue.x-k8s.io/v1beta2\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:status\":{\".\":{},\"f:admittedWorkloads\":{},\"f:conditions\":{\".\":{},\"k:{\\\"type\\\":\\\"Active\\\"}\":{\".\":{},\"f:lastTransitionTime\":{},\"f:message\":{},\"f:observedGeneration\":{},\"f:reason\":{},\"f:status\":{},\"f:type\":{}}},\"f:flavorsReservation\":{\".\":{},\"k:{\\\"name\\\":\\\"default-cpu\\\"}\":{\".\":{},\"f:name\":{},\"f:resources\":{\".\":{},\"k:{\\\"name\\\":\\\"cpu\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}},\"k:{\\\"name\\\":\\\"memory\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}}}}},\"f:flavorsUsage\":{\".\":{},\"k:{\\\"name\\\":\\\"default-cpu\\\"}\":{\".\":{},\"f:name\":{},\"f:resources\":{\".\":{},\"k:{\\\"name\\\":\\\"cpu\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}},\"k:{\\\"name\\\":\\\"memory\\\"}\":{\".\":{},\"f:borrowed\":{},\"f:name\":{},\"f:total\":{}}}}},\"f:pendingWorkloads\":{},\"f:reservingWorkloads\":{}}},\"manager\":\"kueue\",\"operation\":\"Update\",\"subresource\":\"status\",\"time\":\"2026-12-24T23:54:46Z\"}],\"name\":\"bookstore-platform-ml-cq\",\"resourceVersion\":\"1578\",\"uid\":\"874ae969-4abd-4963-be9e-eeac425fb93d\"},\"spec\":{\"cohort\":\"bookstore-platform-cohort\",\"flavorFungibility\":{\"whenCanBorrow\":\"MayStopSearch\",\"whenCanPreempt\":\"TryNextFlavor\"},\"namespaceSelector\":{\"matchLabels\":{\"app.kubernetes.io/part-of\":\"bookstore-platform\"}},\"preemption\":{\"borrowWithinCohort\":{\"policy\":\"Never\"},\"reclaimWithinCohort\":\"LowerPriority\",\"withinClusterQueue\":\"LowerPriority\"},\"queueingStrategy\":\"BestEffortFIFO\",\"resourceGroups\":[{\"coveredResources\":[\"cpu\",\"memory\"],\"flavors\":[{\"name\":\"default-cpu\",\"resources\":[{\"name\":\"cpu\",\"nominalQuota\":\"8\"},{\"name\":\"memory\",\"nominalQuota\":\"16Gi\"}]}]}],\"stopPolicy\":\"None\"},\"status\":{\"admittedWorkloads\":0,\"conditions\":[{\"lastTransitionTime\":\"2026-12-24T23:53:10Z\",\"message\":\"Can admit new workloads\",\"observedGeneration\":1,\"reason\":\"Ready\",\"status\":\"True\",\"type\":\"Active\"}],\"flavorsReservation\":[{\"name\":\"default-cpu\",\"resources\":[{\"borrowed\":\"0\",\"name\":\"cpu\",\"total\":\"0\"},{\"borrowed\":\"0\",\"name\":\"memory\",\"total\":\"0\"}]}],\"flavorsUsage\":[{\"name\":\"default-cpu\",\"resources\":[{\"borrowed\":\"0\",\"name\":\"cpu\",\"total\":\"0\"},{\"borrowed\":\"0\",\"name\":\"memory\",\"total\":\"0\"}]}],\"pendingWorkloads\":0,\"reservingWorkloads\":0}}": strict decoding error: unknown field "spec.cohort"
 [exit 1]
 
 failed checks: 0

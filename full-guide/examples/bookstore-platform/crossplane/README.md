@@ -38,7 +38,9 @@ In order:
 The RBAC manager stays off because it binds every provider to a role with all
 verbs on Secrets in every namespace. So nothing adds rights by itself: a new
 XRD, provider or CRD needs a rule written by hand. The chart still gives
-Crossplane's own ServiceAccount read and write on every Secret.
+Crossplane's own ServiceAccount every Secret, `impersonate` on any
+ServiceAccount and write access to Deployments and webhooks, so treat it as
+cluster-admin.
 
 ## CRD-intrinsic dry-runs
 
