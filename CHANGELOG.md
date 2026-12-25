@@ -169,15 +169,26 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `nodeTaintsPolicy: Honor`; the step that shows it failing now removes that
   line first. Chapter 04.03, section 2, no longer says that two Pods wait.
 - `labs/03-06.sh` takes `LAB_KEEP=1`, which leaves its result in the cluster.
+- Chapters of Parts 08 and 09, so that their own commands give the stated
+  result. 08.01 creates a cluster with two workers for its drain. 08.02 gives
+  the answers to the prompts without a bucket and puts your API server's
+  address into the policy. 08.03 waits for each debug container and each stalled
+  rollout, and its copy command names a container and a copy. 08.05 waits for
+  the failover instead of watching without end. 09.01 lists metrics-server among
+  the components, gives Kyverno's install and the two edits of the prod overlay
+  as commands, names four files to save and waits for KEDA and the policy
+  reports.
 
 ### Added
 - `make lab-start CH=02.03` brings a local kind cluster to the first step of a
   chapter's lab, `make lab-check CH=02.03` checks the result point by point, and
   `make lab-list` shows the chapters that have both: 00.07 and 00.08, all of
   Parts 01, 02 and 03, 04.01 to 04.03, 05.00 to 05.02, 05.05, 05.07, 05.08,
-  05.10, and 06.01 to 06.06. Each has one small file in `examples/labs` that names the
+  05.10, 06.01 to 06.06, 08.01 to 08.05 and 09.01. Each has one small file in `examples/labs` that names the
   chapter's own commands and copies none. The Part 04 labs use a three-node
-  cluster, and lab-start refuses a cluster with another number of nodes. The `lab-commands` workflow proves every file on a runner: start,
+  cluster, and lab-start refuses a cluster with another number of nodes or
+  other published ports. For 09.01 lab-start makes only the cluster and the
+  images. The `lab-commands` workflow proves every file on a runner: start,
   check, the chapter's commands, check, one thing broken, check, start again.
 - Chapter 12.10, step 11: a passage on the agent-sandbox API
   (kubernetes-sigs/agent-sandbox v1.0.15), what it offers in place of the
