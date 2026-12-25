@@ -286,6 +286,7 @@ kind load docker-image bookstore/catalog:dev --name bookstore   # if using kind
 # catalog carries DB_DSN and REDIS_ADDR, and its /readyz pings both, so it
 # needs redis, Postgres and the schema Job to go Ready. Bring those up first.
 kubectl apply -f examples/bookstore/raw-manifests/12-redis.yaml
+kubectl apply -f examples/bookstore/raw-manifests/40-services.yaml   # the name redis
 kubectl rollout status deployment/redis -n bookstore
 kubectl apply -f examples/bookstore/raw-manifests/20-postgres-statefulset.yaml
 kubectl rollout status statefulset/postgres -n bookstore
