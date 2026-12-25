@@ -168,6 +168,11 @@ any workload that references them) and wires `serviceAccountName` +
 edits; every prior field (config, Secret-built `DB_DSN`, probes, `preStop`
 sleep, volumes, labels, the Part 04 scheduling layer) is unchanged.
 
+**Start here directly.** From the repository root, `make lab-start CH=05.01`
+brings the guide's kind cluster to step 1, with the catalog image built and
+loaded ([how it works](../examples/labs/README.md)). It removes a `bookstore`
+namespace that an earlier lab left, database included.
+
 ### 1. Inspect the pipeline you already depend on
 
 ```sh
@@ -366,6 +371,12 @@ which the lab creates from the same manifests. The commands above name the
 > RBAC on `secrets` was introduced in
 > [Part 03 ch.02](../03-config-and-storage/02-secrets.md), this chapter is the
 > general model behind it.
+
+**Check your work.** From the repository root, `make lab-check CH=05.01` tells
+you which points of steps 1 to 4 are done and which are not yet. It does not
+cover the two labs below, whose scripts check themselves and remove what they
+made. The points about ServiceAccounts and RoleBindings already pass after
+step 2, which is where they are made.
 
 ## Lab: escalation paths, attack and harden
 
