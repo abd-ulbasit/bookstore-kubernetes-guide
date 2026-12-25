@@ -184,6 +184,15 @@ class Steps(WithFolder):
                 self.assertStops("02.02.ini", self.steps, line)
 
 
+class WhatKubectlSays(unittest.TestCase):
+    def test_the_first_of_an_empty_list_is_not_a_dump_of_the_list(self):
+        stderr = ('error: error executing jsonpath "{.items[0].status.podIP}": Error executing template: array index '
+                  'out of bounds: index 0, length 0. Printing more information for debugging the template:\n'
+                  '\ttemplate was:\n\t\t{.items[0].status.podIP}\n\tobject given to jsonpath engine was:\n'
+                  '\t\tmap[string]interface {}{"items":[]interface {}{}}\n')
+        self.assertEqual(lab.short_error(stderr), "nothing matches yet")
+
+
 class StartingAgain(unittest.TestCase):
     """What lab-start removes from a cluster on which any of the labs was done."""
 

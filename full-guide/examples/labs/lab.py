@@ -696,6 +696,8 @@ class Probes:
 
 
 def short_error(stderr: str) -> str:
+    if "array index out of bounds" in stderr:  # `.items[0]` of an empty list: kubectl goes on to print the list
+        return "nothing matches yet"
     text = (stderr.strip().splitlines() or ["no output"])[-1]
     text = re.sub(r"^(error: |Error from server( \(\w+\))?: )+", "", text)
     return re.sub(r'^error when creating "STDIN": ', "", text)[:200]
