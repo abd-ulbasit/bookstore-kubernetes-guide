@@ -64,7 +64,7 @@ that runs, prints what is in the cluster, and names the step to begin with.
   `kind delete cluster --name NAME`.
 
 `make lab-list` shows how long each one took on a GitHub runner that had nothing
-cached: the slowest of several runs, between 43 seconds and 2 min 52 s. The images
+cached: the slowest of several runs, between 44 seconds and 3 min 3 s. The images
 are built and pulled only once, so a laptop is slow the first time. For chapter
 02.04, on an Apple M1 Pro with 4 CPUs for Docker, lab-start took 6 min 7 s with
 two of the three images still to build, and 45 seconds when run again.
