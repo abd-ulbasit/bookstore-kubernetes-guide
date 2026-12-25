@@ -122,8 +122,9 @@
     if (!target || !content.contains(target)) return;
     const section = sectionOf(target);
     if (section) open(section, true);
+    if (!short()) return;                    // the browser has done the rest
     for (let box = target.closest("details"); box; box = box.parentElement.closest("details")) box.open = true;
-    if (short()) requestAnimationFrame(() => target.scrollIntoView());
+    requestAnimationFrame(() => target.scrollIntoView());
   }
 
   switcher.addEventListener("click", (event) => {
@@ -134,8 +135,11 @@
   });
 
   for (const section of sections.values()) {
+    // A click on the button always counts. One beside it does not while text is
+    // selected: the reader may have just selected the title.
     section.head.addEventListener("click", (event) => {
-      if (short() && !event.target.closest("a") && !String(getSelection())) open(section, !section.open);
+      if (!short() || event.target.closest("a")) return;
+      if (event.target.closest(".es-toggle") || !String(getSelection())) open(section, !section.open);
     });
     // The browser found text in a closed section and is about to show it.
     section.body.addEventListener("beforematch", () => {

@@ -116,6 +116,12 @@ test('a title opens and closes its section, with the mouse and with the keyboard
   assert.ok(await isOpen(page, id));
   await page.keyboard.press('Space');
   assert.equal(await isOpen(page, id), false);
+  // Text selected elsewhere on the page does not stop the button.
+  await page.locator('h1').first().selectText();
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  assert.ok(await isOpen(page, id));
+  await page.keyboard.press('Enter');
   assert.match(await page.locator('.es-line').innerText(), /closed/);
   assert.deepEqual(errors, []);
   await close();
