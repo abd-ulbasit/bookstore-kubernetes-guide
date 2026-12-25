@@ -2308,7 +2308,11 @@ rm -rf "$S"
 
 No object was refused and no PodSecurity warning was printed. The lab's values
 file also skipped the three PriorityClasses that its cluster already had, so it
-counted 45. On a cluster without them the same render is 48 objects. Each
+counted 45. On a cluster without them the same render is 48 objects. On your
+cluster the release of step 2 made those three PriorityClasses, so expect
+`45 created, 3 warnings`: kubectl reports the three as `configured`, and warns
+once for each that it has no `last-applied-configuration` annotation. None of
+the three is a PodSecurity warning. Each
 Deployment, StatefulSet, Job and CronJob is admitted under `enforce:
 restricted` because `_helpers.tpl` renders the per-image restricted
 `securityContext` from Part 05 ch.02 (Go services UID 65532 and a read-only
