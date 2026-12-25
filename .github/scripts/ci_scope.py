@@ -119,10 +119,10 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     (_B + r"raw-manifests/35-priorityclasses\.yaml$", ("labs:04.03",)),
     # 05.02 builds no image, and its walk applies the data tier's manifests.
     (_B + r"raw-manifests/", ("labs:05.02",)),
-    (_B + r"helm/", ("runtime:helm", "helm")),
+    (_B + r"helm/", ("runtime:helm", "helm", "labs:07.01")),
     # catalog is the pipeline leg that also reads the overlays, the policy and,
     # for secrets, every commit.
-    (_B + r"kustomize/", ("kustomize", "pipeline:catalog", *[f"runtime:{v}" for v in KUSTOMIZE_VARIANTS])),
+    (_B + r"kustomize/", ("kustomize", "pipeline:catalog", "labs:07.02", *[f"runtime:{v}" for v in KUSTOMIZE_VARIANTS])),
     (r"full-guide/examples/security-lab/kind/", ("runtime:*", "labs:*")),
     # lab-start and lab-check: a chapter's text is part of its own lab and of
     # every lab that starts from its result. The labs of 02.08 and 03.06 are scripts.
@@ -137,6 +137,9 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     # and 05.05 copies the seccomp profiles into its node.
     (_B + r"(kustomize|security-lab)/", ("labs:05.10",)),
     (_E + r"security-lab/profiles/", ("labs:05.05",)),
+    # The AppProjects that 07.04 applies, and the Rollout that 07.05 applies.
+    (_B + r"argocd/", ("labs:07.04",)),
+    (_B + r"argocd/rollouts/", ("labs:07.05",)),
     (_B + r"ci/", ("controls", "pipeline:*")),
     (_B + r"policy/", ("controls", "pipeline:catalog")),
     *[(_P + f"app/{s}/", (f"go_services:{s}",)) for s in GO_SERVICES],

@@ -40,7 +40,8 @@ BOOKSTORE_LABS = ["00.07", "00.08", "01.01", "01.02", "01.03", "01.04", "01.05",
                   "03.01", "03.02", "03.03", "03.04", "03.05",
                   "04.02",
                   "05.01", "05.10",
-                  "06.01", "06.02", "06.03", "06.04", "06.05", "06.06"]
+                  "06.01", "06.02", "06.03", "06.04", "06.05", "06.06",
+                  "07.01", "07.02", "07.05"]
 
 
 def decide(*paths):
@@ -134,6 +135,11 @@ class Rules(ScopeCase):
             with self.subTest(path=path):
                 self.assertOnly(decide(path), gates=True, labs=labs)
 
+    def test_the_argo_files_prove_the_labs_that_apply_them(self):
+        for path, labs in ((f"{BOOKSTORE}/argocd/00-appproject.yaml", ["07.04"]),
+                           (f"{BOOKSTORE}/argocd/rollouts/catalog-rollout.yaml", ["07.04", "07.05"])):
+            self.assertEqual(decide(path).values["labs"], labs)
+
     def test_lab_files_prove_every_lab_and_their_page_none(self):
         self.assertOnly(decide(f"{EXAMPLES}/labs/lab.py"), gates=True, labs=list(cs.LABS))
         self.assertOnly(decide(f"{EXAMPLES}/labs/README.md"), gates=True)
@@ -142,12 +148,12 @@ class Rules(ScopeCase):
 
     def test_helm(self):
         self.assertOnly(decide(f"{BOOKSTORE}/helm/bookstore/values.yaml"), gates=True, helm=True,
-                        runtime=["helm"], images=list(cs.SERVICES))
+                        runtime=["helm"], images=list(cs.SERVICES), labs=["07.01"])
 
     def test_kustomize_also_runs_the_repo_wide_pipeline_leg(self):
         self.assertOnly(decide(f"{BOOKSTORE}/kustomize/base/a.yaml"), gates=True, kustomize=True,
                         runtime=["kustomize-dev", "kustomize-staging", "kustomize-prod"],
-                        images=list(cs.SERVICES), pipeline=["catalog"], labs=["05.10"])
+                        images=list(cs.SERVICES), pipeline=["catalog"], labs=["05.10", "07.02"])
 
     def test_kind_config_runs_every_runtime_variant(self):
         self.assertOnly(decide(f"{EXAMPLES}/security-lab/kind/cluster-restricted-default.yaml"), gates=True,
@@ -459,7 +465,7 @@ class WorkflowsAreCovered(unittest.TestCase):
         data = self.workflows["lab-commands"]
         paths = data.get("on", data.get(True))["pull_request"]["paths"]
         for part in ("00-foundations", "01-core-workloads", "02-networking", "03-config-and-storage",
-                     "04-scheduling", "05-security", "06-production-readiness"):
+                     "04-scheduling", "05-security", "06-production-readiness", "07-delivery"):
             with self.subTest(part=part):
                 self.assertTrue((REPO / "full-guide" / part).is_dir())
                 self.assertIn(f"full-guide/{part}/**", paths)
