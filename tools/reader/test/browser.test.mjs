@@ -405,3 +405,36 @@ for (const dark of [false, true]) {
     await close();
   });
 }
+
+// ---- Fonts ----
+
+// A diagram is drawn with text widths measured for Roboto, so a wider font
+// puts a long label over the edge of its card. Every other host is refused
+// here, as for a reader whose browser blocks Google Fonts.
+const PLATFORM = '11-advanced-production-patterns/15-platform-api-compositions-and-kro/';
+
+test('with every other host blocked, the fonts load and a long label stays inside its card', async () => {
+  for (const view of [LAPTOP, PHONE]) {
+    const { page, requests, refused, errors, close } = await site.visit(PLATFORM, view);
+    await page.evaluate(() => document.fonts.ready);
+    const loaded = await page.evaluate(() => [...document.fonts].filter((font) => font.status === 'loaded')
+      .map((font) => `${font.family.replaceAll('"', '')} ${font.weight}`));
+    for (const font of ['Roboto 400', 'Roboto 700', 'Roboto Mono 400']) assert.ok(loaded.includes(font), `${font}: ${loaded}`);
+    // The room between the end of each line of text and the edge of its card.
+    const lines = await page.$$eval('.dg g.n', (boxes) => boxes.flatMap((box) => {
+      const card = box.querySelector('rect.c')?.getBoundingClientRect();
+      return card ? [...box.querySelectorAll('text')].map((text) => {
+        const line = text.getBoundingClientRect();
+        return { text: text.textContent, room: Math.min(card.right - line.right, line.left - card.left) };
+      }) : [];
+    }));
+    assert.ok(lines.length > 20, `${lines.length} lines of text in cards`);
+    assert.deepEqual(lines.filter((line) => line.room < 0), []);
+    // The preload and the stylesheet name the same file, so it comes once.
+    const fonts = requests.filter((request) => request.endsWith('.woff2'));
+    assert.equal(new Set(fonts).size, fonts.length, String(fonts));
+    assert.deepEqual(refused.filter((url) => /fonts\.(googleapis|gstatic)\.com/.test(url)), []);
+    assert.deepEqual(errors, []);
+    await close();
+  }
+});

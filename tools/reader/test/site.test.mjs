@@ -93,3 +93,36 @@ test('the words of a drawing and of its text version are not in the search index
   assert.ok(lines > 500 && control > 500, `${lines} lines, ${control} paragraphs`);
   assert.deepEqual(found, []);
 });
+
+// The two fonts come from the site itself (tools/diagrams/hook.py, ADR 0012).
+const GOOGLE_FONTS = /fonts\.(googleapis|gstatic)\.com/;
+
+test('no page and no stylesheet of the site asks Google for a font', () => {
+  // What a browser fetches by itself: the address in a tag or in a stylesheet.
+  // A chapter may name the hosts in its text.
+  const asked = /<(?:link|script|img|iframe|source)\b[^>]*>|url\([^)]*\)|@import[^;]*;/gi;
+  const files = walk(SITE, (file) => /\.(html|css)$/.test(file));
+  assert.ok(files.length > 200);
+  const bad = files.filter((file) => (read(file).match(asked) ?? []).some((part) => GOOGLE_FONTS.test(part)));
+  assert.deepEqual(bad, []);
+});
+
+test('every page loads the fonts of the site, and every file they name is there', () => {
+  const css = read('assets/fonts/fonts.css');
+  const files = [...css.matchAll(/url\(([^)]+)\)/g)].map((match) => match[1]);
+  assert.ok(files.length > 70, `${files.length} font files`);
+  for (const file of files) assert.ok(fs.existsSync(path.join(SITE, 'assets/fonts', file)), file);
+  assert.equal(css.match(/font-display:fallback/g).length, files.length);
+  for (const name of ['roboto', 'roboto-mono']) {
+    assert.match(read(`assets/fonts/LICENSE-${name}.txt`), /SIL OPEN FONT LICENSE Version 1\.1/);
+  }
+  for (const page of walk(SITE, (file) => file.endsWith('index.html'))) {
+    const html = read(page);
+    // A redirect page has no styles.
+    if (!html.includes('rel="stylesheet"')) continue;
+    assert.match(html, /<link rel="stylesheet" href="[^"]*assets\/fonts\/fonts\.css">/, page);
+    const preloads = [...html.matchAll(/<link rel="preload" href="([^"]+)" as="font"[^>]*crossorigin>/g)];
+    assert.equal(preloads.length, 2, page);
+    for (const [, href] of preloads) assert.ok(fs.existsSync(path.join(SITE, path.dirname(page), href)), `${page}: ${href}`);
+  }
+});
