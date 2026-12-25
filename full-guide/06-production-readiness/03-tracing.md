@@ -849,6 +849,7 @@ values:
 
 ```sh
 kubectl -n tracing port-forward svc/tempo 3200:3200 &
+sleep 3   # the port-forward needs a moment before it listens
 curl -s http://localhost:3200/api/traces/4bf92f3577b34da6a3ce929d0e0e4736 \
   | grep -o '"key":"[^"]*"\|"stringValue":"[^"]*"'
 kill %1

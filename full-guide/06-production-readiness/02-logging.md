@@ -792,6 +792,7 @@ Give the agent about half a minute to read the new Pod and push its lines.
 ```sh
 sleep 30
 kubectl -n logging port-forward svc/loki 3100:3100 &
+sleep 3   # the port-forward needs a moment before it listens
 curl -sG http://127.0.0.1:3100/loki/api/v1/query_range \
   --data-urlencode 'query={namespace="bookstore", app="leaky-app"} |= "FAKE-PLANTED-PASSWORD"' \
   --data-urlencode 'since=30m' | jq '[.data.result[].values[]] | length'

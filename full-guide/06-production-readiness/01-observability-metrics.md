@@ -568,6 +568,7 @@ password is in `grafana-admin`):
 ```sh
 kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090:9090 &
 kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80 &
+sleep 3   # the port-forward needs a moment before it listens
 curl -s 'localhost:9090/api/v1/targets?state=active' \
   | jq -r '.data.activeTargets[] | [.labels.job, .labels.namespace, .health] | @tsv' | sort
 ```
@@ -924,6 +925,7 @@ the same paths to the Service through a port-forward:
 
 ```sh
 kubectl -n bookstore port-forward svc/catalog 18080:80 &
+sleep 3   # the port-forward needs a moment before it listens
 for p in /metrics /books/metrics /api/books/metrics; do
   curl -s -o /dev/null -w "%{http_code} $p\n" "http://localhost:18080$p"
 done
