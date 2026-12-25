@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import zlib from 'node:zlib';
 import { ROOT, SITE } from './worker.mjs';
 
 const read = (file) => fs.readFileSync(path.join(SITE, file), 'utf8');
@@ -54,4 +55,41 @@ test('every meaning leads to its row in the glossary and to a chapter that exist
   }
   assert.ok(marks > 1000, `only ${marks} marks in ${chapters.length} chapters`);
   assert.deepEqual(broken, []);
+});
+
+test('the words of a drawing and of its text version are not in the search index', (t) => {
+  const plain = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  const indexed = new Map();                       // page address -> the text of its records
+  const fragments = path.join(SITE, 'pagefind/fragment');
+  for (const file of fs.readdirSync(fragments)) {
+    const unpacked = zlib.gunzipSync(fs.readFileSync(path.join(fragments, file))).toString();
+    // A fragment holds several records, each under its id.
+    for (const record of Object.values(JSON.parse(unpacked.slice(unpacked.indexOf('{'))))) {
+      const page = record.url.replace(/^\//, '').replace(/#.*/, '');
+      indexed.set(page, `${indexed.get(page) ?? ''} ${record.content.replace(/\s+/g, ' ')}`);
+    }
+  }
+  const drawing = /<figure class="dg[\s\S]*?<\/figure>/g;
+  const found = [];
+  let lines = 0, control = 0;
+  for (const file of walk(SITE, (name) => name.endsWith('index.html'))) {
+    const html = read(file), figures = html.match(drawing);
+    if (!figures) continue;
+    const page = file.replace(/index\.html$/, ''), records = indexed.get(page) ?? '';
+    const rest = plain(html.replace(drawing, ' '));
+    // The control: the text of the page itself is found in its records, so the search below can find things.
+    control += [...html.replace(drawing, ' ').matchAll(/<p>([^<]{40,})<\/p>/g)].filter((m) => records.includes(plain(m[1]))).length;
+    for (const figure of figures) {
+      for (const [, item] of figure.matchAll(/<li>([\s\S]*?)<\/li>/g)) {
+        const line = plain(item);
+        if (line.length < 30 || rest.includes(line)) continue;           // the page says it in its text too
+        lines += 1;
+        if (records.includes(line)) found.push(`${page}: ${line}`);
+      }
+    }
+  }
+  t.diagnostic(`${lines} lines of text versions, none in the index; ${control} paragraphs of those pages found in it`);
+  assert.ok(lines > 500 && control > 500, `${lines} lines, ${control} paragraphs`);
+  assert.deepEqual(found, []);
 });

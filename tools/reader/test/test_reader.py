@@ -132,7 +132,9 @@ class Search(unittest.TestCase):
     page = """<h1 id="top">02.07: The path</h1><p>Intro</p>
         <h2 id="q">A question<a class="headerlink" href="#q">P</a></h2><p>Try it.</p>
         <details><summary>Show answer</summary><p>secret-answer</p></details>
-        <pre><code>kubectl get pods</code></pre><div class="mermaid">graph-text</div>"""
+        <pre><code>kubectl get pods</code></pre><div class="mermaid">graph-text</div>
+        <figure class="dg" data-search-exclude><div class="dg-view"><svg><text>graph-svg</text></svg></div>
+        <details class="dg-text"><summary>Read this diagram as text</summary><ul><li>graph-line</li></ul></details></figure>"""
 
     def test_sections_carry_their_anchor_prose_and_code(self):
         _, top, question = cut(self.page) if not cut(self.page)[0].title else (None, *cut(self.page))
@@ -143,7 +145,8 @@ class Search(unittest.TestCase):
     def test_answers_and_diagrams_stay_out(self):
         text = records.dump(records.records("02-networking/07-x.md", "02-networking/07-x/", "Part 02", cut(self.page), []))
         self.assertNotIn("secret-answer", text)
-        self.assertNotIn("graph-text", text)
+        for word in ("graph-text", "graph-svg", "graph-line", "Read this diagram"):
+            self.assertNotIn(word, text)
 
     def test_planted_faults_stay_out(self):
         self.assertEqual(records.records("examples/services/unfamiliar/README.md", "x/", "", cut(self.page), []), [])
@@ -297,6 +300,8 @@ class Meanings(unittest.TestCase):
         for html in ("<h2>The CNI</h2>", '<p><a href="x">the CNI</a></p>', "<p><code>CNI</code></p>",
                      "<pre><code>CNI</code></pre>", "<table><tr><th>CNI</th></tr><tr><td>CNI</td></tr></table>",
                      '<div class="mermaid">CNI</div>', "<svg><text>CNI</text></svg>", "<figure><p>CNI</p></figure>",
+                     '<figure class="dg" data-search-exclude><div class="dg-view"><svg><path d="M0 0"/><text>CNI</text></svg></div>'
+                     '<details class="dg-text"><summary>CNI</summary><ul><li>CNI to a CNI</li></ul></details></figure>',
                      "<details><summary>CNI</summary><p>CNI</p></details>", '<p class="admonition-title">CNI</p>',
                      '<h2>Test your understanding</h2><ol><li><p>What does a CNI do?</p></li></ol><h3>CNI</h3><p>CNI</p>'):
             self.assertEqual(self.marked(html), [], html)
