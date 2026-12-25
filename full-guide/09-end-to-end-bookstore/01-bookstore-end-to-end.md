@@ -1095,6 +1095,14 @@ policy:
 kubectl apply -f examples/bookstore/raw-manifests/80-servicemonitor.yaml
 kubectl apply -f examples/bookstore/raw-manifests/81-prometheusrule.yaml
 kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090:9090 &
+# Prometheus takes a minute or two to load a new monitor and rule, so wait for
+# the five targets and the rules:
+for i in $(seq 60); do
+  UP=$(curl -s 'localhost:9090/api/v1/targets?state=active' \
+    | jq '[.data.activeTargets[] | select(.labels.namespace=="bookstore" and .health=="up")] | length')
+  [ "${UP:-0}" -ge 5 ] && curl -s 'localhost:9090/api/v1/rules' | grep -q CatalogAbsent && break
+  sleep 5
+done
 curl -s 'localhost:9090/api/v1/targets?state=active' \
   | jq -r '.data.activeTargets[] | select(.labels.namespace=="bookstore") | [.labels.job, .labels.namespace, .health] | @tsv' | sort
 ```
