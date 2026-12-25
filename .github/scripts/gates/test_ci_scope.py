@@ -78,6 +78,11 @@ class Rules(ScopeCase):
         self.assertOnly(decide("tools/reader/hook.py", "tools/reader/test/search.test.mjs",
                                "tools/reader/package-lock.json"))
 
+    def test_the_short_view_of_chapters_runs_nothing_scoped(self):
+        self.assertOnly(decide("tools/essentials/view.py", "tools/essentials/data/02.json",
+                               "tools/essentials/test/browser.test.mjs", "full-guide/javascripts/essentials.js",
+                               "full-guide/stylesheets/essentials.css"))
+
     def test_registries_and_gate_lists_run_the_manifest_gates(self):
         for path in (".trivyignore.yaml", "security/namespace-exceptions.yaml",
                      ".github/security-gates-enforced.txt", ".github/security-gates-report-only.txt"):

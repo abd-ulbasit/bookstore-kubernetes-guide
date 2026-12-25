@@ -19,6 +19,7 @@ on:
       - 'mkdocs.yml'
       - 'tools/diagrams/**'
       - 'tools/reader/**'
+      - 'tools/essentials/**'
       - 'Makefile'
       - 'requirements.txt'
       - '.github/workflows/docs.yml'
@@ -31,6 +32,7 @@ on:
       - 'mkdocs.yml'
       - 'tools/diagrams/**'
       - 'tools/reader/**'
+      - 'tools/essentials/**'
       - 'Makefile'
       - 'requirements.txt'
       - '.github/workflows/docs.yml'
@@ -91,6 +93,12 @@ jobs:
       # rest are the unit tests of search records and glossary marks.
       - name: Start page numbers, search records and glossary marks
         run: make reader-test
+      # "Essentials", the short view of a chapter (docs/adr/0014): every chapter
+      # has an entry, and every id in one is a heading. Then its own tests.
+      - name: Every chapter's short view matches its headings
+        run: make essentials-check
+      - name: Test the short view's checker and MkDocs hook
+        run: make essentials-test
       - name: Install the search indexer
         run: make site-search
       - run: mkdocs build --strict
@@ -98,6 +106,8 @@ jobs:
       # that was just built, and the site in the runner's own Chrome.
       - name: Search, menu, start page and meanings on the built site
         run: make reader-test-site
+      - name: The short view on the built site
+        run: make essentials-test-site
       # The hook fails the build when a drawing is missing. This also catches a
       # hook that is not loaded, or a block that MkDocs shows some other way.
       - name: The site has one drawing for every Mermaid block
