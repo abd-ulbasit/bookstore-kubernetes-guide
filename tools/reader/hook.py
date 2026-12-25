@@ -136,9 +136,9 @@ def on_page_context(context, page, **_):
         html, uses = build.uses[path]
         if html != page.content:                      # another hook changed the page since
             uses = meanings.scan(page.content, path, build.book)
-        uses = meanings.choose(uses, build.chapters_using)
+        chosen = meanings.choose(uses, build.chapters_using)
         root = get_relative_url("", page.url).rstrip("/") + "/"
-        page.content = meanings.mark(page.content, uses, root, build.names)
+        page.content = meanings.mark(page.content, chosen, root, build.names, meanings.again(uses, chosen))
     elif path == glossary.SOURCE:
         page.content = meanings.anchor_rows(page.content, build.entries)
     return context

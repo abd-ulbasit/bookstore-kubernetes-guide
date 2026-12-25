@@ -17,6 +17,7 @@ extra_css:
   - stylesheets/code-overflow.css
   - stylesheets/diagrams.css
   - stylesheets/reader.css
+  - stylesheets/essentials.css
 
 # The buttons under a drawn diagram. Every diagram is complete without them.
 extra_javascript:
@@ -65,13 +66,15 @@ plugins:
       enable_creation_date: true
       fallback_to_build_date: true
 
-# Two hooks. The first puts the drawing of each ```mermaid block into its page;
+# Three hooks. The first puts the drawing of each ```mermaid block into its page;
 # `make diagrams` draws them first (docs/adr/0012). The second does search, the
 # menu's labels and the meanings of terms (docs/adr/0013). It leaves drawings
-# alone: they are not in the search index, and no term is marked in them.
+# alone: they are not in the search index, and no term is marked in them. The
+# third adds a chapter's short view, "Essentials" (docs/adr/0014).
 hooks:
   - tools/diagrams/hook.py
   - tools/reader/hook.py
+  - tools/essentials/hook.py
 
 markdown_extensions:
   - admonition
