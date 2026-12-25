@@ -537,6 +537,11 @@ of the three runs in this chapter's lab. Their pages are [Karmada][karmada],
 
 ## Hands-on: a shared GPU fleet on fake GPUs
 
+**Run it with its script.** The blocks below show what
+[labs/12-16.sh](../examples/security-lab/labs/12-16.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/12-16.sh`.
+
 Kueue decides which Jobs may run when several teams ask for the same GPUs.
 This lab tests that decision without GPU hardware. Two kind clusters run
 KWOK nodes that advertise `nvidia.com/gpu` in their allocatable resources.

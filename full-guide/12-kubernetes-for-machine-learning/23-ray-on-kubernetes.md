@@ -527,6 +527,11 @@ t4    deleted                       serving                       B
 
 ## Hands-on: Ray on a kind cluster
 
+**Run it with its script.** The blocks below show what
+[labs/12-23.sh](../examples/security-lab/labs/12-23.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/12-23.sh`.
+
 The lab runs on a kind cluster of its own, with one control plane and two
 workers. It is CPU only, with no GPU, no NCCL and no real object storage, so it
 says nothing about GPU Pods, collectives

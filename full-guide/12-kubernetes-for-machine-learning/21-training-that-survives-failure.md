@@ -755,6 +755,11 @@ while a rank is gone is the subject of
 
 ## Hands-on: a training run that is killed on purpose
 
+**Run it with its script.** The blocks below show what
+[labs/12-21.sh](../examples/security-lab/labs/12-21.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/12-21.sh`.
+
 The lab builds a small training job and then gives it the failures a real run
 has to survive. It is one script, `12-21.sh`, in two parts. Part A is the
 checkpoint arithmetic and needs no cluster. Part B creates a kind cluster of

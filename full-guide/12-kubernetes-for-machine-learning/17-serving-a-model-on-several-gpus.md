@@ -1163,6 +1163,13 @@ section.
 
 ## Hands-on: serving arithmetic and a memory kill
 
+**Run it with its script.** The blocks below show what
+[labs/12-17.sh](../examples/security-lab/labs/12-17.sh) runs for Parts A and
+B, and [labs/12-17-vllm.sh](../examples/security-lab/labs/12-17-vllm.sh) for
+Part C, so do not paste them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/12-17.sh`, and for Part C
+`bash full-guide/examples/security-lab/labs/12-17-vllm.sh`.
+
 The lab runs the sums before any Pod runs, then puts a load under a memory
 limit and starts a real engine. Part A is a set of calculators with tests.
 Part B is a Pod whose memory limit is below its working set. Part C is a vLLM

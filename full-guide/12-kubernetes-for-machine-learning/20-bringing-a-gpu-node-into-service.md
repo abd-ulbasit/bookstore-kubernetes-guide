@@ -576,6 +576,11 @@ real MIG manager has its own rules ([GPU Operator MIG][op-mig]):
 
 ## Hands-on: a GPU node on a laptop
 
+**Run it with its script.** The blocks below show what
+[labs/12-20.sh](../examples/security-lab/labs/12-20.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/12-20.sh`.
+
 Part A reads the images, the driver matrix and the toolkit versions as data,
 with no cluster. Part B builds a two-node kind cluster in which the worker
 joins tainted as unvalidated, shows that only the validation queue can reach

@@ -670,6 +670,11 @@ commit to it.
 
 ## Hands-on: placing gangs on a fake fleet and feeding them
 
+**Run it with its script.** The blocks below show what
+[labs/12-25.sh](../examples/security-lab/labs/12-25.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/12-25.sh`.
+
 The lab runs the placement rules on eight fake nodes, and then the data path
 on the same cluster. The nodes are KWOK objects, so no real GPU runs and no
 container starts on them. Each fake node reports four GPUs and a place in the
@@ -1337,8 +1342,8 @@ Workload, and `wl_state` prints the Workload's state in one line of JSON:
 whether it is admitted, the quota reservation and its reason, the eviction
 reason, the unhealthy nodes and the eviction counts. `wl_msg` prints the
 message of a `QuotaReserved` condition that is False, which step 9 reads.
-`wl_of` finds the Workload that a JobSet owns. If you type the steps by hand,
-paste this block first, because the later steps call these helpers:
+`wl_of` finds the Workload that a JobSet owns. They are shown here because the
+later steps call them:
 
 ```bash
 BLK=topology.example.com/block RACK=topology.example.com/rack

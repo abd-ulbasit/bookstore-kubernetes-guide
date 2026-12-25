@@ -460,6 +460,8 @@ kubectl wait --for=condition=complete job/recommender-train \
 kubectl apply -f examples/bookstore/ml/serve/recommender-security.yaml
 kubectl create secret generic recommender-caller-token -n bookstore-ml \
   --from-literal=token="$(openssl rand -hex 32)"
+docker build -t bookstore/recommender-serve:dev examples/bookstore/ml/serve
+kind load docker-image bookstore/recommender-serve:dev --name bookstore
 kubectl apply -f examples/bookstore/ml/serve/recommender-deployment.yaml
 kubectl apply -f examples/bookstore/ml/serve/recommender-service.yaml
 kubectl rollout status deployment/recommender -n bookstore-ml --timeout=120s
