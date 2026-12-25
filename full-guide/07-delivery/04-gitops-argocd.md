@@ -636,10 +636,6 @@ check on what the controller accepts from the repository.
 
 ### 6a. Refuse commits the project does not trust: GnuPG signatures
 
-**Run it with its script.** The blocks of 6a show what
-[labs/07-04-gpg.sh](../examples/security-lab/labs/07-04-gpg.sh) runs, so do not
-paste them as they stand.
-
 A commit is the production control plane. Whatever is on the tracked branch
 is what the controller renders and applies, so the commit is where a change
 is approved or refused. Step 6 sets the Git credential to read-only. That
@@ -1583,21 +1579,22 @@ commit in its own lab. This section does not repeat it.
 
 The lab's last step (transcript step 10l) removes everything it made, in the
 order of step 9 and with the same reason for it: the chart keeps its custom
-resource definitions when you uninstall it. A lab helper, `wait_gone`, polls
-until no namespace named `p07-04-gpg-*` is left. Then the lab counts what
-remains:
+resource definitions when you uninstall it. `kubectl wait` returns when the
+three namespaces are gone; the script has a helper for this, `wait_gone`. Then
+count what remains:
 
 ```sh
 kubectl -n p07-04-gpg-argocd delete application release --wait=false
 helm uninstall argocd -n p07-04-gpg-argocd --wait --timeout 3m
 kubectl delete ns p07-04-gpg-argocd p07-04-gpg-git p07-04-gpg-app --wait=false
 kubectl get crd -o name | grep 'argoproj\.io' | xargs kubectl delete --wait=false
-wait_gone
+kubectl wait --for=delete ns/p07-04-gpg-argocd ns/p07-04-gpg-git ns/p07-04-gpg-app --timeout=180s
 echo "argoproj CRDs left: $(kubectl get crd -o name | grep -c 'argoproj\.io')"
 echo "ClusterRoles left from the chart: $(kubectl get clusterrole -o name | grep -c argocd)"
 ```
 
-The run found no namespace, no definition and no chart ClusterRole left:
+The run found no namespace, no definition and no chart ClusterRole left. The
+first line is the helper's:
 
 <!-- gate: output -->
 

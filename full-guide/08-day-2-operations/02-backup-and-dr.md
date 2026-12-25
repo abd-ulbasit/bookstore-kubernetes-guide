@@ -1024,9 +1024,9 @@ no velero cluster objects left
 
 ### 7. A zone evacuation on kind
 
-**Run it with its script.** The blocks of step 7 show what
-[labs/08-02-zones.sh](../examples/security-lab/labs/08-02-zones.sh) runs, so do
-not paste them as they stand.
+**Run it with its script.** The first block of step 7 starts it. The others
+show what [labs/08-02-zones.sh](../examples/security-lab/labs/08-02-zones.sh)
+runs, so do not paste them as they stand.
 
 Step 7 is a Tier A lab, like the steps above, but it builds a cluster of its
 own. It starts a three-node kind cluster named `p08-02-zones`, not the
