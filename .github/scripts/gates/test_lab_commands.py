@@ -277,6 +277,9 @@ Secret       traefik     sh.helm.release.v1.traefik.v3   <none>
 Pod          local-path-storage   helper-pod-create-pvc-1   <none>
 """), {"Pod client in bookstore", "Namespace netdemo", "Secret sh.helm.release.v1.traefik in traefik"})
 
+    def test_readings_of_the_metrics_api_are_not_objects(self):
+        self.assertLessEqual({"nodes.metrics.k8s.io", "pods.metrics.k8s.io"}, lab_proof.NOT_COMPARED)
+
     def test_what_is_too_much_and_what_is_missing(self):
         before = {"Service catalog in bookstore", "Job db-migrate in bookstore"}
         self.assertEqual(lab_proof.difference(before, {"Service catalog in bookstore"}), [])

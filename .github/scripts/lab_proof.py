@@ -63,6 +63,7 @@ def not_yet(output: str) -> list[str]:
 NOT_COMPARED = {"certificatesigningrequests.certificates.k8s.io", "clustertrustbundles.certificates.k8s.io",
                 "componentstatuses", "endpoints", "events", "events.events.k8s.io", "ipaddresses.networking.k8s.io",
                 "leases.coordination.k8s.io", "persistentvolumes",
+                "nodes.metrics.k8s.io", "pods.metrics.k8s.io",  # readings, where metrics-server runs
                 "customresourcedefinitions.apiextensions.k8s.io", "apiservices.apiregistration.k8s.io"}
 LEFT_ALONE = "safe-upgrades.gateway.networking.k8s.io"
 COLUMNS = "KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,OWNER:.metadata.ownerReferences[0].kind"
