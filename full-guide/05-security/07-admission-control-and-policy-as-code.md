@@ -2346,10 +2346,36 @@ Gatekeeper, as above, and not for Kyverno.
 
 The same order was run again later on a clean runner, as step 17h of the third
 recording, with the background controller on and the policies of the steps
-above installed. It left nothing. Helm printed that it kept the `kyverno`
-ConfigMap because of its resource policy, and the removal went on, because the
-namespace deletion took the ConfigMap with it. The four counts at the end were
-all zero:
+above installed. It left nothing. These commands remove the Kyverno that this
+chapter installs, in that order:
+
+1. The policies, while the engine still runs. A rule that matches Namespaces
+   or Pods is what puts those requests on Kyverno's webhooks.
+2. The lab namespaces, then the release without the chart's pre-delete hook.
+3. The `kyverno` namespace, so that no controller is left to write the webhook
+   configurations back.
+4. What the release leaves: webhook configurations, CRDs and cluster roles.
+
+```sh
+kubectl delete clusterpolicy --all
+kubectl delete validatingpolicy --all
+kubectl delete namespace p05-07-open p05-07-kyverno p05-07-signed p05-07-policy p05-07-generated --ignore-not-found --wait=true
+helm uninstall kyverno --namespace kyverno --no-hooks --wait --timeout 3m
+kubectl delete namespace kyverno --wait=true
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found
+kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io' | xargs -r kubectl delete --wait=true
+kubectl get clusterrole,clusterrolebinding -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found
+```
+
+The recording named its own policies and its two namespaces where the block
+has `--all` and five names, so those three lines are not the recorded ones.
+`--all` takes every Kyverno policy in the cluster, which is right only when the
+engine is going. The Kyverno [uninstall
+page](https://release-1-19-0.kyverno.io/docs/installation/uninstallation/)
+gives `helm uninstall` and then the webhook configurations that can stay
+behind. Helm printed that it kept the `kyverno` ConfigMap because of its
+resource policy, and the removal went on, because the namespace deletion took
+the ConfigMap with it. The four counts at the end were all zero:
 
 ```sh
 kubectl get crd -o name | grep -cE 'kyverno\.io|wgpolicyk8s\.io'
