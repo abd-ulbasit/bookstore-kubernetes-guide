@@ -44,8 +44,9 @@ Essentials closes sections and shortens long blocks. Nothing is deleted.**
 8. **One figure for one thing.** "Full" shows the reading minutes of the
    chapter's "Estimated time" line. "Essentials" shows that figure times the
    share of words that stay, rounded to 5 minutes.
-9. **A glossary term** whose first use is closed is marked again where it next
-   stands in the text that stays, in Essentials only
+9. **A glossary term** marked in a closed section is marked again where it
+   first stands in the text that stays, in Essentials only. These marks are
+   not held to three under a heading
    ([ADR 0013](0013-search-menu-and-meanings.md)).
 10. **Headings no longer end in "(Mermaid)" or "(ASCII)"** on the site, its
     list of headings and its search results. Readers see drawings, not Mermaid.

@@ -14,7 +14,7 @@ What is marked, and what is not:
     others wait for their next use further down.
 
 The short view of a chapter closes sections (tools/essentials). A term that is
-marked in a closed one is marked once more where it next stands in the text
+marked in a closed one is marked once more where it first stands in the text
 that stays. That second mark is plain text in the full view.
 
 Which words count as a use of a term: see `forms`.
@@ -330,15 +330,13 @@ def choose(uses: list[Use], chapters_using: dict[glossary.Entry, int]) -> list[U
 
 def again(uses: list[Use], chosen: list[Use]) -> list[Use]:
     """The marks that only the short view shows: each term whose mark is in a
-    closed section, at its first use in the text that stays, where the heading
-    there has room for one more."""
-    shown = collections.Counter(use.section for use in chosen if not use.closed)
+    closed section, at its first use in the text that stays. PER_SECTION does
+    not hold these back, so a reader meets the meaning at the first use."""
     lost = {use.entry for use in chosen if use.closed}
     extra = []
     for use in uses:
-        if use.entry in lost and not use.closed and shown[use.section] < PER_SECTION:
+        if use.entry in lost and not use.closed:
             lost.remove(use.entry)
-            shown[use.section] += 1
             extra.append(use)
     return extra
 
