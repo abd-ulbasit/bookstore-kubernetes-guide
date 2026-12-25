@@ -113,6 +113,11 @@ class StartPage(unittest.TestCase):
         total = sum(hours.minutes(chapters[code].read_text(encoding="utf-8")) or 0 for code in stage)
         self.assertEqual(self.sizes["s4"], f"{total / 60:.1f}")
 
+    def test_a_number_does_not_break_its_sentence(self):
+        """A line that starts with a comment starts a block of HTML, also after half a sentence."""
+        for name, page in self.pages.items():
+            self.assertNotRegex(page, r"\S[^\n]*\n[ \t]*<!-- size:", name)
+
     def test_the_full_course_leaves_no_chapter_out(self):
         table = start_page.section(self.pages["appendix/E-learning-paths.md"], "## Path 2")
         self.assertEqual(start_page.from_table(table), [code for code in hours.chapters(GUIDE) if code < "10"])

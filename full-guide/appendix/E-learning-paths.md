@@ -85,8 +85,7 @@ reading every line and running every lab takes longer
 
 **Why this order:** it is the dependency order of the system itself; you cannot
 secure or deliver a workload you cannot yet run, observe, or place. **Skips:**
-nothing from Parts 00 to 09. The whole path is
-<!-- size:production -->72 chapters, about 100 hours<!-- /size -->, less if you skip the under-the-hood and
+nothing from Parts 00 to 09. The whole path is <!-- size:production -->72 chapters, about 100 hours<!-- /size -->, less if you skip the under-the-hood and
 `In production:` sections; those are the production-relevant parts, so don't
 skip them if you're going to production. 04.05 lists
 [05.01](../05-security/01-authn-authz-rbac.md) and
@@ -126,8 +125,7 @@ does not list:
 [12.08](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md)
 and
 [12.09](../12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md).
-Read those first, or skip the fifteen. The track is
-<!-- size:platform -->64 chapters, about 95 hours<!-- /size -->
+Read those first, or skip the fifteen. The track is <!-- size:platform -->64 chapters, about 95 hours<!-- /size -->
 ([how they are counted](../how-to-use.md#how-the-hours-are-counted)).
 
 | # | Chapter | Why here |
