@@ -66,15 +66,18 @@ def sizes(guide: Path = GUIDE) -> dict[str, str]:
         minutes = hours.minutes(text)
         if minutes is None:
             silent.append(code)
-        estimated[code] = (minutes or 0) / 60
+        estimated[code] = minutes or 0
         lab = (guide / EVIDENCE / f"{code.replace('.', '-')}.txt").is_file()
-        planned[code] = text.count("\n") / PACE + lab
+        planned[code] = text.count("\n"), lab
 
     def total(listed: list[str]) -> tuple[float, float]:
         unknown = [code for code in listed if code not in estimated]
         if unknown or not listed:
             raise SystemExit(f"a path lists chapters that do not exist: {unknown or 'none at all'}")
-        return sum(estimated[code] for code in listed), sum(planned[code] for code in listed)
+        # Whole minutes, lines and labs are added up and divided once. A sum of
+        # fractions comes out differently before and after Python 3.12.
+        lines, labs = map(sum, zip(*(planned[code] for code in listed)))
+        return sum(estimated[code] for code in listed) / 60, lines / PACE + labs
 
     def size(listed: list[str]) -> str:
         return f"{len(listed)} chapters, about {rough(total(listed)[0])} hours"
