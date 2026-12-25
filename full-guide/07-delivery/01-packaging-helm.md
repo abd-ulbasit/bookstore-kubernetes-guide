@@ -247,6 +247,11 @@ step. Its output is transcript steps 14a to 14j. It ran on a GitHub-hosted
 runner, not the lab host, on 2026-12-22 UTC, and the script exited 0. The node
 used 655 MiB.
 
+**Start here directly.** From the repository root, `make lab-start CH=07.01`
+brings a local kind cluster to step 1, with the cluster and the four images of
+step 0 ready ([how it works](../examples/labs/README.md)). You still need
+Helm, which step 0 installs.
+
 ### 0. Prerequisites: Helm, a fresh cluster, the images (self-bootstrapping)
 
 `helm` is a single static binary; install it once
@@ -2461,6 +2466,11 @@ deliberately **Audit**, never Enforce; Enforce would reject the guide's own
 `:dev` images), and `snapshot.enabled` (the external-snapshotter CRDs + a
 snapshot-capable CSI driver). The chart README tabulates every toggle and its
 prerequisite.
+
+**Check your work.** From the repository root, `make lab-check CH=07.01` tells
+you which points of this lab are done and which are not yet. It reads steps 2
+to 4, so run it before the clean-up below, which removes the release and the
+cluster.
 
 Clean up:
 

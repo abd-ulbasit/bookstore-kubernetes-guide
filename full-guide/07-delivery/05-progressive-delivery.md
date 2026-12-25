@@ -227,6 +227,11 @@ for s in catalog orders payments-worker storefront; do kind load docker-image bo
 > (install Argo Rollouts → apply prereqs + Postgres + Prometheus → apply the
 > AnalysisTemplates → apply the Rollout). A fresh cluster has none of it.
 
+**Start here directly.** From the repository root, `make lab-start CH=07.05`
+brings a local kind cluster to step 1, with the cluster of step 0 and the
+catalog image ready ([how it works](../examples/labs/README.md)). You need Helm
+([07.01](01-packaging-helm.md) installs it).
+
 ### 1. Install Argo Rollouts
 
 Install it with Helm and a pinned chart, as [ch.01](01-packaging-helm.md) explains.
@@ -1053,6 +1058,10 @@ analysistemplate.argoproj.io/catalog-success-rate created (server dry run)
 analysistemplate.argoproj.io/catalog-latency-p95 created (server dry run)
 rollout.argoproj.io/catalog created (server dry run)
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=07.05` tells
+you which points of this lab are done and which are not yet. It covers steps 1
+to 4, so run it before the clean-up below.
 
 Clean up:
 

@@ -199,6 +199,11 @@ tree and operates it. It does not change the Kustomize tree: Argo CD consumes
 > container used 1.062 GiB of a 15.61 GiB limit, and its memory pressure
 > reading was zero (11j).
 
+**Start here directly.** From the repository root, `make lab-start CH=07.04`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)). You need Helm
+([07.01](01-packaging-helm.md) installs it).
+
 ### 1. Pin the chart and install with the secure values
 
 Pin the chart by version and read it before you install it. The version is the
@@ -520,8 +525,8 @@ synced:
 
 ```yaml
 # Deliberate failure: the destination is outside the bookstore project.
-# Replace your-org in repoURL. The project allows that repository, so only
-# the destination is refused.
+# repoURL is the placeholder that the project file allows, so only the
+# destination is refused. If you replace your-org, replace it in both files.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -538,6 +543,16 @@ spec:
     namespace: kube-system
 ```
 
+Save it as `probe-application.yaml`, apply it and read its status. If the
+status is still empty, run the last command again after a few seconds:
+
+```sh
+kubectl apply -f probe-application.yaml
+kubectl -n argocd wait application/probe-kube-system \
+  --for=jsonpath='{.status.sync.status}'=Unknown --timeout=120s
+kubectl -n argocd get application probe-kube-system -o jsonpath='{.status.conditions}{"\n"}'
+```
+
 The lab applied a probe Application with the same project and destination
 namespace. Its file was not kept, and its repository was the one the project
 allows, so only the destination was out of scope. Argo CD refused it at
@@ -550,7 +565,7 @@ validation, before any sync:
 ```
 
 The status reads `InvalidSpecError`, and the probe's sync status stayed
-`Unknown`. The lab removed the probe afterwards.
+`Unknown`. The lab removed the probe afterwards. Step 9 removes yours.
 
 > **Not run.** The kind-level refusal, a ClusterRole or a CRD that the project
 > does not allow, needs a Git source with that object in it. The first
@@ -1824,21 +1839,29 @@ idempotent, so this is not required for correctness. It is the idiomatic way
 to guarantee the order under Argo CD. This fragment is not applied, so it has
 no `kind:`.
 
+**Check your work.** From the repository root, `make lab-check CH=07.04` tells
+you which points of this lab are done and which are not yet. It covers steps 1
+to 4, so run it before step 9, which removes what it reads.
+
 ### 9. Clean up what the install left
 
-The chart installs the CRDs first. Remove the install, then the CRDs it left,
-and the namespace. Deleting the CRDs deletes every Application in the cluster,
-so run this only on a cluster where Argo CD is yours alone.
+The chart installs the CRDs first. Delete the Applications and the two
+AppProjects while the controller still runs, because it has to clear their
+finalizers. Then remove the install, the CRDs it left and the namespace.
+Deleting the CRDs deletes every Application in the cluster, so run this only on
+a cluster where Argo CD is yours alone.
 
 ```sh
+kubectl delete -n argocd applications.argoproj.io --all --timeout=120s
+kubectl delete -n argocd -f examples/bookstore/argocd/00-appproject.yaml --timeout=120s
 helm uninstall argocd -n argocd
 kubectl delete crd applications.argoproj.io appprojects.argoproj.io applicationsets.argoproj.io
 kubectl delete namespace argocd
 ```
 
-Delete the AppProjects and Applications before the uninstall if you can. Once
-the controller is gone, an object with the Argo finalizer never clears, and the
-CRD and namespace deletes hang. The lab hit exactly that. It removed the
+Keep that order. Once the controller is gone, an object with the Argo finalizer
+never clears, and the CRD and namespace deletes hang. The lab hit exactly
+that. It removed the
 finalizer with `kubectl patch ... --type merge -p '{"metadata":{"finalizers":null}}'`,
 on its own objects only, and then the deletes finished.
 
