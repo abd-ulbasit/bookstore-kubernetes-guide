@@ -44,9 +44,9 @@ that runs, prints what is in the cluster, and names the step to begin with.
   removes what this lab and every lab it does not build on left, and says what
   it removed. It also removes what an earlier lab left and this one must not
   find, such as the Ingress of chapter 02.04 when you start 02.05. Only the
-  definitions (CRDs) that chapters 02.04 and 02.05 install stay in the cluster,
-  with the admission policy that comes with those of the Gateway API: other work
-  may depend on them.
+  definitions (CRDs) that chapters 02.04 and 02.05 install, and one of the
+  Loki chart of chapter 06.02, stay in the cluster, with the admission policy
+  that comes with those of the Gateway API: other work may depend on them.
 - **It can delete your Bookstore data.** Do not keep anything you need in the
   guide's cluster. The starts of 00.07, 05.01 and the labs of Part 06 that
   you do not build on can delete it too. A start in Part 01 deletes the `bookstore` namespace, with
@@ -76,7 +76,7 @@ that runs, prints what is in the cluster, and names the step to begin with.
   `kind delete cluster --name NAME`.
 
 `make lab-list` shows how long each one took on a GitHub runner that had nothing
-cached: the slowest of several runs, between 44 seconds and 3 min 3 s. The images
+cached: the slowest of several runs, between 44 seconds and 5 min 11 s. The images
 are built and pulled only once, so a laptop is slow the first time. For chapter
 02.04, on an Apple M1 Pro with 4 CPUs for Docker, lab-start took 6 min 7 s with
 two of the three images still to build, and 45 seconds when run again.
