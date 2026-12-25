@@ -172,10 +172,18 @@ class Lab:
         return self.options.get("kind-config", KIND_CONFIG)
 
     @property
+    def config_text(self) -> str:
+        return self.yaml(self.config) if self.config in self.files else (GUIDE / self.config).read_text(encoding="utf-8")
+
+    @property
     def nodes(self) -> int:
         """How many nodes the lab's kind config makes. Labs that differ here cannot share a cluster."""
-        text = self.yaml(self.config) if self.config in self.files else (GUIDE / self.config).read_text(encoding="utf-8")
-        return len(re.findall(r"^[ \t]*-[ \t]*\{?[ \t]*role:", text, re.M)) or 1
+        return len(re.findall(r"^[ \t]*-[ \t]*\{?[ \t]*role:", self.config_text, re.M)) or 1
+
+    @property
+    def ports(self) -> set[str]:
+        """The node ports that the lab's kind config publishes on your machine."""
+        return set(re.findall(r"containerPort:[ \t]*(\d+)", self.config_text))
 
     @property
     def images(self) -> list[str]:
@@ -475,7 +483,7 @@ def start(chapter_id: str) -> int:
     progress = Progress(f"lab-start-{lab.id}")
 
     fresh = lab.cluster not in kind_clusters()
-    if not fresh and not lab.options.get("fresh"):
+    if not fresh:
         same_size(lab)
     if not fresh and lab.options.get("fresh"):
         with only(lab.cluster) as env:
@@ -536,11 +544,25 @@ def start(chapter_id: str) -> int:
 
 
 def same_size(lab: Lab) -> None:
-    """Refuse a cluster of another size: the lab's steps would not work on it, and only the reader may delete it."""
+    """Refuse a cluster of another shape: the lab's steps would not work on it, and only the reader may delete it.
+
+    The shape is the number of nodes and, among the labs that share this
+    cluster's name, the ports that one of their configs publishes.
+    """
     result = run(["kind", "get", "nodes", "--name", lab.cluster])
     have, want = len(result.stdout.split()), lab.nodes
     if result.returncode or have != want:
         raise Stop(f"The kind cluster {lab.cluster} has {have} node(s), and chapter {lab.id} needs {want}. "
+                   "Nothing was changed.\nTo replace it, which removes everything in it: "
+                   f"kind delete cluster --name {lab.cluster}\nThen run: make lab-start CH={lab.id}")
+    known = set().union(*(other.ports for other in map(load, lab_ids()) if other.cluster == lab.cluster))
+    if not known:
+        return
+    listed = run(["docker", "port", f"{lab.cluster}-control-plane"]).stdout
+    have_ports = set(re.findall(r"^(\d+)/tcp ->", listed, re.M)) & known
+    if have_ports != lab.ports:
+        raise Stop(f"The kind cluster {lab.cluster} publishes the node ports {', '.join(sorted(have_ports)) or 'of no lab'}, "
+                   f"and chapter {lab.id} needs {', '.join(sorted(lab.ports)) or 'a cluster without them'}. "
                    "Nothing was changed.\nTo replace it, which removes everything in it: "
                    f"kind delete cluster --name {lab.cluster}\nThen run: make lab-start CH={lab.id}")
 
