@@ -275,6 +275,11 @@ or leave the two Pods Pending: section 3 starts a fresh cluster.
 
 ### 3. Set up a tenant and a batch neighbour
 
+**Start here directly.** From the repository root, `make lab-start CH=04.03`
+brings a local three-node kind cluster to this step, with the PriorityClasses
+applied, so skip the three commands below
+([how it works](../examples/labs/README.md)). The lab covers sections 3 to 6.
+
 This section sets up the problem on three nodes, so one worker can fill up
 while another stays free. The Bookstore from ch.02 does not leave two idle
 workers: its pool node is tainted, and its quota and LimitRange belong to the
@@ -727,6 +732,10 @@ this chapter does not change the cluster's configuration. A quota is also only
 as strong as the rights over it. A tenant that can edit or delete its
 `ResourceQuota` removes the control, so `resourcequotas` belongs to a platform
 role.
+
+**Check your work.** From the repository root, `make lab-check CH=04.03` tells
+you which points of this lab are done and which are not yet. Run it before the
+cleanup below, which removes what it reads.
 
 Clean up the lab namespaces. The PriorityClasses are cluster-scoped and stay:
 

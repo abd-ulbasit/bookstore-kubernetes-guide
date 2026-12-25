@@ -175,7 +175,9 @@ ALL NODES ─┐
 chapter needs three nodes, one control plane and two workers. The taint steps
 need two workers, one tainted and one clean, which the single-node cluster from
 [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md) cannot show.
-Create the three-node cluster from the config beside the security labs:
+Create the three-node cluster from the config beside the security labs. If you
+still have a cluster named `bookstore`, delete it first with
+`kind delete cluster --name bookstore`:
 
 ```sh
 kind create cluster --config examples/security-lab/kind/cluster-three-node.yaml
@@ -190,6 +192,10 @@ captured output in this chapter came from a lab cluster whose nodes are named
 appear verbatim in the output blocks. That lab cluster was built from an
 earlier copy of the config without zone labels, and no step here reads them.
 Your commands use your own node names.
+
+**Start here directly.** From the repository root, `make lab-start CH=04.01`
+brings a local three-node kind cluster to step 1
+([how it works](../examples/labs/README.md)).
 
 This chapter changes no Bookstore manifest. The scheduling fields arrive in
 [ch.02](02-affinity-taints-topology.md) and
@@ -333,9 +339,10 @@ none of this, which is why the Events matter.
 The Pending Pod keeps its request. The Deployment does not edit it: it creates
 a new Pod from an edited template and removes the Pending one once the
 replacement is available. Change `cpu: "100"` in `sched-demo.yaml` to
-`cpu: 50m`, then apply the file again:
+`cpu: 50m`, by hand or with the first command, then apply the file again:
 
 ```sh
+sed -i.bak 's/cpu: "100"/cpu: 50m/' sched-demo.yaml && rm sched-demo.yaml.bak
 kubectl apply -f sched-demo.yaml
 kubectl -n bookstore rollout status deployment/sched-demo --timeout=180s
 kubectl -n bookstore get pods -l app=sched-demo -o wide
@@ -413,7 +420,7 @@ node/sf-sched-worker2 tainted
 ```
 
 The Pod below is valid under the baseline. Its `nodeName` line is the only
-thing that bypasses the scheduler:
+thing that bypasses the scheduler. Save it as `pin-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -464,8 +471,8 @@ pin-demo   1/1     Running   0          45s   10.244.2.25   sf-sched-worker2   <
 
 The Pod runs on the tainted worker. Pod Security admission does not look at
 `nodeName`, so the baseline does not catch the bypass either. For the
-scheduler's answer, change the `nodeName` line to this fragment, rename the Pod
-`selector-demo`, and apply it:
+scheduler's answer, make a copy named `selector-demo` with this fragment in
+place of the `nodeName` line:
 
 ```yaml
 nodeSelector:
@@ -473,6 +480,9 @@ nodeSelector:
 ```
 
 ```sh
+sed -e 's/name: pin-demo$/name: selector-demo/' \
+  -e 's|^  nodeName: bookstore-worker2.*|  nodeSelector: {kubernetes.io/hostname: bookstore-worker2}|' \
+  pin-demo.yaml > selector-demo.yaml
 kubectl apply -f selector-demo.yaml
 kubectl -n bookstore wait --for=jsonpath='{.status.conditions[?(@.type=="PodScheduled")].reason}'=Unschedulable pod/selector-demo --timeout=90s
 kubectl -n bookstore describe pod selector-demo | sed -n '/Events:/,$p'
@@ -503,6 +513,11 @@ as `pin-big`, with `nodeName: bookstore-worker` and the request set to
 `cpu: "100"`, then apply it. The kubelet on that worker refuses it:
 
 ```sh
+sed -e 's/name: pin-demo$/name: pin-big/' -e 's/cpu: 50m/cpu: "100"/' \
+  -e 's/nodeName: bookstore-worker2/nodeName: bookstore-worker/' \
+  pin-demo.yaml > pin-big.yaml
+kubectl apply -f pin-big.yaml
+kubectl -n bookstore wait --for=jsonpath='{.status.phase}'=Failed pod/pin-big --timeout=60s
 kubectl -n bookstore get pod pin-big -o wide
 kubectl -n bookstore describe pod pin-big | awk '/^Status:/{f=1} /^Containers:/{f=0} f'
 ```
@@ -535,6 +550,10 @@ nodeSelector:
 No node has that label, so the kubelet refuses the Pod with `NodeAffinity`:
 
 ```sh
+sed -e 's/name: pin-big$/name: pin-selector/' -e 's/cpu: "100"/cpu: 50m/' pin-big.yaml \
+  | awk '{print} /^spec:$/{print "  nodeSelector: {disktype: ssd}"}' > pin-selector.yaml
+kubectl apply -f pin-selector.yaml
+kubectl -n bookstore wait --for=jsonpath='{.status.phase}'=Failed pod/pin-selector --timeout=60s
 kubectl -n bookstore describe pod pin-selector | awk '/^Status:/{f=1} /^Containers:/{f=0} f'
 kubectl -n bookstore delete pod pin-demo pin-big pin-selector
 ```
@@ -563,8 +582,12 @@ names that worker, with no toleration. The copy is `noexec-probe`. It uses the
 lab-only key `quarantine`, so this step stays apart from the pool.
 
 ```sh
+sed -e 's/name: pin-demo$/name: noexec-probe/' \
+  -e 's/nodeName: bookstore-worker2/nodeName: bookstore-worker/' \
+  pin-demo.yaml > noexec-probe.yaml
 kubectl taint nodes bookstore-worker quarantine=true:NoExecute
 kubectl apply -f noexec-probe.yaml
+kubectl -n bookstore wait --for=delete pod/noexec-probe --timeout=60s
 kubectl -n bookstore get events --field-selector involvedObject.name=noexec-probe
 ```
 
@@ -587,6 +610,9 @@ tolerations:
 ```
 
 ```sh
+sed 's/name: noexec-probe$/name: noexec-tolerated/' noexec-probe.yaml \
+  | awk '{print} /^spec:$/{print "  tolerations: [{key: quarantine, operator: Exists, effect: NoExecute}]"}' \
+  > noexec-tolerated.yaml
 kubectl apply -f noexec-tolerated.yaml
 kubectl -n bookstore wait --for=condition=Ready pod/noexec-tolerated --timeout=120s
 kubectl -n bookstore get pod noexec-tolerated -o wide
@@ -665,6 +691,8 @@ This step is deliberate. The Pod from step 5 is applied again, now that its
 namespace is sensitive, and the policy refuses it:
 
 ```sh
+# A new policy takes a few seconds to act. Wait until a dry run is refused.
+until ! kubectl apply --dry-run=server -f pin-demo.yaml >/dev/null 2>&1; do sleep 1; done
 kubectl apply -f pin-demo.yaml
 kubectl -n bookstore get pods -l app=sched-demo -o wide
 ```
@@ -686,6 +714,10 @@ denial names the policy and the binding, so it can be traced. The policy holds
 only while RBAC keeps users from editing the policy, its binding or the
 namespace labels. Check those verbs with `kubectl auth can-i`
 for every user who can create Pods.
+
+**Check your work.** From the repository root, `make lab-check CH=04.01` tells
+you which points of this lab are done and which are not yet. Run it before the
+cleanup below, which removes what it reads.
 
 The label that stops a kubelet from setting the pool key is shown in
 [ch.02](02-affinity-taints-topology.md), section 2. Clean up before ch.02. The

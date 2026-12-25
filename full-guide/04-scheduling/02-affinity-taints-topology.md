@@ -175,6 +175,10 @@ carry the same fields, so they must run on one node. This chapter uses three
 nodes and does not edit them. Where the three-node layout needs a different rule, you
 patch the running object and read why, in sections 3 and 4.
 
+**Start here directly.** From the repository root, `make lab-start CH=04.02`
+brings a local three-node kind cluster to step 2, with step 1 done
+([how it works](../examples/labs/README.md)).
+
 ### 1. A multi-node kind cluster (so spreading has somewhere to spread)
 
 A default `kind create cluster` is **single-node**, and a spread over
@@ -195,8 +199,9 @@ kubectl get nodes -L topology.kubernetes.io/zone
 ```
 
 The config names the cluster `bookstore`, so its nodes are
-`bookstore-control-plane`, `bookstore-worker` and `bookstore-worker2`. Pick one
-worker as the **dedicated pool**. Below, `<POOL-WORKER>` stands for its name.
+`bookstore-control-plane`, `bookstore-worker` and `bookstore-worker2`. One
+worker becomes the **dedicated pool**: section 2 puts its name in
+`POOL_WORKER`.
 The output in this chapter came from a lab cluster whose nodes are named
 `sf-sched-control-plane`, `sf-sched-worker` and `sf-sched-worker2`, with
 `sf-sched-worker` as the pool node. Those names appear verbatim in the output.
@@ -243,13 +248,20 @@ order. The plugin refuses a key only when its value would change
 so once the label holds `database`, writing it again is no change and is not
 refused.
 
+Name the pool node once. The commands below read it from this variable, so run
+them in the same shell:
+
+```sh
+POOL_WORKER=bookstore-worker
+```
+
 This check is a deliberate failure. The node's own identity tries to put its
 node in the pool, and the server refuses:
 
 ```sh
 # Deliberate failure: the pool node's identity tries to label itself.
-kubectl --as=system:node:<POOL-WORKER> --as-group=system:nodes \
-  label node <POOL-WORKER> node-restriction.kubernetes.io/pool=database --dry-run=server
+kubectl --as=system:node:"$POOL_WORKER" --as-group=system:nodes \
+  label node "$POOL_WORKER" node-restriction.kubernetes.io/pool=database --dry-run=server
 ```
 
 <!-- gate: output -->
@@ -261,8 +273,8 @@ The protection reaches only the prefixes upstream names. The same identity may
 set an unprefixed key, such as `dedicated`, on its own node:
 
 ```sh
-kubectl --as=system:node:<POOL-WORKER> --as-group=system:nodes \
-  label node <POOL-WORKER> dedicated=database --dry-run=server
+kubectl --as=system:node:"$POOL_WORKER" --as-group=system:nodes \
+  label node "$POOL_WORKER" dedicated=database --dry-run=server
 ```
 
 <!-- gate: output -->
@@ -275,8 +287,8 @@ forged by anyone who holds a kubelet credential. This is why the pool key
 carries the prefix. Now the administrator builds the pool:
 
 ```sh
-kubectl label node <POOL-WORKER> node-restriction.kubernetes.io/pool=database
-kubectl taint node <POOL-WORKER> dedicated=database:NoSchedule
+kubectl label node "$POOL_WORKER" node-restriction.kubernetes.io/pool=database
+kubectl taint node "$POOL_WORKER" dedicated=database:NoSchedule
 kubectl get nodes -L node-restriction.kubernetes.io/pool
 ```
 
@@ -297,10 +309,10 @@ cannot remove the label either. Both are deliberate failures:
 
 ```sh
 # Deliberate failures: the pool node's identity tries to unmake its own pool.
-kubectl --as=system:node:<POOL-WORKER> --as-group=system:nodes \
-  taint node <POOL-WORKER> dedicated:NoSchedule- --dry-run=server
-kubectl --as=system:node:<POOL-WORKER> --as-group=system:nodes \
-  label node <POOL-WORKER> node-restriction.kubernetes.io/pool- --dry-run=server
+kubectl --as=system:node:"$POOL_WORKER" --as-group=system:nodes \
+  taint node "$POOL_WORKER" dedicated:NoSchedule- --dry-run=server
+kubectl --as=system:node:"$POOL_WORKER" --as-group=system:nodes \
+  label node "$POOL_WORKER" node-restriction.kubernetes.io/pool- --dry-run=server
 ```
 
 <!-- gate: output -->
@@ -462,6 +474,7 @@ containers/volumes/probes:
         - maxSkew: 1                           # node replica counts differ by ≤1
           topologyKey: kubernetes.io/hostname  # one domain per node
           whenUnsatisfiable: DoNotSchedule     # HARD: a filter, not a score
+          nodeTaintsPolicy: Honor              # tainted nodes are not domains
           labelSelector:
             matchLabels: { app: catalog }      # count only catalog Pods
       affinity:
@@ -480,14 +493,20 @@ containers/volumes/probes:
 gets the same shape with `app: storefront`. The spread is hard and the
 anti-affinity is soft. A hard spread suits the single-node cluster the shared
 files run on: there is one domain, the skew is always zero, and every replica
-schedules. This chapter's layout is different, so apply both files and read
-what the scheduler does. This is a deliberate failure: the shipped hard spread
-meets a layout it cannot satisfy.
+schedules.
+
+The shipped files also set `nodeTaintsPolicy: Honor`, which leaves a node whose
+taint the Pod does not tolerate out of the domain count. To see why the field
+is there, apply both files without that line and read what the scheduler does
+with the default. This is a deliberate failure: the hard spread meets a layout
+it cannot satisfy.
 
 ```sh
 # from the repo root (full-guide/)
-kubectl apply -f examples/bookstore/raw-manifests/10-catalog-deploy.yaml
-kubectl apply -f examples/bookstore/raw-manifests/11-storefront-deploy.yaml
+for f in 10-catalog-deploy 11-storefront-deploy; do
+  sed '/nodeTaintsPolicy: Honor/d' "examples/bookstore/raw-manifests/$f.yaml" \
+    | kubectl apply -f -
+done
 # Give the scheduler a few seconds, then read where the Pods landed.
 kubectl get pods -n bookstore -l 'app in (catalog,storefront)' \
   -o custom-columns='POD:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase'
@@ -520,7 +539,7 @@ are the control plane and the pool. The constraint refuses because those two
 still count. `nodeTaintsPolicy` defaults to `Ignore`, so a node the Pod cannot
 use stays in the domain count with zero catalog Pods. A second catalog replica
 on the general worker would make its count 2 against 0 elsewhere, a skew of 2.
-Setting `nodeTaintsPolicy: Honor` removes the two from the count. Then the
+The shipped `nodeTaintsPolicy: Honor` removes the two from the count. Then the
 general worker is the only domain, the skew is always zero, and the constraint
 passes without separating anything. On a layout with one general node, a
 hostname spread is either blocked or empty.
@@ -708,7 +727,7 @@ Remove the pool label while postgres runs on the pool node. Postgres does not
 move:
 
 ```sh
-kubectl label node <POOL-WORKER> node-restriction.kubernetes.io/pool-
+kubectl label node "$POOL_WORKER" node-restriction.kubernetes.io/pool-
 kubectl get pod postgres-0 -n bookstore \
   -o custom-columns='POD:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase'
 ```
@@ -757,7 +776,7 @@ after this one assume the data tier sits on the pool. The scheduler places the
 waiting Pod as soon as the label exists:
 
 ```sh
-kubectl label node <POOL-WORKER> node-restriction.kubernetes.io/pool=database
+kubectl label node "$POOL_WORKER" node-restriction.kubernetes.io/pool=database
 kubectl wait --for=condition=Ready pod/postgres-0 -n bookstore --timeout=400s
 kubectl get pod postgres-0 -n bookstore \
   -o custom-columns='POD:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase'
@@ -785,6 +804,9 @@ name: node/pod **affinity** is enforced **only at schedule time**; once a Pod
 is bound, later label changes are ignored for that Pod. (The only placement rule
 that *does* act on running Pods is a **`NoExecute` taint**, which is why
 `NoExecute` exists as a separate effect.)
+
+**Check your work.** From the repository root, `make lab-check CH=04.02` tells
+you which points of this lab are done and which are not yet.
 
 ## How it works under the hood
 
