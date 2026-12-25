@@ -41,6 +41,11 @@ spec:
 - **Images.** Third-party images are pinned by digest from their first
   appearance, with the tag in a comment. The guide's own locally built
   images use the tag the build produced.
+  One recorded exception: `labs/13-05-debezium.sh` names
+  `quay.io/debezium/connect` by tag, because quay.io rebuilds that tag every
+  night and lets the older digest expire. The script prints the digest it
+  pulled. A pin is only as good as the registry's keeping of it, and the
+  weekly `link-check` workflow asks whether every pin still answers.
 - **ServiceAccount.** A workload that calls the API gets its own
   ServiceAccount with least-privilege RBAC. Nothing uses `default`.
 - **Namespace.** Pod Security labels at `restricted`. From 02.06 on, a
