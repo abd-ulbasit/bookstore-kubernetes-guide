@@ -1808,31 +1808,63 @@ Checklist:
 
 1. A plan identity has only `get` and `list`. A security review calls it
    harmless. What can it read, and what limits it?
+
+    <details><summary>Show answer</summary>
+
+    Every Secret in the namespaces where it may `list`, including the state
+    with its values. The namespace boundary limits it: a state namespace per
+    environment keeps prod out.
+
+    </details>
+
 2. An apply job fails with `Saved plan is stale`. A colleague suggests
    `-lock-timeout`. Does that help?
+
+    <details><summary>Show answer</summary>
+
+    No. The state changed after the plan was made. Plan again and have the new
+    file reviewed.
+
+    </details>
+
 3. The next run reports a lock held by `runner@<host>`. What do you do before
    `force-unlock`, and what is still wrong after it?
+
+    <details><summary>Show answer</summary>
+
+    Prove that the job or process that took it has ended. After the unlock,
+    objects it created may be missing from the state; import them.
+
+    </details>
+
 4. Your nightly drift job opens an issue every night, and nobody changed
    anything. What do you check?
+
+    <details><summary>Show answer</summary>
+
+    Whether `resource_drift` in the plan JSON lists anything. Before Terraform
+    1.15 the exit code can be 2 with an empty list, as in the recorded run.
+
+    </details>
+
 5. The claim has `prevent_destroy = true`. A pull request still deletes its
    volume. How?
+
+    <details><summary>Show answer</summary>
+
+    It removes the whole resource block, and the guard goes with it. A check on
+    the plan JSON still sees the delete.
+
+    </details>
+
 6. You moved a password to `data_wo`. Is it out of your state?
 
-**Answers**
+    <details><summary>Show answer</summary>
 
-1. Every Secret in the namespaces where it may `list`, including the state
-   with its values. The namespace boundary limits it: a state namespace per
-   environment keeps prod out.
-2. No. The state changed after the plan was made. Plan again and have the new
-   file reviewed.
-3. Prove that the job or process that took it has ended. After the unlock,
-   objects it created may be missing from the state; import them.
-4. Whether `resource_drift` in the plan JSON lists anything. Before Terraform
-   1.15 the exit code can be 2 with an empty list, as in the recorded run.
-5. It removes the whole resource block, and the guard goes with it. A check on
-   the plan JSON still sees the delete.
-6. Not until the Secret has been replaced once, and not after a later import.
-   Rotate the password too.
+    Not until the Secret has been replaced once, and not after a later import.
+    Rotate the password too.
+
+    </details>
 
 ## Further reading
 

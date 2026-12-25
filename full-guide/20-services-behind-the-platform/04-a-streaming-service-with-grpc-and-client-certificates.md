@@ -1957,69 +1957,101 @@ Checklist before a release:
 
 ## Test your understanding
 
-**1. The client certificate has `CN=storefront` and one URI SAN. Which one
-decides who the caller is?**
+1. **The client certificate has `CN=storefront` and one URI SAN. Which one
+   decides who the caller is?**
 
-The URI SAN decides identity. The Common Name is a display name in the
-certificate, and this chapter's policy does not read it for identity. An
-X.509-SVID carries exactly one URI SAN, and validators reject a certificate
-with more. Identity answers "who is this?". Authorization is the separate
-step that answers "what may they do?", and the policy denies anything that is
-not allowed.
+    <details><summary>Show answer</summary>
 
-**2. A client's certificate expires while its watch is open. Does the stream
-end at the expiry time?**
+    The URI SAN decides identity. The Common Name is a display name in the
+    certificate, and this chapter's policy does not read it for identity. An
+    X.509-SVID carries exactly one URI SAN, and validators reject a certificate
+    with more. Identity answers "who is this?". Authorization is the separate
+    step that answers "what may they do?", and the policy denies anything that is
+    not allowed.
 
-Not unless the server ends it. The certificate is checked at the handshake, so
-with no maximum age an open stream stays open after the certificate's end
-date. The stream ends when the client stops it or the server does. The next
-reconnect is the first point where the expired certificate is refused. With a
-maximum age set, this server ends the stream at the earlier of the age and the
-certificate's end.
+    </details>
 
-**3. `buf breaking` with the `WIRE` category passed the reused number. Why?**
+2. **A client's certificate expires while its watch is open. Does the stream
+   end at the expiry time?**
 
-`WIRE` asks whether the old bytes still parse. Number 2 is still an `int32`, so
-they do. It does not ask whether number 2 still means the same thing. That is
-why the old binary client in step 4 printed the reorder level as the quantity.
-`WIRE_JSON` and `FILE` also compare the field's name, and the changed name
-gives the reuse away.
+    <details><summary>Show answer</summary>
 
-**4. Why does the `latest` queue delete and append instead of replacing in
-place?**
+    Not unless the server ends it. The certificate is checked at the handshake, so
+    with no maximum age an open stream stays open after the certificate's end
+    date. The stream ends when the client stops it or the server does. The next
+    reconnect is the first point where the expired certificate is refused. With a
+    maximum age set, this server ends the stream at the earlier of the age and the
+    certificate's end.
 
-A resume token is a position in the log. Replacing in place puts a later change
-ahead of an earlier one, so a client cut off after it holds a token past a
-change it never received.
+    </details>
 
-**5. What does `GracefulStop` do, and why does a watch hold it up?**
+3. **`buf breaking` with the `WIRE` category passed the reused number. Why?**
 
-`GracefulStop` stops the server accepting new RPCs and then waits for every
-pending RPC to finish. A watch is an RPC that finishes only when the client
-stops it, so a bare `GracefulStop` can wait for as long as the client stays
-connected. Draining first tells open streams to end, with a status that tells
-the client to reconnect and resume. The server then stops.
+    <details><summary>Show answer</summary>
 
-**6. The server answers a resume with `TOKEN_EXPIRED`. What does the client
-do?**
+    `WIRE` asks whether the old bytes still parse. Number 2 is still an `int32`, so
+    they do. It does not ask whether number 2 still means the same thing. That is
+    why the old binary client in step 4 printed the reorder level as the quantity.
+    `WIRE_JSON` and `FILE` also compare the field's name, and the changed name
+    gives the reuse away.
 
-The client watches again without a token. That gives it the current state, not
-the changes it missed. It is a signal to resync, not to retry the same token.
+    </details>
 
-**7. Why does an expired client certificate show up as an error on the first
-read, and not when the client dials?**
+4. **Why does the `latest` queue delete and append instead of replacing in
+   place?**
 
-In TLS 1.3 the client finishes its half of the handshake before the server has
-checked the client certificate. The server's refusal arrives afterwards, as an
-alert, and the client sees it on its first read.
+    <details><summary>Show answer</summary>
 
-**8. What is the security difference between `RequireAndVerifyClientCert` and
-`NoClientCert`?**
+    A resume token is a position in the log. Replacing in place puts a later change
+    ahead of an earlier one, so a client cut off after it holds a token past a
+    change it never received.
 
-`RequireAndVerifyClientCert` refuses the connection unless the client presents
-a certificate that verifies against the CA. `NoClientCert` lets the connection
-through with no client identity at all, so every caller is anonymous, as in
-step 6. Only the first form is secure for this service.
+    </details>
+
+5. **What does `GracefulStop` do, and why does a watch hold it up?**
+
+    <details><summary>Show answer</summary>
+
+    `GracefulStop` stops the server accepting new RPCs and then waits for every
+    pending RPC to finish. A watch is an RPC that finishes only when the client
+    stops it, so a bare `GracefulStop` can wait for as long as the client stays
+    connected. Draining first tells open streams to end, with a status that tells
+    the client to reconnect and resume. The server then stops.
+
+    </details>
+
+6. **The server answers a resume with `TOKEN_EXPIRED`. What does the client
+   do?**
+
+    <details><summary>Show answer</summary>
+
+    The client watches again without a token. That gives it the current state, not
+    the changes it missed. It is a signal to resync, not to retry the same token.
+
+    </details>
+
+7. **Why does an expired client certificate show up as an error on the first
+   read, and not when the client dials?**
+
+    <details><summary>Show answer</summary>
+
+    In TLS 1.3 the client finishes its half of the handshake before the server has
+    checked the client certificate. The server's refusal arrives afterwards, as an
+    alert, and the client sees it on its first read.
+
+    </details>
+
+8. **What is the security difference between `RequireAndVerifyClientCert` and
+   `NoClientCert`?**
+
+    <details><summary>Show answer</summary>
+
+    `RequireAndVerifyClientCert` refuses the connection unless the client presents
+    a certificate that verifies against the CA. `NoClientCert` lets the connection
+    through with no client identity at all, so every caller is anonymous, as in
+    step 6. Only the first form is secure for this service.
+
+    </details>
 
 ## Further reading
 

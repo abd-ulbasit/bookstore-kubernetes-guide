@@ -2059,69 +2059,115 @@ spec:
 
 ## Test your understanding
 
+<a id="answers"></a>
+
 1. The lab reports busbw equal to algbw at two ranks. Why does the
    normalisation only show from three ranks on?
+
+    <details><summary>Show answer</summary>
+
+    At n = 2 the all-reduce factor is 2(2-1)/2 = 1, so busbw equals algbw and
+    the columns in the two-rank output match. At n = 3 it is 2(3-1)/3 = 4/3, so
+    the two differ, and the four-rank run gives 1.5.
+
+    </details>
+
 2. ZeRO stage 3 adds to the bytes each rank sends. By what factor does it grow
    over stage 0, and why?
+
+    <details><summary>Show answer</summary>
+
+    Stage 3 sends 41.34 GB per rank per step against 27.56 GB at stage 0, a
+    ratio of 1.5. Stage 3 also shards the parameters, which adds one more
+    parameter gather of Psi on top of the baseline's 2 Psi, so 3 Psi in all.
+
+    </details>
+
 3. A 7.5B-parameter model trains at DP 64 with ZeRO stage 2. How much memory
    does each GPU hold for model state, and what does that number leave out?
+
+    <details><summary>Show answer</summary>
+
+    The `mem` command gives 16.64 GB per GPU at stage 2 with DP 64. It leaves
+    out activations, communication buffers and allocator fragmentation, so it
+    is a floor.
+
+    </details>
+
 4. A 405B model is trained on 16,384 GPUs at 40% MFU with 3.79e25 FLOPs. How
    long does the run take on the lab's arithmetic, and which number in it is
    an input and not a measurement?
+
+    <details><summary>Show answer</summary>
+
+    3.79e25 FLOPs over 16,384 GPUs at 40% of 989.5 TFLOPs gives 5.85e6 seconds,
+    which is 67.7 days. The 40% is an input you choose, and 989.5 is the H100
+    SXM dense BF16 peak, half of the sparse figure on the data sheet. Neither
+    is a measurement of a real run.
+
+    </details>
+
 5. Why does tensor parallelism stay inside one node, and what crosses the
    network instead?
+
+    <details><summary>Show answer</summary>
+
+    Tensor parallelism needs two all-reduces in the forward pass and two in the
+    backward pass of every layer. NVLink inside an H100 SXM server is listed
+    at 900 GB/s per GPU ([H100 page][h100]), which is a bidirectional total, so
+    about 450 GB/s each way. The Llama 3 cluster's network is 400 Gbps, which is
+    50 GB/s each way ([Llama 3 paper][llama3]). [12.17][c17] makes the same
+    argument in "Why the first stays inside a node". Pipeline parallelism
+    sends one activation tensor between stages per microbatch, which is far
+    less traffic, so it is the one that crosses nodes.
+
+    </details>
+
 6. SECURITY: a Pod adds `IPC_LOCK`. Which Pod Security level must its
    namespace enforce? What does the registry entry for that exception hold,
    and why do audit and warn stay at `restricted`?
+
+    <details><summary>Show answer</summary>
+
+    Privileged. The lab shows the Pod refused at `baseline` and at `restricted`
+    and admitted only in the privileged namespace. The registry entry holds the
+    level, the reason, the upstream source, the chapter and an expiry within 12
+    months. Audit and warn stay at `restricted` so the API server still warns,
+    and the audit log still records, that the Pod would break the restricted
+    rule, and the exception stays visible to a review.
+
+    </details>
+
 7. SECURITY: a `hostNetwork` Pod shares the node's network namespace. What
    does that change for a NetworkPolicy, and why does it matter on a shared
    node?
+
+    <details><summary>Show answer</summary>
+
+    A `hostNetwork` Pod has the node's address, and the NetworkPolicy page
+    calls the behaviour for it undefined. The most common implementation
+    ignores such Pods when it matches `podSelector` and `namespaceSelector` and
+    treats their traffic as node traffic, so a default-deny policy in the
+    namespace may not restrict them. The lab did not test a policy, so this is
+    the cited behaviour. On a shared node the traffic then looks like the
+    node's own. Refusing `hostNetwork` at admission is the control, and a
+    policy cannot be relied on to contain it.
+
+    </details>
+
 8. The Pod is non-root and adds `IPC_LOCK`, but its effective set is empty.
    Why, and what does the memlock limit add to the picture?
 
-### Answers
+    <details><summary>Show answer</summary>
 
-1. At n = 2 the all-reduce factor is 2(2-1)/2 = 1, so busbw equals algbw and
-   the columns in the two-rank output match. At n = 3 it is 2(3-1)/3 = 4/3, so
-   the two differ, and the four-rank run gives 1.5.
-2. Stage 3 sends 41.34 GB per rank per step against 27.56 GB at stage 0, a
-   ratio of 1.5. Stage 3 also shards the parameters, which adds one more
-   parameter gather of Psi on top of the baseline's 2 Psi, so 3 Psi in all.
-3. The `mem` command gives 16.64 GB per GPU at stage 2 with DP 64. It leaves
-   out activations, communication buffers and allocator fragmentation, so it
-   is a floor.
-4. 3.79e25 FLOPs over 16,384 GPUs at 40% of 989.5 TFLOPs gives 5.85e6 seconds,
-   which is 67.7 days. The 40% is an input you choose, and 989.5 is the H100
-   SXM dense BF16 peak, half of the sparse figure on the data sheet. Neither
-   is a measurement of a real run.
-5. Tensor parallelism needs two all-reduces in the forward pass and two in the
-   backward pass of every layer. NVLink inside an H100 SXM server is listed
-   at 900 GB/s per GPU ([H100 page][h100]), which is a bidirectional total, so
-   about 450 GB/s each way. The Llama 3 cluster's network is 400 Gbps, which is
-   50 GB/s each way ([Llama 3 paper][llama3]). [12.17][c17] makes the same
-   argument in "Why the first stays inside a node". Pipeline parallelism
-   sends one activation tensor between stages per microbatch, which is far
-   less traffic, so it is the one that crosses nodes.
-6. Privileged. The lab shows the Pod refused at `baseline` and at `restricted`
-   and admitted only in the privileged namespace. The registry entry holds the
-   level, the reason, the upstream source, the chapter and an expiry within 12
-   months. Audit and warn stay at `restricted` so the API server still warns,
-   and the audit log still records, that the Pod would break the restricted
-   rule, and the exception stays visible to a review.
-7. A `hostNetwork` Pod has the node's address, and the NetworkPolicy page
-   calls the behaviour for it undefined. The most common implementation
-   ignores such Pods when it matches `podSelector` and `namespaceSelector` and
-   treats their traffic as node traffic, so a default-deny policy in the
-   namespace may not restrict them. The lab did not test a policy, so this is
-   the cited behaviour. On a shared node the traffic then looks like the
-   node's own. Refusing `hostNetwork` at admission is the control, and a
-   policy cannot be relied on to contain it.
-8. `execve` clears the permitted and effective sets of a non-root process
-   unless the file has capabilities or the process has ambient ones. The
-   bounding set only limits what can be gained, so `IPC_LOCK` sits in `CapBnd`
-   and nothing reaches `CapEff`. The memlock limit is a separate rule that
-   governs unprivileged processes. It was 8 MiB in the lab, and a registration
-   larger than that is what raising it is for.
+    `execve` clears the permitted and effective sets of a non-root process
+    unless the file has capabilities or the process has ambient ones. The
+    bounding set only limits what can be gained, so `IPC_LOCK` sits in `CapBnd`
+    and nothing reaches `CapEff`. The memlock limit is a separate rule that
+    governs unprivileged processes. It was 8 MiB in the lab, and a registration
+    larger than that is what raising it is for.
+
+    </details>
 
 ## Further reading
 

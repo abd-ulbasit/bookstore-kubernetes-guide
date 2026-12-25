@@ -2350,76 +2350,104 @@ Checklist before a multi-GPU replica is applied:
 
 ## Test your understanding
 
+<a id="answers"></a>
+
 1. A 70B model in BF16 on 80 GiB cards. Which tensor-parallel degrees serve it
    at `--max-model-len 8192`, and why not 3?
 
+    <details><summary>Show answer</summary>
+
+    Degree 1 leaves no room: the weights are 130.39 GiB on one card, and the
+    cache gets 0.00 GiB. Degrees 2, 4 and 8 serve it, and so does 16, but 16
+    gains weight room only (question 5). Degrees 32 and 64 also pass the head
+    rules and are not useful here. Degree 2 is the smallest, with 6.81
+    GiB per GPU and 5.4 sequences of 8,192 tokens. Degree 3 is refused
+    because the model has 64 attention heads, and 64 is not divisible by 3
+    ([model.py, line 1687][vllm-model]).
+
+    </details>
+
 2. A Pod is `OOMKilled`, and the GPU shows about 10% in use. What ran out, and
    what is the fix?
+
+    <details><summary>Show answer</summary>
+
+    The container's memory limit ran out in host RAM, not on the GPU. That is
+    why the status is `OOMKilled` with exit code 137 ([Kubernetes memory
+    limits][k8s-memory]). The GPU can be nearly idle because the limit is on
+    host RAM, not on the card. Fix `limits.memory` from the measured
+    `memory.peak`, plus a margin. Raising `--gpu-memory-utilization` does
+    nothing here.
+
+    </details>
 
 3. The engine exits with `Error` and exit code 1, and its log says the KV
    cache is needed. Name three fixes, cheapest first. Why is lowering
    `--gpu-memory-utilization` the wrong fix on CUDA with the extensible cache?
 
+    <details><summary>Show answer</summary>
+
+    The cheapest fix is a smaller `--max-model-len`, set to the longest context
+    you serve. Next, give the cache more memory: a larger
+    `--kv-cache-memory-bytes`, or a degree or card that leaves more per GPU.
+    Lowering utilisation is wrong on CUDA because the extensible cache defaults
+    to 1.0, and a lower value takes memory away from the cache ([cache.py,
+    lines 220-236][vllm-cache]).
+
+    </details>
+
 4. Why does tensor parallelism stay inside a node, while pipeline parallelism
    can cross one?
+
+    <details><summary>Show answer</summary>
+
+    One decode step of 70B at batch 32 and two stages shows the cost. Tensor
+    parallelism sends 160 all-reduces and 83.9 MB. Pipeline parallelism hands
+    over 0.52 MB. Over a 400 Gb/s NIC that is 1.678 ms against 0.010 ms. The
+    all-reduce is the traffic that must stay on NVLink.
+
+    </details>
 
 5. A model has 8 KV heads, and you run it at tensor-parallel degree 16. What
    happens to the cache per GPU?
 
+    <details><summary>Show answer</summary>
+
+    The 8 KV heads each keep one rank. At degree 16 two ranks hold each head, so
+    the bytes per token per GPU stay at 40,960, the same as at degree 8. The
+    extra cards add collectives and only the weight savings: the cache grows
+    from 1,460,190 to 1,673,813 tokens, about 15%, for twice the hardware.
+
+    </details>
+
 6. The decode ceiling for the JAX Scaling Book's example is 2.54 ms, and the
    page quotes about 2.5 ms. What does the ceiling leave out?
+
+    <details><summary>Show answer</summary>
+
+    The ceiling counts memory traffic only: (4 x 819.2e6 + 30e9) / (16 x 8.2e11)
+    is 2.54 ms. It leaves out compute, collective latency, kernel launches and
+    the host's scheduling and sampling. A real step is longer than the floor.
+
+    </details>
 
 7. A vendor example uses `--ipc=host`. Which Pod Security level refuses the
    Pod form of it, `hostIPC: true`? What gives the engine shared memory without
    the host IPC namespace? Where does `IPC_LOCK` stand at Baseline, and where
    is a namespace above `restricted` recorded?
 
-### Answers
+    <details><summary>Show answer</summary>
 
-1. Degree 1 leaves no room: the weights are 130.39 GiB on one card, and the
-   cache gets 0.00 GiB. Degrees 2, 4 and 8 serve it, and so does 16, but 16
-   gains weight room only (question 5). Degrees 32 and 64 also pass the head
-   rules and are not useful here. Degree 2 is the smallest, with 6.81
-   GiB per GPU and 5.4 sequences of 8,192 tokens. Degree 3 is refused
-   because the model has 64 attention heads, and 64 is not divisible by 3
-   ([model.py, line 1687][vllm-model]).
+    Baseline refuses `hostIPC: true`, and Restricted inherits that rule. The
+    control is an `emptyDir` with `medium: Memory` at `/dev/shm`, sized with
+    `sizeLimit`. `IPC_LOCK` is not in Baseline's allowed capabilities, so
+    Baseline refuses it too, and a Pod that adds it needs a `privileged`
+    namespace. A namespace above `restricted` takes an entry in the registry
+    with a reason and an expiry, as [05.09][c0509] teaches. This answer is
+    cited from the Pod Security Standards page, and no Pod was refused for it in
+    this lab.
 
-2. The container's memory limit ran out in host RAM, not on the GPU. That is
-   why the status is `OOMKilled` with exit code 137 ([Kubernetes memory
-   limits][k8s-memory]). The GPU can be nearly idle because the limit is on
-   host RAM, not on the card. Fix `limits.memory` from the measured
-   `memory.peak`, plus a margin. Raising `--gpu-memory-utilization` does
-   nothing here.
-
-3. The cheapest fix is a smaller `--max-model-len`, set to the longest context
-   you serve. Next, give the cache more memory: a larger
-   `--kv-cache-memory-bytes`, or a degree or card that leaves more per GPU.
-   Lowering utilisation is wrong on CUDA because the extensible cache defaults
-   to 1.0, and a lower value takes memory away from the cache ([cache.py,
-   lines 220-236][vllm-cache]).
-
-4. One decode step of 70B at batch 32 and two stages shows the cost. Tensor
-   parallelism sends 160 all-reduces and 83.9 MB. Pipeline parallelism hands
-   over 0.52 MB. Over a 400 Gb/s NIC that is 1.678 ms against 0.010 ms. The
-   all-reduce is the traffic that must stay on NVLink.
-
-5. The 8 KV heads each keep one rank. At degree 16 two ranks hold each head, so
-   the bytes per token per GPU stay at 40,960, the same as at degree 8. The
-   extra cards add collectives and only the weight savings: the cache grows
-   from 1,460,190 to 1,673,813 tokens, about 15%, for twice the hardware.
-
-6. The ceiling counts memory traffic only: (4 x 819.2e6 + 30e9) / (16 x 8.2e11)
-   is 2.54 ms. It leaves out compute, collective latency, kernel launches and
-   the host's scheduling and sampling. A real step is longer than the floor.
-
-7. Baseline refuses `hostIPC: true`, and Restricted inherits that rule. The
-   control is an `emptyDir` with `medium: Memory` at `/dev/shm`, sized with
-   `sizeLimit`. `IPC_LOCK` is not in Baseline's allowed capabilities, so
-   Baseline refuses it too, and a Pod that adds it needs a `privileged`
-   namespace. A namespace above `restricted` takes an entry in the registry
-   with a reason and an expiry, as [05.09][c0509] teaches. This answer is
-   cited from the Pod Security Standards page, and no Pod was refused for it in
-   this lab.
+    </details>
 
 ## Further reading
 

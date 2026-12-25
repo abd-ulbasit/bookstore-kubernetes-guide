@@ -3721,110 +3721,154 @@ spec:
 
 ## Test your understanding
 
-**1. Why does the plugin need cert-manager?**
+1. **Why does the plugin need cert-manager?**
 
-The plugin manifest creates two certificates, one for client authentication and
-one for server authentication, and the Service names their Secrets in
-annotations. They secure the connection between the operator and the plugin.
-cert-manager issues them, so the plugin cannot run without it, and the
-installation page says to check the API with `cmctl check api` first.
+    <details><summary>Show answer</summary>
 
-**2. A Cluster has three instances and no synchronous replication. The
-primary fails. What can you lose?**
+    The plugin manifest creates two certificates, one for client authentication and
+    one for server authentication, and the Service names their Secrets in
+    annotations. They secure the connection between the operator and the plugin.
+    cert-manager issues them, so the plugin cannot run without it, and the
+    installation page says to check the API with `cmctl check api` first.
 
-Writes that the old primary acknowledged but had not yet sent to a replica
-can be lost. In step 13e, with the standbys cut off, 44 of 116 acknowledged
-inserts were missing on the new primary. The failover page says some data
-loss is expected and accepted without synchronous replication. Synchronous
-replication changes that trade-off, and it has its own cost in commit
-latency and in paused writes, which [steps 13b to 13k][sync] measure.
+    </details>
 
-**3. Why does a restored cluster need its own `serverName`?**
+2. **A Cluster has three instances and no synchronous replication. The
+   primary fails. What can you lose?**
 
-Recovery does not turn on WAL archiving for the restored cluster. A unique
-`serverName` keeps the new archive separate from the one you restored from,
-and the operator refuses to write into a non-empty archive. Reusing the name
-risks overwriting the backups the restore came from.
+    <details><summary>Show answer</summary>
 
-**4. Why pin the sidecar image by digest too?**
+    Writes that the old primary acknowledged but had not yet sent to a replica
+    can be lost. In step 13e, with the standbys cut off, 44 of 116 acknowledged
+    inserts were missing on the new primary. The failover page says some data
+    loss is expected and accepted without synchronous replication. Synchronous
+    replication changes that trade-off, and it has its own cost in commit
+    latency and in paused writes, which [steps 13b to 13k][sync] measure.
 
-The sidecar image comes from the `SIDECAR_IMAGE` variable, not from the
-operator's image. A tag on the sidecar can move without any change to your
-manifests. A digest fixes the bytes that run beside PostgreSQL.
+    </details>
 
-**5. A client gets errors for a few seconds during a switchover through the
-Pooler. Is the Pooler at fault?**
+3. **Why does a restored cluster need its own `serverName`?**
 
-Not by itself. A switchover interrupts the server connections behind the
-Pooler, so queries in flight fail. In the lab, the pooled writer lost 3
-attempts out of 116 and was back after 11.2 seconds. A client without a retry
-shows that error to the user. Add a retry with backoff, and test it against a
-switchover and a failover. Upstream documents pausing the Pooler, running
-`kubectl cnpg promote`, then resuming, as the way to cut the downtime clients
-see in a switchover. The lab ran that sequence once, in step 15c: the pooled
-session still closed, so one run does not show a pause holding sessions. The
-lab ran no documented restart case. Test a pause against your own clients
-before you rely on it.
+    <details><summary>Show answer</summary>
 
-**6. Why take a full backup before a major upgrade?**
+    Recovery does not turn on WAL archiving for the restored cluster. A unique
+    `serverName` keeps the new archive separate from the one you restored from,
+    and the operator refuses to write into a non-empty archive. Reusing the name
+    risks overwriting the backups the restore came from.
 
-The upgrade is offline and in place, and point-in-time recovery does not work
-across a major version boundary. The upgrade docs recommend a full backup
-before you start. That backup is your way back if the upgrade goes wrong.
-After the upgrade, take a new base backup under a new `serverName`, as step
-17b does.
+    </details>
 
-**7. The default-deny policy is in place and the operator is in
-`cnpg-system`. Which flows must the allow policies admit, and how did the lab
-show the policy works?**
+4. **Why pin the sidecar image by digest too?**
 
-Ingress from `cnpg-system` on ports 8000 and 5432, the Pods of the same
-namespace, DNS, the API server on 6443 and the object store on 3900. The lab
-ran a probe Pod from another namespace and it timed out on 5432, while a probe
-from the database namespace connected. A policy that no one has tested is only
-a claim.
+    <details><summary>Show answer</summary>
 
-**8. Where do the object store credentials live, and what does that keep
-them safe from?**
+    The sidecar image comes from the `SIDECAR_IMAGE` variable, not from the
+    operator's image. A tag on the sidecar can move without any change to your
+    manifests. A digest fixes the bytes that run beside PostgreSQL.
 
-In a Secret in the database namespace. The ObjectStore names the Secret and
-its keys, so the values never appear in a manifest or in git. The Secret does
-not stop everyone who can read it: the operator's ClusterRole and anyone with
-`get secrets` in the namespace can still read the key. The `restricted` Pod
-Security level does not change that. A leaked key gives the whole archive,
-which holds every row ever written, so scope it to one bucket and rotate it
-when it may have leaked.
+    </details>
 
-**9. Why does the restore target carry an explicit time zone?**
+5. **A client gets errors for a few seconds during a switchover through the
+   Pooler. Is the Pooler at fault?**
 
-Recovery reads a timestamp with no zone as UTC. A target meant in local time
-would stop at the wrong moment, and PostgreSQL stops at the first transaction
-after the target. An RFC 3339 timestamp with an offset leaves no doubt.
+    <details><summary>Show answer</summary>
 
-**10. A three-instance Cluster uses `any 1` with `required`. One standby is
-down, then both. What happens to writes?**
+    Not by itself. A switchover interrupts the server connections behind the
+    Pooler, so queries in flight fail. In the lab, the pooled writer lost 3
+    attempts out of 116 and was back after 11.2 seconds. A client without a retry
+    shows that error to the user. Add a retry with backoff, and test it against a
+    switchover and a failover. Upstream documents pausing the Pooler, running
+    `kubectl cnpg promote`, then resuming, as the way to cut the downtime clients
+    see in a switchover. The lab ran that sequence once, in step 15c: the pooled
+    session still closed, so one run does not show a pause holding sessions. The
+    lab ran no documented restart case. Test a pause against your own clients
+    before you rely on it.
 
-With one standby down, the other can still confirm each commit, so writes go
-on. In step 13g, 63 of 63 inserts were acknowledged. With both down, a
-commit waits, because no standby can confirm it, and in the recording one
-insert waited until the standbys streamed again. `preferred` should
-keep writing with fewer standbys, but in step 13i the insert in flight still
-waited until about the end of the fence, so the lab did not show a write
-going through. An insert that errored for the client can still be on the new
-primary, as the extra row in step 13h shows, so give each write a key and let
-the client retry safely.
+    </details>
 
-**11. Archiving fails after you change the backup Secret, and the condition
-says `exit status 4`. Where is the reason, and what must you restart?**
+6. **Why take a full backup before a major upgrade?**
 
-The reason is in the plugin sidecar's log, which `kubectl -n NS logs PRIMARY
--c plugin-barman-cloud` prints. In the lab it read `Forbidden: Invalid
-signature`. Correct the Secret. Nothing needs a restart: the sidecar caches
-Secrets for 10 s, and PostgreSQL's archiver retries and then waits. Archiving
-came back 56.6 s after the fix in the lab. The failed Backup stayed `failed`,
-so take a new backup. While the key is wrong nothing reaches the archive, so
-the recovery point stops moving and `pg_wal` grows. A full `pg_wal` volume stops
-PostgreSQL.
+    <details><summary>Show answer</summary>
+
+    The upgrade is offline and in place, and point-in-time recovery does not work
+    across a major version boundary. The upgrade docs recommend a full backup
+    before you start. That backup is your way back if the upgrade goes wrong.
+    After the upgrade, take a new base backup under a new `serverName`, as step
+    17b does.
+
+    </details>
+
+7. **The default-deny policy is in place and the operator is in
+   `cnpg-system`. Which flows must the allow policies admit, and how did the lab
+   show the policy works?**
+
+    <details><summary>Show answer</summary>
+
+    Ingress from `cnpg-system` on ports 8000 and 5432, the Pods of the same
+    namespace, DNS, the API server on 6443 and the object store on 3900. The lab
+    ran a probe Pod from another namespace and it timed out on 5432, while a probe
+    from the database namespace connected. A policy that no one has tested is only
+    a claim.
+
+    </details>
+
+8. **Where do the object store credentials live, and what does that keep
+   them safe from?**
+
+    <details><summary>Show answer</summary>
+
+    In a Secret in the database namespace. The ObjectStore names the Secret and
+    its keys, so the values never appear in a manifest or in git. The Secret does
+    not stop everyone who can read it: the operator's ClusterRole and anyone with
+    `get secrets` in the namespace can still read the key. The `restricted` Pod
+    Security level does not change that. A leaked key gives the whole archive,
+    which holds every row ever written, so scope it to one bucket and rotate it
+    when it may have leaked.
+
+    </details>
+
+9. **Why does the restore target carry an explicit time zone?**
+
+    <details><summary>Show answer</summary>
+
+    Recovery reads a timestamp with no zone as UTC. A target meant in local time
+    would stop at the wrong moment, and PostgreSQL stops at the first transaction
+    after the target. An RFC 3339 timestamp with an offset leaves no doubt.
+
+    </details>
+
+10. **A three-instance Cluster uses `any 1` with `required`. One standby is
+    down, then both. What happens to writes?**
+
+    <details><summary>Show answer</summary>
+
+    With one standby down, the other can still confirm each commit, so writes go
+    on. In step 13g, 63 of 63 inserts were acknowledged. With both down, a
+    commit waits, because no standby can confirm it, and in the recording one
+    insert waited until the standbys streamed again. `preferred` should
+    keep writing with fewer standbys, but in step 13i the insert in flight still
+    waited until about the end of the fence, so the lab did not show a write
+    going through. An insert that errored for the client can still be on the new
+    primary, as the extra row in step 13h shows, so give each write a key and let
+    the client retry safely.
+
+    </details>
+
+11. **Archiving fails after you change the backup Secret, and the condition
+    says `exit status 4`. Where is the reason, and what must you restart?**
+
+    <details><summary>Show answer</summary>
+
+    The reason is in the plugin sidecar's log, which `kubectl -n NS logs PRIMARY
+    -c plugin-barman-cloud` prints. In the lab it read `Forbidden: Invalid
+    signature`. Correct the Secret. Nothing needs a restart: the sidecar caches
+    Secrets for 10 s, and PostgreSQL's archiver retries and then waits. Archiving
+    came back 56.6 s after the fix in the lab. The failed Backup stayed `failed`,
+    so take a new backup. While the key is wrong nothing reaches the archive, so
+    the recovery point stops moving and `pg_wal` grows. A full `pg_wal` volume stops
+    PostgreSQL.
+
+    </details>
 
 ## Further reading
 

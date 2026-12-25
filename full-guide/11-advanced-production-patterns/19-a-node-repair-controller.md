@@ -1958,34 +1958,72 @@ Checklist:
 ## Test your understanding
 
 1. Why does the controller use a taint and not `kubectl cordon`?
+
+    <details><summary>Show answer</summary>
+
+    A cordon is one boolean. Whoever releases it also releases everyone else's.
+    A taint with its own key can be removed without touching theirs.
+
+    </details>
+
 2. The limit is 10% of a pool of 8. What happens to a node with a fault?
+
+    <details><summary>Show answer</summary>
+
+    Nothing: 10% of 8 rounds down to 0, so the repair waits with reason `Limit`.
+
+    </details>
+
 3. The controller dies after patching the node and before writing
    `Cordoned`. What does the next one do, and how does it know?
+
+    <details><summary>Show answer</summary>
+
+    It finds its own taint and moves to `Cordoned` without checking the limit
+    again. The node was already admitted.
+
+    </details>
+
 4. Twelve of twenty nodes report a fault within a minute. Which rule acts, and
    what would the limit alone have done?
+
+    <details><summary>Show answer</summary>
+
+    The breaker: no node is touched. The limit alone would have taken two at a
+    time until all twelve had been through.
+
+    </details>
+
 5. RBAC already limits the controller to `patch` on nodes. What does the
    admission policy add, and what can a stolen token still do?
+
+    <details><summary>Show answer</summary>
+
+    It allows only its own `NoSchedule` taint and annotation to change. A token
+    can still taint every node that way, and evict Pods their budgets release.
+
+    </details>
+
 6. An attacker holds one kubelet's credential. Another holds the
    node-problem-detector's token. What can each make this controller do?
+
+    <details><summary>Show answer</summary>
+
+    With NodeRestriction, the kubelet can mark only its own node. The detector
+    token can mark every node. The limit still holds. The breaker stops an honest
+    burst, but a token holder can backdate the condition and get past both the
+    hold and the breaker.
+
+    </details>
+
 7. A drain has been blocked for an hour by a budget. Why not delete the Pod?
 
-**Answers**
+    <details><summary>Show answer</summary>
 
-1. A cordon is one boolean. Whoever releases it also releases everyone else's.
-   A taint with its own key can be removed without touching theirs.
-2. Nothing: 10% of 8 rounds down to 0, so the repair waits with reason `Limit`.
-3. It finds its own taint and moves to `Cordoned` without checking the limit
-   again. The node was already admitted.
-4. The breaker: no node is touched. The limit alone would have taken two at a
-   time until all twelve had been through.
-5. It allows only its own `NoSchedule` taint and annotation to change. A token
-   can still taint every node that way, and evict Pods their budgets release.
-6. With NodeRestriction, the kubelet can mark only its own node. The detector
-   token can mark every node. The limit still holds. The breaker stops an honest
-   burst, but a token holder can backdate the condition and get past both the
-   hold and the breaker.
-7. The budget says how many copies the workload needs. Deleting goes round it,
-   and the controller cannot know that it is safe to.
+    The budget says how many copies the workload needs. Deleting goes round it,
+    and the controller cannot know that it is safe to.
+
+    </details>
 
 ## Further reading
 

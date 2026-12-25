@@ -1043,28 +1043,54 @@ Checklist:
 
 1. The total lag is steady and small, and a customer says an order is an hour
    late. Which two readings do you take?
+
+    <details><summary>Show answer</summary>
+
+    Lag per partition and delay in seconds. One stuck partition with little
+    traffic hides in a total.
+
+    </details>
+
 2. A consumer logs "commit refused" while its database shows the work done.
    What is happening, and which two settings change it?
+
+    <details><summary>Show answer</summary>
+
+    Its batch outlasts the rebalance timeout, the group removed it, and the
+    records are delivered again. Fewer records per poll, or a longer timeout.
+
+    </details>
+
 3. Why does the consumer commit past a dead letter, and what does that cost?
+
+    <details><summary>Show answer</summary>
+
+    So that the records behind it are processed. The key's later events now run
+    before the failed one.
+
+    </details>
+
 4. Someone with write access to `orders` sends a record with the header
    `origin.topic:payouts`. What stops a replay from writing to `payouts`?
+
+    <details><summary>Show answer</summary>
+
+    The consumer ignores that header on a record from the source topic, and
+    replay refuses any topic outside its list. Kafka ACLs decide who can write
+    in the first place.
+
+    </details>
+
 5. A rolling update kills consumers before their drain ends. What does the
    next member do, and why is that safe here?
 
-**Answers**
+    <details><summary>Show answer</summary>
 
-1. Lag per partition and delay in seconds. One stuck partition with little
-   traffic hides in a total.
-2. Its batch outlasts the rebalance timeout, the group removed it, and the
-   records are delivered again. Fewer records per poll, or a longer timeout.
-3. So that the records behind it are processed. The key's later events now run
-   before the failed one.
-4. The consumer ignores that header on a record from the source topic, and
-   replay refuses any topic outside its list. Kafka ACLs decide who can write
-   in the first place.
-5. It waits for the session timeout, because nobody left the group, then starts
-   at the last commit. Work after that commit runs again, and the
-   deduplication key absorbs it.
+    It waits for the session timeout, because nobody left the group, then starts
+    at the last commit. Work after that commit runs again, and the
+    deduplication key absorbs it.
+
+    </details>
 
 ## Further reading
 

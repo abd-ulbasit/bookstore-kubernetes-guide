@@ -2930,93 +2930,133 @@ Runbook checklist for a leaked credential:
    secret still reached the server. Name two ways, and the control that
    closes both.
 
-   **Answer.** The developer committed with `--no-verify`, which skips the
-   hook (step 15), or the clone never had the hook installed, because hooks
-   are not copied with the repository. A server-side check, push protection
-   on GitHub or a pre-receive hook, runs whatever the client did and refuses
-   the push (step 16).
+    <details><summary>Show answer</summary>
+
+    The developer committed with `--no-verify`, which skips the
+    hook (step 15), or the clone never had the hook installed, because hooks
+    are not copied with the repository. A server-side check, push protection
+    on GitHub or a pre-receive hook, runs whatever the client did and refuses
+    the push (step 16).
+
+    </details>
 
 2. **Security.** A key leaked five minutes ago, and the team has already
    rewritten history. What is still exposed, and what do you do next?
 
-   **Answer.** The key, if it was not revoked: the rewrite does nothing to the
-   credential. Clones and forks made before the rewrite, cached views on the
-   host and `refs/pull/*` still hold the old commits (step 35 showed a clone
-   made before the rewrite still holding the token). Next, revoke the key at
-   its provider, check the audit log for use, and rotate whatever the key
-   could read.
+    <details><summary>Show answer</summary>
+
+    The key, if it was not revoked: the rewrite does nothing to the
+    credential. Clones and forks made before the rewrite, cached views on the
+    host and `refs/pull/*` still hold the old commits (step 35 showed a clone
+    made before the rewrite still holding the token). Next, revoke the key at
+    its provider, check the audit log for use, and rotate whatever the key
+    could read.
+
+    </details>
 
 3. **Security.** Why revoke before you rewrite? What does GitHub's guide say?
 
-   **Answer.** Revocation makes the leaked value useless wherever it was
-   copied. A rewrite takes time, cannot reach every copy and leaves the
-   credential working. The removal guide says to "first revoke or rotate the
-   secret" and to rewrite only for data that cannot be revoked or rotated.
+    <details><summary>Show answer</summary>
+
+    Revocation makes the leaked value useless wherever it was
+    copied. A rewrite takes time, cannot reach every copy and leaves the
+    credential working. The removal guide says to "first revoke or rotate the
+    secret" and to rewrite only for data that cannot be revoked or rotated.
+
+    </details>
 
 4. A baseline has 400 findings. The team commits it and calls it done. What
    has happened, and how do you prevent it?
 
-   **Answer.** The baseline has become an allowlist: it hides the 400
-   findings, and nobody owns or reviews them. Give each entry an owner, a
-   reason and an expiry date, as 05.09 does for exceptions, so the finding
-   returns to the queue when the date passes. New findings still fail, which
-   is the point of a baseline, but the 400 need a plan to shrink.
+    <details><summary>Show answer</summary>
+
+    The baseline has become an allowlist: it hides the 400
+    findings, and nobody owns or reviews them. Give each entry an owner, a
+    reason and an expiry date, as 05.09 does for exceptions, so the finding
+    returns to the queue when the date passes. New findings still fail, which
+    is the point of a baseline, but the 400 need a plan to shrink.
+
+    </details>
 
 5. `docker history` shows no token in the good image. Is that proof? What else
    do you check?
 
-   **Answer.** It is not proof. `docker history` lists the build commands, and
-   BuildKit does not even record the `--mount` flag (step 23). A `RUN` that
-   copied the mounted secret into a file would leave a layer that holds the
-   value without showing it in the command text. The lab did not run that
-   case, so this is reasoning, not evidence. Unpack every layer and
-   search the files, and run a scanner on them, as step 24 does. Check that
-   the mount is absent at run time too, as step 25 does.
+    <details><summary>Show answer</summary>
+
+    It is not proof. `docker history` lists the build commands, and
+    BuildKit does not even record the `--mount` flag (step 23). A `RUN` that
+    copied the mounted secret into a file would leave a layer that holds the
+    value without showing it in the command text. The lab did not run that
+    case, so this is reasoning, not evidence. Unpack every layer and
+    search the files, and run a scanner on them, as step 24 does. Check that
+    the mount is absent at run time too, as step 25 does.
+
+    </details>
 
 6. A teammate says `kubectl describe` is safe because Secrets are base64. Is
    it?
 
-   **Answer.** No, and it depends on how the value got into the Pod. A literal
-   in `env` or `args` prints in full under `describe` (step 40), so it is
-   not about base64 at all. A `secretKeyRef` prints only the Secret's name and
-   key, and `describe secret` prints only a length (step 41). Base64 is an
-   encoding, not encryption (see
-   [Part 03 ch.02](../03-config-and-storage/02-secrets.md)), so whoever can
-   read the Secret can read the value.
+    <details><summary>Show answer</summary>
+
+    No, and it depends on how the value got into the Pod. A literal
+    in `env` or `args` prints in full under `describe` (step 40), so it is
+    not about base64 at all. A `secretKeyRef` prints only the Secret's name and
+    key, and `describe secret` prints only a length (step 41). Base64 is an
+    encoding, not encryption (see
+    [Part 03 ch.02](../03-config-and-storage/02-secrets.md)), so whoever can
+    read the Secret can read the value.
+
+    </details>
 
 7. Choose between an environment variable, a file and Reloader for a database
    password that changes every 30 minutes.
 
-   **Answer.** A file that the app re-reads. An environment variable never
-   changes until the container restarts (step 37). Reloader would roll the
-   Deployment every 30 minutes, which is the mix that 15.05 warns against.
+    <details><summary>Show answer</summary>
+
+    A file that the app re-reads. An environment variable never
+    changes until the container restarts (step 37). Reloader would roll the
+    Deployment every 30 minutes, which is the mix that 15.05 warns against.
+
+    </details>
 
 8. **Security.** The token's Secret was deleted, and the token still worked
    for a few seconds. How do you prove it is revoked?
 
-   **Answer.** Poll the credential until it is refused, and record the first
-   refusal. Step 32 did this: the token was refused on the 11th attempt, one
-   second apart. A single check just after the delete would have passed a
-   token that still worked.
+    <details><summary>Show answer</summary>
+
+    Poll the credential until it is refused, and record the first
+    refusal. Step 32 did this: the token was refused on the 11th attempt, one
+    second apart. A single check just after the delete would have passed a
+    token that still worked.
+
+    </details>
 
 9. Where do you look to decide whether a leaked AWS key was used, and how far
    back?
 
-   **Answer.** In the provider's audit log. For AWS, `get-access-key-last-used`
-   gives the last use, and CloudTrail `lookup-events` by access key finds the
-   events. Event history covers the last 90 days of management events, so
-   older use needs a trail that was stored for longer. The lab cannot show
-   this: it has no cloud account, and its kind cluster has no API audit
-   policy.
+    <details><summary>Show answer</summary>
+
+    In the provider's audit log. For AWS, `get-access-key-last-used`
+    gives the last use, and CloudTrail `lookup-events` by access key finds the
+    events. Event history covers the last 90 days of management events, so
+    older use needs a trail that was stored for longer. The lab cannot show
+    this: it has no cloud account, and its kind cluster has no API audit
+    policy.
+
+    </details>
 
 10. Why can the lab not show push protection, and what did it show instead?
 
-    **Answer.** Push protection needs a GitHub repository with GitHub Secret
+    <details><summary>Show answer</summary>
+
+    Push protection needs a GitHub repository with GitHub Secret
     Protection enabled, or a public repository, and a real secret pattern to
     trigger it. Pushing a secret-shaped string to a repository you do not
     control is not done here. The lab ran a local pre-receive hook, which
     refuses the push before the ref moves (step 16). It is the same mechanism
     and none of GitHub's partner patterns, bypass reasons or alerts.
+
+    </details>
 
 ## Further reading
 

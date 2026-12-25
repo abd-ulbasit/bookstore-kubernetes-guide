@@ -1701,25 +1701,55 @@ Checklist:
 
 1. The stale-cache test passes with the version check and fails without it.
    Why does a passing test not prove that other replicas are correct?
-   *Answer:* The version check runs inside one process. Other replicas keep
-   their own entries until the TTL runs out.
+
+    <details><summary>Show answer</summary>
+
+    The version check runs inside one process. Other replicas keep
+    their own entries until the TTL runs out.
+
+    </details>
+
 2. A pooled connection ran `set_config('<setting>', 'tenant-a', false)` in one
    request. The next request on that connection sets no tenant and reads rows.
    What does it see, and which test breaks for this?
-   *Answer:* It sees tenant-a's rows, because a session-scoped setting
-   outlives the transaction. The `session-tenant` break fails
-   `TestTenantDoesNotOutliveTheTransaction`.
+
+    <details><summary>Show answer</summary>
+
+    It sees tenant-a's rows, because a session-scoped setting
+    outlives the transaction. The `session-tenant` break fails
+    `TestTenantDoesNotOutliveTheTransaction`.
+
+    </details>
+
 3. The app role owns the table, and no `FORCE` is set. Does row security apply
    to its queries?
-   *Answer:* No. The owner skips row security unless the table has `FORCE ROW
-   LEVEL SECURITY`.
+
+    <details><summary>Show answer</summary>
+
+    No. The owner skips row security unless the table has `FORCE ROW
+    LEVEL SECURITY`.
+
+    </details>
+
 4. Why does the audit count a request with two answers as a violation, when
    each answer on its own looks valid?
-   *Answer:* The client wanted one order and was told two different ids, so
-   the purchase was made twice.
+
+    <details><summary>Show answer</summary>
+
+    The client wanted one order and was told two different ids, so
+    the purchase was made twice.
+
+    </details>
+
 5. A key is stored, but in a second transaction after the order. Which crash
-   breaks it? *Answer:* One between the two commits. The order is durable, the
-   key is not, and the retry orders again.
+   breaks it?
+
+    <details><summary>Show answer</summary>
+
+    One between the two commits. The order is durable, the
+    key is not, and the retry orders again.
+
+    </details>
 
 ## Further reading
 

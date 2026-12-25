@@ -1746,81 +1746,109 @@ variable, which the PyTorch pages name differently (see
 
 ## Test your understanding
 
+<a id="answers"></a>
+
 1. **Security.** Why does the lab run `tc` from inside the kind node container
    rather than from a Pod, and what does `docker exec` into a node imply?
 
+    <details><summary>Show answer</summary>
+
+    The qdisc must sit on the host-side end of the veth pair, in the node
+    container's network namespace, and attaching it takes `NET_ADMIN`. The
+    lab's Pods drop every capability (step 11 printed `capabilities added:`
+    with nothing after it). `docker exec` into a node means the caller can
+    reach the Docker daemon, which is root on the machine: acceptable on a
+    disposable lab cluster and never on a shared node. In production,
+    node-level changes go through whoever may debug nodes ([19.03][c1903]).
+
+    </details>
+
 2. **Step time.** Why does every rank show the same step time in this lab, and
    what does that mean for the alerts you write?
+
+    <details><summary>Show answer</summary>
+
+    The all-reduce is a barrier. Every rank's step ends when the last rank's
+    gradients arrive, so a per-rank step time alert compares equal numbers and
+    says nothing about which rank is slow. Alert on the phase split and on
+    compute and data seconds per step.
+
+    </details>
 
 3. **Slow node or slow network.** A job's phase shares show the compute share
    rising on one rank while the communicate share rises on the others. Is
    that a slow node or a slow network? What would the shares look like for
    the other case?
 
+    <details><summary>Show answer</summary>
+
+    A slow node shows its own compute rising, and the other ranks show their
+    communicate share rising while they wait for it. A slow network leaves
+    compute flat and equal on every rank and raises the communicate share on
+    all of them. Check which rank's compute moved before you decide, and check
+    the data phase too: a slow loader on one rank also makes the others wait,
+    and `TrainInputStraggler` names it.
+
+    </details>
+
 4. **SIGSTOP on PID 1.** Why does the lab keep a shell as PID 1 and run the
    worker as its child? What does a hang look like in `kubectl get pods`, and
    in the metrics if the process stayed alive?
 
+    <details><summary>Show answer</summary>
+
+    The kernel ignores SIGSTOP sent to PID 1 from inside its own PID
+    namespace. With a shell as PID 1 and the worker as its child, the signal
+    reaches the worker. A hang looks like `Running` with no exit code, which
+    is what rank 1 showed in step 15, and the other ranks stay `Running` until
+    the gloo timeout turns them to `Failed`. `kubectl get pods` cannot show the
+    hang itself. If the process stayed alive, `up` would stay 1 and every
+    counter would be flat. `TrainRankScrapeFailing` and `TrainRankMissing`
+    stay quiet, so no alert names a rank. `TrainNoProgress` is the one that
+    says the job is hung, and it names the job; `TrainGoodputLow` and
+    `TrainCheckpointStale` follow it.
+
+    </details>
+
 5. **Utilisation.** A GPU reads 92 percent utilisation for an hour. What can
    it still waste, and which fields would tell you?
+
+    <details><summary>Show answer</summary>
+
+    Utilisation counts the time at least one kernel was running, not how many
+    SMs were busy, so a GPU at 92 percent can use a small part of itself (an
+    inference, not run here). The profiling fields (SM, occupancy, tensor
+    pipe, DRAM) say how much of the hardware was used, and the phase split says
+    where the step time went.
+
+    </details>
 
 6. **The idle rule.** Why does the idle-GPU rule join kube-state-metrics
    series, when the GPU series already exist?
 
+    <details><summary>Show answer</summary>
+
+    The DCGM series identify the GPU, not the Pod that asked for it, and a GPU
+    that no Pod holds is capacity, not a waste. The request series keeps only
+    GPUs held by a Pod that asked for one, and names that Pod. After the Pod was
+    deleted in step 13 the alert cleared within seconds while the stub still
+    reported 0.01.
+
+    </details>
+
 7. **A missing job.** Every rank of a job is deleted. Which of
    `TrainRankMissing`, `TrainNoProgress` and `TrainJobGone` fires, and why?
 
-### Answers
+    <details><summary>Show answer</summary>
 
-1. The qdisc must sit on the host-side end of the veth pair, in the node
-   container's network namespace, and attaching it takes `NET_ADMIN`. The
-   lab's Pods drop every capability (step 11 printed `capabilities added:`
-   with nothing after it). `docker exec` into a node means the caller can
-   reach the Docker daemon, which is root on the machine: acceptable on a
-   disposable lab cluster and never on a shared node. In production,
-   node-level changes go through whoever may debug nodes ([19.03][c1903]).
+    Only `TrainJobGone`. `TrainRankMissing` counts the ranks that report and
+    compares the count with the world size, but with no rank reporting there is
+    no count, so it returns nothing. `TrainNoProgress` takes a rate over series
+    that no longer exist, so it returns nothing too. `TrainJobGone` keeps the
+    world size of the last 10 minutes `unless` a step counter exists. Step 15
+    ends this way.
 
-2. The all-reduce is a barrier. Every rank's step ends when the last rank's
-   gradients arrive, so a per-rank step time alert compares equal numbers and
-   says nothing about which rank is slow. Alert on the phase split and on
-   compute and data seconds per step.
-
-3. A slow node shows its own compute rising, and the other ranks show their
-   communicate share rising while they wait for it. A slow network leaves
-   compute flat and equal on every rank and raises the communicate share on
-   all of them. Check which rank's compute moved before you decide, and check
-   the data phase too: a slow loader on one rank also makes the others wait,
-   and `TrainInputStraggler` names it.
-
-4. The kernel ignores SIGSTOP sent to PID 1 from inside its own PID
-   namespace. With a shell as PID 1 and the worker as its child, the signal
-   reaches the worker. A hang looks like `Running` with no exit code, which
-   is what rank 1 showed in step 15, and the other ranks stay `Running` until
-   the gloo timeout turns them to `Failed`. `kubectl get pods` cannot show the
-   hang itself. If the process stayed alive, `up` would stay 1 and every
-   counter would be flat. `TrainRankScrapeFailing` and `TrainRankMissing`
-   stay quiet, so no alert names a rank. `TrainNoProgress` is the one that
-   says the job is hung, and it names the job; `TrainGoodputLow` and
-   `TrainCheckpointStale` follow it.
-
-5. Utilisation counts the time at least one kernel was running, not how many
-   SMs were busy, so a GPU at 92 percent can use a small part of itself (an
-   inference, not run here). The profiling fields (SM, occupancy, tensor
-   pipe, DRAM) say how much of the hardware was used, and the phase split says
-   where the step time went.
-
-6. The DCGM series identify the GPU, not the Pod that asked for it, and a GPU
-   that no Pod holds is capacity, not a waste. The request series keeps only
-   GPUs held by a Pod that asked for one, and names that Pod. After the Pod was
-   deleted in step 13 the alert cleared within seconds while the stub still
-   reported 0.01.
-
-7. Only `TrainJobGone`. `TrainRankMissing` counts the ranks that report and
-   compares the count with the world size, but with no rank reporting there is
-   no count, so it returns nothing. `TrainNoProgress` takes a rate over series
-   that no longer exist, so it returns nothing too. `TrainJobGone` keeps the
-   world size of the last 10 minutes `unless` a step counter exists. Step 15
-   ends this way.
+    </details>
 
 ## Further reading
 
