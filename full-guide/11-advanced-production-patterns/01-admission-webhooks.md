@@ -360,11 +360,12 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ```
 
-Save that as `cert-manager-namespace.yaml`, then install the pinned chart. The
-chart installs cluster-scoped CRDs and webhooks, so run this only on a cluster
-you own.
+Save that as `cert-manager-namespace.yaml`, create the cluster, then install
+the pinned chart. The chart installs cluster-scoped CRDs and webhooks, so run
+this only on a cluster you own.
 
 ```sh
+kind create cluster --name bookstore
 CERT_MANAGER_CHART_VERSION=v1.21.3        # jetstack/cert-manager chart (pin)
 kubectl apply -f cert-manager-namespace.yaml
 helm repo add jetstack https://charts.jetstack.io
@@ -403,14 +404,12 @@ restricted-compliant: `runAsNonRoot`, UID 65532, `drop: ["ALL"]`, seccomp
 [ch.02](02-operator-development.md) covers the operator side in depth):
 
 ```sh
-# fresh cluster + the operator image loaded (the four app images aren't needed
-# for THIS chapter — the webhook acts on ANY Pod):
-kind create cluster --name bookstore
+# The cluster and cert-manager are there since step 2. Load the operator image
+# (the four app images are not needed here: the webhook acts on any Pod).
 cd examples/bookstore/operator
 docker build -t bookstore/operator:dev .
 cd ../../..
 kind load docker-image bookstore/operator:dev --name bookstore
-# (cert-manager installed in step 2)
 
 kubectl apply -f examples/bookstore/raw-manifests/00-namespace.yaml   # the PSA-restricted bookstore ns
 kubectl apply -k examples/bookstore/operator/config/default
@@ -735,6 +734,15 @@ first.
 kubectl apply -f examples/bookstore/operator/config/webhook/manifests.yaml
 ```
 
+Then end the outage, and delete the two probes:
+
+```sh
+kubectl -n bookstore-operator-system scale deploy/bookstore-operator-controller-manager --replicas=1
+kubectl -n bookstore-operator-system rollout status deploy/bookstore-operator-controller-manager
+kubectl delete -f probe.yaml
+sed 's/namespace: bookstore$/namespace: bookstore-operator-system/' probe.yaml | kubectl delete -f -
+```
+
 ### Who may call the webhook
 
 The webhook Service accepts a connection from anything that can reach it. The
@@ -772,9 +780,9 @@ spec:
 
 The first rule's address is the one the lab saw for a host-network process on
 the control-plane node calling the webhook Service. The apiserver also runs on
-that node in the host network, so its calls should take the same path, but the
-lab did not call the webhook from the apiserver itself. Check that on your
-cluster before you rely on the rule. The rule admits every host-network process
+that node in the host network, so its calls should take the same path. The
+lab's own run did not call the webhook from the apiserver, so check that on your
+cluster before you rely on the rule: the end of this section says how. The rule admits every host-network process
 on that node, not the apiserver alone. The second rule is needed because the
 kubelet probes the Pod directly, not through the Service, so a rule limited to
 9443 would fail the probes. Other clusters have other node addresses. A CNI
@@ -797,17 +805,8 @@ kubectl run host-client -n webhook-test --image="$CURL" \
 kubectl wait pod/client pod/host-client -n webhook-test --for=condition=Ready --timeout=120s
 ```
 
-Send the three requests, then apply the policy and send them again. Save the
-policy above as `webhook-netpol.yaml`. The `sed` puts your node's address into
-it:
-
-```sh
-NODE_IP=$(kubectl get nodes -l node-role.kubernetes.io/control-plane \
-  -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
-sed "s#172.18.0.2/32#$NODE_IP/32#" webhook-netpol.yaml | kubectl apply -f -
-```
-
-The three requests:
+Send three requests: two to the webhook port, one from each client, and one to
+the health port:
 
 ```sh
 CIP=$(kubectl get service bookstore-operator-webhook-service -n bookstore-operator-system -o jsonpath='{.spec.clusterIP}')
@@ -817,7 +816,17 @@ kubectl exec -n webhook-test host-client -- curl -s -o /dev/null -w '%{http_code
 kubectl exec -n webhook-test client -- curl -s -o /dev/null -w '%{http_code}\n' -m 3 http://$SRV:8081/healthz
 ```
 
-Before the policy, the client Pod got a response:
+Save the policy above as `webhook-netpol.yaml` and apply it. The `sed` puts your
+node's address into it. Then send the three requests again:
+
+```sh
+NODE_IP=$(kubectl get nodes -l node-role.kubernetes.io/control-plane \
+  -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+sed "s#172.18.0.2/32#$NODE_IP/32#" webhook-netpol.yaml | kubectl apply -f -
+```
+
+The blocks below are the lab's, with the stand-in server. Before the policy, the
+client Pod got a response:
 
 <!-- gate: output -->
 
@@ -845,7 +854,7 @@ the admitted address:
 
 The health port was not dropped. In the lab nothing listened on it, so the
 client got a refusal. A refusal means the packet reached the Pod, so the policy
-let it through. On your cluster the operator answers on that port instead:
+let it through:
 
 <!-- gate: output -->
 
@@ -853,6 +862,13 @@ let it through. On your cluster the operator answers on that port instead:
 000
 command terminated with exit code 7
 ```
+
+On your cluster the operator's own Pod answers, so expect other numbers: `400`
+where the lab shows `404`, because the operator serves TLS on that port and the
+request is plain HTTP, and `200` from the health port, with and without the
+policy. A later run of these commands on a GitHub runner gave exactly that. It
+also applied `probe.yaml` while the policy was in place, and the Pod got its
+`managed-by` label, so the apiserver's own calls pass the first rule there.
 
 ### Who may change the configuration
 
