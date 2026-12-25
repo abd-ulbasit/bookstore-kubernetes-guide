@@ -24,6 +24,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'full-guide/examples/labs/**'
+      - 'full-guide/00-foundations/**'
       - 'full-guide/01-core-workloads/**'
       - 'full-guide/02-networking/**'
       - 'full-guide/03-config-and-storage/**'

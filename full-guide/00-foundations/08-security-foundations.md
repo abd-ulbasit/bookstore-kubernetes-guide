@@ -336,6 +336,11 @@ admission controller refusing a Pod that drops one guard, and then admits the
 baseline Pod. Run it from the repository root (`full-guide/`) against the
 cluster from 00.07. Check the context before any mutating command.
 
+**Start here directly.** From the repository root, `make lab-start CH=00.08`
+brings a local kind cluster to step 1, with the catalog image that step 5
+needs loaded ([how it works](../examples/labs/README.md)). It makes the
+cluster if you deleted it at the end of 00.07.
+
 ### 1. Confirm the context
 
 ```sh
@@ -440,6 +445,10 @@ checked by admission. The static gate checks `readOnlyRootFilesystem`, and the
 rest are set by the manifest and checked by review, as the table above says.
 
 ### 6. Clean up
+
+**Check your work.** Before you delete the namespace, run
+`make lab-check CH=00.08` from the repository root. It tells you which points
+of this lab are done and which are not yet.
 
 Deleting the namespace removes the Pod and the ServiceAccount with it.
 
