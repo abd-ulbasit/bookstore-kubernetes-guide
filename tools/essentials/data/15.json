@@ -1,0 +1,323 @@
+{
+ "15-day-to-day-production-ops/01-pr-to-production-lifecycle.md": {
+  "fold": [
+   {
+    "id": "1-walk-the-loop-without-changing-anything-the-read-only-trace",
+    "why": "reference trace, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "the-eight-stages-mapped-to-chapters-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "15-day-to-day-production-ops/02-application-cicd-pipelines.md": {
+  "fold": [
+   {
+    "id": "2-the-orders-and-payments-worker-workflows-what-differs",
+    "why": "second application of the workflow"
+   },
+   {
+    "id": "4-a-composite-action-for-the-steps-the-go-services-share",
+    "why": "extended: shared composite action"
+   },
+   {
+    "id": "5-concurrency-groups-and-debug-logging",
+    "why": "extended: concurrency and debug logs"
+   },
+   {
+    "id": "6-release-notes-and-a-version-tag-tied-to-the-digest",
+    "why": "extended: release tagging"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "branch-environment-mapping-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "15-day-to-day-production-ops/03-image-signing-and-provenance.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "the-audit-enforce-migration-ladder-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Verify, install and migrate are one chain."
+ },
+ "15-day-to-day-production-ops/04-multi-environment-promotion.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Short lab chain."
+ },
+ "15-day-to-day-production-ops/05-production-secrets-vault-eso.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-b-token-lease-lifecycle-and-the-rotation-primitives-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Bootstrap to revocation is one chain."
+ },
+ "15-day-to-day-production-ops/06-progressive-delivery-in-production.md": {
+  "fold": [
+   {
+    "id": "5-blue-green-for-a-schema-coupled-release-and-the-database-beneath-it",
+    "why": "second release strategy, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-b-canary-by-percentage-vs-canary-by-cohort-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "15-day-to-day-production-ops/07-rollback-playbook.md": {
+  "fold": [
+   {
+    "id": "5g-a-constant-default-is-metadata-a-volatile-default-is-not",
+    "why": "extended measurement"
+   },
+   {
+    "id": "5i-not-null-without-a-scan",
+    "why": "extended: NOT NULL technique"
+   },
+   {
+    "id": "5j-migrations-as-a-job-before-the-rollout",
+    "why": "extended: migration Job"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "diagram-b-the-three-layers-and-their-tools-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Above target: the migration lab is the chapter's captured result; locks, concurrent index and backfill stay."
+ },
+ "15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md": {
+  "fold": [
+   {
+    "id": "6-exercise-ab-the-recommendations-model",
+    "why": "second use of the same flags"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-b-when-which-flag-use-case-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Lab not run; kept as the reference path."
+ },
+ "15-day-to-day-production-ops/09-hotfix-workflow-and-breakglass.md": {
+  "fold": [
+   {
+    "id": "diagram-b-the-hotfix-ci-fast-path-vs-normal-flow-ascii",
+    "why": "third diagram"
+   },
+   {
+    "id": "8e-the-certificate-form",
+    "why": "second credential form"
+   },
+   {
+    "id": "8f-where-the-use-shows-up",
+    "why": "audit log inspection"
+   },
+   {
+    "id": "8g-remove-a-binding-while-the-credential-lives",
+    "why": "edge case, needs 8e"
+   },
+   {
+    "id": "8h-expiry-proved",
+    "why": "needs the certificate from 8e"
+   },
+   {
+    "id": "8i-what-the-log-holds-for-failures",
+    "why": "host log inspection"
+   },
+   {
+    "id": "8j-the-sweep-and-the-query-again",
+    "why": "sweep; teardown 8k is kept"
+   },
+   {
+    "id": "cited-not-run-steps-8a-to-8k",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Slightly above target: hotfix steps and the token grant stay."
+ },
+ "15-day-to-day-production-ops/10-incident-response-and-on-call.md": {
+  "fold": [
+   {
+    "id": "5-wire-up-the-incident-channel-automation",
+    "why": "automation not built here"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-c-the-routing-tree-inside-alertmanager-mermaid",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Short lab; security incidents and isolation stay."
+ },
+ "15-day-to-day-production-ops/11-day-to-day-production-ops.md": {
+  "fold": [
+   {
+    "id": "why-a-receiver-and-not-argo-events",
+    "why": "design rationale"
+   },
+   {
+    "id": "6i-a-destructive-runbook-waits-for-a-human",
+    "why": "extended guard rail: approval"
+   },
+   {
+    "id": "6k-the-audit-record-cannot-be-edited",
+    "why": "edge case: immutable record"
+   },
+   {
+    "id": "6l-toil-counted-from-the-record",
+    "why": "extended measurement"
+   },
+   {
+    "id": "6m-the-rbac-an-ai-triage-agent-would-get",
+    "why": "second identity, no model run"
+   },
+   {
+    "id": "6n-the-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "cited-not-run-steps-6a-to-6o",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-c-the-4060-toil-vs-feature-balance-mermaid",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Above target: the remediation lab is the only run part, and 6a to 6h is one chain."
+ },
+ "15-day-to-day-production-ops/12-capstone-first-90-days.md": {
+  "fold": [
+   {
+    "id": "day-7-trace-one-production-pr-end-to-end-through-the-cicd-pipeline",
+    "why": "repeats the 15.01 trace"
+   },
+   {
+    "id": "day-70-75-lead-a-chaos-game-day-on-staging",
+    "why": "chaos plan, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "what-we-did-not-build",
+    "why": "deferred scope"
+   },
+   {
+    "id": "closing-the-day-to-day-ops-thread",
+    "why": "recap of Part 15"
+   },
+   {
+    "id": "diagram-b-day-bucket-deliverable-chapter-verification-proof-ascii",
+    "why": "table repeated in the 90-day plan"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "A plan, not a lab chain."
+ }
+}

@@ -1,0 +1,163 @@
+{
+ "00-foundations/01-why-kubernetes.md": {
+  "fold": [
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "short chapter, only further reading folded"
+ },
+ "00-foundations/02-containers-and-images.md": {
+  "fold": [
+   {
+    "id": "lint-the-dockerfile-first",
+    "why": "extra check, not needed to build"
+   },
+   {
+    "id": "what-a-dockerignore-keeps-out-of-the-image",
+    "why": "starts the extended image-hygiene chain"
+   },
+   {
+    "id": "copy-or-add",
+    "why": "instruction edge cases, long lab"
+   },
+   {
+    "id": "check-the-image-before-it-ships",
+    "why": "history and scan checks, extended lab"
+   },
+   {
+    "id": "a-deleted-file-is-still-in-the-image",
+    "why": "needs folded chain files; layer edge case"
+   },
+   {
+    "id": "the-same-service-built-naively",
+    "why": "long comparison measurement"
+   },
+   {
+    "id": "glibc-musl-and-static-binaries",
+    "why": "C library edge cases"
+   },
+   {
+    "id": "a-base-image-policy",
+    "why": "policy depth; cleans up folded chain"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "not run in lab"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "hygiene steps share a work dir made in the .dockerignore step, so the whole chain folds together with its cleanup"
+ },
+ "00-foundations/03-architecture-overview.md": {
+  "fold": [
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "short chapter"
+ },
+ "00-foundations/04-control-plane-deep-dive.md": {
+  "fold": [
+   {
+    "id": "list-and-watch-on-the-wire",
+    "why": "deep wire-level lab in own namespace"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "restates internals covered per component"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ },
+ "00-foundations/05-node-components.md": {
+  "fold": [
+   {
+    "id": "the-read-only-port-is-closed",
+    "why": "second kubelet port check"
+   },
+   {
+    "id": "the-runtime-socket-and-the-versions-behind-it",
+    "why": "host-level inspection"
+   },
+   {
+    "id": "which-sandbox-a-container-belongs-to",
+    "why": "host-level crictl inspection"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "mostly core concepts; little is deep, so most is kept"
+ },
+ "00-foundations/06-declarative-api-model.md": {
+  "fold": [
+   {
+    "id": "server-side-apply-run",
+    "why": "long field-ownership lab, own namespace"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ },
+ "00-foundations/07-local-cluster-setup.md": {
+  "fold": [
+   {
+    "id": "8-prove-a-networkpolicy-is-enforced",
+    "why": "self-cleaning proof; 02.06 teaches policies"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "setup chapter: every other step is needed by later chapters"
+ },
+ "00-foundations/08-security-foundations.md": {
+  "fold": [
+   {
+    "id": "the-kubernetes-threat-matrix-as-a-map-of-attacker-goals",
+    "why": "second threat framework after STRIDE"
+   },
+   {
+    "id": "how-the-guide-marks-insecure-examples-and-registers-exceptions",
+    "why": "repo authoring conventions"
+   },
+   {
+    "id": "the-principles-against-the-devsecops-manifesto",
+    "why": "side mapping to a manifesto"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ }
+}

@@ -1,0 +1,302 @@
+{
+ "05-security/00-the-attackers-view.md": {
+  "fold": [
+   {
+    "id": "reading-the-bookstores-threat-model-against-this-lab",
+    "why": "secondary cross-reference"
+   },
+   {
+    "id": "the-metadata-address-on-kind",
+    "why": "cloud probe, nothing to show on kind"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Lab is one attack, harden, re-attack chain; keeps more than the aim."
+ },
+ "05-security/01-authn-authz-rbac.md": {
+  "fold": [
+   {
+    "id": "path-b-escalate-lets-an-identity-grant-itself-rules",
+    "why": "further escalation path"
+   },
+   {
+    "id": "path-c-bind-lets-an-identity-bind-a-role-it-does-not-hold",
+    "why": "further escalation path"
+   },
+   {
+    "id": "path-d-impersonate-runs-a-request-as-another-identity",
+    "why": "further escalation path"
+   },
+   {
+    "id": "path-e-nodesproxy-reaches-the-kubelet",
+    "why": "further escalation path"
+   },
+   {
+    "id": "lab-who-is-asking-anonymous-requests-and-workload-certificates",
+    "why": "second lab, separate script"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Path G stays: it ends with the lab teardown."
+ },
+ "05-security/02-pod-security.md": {
+  "fold": [
+   {
+    "id": "user-namespaces",
+    "why": "observed failure, edge feature"
+   },
+   {
+    "id": "baseline-and-restricted-one-namespace-each",
+    "why": "extra comparison, self-contained"
+   },
+   {
+    "id": "migrating-a-namespace-to-restricted",
+    "why": "separate later run, own cluster"
+   },
+   {
+    "id": "a-cluster-wide-default-and-an-exemption",
+    "why": "separate cluster"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "The escape manifests are reused by later steps, so all attacks stay."
+ },
+ "05-security/03-supply-chain.md": {
+  "fold": [
+   {
+    "id": "dependency-attacks-this-chapter-does-not-teach",
+    "why": "not taught here"
+   },
+   {
+    "id": "ai-assisted-code-that-names-packages-that-do-not-exist",
+    "why": "side topic"
+   },
+   {
+    "id": "the-trust-chain-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "step-7b-a-not_affected-statement-backed-by-a-call-path-check",
+    "why": "second VEX example"
+   },
+   {
+    "id": "steps-11-and-12-a-pod-that-names-a-tag-and-a-pod-pinned-by-digest",
+    "why": "did not run in this revision"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "The lab is one script; folds explain extra or unrun steps."
+ },
+ "05-security/04-secrets-and-cluster-hardening.md": {
+  "fold": [
+   {
+    "id": "envelope-encryption-of-a-secret-mermaid",
+    "why": "KMS picture, not run"
+   },
+   {
+    "id": "8b-prevent-plain-text-retrieval-remove-identity",
+    "why": "extra hardening edge case"
+   },
+   {
+    "id": "10-where-an-emptydir-lives-on-the-node",
+    "why": "host-level inspection"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab history"
+   },
+   {
+    "id": "kms-v2-the-wiring-the-rotation-and-the-failure-mode-cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "05-security/05-kernel-isolation.md": {
+  "fold": [
+   {
+    "id": "apparmor-a-profile-no-node-here-can-load-and-what-the-node-does-instead",
+    "why": "profile cannot load on this lab"
+   },
+   {
+    "id": "selinux-cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "gvisor-a-sandboxed-runtime-through-a-runtimeclass",
+    "why": "second isolation method, host changes"
+   },
+   {
+    "id": "security-profiles-operator-cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Clean up stays for the namespaces; its gVisor lines then do not apply."
+ },
+ "05-security/06-control-plane-and-node-hardening.md": {
+  "fold": [
+   {
+    "id": "5-the-kubectl-binary-by-checksum-and-by-signature",
+    "why": "side check of workstation binary"
+   },
+   {
+    "id": "6-human-login-through-an-identity-provider",
+    "why": "second environment: OIDC cluster"
+   },
+   {
+    "id": "7-what-the-lab-did-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "05-security/07-admission-control-and-policy-as-code.md": {
+  "fold": [
+   {
+    "id": "an-allow-list-of-registries",
+    "why": "separate recording, second rule"
+   },
+   {
+    "id": "mutate-and-generate",
+    "why": "further Kyverno rule kinds"
+   },
+   {
+    "id": "when-the-engine-is-down-break-glass",
+    "why": "long edge case, needs allow-list"
+   },
+   {
+    "id": "what-ci-runs-and-what-it-does-not",
+    "why": "pipeline detail"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Removing an engine stays as clean-up of the kept Kyverno install. verifyImages is kept for the self-test; Gatekeeper is kept because the kept 'Removing an engine' uninstalls it."
+ },
+ "05-security/08-audit-detection-and-incident-response.md": {
+  "fold": [
+   {
+    "id": "continuous-scanning-trivy-operator",
+    "why": "third tool, self-contained"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Audit, attack, respond and Falco are the core; keeps more than the aim."
+ },
+ "05-security/09-running-security-on-a-platform-team.md": {
+  "fold": [
+   {
+    "id": "dependency-track-fed-by-the-sboms",
+    "why": "extra tool, not run"
+   },
+   {
+    "id": "part-1b-the-repositorys-own-expiry-stage",
+    "why": "second showing of expiry"
+   },
+   {
+    "id": "control-mapping",
+    "why": "reference mapping"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "05-security/10-capstone-attack-and-harden-the-bookstore.md": {
+  "fold": [
+   {
+    "id": "what-a-kind-node-can-and-cannot-show",
+    "why": "lab limits"
+   },
+   {
+    "id": "step-7-the-secret-at-rest-in-the-node",
+    "why": "host-level inspection"
+   },
+   {
+    "id": "step-10-kube-bench-pinned-to-cis-112-on-the-control-plane-and-the-node",
+    "why": "separate benchmark run (05.06)"
+   },
+   {
+    "id": "evidence-pack",
+    "why": "index of transcript"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Capstone is one chain; keeps more than the aim."
+ }
+}

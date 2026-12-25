@@ -1,0 +1,126 @@
+{
+ "04-scheduling/01-scheduler-and-nodes.md": {
+  "fold": [
+   {
+    "id": "filter-score-funnel-and-capacity-vs-allocatable-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "4-the-other-common-pending-an-unbound-pvc",
+    "why": "read-only second kind of Pending"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Steps 5 and 6 are one chain; keeps more than the aim."
+ },
+ "04-scheduling/02-affinity-taints-topology.md": {
+  "fold": [
+   {
+    "id": "taint-toleration-match-table-effects-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "6-watch-ignoredduringexecution-actually-mean-what-it-says",
+    "why": "edge case, restores its own change"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Steps 1 to 5 build the Bookstore layout; keeps more than the aim."
+ },
+ "04-scheduling/03-priority-and-preemption.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Steps 3, 5 and 6 are one chain; keeps more than the aim."
+ },
+ "04-scheduling/04-scheduler-configuration-and-scale-testing.md": {
+  "fold": [
+   {
+    "id": "6-preemption-and-its-metrics",
+    "why": "second showing of preemption (04.03)"
+   },
+   {
+    "id": "7-gpu-capacity-on-fake-nodes",
+    "why": "second use of fake nodes"
+   },
+   {
+    "id": "8-3000-pods-on-200-fake-nodes",
+    "why": "long measurement"
+   },
+   {
+    "id": "9-the-schedulers-client-rate-limit",
+    "why": "tuning measurement, builds on step 8"
+   },
+   {
+    "id": "11-what-part-a-cost",
+    "why": "footprint"
+   },
+   {
+    "id": "hands-on-karpenters-kwok-provider",
+    "why": "second environment: Karpenter"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "04-scheduling/05-a-scheduler-plugin-in-go-and-native-gangs.md": {
+  "fold": [
+   {
+    "id": "the-module-and-what-importing-k8siokubernetes-costs",
+    "why": "build internals"
+   },
+   {
+    "id": "testing-it",
+    "why": "unit test detail"
+   },
+   {
+    "id": "compare-the-role-with-kube-schedulers",
+    "why": "deeper RBAC comparison"
+   },
+   {
+    "id": "7-two-schedulers-one-pool",
+    "why": "edge case race"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise beyond self-test"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "One long chain (plugin, then gangs); keeps far more than the aim."
+ }
+}

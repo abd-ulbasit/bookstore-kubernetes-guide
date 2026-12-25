@@ -1,0 +1,349 @@
+{
+ "06-production-readiness/01-observability-metrics.md": {
+  "fold": [
+   {
+    "id": "7-send-the-samples-to-a-backend-that-wants-a-password",
+    "why": "separate remote-write lab"
+   },
+   {
+    "id": "8-measure-what-you-send-series-samples-per-second-bytes-wal",
+    "why": "long measurement"
+   },
+   {
+    "id": "9-price-the-same-numbers-in-four-billing-units",
+    "why": "vendor pricing"
+   },
+   {
+    "id": "10-send-less-write_relabel_configs",
+    "why": "part of remote-write lab"
+   },
+   {
+    "id": "11-deliberate-the-receivers-password-changes-under-you",
+    "why": "part of remote-write lab"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "06-production-readiness/02-logging.md": {
+  "fold": [
+   {
+    "id": "logging-architecture-options-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Short chain lab; step 7 holds the clean-up."
+ },
+ "06-production-readiness/03-tracing.md": {
+  "fold": [
+   {
+    "id": "profiling-pull",
+    "why": "profiles, scheduled collection"
+   },
+   {
+    "id": "profiling-query",
+    "why": "reading stored profiles"
+   },
+   {
+    "id": "profiling-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "collector-steps",
+    "why": "second cluster: two-tier Collector"
+   },
+   {
+    "id": "collector-tiers",
+    "why": "part of two-tier lab"
+   },
+   {
+    "id": "collector-manifests",
+    "why": "part of two-tier lab"
+   },
+   {
+    "id": "collector-split",
+    "why": "part of two-tier lab"
+   },
+   {
+    "id": "collector-traceid",
+    "why": "part of two-tier lab"
+   },
+   {
+    "id": "collector-derived",
+    "why": "part of two-tier lab"
+   },
+   {
+    "id": "collector-self",
+    "why": "part of two-tier lab"
+   },
+   {
+    "id": "collector-outage",
+    "why": "part of two-tier lab"
+   },
+   {
+    "id": "collector-cleanup",
+    "why": "clean-up of folded lab"
+   },
+   {
+    "id": "collector-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "timing",
+    "why": "separate timing lab"
+   },
+   {
+    "id": "timing-cluster",
+    "why": "part of timing lab"
+   },
+   {
+    "id": "timing-rig",
+    "why": "part of timing lab"
+   },
+   {
+    "id": "timing-curl",
+    "why": "part of timing lab"
+   },
+   {
+    "id": "timing-spans",
+    "why": "part of timing lab"
+   },
+   {
+    "id": "timing-ledger",
+    "why": "part of timing lab"
+   },
+   {
+    "id": "timing-reuse",
+    "why": "part of timing lab"
+   },
+   {
+    "id": "timing-cleanup",
+    "why": "clean-up of folded lab"
+   },
+   {
+    "id": "timing-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "06-production-readiness/04-autoscaling.md": {
+  "fold": [
+   {
+    "id": "keda-rabbitmq-queue-depth-scaledobject-managed-hpa-payments-worker-mermaid",
+    "why": "third diagram"
+   },
+   {
+    "id": "5-serve-a-prometheus-query-to-the-hpa",
+    "why": "second metric source, own namespaces"
+   },
+   {
+    "id": "6-kedas-prometheus-scaler",
+    "why": "second KEDA scaler"
+   },
+   {
+    "id": "7-hpa-behaviour-on-137-tolerance-windows-scale-to-zero",
+    "why": "edge behaviour"
+   },
+   {
+    "id": "8-in-place-pod-resize",
+    "why": "extended lab: resize"
+   },
+   {
+    "id": "9-vpa-applying-a-recommendation-in-place",
+    "why": "extended lab: VPA"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "06-production-readiness/05-reliability-and-disruptions.md": {
+  "fold": [
+   {
+    "id": "8-endpoint-propagation-timed",
+    "why": "timing measurement"
+   },
+   {
+    "id": "9-a-node-drain-under-the-same-traffic-and-the-drain-recipe",
+    "why": "second drain"
+   },
+   {
+    "id": "10-404-502-503-and-504-which-layer-answered",
+    "why": "troubleshooting edge cases"
+   },
+   {
+    "id": "11-rolling-out-when-there-is-no-spare-accelerator",
+    "why": "accelerator edge case"
+   },
+   {
+    "id": "12-a-budget-sized-by-quorum-on-three-etcd-members",
+    "why": "second application of PDBs"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "06-production-readiness/06-capacity-and-cost.md": {
+  "fold": [
+   {
+    "id": "reserve-it",
+    "why": "second cluster: headroom lab"
+   },
+   {
+    "id": "spend-it",
+    "why": "part of headroom lab"
+   },
+   {
+    "id": "measure-it",
+    "why": "part of headroom lab"
+   },
+   {
+    "id": "the-full-loop-with-the-cluster-autoscaler",
+    "why": "part of headroom lab"
+   },
+   {
+    "id": "raise-it-before-the-peak",
+    "why": "part of headroom lab"
+   },
+   {
+    "id": "traps",
+    "why": "edge cases"
+   },
+   {
+    "id": "tear-down",
+    "why": "clean-up of folded lab"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "7-load-the-knee-and-the-headroom-arithmetic",
+    "why": "separate load lab"
+   },
+   {
+    "id": "8-alert-before-a-volume-fills",
+    "why": "separate volume alert lab"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "06-production-readiness/07-slos-and-error-budgets.md": {
+  "fold": [
+   {
+    "id": "openslo-and-what-sloth-reads-of-it",
+    "why": "another spec format"
+   },
+   {
+    "id": "pyrra-and-when-to-pick-it",
+    "why": "another vendor tool"
+   },
+   {
+    "id": "alert-review",
+    "why": "long measurement"
+   },
+   {
+    "id": "part-4-the-burn-rate-pipeline-on-a-kind-cluster",
+    "why": "second environment: kind cluster"
+   },
+   {
+    "id": "cleanup",
+    "why": "clean-up of folded Part 4"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Parts 1 to 3 give the result without a cluster; theory is the bulk."
+ },
+ "06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md": {
+  "fold": [
+   {
+    "id": "what-the-mixin-leaves-out",
+    "why": "gap list"
+   },
+   {
+    "id": "platform-slos-for-the-control-plane",
+    "why": "second use of SLOs (06.07)"
+   },
+   {
+    "id": "beyond-one-prometheus",
+    "why": "scaling options, not run"
+   },
+   {
+    "id": "synthetic-and-network-observability",
+    "why": "extra signal source"
+   },
+   {
+    "id": "drill-2-a-crash-looping-pod",
+    "why": "further drill"
+   },
+   {
+    "id": "drill-3-a-volume-that-fills-up",
+    "why": "further drill"
+   },
+   {
+    "id": "step-12-a-probe-that-fails-for-a-broken-route",
+    "why": "folded probes topic"
+   },
+   {
+    "id": "step-13-the-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Stack steps 1 to 7 are one chain; keeps more than the aim."
+ }
+}

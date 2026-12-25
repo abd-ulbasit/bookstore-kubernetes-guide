@@ -1,0 +1,151 @@
+{
+ "01-core-workloads/01-pods.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "baseline and lab are one chain that later chapters reuse; nearly all kept"
+ },
+ "01-core-workloads/02-health-and-lifecycle.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "short lab, all of it core; probe-endpoint section is a threat control"
+ },
+ "01-core-workloads/03-resources-and-qos.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ },
+ "01-core-workloads/04-replicasets-and-deployments.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "rolling-update-timeline-replicas4-maxsurge1-maxunavailable1-mermaid",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "every lab step applies or proves something later chapters use"
+ },
+ "01-core-workloads/05-statefulsets.md": {
+  "fold": [
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "How it works holds the StatefulSet-vs-Deployment table, so it stays open"
+ },
+ "01-core-workloads/06-daemonsets.md": {
+  "fold": [
+   {
+    "id": "node-agent-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "optional-a-two-node-cluster",
+    "why": "second environment, optional"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ },
+ "01-core-workloads/07-jobs-and-cronjobs.md": {
+  "fold": [
+   {
+    "id": "4a-one-template-one-rule-at-a-time",
+    "why": "failure-rule lab, own namespace"
+   },
+   {
+    "id": "4b-without-a-policy-exit-42-uses-the-budget",
+    "why": "part of failure-rule lab"
+   },
+   {
+    "id": "4c-an-exit-code-that-fails-the-job-at-once",
+    "why": "part of failure-rule lab"
+   },
+   {
+    "id": "4d-a-drain-does-not-use-up-the-budget",
+    "why": "part of failure-rule lab"
+   },
+   {
+    "id": "4e-a-budget-per-index-and-failindex",
+    "why": "Indexed Job edge cases"
+   },
+   {
+    "id": "4f-maxfailedindexes-stops-the-job-early",
+    "why": "Indexed Job edge cases"
+   },
+   {
+    "id": "4g-a-success-policy-ends-the-job-early",
+    "why": "Indexed Job edge cases"
+   },
+   {
+    "id": "4h-podreplacementpolicy-failed-waits-for-the-old-pod",
+    "why": "edge case"
+   },
+   {
+    "id": "4i-what-the-api-refuses",
+    "why": "edge-case refusals"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "not run in lab"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ },
+ "01-core-workloads/08-deployment-strategies.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "step 6 kept: it holds the note on returning to the canonical catalog"
+ }
+}

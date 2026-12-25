@@ -1,0 +1,516 @@
+{
+ "10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "diagram-b-managed-vs-self-managed-decision-matrix-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md": {
+  "fold": [
+   {
+    "id": "2a-terraform-at-scale-split-the-state-version-the-modules-count-the-plan",
+    "why": "extended second Terraform lab"
+   },
+   {
+    "id": "3-the-same-cluster-as-a-cluster-api-object-clusters-as-kubernetes",
+    "why": "third provisioning path"
+   },
+   {
+    "id": "diagram-b-provisioning-tool-trade-off-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "The Terraform-at-scale lab is folded whole."
+ },
+ "10-cloud-and-managed-kubernetes/03-cloud-identity.md": {
+  "fold": [
+   {
+    "id": "2c-gke-workload-identity-ksa-bound-to-a-google-service-account",
+    "why": "second vendor version"
+   },
+   {
+    "id": "2d-microsoft-entra-workload-id-on-aks-a-federated-credential",
+    "why": "third vendor version"
+   },
+   {
+    "id": "2e-ci-to-gcp-and-azure-a-github-actions-job-as-the-workload",
+    "why": "second application of federation"
+   },
+   {
+    "id": "2f-claims-read-twice-a-runners-token-and-a-clusters-token",
+    "why": "extended token inspection"
+   },
+   {
+    "id": "2g-the-discovery-documents-a-cloud-reads",
+    "why": "deep inspection"
+   },
+   {
+    "id": "2h-the-footprint-of-the-lab",
+    "why": "footprint of folded lab"
+   },
+   {
+    "id": "gke-the-metadata-server-and-concealment",
+    "why": "second vendor version"
+   },
+   {
+    "id": "diagram-b-irsa-vs-pod-identity-vs-gke-wi-vs-entra-wi-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md": {
+  "fold": [
+   {
+    "id": "4a-a-load-balancer-on-kind-what-cloud-provider-kind-adds-run",
+    "why": "separate kind cluster, long lab"
+   },
+   {
+    "id": "diagram-b-lb-type-annotationcontroller-table-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Step 4a, the only real load balancer on kind, is folded as a second environment."
+ },
+ "10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md": {
+  "fold": [
+   {
+    "id": "8-the-connection-budget-as-arithmetic-and-a-pooler-in-front",
+    "why": "database client extension"
+   },
+   {
+    "id": "9-rotating-the-password-and-what-the-application-must-do",
+    "why": "database client extension"
+   },
+   {
+    "id": "10-the-database-goes-away-what-a-client-sees",
+    "why": "database client extension"
+   },
+   {
+    "id": "11-tls-verify-full-the-ca-bundle-and-what-rotates",
+    "why": "database client extension"
+   },
+   {
+    "id": "diagram-b-block-vs-file-rwx-zonal-vs-regional-matrix-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md": {
+  "fold": [
+   {
+    "id": "5b-reading-a-focus-10-bill-with-duckdb-run-on-a-runner-no-cluster",
+    "why": "long separate bill lab"
+   },
+   {
+    "id": "5c-from-the-cluster-to-the-bill",
+    "why": "builds on folded bill lab"
+   },
+   {
+    "id": "5d-quotas-and-api-throttling-cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "diagram-b-cluster-autoscaler-vs-karpenter-cost-lever-table-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "10-cloud-and-managed-kubernetes/07-iac-scanning-and-cloud-iam-guardrails.md": {
+  "fold": [
+   {
+    "id": "part-2-tflint",
+    "why": "linter, not a security scanner"
+   },
+   {
+    "id": "part-5-secrets-out-of-state-moved-and-import-blocks-on-kind",
+    "why": "second environment, separate topic"
+   },
+   {
+    "id": "permission-boundaries-as-delegation",
+    "why": "deep IAM detail"
+   },
+   {
+    "id": "scp-design",
+    "why": "deep IAM detail"
+   },
+   {
+    "id": "where-cspm-cnapp-and-ciem-fit",
+    "why": "market category names"
+   },
+   {
+    "id": "provider-security-services-on-eks-gke-and-aks",
+    "why": "vendor survey, not run"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Part 5 (secrets out of state, on kind) is folded to reach the range."
+ },
+ "10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md": {
+  "fold": [
+   {
+    "id": "diagram-b-managed-vs-self-managed-extended-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "bgp-a-route-per-address",
+    "why": "second announcement mode"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab authoring history"
+   },
+   {
+    "id": "step-11-the-host-learned-the-address-as-the-mac-address-of-that-node",
+    "why": "host-level inspection"
+   },
+   {
+    "id": "part-4-bgp-kube-vip-and-k3s-recorded-later",
+    "why": "further environments"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "the-node-image-rotation-workflow",
+    "why": "deep operations detail"
+   },
+   {
+    "id": "distributions-what-each-one-changes",
+    "why": "distribution survey"
+   },
+   {
+    "id": "cluster-api-on-bare-metal",
+    "why": "deep detail, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "10-cloud-and-managed-kubernetes/09-terraform-modules-and-node-images.md": {
+  "fold": [
+   {
+    "id": "part-3-an-apply-against-an-emulator-emulation-not-aws",
+    "why": "emulator, second environment"
+   },
+   {
+    "id": "part-4-opentofu",
+    "why": "second tool version"
+   },
+   {
+    "id": "part-5-the-same-bucket-and-role-in-aws-cdk-and-pulumi",
+    "why": "same idea in other tools"
+   },
+   {
+    "id": "step-21-the-footprint",
+    "why": "footprint, measures folded OpenTofu"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "10-cloud-and-managed-kubernetes/10-cloud-foundations-accounts-access-and-addresses.md": {
+  "fold": [
+   {
+    "id": "gcp-organisation-folders-projects-and-organisation-policies",
+    "why": "second vendor version"
+   },
+   {
+    "id": "azure-management-groups-subscriptions-and-policy",
+    "why": "third vendor version"
+   },
+   {
+    "id": "landing-zone-tooling-cited",
+    "why": "tool survey, cited"
+   },
+   {
+    "id": "irsa-into-another-account",
+    "why": "second way, same job"
+   },
+   {
+    "id": "the-same-job-on-gcp-and-azure",
+    "why": "other vendors"
+   },
+   {
+    "id": "five-worked-denials",
+    "why": "worked readings, not run"
+   },
+   {
+    "id": "cloudtrail-fields-to-read",
+    "why": "deep log reading"
+   },
+   {
+    "id": "custom-networking-cited",
+    "why": "edge case, cited"
+   },
+   {
+    "id": "private-cluster-endpoints-and-the-dns-they-need",
+    "why": "vendor detail, not run"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Lab is one long chain, so more is kept than the range."
+ },
+ "10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md": {
+  "fold": [
+   {
+    "id": "part-16s-17-rows-and-where-each-is-covered",
+    "why": "cross-reference index"
+   },
+   {
+    "id": "diagram-c-one-httproute-two-gateways",
+    "why": "third diagram"
+   },
+   {
+    "id": "an-approximation-on-kind-and-what-it-cannot-check",
+    "why": "kind stand-in for Autopilot"
+   },
+   {
+    "id": "what-the-policy-cannot-check",
+    "why": "limits of folded stand-in"
+   },
+   {
+    "id": "the-same-settings-in-terraform-cited-not-applied",
+    "why": "cited, not applied"
+   },
+   {
+    "id": "logging-and-monitoring-cost",
+    "why": "cost detail"
+   },
+   {
+    "id": "what-1004-observed",
+    "why": "recap of 10.04"
+   },
+   {
+    "id": "dataplane-v2-policy-logging-beside-hubble",
+    "why": "vendor feature, cited"
+   },
+   {
+    "id": "backup-for-gke-against-velero",
+    "why": "product comparison"
+   },
+   {
+    "id": "binary-authorization-against-kyverno",
+    "why": "product comparison"
+   },
+   {
+    "id": "step-5-deliberate-a-value-only-gke-can-judge",
+    "why": "edge case of mocks"
+   },
+   {
+    "id": "step-6-trivy-on-the-root",
+    "why": "scanning already taught in 10.07"
+   },
+   {
+    "id": "step-7-the-same-scan-with-private-nodes",
+    "why": "second scan run"
+   },
+   {
+    "id": "after-step-7-four-of-the-findings-fixed",
+    "why": "later extra recording"
+   },
+   {
+    "id": "step-10-the-autopilot-approximation",
+    "why": "pointer to folded stand-in"
+   },
+   {
+    "id": "step-14-hubble",
+    "why": "extra observability step"
+   },
+   {
+    "id": "step-15-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab authoring history"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "background-the-lab-relies-on",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md": {
+  "fold": [
+   {
+    "id": "diagram-b-who-may-call-the-kubernetes-api",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "kubenet-retires-on-31-march-2028",
+    "why": "retiring option"
+   },
+   {
+    "id": "egress",
+    "why": "networking detail"
+   },
+   {
+    "id": "the-address-arithmetic",
+    "why": "worked calculator detail"
+   },
+   {
+    "id": "node-auto-provisioning-and-aks-automatic",
+    "why": "optional modes"
+   },
+   {
+    "id": "deployment-safeguards",
+    "why": "extra policy feature"
+   },
+   {
+    "id": "application-gateway-for-containers",
+    "why": "extra edge product"
+   },
+   {
+    "id": "the-app-routing-add-on-and-ingress-nginxs-retirement",
+    "why": "dated edge add-on"
+   },
+   {
+    "id": "part-4-the-address-arithmetic",
+    "why": "pointer to folded arithmetic"
+   },
+   {
+    "id": "part-5-trivy-a-weak-copy-and-the-fixes",
+    "why": "second check, scanning"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Documentation-taught and short on deep parts, so more is kept than the range."
+ },
+ "10-cloud-and-managed-kubernetes/13-an-infrastructure-repository-run-by-a-team.md": {
+  "fold": [
+   {
+    "id": "what-ignore_changes-hides",
+    "why": "edge case"
+   },
+   {
+    "id": "step-6-lost-state",
+    "why": "extended recovery drill"
+   },
+   {
+    "id": "step-8-what-a-saved-plan-file-holds",
+    "why": "deep plan-file inspection"
+   },
+   {
+    "id": "step-9-the-two-apply-rules-in-one-wrapper",
+    "why": "wrapper belongs to the exercise"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise beyond self-test"
+   }
+  ],
+  "note": "Lab is one chain of failures, so more is kept than the range."
+ }
+}

@@ -1,0 +1,23 @@
+{
+ "09-end-to-end-bookstore/01-bookstore-end-to-end.md": {
+  "fold": [
+   {
+    "id": "part-concern-where-it-lives-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "j-backup-dr-drill-a-marker-row-then-a-scratch-namespace-restore",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "One end-to-end run where each step builds on the last, so nearly all stays."
+ }
+}

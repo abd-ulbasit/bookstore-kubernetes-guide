@@ -1,0 +1,307 @@
+{
+ "13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md": {
+  "fold": [
+   {
+    "id": "3-the-kustomize-render-path-what-argo-cd-will-apply",
+    "why": "preview of the next chapter"
+   },
+   {
+    "id": "4-confirm-v1-is-still-byte-identical-the-we-didnt-break-the-v1-check",
+    "why": "side check, nothing built"
+   },
+   {
+    "id": "5-what-is-intentionally-absent",
+    "why": "explanation of an empty result"
+   },
+   {
+    "id": "diagram-b-v1-vs-v2-capability-matrix-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Short chapter; only clearly deep parts folded."
+ },
+ "13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md": {
+  "fold": [
+   {
+    "id": "5-the-backstage-scaffolder-hook-workflow-template-install-lives-in-1311",
+    "why": "template only, installed in 13.11"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-b-tenant-resource-matrix-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Lab is one chain; the Crossplane install is a single 2,674-word section."
+ },
+ "13-grand-capstone-bookstore-platform/03-multi-region-active-active.md": {
+  "fold": [
+   {
+    "id": "9-verify-v1-invariants-still-hold",
+    "why": "side check of v1"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-b-workload-activity-matrix-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "One chain up to the DR drill, so most is kept."
+ },
+ "13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md": {
+  "fold": [
+   {
+    "id": "7-jwks-rotation-what-happens-what-to-do",
+    "why": "edge case"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-c-humans-vs-workloads-claim-table-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Lab steps build all three identity planes, so most is kept."
+ },
+ "13-grand-capstone-bookstore-platform/05-search-and-product-discovery.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-b-multi-region-mermaid",
+    "why": "secondary picture"
+   },
+   {
+    "id": "diagram-c-search-engine-choice-matrix-ascii",
+    "why": "secondary comparison matrix"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "One pipeline chain, so nearly all is kept."
+ },
+ "13-grand-capstone-bookstore-platform/06-payments-and-event-sourcing.md": {
+  "fold": [
+   {
+    "id": "8-run-the-delivery-semantics-on-three-brokers",
+    "why": "second, three-broker lab"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "belongs to the folded lab"
+   },
+   {
+    "id": "what-each-acknowledgement-promises",
+    "why": "deep internals of acks"
+   },
+   {
+    "id": "diagram-b-outbox-vs-alternatives-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md": {
+  "fold": [
+   {
+    "id": "8-local-against-global-rate-limiting-run-on-envoy-gateway",
+    "why": "second gateway, separate kind cluster"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-b-waf-rules-matrix-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "diagram-c-local-vs-global-rate-limit-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Step 8 is the only captured run here; steps 1 to 7 are illustrative."
+ },
+ "13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-b-part-12-vs-part-13-contribution-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "One loop, every step needed."
+ },
+ "13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md": {
+  "fold": [
+   {
+    "id": "8a-why-two-replicas-and-what-this-lab-runs",
+    "why": "second lab: Prometheus HA"
+   },
+   {
+    "id": "8b-the-receiver-started-with-deduplication",
+    "why": "second lab: Prometheus HA"
+   },
+   {
+    "id": "8c-two-plain-prometheus-replicas",
+    "why": "second lab: Prometheus HA"
+   },
+   {
+    "id": "8d-the-trap-different-external-labels-are-not-deduplicated",
+    "why": "second lab: Prometheus HA"
+   },
+   {
+    "id": "8e-drop-the-replica-label-on-remote-write",
+    "why": "second lab: Prometheus HA"
+   },
+   {
+    "id": "8f-delete-one-prometheus-pod",
+    "why": "second lab: Prometheus HA"
+   },
+   {
+    "id": "8g-the-queue-settings-that-matter-and-what-to-alert-on",
+    "why": "second lab: Prometheus HA"
+   },
+   {
+    "id": "8h-the-receiver-goes-away-for-90-seconds-and-the-wal-covers-it",
+    "why": "second lab: Prometheus HA"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "which-long-term-store",
+    "why": "comparison for the folded lab"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "belongs to the folded lab"
+   },
+   {
+    "id": "diagram-c-the-signal-vs-pillar-matrix-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md": {
+  "fold": [
+   {
+    "id": "7-per-region-split-the-multi-region-reality",
+    "why": "second application across regions"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-b-cost-allocation-matrix-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Short lab chain."
+ },
+ "13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md": {
+  "fold": [
+   {
+    "id": "6-the-techdocs-flow",
+    "why": "secondary feature"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "diagram-c-build-vs-buy-matrix-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Short lab chain."
+ },
+ "13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md": {
+  "fold": [
+   {
+    "id": "5-the-quarterly-chaos-game-day-the-5-experiments",
+    "why": "second application of chaos experiments"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "what-we-did-not-build",
+    "why": "deferred scope"
+   },
+   {
+    "id": "closing-the-platform-v2-thread",
+    "why": "recap of Part 13"
+   },
+   {
+    "id": "diagram-c-the-chaos-game-day-arc-mermaid",
+    "why": "secondary picture"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ }
+}

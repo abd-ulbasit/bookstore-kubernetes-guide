@@ -1,0 +1,223 @@
+{
+ "02-networking/01-networking-model.md": {
+  "fold": [
+   {
+    "id": "kubelet-cni-add-at-sandbox-creation-mermaid",
+    "why": "secondary picture"
+   },
+   {
+    "id": "3-see-the-cni-on-the-node",
+    "why": "host-level inspection"
+   },
+   {
+    "id": "plugin-landscape-overlay-vs-routed-vs-ebpf",
+    "why": "vendor comparison"
+   },
+   {
+    "id": "pod-netns-veth-and-routes-concretely",
+    "why": "Linux plumbing detail"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ },
+ "02-networking/02-services.md": {
+  "fold": [
+   {
+    "id": "service-types-ladder-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "6-address-plan-dual-stack-and-traffic-distribution",
+    "why": "second cluster: dual-stack and zones"
+   },
+   {
+    "id": "address-families-servicecidr-and-where-traffic-goes",
+    "why": "internals of the folded step 6"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ },
+ "02-networking/03-dns-and-discovery.md": {
+  "fold": [
+   {
+    "id": "operating-coredns-run",
+    "why": "operator lab on a separate cluster"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ },
+ "02-networking/04-ingress.md": {
+  "fold": [
+   {
+    "id": "default-backend",
+    "why": "minor field"
+   },
+   {
+    "id": "why-a-successor-exists-segue-to-ch05",
+    "why": "next chapter repeats it"
+   },
+   {
+    "id": "migrating-from-ingress-nginx",
+    "why": "only for existing ingress-nginx users"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "one long chain; step 8 kept because it holds the Ingress-or-Gateway warning"
+ },
+ "02-networking/05-gateway-api.md": {
+  "fold": [
+   {
+    "id": "persona-separation-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "ingress-gateway-migration",
+    "why": "migration checklist"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "short lab, both attachment steps carry the controls"
+ },
+ "02-networking/06-network-policies.md": {
+  "fold": [
+   {
+    "id": "6a-to-6h-cluster-scoped-policy-above-and-below-the-namespace",
+    "why": "cluster-scoped API lab, own namespaces"
+   },
+   {
+    "id": "cluster-policy-above-and-below-the-namespace",
+    "why": "theory for the folded 6a-6h"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "not run in lab"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "step 6 kept: it removes the probe Pod that step 1 made"
+ },
+ "02-networking/07-service-data-path.md": {
+  "fold": [
+   {
+    "id": "step-6d-kube-proxy-sync-metrics",
+    "why": "metrics detail"
+   },
+   {
+    "id": "reading-the-table-not-filling-it",
+    "why": "conntrack sizing depth"
+   },
+   {
+    "id": "step-9-a-capture-beside-a-restricted-pod",
+    "why": "host-level packet capture"
+   },
+   {
+    "id": "steps-12-to-17-the-same-services-in-nftables",
+    "why": "second cluster: nftables"
+   },
+   {
+    "id": "steps-19-to-22-the-same-service-without-kube-proxy-on-cilium",
+    "why": "third cluster: Cilium"
+   },
+   {
+    "id": "steps-18-23-and-24-what-the-host-keeps-after-cilium-is-gone",
+    "why": "host checks for folded Cilium cluster"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "not run in lab"
+   },
+   {
+    "id": "the-ipvs-timeline-reconciled",
+    "why": "version history"
+   },
+   {
+    "id": "migrating-off-ipvs",
+    "why": "only for ipvs users"
+   },
+   {
+    "id": "socket-load-balancing-and-bpf-maps",
+    "why": "Cilium internals"
+   },
+   {
+    "id": "choosing-a-cni",
+    "why": "vendor comparison"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "iptables cluster is one chain: 6a-6c set state for later steps, step 10 holds its deletion; keeps more than 60%"
+ },
+ "02-networking/08-grpc-streaming-and-gateway-resilience.md": {
+  "fold": [
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab-building history"
+   },
+   {
+    "id": "step-8-maxconnectionage-and-goaway",
+    "why": "third fix for pinned load"
+   },
+   {
+    "id": "step-12-deliberate-where-a-buffer-can-be",
+    "why": "buffering edge case"
+   },
+   {
+    "id": "step-13-deliberate-the-backend-pod-is-deleted",
+    "why": "drain edge cases"
+   },
+   {
+    "id": "step-14-deliberate-the-gateway-pod-is-deleted",
+    "why": "drain edge cases"
+   },
+   {
+    "id": "not-tried",
+    "why": "not run"
+   },
+   {
+    "id": "step-20-deliberate-a-circuit-breaker-limit",
+    "why": "additional limit after retry budget"
+   },
+   {
+    "id": "part-c-second-half-jitter-deadlines-and-amplification-steps-20a-to-20h",
+    "why": "second script on a fresh cluster"
+   },
+   {
+    "id": "part-d-migrating-0204s-ingress-and-what-the-lab-used",
+    "why": "migration tool and footprint"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "not run in lab"
+   },
+   {
+    "id": "what-a-retry-budget-and-an-outlier-detector-count",
+    "why": "counter internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "three independent failure themes; slightly over 60%"
+ }
+}
