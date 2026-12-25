@@ -44,6 +44,13 @@ def minutes(chapter: str) -> int | None:
     return total
 
 
+def reading(chapter: str) -> int | None:
+    """The reading minutes alone, or None when the line does not give them."""
+    found = LINE.search(chapter)
+    read = found and READ.search(" ".join(found.group(1).split()))
+    return int(read.group(1)) if read else None
+
+
 def chapters(guide: Path) -> dict[str, Path]:
     """{"02.07": path} for every numbered chapter."""
     return {f"{path.parent.name[:2]}.{path.name[:2]}": path

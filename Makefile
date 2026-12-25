@@ -89,6 +89,22 @@ reader-test: ## Test the numbers of the start page and Appendices E and G, the s
 reader-test-site: $(READER_INSTALL) ## Test ./site: 157 search questions in Node, menu and meanings in Chrome (after make build).
 	$(NODE) --test --test-concurrency=1 tools/reader/test/*.test.mjs
 
+# The short view of a chapter, "Essentials" (tools/essentials, docs/adr/0014):
+# which sections it closes is in tools/essentials/data, and tools/essentials/
+# hook.py adds it to the pages. These use Python with what `make install`
+# installs; the browser tests use the packages of tools/reader.
+.PHONY: essentials-check
+essentials-check: ## Check the short view's data against the chapters, without a site (CH=02.02 lists a chapter's headings and ids).
+	$(PY) tools/essentials/check.py $(if $(CH),--headings $(CH))
+
+.PHONY: essentials-test
+essentials-test: ## Test the short view's checker, page changes and MkDocs hook (Python only, seconds).
+	$(PY) -m unittest discover -s tools/essentials/test
+
+.PHONY: essentials-test-site
+essentials-test-site: $(READER_INSTALL) ## Test the short view on ./site, as files and in Chrome (after make build).
+	PY="$(PY)" $(NODE) --test --test-concurrency=1 tools/essentials/test/*.test.mjs
+
 .PHONY: clean
 clean: ## Remove build outputs, drawings and node_modules.
 	rm -rf site/ node_modules/ tools/diagrams/node_modules/ tools/diagrams/.cache/ tools/reader/node_modules/ /tmp/mkdocs-venv
@@ -96,7 +112,7 @@ clean: ## Remove build outputs, drawings and node_modules.
 ##@ Validation
 
 .PHONY: validate
-validate: reader-test diagrams-test validate-helm validate-kustomize validate-terraform validate-go validate-links ## Run every validator.
+validate: reader-test essentials-check essentials-test diagrams-test validate-helm validate-kustomize validate-terraform validate-go validate-links ## Run every validator.
 
 .PHONY: validate-helm
 validate-helm: ## helm lint + asserts the canonical Bookstore chart renders 49 manifests.
