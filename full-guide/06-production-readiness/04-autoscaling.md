@@ -802,7 +802,9 @@ queue. Read on `orders` is the only grant. This lab run did not install KEDA
 on the shared lab cluster, and the scaler itself was not run. The render, the
 restricted dry run and the broker's grant above are the evidence in this
 chapter. The install, the scale-out and the scale-to-zero are not run here.
-Run them on a cluster you own, after the install above.
+Run them on a cluster you own, after the install above. Step 6 installs the
+same chart and runs a Prometheus trigger through scale-out, scale-to-zero and
+fallback, so the KEDA mechanics have a recording there.
 
 The `bookstore` namespace is default-deny, and no rule of
 `60-networkpolicy.yaml` admits the KEDA operator to RabbitMQ. Without one the
@@ -840,9 +842,7 @@ kubectl apply -f examples/bookstore/raw-manifests/83-keda-scaledobject.yaml
 kubectl wait --for=condition=Ready scaledobject/payments-worker -n bookstore --timeout=120s
 kubectl wait --for=jsonpath='{.spec.replicas}'=0 deployment/payments-worker -n bookstore --timeout=300s
 kubectl get scaledobject,hpa -n bookstore
-``` Step 6 installs the
-same chart and runs a Prometheus trigger through scale-out, scale-to-zero and
-fallback, so the KEDA mechanics have a recording there.
+```
 
 [09.01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) installed the
 same chart and applied `83-` on a runner, beside the rest of the platform.
