@@ -173,6 +173,11 @@ and kept as steps 10a to 10h of the same evidence file. It ran on a
 GitHub-hosted runner with a one-node kind cluster, and step 10g measures its
 footprint: about 0.7 GiB for the node with the six Valkey and Sentinel Pods.
 
+**Start here directly.** From the repository root, `make lab-start CH=03.05`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)). Section 7 does not need it: its
+script makes and removes its own namespace in the same cluster.
+
 ### 1. Start the data tier under restricted
 
 The Postgres StatefulSet from ch.04 holds the data. Its manifest already
@@ -557,8 +562,7 @@ sed -e 's/name: db-credentials$/name: db-credentials-restore/' \
 secret/db-credentials-restore created
 ```
 
-Save the Pod below as `postgres-restore.yaml`, then apply it with
-`kubectl apply -f postgres-restore.yaml`. Its volume is the claim above.
+Save the Pod below as `postgres-restore.yaml`. Its volume is the claim above.
 
 ```yaml
 apiVersion: v1
@@ -633,6 +637,10 @@ spec:
         items:
           - key: POSTGRES_PASSWORD
             path: password
+```
+
+```sh
+kubectl apply -f postgres-restore.yaml
 ```
 
 ```sh
@@ -741,14 +749,15 @@ host all all all scram-sha-256
 ```
 
 Second, a check over `127.0.0.1` proves nothing about the password, so the
-checks below connect to the Pod's own address. Replace `<pod-ip>` with that
-address, which the Pod reports as `.status.podIP`.
+checks below connect to the Pod's own address. The commands run inside the Pod,
+where `hostname -i` gives that address. The recorded output shows `<pod-ip>` in
+its place.
 
 Third, `Ready` is a socket check, so TCP needs its own check. In the recorded
 run, the first TCP attempt right after the Pod reported Ready was refused:
 
 ```sh
-kubectl exec -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat /run/secrets/db/password)" psql -h <pod-ip> -U bookstore -d bookstore -tAc "select 1"'
+kubectl exec -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat /run/secrets/db/password)" psql -h "$(hostname -i)" -U bookstore -d bookstore -tAc "select 1"'
 ```
 
 <!-- gate: output -->
@@ -763,7 +772,7 @@ TCP with `pg_isready` before it relies on the password checks. If the check
 below is refused, wait a few seconds and run it again.
 
 ```sh
-kubectl exec -n bookstore postgres-restore -- sh -c 'pg_isready -h <pod-ip> -p 5432'
+kubectl exec -n bookstore postgres-restore -- sh -c 'pg_isready -h "$(hostname -i)" -p 5432'
 ```
 
 <!-- gate: output -->
@@ -775,7 +784,7 @@ Before the rotation, the file holds the value the database was created with,
 and the database accepts it:
 
 ```sh
-kubectl exec -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat /run/secrets/db/password)" psql -h <pod-ip> -U bookstore -d bookstore -tAc "select 1"'
+kubectl exec -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat /run/secrets/db/password)" psql -h "$(hostname -i)" -U bookstore -d bookstore -tAc "select 1"'
 ```
 
 <!-- gate: output -->
@@ -825,7 +834,7 @@ database still holds the value it was created with. The old value must still be
 accepted:
 
 ```sh
-kubectl exec -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat /run/secrets/db/password)" psql -h <pod-ip> -U bookstore -d bookstore -tAc "select 1"'
+kubectl exec -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat /run/secrets/db/password)" psql -h "$(hostname -i)" -U bookstore -d bookstore -tAc "select 1"'
 ```
 
 <!-- gate: output -->
@@ -835,7 +844,7 @@ command terminated with exit code 2
 ```
 
 ```sh
-printf '%s' "$OLD_PW" | kubectl exec -i -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat)" psql -h <pod-ip> -U bookstore -d bookstore -tAc "select 1"'
+printf '%s' "$OLD_PW" | kubectl exec -i -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat)" psql -h "$(hostname -i)" -U bookstore -d bookstore -tAc "select 1"'
 ```
 
 <!-- gate: output -->
@@ -864,7 +873,7 @@ Check both directions again. The new value must work, and the old one must be
 refused:
 
 ```sh
-kubectl exec -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat /run/secrets/db/password)" psql -h <pod-ip> -U bookstore -d bookstore -tAc "select 1"'
+kubectl exec -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat /run/secrets/db/password)" psql -h "$(hostname -i)" -U bookstore -d bookstore -tAc "select 1"'
 ```
 
 <!-- gate: output -->
@@ -873,7 +882,7 @@ kubectl exec -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat /run/secr
 ```
 
 ```sh
-printf '%s' "$OLD_PW" | kubectl exec -i -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat)" psql -h <pod-ip> -U bookstore -d bookstore -tAc "select 1"'
+printf '%s' "$OLD_PW" | kubectl exec -i -n bookstore postgres-restore -- sh -c 'PGPASSWORD="$(cat)" psql -h "$(hostname -i)" -U bookstore -d bookstore -tAc "select 1"'
 ```
 
 <!-- gate: output -->
@@ -901,6 +910,11 @@ the environment, and the environment is fixed when a Pod starts, so a rotation
 alone does not reach them.
 
 ### 6. Clean up
+
+**Check your work.** From the repository root, `make lab-check CH=03.05` tells
+you which points of steps 1 to 5 are done and which are not yet. Run it before
+the commands below. It cannot read a password, so the rotation of step 5 is
+checked by the two logins of that step, not by `lab-check`.
 
 ```sh
 kubectl delete pod postgres-restore -n bookstore --now
