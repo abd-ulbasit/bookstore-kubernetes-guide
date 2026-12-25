@@ -455,6 +455,7 @@ breach signal arrives in one inbox:
 ```bash
 # Get the SNS topic ARN from Terraform output.
 SNS_ARN="$(terraform output -raw budget_alarm_sns_topic_arn)"
+# Set REGION to the region of that topic.
 
 # Alertmanager config (excerpt) — add an SNS receiver.
 cat <<EOF
