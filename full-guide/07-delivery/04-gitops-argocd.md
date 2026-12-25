@@ -2016,92 +2016,92 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **A developer on the `bookstore-developers` group can sync dev. Name the three policy lines that let that happen, and say which line stops them syncing prod.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The three lines are the grant `g, bookstore-developers, role:bookstore-syncer`, the read line `p, role:bookstore-syncer, applications, get, bookstore/*, allow` that lets the group see the Applications, and the dev sync line `p, role:bookstore-syncer, applications, sync, bookstore/bookstore-dev, allow`. No line permits a sync of prod: prod is not in any sync line for that role. The absence is the control: `policy.default` is empty, so an action with no matching line is denied.
+    The three lines are the grant `g, bookstore-developers, role:bookstore-syncer`, the read line `p, role:bookstore-syncer, applications, get, bookstore/*, allow` that lets the group see the Applications, and the dev sync line `p, role:bookstore-syncer, applications, sync, bookstore/bookstore-dev, allow`. No line permits a sync of prod: prod is not in any sync line for that role. The absence is the control: `policy.default` is empty, so an action with no matching line is denied.
 
-   </details>
+    </details>
 
 2. **An operator runs `kubectl edit deployment catalog -n bookstore` at 2am to stop an incident. Dev has `selfHeal: true`. What happens at the next reconcile, and why is that both good and a risk?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The controller sees live differ from Git and reverts the edit. The good part is that the cluster stays the way Git says. The risk is that the mitigation disappears without a record, in the middle of an incident. The fix is to commit the mitigation first, then let the loop deploy it. Upstream describes self-heal in the auto-sync page.
+    The controller sees live differ from Git and reverts the edit. The good part is that the cluster stays the way Git says. The risk is that the mitigation disappears without a record, in the middle of an incident. The fix is to commit the mitigation first, then let the loop deploy it. Upstream describes self-heal in the auto-sync page.
 
-   </details>
+    </details>
 
 3. **The HPA on catalog sets `spec.replicas` to 5, and Git says 3. Without `ignoreDifferences`, what happens?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Argo and the autoscaler fight. Argo resets the count to 3, the HPA sees load and sets it back to 5, and the loop never settles. `ignoreDifferences` on `/spec/replicas` hands that one field to the HPA and leaves the rest of the object under Git.
+    Argo and the autoscaler fight. Argo resets the count to 3, the HPA sees load and sets it back to 5, and the loop never settles. `ignoreDifferences` on `/spec/replicas` hands that one field to the HPA and leaves the rest of the object under Git.
 
-   </details>
+    </details>
 
 4. **A tenant commits an Application manifest into `argocd/apps/` that names project `default` and a repo of the tenant's choice. Why does the tenant project not stop it, and what does?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The `bookstore` project forbids creating Application objects, but the root syncs `argocd/apps/` from the `platform` project, which may create them. The root is the one that creates the child. The only control is who can commit to that path: CODEOWNERS and a ruleset that requires platform review, or a separate repo the tenant cannot write to. A deny-list in the tenant project cannot close this, which is why the project is an allow-list.
+    The `bookstore` project forbids creating Application objects, but the root syncs `argocd/apps/` from the `platform` project, which may create them. The root is the one that creates the child. The only control is who can commit to that path: CODEOWNERS and a ruleset that requires platform review, or a separate repo the tenant cannot write to. A deny-list in the tenant project cannot close this, which is why the project is an allow-list.
 
-   </details>
+    </details>
 
 5. **Argo's own ClusterRole grants `*` on `*`. Does the AppProject fence reduce that? Say what each fence limits.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. The AppProject limits what Git may ask the controller to write: destinations, cluster and namespaced kinds, and which Argo kinds a tenant can create. The ClusterRole limits what a compromised controller can do, and it stays wide here. Narrowing it through `controller.clusterRoleRules` is a separate control, with its own test. Section 2 records the accepted risk and its expiry.
+    No. The AppProject limits what Git may ask the controller to write: destinations, cluster and namespaced kinds, and which Argo kinds a tenant can create. The ClusterRole limits what a compromised controller can do, and it stays wide here. Narrowing it through `controller.clusterRoleRules` is a separate control, with its own test. Section 2 records the accepted risk and its expiry.
 
-   </details>
+    </details>
 
 6. **A commit signed with your SSH signing key is pushed to the branch Argo
    CD tracks, and the project requires a signature. What does Argo CD do, and
    why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It refuses the commit and reports `unsigned (key_id=)` on the Application,
-   as transcript step 10h did, and a sync of it ends in phase `Error`. Argo CD
-   verifies only GnuPG signatures against its keyring. The 3.5.6 docs list
-   GnuPG as the only method, and there is no setting for an SSH
-   allowed-signers file, so the SSH signature does not count, however valid it
-   is. Git itself verifies it once it has that file, as the lab showed.
+    It refuses the commit and reports `unsigned (key_id=)` on the Application,
+    as transcript step 10h did, and a sync of it ends in phase `Error`. Argo CD
+    verifies only GnuPG signatures against its keyring. The 3.5.6 docs list
+    GnuPG as the only method, and there is no setting for an SSH
+    allowed-signers file, so the SSH signature does not count, however valid it
+    is. Git itself verifies it once it has that file, as the lab showed.
 
-   </details>
+    </details>
 
 7. **The head of the branch is signed by a trusted key. The three commits
    before it are not. Does `signatureKeys` sync it? Does `strict` mode? What
    fixes the history without rewriting it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `signatureKeys` is head mode, so it syncs the head and the unsigned content
-   goes live, as transcript step 10j showed. `strict` mode refuses it and
-   names the three bad ancestors, as transcript step 10k showed. A signed seal
-   commit with an `Argocd-gpg-seal` trailer fixes the history without a
-   rewrite, because verification stops at the most recent seal. Chapter 18.09
-   runs one.
+    `signatureKeys` is head mode, so it syncs the head and the unsigned content
+    goes live, as transcript step 10j showed. `strict` mode refuses it and
+    names the three bad ancestors, as transcript step 10k showed. A signed seal
+    commit with an `Argocd-gpg-seal` trailer fixes the history without a
+    rewrite, because verification stops at the most recent seal. Chapter 18.09
+    runs one.
 
-   </details>
+    </details>
 
 8. **You reverted a bad commit while its sync was still retrying. The app is not on the fix. Why, and what shortens the wait?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The operation that is running still targets the bad commit, and its retries
-   keep that revision. The revert waits for the operation to end. In the lab,
-   with the default retry policy, the revert synced 310 s after it was
-   published (11d). Setting `retry.refresh: true`, together with a `limit`,
-   lets the next retry take the newest commit, and the revert then synced in
-   21 s (11e). That revert landed after retry 2, about 20 s before the next
-   one; later in the sequence the wait can be 160 s. `argocd app terminate-op`
-   stops the running operation at once; the lab did not run it.
+    The operation that is running still targets the bad commit, and its retries
+    keep that revision. The revert waits for the operation to end. In the lab,
+    with the default retry policy, the revert synced 310 s after it was
+    published (11d). Setting `retry.refresh: true`, together with a `limit`,
+    lets the next retry take the newest commit, and the revert then synced in
+    21 s (11e). That revert landed after retry 2, about 20 s before the next
+    one; later in the sequence the wait can be 160 s. `argocd app terminate-op`
+    stops the running operation at once; the lab did not run it.
 
-   </details>
+    </details>
 
 9. **A sync shows `Succeeded`, but no Pod runs. Where do you look?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Look at health and at the Deployment, not at the sync phase. `Succeeded`
-   only means the objects were applied. In 11h the Application was `Degraded`,
-   and the Deployment's `ReplicaFailure` condition held the PodSecurity
-   refusal. Check that condition first, then the namespace's Pod Security
-   labels, which [05.02](../05-security/02-pod-security.md) covers.
+    Look at health and at the Deployment, not at the sync phase. `Succeeded`
+    only means the objects were applied. In 11h the Application was `Degraded`,
+    and the Deployment's `ReplicaFailure` condition held the PodSecurity
+    refusal. Check that condition first, then the namespace's Pod Security
+    labels, which [05.02](../05-security/02-pod-security.md) covers.
 
-   </details>
+    </details>
 
 ## Further reading
 

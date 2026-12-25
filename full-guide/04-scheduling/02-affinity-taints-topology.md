@@ -1016,52 +1016,52 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **A teammate adds a toleration to a Pod for the `dedicated=database:NoSchedule` taint but the Pod is still scheduled on a random node, not the dedicated one. Why, and what's missing?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Tolerations lift the taint's refusal. They never attract a Pod to a node. Without `nodeAffinity` (or `nodeSelector`) pulling the Pod toward the pool, the scheduler treats the pool node as one of many feasible nodes and may pick any. The dedicated-pool recipe is **taint + toleration + required node affinity**, all three (see §3. Pin postgres to the dedicated pool).
+    Tolerations lift the taint's refusal. They never attract a Pod to a node. Without `nodeAffinity` (or `nodeSelector`) pulling the Pod toward the pool, the scheduler treats the pool node as one of many feasible nodes and may pick any. The dedicated-pool recipe is **taint + toleration + required node affinity**, all three (see §3. Pin postgres to the dedicated pool).
 
-   </details>
+    </details>
 
 2. **You set `requiredDuringSchedulingIgnoredDuringExecution` node affinity on a Deployment, then later remove the matching label from the node. The running Pods stay there. Walk through the suffix's literal meaning.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `…DuringScheduling` = the rule is applied when the scheduler places the Pod. `IgnoredDuringExecution` = once running, label changes are ignored for that Pod; it is not evicted. The only mechanism that *does* evict running Pods on a node-side change is a `NoExecute` taint, which is why that effect exists separately. There is no `RequiredDuringExecution` for affinity (see §6. Watch IgnoredDuringExecution actually mean what it says).
+    `…DuringScheduling` = the rule is applied when the scheduler places the Pod. `IgnoredDuringExecution` = once running, label changes are ignored for that Pod; it is not evicted. The only mechanism that *does* evict running Pods on a node-side change is a `NoExecute` taint, which is why that effect exists separately. There is no `RequiredDuringExecution` for affinity (see §6. Watch IgnoredDuringExecution actually mean what it says).
 
-   </details>
+    </details>
 
 3. **You configure `topologySpreadConstraints` with `maxSkew: 1`, `topologyKey: topology.kubernetes.io/zone`, `whenUnsatisfiable: DoNotSchedule` for a 3-replica Deployment. The cluster has only 1 zone. What happens, and what field (GA in 1.30) helps?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   All 3 replicas land in the 1 zone with skew=0 (only one domain, no spread possible): the constraint is satisfied trivially. To force the scheduler to *assume* at least N domains (so spreading kicks in even before all zones have nodes), use `minDomains: 3` (GA in 1.30). With `minDomains` set and only one current zone, replica 2 and 3 stay `Pending` until two more zones exist (see §How it works under the hood, `topologySpreadConstraints` semantics).
+    All 3 replicas land in the 1 zone with skew=0 (only one domain, no spread possible): the constraint is satisfied trivially. To force the scheduler to *assume* at least N domains (so spreading kicks in even before all zones have nodes), use `minDomains: 3` (GA in 1.30). With `minDomains` set and only one current zone, replica 2 and 3 stay `Pending` until two more zones exist (see §How it works under the hood, `topologySpreadConstraints` semantics).
 
-   </details>
+    </details>
 
 4. **A node briefly becomes `NotReady` because of a 30-second network blip. Why don't all the Pods on it get evicted immediately, and what controls the timing?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The node controller adds `node.kubernetes.io/not-ready:NoExecute` when status flips, but admission has auto-injected a 300s `tolerationSeconds` for that taint on every Pod by default. So Pods are evicted only after 5 minutes: long enough for a blip to resolve without thrashing workloads. You can tune `tolerationSeconds` lower for faster failover, but at the cost of evicting on brief flaps (see §How it works under the hood, built-in taints).
+    The node controller adds `node.kubernetes.io/not-ready:NoExecute` when status flips, but admission has auto-injected a 300s `tolerationSeconds` for that taint on every Pod by default. So Pods are evicted only after 5 minutes: long enough for a blip to resolve without thrashing workloads. You can tune `tolerationSeconds` lower for faster failover, but at the cost of evicting on brief flaps (see §How it works under the hood, built-in taints).
 
-   </details>
+    </details>
 
 5. **A teammate with `create` on Deployments in `bookstore`, and none on Pods,
    writes a Deployment whose pod template has the same toleration and required
    affinity as postgres. Its Pods land on the pool node. Which control would
    have stopped it, and why can neither the taint nor the affinity do that?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Neither the taint nor the affinity checks who wrote the Pod. The scheduler
-   reads what the Pod says, and this Pod says the right things. The control sits
-   before the scheduler: RBAC decides who may create or update Pods and the
-   workload kinds whose controllers create them, so withholding `pods` alone is
-   not enough (in §5 the lab's `catalog-sa` was refused on both `pods` and
-   `deployments`), and an admission policy can reject tolerations for the pool
-   key from namespaces that may not use the pool. That policy is
-   [05.07](../05-security/07-admission-control-and-policy-as-code.md). A related
-   case: a Pod that sets `nodeName` skips the scheduler and a `NoSchedule`
-   taint, so the control is to deny `nodeName` in sensitive namespaces ([Part 04
-   ch.01](01-scheduler-and-nodes.md)).
+    Neither the taint nor the affinity checks who wrote the Pod. The scheduler
+    reads what the Pod says, and this Pod says the right things. The control sits
+    before the scheduler: RBAC decides who may create or update Pods and the
+    workload kinds whose controllers create them, so withholding `pods` alone is
+    not enough (in §5 the lab's `catalog-sa` was refused on both `pods` and
+    `deployments`), and an admission policy can reject tolerations for the pool
+    key from namespaces that may not use the pool. That policy is
+    [05.07](../05-security/07-admission-control-and-policy-as-code.md). A related
+    case: a Pod that sets `nodeName` skips the scheduler and a `NoSchedule`
+    taint, so the control is to deny `nodeName` in sensitive namespaces ([Part 04
+    ch.01](01-scheduler-and-nodes.md)).
 
-   </details>
+    </details>
 
 ## Further reading
 

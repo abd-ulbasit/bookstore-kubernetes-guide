@@ -1012,87 +1012,87 @@ Checklist (multi-region is healthy when all six are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is "active-active for stateless tiers, active-passive for the database" the typical multi-region shape?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Stateless tiers (storefront, catalog) can serve identical requests from any region; replicating *code* is trivial via GitOps/ApplicationSet. The database can't trivially span regions because (a) synchronous cross-region writes add 50-200ms of WAN latency to every transaction, (b) multi-master conflict resolution is hard for relational data, and (c) CAP says you can't have consistency + availability + partition-tolerance simultaneously. So: writes go to one region (primary), reads can go local in any region (replicas), and failover is a planned operation (promote a standby). Active-active for the DB is possible (Yugabyte, CockroachDB, multi-master Postgres) but adds operational complexity many teams don't need.
+    Stateless tiers (storefront, catalog) can serve identical requests from any region; replicating *code* is trivial via GitOps/ApplicationSet. The database can't trivially span regions because (a) synchronous cross-region writes add 50-200ms of WAN latency to every transaction, (b) multi-master conflict resolution is hard for relational data, and (c) CAP says you can't have consistency + availability + partition-tolerance simultaneously. So: writes go to one region (primary), reads can go local in any region (replicas), and failover is a planned operation (promote a standby). Active-active for the DB is possible (Yugabyte, CockroachDB, multi-master Postgres) but adds operational complexity many teams don't need.
 
-   </details>
+    </details>
 
 2. **Your DR drill: us-east-1 goes down, you promote the eu-west standby. DNS failover takes 90 seconds. What's the RPO and RTO and what determines them?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-**RPO** (Recovery Point Objective) = the data lost = the replication lag at
-   the moment the writer is lost. Asynchronous streaming does not bound that
-   lag, so RPO is a measured number, not zero. Zero needs synchronous
-   replication, paid for on every write. **RTO** (Recovery Time Objective) =
-   time until writes resume = detection + the promotion change + DNS TTL + the
-   application reconnecting to the new primary endpoint. The drill times each
-   step; the runbook in [13.12](12-day-2-runbook-on-call-dr-chaos.md) is what
-   the team executes under stress.
+    **RPO** (Recovery Point Objective) = the data lost = the replication lag at
+       the moment the writer is lost. Asynchronous streaming does not bound that
+       lag, so RPO is a measured number, not zero. Zero needs synchronous
+       replication, paid for on every write. **RTO** (Recovery Time Objective) =
+       time until writes resume = detection + the promotion change + DNS TTL + the
+       application reconnecting to the new primary endpoint. The drill times each
+       step; the runbook in [13.12](12-day-2-runbook-on-call-dr-chaos.md) is what
+       the team executes under stress.
 
-   </details>
+    </details>
 
 3. **DNS TTL is set to 300s. You execute the failover. What user-visible behavior do you see in the first 5 minutes?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-Clients holding cached DNS resolutions for the old endpoint continue hitting
-   the down region. They get connection refused or timeouts until their
-   resolver re-queries. For mobile clients, DNS caching is opaque (the OS
-   caches independently of TTL). For browsers, the cache is usually shorter
-   than the TTL. For server-to-server (B2B integrations), JVM DNS caching
-   depends on `networkaddress.cache.ttl`, and a long-lived JVM can keep an
-   address after the TTL has passed. Check that setting before the drill. The
-   5-minute window has a mix: new connections route correctly, old connections
-   fail, partner integrations may need a restart. Lowering the TTL before a
-   known maintenance window helps, but it costs DNS query volume the rest of
-   the time.
+    Clients holding cached DNS resolutions for the old endpoint continue hitting
+       the down region. They get connection refused or timeouts until their
+       resolver re-queries. For mobile clients, DNS caching is opaque (the OS
+       caches independently of TTL). For browsers, the cache is usually shorter
+       than the TTL. For server-to-server (B2B integrations), JVM DNS caching
+       depends on `networkaddress.cache.ttl`, and a long-lived JVM can keep an
+       address after the TTL has passed. Check that setting before the drill. The
+       5-minute window has a mix: new connections route correctly, old connections
+       fail, partner integrations may need a restart. Lowering the TTL before a
+       known maintenance window helps, but it costs DNS query volume the rest of
+       the time.
 
-   </details>
+    </details>
 
 4. **A teammate proposes synchronous cross-region replication "so there's no RPO." Talk them through the trade-offs.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-Sync replication means every commit waits for at least one remote replica to
-   acknowledge. Each commit then pays a cross-region round trip, so the
-   checkout path gets slower on every write. Throughput drops because writes
-   hold longer. If the remote replica is briefly unreachable, writes block.
-   Synchronous replication trades availability for consistency: acceptable
-   for low-volume, high-value financial transactions, awful for high-volume
-   e-commerce checkouts. The right answer is usually: async streaming with
-   bounded lag + an RPO budget you accept + a tested failover.
+    Sync replication means every commit waits for at least one remote replica to
+       acknowledge. Each commit then pays a cross-region round trip, so the
+       checkout path gets slower on every write. Throughput drops because writes
+       hold longer. If the remote replica is briefly unreachable, writes block.
+       Synchronous replication trades availability for consistency: acceptable
+       for low-volume, high-value financial transactions, awful for high-volume
+       e-commerce checkouts. The right answer is usually: async streaming with
+       bounded lag + an RPO budget you accept + a tested failover.
 
-   </details>
+    </details>
 
 5. **Hands-on: in your three-region setup, kill the writer region's Postgres primary Pod (not the whole cluster). What does CNPG do, and what does the app see?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-CNPG detects the failed primary and promotes an in-region standby on its own,
-   then moves the `-rw` Service to it. Connections to `-rw` reset, and the
-   pool reconnects, so writes pause briefly. In-region replication is
-   asynchronous unless you configure synchronous replication, so a commit the
-   primary acknowledged but had not yet streamed can be lost. The cross-region
-   standbys stay standbys: a region-level failover is a separate, explicit
-   change to `spec.replica.primary`.
+    CNPG detects the failed primary and promotes an in-region standby on its own,
+       then moves the `-rw` Service to it. Connections to `-rw` reset, and the
+       pool reconnects, so writes pause briefly. In-region replication is
+       asynchronous unless you configure synchronous replication, so a commit the
+       primary acknowledged but had not yet streamed can be lost. The cross-region
+       standbys stay standbys: a region-level failover is a separate, explicit
+       change to `spec.replica.primary`.
 
-   </details>
+    </details>
 
 6. **Your management Argo CD can deploy to every region. An attacker who
    controls it reaches all three. Name the two controls in this chapter that
    limit that, and say what neither one stops.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The first is the narrow ServiceAccount per cluster (step 3). Its
-   ClusterRole names only Namespaces, PriorityClasses and Kueue queues, with
-   no wildcard, no RBAC kind and no Secret. The RBAC file stays out of Argo
-   CD's sync, so the token cannot create or change a ClusterRole. The second
-   is the `restricted` label on each namespace (step 1). It refuses a
-   privileged container even when Argo CD submits one. Neither stops a
-   compromised Argo CD from creating a namespace, a PriorityClass or a Kueue
-   queue in every region, from submitting an unsafe workload that
-   `restricted` allows, or from reading the bearer tokens in its own cluster
-   Secrets. The operator role in 13.01 can read those tokens as well.
+    The first is the narrow ServiceAccount per cluster (step 3). Its
+    ClusterRole names only Namespaces, PriorityClasses and Kueue queues, with
+    no wildcard, no RBAC kind and no Secret. The RBAC file stays out of Argo
+    CD's sync, so the token cannot create or change a ClusterRole. The second
+    is the `restricted` label on each namespace (step 1). It refuses a
+    privileged container even when Argo CD submits one. Neither stops a
+    compromised Argo CD from creating a namespace, a PriorityClass or a Kueue
+    queue in every region, from submitting an unsafe workload that
+    `restricted` allows, or from reading the bearer tokens in its own cluster
+    Secrets. The operator role in 13.01 can read those tokens as well.
 
-   </details>
+    </details>
 
 ## Further reading
 

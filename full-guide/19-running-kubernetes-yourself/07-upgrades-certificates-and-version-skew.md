@@ -2769,146 +2769,146 @@ above itself, and skipping a minor is unsupported.
 1. Why must the `kubeadm-certs` Secret be deleted after use, and what does it
    hold?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It holds the CA certificates and keys (`ca.key`, `etcd-ca.key`,
-   `front-proxy-ca.key`) and the service account signing key (`sa.key`, with
-   `sa.pub`). A reader can sign cluster certificates or mint service account
-   tokens. The Secret is encrypted with the key kubeadm prints, but whoever has
-   both has everything. Its bootstrap token owner expires after two hours.
-   Deleting the Secret when the joins finish shrinks that window to minutes.
+    It holds the CA certificates and keys (`ca.key`, `etcd-ca.key`,
+    `front-proxy-ca.key`) and the service account signing key (`sa.key`, with
+    `sa.pub`). A reader can sign cluster certificates or mint service account
+    tokens. The Secret is encrypted with the key kubeadm prints, but whoever has
+    both has everything. Its bootstrap token owner expires after two hours.
+    Deleting the Secret when the joins finish shrinks that window to minutes.
 
-   </details>
+    </details>
 
 2. Why do `admin.conf` and `super-admin.conf` stay off laptops, and what is
    `kubeadm kubeconfig user` for?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `admin.conf` is bound to `cluster-admin` (user `kubernetes-admin`, group
-   `kubeadm:cluster-admins`). `super-admin.conf` carries group `system:masters`
-   and bypasses RBAC, so no RBAC rule stops it. A laptop copy turns one stolen
-   disk or one infected session into cluster-wide control, under an identity
-   shared by everyone holding the file. Keep both on the control plane node.
-   For people and tools, `kubeadm kubeconfig user` makes a kubeconfig with only
-   the permissions that user needs.
+    `admin.conf` is bound to `cluster-admin` (user `kubernetes-admin`, group
+    `kubeadm:cluster-admins`). `super-admin.conf` carries group `system:masters`
+    and bypasses RBAC, so no RBAC rule stops it. A laptop copy turns one stolen
+    disk or one infected session into cluster-wide control, under an identity
+    shared by everyone holding the file. Keep both on the control plane node.
+    For people and tools, `kubeadm kubeconfig user` makes a kubeconfig with only
+    the permissions that user needs.
 
-   </details>
+    </details>
 
 3. Why verify the SHA-256 against the published file, and what changes because
    kubent publishes none?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The `.sha256` beside kubeadm, kubelet and kubectl is the project's statement
-   of what the file should be. A cut-short download fails the comparison. This
-   guide's own kubectl-convert download was truncated, and the published
-   checksum caught it. A checksum fetched from the same host as the file proves
-   the transfer was intact, not where the file came from: a mirror or proxy
-   that serves both the file and its checksum passes. The pin the script
-   carries catches a later change. Origin is the job of the release signature
-   ([08.01][c0801] step 6, [05.06][c0506]). kubent publishes no checksum file
-   and the
-   GitHub API reports no asset digest. The pin in the lab script is a digest
-   this guide computed from one download. It proves the bytes have not changed
-   since then, not that the first download was upstream. For kubent, check the
-   source or build it yourself before trusting the pin.
+    The `.sha256` beside kubeadm, kubelet and kubectl is the project's statement
+    of what the file should be. A cut-short download fails the comparison. This
+    guide's own kubectl-convert download was truncated, and the published
+    checksum caught it. A checksum fetched from the same host as the file proves
+    the transfer was intact, not where the file came from: a mirror or proxy
+    that serves both the file and its checksum passes. The pin the script
+    carries catches a later change. Origin is the job of the release signature
+    ([08.01][c0801] step 6, [05.06][c0506]). kubent publishes no checksum file
+    and the
+    GitHub API reports no asset digest. The pin in the lab script is a digest
+    this guide computed from one download. It proves the bytes have not changed
+    since then, not that the first download was upstream. For kubent, check the
+    source or build it yourself before trusting the pin.
 
-   </details>
+    </details>
 
 4. Order the components of a 1.36 to 1.37 upgrade. Why can `apply` not take
    the cluster from 1.36 to 1.38?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   First control plane node: `plan`, then `apply` to v1.37.x. Then the other
-   control plane nodes with `kubeadm upgrade node`. Then each worker, one at a
-   time: drain, `kubeadm upgrade node`, kubelet, uncordon. Within the control
-   plane, kube-apiserver goes first, then the controller manager, scheduler and
-   cloud controller manager. `apply` cannot cross two minors. The lab printed
-   `Specified version to upgrade to "v1.38.0" is at least one minor release
-   higher than the kubeadm minor release (38 > 37). Such an upgrade is not
-   supported`. The route is two steps: 1.36 to 1.37, then 1.37 to 1.38 with a
-   1.38 kubeadm.
+    First control plane node: `plan`, then `apply` to v1.37.x. Then the other
+    control plane nodes with `kubeadm upgrade node`. Then each worker, one at a
+    time: drain, `kubeadm upgrade node`, kubelet, uncordon. Within the control
+    plane, kube-apiserver goes first, then the controller manager, scheduler and
+    cloud controller manager. `apply` cannot cross two minors. The lab printed
+    `Specified version to upgrade to "v1.38.0" is at least one minor release
+    higher than the kubeadm minor release (38 > 37). Such an upgrade is not
+    supported`. The route is two steps: 1.36 to 1.37, then 1.37 to 1.38 with a
+    1.38 kubeadm.
 
-   </details>
+    </details>
 
 5. A worker runs a v1.34 kubelet under a v1.37 kube-apiserver. Is that allowed,
    and what must happen before the control plane moves to 1.38?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Yes, for now. A kubelet may be up to three minors older than the apiserver,
-   and 1.34 is three minors behind 1.37. Once the apiserver is 1.38, 1.34 is
-   four minors behind and outside the policy. Drain that node and upgrade its
-   kubelet to at least 1.35 before the control plane moves. A cluster whose
-   kubelets sit three minors behind must upgrade them before the control plane
-   can move.
+    Yes, for now. A kubelet may be up to three minors older than the apiserver,
+    and 1.34 is three minors behind 1.37. Once the apiserver is 1.38, 1.34 is
+    four minors behind and outside the policy. Drain that node and upgrade its
+    kubelet to at least 1.35 before the control plane moves. A cluster whose
+    kubelets sit three minors behind must upgrade them before the control plane
+    can move.
 
-   </details>
+    </details>
 
 6. Which certificates does an upgrade not renew?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `apply` and `node` renew kubeadm-managed certificates, unless you pass
-   `--certificate-renewal=false`, which renews none. The kubelet client
-   certificate under `/var/lib/kubelet/pki` is not renewed by kubeadm, because
-   the kubelet rotates it itself. The lab saw its serial unchanged after the
-   apply. `check-expiration` does not list `kubelet.conf` because the kubelet
-   rotates that certificate itself. Certificates signed by an
-   external CA are not renewed either, since kubeadm cannot manage them. Run
-   `kubeadm certs check-expiration` after every upgrade and check the rest
-   yourself.
+    `apply` and `node` renew kubeadm-managed certificates, unless you pass
+    `--certificate-renewal=false`, which renews none. The kubelet client
+    certificate under `/var/lib/kubelet/pki` is not renewed by kubeadm, because
+    the kubelet rotates it itself. The lab saw its serial unchanged after the
+    apply. `check-expiration` does not list `kubelet.conf` because the kubelet
+    rotates that certificate itself. Certificates signed by an
+    external CA are not renewed either, since kubeadm cannot manage them. Run
+    `kubeadm certs check-expiration` after every upgrade and check the rest
+    yourself.
 
-   </details>
+    </details>
 
 7. What does the `removed_release` label tell you, and why can pluto and kubent
    lag it?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `removed_release` on `apiserver_requested_deprecated_apis` names the release
-   in which the API is removed, as the apiserver reports it, for requests it
-   actually served. Pluto and kubent carry their own tables. In the lab, pluto
-   5.24.7 reported `VolumeAttributesClass` v1beta1 as not removed at 1.37, and
-   kubent 0.7.3 has no rule for it. The apiserver source marks that API removed
-   in 1.37, and the upstream migration guide does not yet list 1.34 to 1.37
-   removals. When a tool is silent, trust the apiserver metric and the source
-   lifecycle, and update the tools.
+    `removed_release` on `apiserver_requested_deprecated_apis` names the release
+    in which the API is removed, as the apiserver reports it, for requests it
+    actually served. Pluto and kubent carry their own tables. In the lab, pluto
+    5.24.7 reported `VolumeAttributesClass` v1beta1 as not removed at 1.37, and
+    kubent 0.7.3 has no rule for it. The apiserver source marks that API removed
+    in 1.37, and the upstream migration guide does not yet list 1.34 to 1.37
+    removals. When a tool is silent, trust the apiserver metric and the source
+    lifecycle, and update the tools.
 
-   </details>
+    </details>
 
 8. Why does one worker mean downtime?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Drain evicts a node's Pods, and with one worker there is nowhere else for
-   them to go. In the lab the web Pod sat in `Pending` from the drain until the
-   kubelet was swapped and restarted and the node was uncordoned, about 55
-   seconds. A second worker lets you drain the first and move its replicas, so
-   a replicated workload keeps serving. The control plane follows the same
-   logic: with one control plane node, `apply` restarts etcd, the apiserver,
-   the controller manager and the scheduler on that node, so the API can be
-   unavailable while each restarts. The lab did not probe the API during the
-   apply, which took 201 seconds, so that gap is not measured.
+    Drain evicts a node's Pods, and with one worker there is nowhere else for
+    them to go. In the lab the web Pod sat in `Pending` from the drain until the
+    kubelet was swapped and restarted and the node was uncordoned, about 55
+    seconds. A second worker lets you drain the first and move its replicas, so
+    a replicated workload keeps serving. The control plane follows the same
+    logic: with one control plane node, `apply` restarts etcd, the apiserver,
+    the controller manager and the scheduler on that node, so the API can be
+    unavailable while each restarts. The lab did not probe the API during the
+    apply, which took 201 seconds, so that gap is not measured.
 
-   </details>
+    </details>
 
 9. You added a flag to `/etc/kubernetes/manifests/kube-apiserver.yaml` by hand.
    What happens at the next upgrade?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   kubeadm regenerates the manifest from its configuration, so the hand edit
-   is removed. In the lab, `kubeadm upgrade diff` showed the flag as a
-   removal, and it was gone after `apply`. To keep a flag, put it in the
-   kubeadm configuration, which kubeadm keeps in the `kubeadm-config`
-   ConfigMap, and let the upgrade regenerate the manifest from there. The
-   [kubeadm reconfigure page][kubeadm-reconfigure] covers the supported route,
-   including `--patches` on `apply`.
+    kubeadm regenerates the manifest from its configuration, so the hand edit
+    is removed. In the lab, `kubeadm upgrade diff` showed the flag as a
+    removal, and it was gone after `apply`. To keep a flag, put it in the
+    kubeadm configuration, which kubeadm keeps in the `kubeadm-config`
+    ConfigMap, and let the upgrade regenerate the manifest from there. The
+    [kubeadm reconfigure page][kubeadm-reconfigure] covers the supported route,
+    including `--patches` on `apply`.
 
-   </details>
+    </details>
 
 ## Further reading
 

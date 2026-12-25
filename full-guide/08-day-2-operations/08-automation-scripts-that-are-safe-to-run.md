@@ -3334,7 +3334,7 @@ for a verb you did not grant is a finding.
 
 ## Test your understanding
 
-<details>
+<details markdown="1">
 <summary>1. Which set -e cases print went-on? Why is the if case odd? </summary>
 
 Five cases print `went-on`: the function called inside an `if`, the `&&`
@@ -3349,7 +3349,7 @@ ignores every failure in the function.
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>2. Why does local v=$(cmd) hide a failure? What is the fix?</summary>
 
 `local` is a command of its own, and its exit status is zero when it
@@ -3361,7 +3361,7 @@ the script. shellcheck reports this as SC2155. See the
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>3. Security: why is the dry run in the delete body? </summary>
 
 When a DELETE request has a body, the API server decodes the DeleteOptions
@@ -3385,7 +3385,7 @@ back. The source is the
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>4. What does a 409 from apply mean, against a stale 409? </summary>
 
 A 409 from apply is an ownership decision. Another field manager owns the
@@ -3404,7 +3404,7 @@ is a reason to force the write.
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>5. Security: what can the cleaner still delete wrongly?</summary>
 
 The Role has no state or label check, so it allows deleting any Job in
@@ -3425,7 +3425,7 @@ the server enforces.
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>6. Why did moto return seven volumes, and so what?</summary>
 
 The lab asked for `describe_volumes(MaxResults=3)`. moto answered with all
@@ -3439,7 +3439,7 @@ check the real behaviour on a real account before you rely on it. See the
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>7. Security: why is the refused Job a good outcome?</summary>
 
 The label is what made the cleaner visit p08-08-other. A label selects a

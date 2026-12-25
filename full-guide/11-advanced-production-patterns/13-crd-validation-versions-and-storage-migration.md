@@ -2835,7 +2835,7 @@ The removal checklist, in the order the lab recommends. Do not skip a step.
 **1. A teammate removes the `self == oldSelf` rule from `tenantName`, because
 it blocks a fix. What changes, and what does the CRD still protect?**
 
-<details>
+<details markdown="1">
 <summary>Show the answer</summary>
 
 Any principal that can update a `Tenant` can now change `tenantName`. Other
@@ -2853,7 +2853,7 @@ object and migrate the references.
 CRD. An object stored before the rule existed has an `owner` that breaks it.
 Which updates pass?**
 
-<details>
+<details markdown="1">
 <summary>Show the answer</summary>
 
 An update that leaves `owner` as it is passes, with a `Warning:` line in
@@ -2869,7 +2869,7 @@ be checked again whenever any field under `spec` changed.
 **3. `status.storedVersions` shows only `v1beta1`. Why is that not enough to
 drop `v1alpha1`?**
 
-<details>
+<details markdown="1">
 <summary>Show the answer</summary>
 
 The field is a record of the versions the API server has stored, and it can be
@@ -2885,7 +2885,7 @@ reads, before you remove the version.
 **4. A teammate starts the migration right after setting `served: false` on
 the old version. Why does the lab migrate first instead?**
 
-<details>
+<details markdown="1">
 <summary>Show the answer</summary>
 
 Because the migrate-first order passed in both runs where it was used, and the
@@ -2905,7 +2905,7 @@ rewritten. The order is the thing to rely on.
 **5. A rule iterates `owners` and has no bound on the list. What happens when
 the CRD is applied?**
 
-<details>
+<details markdown="1">
 <summary>Show the answer</summary>
 
 The API server estimates the cost of the rule when the CRD is written. With no
@@ -2920,7 +2920,7 @@ were set (evidence lines 217 to 245). Set `maxItems` on every list and
 **6. The `tenantName` rule is `self == oldSelf`, and the field is optional. A
 user unsets it and then sets it again. Does the rule run on each step?**
 
-<details>
+<details markdown="1">
 <summary>Show the answer</summary>
 
 No. A transition rule does not run when an optional field goes from unset to

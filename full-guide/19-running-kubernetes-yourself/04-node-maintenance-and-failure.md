@@ -2403,112 +2403,112 @@ The checklist:
 1. The API answers an allowed eviction with `201`, but the docs say `200`.
    What should a script check, and what does a `429` mean?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-Treat any 2xx as allowed. The lab's 1.37 server answered `201`. A `429` means
-the eviction is not allowed right now, because the PDB has no disruption left,
-or because of API rate limiting. Retry later, and read the `causes` list to
-see which budget refused it. Do not turn a `429` into a forced delete.
+    Treat any 2xx as allowed. The lab's 1.37 server answered `201`. A `429` means
+    the eviction is not allowed right now, because the PDB has no disruption left,
+    or because of API rate limiting. Retry later, and read the `causes` list to
+    see which budget refused it. Do not turn a `429` into a forced delete.
 
-</details>
+    </details>
 
 2. A replacement StatefulSet Pod stays Pending after the old node is replaced.
    Why does a new Node not fix it?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The PersistentVolume carries a node affinity that names the old node, and the
-scheduler places the Pod only where that affinity matches. The lab's event
-read "didn't match PersistentVolume's node affinity". A new Node does not
-change the PV. The fix is in the storage design, which [chapter 03.06][c-03-06]
-covers.
+    The PersistentVolume carries a node affinity that names the old node, and the
+    scheduler places the Pod only where that affinity matches. The lab's event
+    read "didn't match PersistentVolume's node affinity". A new Node does not
+    change the PV. The fix is in the storage design, which [chapter 03.06][c-03-06]
+    covers.
 
-</details>
+    </details>
 
 3. Which component must finish before a VolumeAttachment goes away, and how
    does it say so?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The external attacher for the driver the VolumeAttachment names. It adds its
-own finalizer, `external-attacher/hostpath-csi-k8s-io` in the lab, and the
-object stays until that attacher removes it. Removing the finalizer by hand
-skips the attacher's work, so do it only when the volume and its node are both
-gone.
+    The external attacher for the driver the VolumeAttachment names. It adds its
+    own finalizer, `external-attacher/hostpath-csi-k8s-io` in the lab, and the
+    object stays until that attacher removes it. Removing the finalizer by hand
+    skips the attacher's work, so do it only when the volume and its node are both
+    gone.
 
-</details>
+    </details>
 
 4. (Security.) Who may add the out-of-service taint, and what does it allow?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-Anyone who can patch Node objects can add it. Keep that permission with the
-maintenance role and out of general operator roles. The taint lets the
-controllers force delete Pods without a toleration and detach their volumes
-immediately. The docs warn that doing this to a node that is still running can
-corrupt data. Fence first, and record who added the taint.
+    Anyone who can patch Node objects can add it. Keep that permission with the
+    maintenance role and out of general operator roles. The taint lets the
+    controllers force delete Pods without a toleration and detach their volumes
+    immediately. The docs warn that doing this to a node that is still running can
+    corrupt data. Fence first, and record who added the taint.
 
-</details>
+    </details>
 
 5. A kured Pod that holds the lock restarts. What happens to the lock?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The lock is an annotation on the kured DaemonSet. A kured that holds it
-uncordons its own node on start, unless the lock records that the node was
-already cordoned, and then releases the lock. In the lab, the lock passed to
-the other node once the Pod was deleted (step 25). If the holder died without
-releasing, the annotation stays until `--lock-ttl` expires or someone removes
-it.
+    The lock is an annotation on the kured DaemonSet. A kured that holds it
+    uncordons its own node on start, unless the lock records that the node was
+    already cordoned, and then releases the lock. In the lab, the lock passed to
+    the other node once the Pod was deleted (step 25). If the holder died without
+    releasing, the annotation stays until `--lock-ttl` expires or someone removes
+    it.
 
-</details>
+    </details>
 
 6. (Security.) kured needs host namespaces and privilege. What Pod Security
    level does its namespace take, and what must the registry say?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The release manifest sets `hostPID: true`, `privileged: true` and a `hostPath`
-mount, so the namespace must be labelled `privileged`. The `restricted` level
-refuses all three, as the admission warning in lab step 21 shows. The
-namespace needs an entry in `security/namespace-exceptions.yaml` with its
-reason, its chapter and an expiry within 12 months. Keep that exception to the
-kured namespace.
+    The release manifest sets `hostPID: true`, `privileged: true` and a `hostPath`
+    mount, so the namespace must be labelled `privileged`. The `restricted` level
+    refuses all three, as the admission warning in lab step 21 shows. The
+    namespace needs an entry in `security/namespace-exceptions.yaml` with its
+    reason, its chapter and an expiry within 12 months. Keep that exception to the
+    kured namespace.
 
-</details>
+    </details>
 
 7. What can the lab not show about graceful shutdown, and why?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-It cannot show the shutdown taking effect. The kind node has no D-Bus system
-socket, so the kubelet's shutdown manager failed to start (step 27), and the
-node stayed Ready. The lab could read the settings from `/configz`, but it
-could not show systemd holding the shutdown open or Pods finishing inside
-their grace period. Run it on a systemd node with D-Bus to see those.
+    It cannot show the shutdown taking effect. The kind node has no D-Bus system
+    socket, so the kubelet's shutdown manager failed to start (step 27), and the
+    node stayed Ready. The lab could read the settings from `/configz`, but it
+    could not show systemd holding the shutdown open or Pods finishing inside
+    their grace period. Run it on a systemd node with D-Bus to see those.
 
-</details>
+    </details>
 
 8. The lab removed a VolumeAttachment's finalizer by hand. Why was that safe
    there, and what would make it unsafe elsewhere?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The volume was a directory on a node the lab had already stopped for good, and
-the Pod that used it was gone. Nothing could still write to it. Removing the
-finalizer skips the driver's unpublish call, so on a real cluster it is safe
-only after you have shown that the node is off and nothing uses the volume.
-Otherwise two nodes may write to one volume.
+    The volume was a directory on a node the lab had already stopped for good, and
+    the Pod that used it was gone. Nothing could still write to it. Removing the
+    finalizer skips the driver's unpublish call, so on a real cluster it is safe
+    only after you have shown that the node is off and nothing uses the volume.
+    Otherwise two nodes may write to one volume.
 
-</details>
+    </details>
 
 ## Further reading
 

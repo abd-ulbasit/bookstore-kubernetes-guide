@@ -759,61 +759,61 @@ Pre-upgrade checklist (the bump is safe when all five are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does the control plane move first, and why does AWS list add-ons after nodes when this tree updates some add-ons alongside the node roll?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The skew policy allows kubelet to be **older** than apiserver (up to 3
-   minors behind) but **never newer**, so nodes cannot move ahead of the
-   control plane. AWS's update procedure lists nodes before add-ons. The tree
-   enforces the control plane first. It updates vpc-cni, kube-proxy, CoreDNS
-   and EBS-CSI in the same apply as the node roll, and the only ordering for
-   vpc-cni is a 30-second timer; [14.03](03-eks-addon-management.md) explains
-   why. The skew policy allows that parallel update. Check the add-on versions
-   after the apply (step 7).
+    The skew policy allows kubelet to be **older** than apiserver (up to 3
+    minors behind) but **never newer**, so nodes cannot move ahead of the
+    control plane. AWS's update procedure lists nodes before add-ons. The tree
+    enforces the control plane first. It updates vpc-cni, kube-proxy, CoreDNS
+    and EBS-CSI in the same apply as the node roll, and the only ordering for
+    vpc-cni is a 30-second timer; [14.03](03-eks-addon-management.md) explains
+    why. The skew policy allows that parallel update. Check the add-on versions
+    after the apply (step 7).
 
-   </details>
+    </details>
 
 2. **You inherit a cluster on EKS 1.33, whose standard support ended on 2026-07-29. Finance says the budget alarm has doubled since then. What's happening, and what do you do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The cluster slipped into extended support on 2026-07-29, so AWS is billing the $0.50/cluster-hour surcharge (~$365/month per cluster) on top of the normal $0.10/hr. The fix is an explicit upgrade chain through every intermediate minor (1.33 → 1.34 → 1.35 → 1.36 → 1.37), or stand up a fresh blue-green cluster on 1.37 and migrate with Argo CD ApplicationSet, then retire the old one. Skipping minors is not supported; the discipline going forward is a quarterly bump cadence so you never slip into extended support again.
+    The cluster slipped into extended support on 2026-07-29, so AWS is billing the $0.50/cluster-hour surcharge (~$365/month per cluster) on top of the normal $0.10/hr. The fix is an explicit upgrade chain through every intermediate minor (1.33 → 1.34 → 1.35 → 1.36 → 1.37), or stand up a fresh blue-green cluster on 1.37 and migrate with Argo CD ApplicationSet, then retire the old one. Skipping minors is not supported; the discipline going forward is a quarterly bump cadence so you never slip into extended support again.
 
-   </details>
+    </details>
 
 3. **A team pins `addon_version = "v1.20.0-eksbuild.1"` in Terraform to "avoid surprises." Six months later they move the control plane to 1.37. What happens to that add-on, and why is it a problem?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The pin bypasses the tree's `aws_eks_addon_version` lookup, and EKS does
-   not update an add-on when the cluster updates. With the pin unchanged, the
-   plan shows no change for that add-on, so it stays on a build chosen for an
-   older minor and not checked against 1.37. AWS asks you to verify add-on
-   compatibility with the cluster before an update. The chapter's pattern,
-   `addon_version` from an `aws_eks_addon_version` lookup for the cluster's
-   version, moves the add-on with each bump. Hold a build only as a reviewed
-   exception: the PR names the reason, and the next upgrade PR removes the pin
-   ([14.03](03-eks-addon-management.md)).
+    The pin bypasses the tree's `aws_eks_addon_version` lookup, and EKS does
+    not update an add-on when the cluster updates. With the pin unchanged, the
+    plan shows no change for that add-on, so it stays on a build chosen for an
+    older minor and not checked against 1.37. AWS asks you to verify add-on
+    compatibility with the cluster before an update. The chapter's pattern,
+    `addon_version` from an `aws_eks_addon_version` lookup for the cluster's
+    version, moves the add-on with each bump. Hold a build only as a reviewed
+    exception: the PR names the reason, and the next upgrade PR removes the pin
+    ([14.03](03-eks-addon-management.md)).
 
-   </details>
+    </details>
 
 4. **What does `kubent --target-version 1.37` actually catch that `terraform plan` won't, and why is it the load-bearing pre-flight step?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `kubent` walks every resource in the cluster + every Helm release's manifests + any local YAML, and flags anything using an API removed in the target version. Terraform plan only sees what Terraform manages: Helm charts deployed by Argo CD, hand-applied CRDs, and Operator-installed resources are invisible to it. A cluster with deprecated APIs upgrades fine but the next `kubectl apply` of any object on a removed API fails, often hours later in an unrelated CI job, which makes the root cause hard to find.
+    `kubent` walks every resource in the cluster + every Helm release's manifests + any local YAML, and flags anything using an API removed in the target version. Terraform plan only sees what Terraform manages: Helm charts deployed by Argo CD, hand-applied CRDs, and Operator-installed resources are invisible to it. A cluster with deprecated APIs upgrades fine but the next `kubectl apply` of any object on a removed API fails, often hours later in an unrelated CI job, which makes the root cause hard to find.
 
-   </details>
+    </details>
 
 5. **Hands-on extension: in a staging cluster, set the managed node group's `force_update_version = false` and try a control-plane bump while a Pod with no PDB has `terminationGracePeriodSeconds: 3600`. Observe.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The control-plane bump succeeds. The node-group roll stops at the node that holds the pod. Its drain waits for the pod to leave, and if pods remain after 15 minutes the update fails with `PodEvictionFailure`, because `force_update_version` is false. Setting it to true makes the update delete those pods. The lesson: each node's drain has a 15-minute budget, so set grace periods and PDBs with that budget in mind, and give stateful workloads (CNPG primary, Kafka brokers) PDBs of `minAvailable: <quorum>` set in their Helm charts before any upgrade runbook.
+    The control-plane bump succeeds. The node-group roll stops at the node that holds the pod. Its drain waits for the pod to leave, and if pods remain after 15 minutes the update fails with `PodEvictionFailure`, because `force_update_version` is false. Setting it to true makes the update delete those pods. The lesson: each node's drain has a 15-minute budget, so set grace periods and PDBs with that budget in mind, and give stateful workloads (CNPG primary, Kafka brokers) PDBs of `minAvailable: <quorum>` set in their Helm charts before any upgrade runbook.
 
-   </details>
+    </details>
 
 6. **AWS says the Kubernetes community stops releasing CVE patches for unsupported versions. What does a cluster that is never upgraded face, and which control in this chapter stops it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Past end of extended support, the control plane gets no upstream CVE fixes, and a vulnerability in that version may never be reported. AWS does not let a control plane stay there: it auto-upgrades the cluster at a time it picks, with no notice. The control is a scheduled bump, not AWS's: the calendar entry 60 days before each standard-support end date, the quarterly cadence, and the pre-flight checks, so the change lands on your schedule.
+    Past end of extended support, the control plane gets no upstream CVE fixes, and a vulnerability in that version may never be reported. AWS does not let a control plane stay there: it auto-upgrades the cluster at a time it picks, with no notice. The control is a scheduled bump, not AWS's: the calendar entry 60 days before each standard-support end date, the quarterly cadence, and the pre-flight checks, so the change lands on your schedule.
 
-   </details>
+    </details>
 
 ## Further reading
 

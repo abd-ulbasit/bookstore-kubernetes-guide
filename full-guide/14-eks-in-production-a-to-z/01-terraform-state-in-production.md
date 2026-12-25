@@ -786,38 +786,38 @@ State-backend checklist (the migration is done when all eight are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does the chapter say `use_lockfile = true` replaces the DynamoDB lock table, and what changed in S3 that made this possible?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   S3 added conditional writes. A `PutObject` with `If-None-Match: *` succeeds only when no object exists at that key, and otherwise fails with `412 Precondition Failed`. Terraform 1.10+ creates the `<key>.tflock` object that way and deletes it when the run ends. That atomic create-if-absent is what lets the backend drop the DynamoDB table that used to provide it.
+    S3 added conditional writes. A `PutObject` with `If-None-Match: *` succeeds only when no object exists at that key, and otherwise fails with `412 Precondition Failed`. Terraform 1.10+ creates the `<key>.tflock` object that way and deletes it when the run ends. That atomic create-if-absent is what lets the backend drop the DynamoDB table that used to provide it.
 
-   </details>
+    </details>
 
 2. **A teammate runs `terraform apply`, their laptop crashes mid-apply, and now every subsequent `terraform plan` errors with `Error acquiring the state lock`. What do you actually do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Confirm nothing is genuinely running (no GitHub Actions apply job in flight, the teammate's laptop is not somehow still running), then run `terraform force-unlock <UUID>` with the UUID printed in the error. The `.tflock` object in S3 is just stale metadata after a crashed apply; force-unlock deletes it. Running force-unlock while an apply is genuinely in flight is the dangerous case: it lets a second apply race the first.
+    Confirm nothing is genuinely running (no GitHub Actions apply job in flight, the teammate's laptop is not somehow still running), then run `terraform force-unlock <UUID>` with the UUID printed in the error. The `.tflock` object in S3 is just stale metadata after a crashed apply; force-unlock deletes it. Running force-unlock while an apply is genuinely in flight is the dangerous case: it lets a second apply race the first.
 
-   </details>
+    </details>
 
 3. **Your state holds an `aws_iam_access_key` secret in plaintext. Which controls limit who can read it, and why is SSE-S3 alone not enough?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The public-access block and the TLS-only policy keep the bucket private and
-   force HTTPS. IAM decides who holds `s3:GetObject`, and with SSE-S3 every
-   one of those principals reads the secret in plaintext. SSE-KMS adds a
-   second gate: reading state also needs `kms:Decrypt` under a key policy, and CloudTrail logs the KMS calls. With a Bucket Key, S3 makes one KMS call per requester per key period, not one per read. The
-   stronger fix is upstream: avoid long-lived access keys in Terraform, or
-   pass a `pgp_key`, which keeps the secret out of plaintext state at the cost
-   of automation.
+    The public-access block and the TLS-only policy keep the bucket private and
+    force HTTPS. IAM decides who holds `s3:GetObject`, and with SSE-S3 every
+    one of those principals reads the secret in plaintext. SSE-KMS adds a
+    second gate: reading state also needs `kms:Decrypt` under a key policy, and CloudTrail logs the KMS calls. With a Bucket Key, S3 makes one KMS call per requester per key period, not one per read. The
+    stronger fix is upstream: avoid long-lived access keys in Terraform, or
+    pass a `pgp_key`, which keeps the secret out of plaintext state at the cost
+    of automation.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: point the bookstore-platform tree at a brand-new S3 bucket without running `bootstrap-state.sh` first; run `terraform init`.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   `terraform init` errors with an S3 `NoSuchBucket` / `AccessDenied` because the backend can't write the state object to a bucket that doesn't yet exist. That's the chicken-and-egg this chapter resolves: the bootstrap script creates the bucket (with versioning + encryption + public-access-block + lifecycle) using the AWS CLI, and only then does `init -migrate-state` move the tree's real state in. A bucket created by hand skips these settings unless someone checks each one, so run the script.
+    `terraform init` errors with an S3 `NoSuchBucket` / `AccessDenied` because the backend can't write the state object to a bucket that doesn't yet exist. That's the chicken-and-egg this chapter resolves: the bootstrap script creates the bucket (with versioning + encryption + public-access-block + lifecycle) using the AWS CLI, and only then does `init -migrate-state` move the tree's real state in. A bucket created by hand skips these settings unless someone checks each one, so run the script.
 
-   </details>
+    </details>
 
 ## Further reading
 

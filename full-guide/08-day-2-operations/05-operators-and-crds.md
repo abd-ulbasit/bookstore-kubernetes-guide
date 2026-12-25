@@ -1934,78 +1934,78 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **In one sentence each, define CRD, Controller, and Operator, and explain how they compose.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **CRD** = a `CustomResourceDefinition` registered with the apiserver: teaches the API a new noun (e.g., `kind: Cluster`) with OpenAPI v3 validation, served like a built-in. **Controller** = a reconcile loop (observe → diff → act, level-triggered + idempotent) watching some object kind and making the world match `.spec`. **Operator** = a CRD + controller pair encoding an expert's operational knowledge for a stateful thing (Postgres failover, certificate renewal, backup orchestration). Operator = CRD + Controller + Domain Expertise. See §Mental model.
+    **CRD** = a `CustomResourceDefinition` registered with the apiserver: teaches the API a new noun (e.g., `kind: Cluster`) with OpenAPI v3 validation, served like a built-in. **Controller** = a reconcile loop (observe → diff → act, level-triggered + idempotent) watching some object kind and making the world match `.spec`. **Operator** = a CRD + controller pair encoding an expert's operational knowledge for a stateful thing (Postgres failover, certificate renewal, backup orchestration). Operator = CRD + Controller + Domain Expertise. See §Mental model.
 
-   </details>
+    </details>
 
 2. **Why does the chapter say a controller is "level-triggered, not edge-triggered", and why does that matter?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Level-triggered = the controller reconciles to the **current** state of `.spec`, regardless of how many edits happened or in what order; if it misses an event it self-corrects on the next poll. Edge-triggered = it reacts to *each delta* in sequence; one missed event leaves it desynced forever. Kubernetes is level-triggered because controllers crash, get rate-limited, or lag: and the cluster must still converge. This is why `kubectl apply` is idempotent and why "reconcile every 30s" is correct (boring is good): the controller catches up on its own. The whole declarative model rests on this property.
+    Level-triggered = the controller reconciles to the **current** state of `.spec`, regardless of how many edits happened or in what order; if it misses an event it self-corrects on the next poll. Edge-triggered = it reacts to *each delta* in sequence; one missed event leaves it desynced forever. Kubernetes is level-triggered because controllers crash, get rate-limited, or lag: and the cluster must still converge. This is why `kubectl apply` is idempotent and why "reconcile every 30s" is correct (boring is good): the controller catches up on its own. The whole declarative model rests on this property.
 
-   </details>
+    </details>
 
 3. **A team wants to "just write our own Postgres controller" because they have specific HA needs. What's the build-vs-buy framework, and what do you tell them?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Operator Capability Levels (1=install, 2=upgrade, 3=lifecycle, 4=insights, 5=autopilot) give you a target. **Buy** (CloudNativePG, Zalando Postgres Operator, Stackgres) when a mature L4-L5 operator covers your domain: you get years of failure-handling for free. **Build** only when no operator covers your *unique* requirements (a domain-specific CRD like "TenantEnvironment", an internal-only workflow). And then treat your controller as production software (leader election for HA, bounded reconcile, tested idempotency, RBAC). The reality is that 99% of Postgres needs are met by CNPG; build is almost always wrong for general-purpose stateful systems.
+    The Operator Capability Levels (1=install, 2=upgrade, 3=lifecycle, 4=insights, 5=autopilot) give you a target. **Buy** (CloudNativePG, Zalando Postgres Operator, Stackgres) when a mature L4-L5 operator covers your domain: you get years of failure-handling for free. **Build** only when no operator covers your *unique* requirements (a domain-specific CRD like "TenantEnvironment", an internal-only workflow). And then treat your controller as production software (leader election for HA, bounded reconcile, tested idempotency, RBAC). The reality is that 99% of Postgres needs are met by CNPG; build is almost always wrong for general-purpose stateful systems.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: see the additive swap. With the Bookstore deployed, apply `cnpg-cluster.yaml` (CNPG installed). Now run `kubectl get pods -n bookstore -l cnpg.io/cluster=bookstore-db` and `kubectl get svc -n bookstore -l cnpg.io/cluster=bookstore-db`. What does the operator create that you didn't write?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   3 pods (`bookstore-db-1`, `-2`, `-3`): one primary, two replicas with streaming replication. Three Services: `bookstore-db-rw` (writes go to primary), `bookstore-db-ro` (reads load-balanced across replicas), `bookstore-db-r` (any healthy instance). The operator handled: HA topology, replica seeding, failover logic, role tracking, Service selectors. You wrote about 25 lines of YAML; CNPG handled hundreds of lines of operational logic that a hand-rolled StatefulSet would have to encode. That's the value proposition of buying an operator over building a StatefulSet.
+    3 pods (`bookstore-db-1`, `-2`, `-3`): one primary, two replicas with streaming replication. Three Services: `bookstore-db-rw` (writes go to primary), `bookstore-db-ro` (reads load-balanced across replicas), `bookstore-db-r` (any healthy instance). The operator handled: HA topology, replica seeding, failover logic, role tracking, Service selectors. You wrote about 25 lines of YAML; CNPG handled hundreds of lines of operational logic that a hand-rolled StatefulSet would have to encode. That's the value proposition of buying an operator over building a StatefulSet.
 
-   </details>
+    </details>
 
 5. **A teammate sees `apiVersion: postgresql.cnpg.io/v1` in a YAML file and asks "is this a real Kubernetes type?" What's the precise answer, and why does it print `no matches for kind` until CNPG is installed?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It's a **real Kubernetes type** in every sense: the apiserver serves it, RBAC applies to it, kubectl handles it, etcd stores it: **once the CNPG CRD is registered**. CRDs add API types **dynamically**; before the CNPG operator is installed, that `Cluster` kind literally doesn't exist in the apiserver, so `kubectl apply` returns `no matches for kind: "Cluster"`. After the CRD is registered (via the operator's Helm install), it's indistinguishable from a built-in type. This is why every CRD-backed object in the guide carries an explicit "needs the operator installed" note: the cluster's API surface is *programmable*.
+    It's a **real Kubernetes type** in every sense: the apiserver serves it, RBAC applies to it, kubectl handles it, etcd stores it: **once the CNPG CRD is registered**. CRDs add API types **dynamically**; before the CNPG operator is installed, that `Cluster` kind literally doesn't exist in the apiserver, so `kubectl apply` returns `no matches for kind: "Cluster"`. After the CRD is registered (via the operator's Helm install), it's indistinguishable from a built-in type. This is why every CRD-backed object in the guide carries an explicit "needs the operator installed" note: the cluster's API surface is *programmable*.
 
-   </details>
+    </details>
 
 6. **A Cluster manifest sets `spec.securityContext.privileged: true`, and the CRD schema accepts it. What refuses the Pod the operator would then create, and where does that check run?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The namespace's Pod Security admission (the `restricted` level), at the API server, when the operator submits the Pod. The CRD schema only checks that `privileged` is a boolean, so it cannot judge intent. [Chapter 08.04](04-multi-tenancy-and-namespaces.md) runs that check on a Pod with that setting and prints the refusal, which lists every rule the Pod breaks.
+    The namespace's Pod Security admission (the `restricted` level), at the API server, when the operator submits the Pod. The CRD schema only checks that `privileged` is a boolean, so it cannot judge intent. [Chapter 08.04](04-multi-tenancy-and-namespaces.md) runs that check on a Pod with that setting and prints the refusal, which lists every rule the Pod breaks.
 
-   </details>
+    </details>
 
 7. **A namespace is Terminating, and `kubectl get all` prints nothing. What do
    you read first, and which two causes do the conditions separate?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Read the namespace's `status.conditions` first, with the filter in step 11.
-   `kubectl get all` lists a fixed set of types, so an empty answer proves
-   little. Step 11 lists every namespaced type instead. The conditions separate
-   two causes. `NamespaceFinalizersRemaining` names a finalizer on an object
-   that still exists: find that object and its controller. A True
-   `NamespaceDeletionDiscoveryFailure` names an API group that cannot be
-   discovered: look at the APIService behind it, as in step 12. In the
-   transcript's 12j the leftover list is empty and only the discovery
-   condition is True, so the list alone would send you the wrong way.
+    Read the namespace's `status.conditions` first, with the filter in step 11.
+    `kubectl get all` lists a fixed set of types, so an empty answer proves
+    little. Step 11 lists every namespaced type instead. The conditions separate
+    two causes. `NamespaceFinalizersRemaining` names a finalizer on an object
+    that still exists: find that object and its controller. A True
+    `NamespaceDeletionDiscoveryFailure` names an API group that cannot be
+    discovered: look at the APIService behind it, as in step 12. In the
+    transcript's 12j the leftover list is empty and only the discovery
+    condition is True, so the list alone would send you the wrong way.
 
-   </details>
+    </details>
 
 8. **Why is `finalize` not a fix, and what does the next owner of the name
    see?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `finalize` clears `spec.finalizers` on the namespace and removes the
-   namespace object. It runs none of the cleanup that the finalizers stood for,
-   and it leaves in storage whatever the namespace controller had not yet
-   removed. In the transcript's 12l that was the ConfigMap, which kept its
-   `example.com/lab-cleanup` finalizer. A namespace
-   with the same name, created later, showed the ConfigMap again with that
-   finalizer. The next owner of the name sees objects it did not create, and
-   they stay until something clears their finalizer. Use the ladder in step 11
-   instead.
+    `finalize` clears `spec.finalizers` on the namespace and removes the
+    namespace object. It runs none of the cleanup that the finalizers stood for,
+    and it leaves in storage whatever the namespace controller had not yet
+    removed. In the transcript's 12l that was the ConfigMap, which kept its
+    `example.com/lab-cleanup` finalizer. A namespace
+    with the same name, created later, showed the ConfigMap again with that
+    finalizer. The next owner of the name sees objects it did not create, and
+    they stay until something clears their finalizer. Use the ladder in step 11
+    instead.
 
-   </details>
+    </details>
 
 ## Further reading
 

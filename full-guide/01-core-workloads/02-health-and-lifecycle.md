@@ -759,54 +759,54 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is "liveness checks the DB" a classic outage anti-pattern, and where should that check actually live?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   If liveness pings the DB, a brief DB outage makes every replica fail liveness, the kubelet kills and restarts each, they restart-loop simultaneously; the cluster amplifies the DB blip into a full self-inflicted outage with no human action. Liveness must check only intra-process health (event loop alive, mutexes not deadlocked). Dependency reachability belongs in readiness, where failure drops the Pod from endpoints *without* restart (see §Production notes and §Probe handlers).
+    If liveness pings the DB, a brief DB outage makes every replica fail liveness, the kubelet kills and restarts each, they restart-loop simultaneously; the cluster amplifies the DB blip into a full self-inflicted outage with no human action. Liveness must check only intra-process health (event loop alive, mutexes not deadlocked). Dependency reachability belongs in readiness, where failure drops the Pod from endpoints *without* restart (see §Production notes and §Probe handlers).
 
-   </details>
+    </details>
 
 2. **A teammate observes ~1 second of `connection refused` errors on every rollout. The app handles SIGTERM correctly. What's the most likely cause and what one-line manifest change fixes it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The endpoint-removal propagation race: the Pod gets `deletionTimestamp`, and without a sleep SIGTERM follows at once, but the proxies (kube-proxy on every node, or an ingress controller) have not yet stopped routing to it; new traffic still arrives at a closing socket. The lag depends on the data path, and [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md) times it for an ingress controller. Fix with `lifecycle.preStop.sleep.seconds: 5` (native sleep handler) so endpoint removal propagates before the app stops accepting (see §Lifecycle hooks and §Production notes, "preStop sleep is load-bearing").
+    The endpoint-removal propagation race: the Pod gets `deletionTimestamp`, and without a sleep SIGTERM follows at once, but the proxies (kube-proxy on every node, or an ingress controller) have not yet stopped routing to it; new traffic still arrives at a closing socket. The lag depends on the data path, and [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md) times it for an ingress controller. Fix with `lifecycle.preStop.sleep.seconds: 5` (native sleep handler) so endpoint removal propagates before the app stops accepting (see §Lifecycle hooks and §Production notes, "preStop sleep is load-bearing").
 
-   </details>
+    </details>
 
 3. **The catalog image is `gcr.io/distroless/static:nonroot`. Why does `lifecycle.preStop.exec: { command: ["/bin/sleep","5"] }` skip the grace delay without failing the Pod, and what's the right replacement?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Distroless static has no shell *and no coreutils*. There is no `/bin/sleep`. An `exec` preStop pointing at a missing binary fails, the kubelet records a `FailedPreStopHook` event, sends SIGTERM with no delay, and the drain is skipped. Use the native `lifecycle.preStop.sleep: { seconds: 5 }` handler (beta default-on in 1.30, GA 1.34) implemented by the kubelet itself, no in-image binary required (see §Why the native `sleep` handler).
+    Distroless static has no shell *and no coreutils*. There is no `/bin/sleep`. An `exec` preStop pointing at a missing binary fails, the kubelet records a `FailedPreStopHook` event, sends SIGTERM with no delay, and the drain is skipped. Use the native `lifecycle.preStop.sleep: { seconds: 5 }` handler (beta default-on in 1.30, GA 1.34) implemented by the kubelet itself, no in-image binary required (see §Why the native `sleep` handler).
 
-   </details>
+    </details>
 
 4. **The catalog Pod sets `failureThreshold: 30` and `periodSeconds: 5` on its startup probe but a much shorter liveness `failureThreshold: 3`. Explain the design: what would break if you tried to encode boot time via a large `initialDelaySeconds` on liveness instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Startup gates liveness/readiness: they don't run until startup passes (effective boot window = 5×30 = 150s here). After boot, liveness runs at its tight cadence so a post-boot hang is caught in ~30s. Encoding boot via large `initialDelaySeconds` on liveness means *post-boot* hangs also take that long to detect: slow detection of real wedges. Startup decouples slow boot from fast hang detection (see §Probe handlers and parameters).
+    Startup gates liveness/readiness: they don't run until startup passes (effective boot window = 5×30 = 150s here). After boot, liveness runs at its tight cadence so a post-boot hang is caught in ~30s. Encoding boot via large `initialDelaySeconds` on liveness means *post-boot* hangs also take that long to detect: slow detection of real wedges. Startup decouples slow boot from fast hang detection (see §Probe handlers and parameters).
 
-   </details>
+    </details>
 
 5. **Hands-on extension: follow the catalog's logs, delete the Pod normally, and time the delete. Then re-apply the file and repeat with `--grace-period=0 --force`. What do the logs show in each case, and why does the normal delete last longer than the app's own shutdown?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Normally, `shutdown signal received` comes a few seconds after the delete
-   starts, after the five-second `preStop` sleep, and then `shutdown
-   complete`. The delete lasts until the Pod is gone, which waits on the
-   `log-sidecar`: it has no `SIGTERM` handler, so the signal does nothing, and
-   the kubelet kills it when the grace period ends (see §3. Observe graceful
-   termination). With `--force`, the Pod leaves the API at once, but the
-   containers still get a short grace period, so the app logs both shutdown
-   lines a few seconds later. The app drains because it receives `SIGTERM`,
-   and `--force` is not a hard kill.
+    Normally, `shutdown signal received` comes a few seconds after the delete
+    starts, after the five-second `preStop` sleep, and then `shutdown
+    complete`. The delete lasts until the Pod is gone, which waits on the
+    `log-sidecar`: it has no `SIGTERM` handler, so the signal does nothing, and
+    the kubelet kills it when the grace period ends (see §3. Observe graceful
+    termination). With `--force`, the Pod leaves the API at once, but the
+    containers still get a short grace period, so the app logs both shutdown
+    lines a few seconds later. The app drains because it receives `SIGTERM`,
+    and `--force` is not a hard kill.
 
-   </details>
+    </details>
 
 6. **Your `/readyz` answers `{"status":"db unavailable"}` to anyone who asks, and the Ingress sends everything under `/` to the Service. What can an outside reader learn, and what two changes narrow it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The reader learns that the Bookstore depends on a database and that the database is down right now, which helps someone plan an attack or time one. Two changes narrow it. First, take the probe and metrics paths off the public host: the Ingress should route only the paths the storefront needs, so `/readyz`, `/healthz` and `/metrics` are not reachable from outside. Second, keep the response to a bare status word with no dependency name, and write the dependency detail to the log only. A NetworkPolicy then limits who inside the cluster can reach the port, and it must still admit the kubelet's probes (see §Probe endpoints are open to the network).
+    The reader learns that the Bookstore depends on a database and that the database is down right now, which helps someone plan an attack or time one. Two changes narrow it. First, take the probe and metrics paths off the public host: the Ingress should route only the paths the storefront needs, so `/readyz`, `/healthz` and `/metrics` are not reachable from outside. Second, keep the response to a bare status word with no dependency name, and write the dependency detail to the log only. A NetworkPolicy then limits who inside the cluster can reach the port, and it must still admit the kubelet's probes (see §Probe endpoints are open to the network).
 
-   </details>
+    </details>
 
 ## Further reading
 

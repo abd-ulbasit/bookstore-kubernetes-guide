@@ -887,104 +887,104 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Your EKS control plane spans three Availability Zones. What failure modes does that absorb, and what does it leave to you?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   AWS runs the API server, controller manager, scheduler, and etcd across three AZs and commits to 99.95% uptime for the API endpoint, so an AZ outage does not take the control plane down. What stays yours: nodes pinned to a single AZ (workloads die when that AZ dies), zonal EBS volumes that pin a StatefulSet Pod to its AZ, and the application SLOs. The provider absorbs control-plane HA; you still own node and data AZ-spread.
+    AWS runs the API server, controller manager, scheduler, and etcd across three AZs and commits to 99.95% uptime for the API endpoint, so an AZ outage does not take the control plane down. What stays yours: nodes pinned to a single AZ (workloads die when that AZ dies), zonal EBS volumes that pin a StatefulSet Pod to its AZ, and the application SLOs. The provider absorbs control-plane HA; you still own node and data AZ-spread.
 
-   </details>
+    </details>
 
 2. **The provider just auto-upgraded the control plane from 1.36 to 1.37
    overnight. Your nodes are still on 1.36, and a manifest in Git still uses
    `autoscaling/v2beta2`. What do you check and in what order?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   First, `kubectl version` to confirm the skew (server 1.37, nodes 1.36 is
-   supported: a 1.37 apiserver accepts kubelets 1.34 to 1.37, and a kubelet
-   may never be newer). Second, run `pluto detect-files` or `kubent` against
-   your manifests/cluster: `autoscaling/v2beta2` was removed in 1.26, so the
-   next sync or `kubectl apply` of that manifest fails until it moves to
-   `autoscaling/v2`. Third, plan a node-pool surge upgrade to align kubelet
-   with the new minor before the skew widens further. The control plane
-   upgrade is the provider's; the deprecated-API audit and node roll are
-   yours.
+    First, `kubectl version` to confirm the skew (server 1.37, nodes 1.36 is
+    supported: a 1.37 apiserver accepts kubelets 1.34 to 1.37, and a kubelet
+    may never be newer). Second, run `pluto detect-files` or `kubent` against
+    your manifests/cluster: `autoscaling/v2beta2` was removed in 1.26, so the
+    next sync or `kubectl apply` of that manifest fails until it moves to
+    `autoscaling/v2`. Third, plan a node-pool surge upgrade to align kubelet
+    with the new minor before the skew widens further. The control plane
+    upgrade is the provider's; the deprecated-API audit and node roll are
+    yours.
 
-   </details>
+    </details>
 
 3. **Your GKE cluster is zonal, and its zone goes down. What stops working, what keeps running, and what would a regional cluster change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A zonal control plane lives in that one zone, so the API endpoint goes with it. `kubectl` fails, and nothing new is scheduled until the zone recovers. Pods on nodes in the other zones keep running, because they do not need the API to keep serving. A regional cluster replicates its control plane across zones, so the API survives the loss. It does nothing for your Pods unless your node pools also span zones and your stateful Pods can survive a zone loss ([ch.05](05-cloud-storage-and-data.md)). EKS has no zonal option to compare with, since its control plane always spans three AZs. See the GKE regional clusters page in Further reading.
+    A zonal control plane lives in that one zone, so the API endpoint goes with it. `kubectl` fails, and nothing new is scheduled until the zone recovers. Pods on nodes in the other zones keep running, because they do not need the API to keep serving. A regional cluster replicates its control plane across zones, so the API survives the loss. It does nothing for your Pods unless your node pools also span zones and your stateful Pods can survive a zone loss ([ch.05](05-cloud-storage-and-data.md)). EKS has no zonal option to compare with, since its control plane always spans three AZs. See the GKE regional clusters page in Further reading.
 
-   </details>
+    </details>
 
 4. **A teammate says "we're on managed EKS, so we don't need Velero." How do you respond?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The provider keeps etcd backups (the cluster's control state) for its own recovery, and you cannot restore your cluster from them. AKS, for example, documents automated etcd backups every 30 minutes that customers cannot access. The provider does not back up your PersistentVolumes, your data inside Postgres or MySQL, or secrets you keep in an external store. Velero covers the data side: PVCs, snapshots, and namespace-scoped resources. Managed EKS plus Velero is the actual DR posture; managed alone gives you a working control plane with empty disks. See [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md).
+    The provider keeps etcd backups (the cluster's control state) for its own recovery, and you cannot restore your cluster from them. AKS, for example, documents automated etcd backups every 30 minutes that customers cannot access. The provider does not back up your PersistentVolumes, your data inside Postgres or MySQL, or secrets you keep in an external store. Velero covers the data side: PVCs, snapshots, and namespace-scoped resources. Managed EKS plus Velero is the actual DR posture; managed alone gives you a working control plane with empty disks. See [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md).
 
-   </details>
+    </details>
 
 5. **You inherit a managed cluster and the cloud bill shows $0.10/hour for the CP and $4,800/month in node costs. The CTO asks "why is the cloud bill so high, isn't managed Kubernetes supposed to be cheap?" Frame the answer.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The control-plane fee is the small, flat, predictable line item. EKS publishes $0.10 per cluster-hour, about $73 a month, and the other providers charge their own per-cluster rates. The node bill is the real spend and lives entirely on the customer's side of the seam: instance types chosen, count, AZ-spread, on-demand vs spot, idle capacity from over-sized requests, and headroom for HPA bursts. Managed kubernetes did not change node economics; it only removed the operational burden of running the control plane. [ch.06](06-node-autoscaling-cost-multicloud.md) drills into the node-tier cost levers.
+    The control-plane fee is the small, flat, predictable line item. EKS publishes $0.10 per cluster-hour, about $73 a month, and the other providers charge their own per-cluster rates. The node bill is the real spend and lives entirely on the customer's side of the seam: instance types chosen, count, AZ-spread, on-demand vs spot, idle capacity from over-sized requests, and headroom for HPA bursts. Managed kubernetes did not change node economics; it only removed the operational burden of running the control plane. [ch.06](06-node-autoscaling-cost-multicloud.md) drills into the node-tier cost levers.
 
-   </details>
+    </details>
 
 6. **A teammate says: "The provider encrypts etcd, so our Secrets are safe in the cluster." What is true, and what stays yours?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Partly true. By default the provider encrypts the cluster's data at rest:
-   EKS envelope-encrypts all Kubernetes API data from 1.28 with an AWS-owned
-   key unless you bring your own, and GKE encrypts etcd at the file-system
-   layer. That protects the storage. It does not limit who can read through the
-   API. Anyone your RBAC lets `get` a Secret reads its plaintext, so scoping
-   RBAC ([Part 05 ch.01](../05-security/01-authn-authz-rbac.md)) is yours.
-   Choosing a customer-managed key and its policy is yours too. On GKE, that is
-   application-layer secrets encryption with a Cloud KMS key, set with
-   `--database-encryption-key`
-   ([Part 05 ch.04](../05-security/04-secrets-and-cluster-hardening.md)).
-   Whether you can later show who read a Secret depends on audit logs, and the
-   defaults differ: EKS control plane logs are off until you enable them, GKE
-   Admin Activity logs are always on but do not record reads, so GKE does not
-   log Secret reads unless Data Access logs are enabled, and AKS needs
-   diagnostic settings.
+    Partly true. By default the provider encrypts the cluster's data at rest:
+    EKS envelope-encrypts all Kubernetes API data from 1.28 with an AWS-owned
+    key unless you bring your own, and GKE encrypts etcd at the file-system
+    layer. That protects the storage. It does not limit who can read through the
+    API. Anyone your RBAC lets `get` a Secret reads its plaintext, so scoping
+    RBAC ([Part 05 ch.01](../05-security/01-authn-authz-rbac.md)) is yours.
+    Choosing a customer-managed key and its policy is yours too. On GKE, that is
+    application-layer secrets encryption with a Cloud KMS key, set with
+    `--database-encryption-key`
+    ([Part 05 ch.04](../05-security/04-secrets-and-cluster-hardening.md)).
+    Whether you can later show who read a Secret depends on audit logs, and the
+    defaults differ: EKS control plane logs are off until you enable them, GKE
+    Admin Activity logs are always on but do not record reads, so GKE does not
+    log Secret reads unless Data Access logs are enabled, and AKS needs
+    diagnostic settings.
 
-   </details>
+    </details>
 
 7. **You move the Bookstore's Falco DaemonSet from node groups to Fargate, or,
    on another provider, to Autopilot. What happens in each case, and what do
    you check first?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   On Fargate the DaemonSet cannot run at all, because Fargate has no
-   DaemonSets. The only option is a sidecar, and a sidecar sees one Pod, not
-   the node. On Autopilot, privileged containers are refused unless the
-   vendor has an allowlist, and host paths are read-only and limited to
-   `/var/log`. Before either move, check the exception on Falco's namespace
-   (the `privileged` label that
-   [05.08](../05-security/08-audit-detection-and-incident-response.md)
-   records), and check whether a partner allowlist, such as Sysdig's, matches
-   the Falco image and Pod spec you run. Falco is not on the partner list; if
-   no allowlist matches, Autopilot rejects the privileged DaemonSet.
-   This is a reading of the providers' pages, not a run.
+    On Fargate the DaemonSet cannot run at all, because Fargate has no
+    DaemonSets. The only option is a sidecar, and a sidecar sees one Pod, not
+    the node. On Autopilot, privileged containers are refused unless the
+    vendor has an allowlist, and host paths are read-only and limited to
+    `/var/log`. Before either move, check the exception on Falco's namespace
+    (the `privileged` label that
+    [05.08](../05-security/08-audit-detection-and-incident-response.md)
+    records), and check whether a partner allowlist, such as Sysdig's, matches
+    the Falco image and Pod spec you run. Falco is not on the partner list; if
+    no allowlist matches, Autopilot rejects the privileged DaemonSet.
+    This is a reading of the providers' pages, not a run.
 
-   </details>
+    </details>
 
 8. **You enabled EKS Auto Mode on a cluster that uses the EBS CSI add-on.
    A year later you want out. What happens
    when you disable it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Disabling is destructive. EKS terminates the instances Auto Mode runs and
-   deletes the load balancers it runs. It does not delete the EBS volumes Auto
-   Mode provisioned, and compute, block storage and load balancing must all be
-   disabled in the same request. Volumes made with the add-on and with Auto
-   Mode use different provisioners, so a PVC made with one cannot be mounted
-   by the other, so the PVCs Auto Mode made need re-creating before the EBS
-   add-on can mount them.
+    Disabling is destructive. EKS terminates the instances Auto Mode runs and
+    deletes the load balancers it runs. It does not delete the EBS volumes Auto
+    Mode provisioned, and compute, block storage and load balancing must all be
+    disabled in the same request. Volumes made with the add-on and with Auto
+    Mode use different provisioners, so a PVC made with one cannot be mounted
+    by the other, so the PVCs Auto Mode made need re-creating before the EBS
+    add-on can mount them.
 
-   </details>
+    </details>
 
 ## Further reading
 

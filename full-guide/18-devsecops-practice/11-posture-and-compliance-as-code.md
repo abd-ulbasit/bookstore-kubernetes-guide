@@ -4234,7 +4234,7 @@ evidence.
 
 **1. kube-bench exits 0 with 51 warnings. What does that say?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 No check failed. The exit code counts FAIL only, so WARN does not change it.
@@ -4246,7 +4246,7 @@ not show that the node is hardened.
 
 **2. `trivy k8s` exits 0 with FAIL controls in the summary. What do you do?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 Do not take the exit code as a pass. On the pinned binary, the lab saw exit 0
@@ -4259,7 +4259,7 @@ since no upstream page documents it.
 
 **3. The operator's ServiceAccount can get secrets. What is the decision?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 Treat it as a finding, not as a default to accept. First find out whether any
@@ -4274,7 +4274,7 @@ secret still reads that secret, so "it cannot list" is not enough.
 
 **4. A checksum matches. What is proved?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The file you have is byte-identical to the file the checksum list describes,
@@ -4287,7 +4287,7 @@ key or identity you trust, and pin the digest you verified.
 
 **5. Kubescape prints a skipped count for a CIS run. What is in that number?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 It counts the controls the scan could not evaluate from where it ran. Node
@@ -4299,7 +4299,7 @@ passed count, and read the skipped list before you trust the score.
 
 **6. The matrix passes 11 of 11. Does that satisfy PCI DSS 11.4.5?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 No. Requirement 11.4.5 asks for a penetration test of the segmentation
@@ -4313,7 +4313,7 @@ does not show that a determined tester cannot get past the boundary.
 **7. A debug policy opens ingress to the CDE, and the matrix still passes.
 Why, and is it safe to leave in place?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 It passes because the one out-of-scope source in the matrix still has a

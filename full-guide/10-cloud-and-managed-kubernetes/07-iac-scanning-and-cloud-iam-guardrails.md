@@ -2192,161 +2192,161 @@ A cloud sensor appears in that list: `container-watcher` on GKE,
 1. **Trivy reported nothing on the wildcard policy, and Checkov reported nine
    findings on the same document. Why do they differ, and what do you do about
    it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Trivy's wildcard check, AWS-0057, carries `deprecated: true` in its
-   metadata, so it does not fire. Checkov has its own wildcard checks, and in
-   the lab it failed nine on the wildcard document, among them CKV_AWS_1,
-   CKV_AWS_49 and CKV_AWS_110.
+    Trivy's wildcard check, AWS-0057, carries `deprecated: true` in its
+    metadata, so it does not fire. Checkov has its own wildcard checks, and in
+    the lab it failed nine on the wildcard document, among them CKV_AWS_1,
+    CKV_AWS_49 and CKV_AWS_110.
 
-   The gap runs the other way on PassRole. Trivy's AWS-0342 fires on any policy
-   that allows `iam:PassRole` with no deny of it in the same policy, and it
-   reads neither `Resource` nor `Condition`. It still fired after the policy
-   was scoped to one role and `iam:PassedToService`, while Checkov reported
-   zero failures on the scoped policy.
+    The gap runs the other way on PassRole. Trivy's AWS-0342 fires on any policy
+    that allows `iam:PassRole` with no deny of it in the same policy, and it
+    reads neither `Resource` nor `Condition`. It still fired after the policy
+    was scoped to one role and `iam:PassedToService`, while Checkov reported
+    zero failures on the scoped policy.
 
-   Run both and gate on one. Which one is a team decision, and the reason goes
-   in the pipeline's notes. A silent check has not passed, and a finding that
-   survives scoping is a judgement for the reviewer, not a reason to drop the
-   scanner.
+    Run both and gate on one. Which one is a team decision, and the reason goes
+    in the pipeline's notes. A silent check has not passed, and a finding that
+    survives scoping is a judgement for the reviewer, not a reason to drop the
+    scanner.
 
-   </details>
+    </details>
 
 2. **Neither scanner flagged the trust policy on `aws_iam_role.irsa`, which
    accepts `StringLike` on `system:serviceaccount:*:*`. What catches it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Two checks in the lab did. A variable validation, exercised with
-   `expect_failures` in a `terraform test` file, refuses a wildcard subject
-   before any plan is written. A jq guardrail over the plan JSON reads the trust
-   document as the plan will apply it. Neither is a scanner rule, so neither
-   depends on a scanner's rule set.
+    Two checks in the lab did. A variable validation, exercised with
+    `expect_failures` in a `terraform test` file, refuses a wildcard subject
+    before any plan is written. A jq guardrail over the plan JSON reads the trust
+    document as the plan will apply it. Neither is a scanner rule, so neither
+    depends on a scanner's rule set.
 
-   The fix is to pin the subject to one namespace and one ServiceAccount, as
-   [10.03][p10-03] shows.
+    The fix is to pin the subject to one namespace and one ServiceAccount, as
+    [10.03][p10-03] shows.
 
-   </details>
+    </details>
 
 3. **Why does the lab's test set `command = plan`? What does the default do,
    and what can a plan-only test not prove?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Each `run` block defaults to `command = apply`, and tests create real
-   infrastructure by default. `command = plan` tells Terraform not to create
-   any. The lab used a mock provider as well, so it needed no account. It
-   reported 3 passed and left no state file.
+    Each `run` block defaults to `command = apply`, and tests create real
+    infrastructure by default. `command = plan` tells Terraform not to create
+    any. The lab used a mock provider as well, so it needed no account. It
+    reported 3 passed and left no state file.
 
-   A mock is not AWS, and it still checks attribute formats. A plan-only test
-   cannot prove that IAM accepts the policy at apply time, that a value known
-   only after apply comes out as the test assumes, or what the policy allows
-   once a workload assumes the role.
+    A mock is not AWS, and it still checks attribute formats. A plan-only test
+    cannot prove that IAM accepts the policy at apply time, that a value known
+    only after apply comes out as the test assumes, or what the policy allows
+    once a workload assumes the role.
 
-   </details>
+    </details>
 
 4. **A sensitive variable's value was on 1 line of the plan JSON and 1 line of
    the state. The write-only value was on 0 lines of each. Is the secret now
    safe?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Not by that alone. A write-only argument keeps the value out of the state
-   and plan files, which is what the lab measured, and it needs Terraform 1.11
-   or later. The value still reaches the target: the generated token had 0
-   lines in the state and 24 characters in the cluster, and the write-only
-   Secret in the cluster held the value that was supplied. `terraform show`
-   printed `(write-only attribute)` for `data_wo`.
+    Not by that alone. A write-only argument keeps the value out of the state
+    and plan files, which is what the lab measured, and it needs Terraform 1.11
+    or later. The value still reaches the target: the generated token had 0
+    lines in the state and 24 characters in the cluster, and the write-only
+    Secret in the cluster held the value that was supplied. `terraform show`
+    printed `(write-only attribute)` for `data_wo`.
 
-   A Kubernetes Secret is stored in etcd. The value left Terraform's files and
-   not the cluster's storage. Whether etcd is safe depends on encryption at
-   rest and on who can read Secrets, covered in [05.04][p05-04] and
-   [11.05][p11-05].
+    A Kubernetes Secret is stored in etcd. The value left Terraform's files and
+    not the cluster's storage. Whether etcd is safe depends on encryption at
+    rest and on who can read Secrets, covered in [05.04][p05-04] and
+    [11.05][p11-05].
 
-   </details>
+    </details>
 
 5. **A resource was renamed in code with no `moved` block, and the plan says 1
    to add and 1 to destroy. What do you do before `apply`, and what did the
    import's generated `labels = null` hide?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A plan that destroys something you meant to keep is a stop. Add a `moved`
-   block from the old address to the new one and plan again. Without the block
-   the lab plan read "Plan: 1 to add, 0 to change, 1 to destroy", with
-   `action_reason` set to `delete_because_no_resource_config`. With it the plan
-   read "Plan: 0 to add, 0 to change, 0 to destroy" and "has moved to", and the
-   namespace UID did not change.
+    A plan that destroys something you meant to keep is a stop. Add a `moved`
+    block from the old address to the new one and plan again. Without the block
+    the lab plan read "Plan: 1 to add, 0 to change, 1 to destroy", with
+    `action_reason` set to `delete_because_no_resource_config`. With it the plan
+    read "Plan: 0 to add, 0 to change, 0 to destroy" and "has moved to", and the
+    namespace UID did not change.
 
-   The generated resource had `labels = null`, although the cluster namespace
-   carried the three Pod Security labels, and the plan after the import still
-   said "No changes". A reviewer who reads only the draft never sees that the
-   baseline labels are missing from the code. Adding them by hand gave "0 to
-   add, 1 to change", and after the apply "No changes". Treat generated
-   configuration as a draft and compare it with the live object.
+    The generated resource had `labels = null`, although the cluster namespace
+    carried the three Pod Security labels, and the plan after the import still
+    said "No changes". A reviewer who reads only the draft never sees that the
+    baseline labels are missing from the code. Adding them by hand gave "0 to
+    add, 1 to change", and after the apply "No changes". Treat generated
+    configuration as a draft and compare it with the live object.
 
-   </details>
+    </details>
 
 6. **A role has a permissions boundary that allows `s3:*` and an identity
    policy that allows `iam:CreateUser`. What can it do? Does an SCP help in the
    management account?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Nothing in this pair. The effective permissions are the intersection of the
-   identity policy and the boundary. `iam:CreateUser` is outside the boundary,
-   so it is denied, and `s3:*` is allowed by the boundary but not granted by
-   the identity policy, so it is denied too. A boundary grants nothing by
-   itself.
+    Nothing in this pair. The effective permissions are the intersection of the
+    identity policy and the boundary. `iam:CreateUser` is outside the boundary,
+    so it is denied, and `s3:*` is allowed by the boundary but not granted by
+    the identity policy, so it is denied too. A boundary grants nothing by
+    itself.
 
-   An SCP does not help in the management account: SCPs affect only member
-   accounts. Where you delegate role creation, allow the create and
-   put-boundary actions only with `iam:PermissionsBoundary` equal to one
-   boundary policy's ARN, and deny `iam:DeleteRolePermissionsBoundary` (that
-   role action extends AWS's user-only example).
+    An SCP does not help in the management account: SCPs affect only member
+    accounts. Where you delegate role creation, allow the create and
+    put-boundary actions only with `iam:PermissionsBoundary` equal to one
+    boundary policy's ARN, and deny `iam:DeleteRolePermissionsBoundary` (that
+    role action extends AWS's user-only example).
 
-   </details>
+    </details>
 
 7. **Why does a GCP Workload Identity Federation pool for GitHub need an
    attribute condition?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   GitHub uses one token issuer for all organizations. Without a condition, a
-   token from any organization's repository could be exchanged at the pool.
-   Google's page says you must use an attribute condition that restricts access
-   to tokens issued by your GitHub organization, and GitHub's page says you must
-   define at least one condition so that untrusted repositories cannot request
-   access tokens. This was cited, not run.
+    GitHub uses one token issuer for all organizations. Without a condition, a
+    token from any organization's repository could be exchanged at the pool.
+    Google's page says you must use an attribute condition that restricts access
+    to tokens issued by your GitHub organization, and GitHub's page says you must
+    define at least one condition so that untrusted repositories cannot request
+    access tokens. This was cited, not run.
 
-   </details>
+    </details>
 
 8. **The GKE security posture dashboard has shown no vulnerability
    results for a cluster since mid-2026. Is the cluster clean?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. The dashboard cannot show that the cluster is clean. Workload
-   vulnerability scanning was deprecated in both tiers, with removal on
-   2025-07-31 and 2026-06-16 ([deprecations][gke-posture-dep]). The
-   deprecation page defers to the [removal page][gke-vuln-removal], which
-   lists Artifact Analysis container scanning, SCC Artifact Registry
-   vulnerability assessment and Vulnerability Assessment for Google Cloud
-   (Preview). Configuration auditing is not on that list, and it still
-   reports ([configuration scanning][gke-config]). Use one of those three,
-   scan images in CI, or use the Trivy Operator in [05.08][p05-08]. This was
-   cited, not run.
+    No. The dashboard cannot show that the cluster is clean. Workload
+    vulnerability scanning was deprecated in both tiers, with removal on
+    2025-07-31 and 2026-06-16 ([deprecations][gke-posture-dep]). The
+    deprecation page defers to the [removal page][gke-vuln-removal], which
+    lists Artifact Analysis container scanning, SCC Artifact Registry
+    vulnerability assessment and Vulnerability Assessment for Google Cloud
+    (Preview). Configuration auditing is not on that list, and it still
+    reports ([configuration scanning][gke-config]). Use one of those three,
+    scan images in CI, or use the Trivy Operator in [05.08][p05-08]. This was
+    cited, not run.
 
-   </details>
+    </details>
 
 9. **A runtime sensor from the cloud and Falco run on the same node pool.
    What must be written down before it ships, and what does no page tell
    you?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Write down the sensor's namespace, its capabilities and a decision about
-   it: a recorded exception with a reason, an expiry and a named owner, as in
-   gap 3 above. No AWS page read states the GuardDuty agent's securityContext,
-   so read the rendered add-on first. No page read says that the sensors are
-   supported together. Google says other tools "can impair the performance of
-   Container Threat Detection and cause it to malfunction"
-   ([overview][gcp-ctd-overview]), so test the pair on a non-production node
-   pool first. This was cited, not run.
+    Write down the sensor's namespace, its capabilities and a decision about
+    it: a recorded exception with a reason, an expiry and a named owner, as in
+    gap 3 above. No AWS page read states the GuardDuty agent's securityContext,
+    so read the rendered add-on first. No page read says that the sensors are
+    supported together. Google says other tools "can impair the performance of
+    Container Threat Detection and cause it to malfunction"
+    ([overview][gcp-ctd-overview]), so test the pair on a non-production node
+    pool first. This was cited, not run.
 
-   </details>
+    </details>
 
 ## Further reading
 

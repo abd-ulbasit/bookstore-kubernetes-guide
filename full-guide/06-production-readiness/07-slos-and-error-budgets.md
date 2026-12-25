@@ -2513,7 +2513,7 @@ budget to a rollout gate".
 **1. Why is 14.4 the page threshold for a 99.9 percent SLO over 30 days, and
 how much budget has gone when it fires?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 It is the burn rate that spends 2 percent of the budget in one hour: 14.4 x 1
@@ -2527,7 +2527,7 @@ whole budget would last 50 hours.
 **2. The same day reads 0.04 percent of requests failed and 96 percent of
 minutes good. Which would you put in the SLO, and when?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 Both are right, and they answer different questions (step 8). The
@@ -2543,7 +2543,7 @@ one. A window-based target above 96 percent would fail on that day.
 **3. What does the 5 minute window do that the 1 hour window cannot? Use the
 counts from step 21.**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 It stops the alert when the errors stop. 228 seconds after the errors
@@ -2558,7 +2558,7 @@ happening.
 **4. In step 21 the 5 minute window was clear and the page was still firing.
 Is the short window wrong?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 No. The page has two rows. Row 1, 1 hour and 5 minutes, was false because the
@@ -2574,7 +2574,7 @@ minutes after recovery.
 **5. Sloth read the OpenSLO file and produced no alerts. Where do the alerts
 come from, and why does that matter for a portable spec?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 Sloth's OpenSLO support is `v1alpha` only, with no alerting
@@ -2590,7 +2590,7 @@ it. Check what the tool produced.
 **6. Security: the gate failed on a series that does not exist. What in the
 manifest makes it fail closed, and what does the captured output show?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The `successCondition` is `len(result) > 0 && result[0] < 1`. The first clause
@@ -2608,7 +2608,7 @@ metric stops a release instead of letting it through.
 **7. The policy alert `CatalogBudgetSpent` fired at 120 percent of the budget.
 Who freezes the release, and what makes that more than a convention?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The alert is a signal. It carries `policy: freeze-risky-change`, which names

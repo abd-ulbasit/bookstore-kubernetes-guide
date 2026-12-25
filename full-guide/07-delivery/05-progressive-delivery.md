@@ -1709,65 +1709,65 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **The chapter argues that a Deployment's RollingUpdate is "not a safe release". Why not? It does avoid downtime, doesn't it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   RollingUpdate is a safe **availability** mechanism (no downtime during the swap), but it shifts **100% of traffic** onto the new version, just gradually; there's no test gate, no "10% then check metrics", no automatic rollback. If the new image has a regression, every user hits it eventually, and the only feedback is users complaining + a human running `kubectl rollout undo`. Progressive delivery (canary + analysis) adds the metric gate and the automatic abort RollingUpdate lacks. See §Why this exists.
+    RollingUpdate is a safe **availability** mechanism (no downtime during the swap), but it shifts **100% of traffic** onto the new version, just gradually; there's no test gate, no "10% then check metrics", no automatic rollback. If the new image has a regression, every user hits it eventually, and the only feedback is users complaining + a human running `kubectl rollout undo`. Progressive delivery (canary + analysis) adds the metric gate and the automatic abort RollingUpdate lacks. See §Why this exists.
 
-   </details>
+    </details>
 
 2. **A teammate says: "The analysis passed, so the canary is healthy." The canary took no traffic during the analysis window. What happens, and why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The gate fails, and the rollout aborts. The success-rate query has an `and on()` clause that requires at least one request per second on the canary's Pods. Below that the clause is empty, and the outer `or on() vector(0)` turns the result into 0. Then `result[0] >= 0.95` is false, each measurement counts as a failure, and once failures exceed `failureLimit` the AnalysisRun fails. The Rollout aborts and scales the canary to zero. Silence is not evidence, so the gate treats it as a failure. A quiet canary will abort, and that is the right trade for a gate: drive representative load, or the gate has nothing to judge.
+    The gate fails, and the rollout aborts. The success-rate query has an `and on()` clause that requires at least one request per second on the canary's Pods. Below that the clause is empty, and the outer `or on() vector(0)` turns the result into 0. Then `result[0] >= 0.95` is false, each measurement counts as a failure, and once failures exceed `failureLimit` the AnalysisRun fails. The Rollout aborts and scales the canary to zero. Silence is not evidence, so the gate treats it as a failure. A quiet canary will abort, and that is the right trade for a gate: drive representative load, or the gate has nothing to judge.
 
-   </details>
+    </details>
 
 3. **The team wants to remove Argo CD and "just use Argo Rollouts to deploy". What's wrong with that mental model?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Argo Rollouts is **not a deploy mechanism**; it's a *strategy CRD that replaces a Deployment*. Something still has to apply the `Rollout` object to the cluster, and that something is Argo CD (or Flux, or `kubectl apply`). The complete picture is: **GitOps** (Argo CD) syncs the `Rollout` from Git; **Argo Rollouts** controller turns the strategy steps into ReplicaSet weights; **Analysis** gates progression on Prometheus. They compose: Argo CD owns "what the cluster runs", Argo Rollouts owns "how a release advances".
+    Argo Rollouts is **not a deploy mechanism**; it's a *strategy CRD that replaces a Deployment*. Something still has to apply the `Rollout` object to the cluster, and that something is Argo CD (or Flux, or `kubectl apply`). The complete picture is: **GitOps** (Argo CD) syncs the `Rollout` from Git; **Argo Rollouts** controller turns the strategy steps into ReplicaSet weights; **Analysis** gates progression on Prometheus. They compose: Argo CD owns "what the cluster runs", Argo Rollouts owns "how a release advances".
 
-   </details>
+    </details>
 
 4. **Hands-on extension: see automated rollback. With a canary on catalog and a Prometheus analysis at `successCondition: result[0] >= 0.95`, ship an image that returns 500 on every 10th request (success ~90%). Apply, then watch `kubectl get rollout catalog -n bookstore -w`. What do you observe?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The canary advances through `setWeight: 10` and pauses. The `AnalysisRun` queries Prometheus, computes ~0.90 success, fails `>= 0.95`, accrues failures until they exceed `failureLimit`, then transitions to `Failed`. Argo Rollouts **automatically aborts**: it scales the canary ReplicaSet to 0 and the stable to its full replica count. No human pressed `rollout undo`. `kubectl get analysisrun -n bookstore` shows the failed run with the exact query result that triggered the abort. This is the load-bearing claim of the chapter, demonstrable in ~5 minutes.
+    The canary advances through `setWeight: 10` and pauses. The `AnalysisRun` queries Prometheus, computes ~0.90 success, fails `>= 0.95`, accrues failures until they exceed `failureLimit`, then transitions to `Failed`. Argo Rollouts **automatically aborts**: it scales the canary ReplicaSet to 0 and the stable to its full replica count. No human pressed `rollout undo`. `kubectl get analysisrun -n bookstore` shows the failed run with the exact query result that triggered the abort. This is the load-bearing claim of the chapter, demonstrable in ~5 minutes.
 
-   </details>
+    </details>
 
 5. **Why does the chapter say HPA/KEDA must target the `Rollout`, not the `Deployment` it replaces?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   When you convert a Deployment to a Rollout, the `Rollout` becomes the owner of the ReplicaSets and `.spec.replicas`; if the HPA still targets the old `Deployment` (which may not even exist anymore or is unmanaged), it has no effect on the running canary. The HPA's `scaleTargetRef` must point at `kind: Rollout, name: catalog` so it scales the active version. Same rule for KEDA's `scaleTargetRef`. Argo Rollouts documents this explicitly: one owner of `spec.replicas` per workload.
+    When you convert a Deployment to a Rollout, the `Rollout` becomes the owner of the ReplicaSets and `.spec.replicas`; if the HPA still targets the old `Deployment` (which may not even exist anymore or is unmanaged), it has no effect on the running canary. The HPA's `scaleTargetRef` must point at `kind: Rollout, name: catalog` so it scales the active version. Same rule for KEDA's `scaleTargetRef`. Argo Rollouts documents this explicitly: one owner of `spec.replicas` per workload.
 
-   </details>
+    </details>
 
 6. **A canary at 50 percent of the traffic returns 503s. Why is the rollback an edit to the route's weights, and what do the 20-and-20 counts prove?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The 503s mean the controller had no ready endpoint for the new side's half
-   of the traffic. The rollback is a weight edit because the old side still
-   runs: after the edit to weights 100 and 0, it answered all 40 requests, and
-   nothing had to be redeployed. The counts prove the split that one
-   controller made over a few dozen requests in one run. They do not prove
-   latency, the same split under another controller, or correct behaviour
-   under real load. Check those separately.
+    The 503s mean the controller had no ready endpoint for the new side's half
+    of the traffic. The rollback is a weight edit because the old side still
+    runs: after the edit to weights 100 and 0, it answered all 40 requests, and
+    nothing had to be redeployed. The counts prove the split that one
+    controller made over a few dozen requests in one run. They do not prove
+    latency, the same split under another controller, or correct behaviour
+    under real load. Check those separately.
 
-   </details>
+    </details>
 
 7. **After the move, the catalog Pods stay NotReady and the log says the cache is not ready. Where do you look first?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   First the egress policy on the Pods. A default-deny egress rule with no
-   allow for the state's address and port keeps a Pod from reaching its cache,
-   its readiness probe fails, the slice lists it with `ready=false`, and
-   nothing sends it traffic. Then the EndpointSlice, to see whether the Pods
-   are listed and ready. Caveat: on kindnet a new Pod's first seconds are not
-   filtered, so a probe that runs at once can pass while the policy is still
-   wrong. Judge the Pod after the readiness delay, not during it.
+    First the egress policy on the Pods. A default-deny egress rule with no
+    allow for the state's address and port keeps a Pod from reaching its cache,
+    its readiness probe fails, the slice lists it with `ready=false`, and
+    nothing sends it traffic. Then the EndpointSlice, to see whether the Pods
+    are listed and ready. Caveat: on kindnet a new Pod's first seconds are not
+    filtered, so a probe that runs at once can pass while the policy is still
+    wrong. Judge the Pod after the readiness delay, not during it.
 
-   </details>
+    </details>
 
 ## Further reading
 

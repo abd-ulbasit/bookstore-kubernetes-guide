@@ -1234,63 +1234,63 @@ Checklist (a tenant is correctly onboarded when all five are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Compare the four tenancy shapes on isolation + blast + cost: namespace, cluster, vCluster, hybrid.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **Namespace-per-tenant**: cheapest, weakest isolation (shared kernel, shared apiserver, shared CNI), blast radius = cluster. **Cluster-per-tenant**: strongest isolation, blast radius = one cluster, cost = N control planes + node minimums. **vCluster-per-tenant**: virtual apiserver per tenant inside a host cluster, mid-isolation (separate API surface, shared kernel/CNI), mid-cost. **Hybrid**: namespace for small tenants, vCluster for noisy or regulated ones, dedicated cluster for the largest customers. Most platforms start namespace-per-tenant, escalate offenders. Bookstore v2 picks namespace + Crossplane to provision per-tenant infrastructure (Postgres, DNS, queues) per tenant.
+    **Namespace-per-tenant**: cheapest, weakest isolation (shared kernel, shared apiserver, shared CNI), blast radius = cluster. **Cluster-per-tenant**: strongest isolation, blast radius = one cluster, cost = N control planes + node minimums. **vCluster-per-tenant**: virtual apiserver per tenant inside a host cluster, mid-isolation (separate API surface, shared kernel/CNI), mid-cost. **Hybrid**: namespace for small tenants, vCluster for noisy or regulated ones, dedicated cluster for the largest customers. Most platforms start namespace-per-tenant, escalate offenders. Bookstore v2 picks namespace + Crossplane to provision per-tenant infrastructure (Postgres, DNS, queues) per tenant.
 
-   </details>
+    </details>
 
 2. **A tenant's `BookstoreTenant` XR shows `READY=False` for 10 minutes. What's the diagnostic path?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) `kubectl describe bookstoretenant <name>`, read `status.conditions`; look for `Synced=False` (Composition rejected the input) vs `Ready=False` (composed resources exist but aren't healthy). (2) `kubectl get composite -A`, find the composite resource Crossplane created and `describe` it. (3) Check each composed object: `kubectl get rolebinding,networkpolicy,resourcequota,localqueue -n bookstore-platform-<tenant>`. (4) Look at Crossplane logs (`-n crossplane-system`) for reconcile errors. Common causes: a missing RBAC rule (the RBAC manager is off, so a `forbidden` in the conditions, events or logs means nobody wrote it), a Composition step references a missing field on the XR, the Composition's `patchSets` has a typo, or an admission webhook rejects a composed object.
+    (1) `kubectl describe bookstoretenant <name>`, read `status.conditions`; look for `Synced=False` (Composition rejected the input) vs `Ready=False` (composed resources exist but aren't healthy). (2) `kubectl get composite -A`, find the composite resource Crossplane created and `describe` it. (3) Check each composed object: `kubectl get rolebinding,networkpolicy,resourcequota,localqueue -n bookstore-platform-<tenant>`. (4) Look at Crossplane logs (`-n crossplane-system`) for reconcile errors. Common causes: a missing RBAC rule (the RBAC manager is off, so a `forbidden` in the conditions, events or logs means nobody wrote it), a Composition step references a missing field on the XR, the Composition's `patchSets` has a typo, or an admission webhook rejects a composed object.
 
-   </details>
+    </details>
 
 3. **A teammate hand-edits `ResourceQuota` for the `acme-books` tenant to bump CPU from 2 to 8. Some minutes later it's back to 2. Why, and what's the right way to make that change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The ResourceQuota is *composed* by the `BookstoreTenant` Composition; Crossplane continuously reconciles it back to the declared state. Drift is fought, not allowed. The right path: bump the tenant's `spec.tier` (or `spec.cpu`) on the XR, commit to Git, Argo CD syncs, Crossplane re-renders the Composition, ResourceQuota changes. Drift-back is a *feature*: it prevents one-off cluster-admin edits from creating inconsistent tenant state. The XR is the source of truth; everything else is rendered.
+    The ResourceQuota is *composed* by the `BookstoreTenant` Composition; Crossplane continuously reconciles it back to the declared state. Drift is fought, not allowed. The right path: bump the tenant's `spec.tier` (or `spec.cpu`) on the XR, commit to Git, Argo CD syncs, Crossplane re-renders the Composition, ResourceQuota changes. Drift-back is a *feature*: it prevents one-off cluster-admin edits from creating inconsistent tenant state. The XR is the source of truth; everything else is rendered.
 
-   </details>
+    </details>
 
 4. **You're offboarding tenant `acme-books`. What's the safe sequence to avoid orphaning resources or losing data?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Export tenant data**: Postgres dump, Velero backup of the namespace, mlflow registry export. (2) **Verify retention**: DB snapshot stored off-cluster, data retention period communicated to the customer. (3) **Delete the BookstoreTenant XR**: Crossplane cascades the Composition's deletion in dependency order (apps → PVCs → namespace), with finalizers ensuring external resources (cloud DNS, S3 bucket via a Crossplane managed resource) are deleted first. (4) **Verify**: `kubectl get namespace bookstore-platform-acme-books` returns NotFound, cloud bucket is gone, OpenCost shows 0 spend tomorrow. The risk in offboarding is orphaned cloud resources; the finalizer + Composition delete-order is what makes this safe. See [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md).
+    (1) **Export tenant data**: Postgres dump, Velero backup of the namespace, mlflow registry export. (2) **Verify retention**: DB snapshot stored off-cluster, data retention period communicated to the customer. (3) **Delete the BookstoreTenant XR**: Crossplane cascades the Composition's deletion in dependency order (apps → PVCs → namespace), with finalizers ensuring external resources (cloud DNS, S3 bucket via a Crossplane managed resource) are deleted first. (4) **Verify**: `kubectl get namespace bookstore-platform-acme-books` returns NotFound, cloud bucket is gone, OpenCost shows 0 spend tomorrow. The risk in offboarding is orphaned cloud resources; the finalizer + Composition delete-order is what makes this safe. See [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md).
 
-   </details>
+    </details>
 
 5. **Hands-on: a platform team member starts the onboarding Workflow for an accepted tenant request. What's the boundary between the request, the render, the reviewed PR, and the XR? Why can't a developer's Backstage form do this step?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   A platform team member starts the Workflow for a tenant request that a reviewer has accepted (Tenant name, tier, region, contact email). The Workflow renders a YAML manifest (`apiVersion: platform.bookstore.example.com/v1alpha1, kind: BookstoreTenant`) and opens a PR against the GitOps repo. A reviewer approves the PR. The merge → Argo CD picks up the new file → applies the XR → Crossplane composes the namespace + RBAC + quota + Postgres + ... → tenant is live. The request is the input; the reviewed PR is the approval; Argo CD handles deploy; Crossplane handles infrastructure reconciliation. A developer's Backstage form in [Part 13 ch.11](11-backstage-developer-portal-idp.md) creates services inside a tenant and does not reach this step.
+    A platform team member starts the Workflow for a tenant request that a reviewer has accepted (Tenant name, tier, region, contact email). The Workflow renders a YAML manifest (`apiVersion: platform.bookstore.example.com/v1alpha1, kind: BookstoreTenant`) and opens a PR against the GitOps repo. A reviewer approves the PR. The merge → Argo CD picks up the new file → applies the XR → Crossplane composes the namespace + RBAC + quota + Postgres + ... → tenant is live. The request is the input; the reviewed PR is the approval; Argo CD handles deploy; Crossplane handles infrastructure reconciliation. A developer's Backstage form in [Part 13 ch.11](11-backstage-developer-portal-idp.md) creates services inside a tenant and does not reach this step.
 
-   </details>
+    </details>
 
 6. **Why does the provider's ClusterRole carry a `bind` rule, and what would cluster-admin add?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Kubernetes refuses to create a RoleBinding that grants permissions the
-   creator does not hold, unless the creator holds `bind` on the referenced
-   role, so the provider needs `bind` on `bookstore-platform-tenant-admin` and
-   nothing more. Bound cluster-wide, that rule alone would let a stolen
-   provider token bind tenant-admin to any subject in any namespace,
-   kube-system included, and run Pods there. The `can-i` rows test direct grants and do not show
-   that path. The `bookstore-platform-provider-scope` policy closes it: the
-   provider's RoleBindings go only into tenant namespaces, and only to
-   tenant-admin for that tenant's group, and it may not change a namespace's
-   tenant label. The policy matches the one ServiceAccount the binding names,
-   `crossplane-system:provider-kubernetes`, which the
-   `DeploymentRuntimeConfig` fixes. A prefix match on generated names would
-   leave any ServiceAccount outside the pattern holding the role without the
-   restriction. Cluster-admin would add every verb on every kind in every
-   namespace, reads of every Secret included. The provider has none of those
-   reads: its ClusterRoles name no Secret, Crossplane's RBAC manager is off,
-   and the policy lets it bind tenant-admin, which does read Secrets, only to
-   the group the namespace's tenant label names.
+    Kubernetes refuses to create a RoleBinding that grants permissions the
+    creator does not hold, unless the creator holds `bind` on the referenced
+    role, so the provider needs `bind` on `bookstore-platform-tenant-admin` and
+    nothing more. Bound cluster-wide, that rule alone would let a stolen
+    provider token bind tenant-admin to any subject in any namespace,
+    kube-system included, and run Pods there. The `can-i` rows test direct grants and do not show
+    that path. The `bookstore-platform-provider-scope` policy closes it: the
+    provider's RoleBindings go only into tenant namespaces, and only to
+    tenant-admin for that tenant's group, and it may not change a namespace's
+    tenant label. The policy matches the one ServiceAccount the binding names,
+    `crossplane-system:provider-kubernetes`, which the
+    `DeploymentRuntimeConfig` fixes. A prefix match on generated names would
+    leave any ServiceAccount outside the pattern holding the role without the
+    restriction. Cluster-admin would add every verb on every kind in every
+    namespace, reads of every Secret included. The provider has none of those
+    reads: its ClusterRoles name no Secret, Crossplane's RBAC manager is off,
+    and the policy lets it bind tenant-admin, which does read Secrets, only to
+    the group the namespace's tenant label names.
 
-   </details>
+    </details>
 
 ## Further reading
 

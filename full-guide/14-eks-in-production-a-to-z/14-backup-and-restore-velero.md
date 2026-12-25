@@ -993,39 +993,39 @@ Backup checklist (the production setup is right when all seven are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **EKS runs the control plane, AWS Backup snapshots EBS volumes, RDS has PITR, S3 has versioning. What does Velero add that none of those provide?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Velero snapshots **Kubernetes API objects**: ConfigMaps, Secrets, Deployments, CRDs (Kyverno policies, Argo CD Applications, OpenCost Allocations). EBS snapshots and RDS point-in-time recovery do not cover those. EKS runs the control plane, so there is no etcd backup of your own to restore from. Velero ties API objects + the PVs they reference into a backup unit, so you can restore a namespace, a label-selected subset, or the whole cluster. AWS Backup has EKS support too; check its scope yourself, since this chapter does not test it.
+    Velero snapshots **Kubernetes API objects**: ConfigMaps, Secrets, Deployments, CRDs (Kyverno policies, Argo CD Applications, OpenCost Allocations). EBS snapshots and RDS point-in-time recovery do not cover those. EKS runs the control plane, so there is no etcd backup of your own to restore from. Velero ties API objects + the PVs they reference into a backup unit, so you can restore a namespace, a label-selected subset, or the whole cluster. AWS Backup has EKS support too; check its scope yourself, since this chapter does not test it.
 
-   </details>
+    </details>
 
 2. **Someone runs `kubectl delete ns bookstore` at 03:00. You discover at 09:00. Your Velero schedule runs nightly at 02:00 UTC and the bookstore had RDS data behind it. What can Velero restore and what's outside its scope?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Velero restores: the Kubernetes API objects in the bookstore namespace (Deployments, Services, ConfigMaps, the bookstore-managed CRDs like Kyverno policies and OpenCost Allocations), plus any in-cluster PVs (CNPG data, if not on RDS) snapshotted at 02:00. **Outside Velero's scope**: the RDS database content. RDS lives outside the cluster, Velero has no RDS API access. The fix for the RDS side is **RDS Automated Backups + Manual Snapshots** (covered by AWS Backup); the chapter's "honest list" explicitly calls this out. The complete restore is Velero (cluster state + EBS PVs) + RDS PITR (database content), executed together; either alone leaves you with half a working system.
+    Velero restores: the Kubernetes API objects in the bookstore namespace (Deployments, Services, ConfigMaps, the bookstore-managed CRDs like Kyverno policies and OpenCost Allocations), plus any in-cluster PVs (CNPG data, if not on RDS) snapshotted at 02:00. **Outside Velero's scope**: the RDS database content. RDS lives outside the cluster, Velero has no RDS API access. The fix for the RDS side is **RDS Automated Backups + Manual Snapshots** (covered by AWS Backup); the chapter's "honest list" explicitly calls this out. The complete restore is Velero (cluster state + EBS PVs) + RDS PITR (database content), executed together; either alone leaves you with half a working system.
 
-   </details>
+    </details>
 
 3. **A team excludes the `bookstore` namespace from the backup Schedule because "it's all in GitOps anyway." Three months later they need to restore. What's missing and why does the chapter call this the canonical exclusion-list trap?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   GitOps stores the *desired* state: the Application manifests, Helm values, Kustomize overlays. It does **not** store cluster-managed state that the controllers create dynamically: Kyverno PolicyExceptions, OpenCost Allocations, Velero's own Backup CRs, any CR a controller creates but doesn't put back in Git. Excluding the namespace skips all of these. The chapter's discipline: default to inclusion, audit the exclusion list with eyes-on, and remember that "we have GitOps" doesn't replace backup. It covers a different layer.
+    GitOps stores the *desired* state: the Application manifests, Helm values, Kustomize overlays. It does **not** store cluster-managed state that the controllers create dynamically: Kyverno PolicyExceptions, OpenCost Allocations, Velero's own Backup CRs, any CR a controller creates but doesn't put back in Git. Excluding the namespace skips all of these. The chapter's discipline: default to inclusion, audit the exclusion list with eyes-on, and remember that "we have GitOps" doesn't replace backup. It covers a different layer.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: take a Velero backup with `defaultVolumesToFsBackup: false` (native snapshot path), then attach an EFS-backed PVC and try the same. Observe.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The native path snapshots the EBS-backed PVCs through the AWS plugin. For the EFS-backed PVC, the plugin logs `Unable to handle CSI driver` and takes no snapshot, so that PVC's data is not in the backup. The fix is file-system backup for that pod: the annotation `backup.velero.io/backup-volumes` naming the EFS volume. That needs a node-agent, which the example does not deploy, and which runs as root with host paths. Adding it means a namespace exception with its reason. The lesson: pick the path per storage driver.
+    The native path snapshots the EBS-backed PVCs through the AWS plugin. For the EFS-backed PVC, the plugin logs `Unable to handle CSI driver` and takes no snapshot, so that PVC's data is not in the backup. The fix is file-system backup for that pod: the annotation `backup.velero.io/backup-volumes` naming the EFS volume. That needs a node-agent, which the example does not deploy, and which runs as root with host paths. Adding it means a namespace exception with its reason. The lesson: pick the path per storage driver.
 
-   </details>
+    </details>
 
 5. **A developer has `create` on `restores.velero.io` in the `velero` namespace, where Velero reconciles Restores. The backup holds a `payments` namespace. They run `velero restore create --from-backup <NAME> --include-namespaces=payments --namespace-mappings payments:team-x`. What can they read afterwards, and what stops it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The `payments` Secrets are restored into `team-x`, where the developer already reads Secrets. Velero performs the write with its own cluster-admin ServiceAccount, so the developer's RBAC never applies to the copy. What stops it is policy: create on Restore objects belongs to platform admins. Restore rights are read rights on every Secret in the backup, so keep them there, and keep Backup creation there too.
+    The `payments` Secrets are restored into `team-x`, where the developer already reads Secrets. Velero performs the write with its own cluster-admin ServiceAccount, so the developer's RBAC never applies to the copy. What stops it is policy: create on Restore objects belongs to platform admins. Restore rights are read rights on every Secret in the backup, so keep them there, and keep Backup creation there too.
 
-   </details>
+    </details>
 
 ## Further reading
 

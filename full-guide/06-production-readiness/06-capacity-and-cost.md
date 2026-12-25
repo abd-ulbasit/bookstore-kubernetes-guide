@@ -3626,138 +3626,138 @@ Checklist:
 
 1. **A team reports the bill is too high. They want to lower CPU `limits` to
    cut cost. Why won't that help, and what actually drives the bill?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The cluster autoscaler / Karpenter provisions nodes to satisfy
-   **requests**, not limits. Lowering limits changes only the *ceiling*
-   (throttling threshold). It doesn't free a single CPU on a single node. The
-   bill is driven by **requests** (or by usage × reserved capacity if you're
-   on spot/right-sized fleets). Right-size **requests** to observed usage;
-   that shrinks the bin-packing footprint and lets the autoscaler delete
-   underused nodes. See [Mental model](#mental-model).
+    The cluster autoscaler / Karpenter provisions nodes to satisfy
+    **requests**, not limits. Lowering limits changes only the *ceiling*
+    (throttling threshold). It doesn't free a single CPU on a single node. The
+    bill is driven by **requests** (or by usage × reserved capacity if you're
+    on spot/right-sized fleets). Right-size **requests** to observed usage;
+    that shrinks the bin-packing footprint and lets the autoscaler delete
+    underused nodes. See [Mental model](#mental-model).
 
-   </details>
+    </details>
 
 2. **Catalog is right-sized to `cpu: 100m` request based on p95 usage. But at
    14:00 every Tuesday, traffic doubles and p99 latency spikes. CFS throttle
    ratio shows 30%. What's wrong with the right-sizing and what would you
    change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   You sized for the **average busy period**, not the **peak**. CFS throttling
-   at 30% means the container is hitting its CPU `limit` (or, less commonly,
-   getting starved at request). Either raise the **limit** generously (CPU is
-   compressible, so throttling hurts latency more than over-allocation hurts
-   cost), or, better, let HPA add replicas for the spike (`maxReplicas`
-   headroom) so per-Pod CPU stays in its sized band. Sizing without measuring
-   spike behaviour and CFS throttle is half-done.
+    You sized for the **average busy period**, not the **peak**. CFS throttling
+    at 30% means the container is hitting its CPU `limit` (or, less commonly,
+    getting starved at request). Either raise the **limit** generously (CPU is
+    compressible, so throttling hurts latency more than over-allocation hurts
+    cost), or, better, let HPA add replicas for the spike (`maxReplicas`
+    headroom) so per-Pod CPU stays in its sized band. Sizing without measuring
+    spike behaviour and CFS throttle is half-done.
 
-   </details>
+    </details>
 
 3. **Why does the chapter recommend `memory: request == limit` but is more
    relaxed about CPU?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Memory is **incompressible**. Exceeding the limit triggers an OOMKill (the
-   process dies, and Burstable or BestEffort Pods are evicted under pressure).
-   Memory you need *must* be reserved. CPU is **compressible**. Exceeding the
-   limit throttles (slows the process), and the process still runs. So equal
-   memory request and limit keeps the container inside its reservation, which
-   limits node-level memory overcommit. It does not make the Pod Guaranteed:
-   that also needs equal CPU request and limit on every container, and even a
-   Guaranteed Pod is evicted last, not never. CPU can have a higher limit than
-   request (Burstable) to absorb spikes without paying for unused capacity. See
-   [Mental model](#mental-model).
+    Memory is **incompressible**. Exceeding the limit triggers an OOMKill (the
+    process dies, and Burstable or BestEffort Pods are evicted under pressure).
+    Memory you need *must* be reserved. CPU is **compressible**. Exceeding the
+    limit throttles (slows the process), and the process still runs. So equal
+    memory request and limit keeps the container inside its reservation, which
+    limits node-level memory overcommit. It does not make the Pod Guaranteed:
+    that also needs equal CPU request and limit on every container, and even a
+    Guaranteed Pod is evicted last, not never. CPU can have a higher limit than
+    request (Burstable) to absorb spikes without paying for unused capacity. See
+    [Mental model](#mental-model).
 
-   </details>
+    </details>
 
 4. **Hands-on extension: see the gap. With `kubectl top pods -n bookstore` and
    the PromQL from the Quick Reference, compute `usage / request` for catalog
    over an hour. What does a value of 0.15 (15% utilization of requested CPU)
    mean operationally?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   You're paying for 85% reserved-but-unused CPU on every catalog replica, on
-   every node, every hour. Multiplied by every workload in the cluster, that's
-   the typical "Kubernetes is expensive" report. Kubernetes isn't the
-   expensive part; the requests were guesses. The right-size move: drop
-   catalog's `cpu.request` to about p95 busy + 20% headroom (probably 50-100m
-   for the tiny Go service) and re-measure. Often this halves the node
-   footprint without touching anything else.
+    You're paying for 85% reserved-but-unused CPU on every catalog replica, on
+    every node, every hour. Multiplied by every workload in the cluster, that's
+    the typical "Kubernetes is expensive" report. Kubernetes isn't the
+    expensive part; the requests were guesses. The right-size move: drop
+    catalog's `cpu.request` to about p95 busy + 20% headroom (probably 50-100m
+    for the tiny Go service) and re-measure. Often this halves the node
+    footprint without touching anything else.
 
-   </details>
+    </details>
 
 5. **A team adds VPA in `Auto` mode to every workload "to right-size
    automatically". A week later, an HPA on the same Deployments is broken.
    What's the rule, and what's the correct workflow?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Don't run VPA `Auto` and HPA on the **same** resource metric (the conflict
-   from [ch.04](04-autoscaling.md)). Use VPA in **recommender mode** as a
-   *sizing tool*. It emits `Recommendation.target` values into the status, and
-   humans review and apply them as PR-reviewed manifest changes. HPA continues
-   to manage replicas on its chosen metric. The right-sizing loop is `observe
-   → right-size (VPA recommend / manual) → enforce → re-measure`. VPA helps
-   with step 2, never step 3, in production.
+    Don't run VPA `Auto` and HPA on the **same** resource metric (the conflict
+    from [ch.04](04-autoscaling.md)). Use VPA in **recommender mode** as a
+    *sizing tool*. It emits `Recommendation.target` values into the status, and
+    humans review and apply them as PR-reviewed manifest changes. HPA continues
+    to manage replicas on its chosen metric. The right-sizing loop is `observe
+    → right-size (VPA recommend / manual) → enforce → re-measure`. VPA helps
+    with step 2, never step 3, in production.
 
-   </details>
+    </details>
 
 6. **A pull request adds a `LoadBalancer` Service to the Bookstore. No
    autoscaler setting changed, and the monthly bill still jumps. Which control
    should have refused it at create time, which field does it use, and what
    does a cloud budget alert add?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A namespace ResourceQuota on `services.loadbalancers`, with
-   `services.nodeports` for the node port a LoadBalancer also takes by
-   default. The API server refuses the Service at admission, and the message
-   names the quota (see [section 3](#3-the-spend-guardrail)). A budget alert
-   is detective: it tells you after the spend has happened. Use both, and
-   check the first with `kubectl describe resourcequota`.
+    A namespace ResourceQuota on `services.loadbalancers`, with
+    `services.nodeports` for the node port a LoadBalancer also takes by
+    default. The API server refuses the Service at admission, and the message
+    names the quota (see [section 3](#3-the-spend-guardrail)). A budget alert
+    is detective: it tells you after the spend has happened. Use both, and
+    check the first with `kubectl describe resourcequota`.
 
-   </details>
+    </details>
 
 7. **A placeholder PriorityClass at `-1000` never makes the Cluster
    Autoscaler add a node. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The autoscaler treats Pods below `--expendable-pods-priority-cutoff` as
-   expendable, and that flag defaults to -10. Pods below the cutoff "don't
-   cause scale up". The Cluster Autoscaler FAQ calls -10 "the lowest priority
-   that triggers scaling clusters". So a -1000 placeholder reserves capacity
-   but never makes the autoscaler add a node. This is an inference from those
-   two sources, and the lab did not test -1000. Use -10, as the FAQ does for
-   overprovisioning. See [section 6](#6-headroom-for-fast-scale-up).
+    The autoscaler treats Pods below `--expendable-pods-priority-cutoff` as
+    expendable, and that flag defaults to -10. Pods below the cutoff "don't
+    cause scale up". The Cluster Autoscaler FAQ calls -10 "the lowest priority
+    that triggers scaling clusters". So a -1000 placeholder reserves capacity
+    but never makes the autoscaler add a node. This is an inference from those
+    two sources, and the lab did not test -1000. Use -10, as the FAQ does for
+    overprovisioning. See [section 6](#6-headroom-for-fast-scale-up).
 
-   </details>
+    </details>
 
 8. **The no-headroom scale-up in this lab took 10 seconds. A cloud node takes
    minutes. Why is the lab number so small?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The nodes were kwok fake nodes. kwok creates each one as a Node object, and
-   no machine boots. The 10 seconds covers the autoscaler's decision and the
-   scheduling. On a cloud, the same Pods wait for a real node to boot, which
-   the CA FAQ puts at 3 to 4 minutes on GCE.
+    The nodes were kwok fake nodes. kwok creates each one as a Node object, and
+    no machine boots. The 10 seconds covers the autoscaler's decision and the
+    scheduling. On a cloud, the same Pods wait for a real node to boot, which
+    the CA FAQ puts at 3 to 4 minutes on GCE.
 
-   </details>
+    </details>
 
 9. **A 3 s stall shows a p99 of 0.56 s in a closed k6 run and 3.0 s in an open
    run of the same service. Which run is closer to what arriving users see,
    and why does the other miss it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The open run. At 14 requests per second, 42 requests should have arrived
-   during the 3 s stall. The closed run had two users, each stuck on one
-   request, so it sent two and recorded one slow answer per user. The requests
-   that should have arrived were never sent and never counted. That is
-   coordinated omission. A closed run also cannot find the knee. Its
-   throughput gives the capacity, but its latency at 20 users is about 20 / C,
-   421 ms at 47.5 per second, set by the user count. It says nothing about
-   latency at a given arrival rate. See
-   [coordinated omission](#coordinated-omission) and [the knee](#the-knee).
+    The open run. At 14 requests per second, 42 requests should have arrived
+    during the 3 s stall. The closed run had two users, each stuck on one
+    request, so it sent two and recorded one slow answer per user. The requests
+    that should have arrived were never sent and never counted. That is
+    coordinated omission. A closed run also cannot find the knee. Its
+    throughput gives the capacity, but its latency at 20 users is about 20 / C,
+    421 ms at 47.5 per second, set by the user count. It says nothing about
+    latency at a given arrival rate. See
+    [coordinated omission](#coordinated-omission) and [the knee](#the-knee).
 
-   </details>
+    </details>
 
 10. **Why does a `predict_linear` alert fire before a static "under 10
     percent" alert on a filling volume, and what can make it wrong?**

@@ -712,32 +712,32 @@ Runtime-defense checklist (the production setup is right when all six are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Admission control, PSA, and image signing are all in place. What class of attacks does runtime defense (Falco) catch that none of those layers can?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Anything that goes wrong **after** a Pod has been admitted and started. The pre-admission layers prove the image is signed, the Pod spec is sane, the container won't run privileged, but a CVE in libssl exploited at runtime, a confused-deputy read of the IRSA token, a web shell, a cryptojacker spawned from a compromised dependency, lateral movement attempts: these all happen at runtime inside the kernel. Falco's eBPF probes attach to syscall tracepoints (`execve`, `openat`, `connect`, `setuid`) and match patterns; the kernel sees what the process is actually doing, regardless of how the image got to the cluster.
+    Anything that goes wrong **after** a Pod has been admitted and started. The pre-admission layers prove the image is signed, the Pod spec is sane, the container won't run privileged, but a CVE in libssl exploited at runtime, a confused-deputy read of the IRSA token, a web shell, a cryptojacker spawned from a compromised dependency, lateral movement attempts: these all happen at runtime inside the kernel. Falco's eBPF probes attach to syscall tracepoints (`execve`, `openat`, `connect`, `setuid`) and match patterns; the kernel sees what the process is actually doing, regardless of how the image got to the cluster.
 
-   </details>
+    </details>
 
 2. **Falco fires *Read sensitive file untrusted* on a web Pod at 03:14. PagerDuty pages you. Walk through the triage section.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Identify the Pod and workload from the alert's fields (`k8s.pod.name`, `k8s.ns.name`); (2) find the owner from the GitOps repo's CODEOWNERS or the workload's `team` label; (3) capture evidence first (Pod state, previous logs, `ps`, `ss`), then isolate the Pod or delete it, since a replacement comes up without the attacker's process; (4) if the alert fires again on the replacement, the image is suspect, so roll back ([15.07](../15-day-to-day-production-ops/07-rollback-playbook.md)); (5) the runbook ends with a postmortem that has a named owner.
+    (1) Identify the Pod and workload from the alert's fields (`k8s.pod.name`, `k8s.ns.name`); (2) find the owner from the GitOps repo's CODEOWNERS or the workload's `team` label; (3) capture evidence first (Pod state, previous logs, `ps`, `ss`), then isolate the Pod or delete it, since a replacement comes up without the attacker's process; (4) if the alert fires again on the replacement, the image is suspect, so roll back ([15.07](../15-day-to-day-production-ops/07-rollback-playbook.md)); (5) the runbook ends with a postmortem that has a named owner.
 
-   </details>
+    </details>
 
 3. **You install Falco and the cluster starts running a noticeably hotter on CPU. The team wants to disable it. What's the better answer and why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Measure first, then tune. Falco's cost is the node CPU and memory in its resource requests, and that cost grows with how many rules match common syscalls. If the cluster is hotter, the noise is usually in the ruleset, not the eBPF probe itself. Audit the rule list and mute the rules that are not actionable for your environment, for example by adding an exception for a tenant whose images intentionally include shells, or by tightening the rule. The chapter's discipline: every Falco rule has a runbook anchor and an owner; rules that don't are tech debt, not runtime defense. Disabling Falco trades observability for CPU, which is the wrong trade.
+    Measure first, then tune. Falco's cost is the node CPU and memory in its resource requests, and that cost grows with how many rules match common syscalls. If the cluster is hotter, the noise is usually in the ruleset, not the eBPF probe itself. Audit the rule list and mute the rules that are not actionable for your environment, for example by adding an exception for a tenant whose images intentionally include shells, or by tightening the rule. The chapter's discipline: every Falco rule has a runbook anchor and an owner; rules that don't are tech debt, not runtime defense. Disabling Falco trades observability for CPU, which is the wrong trade.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: `kubectl exec` into a test Pod and run `cat` on the IRSA token path. What does Falco do?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Nothing, with the default rules. The upstream sensitive-file list is `/etc/shadow`, `/etc/sudoers`, `/etc/pam.conf` and `/etc/security/pwquality.conf`, plus the `/etc/sudoers.d` and `/etc/pam.d` directories, and the IRSA token path is not among them. To catch it, add a custom rule for that path, in the same `customRules` form as step 6. Run the test only in a throwaway namespace, not against a bookstore workload.
+    Nothing, with the default rules. The upstream sensitive-file list is `/etc/shadow`, `/etc/sudoers`, `/etc/pam.conf` and `/etc/security/pwquality.conf`, plus the `/etc/sudoers.d` and `/etc/pam.d` directories, and the IRSA token path is not among them. To catch it, add a custom rule for that path, in the same `customRules` form as step 6. Run the test only in a throwaway namespace, not against a bookstore workload.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -2018,74 +2018,74 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **A node hard-crashes and takes 3 of catalog's 4 replicas with it. The PDB says `minAvailable: 3`. Does the PDB block this loss? Explain.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. A PDB only governs **voluntary** disruptions through the eviction API (drain, autoscaler scale-down, an eviction request). A node crash is **involuntary**: nobody asked permission, Pods simply vanished. The defence against involuntary loss is `replicas + topology spread + anti-affinity` (Part 04 ch.02) so a single node never holds all replicas. PDBs are necessary but not sufficient, they protect routine ops, not crashes. See §Mental model.
+    No. A PDB only governs **voluntary** disruptions through the eviction API (drain, autoscaler scale-down, an eviction request). A node crash is **involuntary**: nobody asked permission, Pods simply vanished. The defence against involuntary loss is `replicas + topology spread + anti-affinity` (Part 04 ch.02) so a single node never holds all replicas. PDBs are necessary but not sufficient, they protect routine ops, not crashes. See §Mental model.
 
-   </details>
+    </details>
 
 2. **You set `minAvailable: 100%` on catalog (replicas=3) thinking "always keep all 3 healthy". The next node upgrade hangs forever. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `minAvailable: 100%` means "no eviction may reduce ready Pods below 3". To drain a node holding a catalog Pod, the eviction must succeed, but evicting reduces ready count to 2, which violates the PDB → the eviction is refused → drain blocks. You've made the workload **un-drainable**, which means no node upgrade, no autoscale-down, no chaos test. The right value is `minAvailable: N-1` (or a percentage that allows one Pod to roll), letting the Deployment controller replace evicted Pods before the next eviction.
+    `minAvailable: 100%` means "no eviction may reduce ready Pods below 3". To drain a node holding a catalog Pod, the eviction must succeed, but evicting reduces ready count to 2, which violates the PDB → the eviction is refused → drain blocks. You've made the workload **un-drainable**, which means no node upgrade, no autoscale-down, no chaos test. The right value is `minAvailable: N-1` (or a percentage that allows one Pod to roll), letting the Deployment controller replace evicted Pods before the next eviction.
 
-   </details>
+    </details>
 
 3. **`unhealthyPodEvictionPolicy: AlwaysAllow`: why is it almost always the right setting, and what's the failure mode of the default?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The default (`IfHealthyBudget`) refuses to evict an unready Pod while fewer than `minAvailable` are Ready, if 2 of 3 catalog replicas are CrashLoopBackOff and `minAvailable: 2`, the PDB has 0 disruptions allowed (1 ready ≤ 2 floor), so even a `kubectl drain` to evict a broken Pod is refused. This is the "drain deadlock": broken Pods cannot be drained for replacement because they're broken. `AlwaysAllow` says "evict unhealthy Pods freely; only count healthy ones against the budget", which is the operationally correct policy in almost every case.
+    The default (`IfHealthyBudget`) refuses to evict an unready Pod while fewer than `minAvailable` are Ready, if 2 of 3 catalog replicas are CrashLoopBackOff and `minAvailable: 2`, the PDB has 0 disruptions allowed (1 ready ≤ 2 floor), so even a `kubectl drain` to evict a broken Pod is refused. This is the "drain deadlock": broken Pods cannot be drained for replacement because they're broken. `AlwaysAllow` says "evict unhealthy Pods freely; only count healthy ones against the budget", which is the operationally correct policy in almost every case.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: prove the PDB. Set `minAvailable: 3` on catalog (replicas=3), then ask the eviction API for one catalog Pod. What status comes back, and what does `kubectl get pdb` show? Then set `minAvailable: 2` and read the same field.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   At `minAvailable: 3` the eviction returns `TooManyRequests` with `Cannot evict pod as it would violate the pod's disruption budget`, and `ALLOWED DISRUPTIONS` is 0. At `minAvailable: 2` with three Ready Pods it is 1, so one eviction fits. Step 3 shows the first state. A drain follows the same rule Pod by Pod, and it pauses whenever the budget reads 0.
+    At `minAvailable: 3` the eviction returns `TooManyRequests` with `Cannot evict pod as it would violate the pod's disruption budget`, and `ALLOWED DISRUPTIONS` is 0. At `minAvailable: 2` with three Ready Pods it is 1, so one eviction fits. Step 3 shows the first state. A drain follows the same rule Pod by Pod, and it pauses whenever the budget reads 0.
 
-   </details>
+    </details>
 
 5. **What's the difference between an SLI, an SLO, and an error budget, and how do they relate to PDB sizing?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **SLI** = the measurement (e.g. `1 - rate(5xx)/rate(total)` = success rate). **SLO** = the target on the SLI (e.g. 99.9% success over 30 days). **Error budget** = `1 - SLO` translated into allowed downtime/errors (99.9% over 30d = ~43 min/month). PDBs *size* the disruption: a workload with a tight SLO needs a conservative PDB (`maxUnavailable: 1`, multi-replica + spread); a stateless service with a loose SLO can absorb broader voluntary disruption. The error budget burns rate is the *policy*; the PDB is the *mechanism*. See §In production.
+    **SLI** = the measurement (e.g. `1 - rate(5xx)/rate(total)` = success rate). **SLO** = the target on the SLI (e.g. 99.9% success over 30 days). **Error budget** = `1 - SLO` translated into allowed downtime/errors (99.9% over 30d = ~43 min/month). PDBs *size* the disruption: a workload with a tight SLO needs a conservative PDB (`maxUnavailable: 1`, multi-replica + spread); a stateless service with a loose SLO can absorb broader voluntary disruption. The error budget burns rate is the *policy*; the PDB is the *mechanism*. See §In production.
 
-   </details>
+    </details>
 
 6. **A kernel patch is due on a node that runs a catalog Pod. The drain stops on catalog's budget, and a colleague proposes deleting the PDB so the patch can finish. What do you check first, what do you do instead, and what do you record?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Check whether the budget is at zero because replicas are not Ready (a crash loop, a failed rollout) or because the replica count sits at the floor. `kubectl describe pdb catalog` shows `Current`, `Desired` and `Allowed disruptions`. Fix the cause: restore a Ready replica, or scale up so one eviction fits, and let the drain finish. Deleting the budget removes the guard for every later voluntary disruption, and it is a policy change that needs review. If the patch is urgent enough to bypass the budget, delete individual Pods directly, and record the reason and the time, because that bypass is the break-glass path and it leaves no budget check behind.
+    Check whether the budget is at zero because replicas are not Ready (a crash loop, a failed rollout) or because the replica count sits at the floor. `kubectl describe pdb catalog` shows `Current`, `Desired` and `Allowed disruptions`. Fix the cause: restore a Ready replica, or scale up so one eviction fits, and let the drain finish. Deleting the budget removes the guard for every later voluntary disruption, and it is a policy change that needs review. If the patch is urgent enough to bypass the budget, delete individual Pods directly, and record the reason and the time, because that bypass is the break-glass path and it leaves no budget check behind.
 
-   </details>
+    </details>
 
 7. **A request returns 503. The access log shows `OriginStatus` 0 and a router name. Which layer answered, and what do you read next?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Traefik answered itself. A router matched, so routing is not the problem, and `OriginStatus` 0 means the request never reached a backend. Step 5n shows the case: `503 no available server` and the router `p06-05-app-empty-empty-example-test@kubernetes`. Read the Service's EndpointSlice (`endpoints=null` there, or endpoints all `ready=false` when readiness is failing) and compare the Service selector with the Pod labels (`selector={"app":"wbe"}` matches no Pod). This 503 depends on `allowEmptyServices=true`, which the chart sets and Traefik itself does not (default `false`); without it a Service with no endpoints has no router and answers 404, so a 404 also means check the EndpointSlice. A 404 with `OriginStatus` 0 and no router is a routing fault instead, and a 502 or 504 with a nonzero `OriginStatus` means the proxy tried a backend.
+    Traefik answered itself. A router matched, so routing is not the problem, and `OriginStatus` 0 means the request never reached a backend. Step 5n shows the case: `503 no available server` and the router `p06-05-app-empty-empty-example-test@kubernetes`. Read the Service's EndpointSlice (`endpoints=null` there, or endpoints all `ready=false` when readiness is failing) and compare the Service selector with the Pod labels (`selector={"app":"wbe"}` matches no Pod). This 503 depends on `allowEmptyServices=true`, which the chart sets and Traefik itself does not (default `false`); without it a Service with no endpoints has no router and answers 404, so a 404 also means check the EndpointSlice. A 404 with `OriginStatus` 0 and no router is a routing fault instead, and a 502 or 504 with a nonzero `OriginStatus` means the proxy tried a backend.
 
-   </details>
+    </details>
 
 8. **Two Pods hold the only two accelerators, and the rollout shows a `Pending` surge Pod. Name two fixes and what each costs.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Step 5u shows the surge Pod `Pending` with `2 Insufficient example.com/gpu`, because `maxSurge: 1` needs a third unit. Fix one is `maxSurge: 0` with `maxUnavailable: 1`, so the old Pod frees its unit first. The cost is one Pod fewer while the roll runs, and a grace period that covers the longest generation: step 5v rolled in 34 s with a 30 s grace period and a 5 s sleep, and step 5w with a 2 s grace period and no sleep rolled in 15 s and cut both generations. Fix two is a spare unit, which costs an idle accelerator all the time.
+    Step 5u shows the surge Pod `Pending` with `2 Insufficient example.com/gpu`, because `maxSurge: 1` needs a third unit. Fix one is `maxSurge: 0` with `maxUnavailable: 1`, so the old Pod frees its unit first. The cost is one Pod fewer while the roll runs, and a grace period that covers the longest generation: step 5v rolled in 34 s with a 30 s grace period and a 5 s sleep, and step 5w with a 2 s grace period and no sleep rolled in 15 s and cut both generations. Fix two is a spare unit, which costs an idle accelerator all the time.
 
-   </details>
+    </details>
 
 9. **A five-member etcd has `minAvailable: 1`. How many members may two parallel drains take, what does the cluster do then, and what should the budget be?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   This is arithmetic from the etcd FAQ, not a run: five members have a
-   quorum of three and tolerate two losses. `minAvailable: 1` allows four
-   evictions, so two drains could take four members. After the third, two
-   members are left, below quorum, and the set stops accepting writes. Step
-   5ad shows the same stop for three members, with `context deadline
-   exceeded` on a write. The budget should be `maxUnavailable: 2` (or
-   `minAvailable: 3`), which is the replicas minus the quorum. A budget does
-   not stop a node from failing, so spread the members across nodes as well.
+    This is arithmetic from the etcd FAQ, not a run: five members have a
+    quorum of three and tolerate two losses. `minAvailable: 1` allows four
+    evictions, so two drains could take four members. After the third, two
+    members are left, below quorum, and the set stops accepting writes. Step
+    5ad shows the same stop for three members, with `context deadline
+    exceeded` on a write. The budget should be `maxUnavailable: 2` (or
+    `minAvailable: 3`), which is the replicas minus the quorum. A budget does
+    not stop a node from failing, so spread the members across nodes as well.
 
-   </details>
+    </details>
 
 ## Further reading
 

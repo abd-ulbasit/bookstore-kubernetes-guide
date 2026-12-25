@@ -2349,113 +2349,113 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **In one sentence, explain why a Kustomize overlay can be applied by hand (`kubectl apply -f base/`) but a Helm chart cannot.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A Kustomize base is **plain, valid Kubernetes YAML**. `kubectl apply -f` works directly; the kustomization file is opt-in syntactic sugar. A Helm chart is **Go template text** (`{{ ... }}`) which is not valid YAML until rendered with values. That's the central architectural difference: Helm renders text then parses YAML; Kustomize parses YAML then transforms objects. See §Mental model.
+    A Kustomize base is **plain, valid Kubernetes YAML**. `kubectl apply -f` works directly; the kustomization file is opt-in syntactic sugar. A Helm chart is **Go template text** (`{{ ... }}`) which is not valid YAML until rendered with values. That's the central architectural difference: Helm renders text then parses YAML; Kustomize parses YAML then transforms objects. See §Mental model.
 
-   </details>
+    </details>
 
 2. **You add `commonLabels: { app: catalog }` to an overlay because a teammate said "labels should be everywhere". The next `kubectl apply` fails with `field is immutable` on a Deployment's `spec.selector`. What did `commonLabels` change, and what should you use instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `commonLabels` writes its labels into every object's `metadata.labels`, and
-   also into `.spec.selector.matchLabels` and the pod template labels. A
-   Deployment's selector is immutable after creation, so the apply is rejected
-   and the upgrade stays stuck until the Deployment is recreated. Use `labels:`
-   with `includeSelectors: false` and `includeTemplates: false`: the labels are
-   added to metadata, and the selectors are left alone. The footgun is in
-   *How it works under the hood*.
+    `commonLabels` writes its labels into every object's `metadata.labels`, and
+    also into `.spec.selector.matchLabels` and the pod template labels. A
+    Deployment's selector is immutable after creation, so the apply is rejected
+    and the upgrade stays stuck until the Deployment is recreated. Use `labels:`
+    with `includeSelectors: false` and `includeTemplates: false`: the labels are
+    added to metadata, and the selectors are left alone. The footgun is in
+    *How it works under the hood*.
 
-   </details>
+    </details>
 
 3. **A teammate's overlay adds an `op: remove` for `/spec/template/spec/containers/0/securityContext/readOnlyRootFilesystem` on catalog. The `restricted` server dry run is green. Why is it green, and what catches the change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `restricted` checks privilege escalation, capabilities, non-root, seccomp and
-   volume types. It does not check `readOnlyRootFilesystem`, so the dry run
-   admits the container. The render shows the change: diffing the dev render
-   against the overlay's render removes one line. The render scan catches it:
-   `trivy config` reports KSV-0014 (HIGH) on the catalog container. Step 5 builds
-   this overlay in a scratch copy and shows both results.
+    `restricted` checks privilege escalation, capabilities, non-root, seccomp and
+    volume types. It does not check `readOnlyRootFilesystem`, so the dry run
+    admits the container. The render shows the change: diffing the dev render
+    against the overlay's render removes one line. The render scan catches it:
+    `trivy config` reports KSV-0014 (HIGH) on the catalog container. Step 5 builds
+    this overlay in a scratch copy and shows both results.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: render and count. Run `kubectl kustomize examples/bookstore/kustomize/overlays/dev | grep -c '^kind:'`. Repeat for `overlays/staging` and `overlays/prod`. What do the three numbers tell you, and why are they different?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   45 / 49 / 48, the invariant from ADR 0007. No component is enabled in these
-   three overlays. dev removes the HPA and the three PDBs (49 less 4 is 45);
-   staging keeps the whole base set (49); prod removes the demo Secret (49 less
-   1 is 48). The count delta is the point of overlays: a small, declarative,
-   *visible* diff from the base. Helm achieves the same with `if` blocks in
-   templates; Kustomize achieves it with `$patch: delete` and components.
+    45 / 49 / 48, the invariant from ADR 0007. No component is enabled in these
+    three overlays. dev removes the HPA and the three PDBs (49 less 4 is 45);
+    staging keeps the whole base set (49); prod removes the demo Secret (49 less
+    1 is 48). The count delta is the point of overlays: a small, declarative,
+    *visible* diff from the base. Helm achieves the same with `if` blocks in
+    templates; Kustomize achieves it with `$patch: delete` and components.
 
-   </details>
+    </details>
 
 5. **`configMapGenerator` produces ConfigMaps with a content-hash suffix (`catalog-config-7gktc28h2k`). Why? What happens during a rolling deploy if you turn the suffix off (`disableNameSuffixHash: true`)?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The suffix turns each content version into a **new object name**: the Deployment's `volumes:` reference changes, which triggers a rollout. With the suffix off, an updated ConfigMap is the *same* name, the Deployment's pod template is unchanged, the rollout doesn't trigger, and Pods continue running with the old config until they restart for some other reason. The hash suffix is what makes "edit the ConfigMap → automatic rolling restart" actually work. See §Quick Reference / generators.
+    The suffix turns each content version into a **new object name**: the Deployment's `volumes:` reference changes, which triggers a rollout. With the suffix off, an updated ConfigMap is the *same* name, the Deployment's pod template is unchanged, the rollout doesn't trigger, and Pods continue running with the old config until they restart for some other reason. The hash suffix is what makes "edit the ConfigMap → automatic rolling restart" actually work. See §Quick Reference / generators.
 
-   </details>
+    </details>
 
 6. **A patch in an overlay has a `target:` with a typo, and
    `kubectl kustomize` exits 0. Why, and what catches it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A patch whose `target:` matches nothing is not an error. Kustomize applies
-   no change and exits 0, so the render still shows the old value (case 3a in
-   step 9f). Diff the render against the render without the patch, or grep
-   the field you meant to change and read the value. A scan of the render
-   will not report it, because the render is valid.
+    A patch whose `target:` matches nothing is not an error. Kustomize applies
+    no change and exits 0, so the render still shows the old value (case 3a in
+    step 9f). Diff the render against the render without the patch, or grep
+    the field you meant to change and read the value. A scan of the render
+    will not report it, because the render is valid.
 
-   </details>
+    </details>
 
 7. **A teammate wants `behavior: merge` for a ConfigMap in an overlay, with
    the generator only in the overlay. Why does the chapter put the generator
    in the base?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The overlay's merge or replace finds the base's ConfigMap by name and
-   namespace, so the base must hold it. The upstream page says that an overlay
-   generator which overrides an existing ConfigMap does not itself cause
-   suffixing, and it advises a generator in the base to get the suffix. The
-   suffix is what turns a changed literal into a new name and so into a
-   rollout (step 9b: `dggmkfbmf4` became `629f6d257h` after one literal
-   changed).
+    The overlay's merge or replace finds the base's ConfigMap by name and
+    namespace, so the base must hold it. The upstream page says that an overlay
+    generator which overrides an existing ConfigMap does not itself cause
+    suffixing, and it advises a generator in the base to get the suffix. The
+    suffix is what turns a changed literal into a new name and so into a
+    rollout (step 9b: `dggmkfbmf4` became `629f6d257h` after one literal
+    changed).
 
-   </details>
+    </details>
 
 8. **`kubectl kustomize --enable-alpha-plugins` on a directory with an exec
    function prints nothing and exits 0. What happened, and where does the
    function run?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `kubectl kustomize` has `--enable-alpha-plugins` but no `--enable-exec`
-   (step 9a), so it does not run the exec function, and it does not report
-   that as an error. The silence comes from the missing `--enable-exec`, so
-   standalone `kustomize build --enable-alpha-plugins` without it is just as
-   quiet. A pipe of an empty stream into `kubectl apply` fails with "no
-   objects passed to apply", but a function that emits one object among many
-   leaves a valid render that applies without it. The function runs only
-   under the standalone `kustomize build` with both flags (step 9h). Treat it as code that runs with your privileges: Kustomize has
-   no sandbox for plugins, so a shared pipeline does not enable them without
-   a review.
+    `kubectl kustomize` has `--enable-alpha-plugins` but no `--enable-exec`
+    (step 9a), so it does not run the exec function, and it does not report
+    that as an error. The silence comes from the missing `--enable-exec`, so
+    standalone `kustomize build --enable-alpha-plugins` without it is just as
+    quiet. A pipe of an empty stream into `kubectl apply` fails with "no
+    objects passed to apply", but a function that emits one object among many
+    leaves a valid render that applies without it. The function runs only
+    under the standalone `kustomize build` with both flags (step 9h). Treat it as code that runs with your privileges: Kustomize has
+    no sandbox for plugins, so a shared pipeline does not enable them without
+    a review.
 
-   </details>
+    </details>
 
 9. **An overlay sets `namePrefix: v2-` and the build includes a ScaledObject.
    Why does its `scaleTargetRef` keep the old name, and what fixes it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Kustomize renames the object and the references that it knows about. A
-   `scaleTargetRef` is a field inside a custom resource, and Kustomize does
-   not know that it names a Deployment. A `nameReference` file, listed under
-   `configurations:` in the kustomization, adds that field to the rename
-   (step 9e). Each name field that points at a renamed object needs its own
-   entry: the ScaledObject's `authenticationRef.name` is a second one.
+    Kustomize renames the object and the references that it knows about. A
+    `scaleTargetRef` is a field inside a custom resource, and Kustomize does
+    not know that it names a Deployment. A `nameReference` file, listed under
+    `configurations:` in the kustomization, adds that field to the rename
+    (step 9e). Each name field that points at a renamed object needs its own
+    entry: the ScaledObject's `authenticationRef.name` is a second one.
 
-   </details>
+    </details>
 
 ## Further reading
 

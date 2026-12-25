@@ -862,46 +862,46 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **`kubectl version` shows Server v1.37, but `kubectl get nodes -o wide` shows one node still on kubelet v1.34. Is this safe, and what's the rule?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It is inside the window, but at its edge. The skew policy allows a kubelet **up to three minors behind** the API server, so v1.34 under v1.37 is allowed today. The next apiserver minor would put that kubelet outside the window, so upgrade that node before the next control-plane step. The rules: **never run a component ahead of the apiserver**, and **never skip a minor** on the way up. See the Mental model.
+    It is inside the window, but at its edge. The skew policy allows a kubelet **up to three minors behind** the API server, so v1.34 under v1.37 is allowed today. The next apiserver minor would put that kubelet outside the window, so upgrade that node before the next control-plane step. The rules: **never run a component ahead of the apiserver**, and **never skip a minor** on the way up. See the Mental model.
 
-   </details>
+    </details>
 
 2. **You start an upgrade and accidentally `apt install kubelet=1.37.2` on a worker *before* upgrading the v1.35 apiserver. The kubelet won't register; the node goes NotReady. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   You broke the rule "never run a component ahead of the apiserver". The skew policy says a kubelet must not be newer than the kube-apiserver it talks to. Recovery: downgrade the kubelet to a version at or below the apiserver, or upgrade the apiserver one minor at a time (v1.35, then v1.36, then v1.37). The order is correctness, not advice.
+    You broke the rule "never run a component ahead of the apiserver". The skew policy says a kubelet must not be newer than the kube-apiserver it talks to. Recovery: downgrade the kubelet to a version at or below the apiserver, or upgrade the apiserver one minor at a time (v1.35, then v1.36, then v1.37). The order is correctness, not advice.
 
-   </details>
+    </details>
 
 3. **A new engineer wants to upgrade from v1.34 directly to v1.37 because "we're behind anyway." Talk them through why this is wrong and what the right path is.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   kubeadm's upgrade page says skipping minor versions is unsupported. The path is v1.34 to v1.35 to v1.36 to v1.37, one step at a time. Skipping a minor carries deprecation and removal changes past several releases at once. For example, `flowcontrol.apiserver.k8s.io/v1beta3` stopped being served in v1.32, and a manifest that worked on v1.31 failed at that step. Run the deprecated-API audit at each step, and confirm the Bookstore reconciles after each one.
+    kubeadm's upgrade page says skipping minor versions is unsupported. The path is v1.34 to v1.35 to v1.36 to v1.37, one step at a time. Skipping a minor carries deprecation and removal changes past several releases at once. For example, `flowcontrol.apiserver.k8s.io/v1beta3` stopped being served in v1.32, and a manifest that worked on v1.31 failed at that step. Run the deprecated-API audit at each step, and confirm the Bookstore reconciles after each one.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: run the probe from step 3 on your cluster. What does the server dry run say for `policy/v1beta1`, and why does the same file pass under `policy/v1`?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The `policy/v1beta1` run is refused with `no matches for kind "PodDisruptionBudget" in version "policy/v1beta1"`, because that version is not served. The `policy/v1` run reports `created (server dry run)`, and creates nothing. The probe is the same check the pre-upgrade audit uses, and it is cheap enough to run before every upgrade. If your cluster is older than v1.25, the `policy/v1beta1` run may pass, and that is itself the finding.
+    The `policy/v1beta1` run is refused with `no matches for kind "PodDisruptionBudget" in version "policy/v1beta1"`, because that version is not served. The `policy/v1` run reports `created (server dry run)`, and creates nothing. The probe is the same check the pre-upgrade audit uses, and it is cheap enough to run before every upgrade. If your cluster is older than v1.25, the `policy/v1beta1` run may pass, and that is itself the finding.
 
-   </details>
+    </details>
 
 5. **A kubeadm cluster has been untouched for 14 months. The apiserver suddenly fails to start with `expired certificate`. What's the issue and the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   kubeadm control-plane client certificates default to **one-year validity**, and `kubeadm upgrade` renews them. A cluster left un-upgraded past that boundary has expired apiserver or kubelet certificates. The apiserver won't start, and kubelets go NotReady. Fix: renew the certificates (`kubeadm certs renew all`, then restart the static Pods and the kubelets), then run regular upgrades so renewal happens in a maintenance window. Check the dates with `kubeadm certs check-expiration` before they pass.
+    kubeadm control-plane client certificates default to **one-year validity**, and `kubeadm upgrade` renews them. A cluster left un-upgraded past that boundary has expired apiserver or kubelet certificates. The apiserver won't start, and kubelets go NotReady. Fix: renew the certificates (`kubeadm certs renew all`, then restart the static Pods and the kubelets), then run regular upgrades so renewal happens in a maintenance window. Check the dates with `kubeadm certs check-expiration` before they pass.
 
-   </details>
+    </details>
 
 6. **A CVE in kube-apiserver is fixed in a patch release of your minor. Your team patches the kubelets first, because the API server change feels riskier. Why is that the wrong order, and what is the right one?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Patching the kubelets first makes a kubelet newer than the apiserver it talks to, and the skew policy says a kubelet must not be newer than the kube-apiserver. The right order is the one a minor upgrade uses: the control plane takes the fix first, then each node is drained under its PodDisruptionBudget, patched, and uncordoned. The patch is safe to take because it is the same procedure, not a riskier one. Verify afterwards with `kubectl version` and `kubectl get nodes`.
+    Patching the kubelets first makes a kubelet newer than the apiserver it talks to, and the skew policy says a kubelet must not be newer than the kube-apiserver. The right order is the one a minor upgrade uses: the control plane takes the fix first, then each node is drained under its PodDisruptionBudget, patched, and uncordoned. The patch is safe to take because it is the same procedure, not a riskier one. Verify afterwards with `kubectl version` and `kubectl get nodes`.
 
-   </details>
+    </details>
 
 ## Further reading
 

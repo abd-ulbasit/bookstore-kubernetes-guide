@@ -912,84 +912,84 @@ Closing checklist (the Day-2 story closed when all seven are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Synthesise the eleven prior chapters: which capability from each chapter directly enables the on-call engineer's 3am workflow, and which capability is "important but not what gets used at 3am"?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   *Used at 3am*: ch.02 tenant labels (route the alert), ch.04 IRSA-debugged JWT (the on-call needs to authenticate), ch.06 outbox+idempotency (the engineer can replay events safely), ch.07 WAF audit logs (rule out attack vector), ch.09 Grafana per-tenant + Tempo trace + Loki logs (the diagnosis stack), ch.12 (this chapter) runbook itself. *Important but not at 3am*: ch.03 multi-region DR (the drill is monthly, not 3am), ch.05 search reindexing (a slow problem), ch.08 ML drift retrain (a daytime concern), ch.10 cost (a weekly review), ch.11 Backstage (a daytime developer surface). The runbook is the 3am UI; everything else exists so the runbook can be short and decisive.
+    *Used at 3am*: ch.02 tenant labels (route the alert), ch.04 IRSA-debugged JWT (the on-call needs to authenticate), ch.06 outbox+idempotency (the engineer can replay events safely), ch.07 WAF audit logs (rule out attack vector), ch.09 Grafana per-tenant + Tempo trace + Loki logs (the diagnosis stack), ch.12 (this chapter) runbook itself. *Important but not at 3am*: ch.03 multi-region DR (the drill is monthly, not 3am), ch.05 search reindexing (a slow problem), ch.08 ML drift retrain (a daytime concern), ch.10 cost (a weekly review), ch.11 Backstage (a daytime developer surface). The runbook is the 3am UI; everything else exists so the runbook can be short and decisive.
 
-   </details>
+    </details>
 
 2. **Walk through the structure of a runbook that an on-call engineer can open and act on at 3am: what 5 sections does it need, and what's the failure mode if you omit any?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Alert**: what fired, the exact PromQL, the dashboard link. Without this, the engineer rummages. (2) **Likely causes**: 2-3 prioritized hypotheses with diagnostic commands. Without this, they Google. (3) **Resolution steps**: concrete kubectl/CLI commands to fix the top 1-2 causes. Without this, they ad-hoc. (4) **Escalation**: when (after 15 min, after data loss risk) to page secondary / engineering manager. Without this, they sit on it. (5) **Verify + close**: how to confirm the alert is genuinely resolved (re-check metric, watch for re-fire over 10 min). Without this, the alert flaps. A runbook missing any of these wastes 10-30 minutes per incident, and the on-call engineer's mood is the difference between "I can do another night" and "I quit."
+    (1) **Alert**: what fired, the exact PromQL, the dashboard link. Without this, the engineer rummages. (2) **Likely causes**: 2-3 prioritized hypotheses with diagnostic commands. Without this, they Google. (3) **Resolution steps**: concrete kubectl/CLI commands to fix the top 1-2 causes. Without this, they ad-hoc. (4) **Escalation**: when (after 15 min, after data loss risk) to page secondary / engineering manager. Without this, they sit on it. (5) **Verify + close**: how to confirm the alert is genuinely resolved (re-check metric, watch for re-fire over 10 min). Without this, the alert flaps. A runbook missing any of these wastes 10-30 minutes per incident, and the on-call engineer's mood is the difference between "I can do another night" and "I quit."
 
-   </details>
+    </details>
 
 3. **Plan a monthly DR drill that exercises cross-region Postgres failover. What's the script's structure, what's measured, and what's the success criterion?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **Script**: (1) Announce drill window. (2) Snapshot pre-drill metrics (RPO baseline, replication lag). (3) Drain the writer region's network (Chaos Mesh `NetworkChaos` or AWS Console). (4) Execute the runbook: patch `spec.replica.primary` on the standby's CNPG Cluster (13.03 step 8), flip the Argo CD writer label, update DNS. (5) Verify writes resume in new region. (6) Restore the old region as a new standby. (7) Postmortem. **Measured**: RTO (declare-to-writes-resume time), RPO (replication lag read just before promotion), Mean Time to Detection, human-action time per step. **Success criterion**: RTO < 30 min and RPO < 5 min (the v2 targets, RPO measured as replication lag), every step in the runbook accurate (no "wait, the command was different"), team confidence on a 1-5 scale > 4. Run monthly because (a) staff turnover, (b) infrastructure drifts, (c) the runbook rots if not exercised.
+    **Script**: (1) Announce drill window. (2) Snapshot pre-drill metrics (RPO baseline, replication lag). (3) Drain the writer region's network (Chaos Mesh `NetworkChaos` or AWS Console). (4) Execute the runbook: patch `spec.replica.primary` on the standby's CNPG Cluster (13.03 step 8), flip the Argo CD writer label, update DNS. (5) Verify writes resume in new region. (6) Restore the old region as a new standby. (7) Postmortem. **Measured**: RTO (declare-to-writes-resume time), RPO (replication lag read just before promotion), Mean Time to Detection, human-action time per step. **Success criterion**: RTO < 30 min and RPO < 5 min (the v2 targets, RPO measured as replication lag), every step in the runbook accurate (no "wait, the command was different"), team confidence on a 1-5 scale > 4. Run monthly because (a) staff turnover, (b) infrastructure drifts, (c) the runbook rots if not exercised.
 
-   </details>
+    </details>
 
 4. **Plan a quarterly chaos game-day. What experiments do you run, what's the bounded blast radius, and what's the learning outcome?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **Experiments** (sequenced for compounding stress): (1) Pod-kill `catalog` 50%: does HPA absorb? (2) Network latency 200ms on `catalog → postgres`: does the SLO hold? (3) Stress CPU on storefront: does HPA scale, does PDB hold during deploy? (4) Kill the Karpenter controller: do nodes still scale? (5) Combine: pod-kill + network latency + a deploy simultaneously. **Blast radius**: staging cluster, not prod; bounded by namespace selector; aborted automatically if Bookstore SLO breaches. **Learning outcome**: a list of findings (PDB too loose, retry budget too tight, runbook step missing), each filed as a bug and tracked. The game-day is the chaos-engineering discipline ([Part 11 ch.07](../11-advanced-production-patterns/07-chaos-engineering.md)) applied as a coordinated team event. The team practices working an incident together when it isn't actually one.
+    **Experiments** (sequenced for compounding stress): (1) Pod-kill `catalog` 50%: does HPA absorb? (2) Network latency 200ms on `catalog → postgres`: does the SLO hold? (3) Stress CPU on storefront: does HPA scale, does PDB hold during deploy? (4) Kill the Karpenter controller: do nodes still scale? (5) Combine: pod-kill + network latency + a deploy simultaneously. **Blast radius**: staging cluster, not prod; bounded by namespace selector; aborted automatically if Bookstore SLO breaches. **Learning outcome**: a list of findings (PDB too loose, retry budget too tight, runbook step missing), each filed as a bug and tracked. The game-day is the chaos-engineering discipline ([Part 11 ch.07](../11-advanced-production-patterns/07-chaos-engineering.md)) applied as a coordinated team event. The team practices working an incident together when it isn't actually one.
 
-   </details>
+    </details>
 
 5. **Close the loop: incident → postmortem → SLO budget → backlog. Walk through one cycle.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Incident**: catalog 5xx at 14:32 EU region, 35 min duration, ~12k requests failed. (2) **Detection-to-mitigation timeline**: alert fired 14:34 (good), on-call paged 14:35, root cause found 14:48 (Postgres connection pool exhausted), mitigated 15:07 (bumped pool size). (3) **Postmortem (blameless)**: write-up, root cause, timeline, what went well, what went poorly, action items. (4) **SLO budget**: 35 min × 0.5% of EU traffic ≈ 12k errors against monthly budget of ~80k errors. Now at 75% budget: flag to product/eng. (5) **Backlog**: action items become tickets. PGB pool size monitoring + alert, runbook for "pool exhausted" added, load-test gate for pool size in CI. (6) **Quarterly review**: did action items close? Did SLO trend improve? The loop's whole point is that incidents make the system better; without closing the loop, you incident-and-repeat.
+    (1) **Incident**: catalog 5xx at 14:32 EU region, 35 min duration, ~12k requests failed. (2) **Detection-to-mitigation timeline**: alert fired 14:34 (good), on-call paged 14:35, root cause found 14:48 (Postgres connection pool exhausted), mitigated 15:07 (bumped pool size). (3) **Postmortem (blameless)**: write-up, root cause, timeline, what went well, what went poorly, action items. (4) **SLO budget**: 35 min × 0.5% of EU traffic ≈ 12k errors against monthly budget of ~80k errors. Now at 75% budget: flag to product/eng. (5) **Backlog**: action items become tickets. PGB pool size monitoring + alert, runbook for "pool exhausted" added, load-test gate for pool size in CI. (6) **Quarterly review**: did action items close? Did SLO trend improve? The loop's whole point is that incidents make the system better; without closing the loop, you incident-and-repeat.
 
-   </details>
+    </details>
 
 6. **The "what we did NOT build" list: pick three things the v2 platform deliberately does not include, and justify each.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Open-ended; honest answers: (1) **No service mesh enforced everywhere**: we
-   ambient-mesh the bookstore namespace but don't enforce mesh on
-   platform-system; the cost/complexity vs benefit isn't there for the small
-   platform. (2) **No automated production model promotion**: drift triggers a
-   retrain, but production rollout is human-gated. We don't trust the eval gate
-   to be safe enough for "deploy without a human." (3) **No multi-master
-   Postgres**: active-passive with manual failover is the chosen RTO/RPO.
-   Multi-master adds operational complexity that outweighs the recovery-time
-   gain at our scale, and the guide measures no such gain: the writer failover
-   figure in [13.03](03-multi-region-active-active.md) is a design target, under
-   10 minutes. (4) **No comprehensive cost showback yet**: OpenCost reports but
-   we don't bill tenants per-cluster-hour. Other reasonable picks: no
-   compliance-as-code (SOC2 evidence collection), no zero-trust
-   micro-segmentation, no fully automated chaos in prod (we keep it
-   staging-only). The discipline is: every "did not build" is a deliberate trade
-   with a written reason, not an oversight.
+    Open-ended; honest answers: (1) **No service mesh enforced everywhere**: we
+    ambient-mesh the bookstore namespace but don't enforce mesh on
+    platform-system; the cost/complexity vs benefit isn't there for the small
+    platform. (2) **No automated production model promotion**: drift triggers a
+    retrain, but production rollout is human-gated. We don't trust the eval gate
+    to be safe enough for "deploy without a human." (3) **No multi-master
+    Postgres**: active-passive with manual failover is the chosen RTO/RPO.
+    Multi-master adds operational complexity that outweighs the recovery-time
+    gain at our scale, and the guide measures no such gain: the writer failover
+    figure in [13.03](03-multi-region-active-active.md) is a design target, under
+    10 minutes. (4) **No comprehensive cost showback yet**: OpenCost reports but
+    we don't bill tenants per-cluster-hour. Other reasonable picks: no
+    compliance-as-code (SOC2 evidence collection), no zero-trust
+    micro-segmentation, no fully automated chaos in prod (we keep it
+    staging-only). The discipline is: every "did not build" is a deliberate trade
+    with a written reason, not an oversight.
 
-   </details>
+    </details>
 
 7. **Reflection: looking across Parts 00-13, what's the single most important Kubernetes idea that ties the whole guide together?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Open-ended; common reflections: "**Desired state + reconcile loop**": every controller (deployment, HPA, Argo CD, Crossplane, KServe, operator) is the same pattern at different layers. Once you see it, Kubernetes stops being a list of resource types and starts being a single idea applied recursively. "**Composition**": Pod is built from Container + SecurityContext + Volume + Probes; Deployment is built from Pods + replicas + strategy; the platform is built from Deployments + Crossplane + Argo CD; every abstraction up the stack is the same compositional model. "**The seam is the API server**": workloads, infrastructure, identity, policy, all converge on apiserver objects; if you can describe it as a CRD, you can compose it. The point: the guide is one idea taught at 13 levels of zoom. Pick the framing that resonates and use it as your mental model going forward.
+    Open-ended; common reflections: "**Desired state + reconcile loop**": every controller (deployment, HPA, Argo CD, Crossplane, KServe, operator) is the same pattern at different layers. Once you see it, Kubernetes stops being a list of resource types and starts being a single idea applied recursively. "**Composition**": Pod is built from Container + SecurityContext + Volume + Probes; Deployment is built from Pods + replicas + strategy; the platform is built from Deployments + Crossplane + Argo CD; every abstraction up the stack is the same compositional model. "**The seam is the API server**": workloads, infrastructure, identity, policy, all converge on apiserver objects; if you can describe it as a CRD, you can compose it. The point: the guide is one idea taught at 13 levels of zoom. Pick the framing that resonates and use it as your mental model going forward.
 
-   </details>
+    </details>
 
 8. **Chaos Mesh needs privilege that the rest of the guide forbids.
    Which namespace carries it, which namespace carries the experiments,
    and what stops an experiment from placing a privileged Pod in the
    experiments namespace?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The daemon's namespace, `chaos-mesh`, is labelled `privileged` for
-   enforce, because the chart's DaemonSet sets `hostPID: true` and runs a
-   privileged container. The experiments namespace stays `restricted`:
-   the Workflow and the chaos objects need no privilege of their own, and
-   admission refuses a privileged Pod placed there, as the probe in
-   hands-on section 1 shows. The exception is one namespace with a
-   registry entry that expires, so it stays visible and bounded.
+    The daemon's namespace, `chaos-mesh`, is labelled `privileged` for
+    enforce, because the chart's DaemonSet sets `hostPID: true` and runs a
+    privileged container. The experiments namespace stays `restricted`:
+    the Workflow and the chaos objects need no privilege of their own, and
+    admission refuses a privileged Pod placed there, as the probe in
+    hands-on section 1 shows. The exception is one namespace with a
+    registry entry that expires, so it stays visible and bounded.
 
-   </details>
+    </details>
 
 ## Further reading
 

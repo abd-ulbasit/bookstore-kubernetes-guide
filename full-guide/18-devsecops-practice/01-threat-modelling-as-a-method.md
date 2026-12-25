@@ -1437,89 +1437,89 @@ which is from the pytm README and was not run here.
 
 1. **Map the Manifesto's four questions onto 00.08's four items. Which question
    had no step, and what answers it now?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The first question maps to the four items: assets, actors, trust boundaries
-   and entry points. The second maps to the STRIDE table, and the third to its
-   Control column. The fourth, "did we do a good enough job?", had no step. The
-   reread triggers, the diff against THREAT-MODEL.md and a second reader who
-   reproduces a rating answer it now.
+    The first question maps to the four items: assets, actors, trust boundaries
+    and entry points. The second maps to the STRIDE table, and the third to its
+    Control column. The fourth, "did we do a good enough job?", had no step. The
+    reread triggers, the diff against THREAT-MODEL.md and a second reader who
+    reproduces a rating answer it now.
 
-   </details>
+    </details>
 
 2. **STRIDE per element asked 40 questions of the reviews diagram. Why is E
    never asked of reviews-db, and what does per interaction change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   reviews-db is a data store. It holds data and runs at no privilege level,
-   so elevation of privilege does not apply. Per interaction changes the
-   unit to the (origin, destination, flow) tuple, and a mapping table picks the
-   letters. The documentation calls that table too complex to use without a
-   reference chart. The lab counts the five tuples and does not compute the
-   questions.
+    reviews-db is a data store. It holds data and runs at no privilege level,
+    so elevation of privilege does not apply. Per interaction changes the
+    unit to the (origin, destination, flow) tuple, and a mapping table picks the
+    letters. The documentation calls that table too complex to use without a
+    reference chart. The lab counts the five tuples and does not compute the
+    questions.
 
-   </details>
+    </details>
 
 3. **The tree reports `automountServiceAccountToken: false` closes nothing more
    once five controls are in. Do you drop it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. The tree counts the paths someone thought of. The narrow Role closes L2
-   AND L3 today, but a later change that widens the Role opens that path again,
-   and the token field is what still stops L2. It is also part of the baseline,
-   which the gates check on every workload.
+    No. The tree counts the paths someone thought of. The narrow Role closes L2
+    AND L3 today, but a later change that widens the Role opens that path again,
+    and the token field is what still stops L2. It is also part of the baseline,
+    which the gates check on every workload.
 
-   </details>
+    </details>
 
 4. **Step 11 gave 9.3, 8.6 and 7.3 for one flaw. What changed, what did not, and
    why is none of them the risk?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The flaw and its base vector did not change, so the base score is 9.3. The
-   environment did: who can reach the database, what data it holds and how much
-   anyone depends on it. Those are the environmental metrics, and they give
-   8.6 and 7.3. A CVSS score is a severity relative to other vulnerabilities,
-   and the specification says it is an input to a process that weighs other
-   factors. Likelihood and the value of the asset are not in the vector.
+    The flaw and its base vector did not change, so the base score is 9.3. The
+    environment did: who can reach the database, what data it holds and how much
+    anyone depends on it. Those are the environmental metrics, and they give
+    8.6 and 7.3. A CVSS score is a severity relative to other vulnerabilities,
+    and the specification says it is an input to a process that weighs other
+    factors. Likelihood and the value of the asset are not in the vector.
 
-   </details>
+    </details>
 
 5. **Seven flags took 25 findings off the model. What verified them?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Nothing inside the model. pytm accepts the assertions and drops the
-   findings. The gates verify what a manifest or the cluster can show, and a
-   reviewer confirms that `validatesInput = True` is backed by code that
-   validates input. A count that falls after a flag is set tells you the model
-   changed, not that the system did.
+    Nothing inside the model. pytm accepts the assertions and drops the
+    findings. The gates verify what a manifest or the cluster can show, and a
+    reviewer confirms that `validatesInput = True` is backed by code that
+    validates input. A count that falls after a flag is set tells you the model
+    changed, not that the system did.
 
-   </details>
+    </details>
 
 6. **Step 16 passed because the review date moved. What would make the check
    mean "reread", and what can only a person do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The check sees only that the model file is in the diff, and a date can move
-   without anyone reading anything. A person must read the changed model
-   against the trigger that fired and sign the review. The script can confirm
-   the file changed and name the trigger, but it cannot confirm the new text
-   covers the change.
+    The check sees only that the model file is in the diff, and a date can move
+    without anyone reading anything. A person must read the changed model
+    against the trigger that fired and sign the review. The script can confirm
+    the file changed and name the trigger, but it cannot confirm the new text
+    covers the change.
 
-   </details>
+    </details>
 
 7. **In step 17, `--stale_days 1` printed "is only 1 days newer". Is that a
    stale alert, and what does a clone do to the real one?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It is not an alert. It is pytm's message for a model newer than its source.
-   The lab copied the model into the clone after checkout, so it was a few
-   seconds newer, and the floor of a negative sub-day difference gave "1
-   days". The real alert is "This model is N days older than" a file. A clone
-   stamps every file with one time, so that alert never fires and a stale model
-   passes unseen. The diff check reads what changed, and is the one to
-   trust.
+    It is not an alert. It is pytm's message for a model newer than its source.
+    The lab copied the model into the clone after checkout, so it was a few
+    seconds newer, and the floor of a negative sub-day difference gave "1
+    days". The real alert is "This model is N days older than" a file. A clone
+    stamps every file with one time, so that alert never fires and a stale model
+    passes unseen. The diff check reads what changed, and is the one to
+    trust.
 
-   </details>
+    </details>
 
 ## Further reading
 

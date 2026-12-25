@@ -949,46 +949,46 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is `volumeBindingMode: WaitForFirstConsumer` essential for zonal cloud disks, and what does `Immediate` risk?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A zonal disk lives in one zone. With `Immediate`, the PV is created when the PVC is created, in some zone, and the scheduler must then place the Pod in that zone or leave it unschedulable. With `WaitForFirstConsumer`, the disk is created in the zone where the Pod lands. See the `volumeBindingMode` bullet under [How it works](#how-it-works-under-the-hood).
+    A zonal disk lives in one zone. With `Immediate`, the PV is created when the PVC is created, in some zone, and the scheduler must then place the Pod in that zone or leave it unschedulable. With `WaitForFirstConsumer`, the disk is created in the zone where the Pod lands. See the `volumeBindingMode` bullet under [How it works](#how-it-works-under-the-hood).
 
-   </details>
+    </details>
 
 2. **A teammate sets `reclaimPolicy: Delete` on the production database class. What does that risk, and what does `Retain` not give you?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With `Delete`, a deleted claim calls the driver to destroy the disk. A mistaken `kubectl delete pvc`, or a GitOps prune, loses the data with no recovery. `Retain` keeps the disk for manual recovery, but it is not a backup. A `Retain` volume can be reclaimed by the next claim in its class once someone clears its `claimRef`, as step 4 showed. You still need snapshots or a logical dump.
+    With `Delete`, a deleted claim calls the driver to destroy the disk. A mistaken `kubectl delete pvc`, or a GitOps prune, loses the data with no recovery. `Retain` keeps the disk for manual recovery, but it is not a backup. A `Retain` volume can be reclaimed by the next claim in its class once someone clears its `claimRef`, as step 4 showed. You still need snapshots or a logical dump.
 
-   </details>
+    </details>
 
 3. **A tenant can create PVCs in its namespace, but not PVs. Why does that not fully stop it from reaching an existing volume, and what closes the gap?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A claim can name a PV with `volumeName`, and it binds if that PV is available and compatible. The tenant does not need to create a PV, only to know one that is available. The gap is closed by keeping the PV set owned by operators, by not leaving available volumes that point at node paths, and by never giving a tenant `patch` on PVs. See [Threats and controls](#threats-and-controls).
+    A claim can name a PV with `volumeName`, and it binds if that PV is available and compatible. The tenant does not need to create a PV, only to know one that is available. The gap is closed by keeping the PV set owned by operators, by not leaving available volumes that point at node paths, and by never giving a tenant `patch` on PVs. See [Threats and controls](#threats-and-controls).
 
-   </details>
+    </details>
 
 4. **You scale a StatefulSet from three replicas to one. What happens to the PVCs of ordinals 1 and 2, and what is the default?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   By default the PVCs `data-postgres-1` and `data-postgres-2` are retained. The Pods are gone, but the volumes and their data remain. Scaling back up re-attaches them. `persistentVolumeClaimRetentionPolicy` with `whenScaled: Delete` deletes the PVCs of the removed replicas, after their Pods are gone. Set it on purpose.
+    By default the PVCs `data-postgres-1` and `data-postgres-2` are retained. The Pods are gone, but the volumes and their data remain. Scaling back up re-attaches them. `persistentVolumeClaimRetentionPolicy` with `whenScaled: Delete` deletes the PVCs of the removed replicas, after their Pods are gone. Set it on purpose.
 
-   </details>
+    </details>
 
 5. **In the lab, you deleted a claim on the `Delete` class and then one on the `Retain` class. What did each leave behind?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   On `bookstore-local`, the PV and the directory on the node were removed after the claim went, and the check had to wait for the PV to disappear. On `bookstore-retain`, the PV went to `Released`, its `claimRef` kept the old claim, and the file stayed on the disk until it was removed by hand. Same operation, different outcomes, set by the class.
+    On `bookstore-local`, the PV and the directory on the node were removed after the claim went, and the check had to wait for the PV to disappear. On `bookstore-retain`, the PV went to `Released`, its `claimRef` kept the old claim, and the file stayed on the disk until it was removed by hand. Same operation, different outcomes, set by the class.
 
-   </details>
+    </details>
 
 6. **[security] A probe Pod with `fsGroup: 10001` and one without it both wrote to the same kind volume. Why can you not conclude from this that `fsGroup` is what makes a cloud volume writable?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   On kind the volume root is `0:0 777` and the kubelet did not change it, so the write does not depend on `fsGroup` there. A cloud CSI volume may arrive root-owned and not writable by the UID, and then the group change, or the driver's own ownership handling, is what grants the write. The check to make on your cluster is the volume root's owner and mode, read from inside the Pod with `stat`, with and without `fsGroup`.
+    On kind the volume root is `0:0 777` and the kubelet did not change it, so the write does not depend on `fsGroup` there. A cloud CSI volume may arrive root-owned and not writable by the UID, and then the group change, or the driver's own ownership handling, is what grants the write. The check to make on your cluster is the volume root's owner and mode, read from inside the Pod with `stat`, with and without `fsGroup`.
 
-   </details>
+    </details>
 
 ## Further reading
 

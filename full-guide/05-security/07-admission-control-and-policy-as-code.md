@@ -3227,114 +3227,114 @@ conftest test --policy <policy-dir> --all-namespaces <rendered.yaml>
    `automountServiceAccountToken: true` and names a ServiceAccount called
    `catalog`. The `MutatingAdmissionPolicy` for the token is bound to the
    namespace. Does the Pod keep the token mounted, and which field decides it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Yes, it keeps the token. The policy's `matchConditions` only fire when the
-   field is absent, and here it is set to `true`, so the mutation never runs.
-   The field that decides it is the Pod's own `automountServiceAccountToken`.
-   A dedicated ServiceAccount makes `true` acceptable under the baseline, and
-   the Rego rule `BK-POL-008` checks that. Even when the field is absent, the
-   lab showed that the policy's change does not remove the token volume, so
-   the manifest is the control.
+    Yes, it keeps the token. The policy's `matchConditions` only fire when the
+    field is absent, and here it is set to `true`, so the mutation never runs.
+    The field that decides it is the Pod's own `automountServiceAccountToken`.
+    A dedicated ServiceAccount makes `true` acceptable under the baseline, and
+    the Rego rule `BK-POL-008` checks that. Even when the field is absent, the
+    lab showed that the policy's change does not remove the token volume, so
+    the manifest is the control.
 
-   </details>
+    </details>
 
 2. **A tag moves to a new image after review. Which control in this chapter
    refuses the Pod, and does it check who built the image? Which control
    would?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The digest rule, `digest-pinned`, refuses a Pod whose image has no
-   digest, so a moving tag is refused at admission. It does not check who built
-   the image, because a digest names bytes and says nothing about their author.
-   The Kyverno `verifyImages` rule checks the signature, and so checks that the
-   key or identity it names signed those bytes. The lab ran that rule: it
-   admitted the pipeline's digest and refused an image with no signature.
+    The digest rule, `digest-pinned`, refuses a Pod whose image has no
+    digest, so a moving tag is refused at admission. It does not check who built
+    the image, because a digest names bytes and says nothing about their author.
+    The Kyverno `verifyImages` rule checks the signature, and so checks that the
+    key or identity it names signed those bytes. The lab ran that rule: it
+    admitted the pipeline's digest and refused an image with no signature.
 
-   </details>
+    </details>
 
 3. **Security question: an attacker pushes an image with a valid digest and no
    signature to a registry the Bookstore's Pods may pull from. Which admission
    control stops it, which does not, and why does the digest rule not stop it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The digest rule does not stop it, because the image has a digest, and the
-   rule only checks that one is present. `verifyImages` with `required: true`
-   stops it in a namespace the rule covers, because the image has no signature
-   from the named key. The mutating defaults do not stop it either: they set
-   fields on a Pod, and they do not look at the image. The gap is that a rule
-   covers only the namespaces it selects, so a namespace left out of the rule
-   is open to this attack.
+    The digest rule does not stop it, because the image has a digest, and the
+    rule only checks that one is present. `verifyImages` with `required: true`
+    stops it in a namespace the rule covers, because the image has no signature
+    from the named key. The mutating defaults do not stop it either: they set
+    fields on a Pod, and they do not look at the image. The gap is that a rule
+    covers only the namespaces it selects, so a namespace left out of the rule
+    is open to this attack.
 
-   </details>
+    </details>
 
 4. **Why is a rule that is `Audit` in Kyverno and `dryrun` in Gatekeeper not yet
    a control?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Neither refuses anything. Each records the violation and lets the object
-   in, so the rule describes what the cluster would do, not what it does. The
-   rule becomes a control when it is in `Enforce`, or when CI refuses the
-   manifest before it is applied, and the report has been read and the
-   findings fixed or excepted.
+    Neither refuses anything. Each records the violation and lets the object
+    in, so the rule describes what the cluster would do, not what it does. The
+    rule becomes a control when it is in `Enforce`, or when CI refuses the
+    manifest before it is applied, and the report has been read and the
+    findings fixed or excepted.
 
-   </details>
+    </details>
 
 5. **An engine's Pod is Pending and its `failurePolicy` is `Fail`. What does a
    Pod create return, why is the compliant Pod refused too, and what is the
    documented first step?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The create returns an `InternalError` that names the webhook and ends in
-   `connection refused`. The compliant Pod is refused too, because `Fail`
-   refuses any request the engine cannot answer, and a Pending Pod answers
-   nothing. The documented first step is to delete the two resource webhook
-   configurations, as the troubleshooting guide's "API server is blocked"
-   section says. The lab ran that step, and then saw the refused Pod admitted
-   until the engine came back, so the next step is to record what was
-   admitted in that window.
+    The create returns an `InternalError` that names the webhook and ends in
+    `connection refused`. The compliant Pod is refused too, because `Fail`
+    refuses any request the engine cannot answer, and a Pending Pod answers
+    nothing. The documented first step is to delete the two resource webhook
+    configurations, as the troubleshooting guide's "API server is blocked"
+    section says. The lab ran that step, and then saw the refused Pod admitted
+    until the engine came back, so the next step is to record what was
+    admitted in that window.
 
-   </details>
+    </details>
 
 6. **Why did scaling Kyverno to zero admit the refused Pod, when a Pending Pod
    refused it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   At zero replicas `IsGoingDown()` is true, and the admission controller's
-   cleanup deletes the resource webhook configurations. With no configuration,
-   nothing calls the engine, so nothing refuses the Pod. A Pending Pod leaves
-   the configurations in place, so the calls fail, and `Fail` refuses. The
-   lab showed both results on one version, and Kyverno's runbook describes the
-   scale to zero differently, so read the source of the version you run.
+    At zero replicas `IsGoingDown()` is true, and the admission controller's
+    cleanup deletes the resource webhook configurations. With no configuration,
+    nothing calls the engine, so nothing refuses the Pod. A Pending Pod leaves
+    the configurations in place, so the calls fail, and `Fail` refuses. The
+    lab showed both results on one version, and Kyverno's runbook describes the
+    scale to zero differently, so read the source of the version you run.
 
-   </details>
+    </details>
 
 7. **Security question: the allow-list admits `registry.k8s.io/*`. A
    compromised image is pushed to a path under that registry. Does the rule
    stop it, and which control in this chapter would?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The rule does not stop it. The image string starts with `registry.k8s.io/`,
-   so the allow-list admits it, as it admitted the pause image. The digest rule
-   does not stop it either, because a newly pushed image has a digest. The
-   `verifyImages` rule would, in a namespace it covers: it checks the signature
-   and the identity that signed the bytes, so an image without a signature from
-   the named workflow is refused. An allow-list narrows where images come from,
-   and does not show who built them.
+    The rule does not stop it. The image string starts with `registry.k8s.io/`,
+    so the allow-list admits it, as it admitted the pause image. The digest rule
+    does not stop it either, because a newly pushed image has a digest. The
+    `verifyImages` rule would, in a namespace it covers: it checks the signature
+    and the identity that signed the bytes, so an image without a signature from
+    the named workflow is refused. An allow-list narrows where images come from,
+    and does not show who built them.
 
-   </details>
+    </details>
 
 8. **A Namespace was created last month. Does the default-deny generate rule
    give it a NetworkPolicy? What would?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. The lab showed that a Namespace created before the policy got no
-   NetworkPolicy. The setting that changes this is `generateExisting`, inside
-   the rule's `generate` block, which the generate page describes. The lab did
-   not run it, so test it on a lab cluster before you rely on it. Until then,
-   apply the NetworkPolicy to the old Namespace by hand.
+    No. The lab showed that a Namespace created before the policy got no
+    NetworkPolicy. The setting that changes this is `generateExisting`, inside
+    the rule's `generate` block, which the generate page describes. The lab did
+    not run it, so test it on a lab cluster before you rely on it. Until then,
+    apply the NetworkPolicy to the old Namespace by hand.
 
-   </details>
+    </details>
 
 ## Further reading
 

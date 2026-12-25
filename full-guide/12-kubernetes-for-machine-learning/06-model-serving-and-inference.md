@@ -2700,132 +2700,132 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What does KServe give you that a `Deployment + Service + HPA` does not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) A standard model-loading contract through `storageUri`: fetch from an
-   object store or PVC at startup. (2) Built-in `ServingRuntime`s for sklearn,
-   pytorch, triton, huggingface and vllm, so you do not write a server per
-   framework. (3) `predictor`, `transformer` and `explainer` separation for
-   pre- and post-processing. (4) Knative-backed scale-to-zero for bursty
-   inference. (5) Traffic splits at the InferenceService level for model canary.
-   (6) The standard `/v1/models/<name>:predict` surface. For a small CPU model
-   with steady traffic, a plain Deployment is enough.
+    (1) A standard model-loading contract through `storageUri`: fetch from an
+    object store or PVC at startup. (2) Built-in `ServingRuntime`s for sklearn,
+    pytorch, triton, huggingface and vllm, so you do not write a server per
+    framework. (3) `predictor`, `transformer` and `explainer` separation for
+    pre- and post-processing. (4) Knative-backed scale-to-zero for bursty
+    inference. (5) Traffic splits at the InferenceService level for model canary.
+    (6) The standard `/v1/models/<name>:predict` surface. For a small CPU model
+    with steady traffic, a plain Deployment is enough.
 
-   </details>
+    </details>
 
 2. **Your KServe `InferenceService` has `scaleTarget: 5` and `scaleMetric: rps`, but during a spike to 200 RPS the pod count stays at 1 with high latency. What is the most likely cause?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The most common cause is that `containerConcurrency` is not set, so the
-   autoscaler assumes one pod can take an unbounded number of requests, and the
-   target never reaches the pod count it needs. Check that first. Then check
-   that the RPS metric is being scraped, that the stable window is not so long
-   that a short spike never triggers scaling, and that the cluster can add
-   capacity fast enough. Do not tune the stable window before confirming the
-   concurrency setting.
+    The most common cause is that `containerConcurrency` is not set, so the
+    autoscaler assumes one pod can take an unbounded number of requests, and the
+    target never reaches the pod count it needs. Check that first. Then check
+    that the RPS metric is being scraped, that the stable window is not so long
+    that a short spike never triggers scaling, and that the cluster can add
+    capacity fast enough. Do not tune the stable window before confirming the
+    concurrency setting.
 
-   </details>
+    </details>
 
 3. **You want to canary v2 of the recommender at 5% of traffic. Walk through the InferenceService syntax and what happens if v2's p99 latency triples.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Set `predictor.canaryTrafficPercent: 5` and point the canary at the new model
-   URI. The default revision keeps 95%, and the canary takes 5% by request. If
-   v2's p99 triples, the users who reach the canary see slow responses, which is
-   the cost of a canary. Without a gate, you stay at 5% until a person notices.
-   The discipline is that every canary has a quality gate (latency, error rate,
-   and a business signal), not just "deploy and watch".
+    Set `predictor.canaryTrafficPercent: 5` and point the canary at the new model
+    URI. The default revision keeps 95%, and the canary takes 5% by request. If
+    v2's p99 triples, the users who reach the canary see slow responses, which is
+    the cost of a canary. Without a gate, you stay at 5% until a person notices.
+    The discipline is that every canary has a quality gate (latency, error rate,
+    and a business signal), not just "deploy and watch".
 
-   </details>
+    </details>
 
 4. **What is the difference between scale-to-zero via Knative and HPA `minReplicas: 0`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Kubernetes documentation for v1.37 says the `HPAScaleToZero` feature
-   gate is beta and enabled by default, and that `minReplicas: 0` needs at least
-   one object or external metric. The API server rejects the HPA otherwise. A
-   CPU or memory metric cannot reach zero, because those metrics come only from
-   running Pods. Earlier releases shipped that gate switched off, so the feature
-had to be turned on. Knative scales a
-   request-driven revision to zero behind an activator, which holds the first
-   request while a pod starts. For storefront recommendations, where latency
-   matters, keep `minScale: 1` and accept the cost floor.
+    The Kubernetes documentation for v1.37 says the `HPAScaleToZero` feature
+    gate is beta and enabled by default, and that `minReplicas: 0` needs at least
+    one object or external metric. The API server rejects the HPA otherwise. A
+    CPU or memory metric cannot reach zero, because those metrics come only from
+    running Pods. Earlier releases shipped that gate switched off, so the feature
+    had to be turned on. Knative scales a
+    request-driven revision to zero behind an activator, which holds the first
+    request while a pod starts. For storefront recommendations, where latency
+    matters, keep `minScale: 1` and accept the cost floor.
 
-   </details>
+    </details>
 
 5. **Hands-on, illustrative: deploy a small model with `scaleMetric: rps` and `containerConcurrency: 10`, then send 50 concurrent requests for 30 seconds. What do you see?**
-   <details><summary>What you should see (illustrative, not run in the lab)</summary>
+    <details><summary>What you should see (illustrative, not run in the lab)</summary>
 
-   At `containerConcurrency: 10` and 50 concurrent requests, the autoscaler
-   targets about five pods. It starts from one and ramps up over tens of seconds,
-   faster in panic mode. Latency spikes during the ramp, while the first pod is
-   saturated, then settles. After the load stops, the pods scale back to the
-   minimum within the scale-down delay. The latency curve is a ramp spike, then a
-   plateau. That spike is the cold-start cost you pay for scale-to-zero.
+    At `containerConcurrency: 10` and 50 concurrent requests, the autoscaler
+    targets about five pods. It starts from one and ramps up over tens of seconds,
+    faster in panic mode. Latency spikes during the ramp, while the first pod is
+    saturated, then settles. After the load stops, the pods scale back to the
+    minimum within the scale-down delay. The latency curve is a ramp spike, then a
+    plateau. That spike is the cold-start cost you pay for scale-to-zero.
 
-   </details>
+    </details>
 
 6. **Security. The predictor has a bearer-token check and a NetworkPolicy allow-list. A colleague says the allow-list is enough, because only catalog and storefront can reach the Service. What is wrong with that?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Two things. First, the allow-list is a network rule, and it works only where
-   the cluster's network plugin enforces NetworkPolicy. Check that on the
-   cluster you run it on. Second, the policy says who may connect, not who is
-   calling. Any Pod that carries the `app` label passes, and the endpoint has no
-   idea which Pod it is. The token is the check on the request, and mutual TLS
-   with a per-workload identity is the check on the caller
-   ([Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md)).
-   Keep all three, and confirm enforcement before you rely on it.
+    Two things. First, the allow-list is a network rule, and it works only where
+    the cluster's network plugin enforces NetworkPolicy. Check that on the
+    cluster you run it on. Second, the policy says who may connect, not who is
+    calling. Any Pod that carries the `app` label passes, and the endpoint has no
+    idea which Pod it is. The token is the check on the request, and mutual TLS
+    with a per-workload identity is the check on the caller
+    ([Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md)).
+    Keep all three, and confirm enforcement before you rely on it.
 
-   </details>
+    </details>
 
 7. **Security. A training team sends you `model.joblib` and says it was made on a laptop and has never been reviewed. What do you check before you serve it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Treat the file as code. `joblib.load` is pickle, and pickle runs whatever the
-   file names, so do not load it into a Pod that can reach the network, a token,
-   or a writable root. Load it only in an isolated, restricted Pod, and only
-   after the file's provenance is known: who wrote it, from which pipeline, and
-   what digest it has. Record that digest in the pipeline ([ch.07](07-ml-pipelines-and-workflows.md)),
-   and check the file against it before the serving Pod mounts it. If the team
-   can export the weights as tensors, ask for safetensors, which carries no code.
+    Treat the file as code. `joblib.load` is pickle, and pickle runs whatever the
+    file names, so do not load it into a Pod that can reach the network, a token,
+    or a writable root. Load it only in an isolated, restricted Pod, and only
+    after the file's provenance is known: who wrote it, from which pipeline, and
+    what digest it has. Record that digest in the pipeline ([ch.07](07-ml-pipelines-and-workflows.md)),
+    and check the file against it before the serving Pod mounts it. If the team
+    can export the weights as tensors, ask for safetensors, which carries no code.
 
-   </details>
+    </details>
 
 8. **Why does a Service balance LLM replicas badly, and what does the picker
    use instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A Service balances connections and does not look at a replica's queue or at
-   the LoRA adapters it has loaded, so a new connection goes to a busy replica
-   as readily as to an idle one, and a long-lived connection stays where it
-   started. The picker reads signals that each model server exports, such as the
-   waiting queue and the loaded adapters, scores each replica on them, and the
-   gateway sends the request to the best score. In the lab, a replica with two
-   running requests and four waiting received none of the ten gateway requests
-   that followed. The queue scorer gave it 0, and the idle replicas 1. When two
-   replicas are equal, the picker rotates between them, so equal replicas look
-   like round-robin. The queue and the adapter are what tell them apart.
+    A Service balances connections and does not look at a replica's queue or at
+    the LoRA adapters it has loaded, so a new connection goes to a busy replica
+    as readily as to an idle one, and a long-lived connection stays where it
+    started. The picker reads signals that each model server exports, such as the
+    waiting queue and the loaded adapters, scores each replica on them, and the
+    gateway sends the request to the best score. In the lab, a replica with two
+    running requests and four waiting received none of the ten gateway requests
+    that followed. The queue scorer gave it 0, and the idle replicas 1. When two
+    replicas are equal, the picker rotates between them, so equal replicas look
+    like round-robin. The queue and the adapter are what tell them apart.
 
-   </details>
+    </details>
 
 9. **Security. The read-only k8sgpt reports that a TLS Secret "does not
    exist", and the Secret is there. Why does that happen, and why not grant
    `get secrets` to fix it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Ingress analyzer calls Get on the Secret. The read-only identity cannot
-   read Secrets, so the call fails, and the analyzer reports any failure of
-   that call as a missing Secret. The message is wrong about the cause, but it
-   is right that the tool could not see the Secret. Granting `get secrets`
-   would fix this one answer and give an LLM-backed tool the one thing it must
-   never hold: the values in every Secret it can read. Findings can go to a
-   model outside the cluster, and `--anonymize` masks only the finding's own
-   namespace and object name and the strings an analyzer declares, not an
-   image tag, a pull error or an event message. Leave the Ingress analyzer off the read-only filter, or keep
-   its finding and mark it as a known false positive.
+    The Ingress analyzer calls Get on the Secret. The read-only identity cannot
+    read Secrets, so the call fails, and the analyzer reports any failure of
+    that call as a missing Secret. The message is wrong about the cause, but it
+    is right that the tool could not see the Secret. Granting `get secrets`
+    would fix this one answer and give an LLM-backed tool the one thing it must
+    never hold: the values in every Secret it can read. Findings can go to a
+    model outside the cluster, and `--anonymize` masks only the finding's own
+    namespace and object name and the strings an analyzer declares, not an
+    image tag, a pull error or an event message. Leave the Ingress analyzer off the read-only filter, or keep
+    its finding and mark it as a known false positive.
 
-   </details>
+    </details>
 
 ## Further reading
 

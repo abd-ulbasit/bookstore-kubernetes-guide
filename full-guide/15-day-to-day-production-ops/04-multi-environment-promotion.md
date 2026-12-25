@@ -607,37 +607,37 @@ satisfy):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **The chapter's hard rule is "staging = prod minus scale, dev = staging minus seed-data." Why is this contract load-bearing for the entire promotion pattern?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Promotion's value comes from "if it works in staging, it'll work in prod", which is only true when staging and prod differ only in what doesn't affect behavior (replica count, resource limits, scale). The moment staging has an operator prod doesn't have, or prod has a NetworkPolicy staging doesn't, the predictive power vanishes, you can't infer "tested in staging" → "safe for prod." The chapter's discipline: overlays differ ONLY in image-digest, secret-source, and scale. Everything else is in the base. Divergence in any other category is "drift hiding as configuration", every PR justifying a divergence is a tax that signals the discipline is failing.
+    Promotion's value comes from "if it works in staging, it'll work in prod", which is only true when staging and prod differ only in what doesn't affect behavior (replica count, resource limits, scale). The moment staging has an operator prod doesn't have, or prod has a NetworkPolicy staging doesn't, the predictive power vanishes, you can't infer "tested in staging" → "safe for prod." The chapter's discipline: overlays differ ONLY in image-digest, secret-source, and scale. Everything else is in the base. Divergence in any other category is "drift hiding as configuration", every PR justifying a divergence is a tax that signals the discipline is failing.
 
-   </details>
+    </details>
 
 2. **A team wants to promote a service from staging to prod, but the staging overlay has three ConfigMap edits, an extra feature flag, and a different replica count that aren't in prod. What does the chapter argue went wrong?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The "promoted image but config diverged" footgun. The staging overlay accumulated environment-specific config, each edit defensibly justified in isolation, until promote means "manually reconcile two divergent trees." The fix isn't "carefully re-apply staging's changes to prod"; it's recognizing the original violation. The ConfigMap edits and feature flag belong in the *base* if they apply to all environments, or in dedicated per-environment patches with PR justifications if they don't. The replica count is legitimate per-overlay difference (scale-only). The chapter's "every divergence needs a PR comment justifying why" is the audit trail that catches the next staging-only patch before it becomes the next promotion mystery.
+    The "promoted image but config diverged" footgun. The staging overlay accumulated environment-specific config, each edit defensibly justified in isolation, until promote means "manually reconcile two divergent trees." The fix isn't "carefully re-apply staging's changes to prod"; it's recognizing the original violation. The ConfigMap edits and feature flag belong in the *base* if they apply to all environments, or in dedicated per-environment patches with PR justifications if they don't. The replica count is legitimate per-overlay difference (scale-only). The chapter's "every divergence needs a PR comment justifying why" is the audit trail that catches the next staging-only patch before it becomes the next promotion mystery.
 
-   </details>
+    </details>
 
 3. **Why does promotion pin on `digest` rather than on a tag, and what is a tag for in the overlay?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The digest (`@sha256:...`) is the **promotion key**. It names the same bytes wherever the image is copied, it is what the signature covers ([Part 15 ch.03](03-image-signing-and-provenance.md)), and the rendered Pod spec carries it. A tag is a mutable reference: the registry can re-point it, and a re-push changes what new pods pull without any change in Git. A tag beside the digest is a label for people reading `kubectl get pod -o yaml`. Kustomize renders `name:tag@digest`, and the runtime pulls by digest, so the label cannot change what runs.
+    The digest (`@sha256:...`) is the **promotion key**. It names the same bytes wherever the image is copied, it is what the signature covers ([Part 15 ch.03](03-image-signing-and-provenance.md)), and the rendered Pod spec carries it. A tag is a mutable reference: the registry can re-point it, and a re-push changes what new pods pull without any change in Git. A tag beside the digest is a label for people reading `kubectl get pod -o yaml`. Kustomize renders `name:tag@digest`, and the runtime pulls by digest, so the label cannot change what runs.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: open a PR that moves the prod digest without first moving staging's. Which checks pass, and which should fail?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The parity check passes: one pin line in the prod file is inside the
-   contract. The promotion check fails, because it compares prod's images
-   with the images staging renders, and this one is not among them. Review
-   still decides whether the change is wise, but the job stops the skip. The
-   contract is that the same reference moves through dev, staging and prod.
-   Skipping staging ships code that has never run in a prod-shaped environment.
+    The parity check passes: one pin line in the prod file is inside the
+    contract. The promotion check fails, because it compares prod's images
+    with the images staging renders, and this one is not among them. Review
+    still decides whether the change is wise, but the job stops the skip. The
+    contract is that the same reference moves through dev, staging and prod.
+    Skipping staging ships code that has never run in a prod-shaped environment.
 
-   </details>
+    </details>
 
 ## Further reading
 

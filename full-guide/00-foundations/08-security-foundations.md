@@ -549,53 +549,53 @@ Setup checklist:
 1. **Step 4 removed `allowPrivilegeEscalation`, and admission refused the
    Pod. Which STRIDE letter and threat ID does that field answer, and why is
    the refusal at admission rather than at runtime?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Elevation of privilege, threat E2: a setuid binary gains privileges. The
-   refusal happens at admission because Pod Security Admission runs before the
-   object is stored. A Pod that fails the check never reaches etcd, the
-   scheduler or the kubelet, so nothing ever runs with the privilege.
+    Elevation of privilege, threat E2: a setuid binary gains privileges. The
+    refusal happens at admission because Pod Security Admission runs before the
+    object is stored. A Pod that fails the check never reaches etcd, the
+    scheduler or the kubelet, so nothing ever runs with the privilege.
 
-   </details>
+    </details>
 
 2. **Pod Security `restricted` does not require `readOnlyRootFilesystem`.
    What covers that field in the guide, and which threat does it answer?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The static gate checks it among its five core checks, as KSV-0014. The
-   field answers T1: a process rewrites its image or drops a binary. The
-   baseline sets it, and `restricted` does not require it. The gate protects
-   the guide's own manifests: it fails a chapter whose YAML omits the field.
-   It does not stop a reader's cluster from running a Pod without it. On your
-   own cluster, the field is a review item.
+    The static gate checks it among its five core checks, as KSV-0014. The
+    field answers T1: a process rewrites its image or drops a binary. The
+    baseline sets it, and `restricted` does not require it. The gate protects
+    the guide's own manifests: it fails a chapter whose YAML omits the field.
+    It does not stop a reader's cluster from running a Pod without it. On your
+    own cluster, the field is a review item.
 
-   </details>
+    </details>
 
 3. **A reviewer finds an insecure block in a Part 02 chapter with the marker
    in place. What does the gate do, and why does it also fail a marked block
    that stops failing?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It fails. Insecure blocks are allowed only in the Part 05 and Part 18 labs
-   and the capstone overlay, so a marked block elsewhere is misplaced. The
-   check runs both ways because a marker that outlives its example would let
-   a harmless block look dangerous, and a reader would stop trusting the
-   labels. A stale marker is as misleading as a missing one.
+    It fails. Insecure blocks are allowed only in the Part 05 and Part 18 labs
+    and the capstone overlay, so a marked block elsewhere is misplaced. The
+    check runs both ways because a marker that outlives its example would let
+    a harmless block look dangerous, and a reader would stop trusting the
+    labels. A stale marker is as misleading as a missing one.
 
-   </details>
+    </details>
 
 4. **Which of the bookstore's assets would an attacker reach through an
    unmounted ServiceAccount token, and why does the baseline still set
    `automountServiceAccountToken: false`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With no token mounted, the Pod has no API credential to abuse, so the
-   attacker cannot reach A4 through this route. The baseline sets the field
-   explicitly anyway, because the default is to mount a token, and a later
-   edit to the Pod or the ServiceAccount could turn it back on silently.
-   Setting it to `false` makes the decision visible in the manifest.
+    With no token mounted, the Pod has no API credential to abuse, so the
+    attacker cannot reach A4 through this route. The baseline sets the field
+    explicitly anyway, because the default is to mount a token, and a later
+    edit to the Pod or the ServiceAccount could turn it back on silently.
+    Setting it to `false` makes the decision visible in the manifest.
 
-   </details>
+    </details>
 
 ## Further reading
 

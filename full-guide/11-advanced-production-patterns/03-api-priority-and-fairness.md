@@ -952,32 +952,32 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What does APF buy you that `--max-requests-inflight` does not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `--max-requests-inflight` is a single global counter. One noisy client can consume the whole budget and starve everyone else. APF partitions the budget into priority levels with fair queuing within each level, and FlowSchema decides which level a request uses. A bulk LIST from one ServiceAccount lands in `workload-low`, leader election lands in the leader-election level, and a misbehaving controller can be given its own level. Each level has its own share and a bounded queue, so one starving level does not starve another. APF is about *isolation*, not just throttling.
+    `--max-requests-inflight` is a single global counter. One noisy client can consume the whole budget and starve everyone else. APF partitions the budget into priority levels with fair queuing within each level, and FlowSchema decides which level a request uses. A bulk LIST from one ServiceAccount lands in `workload-low`, leader election lands in the leader-election level, and a misbehaving controller can be given its own level. Each level has its own share and a bounded queue, so one starving level does not starve another. APF is about *isolation*, not just throttling.
 
-   </details>
+    </details>
 
 2. **Your custom operator is hot-looping. `apiserver_flowcontrol_rejected_requests_total` is rising. Walk through the diagnosis.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   First, read `apiserver_flowcontrol_rejected_requests_total` grouped by `priority_level` and `flow_schema`. That tells you which FlowSchema matched the offending requests and which level refused them. Second, check `apiserver_flowcontrol_current_inqueue_requests` for that level. A queue that keeps growing means the level is at its seat limit. Third, identify the client from its ServiceAccount in the audit log, or from the response headers of one of its requests. Fourth, decide. Give the offender its own bounded FlowSchema for containment, and fix the controller too: rate-limit it, make it level-triggered, and stop it from requeueing on its own status updates. APF buys you breathing room, not a fix.
+    First, read `apiserver_flowcontrol_rejected_requests_total` grouped by `priority_level` and `flow_schema`. That tells you which FlowSchema matched the offending requests and which level refused them. Second, check `apiserver_flowcontrol_current_inqueue_requests` for that level. A queue that keeps growing means the level is at its seat limit. Third, identify the client from its ServiceAccount in the audit log, or from the response headers of one of its requests. Fourth, decide. Give the offender its own bounded FlowSchema for containment, and fix the controller too: rate-limit it, make it level-triggered, and stop it from requeueing on its own status updates. APF buys you breathing room, not a fix.
 
-   </details>
+    </details>
 
 3. **A teammate sets `--kube-api-qps=1000` on their controller "to make it fast." What does APF do with that controller?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The client can send up to 1000 requests per second. APF classifies each request into a FlowSchema and its level. Once the level's seats are full, requests queue, up to `queueLengthLimit`. When the queue overflows, the server answers `429 Too Many Requests` with `retry-after`, and a well-behaved client backs off. The apiserver stays up, but the controller burns its own CPU and retry budget and does not converge. The fix is a sane client limit, measured for the controller, with APF as the backstop for when the limit is ignored.
+    The client can send up to 1000 requests per second. APF classifies each request into a FlowSchema and its level. Once the level's seats are full, requests queue, up to `queueLengthLimit`. When the queue overflows, the server answers `429 Too Many Requests` with `retry-after`, and a well-behaved client backs off. The apiserver stays up, but the controller burns its own CPU and retry budget and does not converge. The fix is a sane client limit, measured for the controller, with APF as the backstop for when the limit is ignored.
 
-   </details>
+    </details>
 
 4. **Security: a CI pipeline's identity can create and patch FlowSchemas, so it can "tune" APF. What can it do with that, and what do you change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It can move any identity into the `exempt` level, which is never queued or limited, and it can give its own traffic a larger level. Either move removes the bound that APF exists to enforce, which is the hands-on's last step. The fix is access control on the objects themselves: grant write access to FlowSchema and PriorityLevelConfiguration to cluster administrators only, treat those objects like ClusterRoles, and review changes to them. The pipeline may still use a level its controller was assigned, but it should not be able to choose the level.
+    It can move any identity into the `exempt` level, which is never queued or limited, and it can give its own traffic a larger level. Either move removes the bound that APF exists to enforce, which is the hands-on's last step. The fix is access control on the objects themselves: grant write access to FlowSchema and PriorityLevelConfiguration to cluster administrators only, treat those objects like ClusterRoles, and review changes to them. The pipeline may still use a level its controller was assigned, but it should not be able to choose the level.
 
-   </details>
+    </details>
 
 ## Further reading
 

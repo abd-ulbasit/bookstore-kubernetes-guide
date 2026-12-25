@@ -1704,95 +1704,95 @@ Control-plane checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **The API server's admission pipeline runs *mutating* webhooks before *validating* webhooks. Why does this order matter, and what would go wrong if it were reversed?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Mutating webhooks can inject sidecars, set defaults, or stamp labels; they change the object. Validators must inspect the *final* object before it's persisted, so any mutation must happen first. If reversed, a mutating webhook could add a non-compliant field (e.g., a privileged sidecar) after validation already approved the object, defeating the policy (see §kube-apiserver: the front door, stages 4-6).
+    Mutating webhooks can inject sidecars, set defaults, or stamp labels; they change the object. Validators must inspect the *final* object before it's persisted, so any mutation must happen first. If reversed, a mutating webhook could add a non-compliant field (e.g., a privileged sidecar) after validation already approved the object, defeating the policy (see §kube-apiserver: the front door, stages 4-6).
 
-   </details>
+    </details>
 
 2. **Your team proposes a 4-member etcd cluster "because more replicas means more availability". Why is this strictly worse than 3 members?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Raft quorum needs a majority, so 4 still needs 3 to commit a write: the *same* failure tolerance as 3 (tolerates 1 loss) but with one more machine that can fail. You've increased the probability of a member being down without buying any extra failure tolerance. Always use odd member counts; 3 for most clusters, 5 for very large/critical (see §etcd: single source of truth, quorum table).
+    Raft quorum needs a majority, so 4 still needs 3 to commit a write: the *same* failure tolerance as 3 (tolerates 1 loss) but with one more machine that can fail. You've increased the probability of a member being down without buying any extra failure tolerance. Always use odd member counts; 3 for most clusters, 5 for very large/critical (see §etcd: single source of truth, quorum table).
 
-   </details>
+    </details>
 
 3. **You observe `kubectl edit deployment catalog` rejecting your write with "the object has been modified; please apply your changes to the latest version". What's happening at the API/storage layer and what's the right response?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Optimistic concurrency: the object's `resourceVersion` advanced between your read and write (some other client/controller wrote first), so the compare-and-swap failed with 409 Conflict. The right response is to re-read the current object and re-apply. This is the mechanism working, not a bug. Server-Side Apply with explicit field ownership avoids most of these (see §How it works under the hood, `resourceVersion`).
+    Optimistic concurrency: the object's `resourceVersion` advanced between your read and write (some other client/controller wrote first), so the compare-and-swap failed with 409 Conflict. The right response is to re-read the current object and re-apply. This is the mechanism working, not a bug. Server-Side Apply with explicit field ownership avoids most of these (see §How it works under the hood, `resourceVersion`).
 
-   </details>
+    </details>
 
 4. **A Pod sits in `Pending` for ten minutes with no events about node binding. Walk through which control-plane component is most likely at fault and how you'd confirm.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The scheduler couldn't find a feasible node, likely because no node satisfies the Pod's resource requests, nodeSelector, or tolerated taints. Confirm with `kubectl describe pod` (events will show `FailedScheduling` with the per-node reason from the filtering phase). The scheduler logs the rejection per filter plugin (see §kube-scheduler: what it decides, filtering phase).
+    The scheduler couldn't find a feasible node, likely because no node satisfies the Pod's resource requests, nodeSelector, or tolerated taints. Confirm with `kubectl describe pod` (events will show `FailedScheduling` with the per-node reason from the filtering phase). The scheduler logs the rejection per filter plugin (see §kube-scheduler: what it decides, filtering phase).
 
-   </details>
+    </details>
 
 5. **Hands-on extension: on any cluster, run `kubectl -n kube-system get lease` and identify the leader controller-manager/scheduler. Kill that Pod (`kubectl delete pod`). What should you observe in the lease?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The lease's `holderIdentity` flips to a standby replica within a few seconds (the lease duration / renewal window), and that replica resumes reconciliation. If you have only one controller-manager replica (single control-plane node like kind), the lease stays held by the new Pod the same Deployment recreates: no failover, just restart. This is leader election as plain Kubernetes objects (see §How it works under the hood, leader election).
+    The lease's `holderIdentity` flips to a standby replica within a few seconds (the lease duration / renewal window), and that replica resumes reconciliation. If you have only one controller-manager replica (single control-plane node like kind), the lease stays held by the new Pod the same Deployment recreates: no failover, just restart. This is leader election as plain Kubernetes objects (see §How it works under the hood, leader election).
 
-   </details>
+    </details>
 
 6. **A teammate runs `etcdctl get` against the etcd pod and reads a Secret's value. RBAC never ran. Why is that possible, and which two controls limit it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   RBAC is enforced in the API server's authorization stage. A read straight from etcd never enters the request pipeline, so anyone holding etcd client credentials sees every object. Two controls limit this. Encryption at rest, set with `--encryption-provider-config`, makes the stored bytes ciphertext, so the read returns nothing useful without the key. Etcd requires client certificates (`--client-cert-auth=true`), so the read needs a certificate etcd trusts. That certificate sits in the node's certificates directory, so the control is only as strong as access to the node. The Hands-on shows the gap: on a cluster with no encryption provider, the value is readable in plain text.
+    RBAC is enforced in the API server's authorization stage. A read straight from etcd never enters the request pipeline, so anyone holding etcd client credentials sees every object. Two controls limit this. Encryption at rest, set with `--encryption-provider-config`, makes the stored bytes ciphertext, so the read returns nothing useful without the key. Etcd requires client certificates (`--client-cert-auth=true`), so the read needs a certificate etcd trusts. That certificate sits in the node's certificates directory, so the control is only as strong as access to the node. The Hands-on shows the gap: on a cluster with no encryption provider, the value is readable in plain text.
 
-   </details>
+    </details>
 
 7. **A controller logs `too old resource version: 608 (826)`. What happened, what must it do, and why does a periodic resync not help?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The controller's watch asked to start at version 608, but the API
-   server's watch cache could no longer replay events from there. The
-   lowest version a watch could still start from was 826, so the watch
-   ended with `410 Gone`. The server sends that as an ERROR event on a 200
-   stream, not as an HTTP status. The controller must relist: a streaming
-   list, or a list and then a watch from the version that list returned. A
-   periodic resync does not help. It replays objects from the informer's own
-   store to its handlers and sends no request to the API server, so the
-   changes the controller missed never arrive (see §List and watch on the
-   wire, 410 Gone and the relist).
+    The controller's watch asked to start at version 608, but the API
+    server's watch cache could no longer replay events from there. The
+    lowest version a watch could still start from was 826, so the watch
+    ended with `410 Gone`. The server sends that as an ERROR event on a 200
+    stream, not as an HTTP status. The controller must relist: a streaming
+    list, or a list and then a watch from the version that list returned. A
+    periodic resync does not help. It replays objects from the informer's own
+    store to its handlers and sends no request to the API server, so the
+    changes the controller missed never arrive (see §List and watch on the
+    wire, 410 Gone and the relist).
 
-   </details>
+    </details>
 
 8. **You page a list with `limit=500`, and page 5 returns `410 Gone` because a slow batch job held the token past its life. What can you do, and what does each option give up?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Three options. Start a new list with no `continue`: you get a fresh
-   consistent snapshot, but you throw away the pages already read, and a
-   slow job can expire the next token as well. Drop `limit`: there is no
-   token to expire, but the server and the client then hold the whole
-   collection in memory at once. Or continue with the token in the 410
-   body: you get the rest of the list, but the server says the result is
-   inconsistent, because objects created, modified or deleted since the
-   first page may show up in it. A watch-based informer is a fourth way,
-   which keeps a current view at the cost of holding the objects in memory
-   (see §List and watch on the wire, Pages and continue tokens).
+    Three options. Start a new list with no `continue`: you get a fresh
+    consistent snapshot, but you throw away the pages already read, and a
+    slow job can expire the next token as well. Drop `limit`: there is no
+    token to expire, but the server and the client then hold the whole
+    collection in memory at once. Or continue with the token in the 410
+    body: you get the rest of the list, but the server says the result is
+    inconsistent, because objects created, modified or deleted since the
+    first page may show up in it. A watch-based informer is a fourth way,
+    which keeps a current view at the cost of holding the objects in memory
+    (see §List and watch on the wire, Pages and continue tokens).
 
-   </details>
+    </details>
 
 9. **Your controller reads through a load balancer with `resourceVersion=0`
    and sees a Pod list older than the one it saw a second ago. Is the API
    server broken, and what do you change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. `0` is Any: the docs allow data older than the client has already
-   seen, particularly in high availability setups, because each API server
-   answers from its own watch cache. Pass the last version the controller saw
-   with Not older than, which is what the client-go reflector does when it
-   relists, or leave the version unset for a Most Recent read. The unset read
-   costs an etcd revision read each time. Either way an update of the object
-   you read is still refused with 409 if its version is stale, so that write
-   is safe even when the read was not. A decision built from a count over many
-   objects needs more than a version (see §What a read promises).
+    No. `0` is Any: the docs allow data older than the client has already
+    seen, particularly in high availability setups, because each API server
+    answers from its own watch cache. Pass the last version the controller saw
+    with Not older than, which is what the client-go reflector does when it
+    relists, or leave the version unset for a Most Recent read. The unset read
+    costs an etcd revision read each time. Either way an update of the object
+    you read is still refused with 409 if its version is stale, so that write
+    is safe even when the read was not. A decision built from a count over many
+    objects needs more than a version (see §What a read promises).
 
-   </details>
+    </details>
 
 ## Further reading
 

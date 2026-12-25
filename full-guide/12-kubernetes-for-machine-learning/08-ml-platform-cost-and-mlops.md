@@ -2131,83 +2131,83 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Synthesise the Part 12 stack: name the chapter that owns each layer (compute / data / training / notebooks / serving / orchestration / cost) and what each layer depends on.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Compute = [ch.02 GPUs](02-gpus-and-accelerators.md) + [Part 10 ch.06 Karpenter](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) + [ch.03 Kueue](03-batch-and-gang-scheduling.md). Data = PVCs ([Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md)) + object store via [Part 10 ch.03 IRSA](../10-cloud-and-managed-kubernetes/03-cloud-identity.md). Training = [ch.04 PyTorchJob/Ray](04-distributed-training.md) on top of [ch.03 Kueue](03-batch-and-gang-scheduling.md) on top of [ch.02 GPUs](02-gpus-and-accelerators.md). Notebooks = [ch.05 JupyterHub](05-notebooks-and-interactive.md). Serving = [ch.06 KServe](06-model-serving-and-inference.md). Orchestration = [ch.07 Argo Workflows + Events](07-ml-pipelines-and-workflows.md). Cost/tracking = this chapter + OpenCost. Each layer assumes the one below: KServe assumes GPUs, Workflows assumes Kueue for batch admission, Karpenter feeds all of them. The platform is the composition, not any individual piece.
+    Compute = [ch.02 GPUs](02-gpus-and-accelerators.md) + [Part 10 ch.06 Karpenter](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) + [ch.03 Kueue](03-batch-and-gang-scheduling.md). Data = PVCs ([Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md)) + object store via [Part 10 ch.03 IRSA](../10-cloud-and-managed-kubernetes/03-cloud-identity.md). Training = [ch.04 PyTorchJob/Ray](04-distributed-training.md) on top of [ch.03 Kueue](03-batch-and-gang-scheduling.md) on top of [ch.02 GPUs](02-gpus-and-accelerators.md). Notebooks = [ch.05 JupyterHub](05-notebooks-and-interactive.md). Serving = [ch.06 KServe](06-model-serving-and-inference.md). Orchestration = [ch.07 Argo Workflows + Events](07-ml-pipelines-and-workflows.md). Cost/tracking = this chapter + OpenCost. Each layer assumes the one below: KServe assumes GPUs, Workflows assumes Kueue for batch admission, Karpenter feeds all of them. The platform is the composition, not any individual piece.
 
-   </details>
+    </details>
 
 2. **Your team is at MLOps L1 (CI/CD for ML code, manual training, manual serving). Walk through what L2 (CI/CD for ML pipelines) actually requires you to add.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) A pipeline DSL/runtime: Argo Workflows or KFP, so pipelines are versioned code, not "run this notebook." (2) A model registry that pipelines publish to (MLflow Registry) and that serving reads from, so models are decoupled from training runs. (3) Lineage as data: every pipeline run records dataset + code SHA + hyperparameters + metrics. (4) Pipeline manifests in Git, reconciled by Argo CD. (5) Triggers (CronWorkflow, Argo Events) so retraining is not manual. (6) A promotion gate: "model X scored ≥ baseline" → tag it `production` in the registry → Argo CD picks it up. L2 is the rung where ML stops being "Bob runs a notebook" and becomes a system the team operates collectively.
+    (1) A pipeline DSL/runtime: Argo Workflows or KFP, so pipelines are versioned code, not "run this notebook." (2) A model registry that pipelines publish to (MLflow Registry) and that serving reads from, so models are decoupled from training runs. (3) Lineage as data: every pipeline run records dataset + code SHA + hyperparameters + metrics. (4) Pipeline manifests in Git, reconciled by Argo CD. (5) Triggers (CronWorkflow, Argo Events) so retraining is not manual. (6) A promotion gate: "model X scored ≥ baseline" → tag it `production` in the registry → Argo CD picks it up. L2 is the rung where ML stops being "Bob runs a notebook" and becomes a system the team operates collectively.
 
-   </details>
+    </details>
 
 3. **Your ML platform's monthly bill keeps growing. Walk through the cost-attribution attack: where do you point OpenCost, what labels do you need, and what's the answer to "what did the recommendations team cost last month?"**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Install OpenCost in its own namespace with cloud-bill integration. Every ML namespace gets a label `team=recommendations` (or `tenant=acme-books`). Every Pod inherits the namespace label, plus per-pipeline-run labels (`pipeline.argoproj.io/run-name`) that OpenCost can group by. Per-resource: training Pods on spot show lower $/hr than serving Pods on on-demand. The answer flows: tenant -> namespace -> Pods -> GPU/CPU/memory/PVC -> $ per resource × hours -> total. The dashboard answers "team recommendations spent N last month, of which G was GPU training, S was serving and B was notebooks," with every figure read from OpenCost and none estimated. Without labels seeded by the platform (Crossplane onboarding, see [Part 13 ch.10](../13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md)), the bill is opaque.
+    Install OpenCost in its own namespace with cloud-bill integration. Every ML namespace gets a label `team=recommendations` (or `tenant=acme-books`). Every Pod inherits the namespace label, plus per-pipeline-run labels (`pipeline.argoproj.io/run-name`) that OpenCost can group by. Per-resource: training Pods on spot show lower $/hr than serving Pods on on-demand. The answer flows: tenant -> namespace -> Pods -> GPU/CPU/memory/PVC -> $ per resource × hours -> total. The dashboard answers "team recommendations spent N last month, of which G was GPU training, S was serving and B was notebooks," with every figure read from OpenCost and none estimated. Without labels seeded by the platform (Crossplane onboarding, see [Part 13 ch.10](../13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md)), the bill is opaque.
 
-   </details>
+    </details>
 
 4. **Why "spot for training, on-demand for inference": what would go wrong if you reversed it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Training is a long-running batch workload that can checkpoint and resume; a spot interruption costs you a few minutes of recompute. Inference is request-response with an SLO; a spot interruption mid-request causes errors, and cold-start of a new pod takes 5-30s during which SLO is breached. Spot for inference: when AWS reclaims a serving node, you fail open requests and your error budget burns. On-demand for training: you're paying 3-4x more for stability you don't need (the trainer doesn't care if it gets evicted; the checkpointer handles it, provided the Job's `podFailurePolicy` ignores the eviction, see the how-it-works note). Reversed = worst-of-both: more cost AND worse availability. Use Karpenter `NodePool`s with capacity-type taints to enforce this split.
+    Training is a long-running batch workload that can checkpoint and resume; a spot interruption costs you a few minutes of recompute. Inference is request-response with an SLO; a spot interruption mid-request causes errors, and cold-start of a new pod takes 5-30s during which SLO is breached. Spot for inference: when AWS reclaims a serving node, you fail open requests and your error budget burns. On-demand for training: you're paying 3-4x more for stability you don't need (the trainer doesn't care if it gets evicted; the checkpointer handles it, provided the Job's `podFailurePolicy` ignores the eviction, see the how-it-works note). Reversed = worst-of-both: more cost AND worse availability. Use Karpenter `NodePool`s with capacity-type taints to enforce this split.
 
-   </details>
+    </details>
 
 5. **You've installed MLflow Registry as the canonical model store. A new model has `accuracy: 0.91` (baseline is 0.88). What's the promotion path from "saved in MLflow" to "serving traffic in production"?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Eval gate**: the training pipeline's eval step compares to the baseline and only registers the model if it passes; if not, the run fails. (2) **Stage tag**: MLflow tags the new model `staging`. (3) **PR**: a bot opens a PR in the GitOps repo updating the KServe `InferenceService.spec.predictor.model.storageUri` from `models/v1` to `models/v2`. (4) **Human review** + auto-tests (smoke prediction on a fixed input). (5) **Merge** -> Argo CD syncs -> KServe rolls out v2 with `canaryTrafficPercent: 5`. (6) **SLO gate**: AnalysisTemplate watches latency + acceptance rate; if green, ramps to 100%; if red, rolls back. (7) **Promote** in MLflow: tag the model `production`. The promotion path is human-gated + SLO-gated + GitOps-traced; every step is an audit record.
+    (1) **Eval gate**: the training pipeline's eval step compares to the baseline and only registers the model if it passes; if not, the run fails. (2) **Stage tag**: MLflow tags the new model `staging`. (3) **PR**: a bot opens a PR in the GitOps repo updating the KServe `InferenceService.spec.predictor.model.storageUri` from `models/v1` to `models/v2`. (4) **Human review** + auto-tests (smoke prediction on a fixed input). (5) **Merge** -> Argo CD syncs -> KServe rolls out v2 with `canaryTrafficPercent: 5`. (6) **SLO gate**: AnalysisTemplate watches latency + acceptance rate; if green, ramps to 100%; if red, rolls back. (7) **Promote** in MLflow: tag the model `production`. The promotion path is human-gated + SLO-gated + GitOps-traced; every step is an audit record.
 
-   </details>
+    </details>
 
 6. **Reflection: what is the *honest* L3 (continuous training + monitoring) capability that this guide does NOT yet give you, and what would you need to add?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The guide covers: pipelines, registry, serving, lineage, cost. L3 also needs (a) **drift detection** in production: input drift, prediction drift, label drift (the [Part 13 ch.08](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md) Alibi-Detect step closes this); (b) **automatic retraining** triggered by drift OR by SLO breach; (c) **feature store**, Feast or similar, so training and serving use the same feature transformations (otherwise training-serving skew silently degrades the model); (d) **A/B test infrastructure** that ties model version to business KPI (not just ML metrics). The full L3 is a multi-quarter platform investment; the guide gets you to L2 cleanly and lays the L3 bricks.
+    The guide covers: pipelines, registry, serving, lineage, cost. L3 also needs (a) **drift detection** in production: input drift, prediction drift, label drift (the [Part 13 ch.08](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md) Alibi-Detect step closes this); (b) **automatic retraining** triggered by drift OR by SLO breach; (c) **feature store**, Feast or similar, so training and serving use the same feature transformations (otherwise training-serving skew silently degrades the model); (d) **A/B test infrastructure** that ties model version to business KPI (not just ML metrics). The full L3 is a multi-quarter platform investment; the guide gets you to L2 cleanly and lays the L3 bricks.
 
-   </details>
+    </details>
 
 7. **Reflection: name one thing about ML on Kubernetes that genuinely changed the way you think about Kubernetes itself, after Part 12.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Open-ended. Common honest answers: "GPUs as a countable resource showed me that schedulers don't have to be about CPU: extended resources extend cleanly." "Gang scheduling forced me to realize that some workloads need to be 100% admitted or 0%, and that quota-based admission is its own scheduler." "Long-running training with checkpointing taught me that durable state matters even for batch work." "Cost visibility per tenant via labels: once I saw it for ML I wanted it everywhere." "The MLOps loop is the same idea as GitOps but for models: desired state + reconcile applied to a different artifact." The point: ML pushes Kubernetes into corners (GPUs, gangs, long jobs, model artifacts) that crystallize patterns useful far beyond ML.
+    Open-ended. Common honest answers: "GPUs as a countable resource showed me that schedulers don't have to be about CPU: extended resources extend cleanly." "Gang scheduling forced me to realize that some workloads need to be 100% admitted or 0%, and that quota-based admission is its own scheduler." "Long-running training with checkpointing taught me that durable state matters even for batch work." "Cost visibility per tenant via labels: once I saw it for ML I wanted it everywhere." "The MLOps loop is the same idea as GitOps but for models: desired state + reconcile applied to a different artifact." The point: ML pushes Kubernetes into corners (GPUs, gangs, long jobs, model artifacts) that crystallize patterns useful far beyond ML.
 
-   </details>
+    </details>
 
 8. **Security: a teammate proposes putting the MLflow admin password in a
    values file, so the chart picks it up on install. Why is that refused, and
    what does this chapter use instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A values file is committed to Git, so the password would stay in the
-   repository's history for as long as the history exists, and anyone with read
-   access could see it. This chapter generates the password with `openssl rand`
-   into a Secret, never prints it, and the Deployment reads it through a
-   `secretKeyRef`. The config file holds no admin password. Its database URI
-   lives in the same Secret. A check is that `git log -p` finds no password and
-   that the Pod gets the value from its environment, not from a file in Git.
+    A values file is committed to Git, so the password would stay in the
+    repository's history for as long as the history exists, and anyone with read
+    access could see it. This chapter generates the password with `openssl rand`
+    into a Secret, never prints it, and the Deployment reads it through a
+    `secretKeyRef`. The config file holds no admin password. Its database URI
+    lives in the same Secret. A check is that `git log -p` finds no password and
+    that the Pod gets the value from its environment, not from a file in Git.
 
-   </details>
+    </details>
 
 9. **At 25 percent utilisation, what does a million tokens cost for the 8B
    model on one GPU at 4.79 USD an hour, and what does halving the price do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   0.3550 USD per million tokens, the result for utilisation 0.25 in section
-   1a. Halving the price halves the cost, to about 0.1775 USD, because the
-   price is the top of the formula and nothing else changes. That is also the
-   limit of the answer: the 14,991.62 tokens per second are a maximum-load
-   figure from NVIDIA's page, and the 25 percent is a what-if, so the result
-   is a dated estimate and not a measurement. The script refuses to run
-   without any of its inputs, which is how a typed-from-memory number gets
-   caught.
+    0.3550 USD per million tokens, the result for utilisation 0.25 in section
+    1a. Halving the price halves the cost, to about 0.1775 USD, because the
+    price is the top of the formula and nothing else changes. That is also the
+    limit of the answer: the 14,991.62 tokens per second are a maximum-load
+    figure from NVIDIA's page, and the 25 percent is a what-if, so the result
+    is a dated estimate and not a measurement. The script refuses to run
+    without any of its inputs, which is how a typed-from-memory number gets
+    caught.
 
-   </details>
+    </details>
 
 10. **OpenCost shows `efficiency 0` for a GPU Pod while a DCGM exporter runs.
     Why, and what must the exporter's series carry?**

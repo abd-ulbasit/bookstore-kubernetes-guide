@@ -1027,40 +1027,40 @@ when all seven are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What are the three cost levers (sample, scrub, retain) and in what order do they have the most leverage?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **Sample at the source** has the highest ingestion-cost leverage: dropping DEBUG logs in prod or scraping at 30s instead of 5s can cut ingestion by a large multiple, depending on what the app emits. Audit events are the exception: sample nothing there. **Scrub at the boundary** strips PII / high-cardinality fields before they cross an ingestion boundary; bounded cost saving but huge compliance-scope reduction. **Cap retention at the sink** is the cheapest lever (one Terraform variable) and the highest dollar-impact for *storage* costs but doesn't reduce ingestion. Order matters: sample first (kills volume), scrub second (kills compliance scope), retain third (caps the accumulator).
+    **Sample at the source** has the highest ingestion-cost leverage: dropping DEBUG logs in prod or scraping at 30s instead of 5s can cut ingestion by a large multiple, depending on what the app emits. Audit events are the exception: sample nothing there. **Scrub at the boundary** strips PII / high-cardinality fields before they cross an ingestion boundary; bounded cost saving but huge compliance-scope reduction. **Cap retention at the sink** is the cheapest lever (one Terraform variable) and the highest dollar-impact for *storage* costs but doesn't reduce ingestion. Order matters: sample first (kills volume), scrub second (kills compliance scope), retain third (caps the accumulator).
 
-   </details>
+    </details>
 
 2. **Finance flags a CloudWatch bill of $400/month for one cluster. You inherit it, run `aws logs describe-log-groups`, and see 12 log groups with `retentionInDays: null`. What do you do first, and what's the trap with rushing the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The unbounded log groups have been accumulating since cluster creation; storage cost dominates ingestion at this point. The fix is to set `retention_in_days` (via Terraform if managed, `aws logs put-retention-policy` if not) for each group; AWS will then begin expiring logs older than the cap on the next cycle. The trap: if any of those logs are compliance-bound (audit logs for SOC2/HIPAA), you can't just slap 7-day retention on them ; coordinate with the compliance team, set the audit log to 90/365 days, and subscribe a copy of the events to Kinesis Data Firehose, which writes to an S3 bucket with Object Lock (Production notes explain why not a daily export). The bill falls as old data expires; the compliance posture stays intact.
+    The unbounded log groups have been accumulating since cluster creation; storage cost dominates ingestion at this point. The fix is to set `retention_in_days` (via Terraform if managed, `aws logs put-retention-policy` if not) for each group; AWS will then begin expiring logs older than the cap on the next cycle. The trap: if any of those logs are compliance-bound (audit logs for SOC2/HIPAA), you can't just slap 7-day retention on them ; coordinate with the compliance team, set the audit log to 90/365 days, and subscribe a copy of the events to Kinesis Data Firehose, which writes to an S3 bucket with Object Lock (Production notes explain why not a daily export). The bill falls as old data expires; the compliance posture stays intact.
 
-   </details>
+    </details>
 
 3. **A developer adds `user_id` as a label on `http_requests_total` so the Grafana dashboard can break down latency by user. Two weeks later, Prometheus is OOMKilling. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Cardinality explosion. Prometheus stores one series per unique label-combination; adding a `user_id` label with 10,000 distinct users multiplies the existing series count by 10,000. A metric that was 5,000 series becomes 50,000,000 series: TSDB head series counts in the millions cause the WAL to grow unbounded and the head-block memory blows the Pod's `requests.memory`. The fix is removing the `user_id` label (use traces / exemplars / logs for per-user investigation), or moving the high-cardinality dimension to a sampled trace path. The chapter's discipline: never put user_id, request_id, trace_id, full URL paths on a Prometheus label.
+    Cardinality explosion. Prometheus stores one series per unique label-combination; adding a `user_id` label with 10,000 distinct users multiplies the existing series count by 10,000. A metric that was 5,000 series becomes 50,000,000 series: TSDB head series counts in the millions cause the WAL to grow unbounded and the head-block memory blows the Pod's `requests.memory`. The fix is removing the `user_id` label (use traces / exemplars / logs for per-user investigation), or moving the high-cardinality dimension to a sampled trace path. The chapter's discipline: never put user_id, request_id, trace_id, full URL paths on a Prometheus label.
 
-   </details>
+    </details>
 
 4. **An attacker with `logs:PutRetentionPolicy` sets the audit group's retention to one day. What evidence is lost, and which controls stop it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Events older than the new one-day window become eligible for deletion,
-   so the evidence from earlier investigations goes on the next expiry.
-   The change is itself an API call, which CloudTrail records as a
-   management event if your trail covers CloudWatch Logs. The controls
-   are preventive first: deny the retention and delete actions to every
-   principal except the apply role, which sets retention in Terraform. The SCP in Threats and controls is that deny.
-   Second, keep a copy in an S3 bucket with Object Lock, which the
-   attacker's retention change cannot reach. The first control is in
-   Threats and controls, and the copy is in Production notes.
+    Events older than the new one-day window become eligible for deletion,
+    so the evidence from earlier investigations goes on the next expiry.
+    The change is itself an API call, which CloudTrail records as a
+    management event if your trail covers CloudWatch Logs. The controls
+    are preventive first: deny the retention and delete actions to every
+    principal except the apply role, which sets retention in Terraform. The SCP in Threats and controls is that deny.
+    Second, keep a copy in an S3 bucket with Object Lock, which the
+    attacker's retention change cannot reach. The first control is in
+    Threats and controls, and the copy is in Production notes.
 
-   </details>
+    </details>
 
 ## Further reading
 

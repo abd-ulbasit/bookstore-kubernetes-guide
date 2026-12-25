@@ -1860,44 +1860,44 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **An ops engineer says "we back up etcd nightly, so we're safe." Why are they wrong, and what are the three things you actually need to back up?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   etcd holds **cluster state** (Deployments, RBAC, Secrets *as API objects*, the PVC *object*), it does **not** hold the bytes inside any PV. Restoring etcd resurrects the API objects pointing at a volume whose contents are gone. The three layers are: (1) **etcd** = cluster state, (2) **PV data** = application data (Postgres bytes), backed via CSI VolumeSnapshot / Velero, (3) **Git** = declarative state (the cheapest restore: install Argo, point at Git, rebuild). Each layer needs its own mechanism. See §Mental model.
+    etcd holds **cluster state** (Deployments, RBAC, Secrets *as API objects*, the PVC *object*), it does **not** hold the bytes inside any PV. Restoring etcd resurrects the API objects pointing at a volume whose contents are gone. The three layers are: (1) **etcd** = cluster state, (2) **PV data** = application data (Postgres bytes), backed via CSI VolumeSnapshot / Velero, (3) **Git** = declarative state (the cheapest restore: install Argo, point at Git, rebuild). Each layer needs its own mechanism. See §Mental model.
 
-   </details>
+    </details>
 
 2. **A teammate scopes a backup with `--selector app=postgres`. Name one kind of object in the namespace that such a selector can miss, and the command that shows what the selector matches before the backup runs.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Any object that does not carry the `app=postgres` label is skipped. A
-   ConfigMap or a Secret that the database reads, created without the label, is
-   one example. Run `kubectl get all,configmap,secret,pvc -n bookstore -l
-   app=postgres` and compare its output with `kubectl get all,configmap,secret,pvc
-   -n bookstore`, which lists everything. Scope the backup by namespace, and
-   check any selector against the full list before you rely on it.
+    Any object that does not carry the `app=postgres` label is skipped. A
+    ConfigMap or a Secret that the database reads, created without the label, is
+    one example. Run `kubectl get all,configmap,secret,pvc -n bookstore -l
+    app=postgres` and compare its output with `kubectl get all,configmap,secret,pvc
+    -n bookstore`, which lists everything. Scope the backup by namespace, and
+    check any selector against the full list before you rely on it.
 
-   </details>
+    </details>
 
 3. **A `pg_dump` "backup" of Postgres is running. What's the difference between that and a `VolumeSnapshot`, and which one is consistent during a transaction?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `pg_dump` is a **logical** dump, it queries Postgres for a consistent view of every table via a long-running read transaction (or replication snapshot). A `VolumeSnapshot` is a **block-level** copy of the volume bytes, taken in milliseconds, it captures whatever happens to be on disk at that instant, including in-flight writes (**crash-consistent**, not transaction-consistent). For Postgres safety: use a pre-backup hook to `CHECKPOINT` (flush dirty buffers) and snapshot; for PITR, you need WAL archiving on top of either. The hook + snapshot is the standard CNPG/Velero pattern.
+    `pg_dump` is a **logical** dump, it queries Postgres for a consistent view of every table via a long-running read transaction (or replication snapshot). A `VolumeSnapshot` is a **block-level** copy of the volume bytes, taken in milliseconds, it captures whatever happens to be on disk at that instant, including in-flight writes (**crash-consistent**, not transaction-consistent). For Postgres safety: use a pre-backup hook to `CHECKPOINT` (flush dirty buffers) and snapshot; for PITR, you need WAL archiving on top of either. The hook + snapshot is the standard CNPG/Velero pattern.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: restore-test the cheap layer. Spin up a fresh kind cluster, install Argo CD, and apply only `examples/bookstore/argocd/01-app-of-apps.yaml`. Time how long until the Bookstore namespace, all Deployments, and all Services are reconciled. Now imagine you'd had to apply 29 raw manifests in order by hand.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Within 2-5 minutes: namespace, RBAC, NetworkPolicies, ConfigMaps, Deployments, Services, PVCs: all reconciled from Git via Argo CD. The only thing missing is the **data** in the Postgres PV (Layer 3). That's the GitOps-DR insight: Layer 2 (declarative state) is *almost free* to restore because Git is the source of truth, and the value of GitOps is exactly this drill. The PV data restore is a separate Velero step; the *cluster + app shape* is one `kubectl apply` of an Application.
+    Within 2-5 minutes: namespace, RBAC, NetworkPolicies, ConfigMaps, Deployments, Services, PVCs: all reconciled from Git via Argo CD. The only thing missing is the **data** in the Postgres PV (Layer 3). That's the GitOps-DR insight: Layer 2 (declarative state) is *almost free* to restore because Git is the source of truth, and the value of GitOps is exactly this drill. The PV data restore is a separate Velero step; the *cluster + app shape* is one `kubectl apply` of an Application.
 
-   </details>
+    </details>
 
 5. **Define RPO and RTO in one sentence each, and explain how they drive your Velero `Schedule` cadence.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **RPO** (Recovery Point Objective) = how much data loss you can tolerate (e.g., "no more than 1 hour of writes lost"). **RTO** (Recovery Time Objective) = how long the recovery may take (e.g., "back online within 30 min"). RPO drives the **backup interval**: if RPO is 1h, run a Velero `Schedule` at least hourly; if RPO is 5min, use database-level WAL-archive-PITR (not just snapshots). RTO drives the **restore procedure**: pre-stage Argo CD's recovery cluster, automate the Velero restore, and rehearse: RTO is the metric measured during the restore drill on the DR-RUNBOOK.
+    **RPO** (Recovery Point Objective) = how much data loss you can tolerate (e.g., "no more than 1 hour of writes lost"). **RTO** (Recovery Time Objective) = how long the recovery may take (e.g., "back online within 30 min"). RPO drives the **backup interval**: if RPO is 1h, run a Velero `Schedule` at least hourly; if RPO is 5min, use database-level WAL-archive-PITR (not just snapshots). RTO drives the **restore procedure**: pre-stage Argo CD's recovery cluster, automate the Velero restore, and rehearse: RTO is the metric measured during the restore drill on the DR-RUNBOOK.
 
-   </details>
+    </details>
 
 6. **Your backup bucket is encrypted with a KMS key, and only the Velero
    account can write to it. A developer with read access to the bucket, and no
@@ -1919,33 +1919,33 @@ Checklist:
 7. **A drain stalls with one Pod Pending and the budget at zero allowed. Name
    the two objects involved and the one field that unblocks it. Why is raising
    the budget the wrong fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The two objects are the **PodDisruptionBudget**, which refuses the next
-   eviction while the replacement is Pending, and the **Deployment** whose
-   topology spread constraint keeps that replacement Pending. The field is
-   `nodeTaintsPolicy: Honor` on that constraint, so a cordoned node stops
-   counting toward its zone. Raising the budget lets the drain take a Pod down
-   without a replacement, which spends availability to clear a scheduling
-   problem. The budget is doing its job. See step 7.
+    The two objects are the **PodDisruptionBudget**, which refuses the next
+    eviction while the replacement is Pending, and the **Deployment** whose
+    topology spread constraint keeps that replacement Pending. The field is
+    `nodeTaintsPolicy: Honor` on that constraint, so a cordoned node stops
+    counting toward its zone. Raising the budget lets the drain take a Pod down
+    without a replacement, which spends availability to clear a scheduling
+    problem. The budget is doing its job. See step 7.
 
-   </details>
+    </details>
 
 8. **A service must answer immediately at reduced capacity, with no step to
    turn anything on, and its database replica already runs in the second
    place. Pilot light or warm standby? What if it can wait a few minutes for
    a scripted turn-on?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Warm standby for the first case. It can take reduced traffic at once and
-   only needs scaling up. A pilot light cannot take requests until it is
-   turned on: its servers are started and its non-core parts deployed first.
-   If a turn-on step of a few minutes is acceptable, a pilot light allows it,
-   and the choice is then made on the RTO that a drill measures. The replica
-   is needed in both tiers, so it does not decide the choice. See the DR tiers
-   in the Mental model.
+    Warm standby for the first case. It can take reduced traffic at once and
+    only needs scaling up. A pilot light cannot take requests until it is
+    turned on: its servers are started and its non-core parts deployed first.
+    If a turn-on step of a few minutes is acceptable, a pilot light allows it,
+    and the choice is then made on the RTO that a drill measures. The replica
+    is needed in both tiers, so it does not decide the choice. See the DR tiers
+    in the Mental model.
 
-   </details>
+    </details>
 
 ## Further reading
 

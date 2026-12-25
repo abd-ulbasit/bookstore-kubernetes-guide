@@ -1360,60 +1360,60 @@ Checklist (edge wired correctly when all six are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is the WAF at the edge gateway and not in each app?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Single point of policy**: one CRS ruleset protects all services; otherwise every team reimplements input validation differently. (2) **No code change**: security can deploy a rule without an app release. (3) **Performance**: Envoy's WASM filter at the edge runs once per request; in-app middleware runs N times across services. (4) **Audit**: one WAF log to ship to Loki, not N. (5) **Defense-in-depth**: apps still validate inputs, but the WAF catches mass-exploit patterns (SQLi, XSS, command injection) before they reach the app. The trade is the false-positive risk: a WAF rule blocks a legitimate request from one customer, and now you're paging at 2am.
+    (1) **Single point of policy**: one CRS ruleset protects all services; otherwise every team reimplements input validation differently. (2) **No code change**: security can deploy a rule without an app release. (3) **Performance**: Envoy's WASM filter at the edge runs once per request; in-app middleware runs N times across services. (4) **Audit**: one WAF log to ship to Loki, not N. (5) **Defense-in-depth**: apps still validate inputs, but the WAF catches mass-exploit patterns (SQLi, XSS, command injection) before they reach the app. The trade is the false-positive risk: a WAF rule blocks a legitimate request from one customer, and now you're paging at 2am.
 
-   </details>
+    </details>
 
 2. **You enable OWASP CRS in "blocking" mode and the storefront's `/checkout` endpoint starts returning 403 for ~3% of customers. What's the staged-rollout discipline?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The CRS in blocking mode is rule-set-too-strict for most apps day-one. Discipline: (1) **Detection-only mode** for 1-2 weeks: CRS logs would-be-blocks but doesn't enforce; you collect false-positives. (2) **Per-path exclusions**: `/checkout` may legitimately POST JSON that triggers SQL keyword rules; add `SecRuleRemoveTargetById` for those exact rules on that path. (3) **Threshold tuning**: CRS uses an anomaly score; raise the threshold for low-criticality paths. (4) **Per-tenant overrides** when a tenant's specific API legitimately triggers a rule. (5) **Then enable blocking** with the false-positive rate as a metric: alert when the block rate in the audit log rises above its pre-deploy baseline. Never go straight to blocking mode in production.
+    The CRS in blocking mode is rule-set-too-strict for most apps day-one. Discipline: (1) **Detection-only mode** for 1-2 weeks: CRS logs would-be-blocks but doesn't enforce; you collect false-positives. (2) **Per-path exclusions**: `/checkout` may legitimately POST JSON that triggers SQL keyword rules; add `SecRuleRemoveTargetById` for those exact rules on that path. (3) **Threshold tuning**: CRS uses an anomaly score; raise the threshold for low-criticality paths. (4) **Per-tenant overrides** when a tenant's specific API legitimately triggers a rule. (5) **Then enable blocking** with the false-positive rate as a metric: alert when the block rate in the audit log rises above its pre-deploy baseline. Never go straight to blocking mode in production.
 
-   </details>
+    </details>
 
 3. **Compare local rate limiting (per-Envoy) vs global rate limiting (shared service): when do you choose each?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **Local** (Envoy's `local_ratelimit`): each replica counts independently. If you have 10 storefront pods and a 100 req/s/tenant limit, each pod allows 100, total 1000. Simple, no coordination, no latency added. Good when (a) load is roughly balanced across pods, (b) you accept ~10x the limit at peak, (c) you don't have a shared store. **Global** (`global_ratelimit` + Redis or Envoy's RLS): all pods share a counter, hard 100 req/s/tenant total. Adds one network hop per request for the lookup, requires Redis, scales differently. Choose global for hard contractual limits ("tenant X gets exactly 1000 req/min"), local for noisy-neighbor protection where approximations are fine. The lab measured this multiplier as the replica count: two replicas let twice the limit through, not more, and one shared count let exactly the limit through. [Step 8](#8-local-against-global-rate-limiting-run-on-envoy-gateway) has the transcript.
+    **Local** (Envoy's `local_ratelimit`): each replica counts independently. If you have 10 storefront pods and a 100 req/s/tenant limit, each pod allows 100, total 1000. Simple, no coordination, no latency added. Good when (a) load is roughly balanced across pods, (b) you accept ~10x the limit at peak, (c) you don't have a shared store. **Global** (`global_ratelimit` + Redis or Envoy's RLS): all pods share a counter, hard 100 req/s/tenant total. Adds one network hop per request for the lookup, requires Redis, scales differently. Choose global for hard contractual limits ("tenant X gets exactly 1000 req/min"), local for noisy-neighbor protection where approximations are fine. The lab measured this multiplier as the replica count: two replicas let twice the limit through, not more, and one shared count let exactly the limit through. [Step 8](#8-local-against-global-rate-limiting-run-on-envoy-gateway) has the transcript.
 
-   </details>
+    </details>
 
 4. **A tenant complains "we're getting rate-limited but our traffic spike is legitimate." What's the conversation and what's the technical answer?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   First, validate: pull OpenCost + observability for that tenant: is the spike actually 10x baseline? If yes, the limit was set too conservatively. If no, it might be a buggy retry loop on their side. Technical: (a) add a descriptor entry for that tenant with a higher `max_tokens`, as a reviewed change to the EnvoyFilter; (b) move them to a higher tier with a documented higher cap; (c) set `max_tokens` above `tokens_per_fill` so a legitimate spike spends stored tokens. The conversation matters: rate limits are a *product feature*, not a technical guardrail. Customers should know their limits, see usage dashboards, and have a path to increase them. Surprising customers with 429s is a churn risk.
+    First, validate: pull OpenCost + observability for that tenant: is the spike actually 10x baseline? If yes, the limit was set too conservatively. If no, it might be a buggy retry loop on their side. Technical: (a) add a descriptor entry for that tenant with a higher `max_tokens`, as a reviewed change to the EnvoyFilter; (b) move them to a higher tier with a documented higher cap; (c) set `max_tokens` above `tokens_per_fill` so a legitimate spike spends stored tokens. The conversation matters: rate limits are a *product feature*, not a technical guardrail. Customers should know their limits, see usage dashboards, and have a path to increase them. Surprising customers with 429s is a churn risk.
 
-   </details>
+    </details>
 
 5. **Hands-on: send a SQL injection (`?id=1' OR '1'='1`) and a normal request through the gateway. Check the WAF audit log in Loki. What fields prove the block was correct?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The audit log entry shows `rule_id`, `severity`, `category` (e.g. `942100` SQL Injection), the `matched_data` (the offending substring), the `request_uri`, the `tenant` header. The 403 response includes a request ID that ties back to the log line. The normal request is logged at info level with `rule_id: 0` (no match). The fields together prove (a) which rule fired, (b) what input triggered it, (c) which tenant/request. This is what you give the customer when they complain about a false positive: "rule X fired on input Y because Z." Without rich audit logs, every WAF complaint becomes a black box.
+    The audit log entry shows `rule_id`, `severity`, `category` (e.g. `942100` SQL Injection), the `matched_data` (the offending substring), the `request_uri`, the `tenant` header. The 403 response includes a request ID that ties back to the log line. The normal request is logged at info level with `rule_id: 0` (no match). The fields together prove (a) which rule fired, (b) what input triggered it, (c) which tenant/request. This is what you give the customer when they complain about a false positive: "rule X fired on input Y because Z." Without rich audit logs, every WAF complaint becomes a black box.
 
-   </details>
+    </details>
 
 6. **The Redis behind your global limiter is down. What does a tenant
    already over its limit get, what changes the answer, and what is the
    cost of the other choice?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With `failClosed: false`, the default, the gateway lets the request
-   through. A tenant over its limit gets a `200`: in lab step 13 of
-   [step 8](#8-local-against-global-rate-limiting-run-on-envoy-gateway),
-   acme-books got `200=40` while it was over its limit. What changes the
-   answer is `failClosed: true`. Then every request gets a `500`. Lab step 14
-   shows it for acme-books, which was over its limit. The script's wait loop
-   also needed 20 consecutive `500`s from 20 tenants it had not used, which
-   covers tenants far under their limit, but the transcript does not print
-   that loop. The
-   cost of the other choice: fail open does not enforce quotas during the
-   outage, and fail closed makes a Redis outage an outage of the whole edge
-   for every tenant. Choose by what the limit protects, and make Redis
-   highly available if you choose closed.
+    With `failClosed: false`, the default, the gateway lets the request
+    through. A tenant over its limit gets a `200`: in lab step 13 of
+    [step 8](#8-local-against-global-rate-limiting-run-on-envoy-gateway),
+    acme-books got `200=40` while it was over its limit. What changes the
+    answer is `failClosed: true`. Then every request gets a `500`. Lab step 14
+    shows it for acme-books, which was over its limit. The script's wait loop
+    also needed 20 consecutive `500`s from 20 tenants it had not used, which
+    covers tenants far under their limit, but the transcript does not print
+    that loop. The
+    cost of the other choice: fail open does not enforce quotas during the
+    outage, and fail closed makes a Redis outage an outage of the whole edge
+    for every tenant. Choose by what the limit protects, and make Redis
+    highly available if you choose closed.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -993,58 +993,58 @@ metadata:
 
 1. **Trivy honoured the entry in Part 1 with a date 180 days out, and reported
    the finding with a date 30 days back. What decides which result you see?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The scan date. The two entries differ only in `expired_at`. Trivy compares
-   that date with the day the scan runs, so the entry dated 30 days back no
-   longer suppresses the finding. Renewal is an edit to the file with a new
-   date.
+    The scan date. The two entries differ only in `expired_at`. Trivy compares
+    that date with the day the scan runs, so the entry dated 30 days back no
+    longer suppresses the finding. Renewal is an edit to the file with a new
+    date.
 
-   </details>
+    </details>
 
 2. **Why does the admission rule measure the window from `creationTimestamp`
    instead of from the current time? What does that leave unchecked?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   This Kubernetes version's CEL has no clock. The server refused the
-   expression that named `now`. The creation timestamp is available during
-   validation, so the window is measured from it. It leaves unchecked whether
-   an expiry has already passed. Only a scheduled check, or a scanner that
-   reads the date, can catch that.
+    This Kubernetes version's CEL has no clock. The server refused the
+    expression that named `now`. The creation timestamp is available during
+    validation, so the window is measured from it. It leaves unchecked whether
+    an expiry has already passed. Only a scheduled check, or a scanner that
+    reads the date, can catch that.
 
-   </details>
+    </details>
 
 3. **A teammate says the admission rule proves the exception is still valid
    today. What do you say?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It proves the record was well formed when it was created: a reason is
-   present and the expiry is within the allowed window. Validity today needs a
-   clock check. This is the security question the registry exists to keep
-   open.
+    It proves the record was well formed when it was created: a reason is
+    present and the expiry is within the allowed window. Validity today needs a
+    clock check. This is the security question the registry exists to keep
+    open.
 
-   </details>
+    </details>
 
 4. **A row in the CIS table is marked "(Manual)". What does that mean for the
    platform?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   kube-bench does not check the row automatically, so a clean kube-bench run
-   says nothing about it. The platform must evidence the control another way,
-   through admission, a gate, or a dated review.
+    kube-bench does not check the row automatically, so a clean kube-bench run
+    says nothing about it. The platform must evidence the control another way,
+    through admission, a gate, or a dated review.
 
-   </details>
+    </details>
 
 5. **`grype.yaml` has no expiry date of its own. Why is that acceptable, and
    what must change together?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Grype's ignore rules have no date field. The file's header ties the entry
-   to the Trivy entry for the same finding, so Trivy's `expired_at` brings the
-   gate back on the same day. Delete both entries together, or the gate keeps
-   passing on one scanner and failing on the other.
+    Grype's ignore rules have no date field. The file's header ties the entry
+    to the Trivy entry for the same finding, so Trivy's `expired_at` brings the
+    gate back on the same day. Delete both entries together, or the gate keeps
+    passing on one scanner and failing on the other.
 
-   </details>
+    </details>
 
 ## Further reading
 

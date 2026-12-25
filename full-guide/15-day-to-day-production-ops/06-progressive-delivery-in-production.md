@@ -812,40 +812,40 @@ The production-canary checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does the chapter say "a successful canary is not a successful release"?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A canary proves the new code didn't break the 10-50% of traffic measured during analysis windows of 5-15 minutes each. It does not prove the new code handles a Black Friday spike, an enterprise customer's midnight batch job, a cohort the canary didn't sample, or a feature flag not yet flipped. Canary is necessary but not sufficient. The discipline: pair every canary with a **post-release 24h SLO watch window**: the on-call watches the same dashboards the canary's AnalysisTemplate queried; any regression triggers a rollback PR.
+    A canary proves the new code didn't break the 10-50% of traffic measured during analysis windows of 5-15 minutes each. It does not prove the new code handles a Black Friday spike, an enterprise customer's midnight batch job, a cohort the canary didn't sample, or a feature flag not yet flipped. Canary is necessary but not sufficient. The discipline: pair every canary with a **post-release 24h SLO watch window**: the on-call watches the same dashboards the canary's AnalysisTemplate queried; any regression triggers a rollback PR.
 
-   </details>
+    </details>
 
 2. **A team's canary completes successfully, ships 100% of traffic, and immediately gets a P1 from their largest enterprise customer whose nightly batch job times out. Walk through why the canary missed it and what the chapter recommends.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The canary sampled 10% of *random* requests; the enterprise customer's batch job is a small fraction of total volume but a huge fraction of the customer's contract value. Random sampling misses cohort-specific regressions when the cohort is small but high-stakes. The chapter's defence: **canary by cohort, not just by percentage**. Use Istio VirtualService to keep the enterprise cohort *always on stable* during canaries, route only internal/test traffic to the canary, validate against the enterprise cohort separately in staging with a replay of their request shape, then enable cohort exposure as a manual gate after stable's metrics are clean. "10% random + enterprise excluded" is the discipline that saves accounts.
+    The canary sampled 10% of *random* requests; the enterprise customer's batch job is a small fraction of total volume but a huge fraction of the customer's contract value. Random sampling misses cohort-specific regressions when the cohort is small but high-stakes. The chapter's defence: **canary by cohort, not just by percentage**. Use Istio VirtualService to keep the enterprise cohort *always on stable* during canaries, route only internal/test traffic to the canary, validate against the enterprise cohort separately in staging with a replay of their request shape, then enable cohort exposure as a manual gate after stable's metrics are clean. "10% random + enterprise excluded" is the discipline that saves accounts.
 
-   </details>
+    </details>
 
 3. **For a release whose old and new versions cannot serve writes at the same time, why does the chapter use blue-green rather than a canary?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A canary shifts a *slice* of traffic to vN+1 while vN serves the rest, so both versions write to the same tables during the bake. If the new version writes data the old one cannot read, the split is undefined and hard to unwind. Blue-green flips the active Service from one ReplicaSet to the other in one step, so one version holds the write path at a time. The trade-off is capacity for both versions during the bake, and a flip back is a clean rollback only until the new version has written data the old one cannot read. For the database itself, a CloudNativePG minor-version bump is a rolling update, and promoting a replica cluster is one-way (Hands-on step 5).
+    A canary shifts a *slice* of traffic to vN+1 while vN serves the rest, so both versions write to the same tables during the bake. If the new version writes data the old one cannot read, the split is undefined and hard to unwind. Blue-green flips the active Service from one ReplicaSet to the other in one step, so one version holds the write path at a time. The trade-off is capacity for both versions during the bake, and a flip back is a clean rollback only until the new version has written data the old one cannot read. For the database itself, a CloudNativePG minor-version bump is a rolling update, and promoting a replica cluster is one-way (Hands-on step 5).
 
-   </details>
+    </details>
 
 4. **Hands-on extension: apply a Rollout whose AnalysisTemplate query has a typo, such as `success_rate` instead of the `sum(rate(...))` form. Deploy a new image.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The query returns no data. The `len(result) > 0` guard turns the empty result into a failed measurement, so after more than `failureLimit` failed measurements the run fails and the
-   rollout aborts, even though the new code is fine. The chapter's discipline: **pre-merge CI verifies the Rollout spec compiles and references live AnalysisTemplates** with sanity-checked queries. A canary that auto-aborts because of a typo is a worse failure mode than a canary that ships broken code, because the team starts ignoring the auto-aborts.
+    The query returns no data. The `len(result) > 0` guard turns the empty result into a failed measurement, so after more than `failureLimit` failed measurements the run fails and the
+    rollout aborts, even though the new code is fine. The chapter's discipline: **pre-merge CI verifies the Rollout spec compiles and references live AnalysisTemplates** with sanity-checked queries. A canary that auto-aborts because of a typo is a worse failure mode than a canary that ships broken code, because the team starts ignoring the auto-aborts.
 
-   </details>
+    </details>
 
 5. **Who should be able to promote a paused canary, and what does RBAC on the Rollout not protect?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The release group, through a Role that binds `patch` on `rollouts` and `rollouts/status` (Hands-on step 6), and nobody else. Promote clears `spec.paused` and writes status, so it needs both resources. RBAC grants a verb on a whole object, not on a field: `patch` on the Rollout also allows a change to `spec.template`, which holds the image. Argo CD's self-heal reverts such a change when it is on, and the Git history is the record that matters. So the Role keeps `create`, `update` and `delete` off the Rollout and leaves the spec to pull requests.
+    The release group, through a Role that binds `patch` on `rollouts` and `rollouts/status` (Hands-on step 6), and nobody else. Promote clears `spec.paused` and writes status, so it needs both resources. RBAC grants a verb on a whole object, not on a field: `patch` on the Rollout also allows a change to `spec.template`, which holds the image. Argo CD's self-heal reverts such a change when it is on, and the Git history is the record that matters. So the Role keeps `create`, `update` and `delete` off the Rollout and leaves the spec to pull requests.
 
-   </details>
+    </details>
 
 ## Further reading
 

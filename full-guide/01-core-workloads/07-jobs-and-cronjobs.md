@@ -1333,78 +1333,78 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is `restartPolicy: Always` invalid for a Job, and what is the practical difference between `OnFailure` and `Never`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `Always` means "this should run forever", which contradicts the Job's run-to-completion semantics. With `OnFailure`, the kubelet restarts the same container in place on failure, which keeps the Pod identity. With `Never`, a failed Pod stays Failed and the Job controller creates a new Pod, so each attempt keeps its own logs. Both honor `backoffLimit`. The choice is between in-place restart and a fresh Pod (see the Mental model and the Job fields table).
+    `Always` means "this should run forever", which contradicts the Job's run-to-completion semantics. With `OnFailure`, the kubelet restarts the same container in place on failure, which keeps the Pod identity. With `Never`, a failed Pod stays Failed and the Job controller creates a new Pod, so each attempt keeps its own logs. Both honor `backoffLimit`. The choice is between in-place restart and a fresh Pod (see the Mental model and the Job fields table).
 
-   </details>
+    </details>
 
 2. **A teammate puts the schema migration in an `initContainer` on the catalog Deployment, so it runs before the app starts. What is wrong with that, and what is the right pattern?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The init container runs on every Pod start, on every replica, and on every restart. N replicas race the same migration, and every rollout runs it again. The right pattern is a Job that runs once and is ordered before the rollout, or a Helm pre-install or pre-upgrade hook. The pipeline holds the Deployment until the Job succeeds. A rolling update between two schema versions also needs an expand-then-contract change to be safe (see How it works under the hood).
+    The init container runs on every Pod start, on every replica, and on every restart. N replicas race the same migration, and every rollout runs it again. The right pattern is a Job that runs once and is ordered before the rollout, or a Helm pre-install or pre-upgrade hook. The pipeline holds the Deployment until the Job succeeds. A rolling update between two schema versions also needs an expand-then-contract change to be safe (see How it works under the hood).
 
-   </details>
+    </details>
 
 3. **A CronJob has `schedule: "*/5 * * * *"` and `concurrencyPolicy: Forbid`. A run starts at 12:00 and takes 8 minutes. What happens at 12:05 and 12:10?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   At 12:05 the previous Job is still running, so `Forbid` skips that run and
-   creates no Job. The tick is not recorded as scheduled, though. At 12:08 the
-   12:00 Job completes, and with no deadline set the controller starts a Job for
-   the 12:05 tick then. If that Job is still running at 12:10, the 12:10 tick is
-   skipped too. Use `Allow` if you want overlap, and `Replace` if the new run
-   should stop the old one. A tight schedule with a long job needs this choice
-   made on purpose (see the CronJob fields table).
+    At 12:05 the previous Job is still running, so `Forbid` skips that run and
+    creates no Job. The tick is not recorded as scheduled, though. At 12:08 the
+    12:00 Job completes, and with no deadline set the controller starts a Job for
+    the 12:05 tick then. If that Job is still running at 12:10, the 12:10 tick is
+    skipped too. Use `Allow` if you want overlap, and `Replace` if the new run
+    should stop the old one. A tight schedule with a long job needs this choice
+    made on purpose (see the CronJob fields table).
 
-   </details>
+    </details>
 
 4. **The cleanup controller is down from 02:00 to 04:00. The schedule is `0 3 * * *` and `startingDeadlineSeconds: 300`. What happens when the controller recovers, and why is that the right design?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   At 04:00 the controller checks whether the 03:00 tick is still within 300
-   seconds of its scheduled time. It is 60 minutes late, so that run is skipped
-   and no Job starts for it. The next run is the following 03:00. Without
-   `startingDeadlineSeconds`, the controller would start one Job for the 03:00
-   tick at 04:00, an hour late. The deadline exists to skip that run (see
-   How it works under the hood).
+    At 04:00 the controller checks whether the 03:00 tick is still within 300
+    seconds of its scheduled time. It is 60 minutes late, so that run is skipped
+    and no Job starts for it. The next run is the following 03:00. Without
+    `startingDeadlineSeconds`, the controller would start one Job for the 03:00
+    tick at 04:00, an hour late. The deadline exists to skip that run (see
+    How it works under the hood).
 
-   </details>
+    </details>
 
 5. **Hands-on extension: apply the `db-migrate` Job again while it still exists, and again after the TTL has deleted it. What happens each time, and what does that teach about re-runs?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   While the Job exists, the apply reports no change. The Job's Pod template cannot change in place, so Kubernetes keeps the finished Job and does not run it again. After the TTL has deleted it, the same apply creates a new Job with the same name, and the migration runs again. That is safe only because of `CREATE TABLE IF NOT EXISTS`. A pipeline that migrates on every release should give each run a unique name, as Helm hooks do, instead of relying on the TTL timing (see step 2 and step 4).
+    While the Job exists, the apply reports no change. The Job's Pod template cannot change in place, so Kubernetes keeps the finished Job and does not run it again. After the TTL has deleted it, the same apply creates a new Job with the same name, and the migration runs again. That is safe only because of `CREATE TABLE IF NOT EXISTS`. A pipeline that migrates on every release should give each run a unique name, as Helm hooks do, instead of relying on the TTL timing (see step 2 and step 4).
 
-   </details>
+    </details>
 
 6. **A teammate says: "`migrate-sa` has no RoleBinding, so the cleanup CronJob cannot delete any rows." What is wrong with that?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   RBAC decides which API calls the ServiceAccount may make. The cleanup deletes rows through the database login in `db-credentials`, and that login is the superuser the official image creates from `POSTGRES_USER`. Postgres does not ask Kubernetes RBAC what it may do. The row deletion is allowed by the database, not by the ServiceAccount. Narrowing it takes a database role with only the grants the cleanup needs, such as `DELETE` on `orders`. This chapter does not build that role.
+    RBAC decides which API calls the ServiceAccount may make. The cleanup deletes rows through the database login in `db-credentials`, and that login is the superuser the official image creates from `POSTGRES_USER`. Postgres does not ask Kubernetes RBAC what it may do. The row deletion is allowed by the database, not by the ServiceAccount. Narrowing it takes a database role with only the grants the cleanup needs, such as `DELETE` on `orders`. This chapter does not build that role.
 
-   </details>
+    </details>
 
 7. **A Job has `backoffLimit: 0` and an `Ignore` rule on `DisruptionTarget`. A node drain evicts its Pod. What does the Job status show? What changes if the Pod is OOM-killed instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The eviction sets a `DisruptionTarget` condition with the reason `EvictionByEvictionAPI`. The `Ignore` rule keeps that Pod out of the `backoffLimit` count, so the Job creates a replacement and completes. In step 4d the status showed `succeeded: 1`, no `failed` field, and `Complete/CompletionsReached`. An OOM kill is a container failure, not a disruption, so it should set no `DisruptionTarget` condition and the rule should not match. The failure would then count, and with `backoffLimit: 0` the Job would fail at once. Step 4d did not run an OOM case, so this half rests on the Pod disruption docs, not on the lab.
+    The eviction sets a `DisruptionTarget` condition with the reason `EvictionByEvictionAPI`. The `Ignore` rule keeps that Pod out of the `backoffLimit` count, so the Job creates a replacement and completes. In step 4d the status showed `succeeded: 1`, no `failed` field, and `Complete/CompletionsReached`. An OOM kill is a container failure, not a disruption, so it should set no `DisruptionTarget` condition and the rule should not match. The failure would then count, and with `backoffLimit: 0` the Job would fail at once. Step 4d did not run an OOM case, so this half rests on the Pod disruption docs, not on the lab.
 
-   </details>
+    </details>
 
 8. **An Indexed Job has `completions: 6`, `backoffLimitPerIndex: 1` and `maxFailedIndexes: 3`. Indexes 1 and 3 always exit 1, and no rule matches. How many failed Pods are there, which indexes are listed, and what is the reason?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Each failing index gets one retry, so each produces two failed Pods, four in all. In step 4e index 1 produced two. `failedIndexes` lists `1,3`. Two failed indexes do not exceed `maxFailedIndexes: 3`, so the Job ends `Failed` with the reason `FailedIndexes` once the other indexes finish. A fourth failed index would exceed the limit and end the Job with `MaxFailedIndexesExceeded` (see step 4f).
+    Each failing index gets one retry, so each produces two failed Pods, four in all. In step 4e index 1 produced two. `failedIndexes` lists `1,3`. Two failed indexes do not exceed `maxFailedIndexes: 3`, so the Job ends `Failed` with the reason `FailedIndexes` once the other indexes finish. A fourth failed index would exceed the limit and end the Job with `MaxFailedIndexesExceeded` (see step 4f).
 
-   </details>
+    </details>
 
 9. **Why does a Job with a `podFailurePolicy` accept only `podReplacementPolicy: Failed`? What does the Job do while the old Pod sits in its grace period?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The API defaults `podReplacementPolicy` to `Failed` for such a Job and accepts no other value. It refused `TerminatingOrFailed` in step 4i with `supported values: "Failed"`. With `Failed`, the Job creates a replacement only once the old Pod has failed. While the old Pod sits in its grace period, the Job reports it under `terminating` and creates no replacement. The `repl-failed` Job in step 4h set `podReplacementPolicy: Failed` explicitly and had no `podFailurePolicy`, so its timings show the `Failed` policy, not a `podFailurePolicy` Job. It showed `terminating: 1` and no `active` Pod at the 7 and 14 second samples, and it never had more than one Pod.
+    The API defaults `podReplacementPolicy` to `Failed` for such a Job and accepts no other value. It refused `TerminatingOrFailed` in step 4i with `supported values: "Failed"`. With `Failed`, the Job creates a replacement only once the old Pod has failed. While the old Pod sits in its grace period, the Job reports it under `terminating` and creates no replacement. The `repl-failed` Job in step 4h set `podReplacementPolicy: Failed` explicitly and had no `podFailurePolicy`, so its timings show the `Failed` policy, not a `podFailurePolicy` Job. It showed `terminating: 1` and no `active` Pod at the 7 and 14 second samples, and it never had more than one Pod.
 
-   </details>
+    </details>
 
 10. **Hands-on extension: in the step 4g script, change the `case` so that indexes 0, 1 and 4 exit 0 (`0|1|4) exit 0;;`), and replace `succeededCount: 2` with `succeededIndexes: "4"`. Before you apply it, predict which Pods survive.**
     <details><summary>What you should see</summary>

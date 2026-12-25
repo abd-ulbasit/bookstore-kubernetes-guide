@@ -1086,58 +1086,58 @@ Incident-response checklist (the lifecycle is healthy when all six are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **The chapter says mitigation is not the same as fix. Why does conflating them hurt incident response?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Mitigation stops the bleeding (rollback, scale-up, patch: minutes to seconds). Fix addresses the root cause (write tests, refactor, redesign: hours to days). A team that conflates them either (a) ships rushed root-cause fixes during the incident under time pressure, introducing new bugs and lengthening the incident; or (b) stays in incident-response mode longer than necessary trying to "really fix it" while customers continue to be affected. The discipline: Phase 3 (Resolve) is mitigation only; Phase 4 (Learn) produces action items that schedule the fix at human pace. Mitigation buys time to write a postmortem at human pace.
+    Mitigation stops the bleeding (rollback, scale-up, patch: minutes to seconds). Fix addresses the root cause (write tests, refactor, redesign: hours to days). A team that conflates them either (a) ships rushed root-cause fixes during the incident under time pressure, introducing new bugs and lengthening the incident; or (b) stays in incident-response mode longer than necessary trying to "really fix it" while customers continue to be affected. The discipline: Phase 3 (Resolve) is mitigation only; Phase 4 (Learn) produces action items that schedule the fix at human pace. Mitigation buys time to write a postmortem at human pace.
 
-   </details>
+    </details>
 
 2. **A team's postmortems consistently land 5 days after the chapter's 5-business-day deadline. The IC says "we got busy." What's the chapter's stance and what's the mechanism for fixing it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   "Postmortem 5 days late" is one of the chapter's three production traps. The mechanism is a `postmortem_overdue` alert, routed as P3 and tracked by the platform lead, which turns the deadline from an aspiration into a visible miss. The deeper problem is cultural: postmortems are most valuable in the first 48 hours when the incident details are fresh; a week later, half the timeline is guessed and the action items are vague. The chapter's discipline: the IC starts the postmortem doc *during* the incident (timeline scribed live), so the draft exists before the incident ends. "Got busy" is the symptom; the prevention is making the postmortem a load-bearing part of the incident itself, not a separate-week task.
+    "Postmortem 5 days late" is one of the chapter's three production traps. The mechanism is a `postmortem_overdue` alert, routed as P3 and tracked by the platform lead, which turns the deadline from an aspiration into a visible miss. The deeper problem is cultural: postmortems are most valuable in the first 48 hours when the incident details are fresh; a week later, half the timeline is guessed and the action items are vague. The chapter's discipline: the IC starts the postmortem doc *during* the incident (timeline scribed live), so the draft exists before the incident ends. "Got busy" is the symptom; the prevention is making the postmortem a load-bearing part of the incident itself, not a separate-week task.
 
-   </details>
+    </details>
 
 3. **A platform engineer just finished a P0 on-call rotation; he was paged 12 times in one week, had two postmortems overdue, and Slack messages him daily on his off-week asking incident questions. What patterns does the chapter say address this and what's the team-level mistake?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The chapter calls this "on-call burnout": the canonical Day-2-ops failure. Symptoms: page volume per shift, postmortem backlog, off-shift Slack pressure. The patterns: (1) every page must be **actionable** with a `runbook_url` (CI-lint enforced); un-actionable pages are noise that compounds burnout; (2) reduce page volume by closing action items from prior postmortems (the >80% closure rate target); (3) split rotations: weekly primary + secondary + escalation lead; (4) explicit off-shift discipline: questions about prior incidents go to the channel, not to the off-rotation engineer's DMs. The team-level mistake is treating high-page-volume as the on-call's individual failure ("you should learn the system better") rather than a systemic signal (the alerts are too noisy; the action items aren't being shipped). Fix the system; don't burn the engineer.
+    The chapter calls this "on-call burnout": the canonical Day-2-ops failure. Symptoms: page volume per shift, postmortem backlog, off-shift Slack pressure. The patterns: (1) every page must be **actionable** with a `runbook_url` (CI-lint enforced); un-actionable pages are noise that compounds burnout; (2) reduce page volume by closing action items from prior postmortems (the >80% closure rate target); (3) split rotations: weekly primary + secondary + escalation lead; (4) explicit off-shift discipline: questions about prior incidents go to the channel, not to the off-rotation engineer's DMs. The team-level mistake is treating high-page-volume as the on-call's individual failure ("you should learn the system better") rather than a systemic signal (the alerts are too noisy; the action items aren't being shipped). Fix the system; don't burn the engineer.
 
-   </details>
+    </details>
 
 4. **An alert fires at 03:14 with no `runbook_url` annotation. The on-call has 5 minutes to triage. What does the chapter say should happen, both to this incident and to the alert definition?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   For *this* incident: the on-call has to do the runbook walk from scratch: dashboard URL (also mandatory), then guess based on the alert name. This is the worst-case triage shape; expected time-to-mitigation is longer than with a runbook, and this chapter
-does not put a number on the difference. For the *alert definition*: the chapter's discipline is a CI lint that fails any PR adding a `PrometheusRule` without both `runbook_url` and `dashboard_url` annotations. The example repo does not ship that lint yet, so a team adds it. The post-incident action item ships the missing runbook before the next quarter. The general principle: an un-actionable page is a noise contribution to burnout, and most "noisy" alert systems are noisy because too many alerts lack the metadata to triage.
+    For *this* incident: the on-call has to do the runbook walk from scratch: dashboard URL (also mandatory), then guess based on the alert name. This is the worst-case triage shape; expected time-to-mitigation is longer than with a runbook, and this chapter
+    does not put a number on the difference. For the *alert definition*: the chapter's discipline is a CI lint that fails any PR adding a `PrometheusRule` without both `runbook_url` and `dashboard_url` annotations. The example repo does not ship that lint yet, so a team adds it. The post-incident action item ships the missing runbook before the next quarter. The general principle: an un-actionable page is a noise contribution to burnout, and most "noisy" alert systems are noisy because too many alerts lack the metadata to triage.
 
-   </details>
+    </details>
 
 5. **Hands-on extension: write a synthetic P1 incident in a test cluster (a deliberately-broken deploy), trigger the page, walk the four phases, and write the postmortem in the first 24 hours.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Phase 1 (Detect): the PrometheusRule fires, Alertmanager routes it to the test PagerDuty service, the test phone rings. Phase 2 (Triage): on-call acks, decides P1, types `IC: <name>` in the incident channel, opens the runbook from the page's `runbook_url`. Phase 3 (Resolve): the runbook says "check Argo Rollouts status; abort canary if recent deploy": execute, customer-visible impact ends. Phase 4 (Learn): IC drafts the postmortem during the incident; within 24h the doc has summary + timeline + 5 Whys + action items + lessons. The drill exposes runbook gaps: every "what does this metric mean?" moment is a runbook revision. The lesson: the lifecycle is mechanical when drilled; it's chaotic when invented mid-incident.
+    Phase 1 (Detect): the PrometheusRule fires, Alertmanager routes it to the test PagerDuty service, the test phone rings. Phase 2 (Triage): on-call acks, decides P1, types `IC: <name>` in the incident channel, opens the runbook from the page's `runbook_url`. Phase 3 (Resolve): the runbook says "check Argo Rollouts status; abort canary if recent deploy": execute, customer-visible impact ends. Phase 4 (Learn): IC drafts the postmortem during the incident; within 24h the doc has summary + timeline + 5 Whys + action items + lessons. The drill exposes runbook gaps: every "what does this metric mean?" moment is a runbook revision. The lesson: the lifecycle is mechanical when drilled; it's chaotic when invented mid-incident.
 
-   </details>
+    </details>
 
 6. **Security dimension: a pod shows an unexpected shell at 02:10, and the
    on-call deletes it "to stop the bleeding." What is lost, and what should
    have happened first?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Deleting the pod removes its running state and its container filesystem.
-   The process list, open connections and files the attacker touched go with
-   it, and so do the logs of the current container. The Deployment's
-   replacement can come up from the same image, which may be the problem.
-   Section 7 orders the response differently: isolate while the pod still
-   runs (remove its `app` label and apply the deny-all policy), capture what
-   kubectl can read, roll the Deployment back to a known-good digest through
-   Git, rotate what the pod could read, then delete. For a
-   security signal, the first mitigation is to cut the pod off from the
-   network and its API rights, not to remove it.
+    Deleting the pod removes its running state and its container filesystem.
+    The process list, open connections and files the attacker touched go with
+    it, and so do the logs of the current container. The Deployment's
+    replacement can come up from the same image, which may be the problem.
+    Section 7 orders the response differently: isolate while the pod still
+    runs (remove its `app` label and apply the deny-all policy), capture what
+    kubectl can read, roll the Deployment back to a known-good digest through
+    Git, rotate what the pod could read, then delete. For a
+    security signal, the first mitigation is to cut the pod off from the
+    network and its API rights, not to remove it.
 
-   </details>
+    </details>
 
 ## Further reading
 

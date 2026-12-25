@@ -2998,84 +2998,84 @@ Checklist before a secret-delivery change ships:
 
 1. **A recipient is removed from a SOPS file. What can they still read, and
    what do you do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Every copy committed while they were a recipient. In Step 11 the removed
-   key still decrypted the committed copy, and in Step 10 the new file refused
-   it. Removal drops one wrapped copy of the data key and leaves the data key
-   unchanged, so the password line did not change in Step 11b. Run `sops
-   updatekeys`, then `sops rotate -i`, which changes every encrypted value.
-   Then rotate the secret at its source, because the old value is known.
+    Every copy committed while they were a recipient. In Step 11 the removed
+    key still decrypted the committed copy, and in Step 10 the new file refused
+    it. Removal drops one wrapped copy of the data key and leaves the data key
+    unchanged, so the password line did not change in Step 11b. Run `sops
+    updatekeys`, then `sops rotate -i`, which changes every encrypted value.
+    Then rotate the secret at its source, because the old value is known.
 
-   </details>
+    </details>
 
 2. **A SealedSecret does not unseal after a rebuild. Why, and how is that
    prevented?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The rebuilt cluster has a new controller with a new key, and the
-   SealedSecret was sealed to the old public key (Step 18). A backup of the key
-   Secret, taken before the loss, prevents it. Restoring it and restarting the
-   controller unsealed the same SealedSecret in Step 19.
+    The rebuilt cluster has a new controller with a new key, and the
+    SealedSecret was sealed to the old public key (Step 18). A backup of the key
+    Secret, taken before the loss, prevents it. Restoring it and restarting the
+    controller unsealed the same SealedSecret in Step 19.
 
-   </details>
+    </details>
 
 3. **Which patterns leave a Secret in etcd, and which can avoid it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   SOPS, the Secret that the Sealed Secrets controller makes, and the ESO
-   Secret each left one in Step 30. The SealedSecret object itself holds only
-   ciphertext. CSI in its file-only form left none. CSI with `secretObjects`
-   left one while a Pod mounted it. The price of the file-only form is a
-   privileged driver namespace. Apply server-side so the last-applied
-   annotation holds no second copy.
+    SOPS, the Secret that the Sealed Secrets controller makes, and the ESO
+    Secret each left one in Step 30. The SealedSecret object itself holds only
+    ciphertext. CSI in its file-only form left none. CSI with `secretObjects`
+    left one while a Pod mounted it. The price of the file-only form is a
+    privileged driver namespace. Apply server-side so the last-applied
+    annotation holds no second copy.
 
-   </details>
+    </details>
 
 4. **A CSI-synced Secret vanishes when the Deployment that mounts it is
    removed. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The driver creates the Secret only while a Pod mounts the volume, and it
-   deletes it when the last such Pod goes (Step 31). A CSI-synced Secret is not
-   a durable copy. Use ESO or Sealed Secrets when the Secret has to outlive
-   its consumers.
+    The driver creates the Secret only while a Pod mounts the volume, and it
+    deletes it when the last such Pod goes (Step 31). A CSI-synced Secret is not
+    a durable copy. Use ESO or Sealed Secrets when the Secret has to outlive
+    its consumers.
 
-   </details>
+    </details>
 
 5. **What do a rewrap-only token and `min_decryption_version` do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The rewrap-only token moves ciphertext to the latest key version, and
-   Vault refused it on decrypt with a 403 (Steps 35 and 36).
-   `min_decryption_version` set to 2 retires version 1. Afterwards the old
-   ciphertext is refused and a rewrapped copy still decrypts (Steps 37 and 38).
-   Retire a version only after every stored ciphertext has been rewrapped.
+    The rewrap-only token moves ciphertext to the latest key version, and
+    Vault refused it on decrypt with a 403 (Steps 35 and 36).
+    `min_decryption_version` set to 2 retires version 1. Afterwards the old
+    ciphertext is refused and a rewrapped copy still decrypts (Steps 37 and 38).
+    Retire a version only after every stored ciphertext has been rewrapped.
 
-   </details>
+    </details>
 
 6. **(Security) A Vault JWT role is bound only to the repository. What does a
    job on a feature branch get, and what do you add?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It gets the role's policies, because nothing in the role checks the branch
-   or the workflow. Add `bound_claims` for `ref` and `job_workflow_ref`. The
-   lab's role binds both, and its feature-branch token was refused in Step 42.
-   Keep the audience bound (Step 43) and the TTL short.
+    It gets the role's policies, because nothing in the role checks the branch
+    or the workflow. Add `bound_claims` for `ref` and `job_workflow_ref`. The
+    lab's role binds both, and its feature-branch token was refused in Step 42.
+    Keep the audience bound (Step 43) and the TTL short.
 
-   </details>
+    </details>
 
 7. **OpenBao versus Vault: what differs, and what does the migration guide say
    about versions?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The licences differ. Vault moved to the Business Source License in 2023, and
-   OpenBao is MPL-2.0. The migration guide tested Vault 1.14.1 OSS with OpenBao
-   2.2.0 and calls newer Vault versions untested and unsupported. The token
-   prefixes differ too (Step 48). Test your migration against the versions you
-   run.
+    The licences differ. Vault moved to the Business Source License in 2023, and
+    OpenBao is MPL-2.0. The migration guide tested Vault 1.14.1 OSS with OpenBao
+    2.2.0 and calls newer Vault versions untested and unsupported. The token
+    prefixes differ too (Step 48). Test your migration against the versions you
+    run.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -1612,86 +1612,86 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **In one sentence each, distinguish Cluster Autoscaler from Karpenter.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Cluster Autoscaler scales pre-defined ASGs up or down based on unschedulable Pods and node utilization; it picks from the node shapes you declared. Karpenter dynamically provisions just-in-time, right-sized nodes by reading the requirements of unschedulable Pods (CPU, memory, GPU, arch, capacity-type) and choosing an instance type that fits from the ones its requirements allow, then consolidates underutilized nodes. CA is "bounded by your ASG choices"; Karpenter is "bounded by your NodePool requirements."
+    Cluster Autoscaler scales pre-defined ASGs up or down based on unschedulable Pods and node utilization; it picks from the node shapes you declared. Karpenter dynamically provisions just-in-time, right-sized nodes by reading the requirements of unschedulable Pods (CPU, memory, GPU, arch, capacity-type) and choosing an instance type that fits from the ones its requirements allow, then consolidates underutilized nodes. CA is "bounded by your ASG choices"; Karpenter is "bounded by your NodePool requirements."
 
-   </details>
+    </details>
 
 2. **AWS reclaims a spot node that holds one of the three `catalog` Pods, and the catalog PDB is `minAvailable: 2` (from `84-pdb.yaml`). Does the PDB stop the reclaim? What keeps the catalog up, and what would a 2-second SIGTERM handler change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. A PDB bounds voluntary disruption, and it does not stop a node that is being terminated. A NodePool's `terminationGracePeriod` bypasses blocked PDBs, and Karpenter deletes the Pods before that period ends, even Pods a PDB would block. What keeps the catalog up is spread across nodes (one reclaim should take at most one of the three replicas), the `preStop` and graceful shutdown that let in-flight requests finish inside AWS's 2-minute notice, and clients that retry. With a 2-second handler that ignores the grace period, in-flight requests are cut off mid-flight. The fix is a handler that uses the window, not a stricter PDB.
+    No. A PDB bounds voluntary disruption, and it does not stop a node that is being terminated. A NodePool's `terminationGracePeriod` bypasses blocked PDBs, and Karpenter deletes the Pods before that period ends, even Pods a PDB would block. What keeps the catalog up is spread across nodes (one reclaim should take at most one of the three replicas), the `preStop` and graceful shutdown that let in-flight requests finish inside AWS's 2-minute notice, and clients that retry. With a 2-second handler that ignores the grace period, in-flight requests are cut off mid-flight. The fix is a handler that uses the window, not a stricter PDB.
 
-   </details>
+    </details>
 
 3. **You're spending $14,000/month on GPU nodes that show ~12% utilization. Walk through the cost-attack order before touching commitments (RIs/SP).**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   First, right-size requests: VPA-recommend the actual GPU memory and CPU each workload uses, drop oversized requests. Second, enable MIG or time-slicing where workloads are GPU-fractional. Third, move dev/notebook GPU work to spot with checkpointing. Fourth, scale-to-zero serving when idle (KServe Knative, see [Part 12 ch.06](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md)). Fifth, consolidation: a NodePool with `consolidationPolicy: WhenEmptyOrUnderutilized` repacks Pods onto fewer nodes. Only *then*, with the utilization curve in hand, commit to Savings Plans for the steady baseline, sized to the part of the curve that never drops. Committing before right-sizing locks in waste.
+    First, right-size requests: VPA-recommend the actual GPU memory and CPU each workload uses, drop oversized requests. Second, enable MIG or time-slicing where workloads are GPU-fractional. Third, move dev/notebook GPU work to spot with checkpointing. Fourth, scale-to-zero serving when idle (KServe Knative, see [Part 12 ch.06](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md)). Fifth, consolidation: a NodePool with `consolidationPolicy: WhenEmptyOrUnderutilized` repacks Pods onto fewer nodes. Only *then*, with the utilization curve in hand, commit to Savings Plans for the steady baseline, sized to the part of the curve that never drops. Committing before right-sizing locks in waste.
 
-   </details>
+    </details>
 
 4. **What is portable across EKS/GKE/AKS, and what is not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Portable: the Kubernetes API itself (Deployments, Services, StatefulSets,
-   PVCs by abstract StorageClass), Helm/Kustomize/GitOps tooling, RBAC,
-   NetworkPolicy resources, Prometheus metrics names, Istio/Linkerd manifests,
-   application code. Not portable: load-balancer Service annotations
-   (ALB/NLB/GCLB/AGIC), CSI driver names (`ebs.csi.aws.com` vs
-   `pd.csi.storage.gke.io`), CNI specifics (VPC CNI vs Calico vs Cilium), cloud
-   IAM bindings (IRSA vs Workload Identity vs Federated Credential), node
-   autoscaler (the Karpenter AWS provider is AWS-only; AKS runs Karpenter's
-   Azure provider, and GKE has its own). The discipline: keep the portable layer
-   in `base/`, isolate non-portable in `overlays/aws/` and `overlays/gcp/`.
+    Portable: the Kubernetes API itself (Deployments, Services, StatefulSets,
+    PVCs by abstract StorageClass), Helm/Kustomize/GitOps tooling, RBAC,
+    NetworkPolicy resources, Prometheus metrics names, Istio/Linkerd manifests,
+    application code. Not portable: load-balancer Service annotations
+    (ALB/NLB/GCLB/AGIC), CSI driver names (`ebs.csi.aws.com` vs
+    `pd.csi.storage.gke.io`), CNI specifics (VPC CNI vs Calico vs Cilium), cloud
+    IAM bindings (IRSA vs Workload Identity vs Federated Credential), node
+    autoscaler (the Karpenter AWS provider is AWS-only; AKS runs Karpenter's
+    Azure provider, and GKE has its own). The discipline: keep the portable layer
+    in `base/`, isolate non-portable in `overlays/aws/` and `overlays/gcp/`.
 
-   </details>
+    </details>
 
 5. **Hands-on, on an EKS cluster with Karpenter installed: write a NodePool that allows `amd64` nodes of 4 to 16 vCPU, on spot or on-demand, with consolidation. Apply it and scale a 10-replica Deployment. Which instance types did Karpenter pick?**
-   <details><summary>What you should see (illustrative, not captured)</summary>
+    <details><summary>What you should see (illustrative, not captured)</summary>
 
-   Bound the vCPU range with the `karpenter.k8s.aws/instance-cpu` label, using the `Gt` and `Lt` operators: a requirement with `Gt` and `values: ["3"]`, and another with `Lt` and `values: ["17"]`. Karpenter then chooses among the types the requirements allow. Which types appear depends on region, price and capacity at the time, so the answer is what `kubectl get nodeclaims` shows on your cluster, not a fixed list. After load drops, consolidation removes nodes that are underused or empty.
+    Bound the vCPU range with the `karpenter.k8s.aws/instance-cpu` label, using the `Gt` and `Lt` operators: a requirement with `Gt` and `values: ["3"]`, and another with `Lt` and `values: ["17"]`. Karpenter then chooses among the types the requirements allow. Which types appear depends on region, price and capacity at the time, so the answer is what `kubectl get nodeclaims` shows on your cluster, not a fixed list. After load drops, consolidation removes nodes that are underused or empty.
 
-   </details>
+    </details>
 
 6. **Security: the node provisioner's IAM role allows `iam:PassRole` on `Resource: "*"`, and a Pod in the Bookstore is compromised. What can the attacker reach, and which settings stop the escalation?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The compromised Pod cannot call AWS on its own. The Bookstore uses IRSA or Pod Identity with no static key, and the hop limit of 1 keeps a pod-network container off the node's metadata endpoint. The dangerous route is the controller's identity. If that identity can pass any role, an attacker who obtains the controller's credentials can launch an instance under a role with more power than the node role, then read that role's credentials from the new instance. Scope `iam:PassRole` to the one node role ARN, and keep the node role minimal. AWS advises against tag conditions on PassRole, because they are not reliable. The two settings in this chapter are that scoped `Resource`, and `httpPutResponseHopLimit: 1` with `httpTokens: required` on the EC2NodeClass.
+    The compromised Pod cannot call AWS on its own. The Bookstore uses IRSA or Pod Identity with no static key, and the hop limit of 1 keeps a pod-network container off the node's metadata endpoint. The dangerous route is the controller's identity. If that identity can pass any role, an attacker who obtains the controller's credentials can launch an instance under a role with more power than the node role, then read that role's credentials from the new instance. Scope `iam:PassRole` to the one node role ARN, and keep the node role minimal. AWS advises against tag conditions on PassRole, because they are not reliable. The two settings in this chapter are that scoped `Resource`, and `httpPutResponseHopLimit: 1` with `httpTokens: required` on the EC2NodeClass.
 
-   </details>
+    </details>
 
 7. **Hands-on: the lab's commitment step (section 5b, step 4h) uses
    `DISCOUNT=0.30`, set at the top of `10-06-focus.sh`. Set it to 0.10 and
    rerun. Which commitment levels still save money?**
-   <details><summary>Show answer (reasoned, not captured)</summary>
+    <details><summary>Show answer (reasoned, not captured)</summary>
 
-   A level saves money when its covered hours fill more than 1 - d of the
-   commitment. With d = 0.10 that threshold is 90%. The `pct_used` column of
-   step 4h does not depend on the discount, because it is only the share of
-   the commitment that the usage fills. Its values are 91.0 at p10, 85.4 at
-   p20, 83.5 at p25, 79.1 at p30, 73.2 at p40, 64.4 at p50 and 44.3 at p75.
-   Only p10 clears 90%, so only p10 still saves money, and only a little. The
-   others lose money. The dollar figures were not captured for DISCOUNT=0.10,
-   so this answer is reasoned and was not run.
+    A level saves money when its covered hours fill more than 1 - d of the
+    commitment. With d = 0.10 that threshold is 90%. The `pct_used` column of
+    step 4h does not depend on the discount, because it is only the share of
+    the commitment that the usage fills. Its values are 91.0 at p10, 85.4 at
+    p20, 83.5 at p25, 79.1 at p30, 73.2 at p40, 64.4 at p50 and 44.3 at p75.
+    Only p10 clears 90%, so only p10 still saves money, and only a little. The
+    others lose money. The dollar figures were not captured for DISCOUNT=0.10,
+    so this answer is reasoned and was not run.
 
-   </details>
+    </details>
 
 8. **A log shows `RequestLimitExceeded` on EC2 calls. Another shows
    `VcpuLimitExceeded`. A third shows an HTTP 429 with `Retry-After`. Which
    one waits, which one needs a quota request, and which one needs backoff?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `VcpuLimitExceeded` needs a quota request. The account has reached its vCPU
-   limit, and waiting does not clear it. The HTTP 429 with `Retry-After` is
-   throttling, and it is the one that waits: the header says how long, so wait
-   that long and retry. `RequestLimitExceeded` is throttling too. The EC2
-   bucket is empty and the call succeeds once it refills, so retry with
-   exponential backoff and jitter. The two throttling errors clear with time.
-   The quota error does not.
+    `VcpuLimitExceeded` needs a quota request. The account has reached its vCPU
+    limit, and waiting does not clear it. The HTTP 429 with `Retry-After` is
+    throttling, and it is the one that waits: the header says how long, so wait
+    that long and retry. `RequestLimitExceeded` is throttling too. The EC2
+    bucket is empty and the call succeeds once it refills, so retry with
+    exponential backoff and jitter. The two throttling errors clear with time.
+    The quota error does not.
 
-   </details>
+    </details>
 
 ## Further reading
 

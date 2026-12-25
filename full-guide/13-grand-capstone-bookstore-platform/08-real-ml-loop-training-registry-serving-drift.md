@@ -666,55 +666,55 @@ Checklist (the ML loop closed when all seven are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What does "drift detection" actually detect, and what does it not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It detects statistical change in the *input distribution* (data drift) or the *prediction distribution* (concept drift / output drift) compared to a reference window: e.g. KS test on numeric features, chi-squared on categorical, MMD/MMD-bootstrap for high-dimensional. It does **not** detect: degraded prediction *quality* (you need ground truth labels for that, which arrive late), business-metric regression (accept rate drop), or model bugs (NaN outputs). Drift is an *early warning* that the world has changed under the model; you still need labels eventually to confirm quality. The trigger pattern: drift detected → run retrain pipeline → eval against held-out labelled set → promote if better.
+    It detects statistical change in the *input distribution* (data drift) or the *prediction distribution* (concept drift / output drift) compared to a reference window: e.g. KS test on numeric features, chi-squared on categorical, MMD/MMD-bootstrap for high-dimensional. It does **not** detect: degraded prediction *quality* (you need ground truth labels for that, which arrive late), business-metric regression (accept rate drop), or model bugs (NaN outputs). Drift is an *early warning* that the world has changed under the model; you still need labels eventually to confirm quality. The trigger pattern: drift detected → run retrain pipeline → eval against held-out labelled set → promote if better.
 
-   </details>
+    </details>
 
 2. **Your recommender's drift detector fires every 4 hours, but the retrain job takes 6 hours. What goes wrong and how do you fix the loop?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   You build a queue of un-acted drift events. Worse, retrains kick off while previous ones are running, GPU contention, MLflow writes collide. Fix: (a) **debounce**: Argo Events Sensor with a deduplication window (e.g. ignore drift events while a retrain is in flight). (b) **prioritize**: drift detector emits severity; minor drift waits, major drift fires immediately. (c) **shorten the retrain**: fewer epochs on the drifted slice (online/incremental learning), or fine-tune from the last production checkpoint instead of training from scratch. (d) **uncouple detection from retrain**: drift dashboard for humans to read, automated retrain only if severity > threshold AND no retrain in last 24h. The loop's *period* and *latency* both matter; design them with the same care as a control system.
+    You build a queue of un-acted drift events. Worse, retrains kick off while previous ones are running, GPU contention, MLflow writes collide. Fix: (a) **debounce**: Argo Events Sensor with a deduplication window (e.g. ignore drift events while a retrain is in flight). (b) **prioritize**: drift detector emits severity; minor drift waits, major drift fires immediately. (c) **shorten the retrain**: fewer epochs on the drifted slice (online/incremental learning), or fine-tune from the last production checkpoint instead of training from scratch. (d) **uncouple detection from retrain**: drift dashboard for humans to read, automated retrain only if severity > threshold AND no retrain in last 24h. The loop's *period* and *latency* both matter; design them with the same care as a control system.
 
-   </details>
+    </details>
 
 3. **You promote a new recommender model v2 to KServe with `canaryTrafficPercent: 5`. Latency p99 jumps from 80ms to 400ms on v2. What do you check and what do you do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Inference latency split** (Prometheus `kserve_request_duration_seconds{model="recommender",revision="v2"}`): is v2's predictor itself slow, or is the transformer/explainer the culprit? (2) **Model size**: v2 may be 3x larger; check `storageUri` and the predictor's memory usage. Cold start with a big model takes longer; first requests are slow. (3) **Hardware mismatch**: v2 needs more memory and is OOM-killed-then-restarted, looking like high latency. (4) **Roll back**: set `canaryTrafficPercent: 0`, traffic returns to v1, file a quality bug. The AnalysisTemplate gate should have caught this; if it didn't, tighten the gate's thresholds. The promotion path is reversible by design.
+    (1) **Inference latency split** (Prometheus `kserve_request_duration_seconds{model="recommender",revision="v2"}`): is v2's predictor itself slow, or is the transformer/explainer the culprit? (2) **Model size**: v2 may be 3x larger; check `storageUri` and the predictor's memory usage. Cold start with a big model takes longer; first requests are slow. (3) **Hardware mismatch**: v2 needs more memory and is OOM-killed-then-restarted, looking like high latency. (4) **Roll back**: set `canaryTrafficPercent: 0`, traffic returns to v1, file a quality bug. The AnalysisTemplate gate should have caught this; if it didn't, tighten the gate's thresholds. The promotion path is reversible by design.
 
-   </details>
+    </details>
 
 4. **Why is "promote to production" a GitOps PR rather than `mlflow promote --to=Production`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The PR is auditable, reviewable, and tied to a commit. `mlflow promote` is a side-effect with no git trail; you can't easily rollback the cluster's state to "what was production at 14:30 yesterday." The PR's diff shows the `storageUri` changing from one artifact path to another, with the eval-results, drift-baseline, and a checklist (security review, perf test, rollback plan). Argo CD picks it up on merge. The same GitOps discipline applied to app code (Part 07 ch.04) applies to model versions. Human-gated, audit-trailed, reversible; three properties the MLflow CLI doesn't give you.
+    The PR is auditable, reviewable, and tied to a commit. `mlflow promote` is a side-effect with no git trail; you can't easily rollback the cluster's state to "what was production at 14:30 yesterday." The PR's diff shows the `storageUri` changing from one artifact path to another, with the eval-results, drift-baseline, and a checklist (security review, perf test, rollback plan). Argo CD picks it up on merge. The same GitOps discipline applied to app code (Part 07 ch.04) applies to model versions. Human-gated, audit-trailed, reversible; three properties the MLflow CLI doesn't give you.
 
-   </details>
+    </details>
 
 5. **Hands-on: simulate drift by injecting biased features into the production traffic for 1 hour. Watch the alibi-detect Pod. What latency does it have, and what does it surface?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   alibi-detect computes a drift score per window (sliding window of N requests). After ~the window length, the score crosses threshold and the detector emits an event (Prometheus metric `alibi_drift_score`, a Kubernetes Event, or a webhook). Detection latency depends on (a) window size: too small = noisy false positives, too large = slow detection, (b) detector algorithm: KS is fast, MMD bootstrap is slow, (c) feature dimensionality. Typical: 5-30 min detection latency for moderate drift. The metric appears on the recommender dashboard; the Sensor triggers a retrain Workflow; the loop closes within hours, not days.
+    alibi-detect computes a drift score per window (sliding window of N requests). After ~the window length, the score crosses threshold and the detector emits an event (Prometheus metric `alibi_drift_score`, a Kubernetes Event, or a webhook). Detection latency depends on (a) window size: too small = noisy false positives, too large = slow detection, (b) detector algorithm: KS is fast, MMD bootstrap is slow, (c) feature dimensionality. Typical: 5-30 min detection latency for moderate drift. The metric appears on the recommender dashboard; the Sensor triggers a retrain Workflow; the loop closes within hours, not days.
 
-   </details>
+    </details>
 
 6. **Why must a model artifact be treated as code, and which decision
    gates production?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `model.joblib` is a pickle, and loading one runs the code inside it.
-   Whoever can write the artifact bucket can ship code into the predictor,
-   so write access to that bucket is the control that matters, and only the
-   training identity should hold it. The predictor pod stays restricted and
-   tokenless, which limits what injected code can reach, but it does not stop
-   it. The training run moves only the `staging` alias. In this guide the
-   `production` alias moves by hand (step 5), and the reviewed change that
-   would approve the version and the `storageUri` diff together is not
-   shipped.
+    `model.joblib` is a pickle, and loading one runs the code inside it.
+    Whoever can write the artifact bucket can ship code into the predictor,
+    so write access to that bucket is the control that matters, and only the
+    training identity should hold it. The predictor pod stays restricted and
+    tokenless, which limits what injected code can reach, but it does not stop
+    it. The training run moves only the `staging` alias. In this guide the
+    `production` alias moves by hand (step 5), and the reviewed change that
+    would approve the version and the `storageUri` diff together is not
+    shipped.
 
-   </details>
+    </details>
 
 ## Further reading
 

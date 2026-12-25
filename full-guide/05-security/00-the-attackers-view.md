@@ -1068,41 +1068,41 @@ kubectl exec -n p05-recon-app checkout -- sh -c 'test -e /var/run/secrets/kubern
 1. **A Pod names no ServiceAccount and sets no `automountServiceAccountToken`.
    What does an attacker with a shell in it find, which field removes it, and
    what still exists after that field is set?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The token and its `ca.crt` and `namespace` files in
-   `/var/run/secrets/kubernetes.io/serviceaccount`, with the Pod's default
-   identity. `automountServiceAccountToken: false` on the Pod and on a
-   ServiceAccount of its own removes the files. The identity still exists in the
-   cluster, with whatever rights RBAC grants it, so the next question is what
-   that identity may do, which is chapter 05.01's subject.
+    The token and its `ca.crt` and `namespace` files in
+    `/var/run/secrets/kubernetes.io/serviceaccount`, with the Pod's default
+    identity. `automountServiceAccountToken: false` on the Pod and on a
+    ServiceAccount of its own removes the files. The identity still exists in the
+    cluster, with whatever rights RBAC grants it, so the next question is what
+    that identity may do, which is chapter 05.01's subject.
 
-   </details>
+    </details>
 
 2. **The kubelet returns 401 to an anonymous request and 403 to the default
    token. Why is the 403 the more useful answer to the attacker?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The 403 means the token is valid and the identity is known: authentication
-   passed and authorization refused. The attacker now knows the token works, and
-   the 403 body names the subresources it lacks. A 401 would say only that the
-   kubelet wants credentials, which the attacker does not have yet.
+    The 403 means the token is valid and the identity is known: authentication
+    passed and authorization refused. The attacker now knows the token works, and
+    the 403 body names the subresources it lacks. A 401 would say only that the
+    kubelet wants credentials, which the attacker does not have yet.
 
-   </details>
+    </details>
 
 3. **After hardening, the compromised `checkout` still reads the ledger.
    Why does the policy allow it, and what would stop it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The policy allows the flow because the application needs it. NetworkPolicy
-   selects which Pods may connect. It does not check what a connection asks for,
-   or who the caller really is beyond its labels. Stopping a compromised allowed
-   client needs the ledger to check a caller's identity and rights. That is
-   service-to-service authentication and authorization, covered in
-   [Part 11](../11-advanced-production-patterns/04-service-mesh.md) and in
-   [chapter 01](01-authn-authz-rbac.md).
+    The policy allows the flow because the application needs it. NetworkPolicy
+    selects which Pods may connect. It does not check what a connection asks for,
+    or who the caller really is beyond its labels. Stopping a compromised allowed
+    client needs the ledger to check a caller's identity and rights. That is
+    service-to-service authentication and authorization, covered in
+    [Part 11](../11-advanced-production-patterns/04-service-mesh.md) and in
+    [chapter 01](01-authn-authz-rbac.md).
 
-   </details>
+    </details>
 
 ## Further reading
 

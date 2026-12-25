@@ -1173,53 +1173,53 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is Argo Workflows for pipeline *runs* and Argo CD for desired state: what would go wrong if you used Argo CD for the training pipeline?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Argo CD reconciles to a steady desired state: "this set of manifests should exist in the cluster." A training pipeline is a run-to-completion DAG: ingest → preprocess → train → eval → register. There's no "steady state"; each run produces a new model and exits. Forcing Argo CD to manage it would mean either (a) recreating the Workflow object on every commit (Argo CD reapplies, but the previous run's state is unclear) or (b) treating runs as state (incoherent with GitOps). The split is: Workflows define the run, Argo CD defines what Workflows + WorkflowTemplates + permissions exist. Two tools, two concerns.
+    Argo CD reconciles to a steady desired state: "this set of manifests should exist in the cluster." A training pipeline is a run-to-completion DAG: ingest → preprocess → train → eval → register. There's no "steady state"; each run produces a new model and exits. Forcing Argo CD to manage it would mean either (a) recreating the Workflow object on every commit (Argo CD reapplies, but the previous run's state is unclear) or (b) treating runs as state (incoherent with GitOps). The split is: Workflows define the run, Argo CD defines what Workflows + WorkflowTemplates + permissions exist. Two tools, two concerns.
 
-   </details>
+    </details>
 
 2. **A training run took 4 hours and produced a model that scores 87% on eval. Three months later, you want to know "what dataset + code + hyperparameters made this model?" The Workflow logs are gone (retention). What's the design fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Lineage as data, not logs. Every training step must write a structured record (dataset URI + git SHA + container digest + hyperparameters + eval score) to a durable metadata store: MLflow tracking, KFP metadata, or a Postgres-backed registry. The model artifact in the registry references that metadata record by ID. Logs are ephemeral; lineage records are durable. Without this discipline, you have a model and no way to reproduce it: a "model lottery." The chapter's lineage-step pattern is non-negotiable for any model that reaches production.
+    Lineage as data, not logs. Every training step must write a structured record (dataset URI + git SHA + container digest + hyperparameters + eval score) to a durable metadata store: MLflow tracking, KFP metadata, or a Postgres-backed registry. The model artifact in the registry references that metadata record by ID. Logs are ephemeral; lineage records are durable. Without this discipline, you have a model and no way to reproduce it: a "model lottery." The chapter's lineage-step pattern is non-negotiable for any model that reaches production.
 
-   </details>
+    </details>
 
 3. **You set up Argo Events with an `EventSource` watching an S3 bucket for new training data, and a `Sensor` that triggers a `Workflow`. New data arrives but no Workflow starts. What do you check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) `kubectl get eventsource -o yaml`: is the EventSource healthy and connected? Check its logs. (2) `kubectl get sensor -o yaml` and look at the sensor's pod logs: is it receiving events but failing to trigger? Common cause: the sensor's trigger template has a parameter referencing a missing event field. (3) Permissions: the sensor's SA needs `create` on `workflows.argoproj.io`. (4) Event filtering: the sensor's `dependencies[].filters` may be rejecting the events (wrong S3 event type, wrong key prefix). (5) Network: if EventSource pulls from S3 via webhook, the public URL must be reachable; if it polls, AWS credentials must work. Walk EventSource → EventBus → Sensor → Workflow as a chain; each link has its own logs.
+    (1) `kubectl get eventsource -o yaml`: is the EventSource healthy and connected? Check its logs. (2) `kubectl get sensor -o yaml` and look at the sensor's pod logs: is it receiving events but failing to trigger? Common cause: the sensor's trigger template has a parameter referencing a missing event field. (3) Permissions: the sensor's SA needs `create` on `workflows.argoproj.io`. (4) Event filtering: the sensor's `dependencies[].filters` may be rejecting the events (wrong S3 event type, wrong key prefix). (5) Network: if EventSource pulls from S3 via webhook, the public URL must be reachable; if it polls, AWS credentials must work. Walk EventSource → EventBus → Sensor → Workflow as a chain; each link has its own logs.
 
-   </details>
+    </details>
 
 4. **Hands-on: write a small `WorkflowTemplate` that runs three steps: download a CSV, train a tiny scikit-learn model, log results. Pass the dataset URI as a parameter. Now submit two runs with different URIs. Where are the artifacts stored?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   With default Argo Workflows config and a `MinIO` artifact repository, each step's `outputs.artifacts` is uploaded to MinIO with a path like `workflows/<workflow-name>/<step-name>/<artifact-name>`. Two runs have different paths because the workflow names are unique. The `inputs.parameters.dataset_uri` differ but the `outputs.artifacts.model` differ too. The discipline: artifact paths must include a unique run identifier; parameters must include enough metadata (dataset URI, git SHA) that lineage is traceable from the artifact alone.
+    With default Argo Workflows config and a `MinIO` artifact repository, each step's `outputs.artifacts` is uploaded to MinIO with a path like `workflows/<workflow-name>/<step-name>/<artifact-name>`. Two runs have different paths because the workflow names are unique. The `inputs.parameters.dataset_uri` differ but the `outputs.artifacts.model` differ too. The discipline: artifact paths must include a unique run identifier; parameters must include enough metadata (dataset URI, git SHA) that lineage is traceable from the artifact alone.
 
-   </details>
+    </details>
 
 5. **Your promote identity may patch only the `recommender` Deployment. A
    colleague with `create` on Workflows in `bookstore-ml` submits a Workflow
    whose only step names `serviceAccountName: recommender-promote`. What
    happens, and what would stop it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The step runs. Kubernetes checks that a ServiceAccount exists in the
-   namespace, not whether the submitter may use it. The controller creates the
-   Pod under `recommender-promote`, so the Pod has that identity's patch right
-   on `recommender`, whoever wrote the Workflow. The Role's `resourceNames` only
-   limit what the identity may do once it has it. What stops this is the
-   right to submit: take `create` on `workflows` away from people, grant it to
-   the Sensor's ServiceAccount and to the release pipeline, and give a person
-   a short-lived grant when they must run the pipeline by hand. The residual
-   case is a compromised Sensor, which can create any Workflow in its
-   namespace. Keep its token narrow, and add an admission policy that admits
-   only the Workflows this pipeline builds. This chapter does not write that policy. Until one exists, the step
-   identities limit what a step can do, not who can start one.
+    The step runs. Kubernetes checks that a ServiceAccount exists in the
+    namespace, not whether the submitter may use it. The controller creates the
+    Pod under `recommender-promote`, so the Pod has that identity's patch right
+    on `recommender`, whoever wrote the Workflow. The Role's `resourceNames` only
+    limit what the identity may do once it has it. What stops this is the
+    right to submit: take `create` on `workflows` away from people, grant it to
+    the Sensor's ServiceAccount and to the release pipeline, and give a person
+    a short-lived grant when they must run the pipeline by hand. The residual
+    case is a compromised Sensor, which can create any Workflow in its
+    namespace. Keep its token narrow, and add an admission policy that admits
+    only the Workflows this pipeline builds. This chapter does not write that policy. Until one exists, the step
+    identities limit what a step can do, not who can start one.
 
-   </details>
+    </details>
 
 ## Further reading
 

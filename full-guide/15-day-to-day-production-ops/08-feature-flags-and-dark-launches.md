@@ -676,46 +676,46 @@ switch) are exercised in Hands-on.
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **The chapter says feature flags "decouple deploy from release." What does that buy you that Argo Rollouts canary doesn't?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Argo Rollouts decouples *traffic* from *deploy*, but the new behavior is on for whatever slice gets the canary. Feature flags decouple *behavior* from *deploy*: the code ships dark (flag OFF, new path unreachable for everyone), the release is a flag flip that doesn't redeploy. This buys (1) release windows independent of deploy windows: marketing/customer comm can align with a Tuesday flag-flip, not a deploy schedule; (2) sub-60-second kill switches when something goes wrong (no redeploy required); (3) per-cohort releases (internal → beta tenants → 10% → 100%) without traffic-shifting infrastructure. Argo Rollouts is the *traffic* layer; flags are the *behavior* layer; both compose.
+    Argo Rollouts decouples *traffic* from *deploy*, but the new behavior is on for whatever slice gets the canary. Feature flags decouple *behavior* from *deploy*: the code ships dark (flag OFF, new path unreachable for everyone), the release is a flag flip that doesn't redeploy. This buys (1) release windows independent of deploy windows: marketing/customer comm can align with a Tuesday flag-flip, not a deploy schedule; (2) sub-60-second kill switches when something goes wrong (no redeploy required); (3) per-cohort releases (internal → beta tenants → 10% → 100%) without traffic-shifting infrastructure. Argo Rollouts is the *traffic* layer; flags are the *behavior* layer; both compose.
 
-   </details>
+    </details>
 
 2. **You discover a feature flag has been at 100% for 8 months. Removing it from the codebase requires deleting code paths that have been dead for 7 months. What's the chapter's stance on this situation and what's the prevention?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   "Flag stuck enabled in prod" is the canonical flag-debt failure. Every flag has three states: "actively rolling out" → "rolled out at 100%" → "should be removed." Most flags get stuck at state 2: the rollout finished, nobody decommissioned, the codebase accumulates `if flags.Bool(...)` branches that are always true, every code path doubles in cost-to-test. The chapter's defence: a **30-day stale-flag policy** with every flag having an owner + expected-removal date; the weekly report names stale flags; an expired flag becomes a tech-debt ticket the platform team chases. The discipline is "aggressive flag retirement separates teams that use flags effectively from teams that drown in them." For this one specific 8-month case: open a PR that removes the flag and the dead branch, take the normal review, and ship it through the normal deploy lifecycle.
+    "Flag stuck enabled in prod" is the canonical flag-debt failure. Every flag has three states: "actively rolling out" → "rolled out at 100%" → "should be removed." Most flags get stuck at state 2: the rollout finished, nobody decommissioned, the codebase accumulates `if flags.Bool(...)` branches that are always true, every code path doubles in cost-to-test. The chapter's defence: a **30-day stale-flag policy** with every flag having an owner + expected-removal date; the weekly report names stale flags; an expired flag becomes a tech-debt ticket the platform team chases. The discipline is "aggressive flag retirement separates teams that use flags effectively from teams that drown in them." For this one specific 8-month case: open a PR that removes the flag and the dead branch, take the normal review, and ship it through the normal deploy lifecycle.
 
-   </details>
+    </details>
 
 3. **Why does the chapter recommend the kill switch's default-on-failure value be "feature enabled" rather than "feature disabled"?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   If the default-on-failure is "feature disabled," then the flag service becomes a single point of failure for the product: every kill-switched feature breaks whenever Flagsmith is unreachable, including transient network blips. "Feature enabled" makes the kill switch fail open: if the flag service is down, features stay on (the normal behavior); only when the flag service is up AND the kill switch has been flipped does the feature disable. The kill switch is a *deliberate* off-button, not an *accidental* off-button. The trade-off: in the rare case where the flag service is down AND you need to kill a feature, you have to redeploy with the flag's default flipped: a slower path, but only in the corner case.
+    If the default-on-failure is "feature disabled," then the flag service becomes a single point of failure for the product: every kill-switched feature breaks whenever Flagsmith is unreachable, including transient network blips. "Feature enabled" makes the kill switch fail open: if the flag service is down, features stay on (the normal behavior); only when the flag service is up AND the kill switch has been flipped does the feature disable. The kill switch is a *deliberate* off-button, not an *accidental* off-button. The trade-off: in the rare case where the flag service is down AND you need to kill a feature, you have to redeploy with the flag's default flipped: a slower path, but only in the corner case.
 
-   </details>
+    </details>
 
 4. **A team picks LaunchDarkly because "we don't want to operate Flagsmith." Six months later they need to comply with EU data-residency rules. What's the chapter's advice and how does OpenFeature help?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   LaunchDarkly's data residency depends on the region and plan the team buys; EU residency may need a different plan or provider. The chapter's pre-emptive defence is **OpenFeature**: the vendor-neutral SDK abstraction. If the team's code uses OpenFeature client calls (`client.BooleanValue(...)`) instead of LaunchDarkly's SDK directly, swapping providers from LaunchDarkly → Flagsmith (self-hosted, in-region) is a *config change*, not a code change. Without OpenFeature, the same migration is a multi-week refactor touching every flag call site. The chapter's v2 default, Flagsmith behind OpenFeature, is what makes the residency problem a 1-day fix rather than a quarter-long project.
+    LaunchDarkly's data residency depends on the region and plan the team buys; EU residency may need a different plan or provider. The chapter's pre-emptive defence is **OpenFeature**: the vendor-neutral SDK abstraction. If the team's code uses OpenFeature client calls (`client.BooleanValue(...)`) instead of LaunchDarkly's SDK directly, swapping providers from LaunchDarkly → Flagsmith (self-hosted, in-region) is a *config change*, not a code change. Without OpenFeature, the same migration is a multi-week refactor touching every flag call site. The chapter's v2 default, Flagsmith behind OpenFeature, is what makes the residency problem a 1-day fix rather than a quarter-long project.
 
-   </details>
+    </details>
 
 5. **Hands-on extension: wire a kill switch into a stateless code path, flip it OFF, watch traffic respond. Then deliberately make Flagsmith unreachable (`kubectl -n flagsmith scale deployment/flagsmith-api --replicas=0`, on a cluster you own) and observe behavior with kill switch at "feature enabled" default.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   With Flagsmith reachable, flipping the flag OFF propagates to clients within the SDK refresh interval (default 60s); the gated code path is unreachable, requests bypass it cleanly. With Flagsmith unreachable AND default-on-failure set to "feature enabled," clients keep the environment definition they last loaded, so each kill switch keeps its last value and the service keeps working. The safe default applies only where no definition was ever loaded, such as a pod that starts during the outage, and that pod gets "feature enabled". If the default had been "feature disabled" the flag service outage would have killed every kill-switched feature simultaneously. The lesson: defaults matter more than the flag values themselves; pick them so flag-service failures degrade gracefully rather than catastrophically.
+    With Flagsmith reachable, flipping the flag OFF propagates to clients within the SDK refresh interval (default 60s); the gated code path is unreachable, requests bypass it cleanly. With Flagsmith unreachable AND default-on-failure set to "feature enabled," clients keep the environment definition they last loaded, so each kill switch keeps its last value and the service keeps working. The safe default applies only where no definition was ever loaded, such as a pod that starts during the outage, and that pod gets "feature enabled". If the default had been "feature disabled" the flag service outage would have killed every kill-switched feature simultaneously. The lesson: defaults matter more than the flag values themselves; pick them so flag-service failures degrade gracefully rather than catastrophically.
 
-   </details>
+    </details>
 
 6. **A teammate wants to hide the admin "export all customer data" button behind `flags.Bool("admin_export_enabled", ...)` with the default ON, so the button stays visible when Flagsmith is down. What is wrong with this, and where should the check live?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Flags are not authorization. A flag decides which code path a caller takes, not whether the caller may act, and anyone with the wrong Flagsmith role can flip it. Defaulting the flag to ON on failure opens the export path to everyone exactly when the flag service is down. Keep the export behind the server-side authorization check, see [Part 05 ch.01](../05-security/01-authn-authz-rbac.md), and test that check without any flag. The flag may choose the button's layout. It must never decide whether the export runs.
+    Flags are not authorization. A flag decides which code path a caller takes, not whether the caller may act, and anyone with the wrong Flagsmith role can flip it. Defaulting the flag to ON on failure opens the export path to everyone exactly when the flag service is down. Keep the export behind the server-side authorization check, see [Part 05 ch.01](../05-security/01-authn-authz-rbac.md), and test that check without any flag. The flag may choose the button's layout. It must never decide whether the export runs.
 
-   </details>
+    </details>
 
 ## Further reading
 

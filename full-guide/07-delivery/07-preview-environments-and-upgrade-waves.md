@@ -3419,103 +3419,103 @@ Checklist before you turn a preview or a rollout on:
 1. **A pull request edits `platform/preview-base/quota.yaml` on its own branch
    to allow ten Pods. What happens to its preview, and what did the lab
    show?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Nothing changes for the preview. The first source of the ApplicationSet is
-   the platform path at `main`, so the pull request's edit never reaches the
-   preview namespace, and a Pod past the `main` ceiling is refused with 403
-   Forbidden, as step 8 shows. The quota changes only by a merge to `main`,
-   which the platform owners review. The lab did not try this edit, so the
-   answer rests on how the sources are written. It also did not try a pull
-   request that adds a quota object, a NetworkPolicy or a Namespace under
-   `deploy/`, which the project's whitelist would not tell apart from the
-   platform path.
+    Nothing changes for the preview. The first source of the ApplicationSet is
+    the platform path at `main`, so the pull request's edit never reaches the
+    preview namespace, and a Pod past the `main` ceiling is refused with 403
+    Forbidden, as step 8 shows. The quota changes only by a merge to `main`,
+    which the platform owners review. The lab did not try this edit, so the
+    answer rests on how the sources are written. It also did not try a pull
+    request that adds a quota object, a NetworkPolicy or a Namespace under
+    `deploy/`, which the project's whitelist would not tell apart from the
+    platform path.
 
-   </details>
+    </details>
 
 2. **Why does the reaper close pull requests and not delete the stale
    namespaces itself?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Closing the pull request is the input the generator reads. Once the
-   parameter set is gone, the ApplicationSet deletes the Application, and the
-   finalizer removes its resources, the namespace included. A namespace
-   deleted directly would leave the pull request open and the generator would
-   render the Application again, so the preview would come back (this follows
-   from the design, and the lab did not delete a namespace by hand). One
-   deletion path keeps Git as the record. The reaper also holds a Gitea token
-   with `write:repository` and `write:issue`, and no Kubernetes role at all, so
-   a leaked token cannot touch the cluster.
+    Closing the pull request is the input the generator reads. Once the
+    parameter set is gone, the ApplicationSet deletes the Application, and the
+    finalizer removes its resources, the namespace included. A namespace
+    deleted directly would leave the pull request open and the generator would
+    render the Application again, so the preview would come back (this follows
+    from the design, and the lab did not delete a namespace by hand). One
+    deletion path keeps Git as the record. The reaper also holds a Gitea token
+    with `write:repository` and `write:issue`, and no Kubernetes role at all, so
+    a leaked token cannot touch the cluster.
 
-   </details>
+    </details>
 
 3. **web-b is Waiting and the hub is Degraded. What is held, what is not
    undone, and what put it right in the lab?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Held: wave 2. RollingSync waits for every Application of the earlier step to
-   be Healthy, so cluster b stays OutOfSync on the old release. Not undone: the
-   hub keeps the release that degraded, and the page documents no rollback. In
-   the lab a commit that put v2 back into Git was the way back, and the hub
-   went Healthy again. Cluster b was running v2 all along, so it needed no
-   sync.
+    Held: wave 2. RollingSync waits for every Application of the earlier step to
+    be Healthy, so cluster b stays OutOfSync on the old release. Not undone: the
+    hub keeps the release that degraded, and the page documents no rollback. In
+    the lab a commit that put v2 back into Git was the way back, and the hub
+    went Healthy again. Cluster b was running v2 all along, so it needed no
+    sync.
 
-   </details>
+    </details>
 
 4. **You set the strategy on an ApplicationSet. It is accepted, but nothing
    syncs and `status.applicationStatus` is empty. Name two causes.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   First, progressive syncs is off on the controller, as in step 18. The
-   strategy is in the spec, and nothing reads it. Turn it on with the flag, the
-   variable or the `argocd-cmd-params-cm` key. Second, the template does not
-   copy the wave into the Application labels, so no step matches any
-   Application. An Application that no step matches is left out of the
-   rollout, and you sync it by hand. The second cause was not run.
+    First, progressive syncs is off on the controller, as in step 18. The
+    strategy is in the spec, and nothing reads it. Turn it on with the flag, the
+    variable or the `argocd-cmd-params-cm` key. Second, the template does not
+    copy the wave into the Application labels, so no step matches any
+    Application. An Application that no step matches is left out of the
+    rollout, and you sync it by hand. The second cause was not run.
 
-   </details>
+    </details>
 
 5. **Cluster b shows Unknown with the message `configmaps is forbidden`.
    What is wrong, and how do you fix it without widening the Role to more than
    the fleet needs?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Argo CD lists every kind it can discover in a namespaced cluster, and the
-   token's Role does not cover ConfigMaps. Set `resource.inclusions` to the
-   kinds the Role grants, which are ServiceAccount, Pod, Deployment and
-   ReplicaSet, as the lab does. The other way is to add the kind to the Role,
-   in that one namespace. Either way the Role and the inclusions name the same
-   kinds, and `namespaces` and `clusterResources: "false"` on the cluster
-   Secret keep the token in one namespace.
+    Argo CD lists every kind it can discover in a namespaced cluster, and the
+    token's Role does not cover ConfigMaps. Set `resource.inclusions` to the
+    kinds the Role grants, which are ServiceAccount, Pod, Deployment and
+    ReplicaSet, as the lab does. The other way is to add the kind to the Role,
+    in that one namespace. Either way the Role and the inclusions name the same
+    kinds, and `namespaces` and `clusterResources: "false"` on the cluster
+    Secret keep the token in one namespace.
 
-   </details>
+    </details>
 
 6. **The generator points at a Git server that is not on the allow-list. What
    happens, and what is the exception?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The controller rejects the generator. The ApplicationSet gets an
-   `ErrorOccurred` condition that says `scm provider not allowed` and names the
-   allowed address, and no Application is made, as step 12 shows. The
-   exception is an entry in `applicationsetcontroller.allowed.scm.providers`,
-   the exact `api` URL with its protocol, added by an admin after review. Do not
-   switch the check off to get past the rejection.
+    The controller rejects the generator. The ApplicationSet gets an
+    `ErrorOccurred` condition that says `scm provider not allowed` and names the
+    allowed address, and no Application is made, as step 12 shows. The
+    exception is an entry in `applicationsetcontroller.allowed.scm.providers`,
+    the exact `api` URL with its protocol, added by an admin after review. Do not
+    switch the check off to get past the rejection.
 
-   </details>
+    </details>
 
 7. **In what order does a minor upgrade run across a fleet, and which chapter
    runs the cluster side?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The canary cluster goes first, separate from the hub. It soaks, with a
-   check that goes beyond Deployment readiness, and the other clusters wait
-   until it is Healthy. The ApplicationSet orders the Argo CD syncs and does
-   not upgrade a control plane or a node. The cluster side is
-   [19.07][c1907].
-   This chapter ran the wave order on a change to a Deployment, and it ran no
-   Kubernetes upgrade.
+    The canary cluster goes first, separate from the hub. It soaks, with a
+    check that goes beyond Deployment readiness, and the other clusters wait
+    until it is Healthy. The ApplicationSet orders the Argo CD syncs and does
+    not upgrade a control plane or a node. The cluster side is
+    [19.07][c1907].
+    This chapter ran the wave order on a change to a Deployment, and it ran no
+    Kubernetes upgrade.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -548,32 +548,32 @@ Architecture checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does Kubernetes route every read/write through the API server instead of letting controllers and `kubectl` talk to etcd directly? What would you lose if that rule were relaxed for performance?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The API server is the single place authN, authZ (RBAC), admission, validation, and storage versioning are enforced; bypassing it means bypassing every security and policy control. You'd also lose the watch-based reconciliation model, since direct etcd access has different semantics than the API server's typed/validated objects (see §Component map, kube-apiserver, and Rule 1 under §The cluster on one page).
+    The API server is the single place authN, authZ (RBAC), admission, validation, and storage versioning are enforced; bypassing it means bypassing every security and policy control. You'd also lose the watch-based reconciliation model, since direct etcd access has different semantics than the API server's typed/validated objects (see §Component map, kube-apiserver, and Rule 1 under §The cluster on one page).
 
-   </details>
+    </details>
 
 2. **Your control plane goes down for 45 minutes during an etcd disk replacement. Do already-running Pods keep serving traffic? Explain what stops working and what doesn't.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Running Pods keep serving: kube-proxy keeps routing from in-memory rules, kubelets keep restarting crashed containers from their last known PodSpec. What stops: any *change* (deploy, scale, schedule onto another node, self-heal a Pod onto a different node). The cluster degrades gracefully because the control plane decides *changes*, not the data plane (see §Control plane vs. data plane).
+    Running Pods keep serving: kube-proxy keeps routing from in-memory rules, kubelets keep restarting crashed containers from their last known PodSpec. What stops: any *change* (deploy, scale, schedule onto another node, self-heal a Pod onto a different node). The cluster degrades gracefully because the control plane decides *changes*, not the data plane (see §Control plane vs. data plane).
 
-   </details>
+    </details>
 
 3. **You apply a manifest and `kubectl apply` returns immediately with `pod/catalog created`, but `kubectl get pod` shows `Pending` for the next 30 seconds. Walk through what each component is doing during those 30 seconds and where you'd look to find a stuck stage.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `apply` only persisted desired state into etcd via the API server; nothing is running yet. The scheduler watches for unscheduled Pods, filters/scores nodes, and writes a Binding (Pending → scheduled). The kubelet on the chosen node sees the binding, mounts volumes, creates the sandbox, pulls the image, starts containers (ContainerCreating → Running). `kubectl describe pod` shows the Events section narrating each step; a stuck stage names itself there (see §Lifecycle: from kubectl apply to a running Pod).
+    `apply` only persisted desired state into etcd via the API server; nothing is running yet. The scheduler watches for unscheduled Pods, filters/scores nodes, and writes a Binding (Pending → scheduled). The kubelet on the chosen node sees the binding, mounts volumes, creates the sandbox, pulls the image, starts containers (ContainerCreating → Running). `kubectl describe pod` shows the Events section narrating each step; a stuck stage names itself there (see §Lifecycle: from kubectl apply to a running Pod).
 
-   </details>
+    </details>
 
 4. **Hands-on extension: on a kind cluster, apply the workload in [A workload with the baseline](#a-workload-with-the-baseline), then run `kubectl -n demo delete pod -l app=demo --wait=false`. What happens and which controller is responsible? What if you deleted the Deployment instead?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The ReplicaSet controller immediately recreates Pods to restore count=3: the deletion makes actual < desired and the level-triggered loop closes the gap. The new Pods carry the same baseline, because the template lives in the Deployment and not in the Pod you deleted. Deleting the Deployment removes the desired state object; `ownerReferences` then cause cascading deletion of its ReplicaSet and Pods, and nothing recreates them (see §Component map, kube-controller-manager).
+    The ReplicaSet controller immediately recreates Pods to restore count=3: the deletion makes actual < desired and the level-triggered loop closes the gap. The new Pods carry the same baseline, because the template lives in the Deployment and not in the Pod you deleted. Deleting the Deployment removes the desired state object; `ownerReferences` then cause cascading deletion of its ReplicaSet and Pods, and nothing recreates them (see §Component map, kube-controller-manager).
 
-   </details>
+    </details>
 
 ## Further reading
 

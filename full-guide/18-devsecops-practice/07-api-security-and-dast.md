@@ -1903,7 +1903,7 @@ http:
 Open each drawer to check your answer. Each answer points back to a step in
 the lab.
 
-<details>
+<details markdown="1">
 <summary>Why can the mesh policy in 13.04 not stop BOLA?</summary>
 
 The mesh policy in [13.04][ch13-04] decides which identity may call which
@@ -1916,7 +1916,7 @@ refusing alice.
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Why 404, not 403, for another user's order?</summary>
 
 In step 10 the fixed build answers alice's request for order 1002 with
@@ -1929,7 +1929,7 @@ build with no owner check.
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>What did the authenticated ZAP scan report and miss?</summary>
 
 Step 36 ran with alice's token. The service answered 89 requests with 200,
@@ -1949,7 +1949,7 @@ a clean bill of health.
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>What does Schemathesis need before it can report ST402?</summary>
 
 The object-level check needs two things. The first is an `[auth.wfc]` block
@@ -1961,7 +1961,7 @@ run has nobody to replay the request as, and the BOLA stays hidden.
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Why did the weak verifier accept a public-key token?</summary>
 
 Step 19 built an HS256 token and signed it with the bytes of the RSA public
@@ -1976,7 +1976,7 @@ the caller name the set of algorithms they accept and must not use any other.
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Why does the secret "bookstore" fail the two RFCs?</summary>
 
 [RFC 8725][rfc-8725] section 3.5 says human-memorizable passwords must not be
@@ -1991,7 +1991,7 @@ nothing.
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Which tool would you pick for which job?</summary>
 
 Nuclei fits a known check, or one you write for a single target, such as "does

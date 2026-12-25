@@ -1498,108 +1498,108 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What does the Kubeflow Training Operator do that a plain JobSet does not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Training Operator (`PyTorchJob`, `TFJob`, `MPIJob`, `PaddleJob`) provides framework-specific semantics: it generates the right environment variables (`MASTER_ADDR`, `MASTER_PORT`, `WORLD_SIZE`, `RANK`) for PyTorch's `dist.init_process_group`, manages MPI runner topology, handles `cleanPodPolicy` (running vs all vs none cleanup), and supports elastic training (`elasticPolicy` and replica resizing during training). JobSet is more general: coordinated groups of Jobs without framework knowledge. For PyTorch specifically, both work; the operator removes boilerplate. For multi-framework or simpler patterns, JobSet is cleaner. Kueue admits both as gangs.
+    The Training Operator (`PyTorchJob`, `TFJob`, `MPIJob`, `PaddleJob`) provides framework-specific semantics: it generates the right environment variables (`MASTER_ADDR`, `MASTER_PORT`, `WORLD_SIZE`, `RANK`) for PyTorch's `dist.init_process_group`, manages MPI runner topology, handles `cleanPodPolicy` (running vs all vs none cleanup), and supports elastic training (`elasticPolicy` and replica resizing during training). JobSet is more general: coordinated groups of Jobs without framework knowledge. For PyTorch specifically, both work; the operator removes boilerplate. For multi-framework or simpler patterns, JobSet is cleaner. Kueue admits both as gangs.
 
-   </details>
+    </details>
 
 2. **Your training job OOM'd at hour 6 of an 8-hour run. What do you check, in what order, and how do you prevent it next time?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) `kubectl describe pod`: was it OOMKilled (exit code 137, reason
-   `OOMKilled`)? Container memory limit hit. (2) `kubectl top pod` /
-   Prometheus `container_memory_working_set_bytes` time series: was usage
-   steady or growing? Growing = memory leak (e.g. accumulating tensors in a
-   list, not detaching gradients). Steady = limit was too low. (3) The
-   training data: did batch 6 have larger samples (variable-length sequences)?
-   (4) Were you accumulating gradients across micro-batches without
-   `optimizer.zero_grad()`? Prevention is about host memory, because that is
-   what the container's limit counts: set the memory limit ≥ peak observed +
-   20% headroom, remember that each data loader worker (`num_workers`) is a
-   process of its own, and use `pin_memory=True` carefully, because pinned
-   memory is host memory too. `torch.cuda.empty_cache()` is not a fix: it
-   releases cached GPU memory so that other GPU applications and `nvidia-smi`
-   see it as free, and PyTorch's docs say it does not increase the memory
-   available to PyTorch. It does not lower the host memory that the cgroup
-   limit counts, and a CUDA out-of-memory error is a different failure from
-   `OOMKilled`. [12.17][c1217] tells host memory, GPU memory and the KV cache
-   apart. Then **checkpoint every epoch to durable storage** so an OOM costs
-   you 30 min, not 6 hours. The checkpoint is the difference between
-   "incident" and "minor annoyance."
+    (1) `kubectl describe pod`: was it OOMKilled (exit code 137, reason
+    `OOMKilled`)? Container memory limit hit. (2) `kubectl top pod` /
+    Prometheus `container_memory_working_set_bytes` time series: was usage
+    steady or growing? Growing = memory leak (e.g. accumulating tensors in a
+    list, not detaching gradients). Steady = limit was too low. (3) The
+    training data: did batch 6 have larger samples (variable-length sequences)?
+    (4) Were you accumulating gradients across micro-batches without
+    `optimizer.zero_grad()`? Prevention is about host memory, because that is
+    what the container's limit counts: set the memory limit ≥ peak observed +
+    20% headroom, remember that each data loader worker (`num_workers`) is a
+    process of its own, and use `pin_memory=True` carefully, because pinned
+    memory is host memory too. `torch.cuda.empty_cache()` is not a fix: it
+    releases cached GPU memory so that other GPU applications and `nvidia-smi`
+    see it as free, and PyTorch's docs say it does not increase the memory
+    available to PyTorch. It does not lower the host memory that the cgroup
+    limit counts, and a CUDA out-of-memory error is a different failure from
+    `OOMKilled`. [12.17][c1217] tells host memory, GPU memory and the KV cache
+    apart. Then **checkpoint every epoch to durable storage** so an OOM costs
+    you 30 min, not 6 hours. The checkpoint is the difference between
+    "incident" and "minor annoyance."
 
-   </details>
+    </details>
 
 3. **You're running PyTorch DDP on 4 GPUs with NCCL. Workers 0-2 are at 99% GPU util; worker 3 is at 5%. What is happening?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   All-reduce is synchronous: the gradient reduction step waits for the slowest worker. Worker 3 is the bottleneck. Reasons: (a) heterogeneous nodes: worker 3 landed on a slower GPU (V100 vs A100); (b) data loader stall: worker 3's DataLoader is starved (insufficient `num_workers`, slow disk, network filesystem); (c) network jitter: NCCL ring traversal includes worker 3's NIC and it's flaky; (d) worker 3 got an unlucky batch shape that takes longer. Diagnostics: GPU type via node labels, `nvidia-smi dmon`, NCCL `NCCL_DEBUG=INFO`. Fix: node anti-affinity / nodeSelector to ensure homogeneous GPUs, pre-warm shuffled data into local PVC, use NCCL hierarchical reduction. The 99/5 split is the classic data-loader-stall signature.
+    All-reduce is synchronous: the gradient reduction step waits for the slowest worker. Worker 3 is the bottleneck. Reasons: (a) heterogeneous nodes: worker 3 landed on a slower GPU (V100 vs A100); (b) data loader stall: worker 3's DataLoader is starved (insufficient `num_workers`, slow disk, network filesystem); (c) network jitter: NCCL ring traversal includes worker 3's NIC and it's flaky; (d) worker 3 got an unlucky batch shape that takes longer. Diagnostics: GPU type via node labels, `nvidia-smi dmon`, NCCL `NCCL_DEBUG=INFO`. Fix: node anti-affinity / nodeSelector to ensure homogeneous GPUs, pre-warm shuffled data into local PVC, use NCCL hierarchical reduction. The 99/5 split is the classic data-loader-stall signature.
 
-   </details>
+    </details>
 
 4. **You're training on spot instances. AWS reclaims worker 2 mid-training. What does PyTorchJob elastic mode do, and what's the data-side requirement?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With `spec.elasticPolicy` and `torchrun --max-restarts=N`, the surviving workers detect worker 2's loss via the rendezvous (etcd or c10d store), rejoin with a new world_size, and resume from the last checkpoint. With `c10d`, the store lives in the agent at `--rdzv-endpoint`, so this holds for a lost worker and not for a lost master: in the [12.21](21-training-that-survives-failure.md) elastic drill, the survivor of a lost rank 0 failed with `RendezvousConnectionError` and the whole group restarted. A replacement that joins late needed extra settings there, which that chapter lists. Data-side requirement: every worker must have read access to the latest checkpoint on durable shared storage (RWX PVC like EFS, or object store via cloud identity from [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)). If only worker 2 had the latest checkpoint, you lose progress since the last all-reduce barrier. The pattern is: write checkpoints every N steps, write them atomically, write them to shared storage, and design the rendezvous to tolerate replacement. Note that the rendezvous must also still admit the replacement Pod: the NetworkPolicy from step 3 has to cover it, which it does because it carries the same group label.
+    With `spec.elasticPolicy` and `torchrun --max-restarts=N`, the surviving workers detect worker 2's loss via the rendezvous (etcd or c10d store), rejoin with a new world_size, and resume from the last checkpoint. With `c10d`, the store lives in the agent at `--rdzv-endpoint`, so this holds for a lost worker and not for a lost master: in the [12.21](21-training-that-survives-failure.md) elastic drill, the survivor of a lost rank 0 failed with `RendezvousConnectionError` and the whole group restarted. A replacement that joins late needed extra settings there, which that chapter lists. Data-side requirement: every worker must have read access to the latest checkpoint on durable shared storage (RWX PVC like EFS, or object store via cloud identity from [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)). If only worker 2 had the latest checkpoint, you lose progress since the last all-reduce barrier. The pattern is: write checkpoints every N steps, write them atomically, write them to shared storage, and design the rendezvous to tolerate replacement. Note that the rendezvous must also still admit the replacement Pod: the NetworkPolicy from step 3 has to cover it, which it does because it carries the same group label.
 
-   </details>
+    </details>
 
 5. **Hands-on: spin up a 2-worker `PyTorchJob` that trains a tiny model and writes a checkpoint to a PVC. Now `kubectl delete pod` on worker 1 mid-training. What recovery path does the operator take vs what happens with a plain Job?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Expected behaviour, from the operator's documentation; not run in this lab. A replica's `restartPolicy` governs the restarts of its containers, and the operator recreates a replica whose Pod is gone, under the same name. The surviving master and worker then rendezvous again. With `elasticPolicy` and `torchrun`, the group can re-form at a new world size and resume from the latest checkpoint. Without elastic settings, the script's own checkpoint logic decides how much work is kept. With a plain `Job` and `parallelism: 2`, deleting a Pod causes the Job controller to start a replacement, but the original PyTorch process group has no way to recover: the surviving worker is blocked on rendezvous, the new worker initializes a fresh process group, and they don't reconnect. The Job hangs. This is why distributed training needs an operator that understands the framework's rendezvous semantics, not just generic Pod orchestration.
+    Expected behaviour, from the operator's documentation; not run in this lab. A replica's `restartPolicy` governs the restarts of its containers, and the operator recreates a replica whose Pod is gone, under the same name. The surviving master and worker then rendezvous again. With `elasticPolicy` and `torchrun`, the group can re-form at a new world size and resume from the latest checkpoint. Without elastic settings, the script's own checkpoint logic decides how much work is kept. With a plain `Job` and `parallelism: 2`, deleting a Pod causes the Job controller to start a replacement, but the original PyTorch process group has no way to recover: the surviving worker is blocked on rendezvous, the new worker initializes a fresh process group, and they don't reconnect. The Job hangs. This is why distributed training needs an operator that understands the framework's rendezvous semantics, not just generic Pod orchestration.
 
-   </details>
+    </details>
 
 6. **Your PyTorchJob's master and worker both mount `recommender-model` read-write. A worker is compromised. What can it do, and what do you change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A Pod that mounts the PVC read-write can replace `model.joblib`. The serving side loads that file with joblib, which is pickle, so a replaced file is code that runs the moment the server loads it. That is the threat of [12.06](06-model-serving-and-inference.md). The fix has three parts: mount the PVC only in the one Pod that writes, make the other ranks write their copies to scratch, and mount the file read-only where it is served. The load-time check that verifies the artifact before loading it also belongs to 12.06.
+    A Pod that mounts the PVC read-write can replace `model.joblib`. The serving side loads that file with joblib, which is pickle, so a replaced file is code that runs the moment the server loads it. That is the threat of [12.06](06-model-serving-and-inference.md). The fix has three parts: mount the PVC only in the one Pod that writes, make the other ranks write their copies to scratch, and mount the file read-only where it is served. The load-time check that verifies the artifact before loading it also belongs to 12.06.
 
-   </details>
+    </details>
 
 7. **A RayJob's head exposes the dashboard and job port. The namespace has a default-deny policy and the group policy from step 3, and nothing else. Which Pods should reach the head, and what is the risk if the policy admits the whole namespace?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Only the submitter and the training group's own Pods should reach the head. Any Pod in the namespace that could reach the job submission API could submit code that runs on the head. CVE-2023-48022 describes that path in older Ray releases, with a CVSS v3.1 score of 9.8 in NVD, and the vendor disputes the report. The pinned release has no token authentication, so the NetworkPolicy is the control, and widening it to the namespace removes it.
+    Only the submitter and the training group's own Pods should reach the head. Any Pod in the namespace that could reach the job submission API could submit code that runs on the head. CVE-2023-48022 describes that path in older Ray releases, with a CVSS v3.1 score of 9.8 in NVD, and the vendor disputes the report. The pinned release has no token authentication, so the NetworkPolicy is the control, and widening it to the namespace removes it.
 
-   </details>
+    </details>
 
 8. **An HPC team asks for `sbatch --array=0-99%10`, `--time=24:00:00` and `sacct` on your Kubernetes cluster. Which objects and fields do you give them, and which of the three has no direct answer?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   An Indexed Job with `completions: 100` and `parallelism: 10`. Indexes 0 to 99
-   are 100 tasks, and `parallelism` caps the Pods that run at once
-   ([Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)).
-   For the per-task time limit, set `spec.template.spec.activeDeadlineSeconds:
-   86400` (24 hours), the Pod-level field. Slurm gives every array task its own
-   limit ([job arrays](https://slurm.schedmd.com/job_array.html)). The
-   Job-level `spec.activeDeadlineSeconds` caps the whole Job, "no matter how many
-   Pods are created" ([Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/);
-   [01.07](../01-core-workloads/07-jobs-and-cronjobs.md)), so with 100 tasks at
-   parallelism 10 a Job-level 86400 would end the whole run after 24 hours in
-   total. Use it only as an outer bound. Neither field feeds backfill, which
-   Slurm does use the limit for
-   ([slurm.conf](https://slurm.schedmd.com/slurm.conf.html)). `sacct` has no
-   direct answer. The closest records are the Workload objects and the Kueue
-   metrics, and the sources read show no accounting database.
+    An Indexed Job with `completions: 100` and `parallelism: 10`. Indexes 0 to 99
+    are 100 tasks, and `parallelism` caps the Pods that run at once
+    ([Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)).
+    For the per-task time limit, set `spec.template.spec.activeDeadlineSeconds:
+    86400` (24 hours), the Pod-level field. Slurm gives every array task its own
+    limit ([job arrays](https://slurm.schedmd.com/job_array.html)). The
+    Job-level `spec.activeDeadlineSeconds` caps the whole Job, "no matter how many
+    Pods are created" ([Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/);
+    [01.07](../01-core-workloads/07-jobs-and-cronjobs.md)), so with 100 tasks at
+    parallelism 10 a Job-level 86400 would end the whole run after 24 hours in
+    total. Use it only as an outer bound. Neither field feeds backfill, which
+    Slurm does use the limit for
+    ([slurm.conf](https://slurm.schedmd.com/slurm.conf.html)). `sacct` has no
+    direct answer. The closest records are the Workload objects and the Kueue
+    metrics, and the sources read show no accounting database.
 
-   </details>
+    </details>
 
 9. **A vendor offers Slinky for your GPU cluster. What does its worker container ask for, and where do you put it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The slurmd container is privileged, with BPF, NET_ADMIN, SYS_ADMIN,
-   SYS_RESOURCE and SYS_NICE added. A privileged Pod fails the `restricted`
-   level, and the added capabilities fail `baseline` too, so it cannot share
-   the restricted ML namespace or the `baseline` operator namespace. Give it
-   its own namespace at the `privileged` level, set on that namespace only, with
-   `audit` and `warn` kept at `restricted` and the exception recorded. Put its
-   workers on dedicated nodes by label and taint, and apply a default-deny
-   NetworkPolicy. Soperator's slurmd container is privileged as well, with
-   `SYS_ADMIN` and an unconfined seccomp profile, so the same placement applies.
+    The slurmd container is privileged, with BPF, NET_ADMIN, SYS_ADMIN,
+    SYS_RESOURCE and SYS_NICE added. A privileged Pod fails the `restricted`
+    level, and the added capabilities fail `baseline` too, so it cannot share
+    the restricted ML namespace or the `baseline` operator namespace. Give it
+    its own namespace at the `privileged` level, set on that namespace only, with
+    `audit` and `warn` kept at `restricted` and the exception recorded. Put its
+    workers on dedicated nodes by label and taint, and apply a default-deny
+    NetworkPolicy. Soperator's slurmd container is privileged as well, with
+    `SYS_ADMIN` and an unconfined seccomp profile, so the same placement applies.
 
-   </details>
+    </details>
 
 ## Further reading
 

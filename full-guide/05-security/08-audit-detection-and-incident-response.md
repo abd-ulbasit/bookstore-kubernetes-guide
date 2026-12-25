@@ -1621,54 +1621,54 @@ kubectl delete serviceaccount SA -n NAMESPACE && kubectl apply -f SA.yaml
 1. **The audit policy records Secrets at `Metadata`. A teammate proposes
    `RequestResponse` so that a Secret change can be reviewed in full. What
    would the log then hold, and who could read it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The request and response bodies, which for a Secret are the Secret's data,
-   base64 encoded. Anyone who can read the audit log could then read every
-   Secret value the cluster ever wrote. `Metadata` still records who changed
-   the Secret, when, and with what verb, so the review question is answered
-   without the value.
+    The request and response bodies, which for a Secret are the Secret's data,
+    base64 encoded. Anyone who can read the audit log could then read every
+    Secret value the cluster ever wrote. `Metadata` still records who changed
+    the Secret, when, and with what verb, so the review question is answered
+    without the value.
 
-   </details>
+    </details>
 
 2. **The quarantine policy denies all traffic for the labelled Pod. Why is that
    not enough to end the incident?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The policy cuts the network only. The attacker already holds a token, and a
-   token is authority that travels with the credential, not with the connection.
-   Revoking the RoleBinding, deleting the Pod so its bound token stops working,
-   and recreating the ServiceAccount are the steps that end the authority. The
-   lab observed the token refusals after those steps.
+    The policy cuts the network only. The attacker already holds a token, and a
+    token is authority that travels with the credential, not with the connection.
+    Revoking the RoleBinding, deleting the Pod so its bound token stops working,
+    and recreating the ServiceAccount are the steps that end the authority. The
+    lab observed the token refusals after those steps.
 
-   </details>
+    </details>
 
 3. **The runbook says capture before deleting. Name one piece of evidence that
    deletion would destroy, and say where a responder would keep the copy.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Pod's object, including its `hostPath` and `serviceAccountName`, and the
-   events that explain its state. Deletion removes both. The responder keeps a
-   copy in an evidence directory off the cluster, and the audit log and the
-   detector's alerts are kept in their own stores, so they survive the
-   deletion.
+    The Pod's object, including its `hostPath` and `serviceAccountName`, and the
+    events that explain its state. Deletion removes both. The responder keeps a
+    copy in an evidence directory off the cluster, and the audit log and the
+    detector's alerts are kept in their own stores, so they survive the
+    deletion.
 
-   </details>
+    </details>
 
 4. **The lab read the node's `/etc/shadow` three ways. Falco alerted for two
    of them and said nothing about the third. What does that tell you about
    relying on a detector alone, and what control closes the gap?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A detection rule is a condition on names and fields, such as a file path or
-   a terminal. The two alerted reads used the path the rule lists, and the
-   silent one reached the same file as `/host/etc/shadow` with no terminal. A
-   detector shows that an event happened, and the absence of an alert is not
-   proof that nothing did. The control that closes the gap is the one that
-   removes the means: the `hostPath` mount that made the read possible is
-   refused at the `restricted` level, as the harden step showed.
+    A detection rule is a condition on names and fields, such as a file path or
+    a terminal. The two alerted reads used the path the rule lists, and the
+    silent one reached the same file as `/host/etc/shadow` with no terminal. A
+    detector shows that an event happened, and the absence of an alert is not
+    proof that nothing did. The control that closes the gap is the one that
+    removes the means: the `hostPath` mount that made the read possible is
+    refused at the `restricted` level, as the harden step showed.
 
-   </details>
+    </details>
 
 ## Further reading
 

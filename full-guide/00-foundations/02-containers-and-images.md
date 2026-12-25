@@ -1666,68 +1666,68 @@ Image checklist before it goes near a cluster:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why are containers said to have a *weaker* isolation boundary than VMs, and what concrete Kubernetes defaults exist to compensate?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Containers on a node share one host kernel: a kernel CVE is a cross-container escape vector, whereas each VM has its own kernel. To compensate, Kubernetes pushes non-root users, dropped capabilities, read-only rootfs, seccomp, and (for very sensitive workloads) sandboxed runtimes like gVisor/Kata via RuntimeClass (see §Containers vs. VMs).
+    Containers on a node share one host kernel: a kernel CVE is a cross-container escape vector, whereas each VM has its own kernel. To compensate, Kubernetes pushes non-root users, dropped capabilities, read-only rootfs, seccomp, and (for very sensitive workloads) sandboxed runtimes like gVisor/Kata via RuntimeClass (see §Containers vs. VMs).
 
-   </details>
+    </details>
 
 2. **A teammate's Pod uses `image: bookstore/catalog:latest` and deploys two replicas. They report that one replica behaves differently from the other. What's the likely cause, and what's the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `:latest` is a *mutable* tag: the two nodes pulled the image at different times and got different bytes under the same name. Default `imagePullPolicy` for `:latest` is `Always`, so each pull may see the registry at a different revision. Fix: pin by digest (`image@sha256:…`) or an immutable, never-reused tag so a name maps to exactly one set of bytes (see §Tags vs. digests).
+    `:latest` is a *mutable* tag: the two nodes pulled the image at different times and got different bytes under the same name. Default `imagePullPolicy` for `:latest` is `Always`, so each pull may see the registry at a different revision. Fix: pin by digest (`image@sha256:…`) or an immutable, never-reused tag so a name maps to exactly one set of bytes (see §Tags vs. digests).
 
-   </details>
+    </details>
 
 3. **The `catalog` Dockerfile copies `go.mod`/`go.sum` and runs `go mod download` *before* `COPY . .`. Explain the layer-cache reasoning. What would change if these two lines were swapped?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Docker invalidates a layer when its input changes, and every layer below the invalidation rebuilds. By copying dependency manifests first and downloading modules in a dedicated layer, that expensive layer stays cached as long as `go.mod`/`go.sum` are unchanged. Swapping the lines would invalidate `go mod download` on *any* source edit: every code change re-downloads modules from scratch (see §Hands-on: line-by-line, the `COPY go.mod` step).
+    Docker invalidates a layer when its input changes, and every layer below the invalidation rebuilds. By copying dependency manifests first and downloading modules in a dedicated layer, that expensive layer stays cached as long as `go.mod`/`go.sum` are unchanged. Swapping the lines would invalidate `go mod download` on *any* source edit: every code change re-downloads modules from scratch (see §Hands-on: line-by-line, the `COPY go.mod` step).
 
-   </details>
+    </details>
 
 4. **The catalog image has no shell. What does `docker run --entrypoint sh bookstore/catalog:dev` show, and why does that matter if an attacker gets code execution in the process?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The run fails with `executable file not found in $PATH`, the deliberate failure in the hands-on. An attacker who gets code execution in the process still has to bring every tool with them. The read-only root refuses writes except to volumes you mount, so the foothold is much harder to use (see §Hands-on: Deliberate failures and §Threats and controls).
+    The run fails with `executable file not found in $PATH`, the deliberate failure in the hands-on. An attacker who gets code execution in the process still has to bring every tool with them. The read-only root refuses writes except to volumes you mount, so the foothold is much harder to use (see §Hands-on: Deliberate failures and §Threats and controls).
 
-   </details>
+    </details>
 
 5. **A Dockerfile copies a key, uses it, then runs `rm` on it. `docker run`
    shows no key. Is the image clean, and how do you check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. The layer that copied the key still holds it, and the delete only
-   hides the file. Save the image with `docker save`, list the files in each
-   layer, and read the key back from the layer that copied it. Use a secret
-   mount instead, so the key never enters a layer (see
-   [a deleted file](#a-deleted-file-is-still-in-the-image)).
+    No. The layer that copied the key still holds it, and the delete only
+    hides the file. Save the image with `docker save`, list the files in each
+    layer, and read the key back from the layer that copied it. Use a secret
+    mount instead, so the key never enters a layer (see
+    [a deleted file](#a-deleted-file-is-still-in-the-image)).
 
-   </details>
+    </details>
 
 6. **`docker history | grep -i password` prints 0 on an image built with
    `COPY . .`. What does that prove?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Only that no instruction line matched. The history lists instructions,
-   not files, so a copied `.env` does not show up in it. Read the files
-   themselves, as the `.dockerignore` section does with `ls -A /app` and
-   `cat`, and keep the file out of the context in the first place (see
-   [what a .dockerignore keeps out](#what-a-dockerignore-keeps-out-of-the-image)).
+    Only that no instruction line matched. The history lists instructions,
+    not files, so a copied `.env` does not show up in it. Read the files
+    themselves, as the `.dockerignore` section does with `ls -A /app` and
+    `cat`, and keep the file out of the context in the first place (see
+    [what a .dockerignore keeps out](#what-a-dockerignore-keeps-out-of-the-image)).
 
-   </details>
+    </details>
 
 7. **Hadolint passes your single stage Dockerfile, and Trivy reports 1846
    findings for its image. Which tool is wrong?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Neither. Hadolint reads the Dockerfile, and Trivy reads the image. The
-   findings come from the packages of the full Go base image, which the
-   naive image ships. A multi-stage build on distroless carries none of
-   them (see
-   [the same service, built naively](#the-same-service-built-naively)).
+    Neither. Hadolint reads the Dockerfile, and Trivy reads the image. The
+    findings come from the packages of the full Go base image, which the
+    naive image ships. A multi-stage build on distroless carries none of
+    them (see
+    [the same service, built naively](#the-same-service-built-naively)).
 
-   </details>
+    </details>
 
 ## Further reading
 

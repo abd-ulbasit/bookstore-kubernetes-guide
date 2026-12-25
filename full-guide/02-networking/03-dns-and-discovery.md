@@ -1733,60 +1733,60 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Walk through why `ndots:5` in `resolv.conf` turns a lookup of `api.stripe.com` into four queries. What's the cheapest fix in application code?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `api.stripe.com` has 2 dots, fewer than 5, so the resolver tries it as *relative* first, appending each search domain: `.bookstore.svc.cluster.local`, `.svc.cluster.local`, `.cluster.local` (all NXDOMAIN), then finally as absolute `api.stripe.com`. That's 4 queries (8 with AAAA). Cheapest fix: write the hostname with a trailing dot (`api.stripe.com.`): that signals "absolute", skipping the search list entirely (see §Diagrams, ndots PITFALL).
+    `api.stripe.com` has 2 dots, fewer than 5, so the resolver tries it as *relative* first, appending each search domain: `.bookstore.svc.cluster.local`, `.svc.cluster.local`, `.cluster.local` (all NXDOMAIN), then finally as absolute `api.stripe.com`. That's 4 queries (8 with AAAA). Cheapest fix: write the hostname with a trailing dot (`api.stripe.com.`): that signals "absolute", skipping the search list entirely (see §Diagrams, ndots PITFALL).
 
-   </details>
+    </details>
 
 2. **A teammate creates a Service and a Pod that uses it. The Pod's first lookup returns NXDOMAIN, and it keeps failing after the Service exists. What is cached, where, and for how long? What pattern avoids it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The NXDOMAIN is a denial, and CoreDNS's `cache` plugin keeps denials when the Corefile allows it. A plain `cache 30` keeps one for up to 30 seconds. The lab Corefile disables denial caching for `cluster.local`, so there the failure clears at once. Another cluster may keep it for the full TTL. The pattern is to create dependencies before the workloads that resolve them ([Part 01 ch.05](../01-core-workloads/05-statefulsets.md)), and to keep `cache` TTLs short (see Production notes, negative caching).
+    The NXDOMAIN is a denial, and CoreDNS's `cache` plugin keeps denials when the Corefile allows it. A plain `cache 30` keeps one for up to 30 seconds. The lab Corefile disables denial caching for `cluster.local`, so there the failure clears at once. Another cluster may keep it for the full TTL. The pattern is to create dependencies before the workloads that resolve them ([Part 01 ch.05](../01-core-workloads/05-statefulsets.md)), and to keep `cache` TTLs short (see Production notes, negative caching).
 
-   </details>
+    </details>
 
 3. **A Pod in namespace `default` resolves `postgres.bookstore.svc.cluster.local` to a ClusterIP. Can it connect to the database? What did the lookup reveal, and which control decides the connection?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Not by DNS alone. The lookup returned the ClusterIP, and an SRV query returns the port. It revealed that the Service exists and where it points. Whether the connection succeeds is decided by the NetworkPolicy in force ([ch.06](06-network-policies.md)) and by the database's own authentication. With no policy in place, nothing in the cluster stops that connection. With a default-deny policy that does not allow it, the connection fails even though the name resolved.
+    Not by DNS alone. The lookup returned the ClusterIP, and an SRV query returns the port. It revealed that the Service exists and where it points. Whether the connection succeeds is decided by the NetworkPolicy in force ([ch.06](06-network-policies.md)) and by the database's own authentication. With no policy in place, nothing in the cluster stops that connection. With a default-deny policy that does not allow it, the connection fails even though the name resolved.
 
-   </details>
+    </details>
 
 4. **You apply a default-deny egress NetworkPolicy in `bookstore` and immediately every Pod's DNS breaks. Why, and what's the missing rule?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Default-deny egress blocks UDP/53 (and TCP/53) to CoreDNS in `kube-system`, so every name lookup fails. The policy must explicitly allow DNS egress: `to: namespaceSelector: { kubernetes.io/metadata.name: kube-system }`, `ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]`. This is the single most common gotcha when introducing default-deny: DNS is invisible until it isn't (see §Production notes, "default-deny egress explicitly allows DNS").
+    Default-deny egress blocks UDP/53 (and TCP/53) to CoreDNS in `kube-system`, so every name lookup fails. The policy must explicitly allow DNS egress: `to: namespaceSelector: { kubernetes.io/metadata.name: kube-system }`, `ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]`. This is the single most common gotcha when introducing default-deny: DNS is invisible until it isn't (see §Production notes, "default-deny egress explicitly allows DNS").
 
-   </details>
+    </details>
 
 5. **Hands-on extension: from the probe, run `dig +search +showsearch api.github.com`, then `dig +noall +answer +stats api.github.com.`. Count the attempts. Which search domains came from the cluster, and which from your host? What does this prove about the trailing dot in latency-sensitive code?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Cluster domains come first (`bookstore`, `svc`, `cluster.local`), then any domain your host adds, then the name as written. Each failed attempt is a round-trip, and A and AAAA double them. The absolute form skips the search list entirely, so high-QPS clients that call external hosts should write the trailing dot. The lab run showed one more domain from the host than a bare cluster would (see the hands-on step 3 output).
+    Cluster domains come first (`bookstore`, `svc`, `cluster.local`), then any domain your host adds, then the name as written. Each failed attempt is a round-trip, and A and AAAA double them. The absolute form skips the search list entirely, so high-QPS clients that call external hosts should write the trailing dot. The lab run showed one more domain from the host than a bare cluster would (see the hands-on step 3 output).
 
-   </details>
+    </details>
 
 6. **A CoreDNS Pod goes to CrashLoopBackOff right after you add `forward . /etc/resolv.conf` to its Corefile, on a node whose resolv.conf names `127.0.0.53`. What does the log say, and what are the two fixes?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The `loop` plugin found its own probe. The log has a `[FATAL] plugin/loop` line that names the zone, and the Pod exits with code 1. The fixes are to point the kubelet's `resolvConf` setting at the real resolv.conf, or to forward to an explicit upstream address. See [6d](#6d-a-forward-loop-deliberate-caught-by-the-loop-plugin).
+    The `loop` plugin found its own probe. The log has a `[FATAL] plugin/loop` line that names the zone, and the Pod exits with code 1. The fixes are to point the kubelet's `resolvConf` setting at the real resolv.conf, or to forward to an explicit upstream address. See [6d](#6d-a-forward-loop-deliberate-caught-by-the-loop-plugin).
 
-   </details>
+    </details>
 
 7. **You add a stub zone for `corp.internal` to the cluster Corefile and install NodeLocal DNSCache. Lookups of `corp.internal` fail for Pods on that node. Why, and where is the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   NodeLocal runs its own Corefile in its own ConfigMap, and the stub zone in the cluster Corefile is not inherited. The lookup reaches the node cache, which has no zone for `corp.internal` and sends it to its catch-all block, which forwards to the node's upstream resolvers, so the name is answered by whatever those resolvers say. Add the same stub block to the `node-local-dns` ConfigMap and restart the DaemonSet. See [6f](#6f-nodelocal-dnscache).
+    NodeLocal runs its own Corefile in its own ConfigMap, and the stub zone in the cluster Corefile is not inherited. The lookup reaches the node cache, which has no zone for `corp.internal` and sends it to its catch-all block, which forwards to the node's upstream resolvers, so the name is answered by whatever those resolvers say. Add the same stub block to the `node-local-dns` ConfigMap and restart the DaemonSet. See [6f](#6f-nodelocal-dnscache).
 
-   </details>
+    </details>
 
 8. **NodeLocal DNSCache needs `hostNetwork`, `NET_ADMIN` and a host path, and the CoreDNS binary needs a file capability. How does each fit the restricted profile, and what does the guide do about it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The restricted profile allows none of `hostNetwork`, `NET_ADMIN` or a host path, so NodeLocal cannot run in a restricted namespace. It stays in `kube-system`, which the lab cluster config exempts, and needs no namespace label or registry entry there. If you move it, that namespace needs the `privileged` label and an entry in the namespace exceptions registry. CoreDNS stays restricted: it drops `ALL` and adds back `NET_BIND_SERVICE`, the one capability the restricted profile lets a container add, so that its binary can start. See [6f](#6f-nodelocal-dnscache) and the start of [Operating CoreDNS, run](#operating-coredns-run).
+    The restricted profile allows none of `hostNetwork`, `NET_ADMIN` or a host path, so NodeLocal cannot run in a restricted namespace. It stays in `kube-system`, which the lab cluster config exempts, and needs no namespace label or registry entry there. If you move it, that namespace needs the `privileged` label and an entry in the namespace exceptions registry. CoreDNS stays restricted: it drops `ALL` and adds back `NET_BIND_SERVICE`, the one capability the restricted profile lets a container add, so that its binary can start. See [6f](#6f-nodelocal-dnscache) and the start of [Operating CoreDNS, run](#operating-coredns-run).
 
-   </details>
+    </details>
 
 ## Further reading
 

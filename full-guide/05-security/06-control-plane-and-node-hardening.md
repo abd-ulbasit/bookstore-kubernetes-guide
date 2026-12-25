@@ -1933,91 +1933,91 @@ users:
 1. **An anonymous request to `/api/v1/pods` returns 403 on this cluster. What
    single change would turn that into a 200, and why does the 403 not already
    protect the cluster against it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A ClusterRoleBinding that grants `view` to the group
-   `system:unauthenticated`. The request passes the authenticator as
-   `system:anonymous`, so RBAC is the only gate, and RBAC refuses it only
-   because no such binding exists. One permissive binding removes the gate,
-   which is why turning off anonymous access in an
-   `AuthenticationConfiguration` is a second, independent control.
+    A ClusterRoleBinding that grants `view` to the group
+    `system:unauthenticated`. The request passes the authenticator as
+    `system:anonymous`, so RBAC is the only gate, and RBAC refuses it only
+    because no such binding exists. One permissive binding removes the gate,
+    which is why turning off anonymous access in an
+    `AuthenticationConfiguration` is a second, independent control.
 
-   </details>
+    </details>
 
 2. **A kubelet grant was applied, and a probe made straight after it still
    returned 403. Why, and what does the lab's 35-second wait do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The kubelet caches a denial for 30 seconds, so the probe read the old
-   decision. Nothing about the RBAC object was wrong. The wait lets the cached
-   denial expire before the probe runs.
+    The kubelet caches a denial for 30 seconds, so the probe read the old
+    decision. Nothing about the RBAC object was wrong. The wait lets the cached
+    denial expire before the probe runs.
 
-   </details>
+    </details>
 
 3. **kube-bench fails check `1.2.15` on this node. What is the fix, and what
    does the fix leave open?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Set `--profiling=false` on the API server, the controller manager and the
-   scheduler. The check reads an absent flag as profiling on. The fix does not
-   touch the kubelet or etcd settings, which the same benchmark checks
-   separately. On this node they already pass, but a rebuilt node can fail
-   them.
+    Set `--profiling=false` on the API server, the controller manager and the
+    scheduler. The check reads an absent flag as profiling on. The fix does not
+    touch the kubelet or etcd settings, which the same benchmark checks
+    separately. On this node they already pass, but a rebuilt node can fail
+    them.
 
-   </details>
+    </details>
 
 4. **Why does the kube-bench Job drop every capability and then add
    `DAC_READ_SEARCH` back?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Job runs as root, but reading a file whose permission bits deny the
-   reader is a separate right. Dropping every capability removed that right,
-   and the first run failed with `permission denied`. `DAC_READ_SEARCH` gives
-   back read access to any file and directory. It also lets the Job invoke
-   `open_by_handle_at(2)`, a call that container escapes have used
-   (capabilities(7)), and the lab did not test that. The Job runs as root with
-   `hostPID`, so the capability reaches further than the node's logs and
-   configuration. A narrower form is a non-root user with group read access to
-   the paths it needs. This Job keeps the capability as a recorded exception.
+    The Job runs as root, but reading a file whose permission bits deny the
+    reader is a separate right. Dropping every capability removed that right,
+    and the first run failed with `permission denied`. `DAC_READ_SEARCH` gives
+    back read access to any file and directory. It also lets the Job invoke
+    `open_by_handle_at(2)`, a call that container escapes have used
+    (capabilities(7)), and the lab did not test that. The Job runs as root with
+    `hostPID`, so the capability reaches further than the node's logs and
+    configuration. A narrower form is a non-root user with group read access to
+    the paths it needs. This Job keeps the capability as a recorded exception.
 
-   </details>
+    </details>
 
 5. **The `kube-bench` namespace is labelled `privileged`. What makes that
    acceptable here, and what does it still require?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The job needs `hostPID` and `hostPath` to read the node, which the baseline
-   forbids, and the lab creates the namespace and deletes it when it finishes.
-   Its exception is recorded in the exceptions registry, with its reason, this
-   chapter, and an expiry date within 12 months. A `privileged` namespace with
-   no entry is a finding, not a lab.
+    The job needs `hostPID` and `hostPath` to read the node, which the baseline
+    forbids, and the lab creates the namespace and deletes it when it finishes.
+    Its exception is recorded in the exceptions registry, with its reason, this
+    chapter, and an expiry date within 12 months. A `privileged` namespace with
+    no entry is a finding, not a lab.
 
-   </details>
+    </details>
 
 6. **A token for the right user, with a valid signature, is refused with 401.
    Name two causes that the lab hit, and say how the API server log tells
    them apart.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   An audience the file does not list. The log says `expected audience` and
-   names the audience it got (step 6g). A CEL rule that fails. The log says
-   `validation expression ... failed` and gives the rule's `message` (step
-   6i). A third cause is a request sent before the verifier has the issuer's
-   keys, which the log reports as `authenticator not initialized`.
+    An audience the file does not list. The log says `expected audience` and
+    names the audience it got (step 6g). A CEL rule that fails. The log says
+    `validation expression ... failed` and gives the rule's `message` (step
+    6i). A third cause is a request sent before the verifier has the issuer's
+    keys, which the log reports as `authenticator not initialized`.
 
-   </details>
+    </details>
 
 7. **Bob's token is accepted, and his request for configmaps is forbidden.
    Where is that decided, and what change would let him read them?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   RBAC decides, after authentication has already named him. The change goes
-   in the identity provider: add bob to `platform-engineers`, so the group
-   binding applies. Do not add a binding for `oidc:bob`. Reasoning, not
-   measured: a token issued before the change keeps its old groups until it
-   expires.
+    RBAC decides, after authentication has already named him. The change goes
+    in the identity provider: add bob to `platform-engineers`, so the group
+    binding applies. Do not add a binding for `oidc:bob`. Reasoning, not
+    measured: a token issued before the change keeps its old groups until it
+    expires.
 
-   </details>
+    </details>
 
 ## Further reading
 

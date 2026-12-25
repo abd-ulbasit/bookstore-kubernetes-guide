@@ -730,47 +730,47 @@ Checklist (the developer portal closed when all seven are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What problem does Backstage solve that "a wiki page with links" does not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Software catalog as a queryable, automated entity**: services, owners, dependencies, lifecycle are data, not prose. Backstage can answer "all services owned by team X with no on-call rota" in one query. (2) **Scaffolder templates** that codify the golden path: a developer fills a form, the template renders a new repo + manifests + dashboard + on-call rotation in one action. (3) **Unified UX**: Argo CD status, dashboards, on-call, TechDocs, security scans all under one URL with one auth. (4) **Discoverability**: new engineers find services without asking. The wiki replaces only the documentation surface; Backstage is "the platform's UI."
+    (1) **Software catalog as a queryable, automated entity**: services, owners, dependencies, lifecycle are data, not prose. Backstage can answer "all services owned by team X with no on-call rota" in one query. (2) **Scaffolder templates** that codify the golden path: a developer fills a form, the template renders a new repo + manifests + dashboard + on-call rotation in one action. (3) **Unified UX**: Argo CD status, dashboards, on-call, TechDocs, security scans all under one URL with one auth. (4) **Discoverability**: new engineers find services without asking. The wiki replaces only the documentation surface; Backstage is "the platform's UI."
 
-   </details>
+    </details>
 
 2. **A developer scaffolds a new service from the template. What downstream side-effects should the template trigger to make the service "platform-compliant" out of the box?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The template should: (1) Create a new git repo with `main.go` + Dockerfile + Makefile + restricted-PSA Deployment/Service. (2) Register the new service's Argo CD `Application` in the `bookstore-tenants` project. (3) Join the service to an existing tenant. The platform team onboards tenants (ch.13.02); the template does not create them. (4) Register the service in the Backstage catalog (`catalog-info.yaml`). (5) Wire OpenTelemetry instrumentation, Prometheus ServiceMonitor, Grafana dashboard from a per-service template. (6) Add the team's on-call rotation. Anything not automated by the template becomes a manual chore that gets skipped, and a service skipping any of these is the "ghost service" with no dashboard, no alerts, no owner. The template is the golden path because it removes the alternatives.
+    The template should: (1) Create a new git repo with `main.go` + Dockerfile + Makefile + restricted-PSA Deployment/Service. (2) Register the new service's Argo CD `Application` in the `bookstore-tenants` project. (3) Join the service to an existing tenant. The platform team onboards tenants (ch.13.02); the template does not create them. (4) Register the service in the Backstage catalog (`catalog-info.yaml`). (5) Wire OpenTelemetry instrumentation, Prometheus ServiceMonitor, Grafana dashboard from a per-service template. (6) Add the team's on-call rotation. Anything not automated by the template becomes a manual chore that gets skipped, and a service skipping any of these is the "ghost service" with no dashboard, no alerts, no owner. The template is the golden path because it removes the alternatives.
 
-   </details>
+    </details>
 
 3. **A submitter runs the template with a tenant owned by another team. Which control stops the Application, and what is left if that control is missing?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The permission policy is what stops the run, and this chapter does not
-   ship it. The policy must deny by default and check that the submitter's
-   group owns the tenant. Backstage's default is allow-all, so as built, nothing
-   stops the run. Behind the policy, the `backstage` ServiceAccount can create
-   an Application in any project, because RBAC cannot pin `spec.project`. The
-   `bookstore-tenants` project binds only the Applications that name it. Two
-   gaps therefore remain, the policy and the admission check on the project,
-   and neither RBAC nor the project decides ownership.
+    The permission policy is what stops the run, and this chapter does not
+    ship it. The policy must deny by default and check that the submitter's
+    group owns the tenant. Backstage's default is allow-all, so as built, nothing
+    stops the run. Behind the policy, the `backstage` ServiceAccount can create
+    an Application in any project, because RBAC cannot pin `spec.project`. The
+    `bookstore-tenants` project binds only the Applications that name it. Two
+    gaps therefore remain, the policy and the admission check on the project,
+    and neither RBAC nor the project decides ownership.
 
-   </details>
+    </details>
 
 4. **How do you measure whether the developer portal is "successful"? What metrics do you watch?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Adoption**: number of services scaffolded via the template vs the total number of new services (the rest came from `kubectl apply -f` or manual repos). Goal: >80% from the template. A count of scaffolded services is a claim, and the [adoption section](../11-advanced-production-patterns/10-platform-engineering.md#adoption-the-maturity-model-and-the-operating-model) of 11.10 reads adoption from the cluster with a policy, not from what a template stamped. (2) **DORA**: deployment frequency, change lead time, change fail rate, failed deployment recovery time. Did the portal make these better? (3) **Cognitive load survey**: developer survey rating "I can find what I need to operate my service." (4) **Time to first deploy** for a new engineer's first service: before vs after. (5) **Support ticket volume** asking "where do I find X": a falling number = the portal is working. Adoption alone can be misleading (people use it because they have to); pair with cognitive-load metrics for the honest picture.
+    (1) **Adoption**: number of services scaffolded via the template vs the total number of new services (the rest came from `kubectl apply -f` or manual repos). Goal: >80% from the template. A count of scaffolded services is a claim, and the [adoption section](../11-advanced-production-patterns/10-platform-engineering.md#adoption-the-maturity-model-and-the-operating-model) of 11.10 reads adoption from the cluster with a policy, not from what a template stamped. (2) **DORA**: deployment frequency, change lead time, change fail rate, failed deployment recovery time. Did the portal make these better? (3) **Cognitive load survey**: developer survey rating "I can find what I need to operate my service." (4) **Time to first deploy** for a new engineer's first service: before vs after. (5) **Support ticket volume** asking "where do I find X": a falling number = the portal is working. Adoption alone can be misleading (people use it because they have to); pair with cognitive-load metrics for the honest picture.
 
-   </details>
+    </details>
 
 5. **Hands-on: scaffold a new service via the `new-bookstore-service` template. Watch what happens in (a) the new git repo, (b) Argo CD, (c) the tenant's namespace, (d) the Backstage catalog. How long is the end-to-end "developer to running pod" time?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Illustrative estimates, not measured on the lab. Form submission → ~30s for
-   the template to create the git repo and push the initial commit. Argo CD sync → ~30s for the new Application to reconcile. Pod schedule + start → 30-60s. The tenant must already exist; its onboarding (ch.13.02) is a separate run. Compare this to the "ticket to platform team, wait two weeks" old shape. That is the value the portal delivers, measured in days saved per service per quarter.
+    Illustrative estimates, not measured on the lab. Form submission → ~30s for
+    the template to create the git repo and push the initial commit. Argo CD sync → ~30s for the new Application to reconcile. Pod schedule + start → 30-60s. The tenant must already exist; its onboarding (ch.13.02) is a separate run. Compare this to the "ticket to platform team, wait two weeks" old shape. That is the value the portal delivers, measured in days saved per service per quarter.
 
-   </details>
+    </details>
 
 ## Further reading
 

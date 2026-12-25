@@ -953,48 +953,48 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Explain the difference between scheduler preemption and kubelet node-pressure eviction. Both make a Pod disappear under "out of capacity": how do you tell which one happened?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Preemption is the scheduler proactively evicting strictly *lower-priority* Pods to make room for a Pending higher-priority Pod, ordered by `pod.spec.priority`. Node-pressure eviction is the kubelet killing Pods because the node crossed a memory, disk or PID threshold. It ranks Pods by whether their usage exceeds their requests, then by PriorityClass, then by usage relative to requests; QoS class is not the ranking. Tell them apart: `kubectl get events -n <NS> --field-selector reason=Preempted` shows the scheduler's preemptions, and node Events show `Evicted` with `MemoryPressure` for the kubelet (see §Mental model and §How it works, "Preemption vs. node-pressure eviction").
+    Preemption is the scheduler proactively evicting strictly *lower-priority* Pods to make room for a Pending higher-priority Pod, ordered by `pod.spec.priority`. Node-pressure eviction is the kubelet killing Pods because the node crossed a memory, disk or PID threshold. It ranks Pods by whether their usage exceeds their requests, then by PriorityClass, then by usage relative to requests; QoS class is not the ranking. Tell them apart: `kubectl get events -n <NS> --field-selector reason=Preempted` shows the scheduler's preemptions, and node Events show `Evicted` with `MemoryPressure` for the kubelet (see §Mental model and §How it works, "Preemption vs. node-pressure eviction").
 
-   </details>
+    </details>
 
 2. **A teammate sets `globalDefault: true` on a PriorityClass with value `100000`. What's the cluster-wide effect, and why is this almost always the wrong move?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Every Pod across every namespace that doesn't specify `priorityClassName` now gets priority 100000, including ad-hoc debug Pods, dev workloads, test runs. The ladder is now "everything is high", so nothing is high relative to anything else, and preemption becomes random among tied priorities. Worse, scaling system add-ons or platform tooling without setting an explicit lower class accidentally promotes them. Prefer no `globalDefault` (Pods default to 0) and explicit class names (see §Production notes).
+    Every Pod across every namespace that doesn't specify `priorityClassName` now gets priority 100000, including ad-hoc debug Pods, dev workloads, test runs. The ladder is now "everything is high", so nothing is high relative to anything else, and preemption becomes random among tied priorities. Worse, scaling system add-ons or platform tooling without setting an explicit lower class accidentally promotes them. Prefer no `globalDefault` (Pods default to 0) and explicit class names (see §Production notes).
 
-   </details>
+    </details>
 
 3. **The Bookstore's `db-migrate` Job has `priorityClassName: bookstore-batch` with `preemptionPolicy: Never`. What does this achieve, and how does it differ from a class with the default preemption policy?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With `Never`, the Job still gets its low queue position (scheduled ahead of unclassed Pods when capacity exists), but its `PostFilter` will *not* evict any other Pod to make room for it; batch waits for natural capacity. The default `PreemptLowerPriority` would let batch evict anything below its priority. `Never` is the right choice for deferrable work: schedule when there's room, never disrupt serving or data tiers to run sooner (see §1. Apply the priority ladder and §How it works, preemptionPolicy).
+    With `Never`, the Job still gets its low queue position (scheduled ahead of unclassed Pods when capacity exists), but its `PostFilter` will *not* evict any other Pod to make room for it; batch waits for natural capacity. The default `PreemptLowerPriority` would let batch evict anything below its priority. `Never` is the right choice for deferrable work: schedule when there's room, never disrupt serving or data tiers to run sooner (see §1. Apply the priority ladder and §How it works, preemptionPolicy).
 
-   </details>
+    </details>
 
 4. **You run `kubectl drain node-1`, and it hangs forever even though there's only one Deployment with 3 replicas. List two PDB-related explanations and the fix.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) PDB `minAvailable: 3` for a 3-replica Deployment: any eviction would violate the budget, so the API-eviction returns 429 forever. (2) PDB `maxUnavailable: 0`: same effect from the other side. Drain *strictly* honors PDBs (unlike preemption, which respects them best-effort). Fix: relax the PDB to `minAvailable: 2` (or `maxUnavailable: 1`), so 2 of 3 must remain; drain can take one Pod at a time per node (see §7. cordon/drain/uncordon and §Production notes, "PDBs honored strictly by drain").
+    (1) PDB `minAvailable: 3` for a 3-replica Deployment: any eviction would violate the budget, so the API-eviction returns 429 forever. (2) PDB `maxUnavailable: 0`: same effect from the other side. Drain *strictly* honors PDBs (unlike preemption, which respects them best-effort). Fix: relax the PDB to `minAvailable: 2` (or `maxUnavailable: 1`), so 2 of 3 must remain; drain can take one Pod at a time per node (see §7. cordon/drain/uncordon and §Production notes, "PDBs honored strictly by drain").
 
-   </details>
+    </details>
 
 5. **Hands-on extension: apply the Bookstore PriorityClasses, deploy a "filler" Deployment with `priorityClassName: bookstore-batch` that requests most of a node's CPU, then deploy a `bookstore-data` Pod that needs that CPU. What do you observe in `kubectl get events`, and what would change if you reversed the priority classes?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   You see `Preempted` events for filler Pods: the scheduler evicts them (graceful SIGTERM + terminationGracePeriod) to make room for the data Pod, which then schedules on the freed node (its `status.nominatedNodeName` set during the gap). Reversing priorities makes filler the higher tier: now `bookstore-data` would have no lower-priority Pods to preempt and would simply stay `Pending` until natural capacity appears (see §5. Watch a tenant preempt across namespaces).
+    You see `Preempted` events for filler Pods: the scheduler evicts them (graceful SIGTERM + terminationGracePeriod) to make room for the data Pod, which then schedules on the freed node (its `status.nominatedNodeName` set during the gap). Reversing priorities makes filler the higher tier: now `bookstore-data` would have no lower-priority Pods to preempt and would simply stay `Pending` until natural capacity appears (see §5. Watch a tenant preempt across namespaces).
 
-   </details>
+    </details>
 
 6. **A tenant's Deployment names `bookstore-data`, and RBAC lets the tenant
    create Deployments but not Pods. Does RBAC on Pods stop the preemption?
    What does a quota do that RBAC does not, and what does neither cover?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   RBAC on Pods does not stop it. The Deployment is allowed, and the ReplicaSet controller creates the Pods, so the class reaches the scheduler. A ResourceQuota whose `scopeSelector` names the class refuses at Pod admission, whichever controller created the Pod, and section 6 shows the ReplicaSet's `FailedCreate` event. Neither covers a namespace that has no quota, unless the admission configuration requires one, and neither covers a cluster administrator who can edit the quota or the classes. Those belong to platform RBAC and to the cluster's admission configuration.
+    RBAC on Pods does not stop it. The Deployment is allowed, and the ReplicaSet controller creates the Pods, so the class reaches the scheduler. A ResourceQuota whose `scopeSelector` names the class refuses at Pod admission, whichever controller created the Pod, and section 6 shows the ReplicaSet's `FailedCreate` event. Neither covers a namespace that has no quota, unless the admission configuration requires one, and neither covers a cluster administrator who can edit the quota or the classes. Those belong to platform RBAC and to the cluster's admission configuration.
 
-   </details>
+    </details>
 
 ## Further reading
 

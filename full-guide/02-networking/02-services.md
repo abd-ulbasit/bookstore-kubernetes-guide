@@ -1697,85 +1697,85 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **A teammate believes kube-proxy is "the load balancer" in the data path for ClusterIP traffic. Why is this wrong, and what's actually doing the forwarding?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   kube-proxy is a *controller* that programs iptables/nftables/eBPF rules on each node based on Services and EndpointSlices; the **kernel** does the per-packet DNAT and forwarding. For a ClusterIP, no userspace proxy sits in the data path: a packet to `ClusterIP:port` hits the kernel rule, gets DNAT'd to a chosen endpoint IP:port, and conntrack pins the flow. This is why ClusterIP has near-zero per-hop overhead (see §Mental model and §kube-proxy modes).
+    kube-proxy is a *controller* that programs iptables/nftables/eBPF rules on each node based on Services and EndpointSlices; the **kernel** does the per-packet DNAT and forwarding. For a ClusterIP, no userspace proxy sits in the data path: a packet to `ClusterIP:port` hits the kernel rule, gets DNAT'd to a chosen endpoint IP:port, and conntrack pins the flow. This is why ClusterIP has near-zero per-hop overhead (see §Mental model and §kube-proxy modes).
 
-   </details>
+    </details>
 
 2. **You scale `catalog` from 3 to 10 replicas. Within ~1 second, traffic spreads across all 10. Walk through which controllers and components made this happen.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Deployment controller creates 7 new Pods. (2) kubelet starts them; readiness probe passes (they're Ready). (3) EndpointSlice controller, watching Pods matching the Service's selector, adds the 7 new Pod IPs to the EndpointSlice(s). (4) Every node's kube-proxy is watching EndpointSlices, sees the updated set, and rewrites the iptables/nftables/eBPF rules. (5) The kernel's DNAT now includes the new endpoints, so load balances across all 10. The Service VIP never changed; the address book did (see §Mental model and §How it works under the hood, EndpointSlices).
+    (1) Deployment controller creates 7 new Pods. (2) kubelet starts them; readiness probe passes (they're Ready). (3) EndpointSlice controller, watching Pods matching the Service's selector, adds the 7 new Pod IPs to the EndpointSlice(s). (4) Every node's kube-proxy is watching EndpointSlices, sees the updated set, and rewrites the iptables/nftables/eBPF rules. (5) The kernel's DNAT now includes the new endpoints, so load balances across all 10. The Service VIP never changed; the address book did (see §Mental model and §How it works under the hood, EndpointSlices).
 
-   </details>
+    </details>
 
 3. **A Service of type `LoadBalancer` stays `<pending>` on a kind cluster. On EKS, the same manifest provisions an LB but you find your team has 30 of them and a surprise cloud bill. Explain both observations.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `kind` has no cloud-controller-manager, so nothing watches Service type=LoadBalancer to allocate an LB, so it stays `<pending>` forever, unless you run cloud-provider-kind ([10.04 step 4a](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md#4a-a-load-balancer-on-kind-what-cloud-provider-kind-adds-run)). On EKS, the cloud-controller-manager provisions a real cloud LB (NLB/ALB) per Service of type LoadBalancer. Each one is a separate billed resource, so 30 Services means 30 LBs. The pattern is one cloud LB for the cluster, fronting an Ingress/Gateway controller that L7-routes to many Services (see §Service types and §Production notes, EKS/GKE/AKS).
+    `kind` has no cloud-controller-manager, so nothing watches Service type=LoadBalancer to allocate an LB, so it stays `<pending>` forever, unless you run cloud-provider-kind ([10.04 step 4a](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md#4a-a-load-balancer-on-kind-what-cloud-provider-kind-adds-run)). On EKS, the cloud-controller-manager provisions a real cloud LB (NLB/ALB) per Service of type LoadBalancer. Each one is a separate billed resource, so 30 Services means 30 LBs. The pattern is one cloud LB for the cluster, fronting an Ingress/Gateway controller that L7-routes to many Services (see §Service types and §Production notes, EKS/GKE/AKS).
 
-   </details>
+    </details>
 
 4. **You set `externalTrafficPolicy: Local` on a NodePort Service to preserve client IPs, but your monitoring shows uneven traffic: some nodes get 5x more requests than others. What's happening and what's the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `Local` only delivers traffic to endpoints *on the receiving node*, with no SNAT/hop. If Pods are unevenly spread across nodes (e.g., one node has 3 catalog Pods, another has 1), the cloud LB still distributes evenly across nodes, but the node with more Pods absorbs proportionally more traffic. Fix: pair `Local` with `topologySpreadConstraints` to spread Pods evenly across nodes (see §Headless, sessionAffinity, externalTrafficPolicy and §Production notes).
+    `Local` only delivers traffic to endpoints *on the receiving node*, with no SNAT/hop. If Pods are unevenly spread across nodes (e.g., one node has 3 catalog Pods, another has 1), the cloud LB still distributes evenly across nodes, but the node with more Pods absorbs proportionally more traffic. Fix: pair `Local` with `topologySpreadConstraints` to spread Pods evenly across nodes (see §Headless, sessionAffinity, externalTrafficPolicy and §Production notes).
 
-   </details>
+    </details>
 
 5. **Hands-on extension: apply `40-services.yaml`, then `kubectl rollout restart deploy/catalog -n bookstore`. From an ephemeral debug Pod, `curl http://catalog.bookstore.svc.cluster.local/healthz` repeatedly during the rollout. What do you observe, and what does it prove?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Every call succeeds, even though every catalog Pod IP changes during the rollout. The Service VIP and DNS name are stable; the EndpointSlice controller continuously removes terminating Pods (failing readiness) and adds new Ready ones. kube-proxy keeps node rules in sync. This proves the decoupling: clients never need to know Pod IPs, and rollouts cause zero observable interruption *iff* readiness probes are honest about when a Pod can serve (see §3. The Service is a stable front door).
+    Every call succeeds, even though every catalog Pod IP changes during the rollout. The Service VIP and DNS name are stable; the EndpointSlice controller continuously removes terminating Pods (failing readiness) and adds new Ready ones. kube-proxy keeps node rules in sync. This proves the decoupling: clients never need to know Pod IPs, and rollouts cause zero observable interruption *iff* readiness probes are honest about when a Pod can serve (see §3. The Service is a stable front door).
 
-   </details>
+    </details>
 
 6. **A teammate adds `externalIPs: [203.0.113.10]` to the `catalog` Service so
    the office network can reach it. What does the field do, what is the
    threat, and what should they use instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `spec.externalIPs` makes the cluster route traffic for that IP and port to
-   the Service's endpoints, whether or not the cluster owns the address. Anyone
-   who can create a Service with the field can intercept traffic to the IP it
-   names (CVE-2020-8554, unfixed upstream). Upstream
-   [deprecated the field in v1.36](https://kubernetes.io/blog/2026/05/14/kubernetes-v1-36-deprecation-and-removal-of-service-externalips/)
-   and recommends an external load balancer controller or a Gateway API
-   implementation. In this guide that is [ch.05](05-gateway-api.md), and the
-   admission rule that refuses the field is
-   [05.07](../05-security/07-admission-control-and-policy-as-code.md).
+    `spec.externalIPs` makes the cluster route traffic for that IP and port to
+    the Service's endpoints, whether or not the cluster owns the address. Anyone
+    who can create a Service with the field can intercept traffic to the IP it
+    names (CVE-2020-8554, unfixed upstream). Upstream
+    [deprecated the field in v1.36](https://kubernetes.io/blog/2026/05/14/kubernetes-v1-36-deprecation-and-removal-of-service-externalips/)
+    and recommends an external load balancer controller or a Gateway API
+    implementation. In this guide that is [ch.05](05-gateway-api.md), and the
+    admission rule that refuses the field is
+    [05.07](../05-security/07-admission-control-and-policy-as-code.md).
 
-   </details>
+    </details>
 
 7. **A Service create fails with `range is full`. How can the team fix it
    live, and what stops them removing the new range later?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A `ServiceCIDR` adds a range to the cluster's Service ranges, with no
-   restart of the API server and no change to its flags. Step 6g adds one for
-   `10.97.0.0/24`, and the next Service, `web-ext`, takes its address from it
-   (`10.97.0.233`). Services that already exist keep their addresses. The
-   new range carries a finalizer. While a Service still has an address from
-   it, deleting it leaves the object in `Terminating` with `Ready=False`
-   (step 6h), so the Service goes first.
+    A `ServiceCIDR` adds a range to the cluster's Service ranges, with no
+    restart of the API server and no change to its flags. Step 6g adds one for
+    `10.97.0.0/24`, and the next Service, `web-ext`, takes its address from it
+    (`10.97.0.233`). Services that already exist keep their addresses. The
+    new range carries a finalizer. While a Service still has an address from
+    it, deleting it leaves the object in `Terminating` with `Ready=False`
+    (step 6h), so the Service goes first.
 
-   </details>
+    </details>
 
 8. **Under `PreferSameZone`, one zone has one Pod and its neighbour has two.
    Why does the single Pod take twice the load of each of the others, and
    what are two fixes?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The hint keeps each client in its own zone, and the Pods in a zone share
-   that zone's traffic however many there are. In step 6i, `client-b` sent
-   all 60 requests to the one zone-b Pod, while `client-a` split its 60 over
-   the two zone-a Pods, 27 and 33. Two fixes: topology spread constraints, so
-   that every zone has enough Pods, or one Deployment per zone, sized for that
-   zone's traffic. Step 6k shows that `PreferSameNode` answers a client
-   whose node has no endpoint, which `Local` does not (02.07 step 7c).
+    The hint keeps each client in its own zone, and the Pods in a zone share
+    that zone's traffic however many there are. In step 6i, `client-b` sent
+    all 60 requests to the one zone-b Pod, while `client-a` split its 60 over
+    the two zone-a Pods, 27 and 33. Two fixes: topology spread constraints, so
+    that every zone has enough Pods, or one Deployment per zone, sized for that
+    zone's traffic. Step 6k shows that `PreferSameNode` answers a client
+    whose node has no endpoint, which `Local` does not (02.07 step 7c).
 
-   </details>
+    </details>
 
 ## Further reading
 

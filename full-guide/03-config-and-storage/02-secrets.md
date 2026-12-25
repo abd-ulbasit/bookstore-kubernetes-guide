@@ -1062,86 +1062,86 @@ Checklist:
 1. **A teammate stores a database password in a Secret and asserts "it's
    encoded, so it's safe in Git". Why are they wrong, and what's the minimum
    production hardening?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `data` is base64-encoded, not encrypted. `kubectl get secret ... -o
-   jsonpath='{.data.X}' | base64 -d` reverses it in one command, and etcd
-   holds the same reversible bytes unless encryption at rest is on. A value
-   applied with `stringData` also sits in plain text in the last-applied
-   annotation. Minimum hardening: (a) keep real values out of Git, with an
-   external store
-   ([11.05](../11-advanced-production-patterns/05-secrets-at-scale.md));
-   (b) enable encryption at rest
-   ([05.04](../05-security/04-secrets-and-cluster-hardening.md)); (c) grant
-   `get`, `list` and Pod
-   `create` on Secrets only where needed ([step
-   4](#4-who-can-read-one-secret-get-by-name)
-   to [step 6](#6-a-subject-that-may-only-create-pods-reads-a-secret)).
+    `data` is base64-encoded, not encrypted. `kubectl get secret ... -o
+    jsonpath='{.data.X}' | base64 -d` reverses it in one command, and etcd
+    holds the same reversible bytes unless encryption at rest is on. A value
+    applied with `stringData` also sits in plain text in the last-applied
+    annotation. Minimum hardening: (a) keep real values out of Git, with an
+    external store
+    ([11.05](../11-advanced-production-patterns/05-secrets-at-scale.md));
+    (b) enable encryption at rest
+    ([05.04](../05-security/04-secrets-and-cluster-hardening.md)); (c) grant
+    `get`, `list` and Pod
+    `create` on Secrets only where needed ([step
+    4](#4-who-can-read-one-secret-get-by-name)
+    to [step 6](#6-a-subject-that-may-only-create-pods-reads-a-secret)).
 
-   </details>
+    </details>
 
 2. **You grant no one `get secrets` in `prod` and consider yourself secure.
    A colleague points out what is still open. What, and why does the grant not
    cover it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `pods/exec` runs a command in a running container, and that command reads
-   the container's mounted files, as [step 7](#7-the-secret-as-files-and-the-mode-the-app-sees)
-   shows. `create pods` mounts any Secret in the namespace. `pods/attach` and
-   `pods/portforward` reach the container's streams and ports, so they belong
-   in the same review. None of these needs `get secrets`, and the kubelet reads
-   the Secret for the Pod, not for the creator. Restricting `get` while leaving
-   those verbs open is a false sense of security. Lock them down together
-   ([step 6](#6-a-subject-that-may-only-create-pods-reads-a-secret),
-   [05.01](../05-security/01-authn-authz-rbac.md)).
+    `pods/exec` runs a command in a running container, and that command reads
+    the container's mounted files, as [step 7](#7-the-secret-as-files-and-the-mode-the-app-sees)
+    shows. `create pods` mounts any Secret in the namespace. `pods/attach` and
+    `pods/portforward` reach the container's streams and ports, so they belong
+    in the same review. None of these needs `get secrets`, and the kubelet reads
+    the Secret for the Pod, not for the creator. Restricting `get` while leaving
+    those verbs open is a false sense of security. Lock them down together
+    ([step 6](#6-a-subject-that-may-only-create-pods-reads-a-secret),
+    [05.01](../05-security/01-authn-authz-rbac.md)).
 
-   </details>
+    </details>
 
 3. **The Bookstore's catalog reads `DB_DSN` from its environment. You mount
    the credentials as files instead. What changes, and what does the Bookstore
    still not get?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   For a Secret that is not immutable, a mounted file re-syncs when the Secret
-   changes, so the app can pick up a new value without a rollout. The value
-   also stays out of `/proc/<pid>/environ` and out of the child processes. The
-   Bookstore's Go services read `DB_DSN` with `os.Getenv`, so a file gives them
-   nothing until the services read a file ([the known
-   gap](#the-gap-the-bookstore-still-has)). The Postgres StatefulSet is in the
-   same position: `postgres-0` takes its password as an environment variable
-   through `envFrom`. Only the restore Pod in
-   [03.05](05-stateful-data-patterns.md) reads the file form, through
-   `POSTGRES_PASSWORD_FILE`.
+    For a Secret that is not immutable, a mounted file re-syncs when the Secret
+    changes, so the app can pick up a new value without a rollout. The value
+    also stays out of `/proc/<pid>/environ` and out of the child processes. The
+    Bookstore's Go services read `DB_DSN` with `os.Getenv`, so a file gives them
+    nothing until the services read a file ([the known
+    gap](#the-gap-the-bookstore-still-has)). The Postgres StatefulSet is in the
+    same position: `postgres-0` takes its password as an environment variable
+    through `envFrom`. Only the restore Pod in
+    [03.05](05-stateful-data-patterns.md) reads the file form, through
+    `POSTGRES_PASSWORD_FILE`.
 
-   </details>
+    </details>
 
 4. **A teammate sets `immutable: true` on a Secret and believes nobody can
    change its value now. What does the flag stop, and what still changes it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It stops every in-place write through the API: a `patch`, an `update` or a
-   `replace` of `data` or `stringData` is refused ([step
-   8](#8-an-immutable-secret-refuses-an-in-place-change)). It does not stop a
-   subject with `delete` from removing the Secret and creating it again under
-   the same name, and it does not stop a Pod that already mounts the old value
-   from reading it. The rotation pattern is a new name, a new Pod template
-   reference and a rollout. Review `delete` with `patch`.
+    It stops every in-place write through the API: a `patch`, an `update` or a
+    `replace` of `data` or `stringData` is refused ([step
+    8](#8-an-immutable-secret-refuses-an-in-place-change)). It does not stop a
+    subject with `delete` from removing the Secret and creating it again under
+    the same name, and it does not stop a Pod that already mounts the old value
+    from reading it. The rotation pattern is a new name, a new Pod template
+    reference and a rollout. Review `delete` with `patch`.
 
-   </details>
+    </details>
 
 5. **A teammate grants `list` on Secrets with `resourceNames:
    ["db-credentials"]` and says the subject can see only that Secret. What is
    right about the grant, and what is wrong?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Right: a request with a `metadata.name=db-credentials` field selector
-   returns only that Secret, and the subject cannot read any other name
-   through `get`. Wrong: a plain `list` of the collection is refused, so the
-   grant does not allow the list the teammate imagines. Also, the names do not
-   reach `create` at all. The reliable way to scope a read is `get` with the
-   name ([step 4](#4-who-can-read-one-secret-get-by-name)).
+    Right: a request with a `metadata.name=db-credentials` field selector
+    returns only that Secret, and the subject cannot read any other name
+    through `get`. Wrong: a plain `list` of the collection is refused, so the
+    grant does not allow the list the teammate imagines. Also, the names do not
+    reach `create` at all. The reliable way to scope a read is `get` with the
+    name ([step 4](#4-who-can-read-one-secret-get-by-name)).
 
-   </details>
+    </details>
 
 ## Further reading
 

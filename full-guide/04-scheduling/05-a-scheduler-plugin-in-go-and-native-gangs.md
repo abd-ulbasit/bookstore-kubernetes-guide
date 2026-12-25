@@ -1989,66 +1989,66 @@ Plugin checklist:
 
 1. **A team asks for a plugin to pack GPU Pods. All their nodes have 8 GPUs.
    What do you suggest first?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A profile with `NodeResourcesFit` set to `MostAllocated` on
-   `nvidia.com/gpu`. On the uniform fleet in step 5 it kept as many whole
-   nodes as the plugin did, and there is no binary to maintain.
+    A profile with `NodeResourcesFit` set to `MostAllocated` on
+    `nvidia.com/gpu`. On the uniform fleet in step 5 it kept as many whole
+    nodes as the plugin did, and there is no binary to maintain.
 
-   </details>
+    </details>
 
 2. **A Pod your plugin rejected stays Pending after the node is fixed, then
    runs by itself some minutes later, with no other change. What is wrong?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The registration. Either `EventsToRegister` returns no matching event, or
-   the hint answers `QueueSkip` for that change, and only the periodic flush
-   rescued the Pod. Write a table test that looks the hint up in
-   `EventsToRegister` and gives it the old and new node.
+    The registration. Either `EventsToRegister` returns no matching event, or
+    the hint answers `QueueSkip` for that change, and only the periodic flush
+    rescued the Pod. Write a table test that looks the hint up in
+    `EventsToRegister` and gives it the old and new node.
 
-   </details>
+    </details>
 
 3. **The burn-in Filter is in place. Can a developer still run a GPU Pod on a
    node that failed burn-in, and how do you stop it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Yes. The Filter runs only in `gpu-scheduler`. The Pod can name the default
-   scheduler or set `spec.nodeName`. Taint it `NoExecute` until it passes,
-   deny `nodeName` by admission, keep who
-   may tolerate that taint under admission control, and set the pass label
-   under `node-restriction.kubernetes.io/` with `patch nodes` granted to very
-   few identities.
+    Yes. The Filter runs only in `gpu-scheduler`. The Pod can name the default
+    scheduler or set `spec.nodeName`. Taint it `NoExecute` until it passes,
+    deny `nodeName` by admission, keep who
+    may tolerate that taint under admission control, and set the pass label
+    under `node-restriction.kubernetes.io/` with `patch nodes` granted to very
+    few identities.
 
-   </details>
+    </details>
 
 4. **Why does the second scheduler's ServiceAccount need care even though its
    role is a third the size of the default's?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It can create `pods/binding` across the cluster, so it can place any
-   pending Pod on any node, including a node meant for sensitive work. It
-   also reads every Pod. Nothing else should run as it or in its namespace.
+    It can create `pods/binding` across the cluster, so it can place any
+    pending Pod on any node, including a node meant for sensitive work. It
+    also reads every Pod. Nothing else should run as it or in its namespace.
 
-   </details>
+    </details>
 
 5. **You add the `GenericWorkload` gate to a cluster and new Pods stop
    scheduling. What did you miss?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The API group. The scheduler now watches PodGroups, the server does not
-   serve them, and the watch never syncs. Add
-   `--runtime-config=scheduling.k8s.io/v1beta1=true` to the API server.
+    The API group. The scheduler now watches PodGroups, the server does not
+    serve them, and the watch never syncs. Add
+    `--runtime-config=scheduling.k8s.io/v1beta1=true` to the API server.
 
-   </details>
+    </details>
 
 6. **A gang of four shows three Pods Pending with no condition. Is the
    scheduler broken?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. The group is held before the queue until the PodGroup and `minCount`
-   Pods exist. Look for the missing Pod, often refused by quota or admission.
+    No. The group is held before the queue until the PodGroup and `minCount`
+    Pods exist. Look for the missing Pod, often refused by quota or admission.
 
-   </details>
+    </details>
 
 ## Further reading
 

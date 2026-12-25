@@ -1575,57 +1575,57 @@ Checklist:
 1. **Security.** `plan_reader` has a 5-second `statement_timeout` in its role
    settings. Can it run a ten-minute query?
 
-   <details>
-   <summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-   Yes. The setting is a default, and the session can change it with SET, as
-   step 14 shows. A deadline enforced by the client does not depend on the
-   session's settings.
+    Yes. The setting is a default, and the session can change it with SET, as
+    step 14 shows. A deadline enforced by the client does not depend on the
+    session's settings.
 
-   </details>
+    </details>
 
 2. **Security.** Why is `pg_read_all_stats` a sensitive grant?
 
-   <details>
-   <summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-   It shows other sessions' activity and the statement text of other users in
-   `pg_stat_activity` and `pg_stat_statements`. That text can hold values, in
-   comments, SET statements and literals that were not replaced.
+    It shows other sessions' activity and the statement text of other users in
+    `pg_stat_activity` and `pg_stat_statements`. That text can hold values, in
+    comments, SET statements and literals that were not replaced.
 
-   </details>
+    </details>
 
 3. **Loops.** A node reads `actual time=0.210..0.210 rows=1 loops=3`. How many
    rows did it return, and how much time did it take?
 
-   <details>
-   <summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-   Three rows, and about 0.63 ms. Both figures are averages per loop.
+    Three rows, and about 0.63 ms. Both figures are averages per loop.
 
-   </details>
+    </details>
 
 4. **Cursor.** What goes wrong with a cursor on `created_at` alone?
 
-   <details>
-   <summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-   Rows can share a timestamp. A page boundary that falls among them can skip
-   or repeat rows. Add a unique column to the sort and to the cursor.
+    Rows can share a timestamp. A page boundary that falls among them can skip
+    or repeat rows. Add a unique column to the sort and to the cursor.
 
-   </details>
+    </details>
 
 5. **VACUUM.** A VACUUM reports 400000 dead rows that are not yet removable.
    Two sessions are idle in transaction. How do you tell which one matters?
 
-   <details>
-   <summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-   Look for a large `age(backend_xmin)` or `age(backend_xid)` in
-   `pg_stat_activity`. Only a session that holds a snapshot or a transaction ID
-   can hold rows back; in the lab the READ COMMITTED session had neither.
+    Look for a large `age(backend_xmin)` or `age(backend_xid)` in
+    `pg_stat_activity`. Only a session that holds a snapshot or a transaction ID
+    can hold rows back; in the lab the READ COMMITTED session had neither.
 
-   </details>
+    </details>
 
 ## Further reading
 

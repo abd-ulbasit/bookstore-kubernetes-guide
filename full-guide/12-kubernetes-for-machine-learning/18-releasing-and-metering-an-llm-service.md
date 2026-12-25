@@ -2758,116 +2758,116 @@ Checklist for a release of a metered LLM service:
 1. Security. The meter keys on `x-tenant-id`. Why can the client not be
    trusted to set that header, and what does the gateway use instead?
 
-   <details><summary>Answer</summary>
+    <details><summary>Answer</summary>
 
-   The client writes the header, so any client can name any tenant. In the
-   lab one client named the victim's tenant in the header, and the victim's
-   next request got 429 (step 19). The fix is to take the tenant from a
-   verified token: the `SecurityPolicy` checks the token and writes its claim
-   into the header over whatever the client sent. A request with no token gets
-   401, and a token for one tenant with a header naming another is charged to
-   the token's tenant.
+    The client writes the header, so any client can name any tenant. In the
+    lab one client named the victim's tenant in the header, and the victim's
+    next request got 429 (step 19). The fix is to take the tenant from a
+    verified token: the `SecurityPolicy` checks the token and writes its claim
+    into the header over whatever the client sent. A request with no token gets
+    401, and a token for one tenant with a header naming another is charged to
+    the token's tenant.
 
-   </details>
+    </details>
 
 2. Security. The adapter files are pinned by a list of SHA-256 digests. Why is
    that list not provenance?
 
-   <details><summary>Answer</summary>
+    <details><summary>Answer</summary>
 
-   A digest list says which bytes were pinned. It does not say who made them
-   or that the maker was trusted. The list has no signer, so whoever writes it
-   can pin a tampered file as easily as a good one. A signature from a known
-   key ties the bytes to a signer, which is what
-   [12.09](09-securing-llm-serving-and-model-supply-chain.md) builds with
-   signed model directories.
+    A digest list says which bytes were pinned. It does not say who made them
+    or that the maker was trusted. The list has no signer, so whoever writes it
+    can pin a tampered file as easily as a good one. A signature from a known
+    key ties the bytes to a signer, which is what
+    [12.09](09-securing-llm-serving-and-model-supply-chain.md) builds with
+    signed model directories.
 
-   </details>
+    </details>
 
 3. Two lines from the recording:
 
-   ```text
-   stable v1 TTFT p95: 99 ms
-   v2: 29 requests measured, TTFT p95 2425 ms (limit 500), 5xx 0 of 29 (limit 2%)
-   ```
+    ```text
+    stable v1 TTFT p95: 99 ms
+    v2: 29 requests measured, TTFT p95 2425 ms (limit 500), 5xx 0 of 29 (limit 2%)
+    ```
 
-   Which line is a baseline and which is a gate result? What did the gate do,
-   and what decided it?
+    Which line is a baseline and which is a gate result? What did the gate do,
+    and what decided it?
 
-   <details><summary>Answer</summary>
+    <details><summary>Answer</summary>
 
-   The first line is the stable version's baseline and decides nothing. The
-   second is the gate's reading of the canary: its p95 of 2425 ms is over the
-   500 ms limit, so the gate failed it and the release rolled back to weights
-   of 100 and 0. The 2425 ms is an interpolation inside a 1.5 s wide bucket.
-   The slowest whole request in that run took 1.60 s, so the real p95 is
-   lower, near the configured 1.5 s, and still about three times the limit.
-   The gate compares a version with a fixed limit and not with the other
-   version. The 5xx share was 0, so the failure came from latency alone, and a
-   gate that checked errors only would have passed v2.
+    The first line is the stable version's baseline and decides nothing. The
+    second is the gate's reading of the canary: its p95 of 2425 ms is over the
+    500 ms limit, so the gate failed it and the release rolled back to weights
+    of 100 and 0. The 2425 ms is an interpolation inside a 1.5 s wide bucket.
+    The slowest whole request in that run took 1.60 s, so the real p95 is
+    lower, near the configured 1.5 s, and still about three times the limit.
+    The gate compares a version with a fixed limit and not with the other
+    version. The 5xx share was 0, so the failure came from latency alone, and a
+    gate that checked errors only would have passed v2.
 
-   </details>
+    </details>
 
 4. Step 8 reports 18333 ms for v2's first-token p95 on mirrored traffic, and
    step 7 reports 2425 ms at a 10 percent split. Is v2 about 7.6 times worse
    under mirroring?
 
-   <details><summary>Answer</summary>
+    <details><summary>Answer</summary>
 
-   No. The two numbers do not measure the same load. The mirror copied every
-   request to one replica with `--max-num-seqs 4`, and the split sent it 29
-   measured requests. The configured first token is 1,500 ms, so most of the
-   18 seconds was spent somewhere else, and a queue is the likely cause. The
-   lab did not read `vllm:num_requests_waiting`, so the cause is not shown. A
-   slowdown factor needs the same load on both runs. Both are also estimates
-   inside wide histogram buckets.
+    No. The two numbers do not measure the same load. The mirror copied every
+    request to one replica with `--max-num-seqs 4`, and the split sent it 29
+    measured requests. The configured first token is 1,500 ms, so most of the
+    18 seconds was spent somewhere else, and a queue is the likely cause. The
+    lab did not read `vllm:num_requests_waiting`, so the cause is not shown. A
+    slowdown factor needs the same load on both runs. Both are also estimates
+    inside wide histogram buckets.
 
-   </details>
+    </details>
 
 5. Grace-period arithmetic. A Pod sets `terminationGracePeriodSeconds` to 20
    and runs a `preStop` sleep of 5 seconds. How long does the container have
    after SIGTERM, and what happens to a stream that needs 16 seconds after
    SIGTERM?
 
-   <details><summary>Answer</summary>
+    <details><summary>Answer</summary>
 
-   The grace period counts from before the `preStop` hook. The sleep uses 5 of
-   the 20 seconds, so SIGTERM arrives at 5 seconds and SIGKILL at 20, which
-   leaves 15 seconds. A stream that needs 16 seconds is cut one second short.
-   The lab's own numbers show a cut at a shorter grace: 2 seconds ended the
-   stream at 210 chunks, and 20 seconds let all 452 chunks and `[DONE]`
-   through.
+    The grace period counts from before the `preStop` hook. The sleep uses 5 of
+    the 20 seconds, so SIGTERM arrives at 5 seconds and SIGKILL at 20, which
+    leaves 15 seconds. A stream that needs 16 seconds is cut one second short.
+    The lab's own numbers show a cut at a shorter grace: 2 seconds ended the
+    stream at 210 chunks, and 20 seconds let all 452 chunks and `[DONE]`
+    through.
 
-   </details>
+    </details>
 
 6. Step 18 sets `max_tokens` to 20 for one tenant. That tenant asked for 5
    tokens and the usage line reads `"completion_tokens":20`. What does that
    tell you about the cap, and what would a clamp have returned?
 
-   <details><summary>Answer</summary>
+    <details><summary>Answer</summary>
 
-   The cap sets the value. It does not take the lower of the client's number
-   and its own. A clamp would have returned at most 5 completion tokens. A set
-   is simple to reason about, but it can give a client more output than it
-   asked for, so check `finish_reason` and the usage on responses. The cap
-   also covers `max_tokens` only. An engine reads `max_completion_tokens`
-   first, so a client that sends it passes the cap unless the policy sets or
-   removes that field too.
+    The cap sets the value. It does not take the lower of the client's number
+    and its own. A clamp would have returned at most 5 completion tokens. A set
+    is simple to reason about, but it can give a client more output than it
+    asked for, so check `finish_reason` and the usage on responses. The cap
+    also covers `max_tokens` only. An engine reads `max_completion_tokens`
+    first, so a client that sends it passes the cap unless the policy sets or
+    removes that field too.
 
-   </details>
+    </details>
 
 7. Security. A QuotaPolicy is in place, but its rate limit service was never
    installed. What does a request from an over-quota tenant receive, and why
    is that a gap?
 
-   <details><summary>Answer</summary>
+    <details><summary>Answer</summary>
 
-   The request is allowed through. By default the quota check fails open when
-   the rate limit service is absent, so the policy looks installed and limits
-   nothing. A limit that fails open needs an alert on its service, so that a
-   missing service shows up before a tenant uses the quota.
+    The request is allowed through. By default the quota check fails open when
+    the rate limit service is absent, so the policy looks installed and limits
+    nothing. A limit that fails open needs an alert on its service, so that a
+    missing service shows up before a tenant uses the quota.
 
-   </details>
+    </details>
 
 ## Further reading
 

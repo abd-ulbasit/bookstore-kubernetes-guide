@@ -677,47 +677,47 @@ Readiness checklist (Phase 13a complete when all four are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Name three things that make Bookstore v2 a "different artifact" rather than "v1 with more features."**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Multi-tenancy**: v1 is single-tenant in one namespace; v2 is N tenants, each with their own data, identity, quotas, and dashboards. Adding a "tenant_id" column to v1's tables wouldn't fix the cross-tenant access, identity, cost-allocation, or blast-radius story. (2) **Multi-region active-active**: v1 runs in one cluster; v2 runs in three regions with cross-region Postgres replication, DNS failover, and an SLO that survives region loss. (3) **Real auth + edge + observability + ML loop + payments-with-saga + cost-visibility**: each of these is a chapter's worth of new infrastructure, not a code change. The total surface is qualitatively bigger and operationally different.
+    (1) **Multi-tenancy**: v1 is single-tenant in one namespace; v2 is N tenants, each with their own data, identity, quotas, and dashboards. Adding a "tenant_id" column to v1's tables wouldn't fix the cross-tenant access, identity, cost-allocation, or blast-radius story. (2) **Multi-region active-active**: v1 runs in one cluster; v2 runs in three regions with cross-region Postgres replication, DNS failover, and an SLO that survives region loss. (3) **Real auth + edge + observability + ML loop + payments-with-saga + cost-visibility**: each of these is a chapter's worth of new infrastructure, not a code change. The total surface is qualitatively bigger and operationally different.
 
-   </details>
+    </details>
 
 2. **The chapter argues v1's "small-on-purpose shape" is right for some teams. When is that?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   When (a) you have one customer or one team, (b) you don't have regulatory pressure for data residency or audit, (c) the cost of one region's downtime is acceptable, (d) you have a small engineering team that can't sustain the operational burden of v2's infrastructure. v1 is the right *learning* artifact and a legitimate *production* shape for many startups. The mistake is building v2's complexity preemptively (sometimes called "premature platform") before the org has the scale or pain to justify it. Build v1 first; let real pain pull you toward v2.
+    When (a) you have one customer or one team, (b) you don't have regulatory pressure for data residency or audit, (c) the cost of one region's downtime is acceptable, (d) you have a small engineering team that can't sustain the operational burden of v2's infrastructure. v1 is the right *learning* artifact and a legitimate *production* shape for many startups. The mistake is building v2's complexity preemptively (sometimes called "premature platform") before the org has the scale or pain to justify it. Build v1 first; let real pain pull you toward v2.
 
-   </details>
+    </details>
 
 3. **Map each Part 13 chapter to one of the seven v2 dimensions (tenancy, region, identity, delivery, data, ML, day-2).**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   ch.02 → tenancy. ch.03 → region. ch.04 → identity. ch.05 → data (search index). ch.06 → data (payments and the outbox). ch.07 → identity (the edge enforces the verified-request boundary from ch.04). ch.08 → ML. ch.09 → day-2 (observability). ch.10 → day-2 (cost). ch.11 → delivery (the developer portal feeds GitOps). ch.12 → day-2 (on-call, DR, chaos). Day-2 takes the most chapters because each capability needs an operational story (dashboards, on-call, runbooks, DR drills, cost attribution) beyond the capability itself.
+    ch.02 → tenancy. ch.03 → region. ch.04 → identity. ch.05 → data (search index). ch.06 → data (payments and the outbox). ch.07 → identity (the edge enforces the verified-request boundary from ch.04). ch.08 → ML. ch.09 → day-2 (observability). ch.10 → day-2 (cost). ch.11 → delivery (the developer portal feeds GitOps). ch.12 → day-2 (on-call, DR, chaos). Day-2 takes the most chapters because each capability needs an operational story (dashboards, on-call, runbooks, DR drills, cost attribution) beyond the capability itself.
 
-   </details>
+    </details>
 
 4. **Hands-on: render the `bookstore-platform` kustomize overlay for one region and count the objects. Compare to v1's 49. What's the rough delta and what does it tell you?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   v2 has far more objects per region than the 13 here, and the count grows with each chapter's infrastructure: Crossplane XRDs, ApplicationSets, Istio Gateway + WAF, Keycloak, Strimzi Kafka, MLflow, KServe, Backstage, OpenCost. The delta tells you (a) v2 is structurally larger and (b) most new objects are CRDs from operators, so the cluster's "API surface" has grown, not just its workload count. This is platform engineering: more objects, but each managed by an operator the platform team owns.
+    v2 has far more objects per region than the 13 here, and the count grows with each chapter's infrastructure: Crossplane XRDs, ApplicationSets, Istio Gateway + WAF, Keycloak, Strimzi Kafka, MLflow, KServe, Backstage, OpenCost. The delta tells you (a) v2 is structurally larger and (b) most new objects are CRDs from operators, so the cluster's "API surface" has grown, not just its workload count. This is platform engineering: more objects, but each managed by an operator the platform team owns.
 
-   </details>
+    </details>
 
 5. **A feature team's Deployment is refused in its `bookstore-platform-<TENANT>`
    namespace with a PodSecurity error. What do you change, and what do you leave
    alone?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Change the workload until it meets the baseline: a non-root `runAsUser`,
-   `seccompProfile: RuntimeDefault`, `allowPrivilegeEscalation: false`,
-   `capabilities.drop: ["ALL"]`, and an `emptyDir` for each writable path.
-   Leave the namespace's `enforce` label alone. Relaxing it moves the risk onto
-   every Pod in that namespace. If a workload truly needs more, it needs a
-   registered exception with a reason, an upstream source and an expiry, reviewed
-   like any other change.
+    Change the workload until it meets the baseline: a non-root `runAsUser`,
+    `seccompProfile: RuntimeDefault`, `allowPrivilegeEscalation: false`,
+    `capabilities.drop: ["ALL"]`, and an `emptyDir` for each writable path.
+    Leave the namespace's `enforce` label alone. Relaxing it moves the risk onto
+    every Pod in that namespace. If a workload truly needs more, it needs a
+    registered exception with a reason, an upstream source and an expiry, reviewed
+    like any other change.
 
-   </details>
+    </details>
 
 ## Further reading
 

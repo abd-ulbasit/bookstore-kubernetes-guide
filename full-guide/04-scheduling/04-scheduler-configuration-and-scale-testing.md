@@ -2541,107 +2541,107 @@ profiles:
 
 1. **A CI job asks for create and patch rights on Nodes, so its pipeline can
    build the fake fleet. What do you tell it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Creating a Node lets its creator attract Pods to it, and the taint is the
-   only barrier for ordinary Pods. Patching `nodes/status` can make a fake
-   Node look Ready. Give node writes to the KWOK controller's ServiceAccount
-   in its own namespace, and let an administrator create nodes by hand. CI
-   gets no node rights. Eviction is the same kind of power: the
-   descheduler's role includes `pods/eviction`, so grant that verb only to
-   the descheduler's ServiceAccount.
+    Creating a Node lets its creator attract Pods to it, and the taint is the
+    only barrier for ordinary Pods. Patching `nodes/status` can make a fake
+    Node look Ready. Give node writes to the KWOK controller's ServiceAccount
+    in its own namespace, and let an administrator create nodes by hand. CI
+    gets no node rights. Eviction is the same kind of power: the
+    descheduler's role includes `pods/eviction`, so grant that verb only to
+    the descheduler's ServiceAccount.
 
-   </details>
+    </details>
 
 2. **Upstream's `make install-kwok` puts KWOK in `kube-system`, as root.
    Section 2 puts it in its own namespace. Why is the first a poor default
    and what do you change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The image declares no `USER`, so it runs as root unless the Pod says
-   otherwise, and the release manifest mounts its config at
-   `/root/.kwok/kwok.yaml`, a path only root can read. In `kube-system`, which
-   the lab cluster exempts from Pod Security, a root controller with the
-   `exempt` FlowSchema and rights to patch Pod status is a valuable target
-   ([release manifest][kwok-yaml]). Run KWOK in its own `restricted`
-   namespace, set `runAsNonRoot` and a numeric user on the Pod, and move
-   the config to a path that user can read, as section 2's overlay does.
+    The image declares no `USER`, so it runs as root unless the Pod says
+    otherwise, and the release manifest mounts its config at
+    `/root/.kwok/kwok.yaml`, a path only root can read. In `kube-system`, which
+    the lab cluster exempts from Pod Security, a root controller with the
+    `exempt` FlowSchema and rights to patch Pod status is a valuable target
+    ([release manifest][kwok-yaml]). Run KWOK in its own `restricted`
+    namespace, set `runAsNonRoot` and a numeric user on the Pod, and move
+    the config to a path that user can read, as section 2's overlay does.
 
-   </details>
+    </details>
 
 3. **A build job mounts the host's Docker socket so it can build images. What
    does that cost?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Access to the socket is root on the host that runs the daemon, because a
-   client can start a container with the host filesystem mounted. Section 12
-   used it so the build could load its image into the kind node through the
-   local engine, which was a throwaway one, and the script refuses a remote
-   engine. Elsewhere, prefer a build that
-   needs no daemon, and run one that does on a disposable runner that holds
-   no other secrets.
+    Access to the socket is root on the host that runs the daemon, because a
+    client can start a container with the host filesystem mounted. Section 12
+    used it so the build could load its image into the kind node through the
+    local engine, which was a throwaway one, and the script refuses a remote
+    engine. Elsewhere, prefer a build that
+    needs no daemon, and run one that does on a disposable runner that holds
+    no other secrets.
 
-   </details>
+    </details>
 
 4. **Section 3 gave 2 per node with the default profile, and a profile that
    only set `MostAllocated` gave the same. Why, and why is 7 the most one node
    holds when the plugins are off?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The likely cause is PodTopologySpread: its built-in default constraints
-   apply to Pods that belong to a ReplicaSet, and they pull each Pod toward
-   the emptier nodes. NodeResourcesBalancedAllocation is unmeasured; the
-   section 4 log shows it tied for a bare Pod. The run turned both off
-   together, so it cannot attribute the spread to either, and turning them off
-   in score removed the pull. The cap of 7 is arithmetic: each node also runs
-   a kindnet Pod of 100m, so seven Pods of 500m make 3.6 of 4 CPU, and an
-   eighth would need 4.1.
+    The likely cause is PodTopologySpread: its built-in default constraints
+    apply to Pods that belong to a ReplicaSet, and they pull each Pod toward
+    the emptier nodes. NodeResourcesBalancedAllocation is unmeasured; the
+    section 4 log shows it tied for a bare Pod. The run turned both off
+    together, so it cannot attribute the spread to either, and turning them off
+    in score removed the pull. The cap of 7 is arithmetic: each node also runs
+    a kindnet Pod of 100m, so seven Pods of 500m make 3.6 of 4 CPU, and an
+    eighth would need 4.1.
 
-   </details>
+    </details>
 
 5. **The attempt histogram ended with a sum of 49491.50 seconds over 3425
    attempts. Why is the mean 14.45 s, and why does that not mean the
    scheduler takes 14.45 s to decide a Pod?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   49491.50 divided by 3425 is 14.45, cumulative since the scheduler
-   started and including 425 early attempts that added 21.70 s. Each
-   attempt's duration includes the bind, and the bind waited on the client's
-   rate limit, 50 per second by default. The mean measures the wait at the
-   bind, not filter and score. In one run, raising `qps` to 300 with `burst`
-   600 brought the mean to 0.01 s and 3000 Pods to 29 s. That is one run, so
-   treat it as a strong hypothesis.
+    49491.50 divided by 3425 is 14.45, cumulative since the scheduler
+    started and including 425 early attempts that added 21.70 s. Each
+    attempt's duration includes the bind, and the bind waited on the client's
+    rate limit, 50 per second by default. The mean measures the wait at the
+    bind, not filter and score. In one run, raising `qps` to 300 with `burst`
+    600 brought the mean to 0.01 s and 3000 Pods to 29 s. That is one run, so
+    treat it as a strong hypothesis.
 
-   </details>
+    </details>
 
 6. **The descheduler run with the default evictor left all eight duplicates
    in place. Why, and what did the fix cost?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Each Pod mounts an `emptyDir` at `/tmp`, which the guide's baseline
-   requires. The default evictor counts an `emptyDir` as local storage and
-   protects the Pod, so nothing was evictable. The transcript does not print
-   that reason, so it comes from the evictor's source. Switching off
-   `PodsWithLocalStorage` for the evictor evicted six Pods and left two on
-   each of four nodes: the plugin spreads to the ceiling of the average,
-   `ceil(8/4) = 2`, and evicts the Pods beyond the second on a node. The
-   cost is that a Pod's `emptyDir` data is lost when it is evicted, which is
-   acceptable only for scratch space you have checked, so scope the
-   exception to the namespace as the lab does.
+    Each Pod mounts an `emptyDir` at `/tmp`, which the guide's baseline
+    requires. The default evictor counts an `emptyDir` as local storage and
+    protects the Pod, so nothing was evictable. The transcript does not print
+    that reason, so it comes from the evictor's source. Switching off
+    `PodsWithLocalStorage` for the evictor evicted six Pods and left two on
+    each of four nodes: the plugin spreads to the ceiling of the average,
+    `ceil(8/4) = 2`, and evicts the Pods beyond the second on a node. The
+    cost is that a Pod's `emptyDir` data is lost when it is evicted, which is
+    acceptable only for scratch space you have checked, so scope the
+    exception to the namespace as the lab does.
 
-   </details>
+    </details>
 
 7. **Why does a fake Pod prove nothing about a node, and what does the
    3000-Pod run still tell you?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   KWOK has no kubelet and no container runtime, so a fake Pod shows how the
-   scheduler and API server handled it and nothing about image pulls,
-   probes or memory pressure on a real node ([KWOK][kwok-home]). The 3000-Pod
-   run is a control-plane result: how the scheduler, the API server and etcd
-   behaved under that many objects.
+    KWOK has no kubelet and no container runtime, so a fake Pod shows how the
+    scheduler and API server handled it and nothing about image pulls,
+    probes or memory pressure on a real node ([KWOK][kwok-home]). The 3000-Pod
+    run is a control-plane result: how the scheduler, the API server and etcd
+    behaved under that many objects.
 
-   </details>
+    </details>
 
 ## Further reading
 

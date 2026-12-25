@@ -2304,96 +2304,96 @@ the `Pulled ... in` line for a pull.
 
 1. **An HPA on CPU does not scale up while a queue builds on an engine. Why does
    a CPU target miss the queue?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A resource target watches how much of a resource is used. It does not count
-   requests that wait for a slot. In the 12.13 sweep at 8 users, 4 requests ran
-   and 4 waited while the KV cache read 0.125, so the queue formed with the
-   cache 87.5 percent free. The lab does not report engine CPU, so this is an
-   argument and not a measurement. The queue is the signal the lab uses:
-   `vllm_num_requests_waiting` for the HPA, and the engines' waiting count for
-   the ScaledObject. Scale on the signal that shows the backlog.
+    A resource target watches how much of a resource is used. It does not count
+    requests that wait for a slot. In the 12.13 sweep at 8 users, 4 requests ran
+    and 4 waited while the KV cache read 0.125, so the queue formed with the
+    cache 87.5 percent free. The lab does not report engine CPU, so this is an
+    argument and not a measurement. The queue is the signal the lab uses:
+    `vllm_num_requests_waiting` for the HPA, and the engines' waiting count for
+    the ScaledObject. Scale on the signal that shows the backlog.
 
-   </details>
+    </details>
 
 2. **Both the adapter and KEDA serve metrics to autoscaling. Which API group
    does each one serve, and what happens if two providers claim one group?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The prometheus-adapter serves `custom.metrics.k8s.io`, which the HPA's Object
-   metric reads. KEDA serves `external.metrics.k8s.io`, which its ScaledObject
-   triggers feed. An aggregated API group version has one provider. The lab
-   checks this with `kubectl get apiservice`, which shows the service that
-   answers each group.
+    The prometheus-adapter serves `custom.metrics.k8s.io`, which the HPA's Object
+    metric reads. KEDA serves `external.metrics.k8s.io`, which its ScaledObject
+    triggers feed. An aggregated API group version has one provider. The lab
+    checks this with `kubectl get apiservice`, which shows the service that
+    answers each group.
 
-   </details>
+    </details>
 
 3. **A request reaches the front when no engine runs. What does it wait for?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It waits for the scale from zero to finish, then for the engine to report
-   ready. The lab measured the first request at 20,270 ms, with the replica
-   present at about +7 s and Ready at about +17 s. The engine's
-   `startup-duration` of 10 s is inside that wait. The second request took
-   631 ms, because the engine was already running.
+    It waits for the scale from zero to finish, then for the engine to report
+    ready. The lab measured the first request at 20,270 ms, with the replica
+    present at about +7 s and Ready at about +17 s. The engine's
+    `startup-duration` of 10 s is inside that wait. The second request took
+    631 ms, because the engine was already running.
 
-   </details>
+    </details>
 
 4. **Three engine Pods start on one node. Why does the node pull the weights
    once?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The kubelet pulls one image at a time by default, so the later Pods find the
-   content already on the node. If pulls ran in parallel, containerd's content
-   store would make a second fetch of the same blob wait for the first, but the
-   lab did not test that. The lab measured three Pods on one node at
-   3,390 ms and 335,646,909 bytes in 3 requests, which is the same request
-   count as one pull.
+    The kubelet pulls one image at a time by default, so the later Pods find the
+    content already on the node. If pulls ran in parallel, containerd's content
+    store would make a second fetch of the same blob wait for the first, but the
+    lab did not test that. The lab measured three Pods on one node at
+    3,390 ms and 335,646,909 bytes in 3 requests, which is the same request
+    count as one pull.
 
-   </details>
+    </details>
 
 5. **Twenty nodes each pull a 15,231,233,024-byte weights image at once, through
    a registry link of 125,000,000 bytes per second. How long does the link
    take to move all of it?** Assumption, not measured: one layer of that size,
    all 20 nodes pulling at once, and a shared link at 125,000,000 bytes per
    second (1 Gbit/s).
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Total bytes: 20 x 15,231,233,024 = 304,624,660,480.
-   Time: 304,624,660,480 / 125,000,000 = 2,436.997 s, which rounds to 2,437 s,
-   about 41 minutes. This is the link's floor under the assumptions above. A
-   real pull also has per-node overhead and a registry that may be slower
-   than the link. A pre-pull on each node moves that cost out of the scale-out
-   path.
+    Total bytes: 20 x 15,231,233,024 = 304,624,660,480.
+    Time: 304,624,660,480 / 125,000,000 = 2,436.997 s, which rounds to 2,437 s,
+    about 41 minutes. This is the link's floor under the assumptions above. A
+    real pull also has per-node overhead and a registry that may be slower
+    than the link. A pre-pull on each node moves that cost out of the scale-out
+    path.
 
-   </details>
+    </details>
 
 6. **A guessed startup probe allows 3 s. The sized probe allows 55 s. What
    does each one do with an engine that takes 25 s to become Ready?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The 3 s probe kills the container before it can serve. The lab's guess
-   (period 1 s, 3 failures) restarted the container once, with events "Startup
-   probe failed" and "Killing". The sized probe (period 5 s, 11 failures) gives
-   a 55 s budget, more than the 25 s measured, and the lab's Pod started with
-   no restart. A probe is a budget. Size it from a measurement, not from a
-   guess.
+    The 3 s probe kills the container before it can serve. The lab's guess
+    (period 1 s, 3 failures) restarted the container once, with events "Startup
+    probe failed" and "Killing". The sized probe (period 5 s, 11 failures) gives
+    a 55 s budget, more than the 25 s measured, and the lab's Pod started with
+    no restart. A probe is a budget. Size it from a measurement, not from a
+    guess.
 
-   </details>
+    </details>
 
 7. **Security: why pin the weights by digest and mount them `readOnly`, and what
    does a fallback of 3 replicas do during an outage?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A tag can be moved to other bytes, so a tag can change the model under
-   you. A digest names one set of bytes, and the kubelet fetches exactly that
-   content. A `readOnly` mount means a compromised engine cannot write into
-   the weights it serves to other Pods. During an outage, the fallback holds
-   3 replicas whatever the load, so you pay for three engines while metrics
-   are gone. In the lab, one of the three was ready at the time of the read.
-   Set the fallback as a budget decision, not as a default.
+    A tag can be moved to other bytes, so a tag can change the model under
+    you. A digest names one set of bytes, and the kubelet fetches exactly that
+    content. A `readOnly` mount means a compromised engine cannot write into
+    the weights it serves to other Pods. During an outage, the fallback holds
+    3 replicas whatever the load, so you pay for three engines while metrics
+    are gone. In the lab, one of the three was ready at the time of the read.
+    Set the fallback as a budget decision, not as a default.
 
-   </details>
+    </details>
 
 ## Further reading
 

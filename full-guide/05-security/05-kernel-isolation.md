@@ -1255,74 +1255,74 @@ runtimeClassName: <runtimeclass name>
 
 1. **The unconfined Pod and the `RuntimeDefault` Pod both drop every
    capability. Only one of them could make the personality call. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The call with `ADDR_NO_RANDOMIZE` needs no capability, so capabilities
-   cannot be the difference. The unconfined Pod has `Seccomp: 0`, no filter at
-   all, and the call succeeds. The `RuntimeDefault` Pod has `Seccomp: 2`, and
-   its filter returns `EPERM` for that argument value. The filter is the only
-   thing that differs.
+    The call with `ADDR_NO_RANDOMIZE` needs no capability, so capabilities
+    cannot be the difference. The unconfined Pod has `Seccomp: 0`, no filter at
+    all, and the call succeeds. The `RuntimeDefault` Pod has `Seccomp: 2`, and
+    its filter returns `EPERM` for that argument value. The filter is the only
+    thing that differs.
 
-   </details>
+    </details>
 
 2. **The audit log in this lab showed eight records and 515 dropped. A
    teammate proposes building the enforcing allowlist from the journal. What do
    you tell them, and what would make the log usable?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Do not build an allowlist from that log. The records that survived are a
-   small, arbitrary sample, and an allowlist built from them breaks any call
-   that was dropped. The kernel dropped the records because nothing consumed
-   the audit path, and the printk fallback is rate-limited. Run an audit daemon,
-   or a pipeline that reads every record from the audit socket, and confirm the
-   count of dropped records is zero before deriving the list. Then test the
-   result under enforce.
+    Do not build an allowlist from that log. The records that survived are a
+    small, arbitrary sample, and an allowlist built from them breaks any call
+    that was dropped. The kernel dropped the records because nothing consumed
+    the audit path, and the printk fallback is rate-limited. Run an audit daemon,
+    or a pipeline that reads every record from the audit socket, and confirm the
+    count of dropped records is zero before deriving the list. Then test the
+    result under enforce.
 
-   </details>
+    </details>
 
 3. **A process copies busybox into `/tmp` in a `restricted` Pod and runs it.
    The baseline sets `readOnlyRootFilesystem`. Why does the baseline not stop
    it, and which control does?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The baseline makes the root filesystem read-only, but `/tmp` is an `emptyDir`
-   volume, which is writable, and nothing in the baseline forbids executing from
-   it. An AppArmor profile with `deny /tmp/** x` refuses the execute, and the
-   Pod names that profile in `securityContext.appArmorProfile`. This part is
-   cited, not run on this cluster, so the claim rests on the profile and the
-   AppArmor tutorial.
+    The baseline makes the root filesystem read-only, but `/tmp` is an `emptyDir`
+    volume, which is writable, and nothing in the baseline forbids executing from
+    it. An AppArmor profile with `deny /tmp/** x` refuses the execute, and the
+    Pod names that profile in `securityContext.appArmorProfile`. This part is
+    cited, not run on this cluster, so the claim rests on the profile and the
+    AppArmor tutorial.
 
-   </details>
+    </details>
 
 4. **A Pod in a `restricted` namespace names an AppArmor `Localhost` profile
    that its node has not loaded. What happens, and why is that the behaviour
    you want?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Admission lets it through, because `restricted` allows a `Localhost`
-   profile, and the scheduler places it. The kubelet on the node then refuses
-   it: in the lab the Pod ended in phase `Failed` with the reason `AppArmor`
-   and the message "Cannot enforce AppArmor". It did not start without the
-   profile. A control that fails open leaves a workload unconfined while the
-   manifest looks protected, so the refusal is what lets you trust the field.
-   The profile has to be loaded on every node where the Pod can land.
+    Admission lets it through, because `restricted` allows a `Localhost`
+    profile, and the scheduler places it. The kubelet on the node then refuses
+    it: in the lab the Pod ended in phase `Failed` with the reason `AppArmor`
+    and the message "Cannot enforce AppArmor". It did not start without the
+    profile. A control that fails open leaves a workload unconfined while the
+    manifest looks protected, so the refusal is what lets you trust the field.
+    The profile has to be loaded on every node where the Pod can land.
 
-   </details>
+    </details>
 
 5. **Inside the gVisor Pod, `grep Seccomp: /proc/self/status` prints
    `Seccomp: 0`, although the spec sets `RuntimeDefault`. A teammate concludes
    the Pod runs with no seccomp filter. What do you tell them?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The line is read from the sandbox's kernel, not the host's, and the lab saw
-   `0` there without finding out why. So the line cannot show that the filter
-   is absent, and it cannot show that it is present. The check that worked for
-   ordinary Pods does not carry over to a sandboxed one. Keep the baseline
-   field set, because admission still checks it, and judge the sandbox by what
-   it does: its own kernel, shown by `uname -r`, answers the Pod's system
-   calls.
+    The line is read from the sandbox's kernel, not the host's, and the lab saw
+    `0` there without finding out why. So the line cannot show that the filter
+    is absent, and it cannot show that it is present. The check that worked for
+    ordinary Pods does not carry over to a sandboxed one. Keep the baseline
+    field set, because admission still checks it, and judge the sandbox by what
+    it does: its own kernel, shown by `uname -r`, answers the Pod's system
+    calls.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -2087,118 +2087,118 @@ post-breakglass cleanup checklist is in
 1. **The chapter calls the four-gate decision (flag flip → rollback → hotfix →
    diagnose) the first 60 seconds of incident response. Why is this order
    load-bearing?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The order is from fastest to slowest mitigation: flag flip (60s) → rollback
-   (2-5min) → hotfix (5-8min CI fast path) → diagnose (open-ended). Each
-   subsequent step is slower and consumes more discipline-debt to execute, so
-   you only take it if the prior step doesn't apply. A team that jumps to
-   "hotfix" without first asking "could a flag flip mitigate?" wastes the
-   60-second option in favor of a 5-minute one: every saved minute is
-   customer impact avoided. Diagnose is the last resort because you're
-   explicitly admitting you don't yet know the fix; that's the longest path
-   and the one with the most uncertainty.
+    The order is from fastest to slowest mitigation: flag flip (60s) → rollback
+    (2-5min) → hotfix (5-8min CI fast path) → diagnose (open-ended). Each
+    subsequent step is slower and consumes more discipline-debt to execute, so
+    you only take it if the prior step doesn't apply. A team that jumps to
+    "hotfix" without first asking "could a flag flip mitigate?" wastes the
+    60-second option in favor of a 5-minute one: every saved minute is
+    customer impact avoided. Diagnose is the last resort because you're
+    explicitly admitting you don't yet know the fix; that's the longest path
+    and the one with the most uncertainty.
 
-   </details>
+    </details>
 
 2. **An on-call engineer SSHs into a CI runner, manually pushes a hotfix image
    bypassing CI, applies it via `kubectl set image`, and silences the alert.
    Production is fixed. What broke from the chapter's perspective and what's
    the recovery?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The "hotfix that broke audit trail" scenario. The action sequence violated three disciplines simultaneously: (1) bypassed CI signing, so the image is unsigned; the signature check in [Part 15 ch.03](03-image-signing-and-provenance.md) should have rejected it (and didn't, meaning either the policy isn't enforcing in prod or admission was bypassed too); (2) bypassed GitOps, so the cluster state drifted from Git; Argo CD will fight the manual change at next sync; (3) bypassed the audit trail, so there's no record of who did what when. The chapter's discipline: use the hotfix lane (CI fast-path: lint, unit and Trivy scan on the PR, then build, cosign sign, push, the GitOps digest PR and Argo CD sync after the merge, 5-8 min). It bypasses the SLOW gates while keeping the safety-critical ones. Recovery: open the cleanup PR within 24h that codifies the change in Git, run the drift-check to import or delete any orphan resources, rotate any secrets the engineer touched, write the postmortem explaining why the disciplined hotfix lane wasn't used.
+    The "hotfix that broke audit trail" scenario. The action sequence violated three disciplines simultaneously: (1) bypassed CI signing, so the image is unsigned; the signature check in [Part 15 ch.03](03-image-signing-and-provenance.md) should have rejected it (and didn't, meaning either the policy isn't enforcing in prod or admission was bypassed too); (2) bypassed GitOps, so the cluster state drifted from Git; Argo CD will fight the manual change at next sync; (3) bypassed the audit trail, so there's no record of who did what when. The chapter's discipline: use the hotfix lane (CI fast-path: lint, unit and Trivy scan on the PR, then build, cosign sign, push, the GitOps digest PR and Argo CD sync after the merge, 5-8 min). It bypasses the SLOW gates while keeping the safety-critical ones. Recovery: open the cleanup PR within 24h that codifies the change in Git, run the drift-check to import or delete any orphan resources, rotate any secrets the engineer touched, write the postmortem explaining why the disciplined hotfix lane wasn't used.
 
-   </details>
+    </details>
 
 3. **The breakglass IAM role has broad admin but an explicit Deny on
    CloudTrail stop/delete. Why is the deny specifically on the audit log?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The audit log is the only record of what the breakglass user did. If the
-   breakglass role could stop CloudTrail, an attacker (or a mistaken operator)
-   could disable logging, do anything, and there'd be no forensic trail. The
-   same logic applies to deleting the audit/backup buckets, modifying
-   Organizations/Billing, and any other "tamper with the auditor" capability.
-   The discipline: even broad admin cannot tamper with the audit log. The
-   trade-off: a real emergency where CloudTrail itself is misbehaving
-   (extremely rare) requires escalation outside breakglass to root-account
-   access, which has its own controls. The chapter's pattern guarantees that
-   every breakglass action is recoverable in postmortem.
+    The audit log is the only record of what the breakglass user did. If the
+    breakglass role could stop CloudTrail, an attacker (or a mistaken operator)
+    could disable logging, do anything, and there'd be no forensic trail. The
+    same logic applies to deleting the audit/backup buckets, modifying
+    Organizations/Billing, and any other "tamper with the auditor" capability.
+    The discipline: even broad admin cannot tamper with the audit log. The
+    trade-off: a real emergency where CloudTrail itself is misbehaving
+    (extremely rare) requires escalation outside breakglass to root-account
+    access, which has its own controls. The chapter's pattern guarantees that
+    every breakglass action is recoverable in postmortem.
 
-   </details>
+    </details>
 
 4. **A team's hotfix-PR rate goes from 2/quarter to 6/quarter. What does the
    chapter say is the right response, and what's the wrong response?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **Wrong response**: tighten the hotfix process to make it harder to use
-   (more gates, more approvals). This is treating the symptom: engineers will
-   route around the friction. **Right response**: treat the rate as a signal
-   that the normal CI pipeline has a problem. The fix is unsexy: parallelize
-   tests, cache dependencies (Go modules + Docker buildx GHA cache), remove
-   flakes, shorten the integration suite. > 4 hotfixes/quarter per author is a
-   "code-yellow" conversation; > 8 is "code-red conversation about pipeline
-   speed / process gaps." The hotfix lane is the escape hatch, not the
-   highway; if it becomes the highway, the team has lost the discipline that
-   makes the highway safe.
+    **Wrong response**: tighten the hotfix process to make it harder to use
+    (more gates, more approvals). This is treating the symptom: engineers will
+    route around the friction. **Right response**: treat the rate as a signal
+    that the normal CI pipeline has a problem. The fix is unsexy: parallelize
+    tests, cache dependencies (Go modules + Docker buildx GHA cache), remove
+    flakes, shorten the integration suite. > 4 hotfixes/quarter per author is a
+    "code-yellow" conversation; > 8 is "code-red conversation about pipeline
+    speed / process gaps." The hotfix lane is the escape hatch, not the
+    highway; if it becomes the highway, the team has lost the discipline that
+    makes the highway safe.
 
-   </details>
+    </details>
 
 5. **Hands-on extension: execute the hotfix lane runbook against a synthetic
    P0 in a test cluster (a deliberately broken catalog deploy). Time it
    end-to-end and capture every artifact required for the postmortem.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The fast-path's length depends on the pipeline. The chapter's illustrative
-   split is lint, changed-package unit tests, the scan, then build, sign and
-   push. The Argo CD sync is quick when the webhook fires. How long mitigation
-   takes from page to cleared alert is for your own drill to measure; this
-   chapter gives no measured figure. Required artifacts: (1) the hotfix PR
-   with the explicit "P0 hotfix" label and a link to the incident ticket; (2)
-   Slack declaration in `#bookstore-platform-status` with the
-   `@platform-admins` approver named; (3) cosign signature in Rekor for the
-   hotfix image; (4) the cleanup PR opened within 24h that restores the
-   dropped tests and adds the missing test that would have caught the bug. The
-   drill exposes runbook gaps: every "where's the breakglass procedure?"
-   moment is a runbook revision.
+    The fast-path's length depends on the pipeline. The chapter's illustrative
+    split is lint, changed-package unit tests, the scan, then build, sign and
+    push. The Argo CD sync is quick when the webhook fires. How long mitigation
+    takes from page to cleared alert is for your own drill to measure; this
+    chapter gives no measured figure. Required artifacts: (1) the hotfix PR
+    with the explicit "P0 hotfix" label and a link to the incident ticket; (2)
+    Slack declaration in `#bookstore-platform-status` with the
+    `@platform-admins` approver named; (3) cosign signature in Rekor for the
+    hotfix image; (4) the cleanup PR opened within 24h that restores the
+    dropped tests and adds the missing test that would have caught the bug. The
+    drill exposes runbook gaps: every "where's the breakglass procedure?"
+    moment is a runbook revision.
 
-   </details>
+    </details>
 
 6. **An engineer says the break-glass token expires in ten minutes, so there
    is no need to remove the RoleBinding afterwards. What is wrong?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Expiry is a clock, and a clock is the wrong control when access must stop
-   now. Step 8g shows it: the certificate had not reached its end, and it
-   was refused as soon as its group binding was deleted. A token works for
-   up to a minute past its `exp` (step 8h), and the docs say an unbound
-   token cannot be revoked alone, so the binding is the lever that acts at
-   once. A token bound to a Secret can be cut off by deleting the Secret, but
-   the lab did not use one, and the binding still covers every credential
-   the identity holds. A
-   binding left behind also stays attached to the ServiceAccount's name, and
-   RBAC matches subjects by name. The next token minted for that name by
-   anyone who can create tokens is live authority again. That is how a
-   break-glass grant turns into a standing one. The lab did not mint the
-   second token; this part follows from the binding's subject.
+    Expiry is a clock, and a clock is the wrong control when access must stop
+    now. Step 8g shows it: the certificate had not reached its end, and it
+    was refused as soon as its group binding was deleted. A token works for
+    up to a minute past its `exp` (step 8h), and the docs say an unbound
+    token cannot be revoked alone, so the binding is the lever that acts at
+    once. A token bound to a Secret can be cut off by deleting the Secret, but
+    the lab did not use one, and the binding still covers every credential
+    the identity holds. A
+    binding left behind also stays attached to the ServiceAccount's name, and
+    RBAC matches subjects by name. The next token minted for that name by
+    anyone who can create tokens is live authority again. That is how a
+    break-glass grant turns into a standing one. The lab did not mint the
+    second token; this part follows from the binding's subject.
 
-   </details>
+    </details>
 
 7. **After the window, an old token and an old certificate are both used. What
    does the audit log show for each?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The same thing for both: a 401 with `user=(none)` and the client's user
-   agent (step 8i). The API server rejects an expired credential before the
-   request has a user, so the entry names no one and cannot say whether a
-   token or a certificate expired. A 403 does name the user, but an expired
-   credential never reaches authorization. So a reviewer finds the misuse by
-   the pattern of 401s in time, from the user agent and source address, not
-   by the break-glass name. The log also holds no copy of the token: a
-   search for its value found 0 matches.
+    The same thing for both: a 401 with `user=(none)` and the client's user
+    agent (step 8i). The API server rejects an expired credential before the
+    request has a user, so the entry names no one and cannot say whether a
+    token or a certificate expired. A 403 does name the user, but an expired
+    credential never reaches authorization. So a reviewer finds the misuse by
+    the pattern of 401s in time, from the user agent and source address, not
+    by the break-glass name. The log also holds no copy of the token: a
+    search for its value found 0 matches.
 
-   </details>
+    </details>
 
 ## Further reading
 

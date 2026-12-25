@@ -775,39 +775,39 @@ Addon-management checklist (the cluster is healthy when all five are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What exactly does `before_compute = true` do for the vpc-cni addon, and why don't the other three essentials need it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   In `terraform-aws-modules/eks` 20.37.2 it moves the add-on from `aws_eks_addon.this` to `aws_eks_addon.before_compute`. `this` add-ons depend on the node groups, and `before_compute` add-ons do not. No resource makes a node group wait for vpc-cni. The node groups wait on a 30-second timer, which is a timing gap, not an ordering. The other three need no ordering against the nodes: kube-proxy runs as a DaemonSet and affects Service routing, not Pod IPs, and CoreDNS and EBS-CSI Pods wait for an IP and start when one is available.
+    In `terraform-aws-modules/eks` 20.37.2 it moves the add-on from `aws_eks_addon.this` to `aws_eks_addon.before_compute`. `this` add-ons depend on the node groups, and `before_compute` add-ons do not. No resource makes a node group wait for vpc-cni. The node groups wait on a 30-second timer, which is a timing gap, not an ordering. The other three need no ordering against the nodes: kube-proxy runs as a DaemonSet and affects Service routing, not Pod IPs, and CoreDNS and EBS-CSI Pods wait for an IP and start when one is available.
 
-   </details>
+    </details>
 
 2. **You run `terraform apply` to bump K8s from 1.36 to 1.37 with every addon tracking EKS's default build (as the bookstore tree does). Mid-apply, the LB Controller starts crashlooping. What's happening and how do you avoid this in prod?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Tracking the default (`addon_version` from an `aws_eks_addon_version`
-   lookup keyed on the cluster's version) moves kube-proxy, and every other
-   managed addon whose default build differs on the new minor, in the same
-   plan as the cluster upgrade. One of those default bumps changed an API the
-   LB Controller (a self-managed Helm release) depended on. The control is the
-   plan review: the add-on lines name each build that changes, so read them
-   against the release notes before apply, and make the cluster bump and any
-   add-on bump separate reviewed PRs, each with its own apply.
+    Tracking the default (`addon_version` from an `aws_eks_addon_version`
+    lookup keyed on the cluster's version) moves kube-proxy, and every other
+    managed addon whose default build differs on the new minor, in the same
+    plan as the cluster upgrade. One of those default bumps changed an API the
+    LB Controller (a self-managed Helm release) depended on. The control is the
+    plan review: the add-on lines name each build that changes, so read them
+    against the release notes before apply, and make the cluster bump and any
+    add-on bump separate reviewed PRs, each with its own apply.
 
-   </details>
+    </details>
 
 3. **An ops engineer hand-edits an add-on-managed setting during an incident. Days later, a scheduled `terraform apply` shows no change, and then an add-on version bump removes the edit. Why, and what should the team have done?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Terraform never saw the edit. The provider reads the add-on through the add-on API, so the apply that changed nothing left the hand edit in place. The version bump is an update call, and under `OVERWRITE` EKS sets changed values back to its defaults during that update, so the edit disappears with no Terraform diff. The missing control is review: the change belongs in a PR to `configuration_values`, and drift detection ([14.07](07-infrastructure-cicd-and-drift.md)) should flag edits nobody reviewed. While a hotfix waits for its PR, `PRESERVE` on that add-on keeps it through updates.
+    Terraform never saw the edit. The provider reads the add-on through the add-on API, so the apply that changed nothing left the hand edit in place. The version bump is an update call, and under `OVERWRITE` EKS sets changed values back to its defaults during that update, so the edit disappears with no Terraform diff. The missing control is review: the change belongs in a PR to `configuration_values`, and drift detection ([14.07](07-infrastructure-cicd-and-drift.md)) should flag edits nobody reviewed. While a hotfix waits for its PR, `PRESERVE` on that add-on keeps it through updates.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: create a fresh cluster with vpc-cni declared as a standalone `aws_eks_addon` resource (not inside `cluster_addons`) and note the timestamps of node registration and vpc-cni ACTIVE.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Neither form orders vpc-cni before the node group. The standalone resource has no `before_compute` field, and the module's form has no edge to the node group either. The bootstrap order therefore depends on timing. A node that registers first has no Pod IPs until vpc-cni is ACTIVE, and Pods scheduled to it stay in `ContainerCreating` until then. Your timestamps show the gap on your cluster. The example tree does not close it; an explicit dependency does (see the mechanics under How it works).
+    Neither form orders vpc-cni before the node group. The standalone resource has no `before_compute` field, and the module's form has no edge to the node group either. The bootstrap order therefore depends on timing. A node that registers first has no Pod IPs until vpc-cni is ACTIVE, and Pods scheduled to it stay in `ContainerCreating` until then. Your timestamps show the gap on your cluster. The example tree does not close it; an explicit dependency does (see the mechanics under How it works).
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -2675,112 +2675,112 @@ Checklist before a change reaches a production node:
    for 15134Mi, and its RuntimeClass adds 64Mi of overhead. Does it fit?
    Which field does a Pod that asks for `hugepages-2Mi` count against?
 
-<details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-The room left is 15216Mi minus 50Mi, which is 15166Mi. The 15134Mi request
-fits by itself, but with the 64Mi overhead it needs 15198Mi, so the scheduler
-refuses it with `Insufficient memory`. Allocatable memory is capacity minus
-the reservations, the hard eviction thresholds and any pre-allocated
-hugepages. A Pod that asks for `hugepages-2Mi` counts against that hugepage
-line, which is its own field, not against memory.
+    The room left is 15216Mi minus 50Mi, which is 15166Mi. The 15134Mi request
+    fits by itself, but with the 64Mi overhead it needs 15198Mi, so the scheduler
+    refuses it with `Insufficient memory`. Allocatable memory is capacity minus
+    the reservations, the hard eviction thresholds and any pre-allocated
+    hugepages. A Pod that asks for `hugepages-2Mi` counts against that hugepage
+    line, which is its own field, not against memory.
 
-</details>
+    </details>
 
 2. A Pod shows `OOMKilled` with exit code 137, and it has no memory limit.
    Which two pieces of evidence say the node killed it, not the Pod? Why is
    the node's `oom_kill` counter not one of them?
 
-<details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-First, the Pod has no memory limit, so it had no `memory.max` of its own to
-reach. Second, `oom_memcg` in the kernel's kill line names the node
-container's own scope, `/system.slice/docker-<id>.scope`, an ancestor of the
-Pod slices, and not a Pod slice. On a real host's global OOM the line says
-`global_oom` instead. The node's `memory.events` is not evidence, because its
-fields are hierarchical: `oom_kill` also rises for a kill at a container's
-limit, and the recording shows it at 2 before `oom-node` ran. No
-`SystemOOM` event here means the kill was cgroup-scoped. A `SystemOOM` event
-would point to a global OOM.
+    First, the Pod has no memory limit, so it had no `memory.max` of its own to
+    reach. Second, `oom_memcg` in the kernel's kill line names the node
+    container's own scope, `/system.slice/docker-<id>.scope`, an ancestor of the
+    Pod slices, and not a Pod slice. On a real host's global OOM the line says
+    `global_oom` instead. The node's `memory.events` is not evidence, because its
+    fields are hierarchical: `oom_kill` also rises for a kill at a container's
+    limit, and the recording shows it at 2 before `oom-node` ran. No
+    `SystemOOM` event here means the kill was cgroup-scoped. A `SystemOOM` event
+    would point to a global OOM.
 
-</details>
+    </details>
 
 3. In step 6, `hog-low` went first. Why did `guaranteed-ok` and
    `burstable-ok` survive? In the hard phase `hog-high` went before `hog-hard`,
    which has no PriorityClass. What can you conclude from that one order?
 
-<details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-Both hogs were over their request, and `hog-low` had the lower priority, so
-it ranked first. The kubelet stopped after that one eviction, and
-`MemoryPressure` cleared. `guaranteed-ok` and `burstable-ok` were not over
-their requests, so they ranked behind the hogs and the pressure cleared before
-the kubelet reached them. The hard-phase order proves little. It is consistent
-with the kubelet's 10 s polling and stale stats, because the figures in each
-message are the kubelet's last reading, not the live value. The recording does
-not isolate the cause, so do not state a rule from it.
+    Both hogs were over their request, and `hog-low` had the lower priority, so
+    it ranked first. The kubelet stopped after that one eviction, and
+    `MemoryPressure` cleared. `guaranteed-ok` and `burstable-ok` were not over
+    their requests, so they ranked behind the hogs and the pressure cleared before
+    the kubelet reached them. The hard-phase order proves little. It is consistent
+    with the kubelet's 10 s polling and stale stats, because the figures in each
+    message are the kubelet's last reading, not the live value. The recording does
+    not isolate the cause, so do not state a rule from it.
 
-</details>
+    </details>
 
 4. Security: who can write the drop-in directory, what can a `.conf` file
    there change, and how would you notice a change you did not make?
 
-<details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-Anyone who can write the directory changes the kubelet's configuration at its
-next restart, so it should be writable by root only. That last point is this
-chapter's recommendation, not an upstream rule, and the lab did not check the
-directory's permissions. A `.conf` file can set
-any KubeletConfiguration field. This chapter's examples are eviction
-thresholds, reservations and the CPU manager policy, and each one changes what
-the node admits or evicts. To notice a change, compare `configz` with the
-configuration you intended, not with the file you believe is there. Look for
-stale copies that still end in `.conf`, since the kubelet merges them. The
-blog also warns about backup and temporary files, but the v1.37.0 source skips
-names that do not end in `.conf`.
+    Anyone who can write the directory changes the kubelet's configuration at its
+    next restart, so it should be writable by root only. That last point is this
+    chapter's recommendation, not an upstream rule, and the lab did not check the
+    directory's permissions. A `.conf` file can set
+    any KubeletConfiguration field. This chapter's examples are eviction
+    thresholds, reservations and the CPU manager policy, and each one changes what
+    the node admits or evicts. To notice a change, compare `configz` with the
+    configuration you intended, not with the file you believe is there. Look for
+    stale copies that still end in `.conf`, since the kubelet merges them. The
+    blog also warns about backup and temporary files, but the v1.37.0 source skips
+    names that do not end in `.conf`.
 
-</details>
+    </details>
 
 5. Security: why does the pod-resources socket stay out of untrusted Pods?
 
-<details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-`List` on `/var/lib/kubelet/pod-resources/kubelet.sock` returns the exclusive
-CPU IDs, devices, memory and hugepages of each Pod. A Pod that can reach it sees
-where its neighbours run and which devices they hold. Reaching the socket takes
-a `hostPath` mount of the kubelet's directory, and the [Pod Security
-Standards][x7] forbid `hostPath` volumes at the baseline and restricted levels.
-Keep the socket out of any Pod that is not a trusted node agent.
+    `List` on `/var/lib/kubelet/pod-resources/kubelet.sock` returns the exclusive
+    CPU IDs, devices, memory and hugepages of each Pod. A Pod that can reach it sees
+    where its neighbours run and which devices they hold. Reaching the socket takes
+    a `hostPath` mount of the kubelet's directory, and the [Pod Security
+    Standards][x7] forbid `hostPath` volumes at the baseline and restricted levels.
+    Keep the socket out of any Pod that is not a trusted node agent.
 
-</details>
+    </details>
 
 6. You restart the kubelet with `cpuManagerPolicy` changed to `static`, and
    the old state file is still in place. What happens, and what is the safe
    order?
 
-<details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-The kubelet refuses to start, because the checkpoint records the `none`
-policy. The safe order is to drain the node, stop the kubelet, delete
-`/var/lib/kubelet/cpu_manager_state`, start the kubelet with the new policy,
-check `configz`, and uncordon the node. Static also needs a CPU reservation
-above zero, such as `reservedSystemCPUs`.
+    The kubelet refuses to start, because the checkpoint records the `none`
+    policy. The safe order is to drain the node, stop the kubelet, delete
+    `/var/lib/kubelet/cpu_manager_state`, start the kubelet with the new policy,
+    check `configz`, and uncordon the node. Static also needs a CPU reservation
+    above zero, such as `reservedSystemCPUs`.
 
-</details>
+    </details>
 
 7. What does overhead change for the scheduler, for the Pod's cgroup, and
    for ResourceQuota? For which runtimes does it apply?
 
-<details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-The scheduler adds overhead to the Pod's summed requests when it checks fit,
-so a Pod can fail to schedule that would otherwise fit. The kubelet includes
-overhead in the Pod's cgroup, so `memory.max` and `cpu.weight` rise, as step 5
-showed. ResourceQuota counts it. Overhead is not taken from the containers.
-The RuntimeClass declares it for its `handler`, so it applies to whatever
-runtime that handler names. The lab's `runc` handler declares 100m and 64Mi.
-Measure the cost on your own runtime and nodes, and do not copy this number.
+    The scheduler adds overhead to the Pod's summed requests when it checks fit,
+    so a Pod can fail to schedule that would otherwise fit. The kubelet includes
+    overhead in the Pod's cgroup, so `memory.max` and `cpu.weight` rise, as step 5
+    showed. ResourceQuota counts it. Overhead is not taken from the containers.
+    The RuntimeClass declares it for its `handler`, so it applies to whatever
+    runtime that handler names. The lab's `runc` handler declares 100m and 64Mi.
+    Measure the cost on your own runtime and nodes, and do not copy this number.
 
-</details>
+    </details>
 
 ## Further reading
 

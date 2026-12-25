@@ -590,46 +590,46 @@ Node checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does every Pod include a `pause`/`sandbox` container you never declared, and what would break if the kubelet skipped creating it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The pause container owns the Pod's shared network and IPC namespaces; it gets the Pod IP and holds the namespaces so app containers can crash and restart without losing the IP or re-running CNI. Skipping it means each container would create its own network namespace, and the "Pod = group sharing localhost and one IP" abstraction would not exist (see §The pause container).
+    The pause container owns the Pod's shared network and IPC namespaces; it gets the Pod IP and holds the namespaces so app containers can crash and restart without losing the IP or re-running CNI. Skipping it means each container would create its own network namespace, and the "Pod = group sharing localhost and one IP" abstraction would not exist (see §The pause container).
 
-   </details>
+    </details>
 
 2. **A node reports `PLEG is not healthy` and Pod statuses lag by minutes. What's PLEG, what's most likely wrong, and what's the first thing to check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   PLEG (Pod Lifecycle Event Generator) is the kubelet loop that relists containers from the runtime and emits lifecycle events. A slow or overloaded runtime, often caused by disk pressure, memory pressure, or a sick containerd, shows up as "PLEG is not healthy". First check: node disk and memory pressure (`kubectl describe node`), then containerd health (`journalctl -u containerd`, `crictl pods` latency) (see §kubelet: PodSpec → containers, PLEG callout).
+    PLEG (Pod Lifecycle Event Generator) is the kubelet loop that relists containers from the runtime and emits lifecycle events. A slow or overloaded runtime, often caused by disk pressure, memory pressure, or a sick containerd, shows up as "PLEG is not healthy". First check: node disk and memory pressure (`kubectl describe node`), then containerd health (`journalctl -u containerd`, `crictl pods` latency) (see §kubelet: PodSpec → containers, PLEG callout).
 
-   </details>
+    </details>
 
 3. **You add a Service that selects `app=catalog` but traffic to its ClusterIP returns connection refused. The Pod itself is `Running 1/1`. Which node component is responsible for making the ClusterIP route, and what does it watch to know about new endpoints?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   kube-proxy on each node programs iptables/nftables/eBPF rules from the EndpointSlices that the EndpointSlice controller maintains for each Service. If the Pod isn't yet in an EndpointSlice for the Service, kube-proxy has nothing to route to. Check `kubectl get endpointslices -l kubernetes.io/service-name=<svc>`: if empty, the Service selector likely doesn't match the Pod's labels (see §kube-proxy: making Service IPs work).
+    kube-proxy on each node programs iptables/nftables/eBPF rules from the EndpointSlices that the EndpointSlice controller maintains for each Service. If the Pod isn't yet in an EndpointSlice for the Service, kube-proxy has nothing to route to. Check `kubectl get endpointslices -l kubernetes.io/service-name=<svc>`: if empty, the Service selector likely doesn't match the Pod's labels (see §kube-proxy: making Service IPs work).
 
-   </details>
+    </details>
 
 4. **A Pod is stuck `ContainerCreating` for several minutes with no obvious image-pull failure. Using only the node-side sequence diagram in this chapter, list three concrete arrows where it could be stuck and the symptom each produces.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (a) `CSI: attach & mount`: volume not attaching shows `FailedAttachVolume` / `FailedMount` events. (b) `CNI: ADD`: CNI couldn't assign an IP, events mention "failed to set up sandbox container" or "failed to allocate IP". (c) `PullImage`: registry reachability/auth, surfaces as `ErrImagePull` / `ImagePullBackOff`. `kubectl describe pod` events name the failing step (see §Sequence: a Pod starting on a node).
+    (a) `CSI: attach & mount`: volume not attaching shows `FailedAttachVolume` / `FailedMount` events. (b) `CNI: ADD`: CNI couldn't assign an IP, events mention "failed to set up sandbox container" or "failed to allocate IP". (c) `PullImage`: registry reachability/auth, surfaces as `ErrImagePull` / `ImagePullBackOff`. `kubectl describe pod` events name the failing step (see §Sequence: a Pod starting on a node).
 
-   </details>
+    </details>
 
 5. **Hands-on extension: with a kind cluster running, `docker exec` into the node container and run `crictl pods` then `crictl ps`. Count the entries. Why are there more pods than running containers?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   `crictl pods` lists every Pod sandbox (including the pause container per Pod); `crictl ps` lists only running app containers. Each app Pod contributes one sandbox + N app containers, so `pods` ≥ unique Pod count and `ps` ≥ sum of app containers per Pod. The discrepancy is exactly the invisible pause container per Pod (see §The pause container, §Hands-on with the Bookstore).
+    `crictl pods` lists every Pod sandbox (including the pause container per Pod); `crictl ps` lists only running app containers. Each app Pod contributes one sandbox + N app containers, so `pods` ≥ unique Pod count and `ps` ≥ sum of app containers per Pod. The discrepancy is exactly the invisible pause container per Pod (see §The pause container, §Hands-on with the Bookstore).
 
-   </details>
+    </details>
 
 6. **A teammate wants a monitoring agent to list the containers on its node by mounting `/run/containerd/containerd.sock` into its Pod. Name the threat, the control that refuses the mount, and what you would give the agent instead.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The socket is the runtime's control channel. A process that can write to it, as root or group 0, can start a privileged container with the host filesystem mounted, which is root on the node. The `restricted` Pod Security level refuses the `hostPath` volume the mount needs, because `hostPath` is not on its allowed volume list. Give the agent a ServiceAccount with a narrow RBAC role that reads the Pod and container status it needs from the API server, as [05.01](../05-security/01-authn-authz-rbac.md) teaches (see §The runtime socket is a root handle).
+    The socket is the runtime's control channel. A process that can write to it, as root or group 0, can start a privileged container with the host filesystem mounted, which is root on the node. The `restricted` Pod Security level refuses the `hostPath` volume the mount needs, because `hostPath` is not on its allowed volume list. Give the agent a ServiceAccount with a narrow RBAC role that reads the Pod and container status it needs from the API server, as [05.01](../05-security/01-authn-authz-rbac.md) teaches (see §The runtime socket is a root handle).
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -4407,100 +4407,100 @@ transcript.
 
 1. **cert-manager issued a Certificate for a name outside the intermediate's
    constraint. Who refuses it, and why does the issuer not stop it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The verifier refuses it. cert-manager issued it, and the transcript says
-   so: `certificate.cert-manager.io/outsider condition met`. The check that
-   fails is the chain check: `error 47 at 0 depth lookup: permitted subtree
-   violation`. The constraint sits in the intermediate's certificate, so any
-   verifier that walks the chain applies it, whether or not the issuer did.
-   The issuer is not the last line of defence.
+    The verifier refuses it. cert-manager issued it, and the transcript says
+    so: `certificate.cert-manager.io/outsider condition met`. The check that
+    fails is the chain check: `error 47 at 0 depth lookup: permitted subtree
+    violation`. The constraint sits in the intermediate's certificate, so any
+    verifier that walks the chain applies it, whether or not the issuer did.
+    The issuer is not the last line of defence.
 
-   </details>
+    </details>
 
 2. **The workload intermediate's key leaks. What do `CA:TRUE, pathlen:0` and
    the name constraints stop?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The transcript shows `CA:TRUE, pathlen:0`, then `Permitted:` with
-   `DNS:p11-12.test` and `URI:lab.example.com`. Path length 0 means the
-   intermediate cannot sign another CA below it. The permitted names limit the
-   leaves an attacker can mint with the key. Inside those names the attacker
-   can still mint leaves, so the leak still needs a rotation. The lab checked
-   the refusal with openssl only: `error 47 at 0 depth lookup: permitted
-   subtree violation`.
+    The transcript shows `CA:TRUE, pathlen:0`, then `Permitted:` with
+    `DNS:p11-12.test` and `URI:lab.example.com`. Path length 0 means the
+    intermediate cannot sign another CA below it. The permitted names limit the
+    leaves an attacker can mint with the key. Inside those names the attacker
+    can still mint leaves, so the leak still needs a rotation. The lab checked
+    the refusal with openssl only: `error 47 at 0 depth lookup: permitted
+    subtree violation`.
 
-   </details>
+    </details>
 
 3. **The signer ClusterRole grants `sign` on `signers` with no
    `resourceNames`. What would that allow, given the `false` for
    `lab.example.com/other`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The lab ran `sar lab.example.com/p11-12 sign signers`, which printed
-   `true`, and `sar lab.example.com/other sign signers`, which printed
-   `false`. The `false` comes from the `resourceNames` entry. Remove it, and
-   the same ServiceAccount would get `true` for `lab.example.com/other`. It
-   could then ask for signatures under any signer name, including one another
-   team owns. The lab shows only the `false`. The wider grant follows from how
-   RBAC treats a rule with no resource names.
+    The lab ran `sar lab.example.com/p11-12 sign signers`, which printed
+    `true`, and `sar lab.example.com/other sign signers`, which printed
+    `false`. The `false` comes from the `resourceNames` entry. Remove it, and
+    the same ServiceAccount would get `true` for `lab.example.com/other`. It
+    could then ask for signatures under any signer name, including one another
+    team owns. The lab shows only the `false`. The wider grant follows from how
+    RBAC treats a rule with no resource names.
 
-   </details>
+    </details>
 
 4. **Audience validation passes. What does it not stop?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It stops the token being used at the wrong service. The transcript shows
-   `SVID is not valid: expected audience in ["p11-12-other"]
-   (audience=["p11-12-demo"])`. It does not stop a stolen token replayed to
-   the service it names. The lab's token carries `"aud":["p11-12-demo"]` and
-   `"lifetime_seconds":300`, and the check printed `SVID is valid.` A JWT-SVID
-   is a bearer token, and the JWT-SVID standard [[10]] warns that it is open
-   to replay. Keep its lifetime short, and bind each token to one audience.
+    It stops the token being used at the wrong service. The transcript shows
+    `SVID is not valid: expected audience in ["p11-12-other"]
+    (audience=["p11-12-demo"])`. It does not stop a stolen token replayed to
+    the service it names. The lab's token carries `"aud":["p11-12-demo"]` and
+    `"lifetime_seconds":300`, and the check printed `SVID is valid.` A JWT-SVID
+    is a bearer token, and the JWT-SVID standard [[10]] warns that it is open
+    to replay. Keep its lifetime short, and bind each token to one audience.
 
-   </details>
+    </details>
 
 5. **The lab matches the ztunnel SVID to cert-manager by serial number. Why
    that, and what does the match prove?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   ztunnel's config dump does not give the certificate as PEM, so the lab
-   cannot read the leaf from the proxy directly. It compares serials instead.
-   The transcript shows
-   `ztunnel serial: 55247110C3C3814EE30701EFA746E73707DCF078` and
-   `cert-manager serial: 55247110C3C3814EE30701EFA746E73707DCF078`. The
-   match proves that the leaf ztunnel holds for
-   `spiffe://cluster.local/ns/p11-12-mesh/sa/client` is the certificate
-   cert-manager issued, from `issuer=O=p11-12 lab, CN=p11-12 mesh
-   intermediate`. It does not prove that ztunnel holds the matching private
-   key. A serial number identifies a certificate, not a key.
+    ztunnel's config dump does not give the certificate as PEM, so the lab
+    cannot read the leaf from the proxy directly. It compares serials instead.
+    The transcript shows
+    `ztunnel serial: 55247110C3C3814EE30701EFA746E73707DCF078` and
+    `cert-manager serial: 55247110C3C3814EE30701EFA746E73707DCF078`. The
+    match proves that the leaf ztunnel holds for
+    `spiffe://cluster.local/ns/p11-12-mesh/sa/client` is the certificate
+    cert-manager issued, from `issuer=O=p11-12 lab, CN=p11-12 mesh
+    intermediate`. It does not prove that ztunnel holds the matching private
+    key. A serial number identifies a certificate, not a key.
 
-   </details>
+    </details>
 
 6. **A Challenge is pending, and its reason is a self check timeout. Has
    Pebble been asked to validate the name?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. cert-manager runs the self check before it asks the ACME server to
-   validate [[18]]. The self check is cert-manager's own GET request to the
-   solver's name, and it timed out, so the Challenge stays pending. Look at
-   the route from cert-manager to the solver: the NetworkPolicy, the
-   `ingressClassName` and DNS.
+    No. cert-manager runs the self check before it asks the ACME server to
+    validate [[18]]. The self check is cert-manager's own GET request to the
+    solver's name, and it timed out, so the Challenge stays pending. Look at
+    the route from cert-manager to the solver: the NetworkPolicy, the
+    `ingressClassName` and DNS.
 
-   </details>
+    </details>
 
 7. **The policy is fixed, and 60 seconds later the Certificate is still False
    with the Order invalid. Why, and what do you run?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Certificate is in backoff. The failed issuance set
-   `failedIssuanceAttempts` to 1 and recorded a `lastFailureTime`, and the
-   next try waits at least 1 hour by default. Changing the policy does not
-   skip that wait. Run `cmctl renew shop -n "$NS"`, which starts issuance
-   now. The recorded run shows the wait for `condition=Ready` succeed after
-   that.
+    The Certificate is in backoff. The failed issuance set
+    `failedIssuanceAttempts` to 1 and recorded a `lastFailureTime`, and the
+    next try waits at least 1 hour by default. Changing the policy does not
+    skip that wait. Run `cmctl renew shop -n "$NS"`, which starts issuance
+    now. The recorded run shows the wait for `condition=Ready` succeed after
+    that.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -2388,119 +2388,119 @@ Approve it only after you have read the subject and the usages.
 
 1. **After the typo, which two node commands name the problem, and what does
    kubectl say?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `crictl ps -a --name kube-apiserver` shows the kube-apiserver container in
-   the state `Exited`. `crictl logs` names the problem: `Error: unknown flag:
-   --allow-priviliged`. The kubelet journal shows `CrashLoopBackOff`, but it
-   does not name the flag. In the lab run, kubectl printed `context deadline
-   exceeded - error from a previous attempt: EOF`. The tail of that message
-   varies between runs, so match on the first part.
+    `crictl ps -a --name kube-apiserver` shows the kube-apiserver container in
+    the state `Exited`. `crictl logs` names the problem: `Error: unknown flag:
+    --allow-priviliged`. The kubelet journal shows `CrashLoopBackOff`, but it
+    does not name the flag. In the lab run, kubectl printed `context deadline
+    exceeded - error from a previous attempt: EOF`. The tail of that message
+    varies between runs, so match on the first part.
 
-   </details>
+    </details>
 
 2. **A Pod is `Pending` with `Events: <none>`. Another is `Pending` with a
    `FailedScheduling` event. What does each one tell you?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With `Events: <none>` nothing has tried to place the Pod, so there is no
-   event to show. In the lab the scheduler's mirror Pod had gone (`No
-   resources found in kube-system namespace.`). Its Lease `renewTime` moved
-   with the clock between two readings 6 seconds apart before the fault, and it
-   was about 20 seconds behind the clock after it. The control plane is the
-   place to look.
+    With `Events: <none>` nothing has tried to place the Pod, so there is no
+    event to show. In the lab the scheduler's mirror Pod had gone (`No
+    resources found in kube-system namespace.`). Its Lease `renewTime` moved
+    with the clock between two readings 6 seconds apart before the fault, and it
+    was about 20 seconds behind the clock after it. The control plane is the
+    place to look.
 
-   `FailedScheduling` means the scheduler ran and no node fit. The message
-   gives the reason. The lab's read: `0/2 nodes are available: 1 node(s)
-   didn't match Pod's node affinity/selector, 1 node(s) had untolerated
-   taint(s).` The fix is in the Pod spec or the nodes, not the control plane.
+    `FailedScheduling` means the scheduler ran and no node fit. The message
+    gives the reason. The lab's read: `0/2 nodes are available: 1 node(s)
+    didn't match Pod's node affinity/selector, 1 node(s) had untolerated
+    taint(s).` The fix is in the Pod spec or the nodes, not the control plane.
 
-   </details>
+    </details>
 
 3. **Why does a NOSPACE etcd still pass `/readyz`, what is the recovery order,
    and why is disarm last?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   During the alarm the lab's `/readyz?verbose` still showed `[+]etcd ok` and
-   `[+]etcd-readiness ok`, while a create failed with `database space
-   exceeded`. etcd's own `/health` said `{"health":"false","reason":"ALARM
-   NOSPACE"}`. So a passing `/readyz` does not show that writes work. Check
-   the alarm list and make a write.
+    During the alarm the lab's `/readyz?verbose` still showed `[+]etcd ok` and
+    `[+]etcd-readiness ok`, while a create failed with `database space
+    exceeded`. etcd's own `/health` said `{"health":"false","reason":"ALARM
+    NOSPACE"}`. So a passing `/readyz` does not show that writes work. Check
+    the alarm list and make a write.
 
-   The order is compact to the current revision, defragment, check the size,
-   then `alarm disarm`, then a write. The etcd maintenance page uses that
-   order. In the lab the alarm stayed armed after the compact and the defrag,
-   and creates kept failing until the disarm, so the disarm is the step that
-   turns writes back on. The page does not say what happens if you disarm
-   before you free space, and the lab did not try it.
+    The order is compact to the current revision, defragment, check the size,
+    then `alarm disarm`, then a write. The etcd maintenance page uses that
+    order. In the lab the alarm stayed armed after the compact and the defrag,
+    and creates kept failing until the disarm, so the disarm is the step that
+    turns writes back on. The page does not say what happens if you disarm
+    before you free space, and the lab did not try it.
 
-   </details>
+    </details>
 
 4. **Security: why does a ten-minute client certificate limit a leak, and why
    can the project not simply revoke it in 1.37?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The CSR minimum for `expirationSeconds` is 600, so a leaked key and
-   certificate work for at most ten minutes after issue. The lab's certificate
-   ran from `notBefore=Dec 11 23:06:32 2026 GMT` to `notAfter=Dec 11 23:21:32
-   2026 GMT`. Lifetime is the cutoff you control.
+    The CSR minimum for `expirationSeconds` is 600, so a leaked key and
+    certificate work for at most ten minutes after issue. The lab's certificate
+    ran from `notBefore=Dec 11 23:06:32 2026 GMT` to `notAfter=Dec 11 23:21:32
+    2026 GMT`. Lifetime is the cutoff you control.
 
-   Kubernetes 1.37 does not support certificate revocation. An issued
-   certificate stays valid until it expires, so the only fast cutoff is a
-   short lifetime. Deleting the RoleBinding would remove the identity's
-   permissions, but the certificate would still authenticate until it expires.
-   The lab did not test that, which follows from authentication and
-   authorization being separate steps.
+    Kubernetes 1.37 does not support certificate revocation. An issued
+    certificate stays valid until it expires, so the only fast cutoff is a
+    short lifetime. Deleting the RoleBinding would remove the identity's
+    permissions, but the certificate would still authenticate until it expires.
+    The lab did not test that, which follows from authentication and
+    authorization being separate steps.
 
-   </details>
+    </details>
 
 5. **Why does `nodes/proxy` get need care, and why is NodeLogQuery no help
    when the API is down?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A `get` on `nodes/proxy` also authorizes the kubelet's powerful APIs, and
-   the system-logs page says that includes command execution in any container
-   on the node. Grant it only with a reason on record.
+    A `get` on `nodes/proxy` also authorizes the kubelet's powerful APIs, and
+    the system-logs page says that includes command execution in any container
+    on the node. Grant it only with a reason on record.
 
-   NodeLogQuery is reached through the API server, on the path
-   `/api/v1/nodes/NODE/proxy/logs/`. When the API is down, the request has no
-   route. In the lab it failed with `Unable to connect to the server: EOF`. It
-   also needs `enableSystemLogQuery: true` in the kubelet config, which the
-   kubelet configuration reference gives as `false` by default (the lab did
-   not test the default). The lab's `/configz` showed it `true`.
+    NodeLogQuery is reached through the API server, on the path
+    `/api/v1/nodes/NODE/proxy/logs/`. When the API is down, the request has no
+    route. In the lab it failed with `Unable to connect to the server: EOF`. It
+    also needs `enableSystemLogQuery: true` in the kubelet config, which the
+    kubelet configuration reference gives as `false` by default (the lab did
+    not test the default). The lab's `/configz` showed it `true`.
 
-   </details>
+    </details>
 
 6. **Security: who can take over the control plane by writing one file, and
    why does Pod Security not stop it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Anyone who can write into the kubelet's `staticPodPath` on a control-plane
-   node. In practice that means root on that node. The kubelet rescans the
-   directory every 20 seconds by default, and it starts what it finds there
-   without an API request. The API server holds only a mirror Pod.
+    Anyone who can write into the kubelet's `staticPodPath` on a control-plane
+    node. In practice that means root on that node. The kubelet rescans the
+    directory every 20 seconds by default, and it starts what it finds there
+    without an API request. The API server holds only a mirror Pod.
 
-   The API server does not observe a static Pod, and the kubelet runs the file
-   whether or not an admission check sees the mirror Pod afterwards. The lab
-   did not test what Pod Security does with a mirror Pod. Protect the directory
-   and the node. [05.02][c0502] covers the Pod Security levels for Pods
-   created through the API.
+    The API server does not observe a static Pod, and the kubelet runs the file
+    whether or not an admission check sees the mirror Pod afterwards. The lab
+    did not test what Pod Security does with a mirror Pod. Protect the directory
+    and the node. [05.02][c0502] covers the Pod Security levels for Pods
+    created through the API.
 
-   </details>
+    </details>
 
 7. **Alice's old certificate gets `Unauthorized`. Her new one gets
    `Forbidden` on Secrets. What does each error tell you?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `Unauthorized` is HTTP 401: the API server could not authenticate the
-   request. In the lab the cause was the expired certificate, and a new
-   certificate fixed it. `Forbidden` is HTTP 403: the server knew who alice
-   was, as `kubectl auth whoami` printed, and RBAC did not allow `list` on
-   `secrets`. Her Role grants only `get` and `list` on Pods, so the fix for a
-   403 is a Role or RoleBinding, and a new certificate would change nothing.
-   The [access control page][controlling-access] states the two status codes.
+    `Unauthorized` is HTTP 401: the API server could not authenticate the
+    request. In the lab the cause was the expired certificate, and a new
+    certificate fixed it. `Forbidden` is HTTP 403: the server knew who alice
+    was, as `kubectl auth whoami` printed, and RBAC did not allow `list` on
+    `secrets`. Her Role grants only `get` and `list` on Pods, so the fix for a
+    403 is a Role or RoleBinding, and a new certificate would change nothing.
+    The [access control page][controlling-access] states the two status codes.
 
-   </details>
+    </details>
 
 ## Further reading
 

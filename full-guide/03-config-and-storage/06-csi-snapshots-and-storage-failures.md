@@ -4012,7 +4012,7 @@ spec:
 **1. Which container in the driver Pod runs privileged, why, and what keeps
 the rest of the namespace safe?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The `hostpath` container. Its manifest sets `privileged: true`, and it
@@ -4036,7 +4036,7 @@ which is `restricted`.
 **2. What does a restore return, and what does a clone return? The marker
 file reads `before-snapshot` at snapshot time and `changed` after.**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 A restore is a new claim whose `dataSource` is the snapshot. It holds the
@@ -4063,7 +4063,7 @@ in step 17 name three.
 **3. Why is a claim Pending with the `WaitForFirstConsumer` event not an
 error?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The class delays binding until a Pod is scheduled, so the volume is created
@@ -4088,7 +4088,7 @@ claim with a different event, such as `ProvisioningFailed`, is a real error.
 
 **4. A claim asks for `2Ti`. What do you see, and how do you recover?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The claim keeps its old capacity. Its `allocatedResourceStatuses` shows
@@ -4107,7 +4107,7 @@ was created.
 **5. Why can the replacement Pod not move after the node is lost, and what
 does recovery cost?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The PersistentVolume has a required node affinity for the worker, so only
@@ -4126,7 +4126,7 @@ The old PersistentVolume stays Bound until you decide what to do with it. See
 **6. What is the real alert name, its critical ratio, and the metric it
 reads?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The alert is `KubePersistentVolumeFillingUp`, not `PersistentVolumeFillingUp`.
@@ -4148,7 +4148,7 @@ check the names against your release.
 **7. A VolumeSnapshot without a class never becomes ready. Where do you look,
 and what are two fixes?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 Read the snapshot's `status.error` and its events. The event
@@ -4162,7 +4162,7 @@ and by removing the extra default.
 
 **8. How do you move a bound claim to another StorageClass?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 You cannot change `storageClassName` on an existing claim. Stop the writer,

@@ -1386,66 +1386,66 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **There is no `User` object in Kubernetes: so where does the username come from when `alice` runs `kubectl get pods`, and how does the cluster decide which RBAC bindings apply?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The authenticator (client cert signed by the cluster CA, an OIDC token from the IdP, a bearer token, etc.) **asserts** a username + groups; Kubernetes itself stores no user database. RBAC then matches those strings against `subjects:` in `RoleBinding`/`ClusterRoleBinding`: see §Mental model. That is why binding to *groups* (`oidc:platform-team`) is preferred over individuals: identity follows your IdP, not in-cluster YAML.
+    The authenticator (client cert signed by the cluster CA, an OIDC token from the IdP, a bearer token, etc.) **asserts** a username + groups; Kubernetes itself stores no user database. RBAC then matches those strings against `subjects:` in `RoleBinding`/`ClusterRoleBinding`: see §Mental model. That is why binding to *groups* (`oidc:platform-team`) is preferred over individuals: identity follows your IdP, not in-cluster YAML.
 
-   </details>
+    </details>
 
 2. **A new engineer reports `kubectl get pods -n bookstore` returns `Forbidden`, but they swear they're in the `platform-team` group. How do you debug this in under 90 seconds, without granting them any new permissions?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `kubectl auth whoami` (or look at the JWT) to confirm the authenticator emitted `platform-team` as a group; `kubectl auth can-i list pods -n bookstore --as=alice --as-group=platform-team` to test the binding from your admin context; `kubectl get rolebinding,clusterrolebinding -A -o yaml | grep -B5 platform-team` to find what's actually bound. The most common cause is the group string in RBAC not matching what the IdP actually emits (case, prefix `oidc:`).
+    `kubectl auth whoami` (or look at the JWT) to confirm the authenticator emitted `platform-team` as a group; `kubectl auth can-i list pods -n bookstore --as=alice --as-group=platform-team` to test the binding from your admin context; `kubectl get rolebinding,clusterrolebinding -A -o yaml | grep -B5 platform-team` to find what's actually bound. The most common cause is the group string in RBAC not matching what the IdP actually emits (case, prefix `oidc:`).
 
-   </details>
+    </details>
 
 3. **A teammate suggests giving the `payments-worker` SA `verbs: ["get","list"]` on `secrets` "so it can read its DB password". Why is this a code smell, and what's the right shape?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `list secrets` reads *every* Secret in the namespace, not just one, a compromised payments-worker now exfiltrates every credential. The right shape is `verbs: ["get"]` with `resourceNames: ["payments-db-credentials"]` (a single named Secret), or, far better, mount the Secret as a file/env and set `automountServiceAccountToken: false` so the SA needs no `secrets` permission at all. Better still: use IRSA/Workload Identity to skip Kubernetes Secrets entirely.
+    `list secrets` reads *every* Secret in the namespace, not just one, a compromised payments-worker now exfiltrates every credential. The right shape is `verbs: ["get"]` with `resourceNames: ["payments-db-credentials"]` (a single named Secret), or, far better, mount the Secret as a file/env and set `automountServiceAccountToken: false` so the SA needs no `secrets` permission at all. Better still: use IRSA/Workload Identity to skip Kubernetes Secrets entirely.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: break impersonation cleanly. Create a ServiceAccount `app-sa` in `bookstore` with a Role that allows only `get configmaps`. Then try `kubectl auth can-i list configmaps --as=system:serviceaccount:bookstore:app-sa`. Now grant yourself `impersonate` on `users`/`groups` and try `--as=system:admin`. Why is impersonation a safer way to test a workload's rights than copying its token?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   `can-i list` returns `no` (only `get` is granted). The impersonation attempt
-   as `system:admin` works only while you hold `impersonate` on `users`.
-   Impersonation mints no credential: the request carries the target's rights
-   for that one call, and there is no token to copy, store or replay. Path D of
-   the lab shows the same rule on ServiceAccounts, scoped by `resourceNames`.
-   What the audit trail records for an impersonated request is covered in
-   [chapter 05.08](08-audit-detection-and-incident-response.md).
+    `can-i list` returns `no` (only `get` is granted). The impersonation attempt
+    as `system:admin` works only while you hold `impersonate` on `users`.
+    Impersonation mints no credential: the request carries the target's rights
+    for that one call, and there is no token to copy, store or replay. Path D of
+    the lab shows the same rule on ServiceAccounts, scoped by `resourceNames`.
+    What the audit trail records for an impersonated request is covered in
+    [chapter 05.08](08-audit-detection-and-incident-response.md).
 
-   </details>
+    </details>
 
 5. **You discover a `ClusterRoleBinding` that binds `cluster-admin` to `system:authenticated`. Explain in one sentence why this is catastrophic, and what the cluster effectively becomes.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `system:authenticated` is *any* successfully-authenticated principal, every
-   ServiceAccount, every human, every webhook with a valid token, so the binding
-   silently makes the cluster a single-tenant cluster-admin free-for-all where
-   any compromised Pod becomes cluster-admin. RBAC misconfiguration is the most
-   common path to "from container breakout to full cluster compromise"; this is
-   precisely why audit logs ([chapter
-   05.08](08-audit-detection-and-incident-response.md)) must alert on RBAC
-   changes.
+    `system:authenticated` is *any* successfully-authenticated principal, every
+    ServiceAccount, every human, every webhook with a valid token, so the binding
+    silently makes the cluster a single-tenant cluster-admin free-for-all where
+    any compromised Pod becomes cluster-admin. RBAC misconfiguration is the most
+    common path to "from container breakout to full cluster compromise"; this is
+    precisely why audit logs ([chapter
+    05.08](08-audit-detection-and-incident-response.md)) must alert on RBAC
+    changes.
 
-   </details>
+    </details>
 
 6. **A developer's Role grants `create` on `deployments` in `bookstore` and nothing on `pods`. Can they run a Pod as `payments-deployer`? Why does removing `create` on pods not stop it, and what does?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Yes. The Deployment controller creates the Pod with its own rights, and the
-   pod template names the ServiceAccount. RBAC cannot restrict which
-   ServiceAccount a template may name, so only the rights to create the workload
-   matter. Stopping it takes two things: no workload-creation rights for
-   identities that do not deploy, and an admission policy that refuses
-   ServiceAccount names outside an allowlist, which is chapter
-   [05.07](07-admission-control-and-policy-as-code.md). Path A of the lab shows
-   the Pod form and the Deployment form, and the refusal for both.
+    Yes. The Deployment controller creates the Pod with its own rights, and the
+    pod template names the ServiceAccount. RBAC cannot restrict which
+    ServiceAccount a template may name, so only the rights to create the workload
+    matter. Stopping it takes two things: no workload-creation rights for
+    identities that do not deploy, and an admission policy that refuses
+    ServiceAccount names outside an allowlist, which is chapter
+    [05.07](07-admission-control-and-policy-as-code.md). Path A of the lab shows
+    the Pod form and the Deployment form, and the refusal for both.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -2999,109 +2999,109 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is 3 etcd members better than 2, and why is 4 worse than 3?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Quorum = ⌊n/2⌋+1. With 3 members, quorum is 2; you can lose 1 and still write. With 2 members, quorum is 2; you can lose 0 and still write (any single failure stops writes; effectively "no HA"). With 4 members, quorum is 3; you can still only lose 1, the same as 3 members, but you've added a fourth member's failure surface and cross-DC latency. Even counts waste resources without improving tolerance. The useful counts are 3, 5, 7.
+    Quorum = ⌊n/2⌋+1. With 3 members, quorum is 2; you can lose 1 and still write. With 2 members, quorum is 2; you can lose 0 and still write (any single failure stops writes; effectively "no HA"). With 4 members, quorum is 3; you can still only lose 1, the same as 3 members, but you've added a fourth member's failure surface and cross-DC latency. Even counts waste resources without improving tolerance. The useful counts are 3, 5, 7.
 
-   </details>
+    </details>
 
 2. **Your etcd cluster shows steady backend-DB growth and `etcd_disk_backend_commit_duration_seconds` p99 is climbing. What do you check and in what order?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) `etcdctl endpoint status`: is the DB size near the `--quota-backend-bytes` limit? If yes, you're about to get a `NOSPACE` alarm. (2) `etcdctl compact` and `etcdctl defrag`: post-compaction defrag releases space; do it one member at a time to avoid taking quorum offline. (3) `etcdctl alarm list`: if `NOSPACE` is set, after freeing space you must `etcdctl alarm disarm` (the sticky-alarm step everyone forgets). (4) Long-term: enable auto-compaction (`--auto-compaction-mode=periodic --auto-compaction-retention=8h`), raise the quota, and audit what's writing: runaway controllers writing to large Lease objects, large ConfigMaps, or huge audit events that aren't supposed to be in etcd.
+    (1) `etcdctl endpoint status`: is the DB size near the `--quota-backend-bytes` limit? If yes, you're about to get a `NOSPACE` alarm. (2) `etcdctl compact` and `etcdctl defrag`: post-compaction defrag releases space; do it one member at a time to avoid taking quorum offline. (3) `etcdctl alarm list`: if `NOSPACE` is set, after freeing space you must `etcdctl alarm disarm` (the sticky-alarm step everyone forgets). (4) Long-term: enable auto-compaction (`--auto-compaction-mode=periodic --auto-compaction-retention=8h`), raise the quota, and audit what's writing: runaway controllers writing to large Lease objects, large ConfigMaps, or huge audit events that aren't supposed to be in etcd.
 
-   </details>
+    </details>
 
 3. **The apiserver tail latency p99 is at 2s; etcd metrics are clean (sub-10ms fsync). What else could be the bottleneck?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   apiserver tail latency without etcd contention usually points to: (a) admission webhooks (one slow webhook adds latency to every Create/Update: see [ch.01](01-admission-webhooks.md) and `apiserver_admission_webhook_admission_duration_seconds`); (b) APF queueing under load (see [ch.03](03-api-priority-and-fairness.md)); (c) the watch cache being undersized so cache-miss reads hit etcd directly; (d) audit logging to a slow sink (`apiserver_audit_event_total` vs egress latency); (e) authentication callouts to an external OIDC provider. Always check `apiserver_request_duration_seconds` broken down by `verb`, `resource`, and `subresource`: that tells you which layer is hot.
+    apiserver tail latency without etcd contention usually points to: (a) admission webhooks (one slow webhook adds latency to every Create/Update: see [ch.01](01-admission-webhooks.md) and `apiserver_admission_webhook_admission_duration_seconds`); (b) APF queueing under load (see [ch.03](03-api-priority-and-fairness.md)); (c) the watch cache being undersized so cache-miss reads hit etcd directly; (d) audit logging to a slow sink (`apiserver_audit_event_total` vs egress latency); (e) authentication callouts to an external OIDC provider. Always check `apiserver_request_duration_seconds` broken down by `verb`, `resource`, and `subresource`: that tells you which layer is hot.
 
-   </details>
+    </details>
 
 4. **Hands-on: with the three-container lab (steps 8a and 9a), stop one
    member, then a second. What still answers, and what does not?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   After stopping 1 of 3, quorum is preserved (2 of 3): writes and reads
-   succeed, and the stopped member still shows as `started` in `member list`
-   until someone removes it (step 8a). If you stopped the leader, writes fail
-   until a new leader is elected, which took about 1.6 s at most in the
-   recorded run (step 8b). After stopping 2 of 3, quorum is lost: `endpoint
-   status` on the survivor shows `etcdserver: no leader`, `put` and the
-   default `get` fail with `context deadline exceeded`, and only `get
-   --consistency=s` answers, with data that may be stale. Through the API
-   server, `kubectl create` and `kubectl get namespace` time out, and
-   `/readyz` shows the etcd checks failing (step 9a). Recovery: start at least
-   one stopped member. If its data directory is intact, the cluster regains
-   quorum without a restore.
+    After stopping 1 of 3, quorum is preserved (2 of 3): writes and reads
+    succeed, and the stopped member still shows as `started` in `member list`
+    until someone removes it (step 8a). If you stopped the leader, writes fail
+    until a new leader is elected, which took about 1.6 s at most in the
+    recorded run (step 8b). After stopping 2 of 3, quorum is lost: `endpoint
+    status` on the survivor shows `etcdserver: no leader`, `put` and the
+    default `get` fail with `context deadline exceeded`, and only `get
+    --consistency=s` answers, with data that may be stale. Through the API
+    server, `kubectl create` and `kubectl get namespace` time out, and
+    `/readyz` shows the etcd checks failing (step 9a). Recovery: start at least
+    one stopped member. If its data directory is intact, the cluster regains
+    quorum without a restore.
 
-   </details>
+    </details>
 
 5. **Distinguish "single member replace" from "full cluster restore": when does each apply?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **Single member replace**: one member's disk is corrupted/lost, but the cluster still has quorum (e.g. 2 of 3 healthy). Procedure: `etcdctl member remove` the bad one, wipe its data-dir, `etcdctl member add` it back with the same name, start with `--initial-cluster-state=existing`. The new member learns the keyspace from the leader via Raft. **No snapshot is used**; the cluster's live state is the source. **Full cluster restore**: you lost quorum (all members or majority gone). Procedure: use the most recent snapshot, `etcdutl snapshot restore` it to a fresh data-dir on each member (with that member's `--name` and `--initial-advertise-peer-urls https://<THIS-IP>:2380`, the full `--initial-cluster` and a new `--initial-cluster-token`; left out, the peer URL defaults to `http://localhost:2380`, which does not match that member's `--initial-cluster` entry, so the restore is rejected), then start every member on its restored data-dir as a new cluster (`--initial-cluster-state=new`, etcd's default; it is a flag of `etcd` itself, not of the restore). **This creates a NEW logical cluster** (new cluster ID), so all controllers/operators must reauthenticate, and any in-flight writes after the snapshot are lost. The two are entirely different runbooks; confusing them is a recovery incident on top of an outage.
+    **Single member replace**: one member's disk is corrupted/lost, but the cluster still has quorum (e.g. 2 of 3 healthy). Procedure: `etcdctl member remove` the bad one, wipe its data-dir, `etcdctl member add` it back with the same name, start with `--initial-cluster-state=existing`. The new member learns the keyspace from the leader via Raft. **No snapshot is used**; the cluster's live state is the source. **Full cluster restore**: you lost quorum (all members or majority gone). Procedure: use the most recent snapshot, `etcdutl snapshot restore` it to a fresh data-dir on each member (with that member's `--name` and `--initial-advertise-peer-urls https://<THIS-IP>:2380`, the full `--initial-cluster` and a new `--initial-cluster-token`; left out, the peer URL defaults to `http://localhost:2380`, which does not match that member's `--initial-cluster` entry, so the restore is rejected), then start every member on its restored data-dir as a new cluster (`--initial-cluster-state=new`, etcd's default; it is a flag of `etcd` itself, not of the restore). **This creates a NEW logical cluster** (new cluster ID), so all controllers/operators must reauthenticate, and any in-flight writes after the snapshot are lost. The two are entirely different runbooks; confusing them is a recovery incident on top of an outage.
 
-   </details>
+    </details>
 
 6. **A colleague says port 2379 is only on the control-plane subnet, so etcd needs no client certificates. What is wrong with that, and what do you check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   etcd listens on the node's own address (`--listen-client-urls`), and its Pod runs with host networking. A subnet limits which hosts route to the port, but a misrouted host, a second host on that subnet, or a compromised workload on the node still reaches it. The control that holds without the network is `--client-cert-auth=true`: the handshake fails for any client that lacks a certificate from the trusted CA (section 3 shows the refusal). NetworkPolicy does not fix it, because its effect on hostNetwork pods is undefined. Check the flags in section 0, rerun the probe in section 3 after each network change, and confirm that the firewall admits only control-plane nodes to 2379 and 2380.
+    etcd listens on the node's own address (`--listen-client-urls`), and its Pod runs with host networking. A subnet limits which hosts route to the port, but a misrouted host, a second host on that subnet, or a compromised workload on the node still reaches it. The control that holds without the network is `--client-cert-auth=true`: the handshake fails for any client that lacks a certificate from the trusted CA (section 3 shows the refusal). NetworkPolicy does not fix it, because its effect on hostNetwork pods is undefined. Check the flags in section 0, rerun the probe in section 3 after each network change, and confirm that the firewall admits only control-plane nodes to 2379 and 2380.
 
-   </details>
+    </details>
 
 7. **A second `member add --learner` fails, and so does an early `member
    promote`. Why, and what do you do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   etcd allows one learner at a time by default (`--max-learners` is 1), so a
-   second add is refused with `too many learner members in cluster`. A learner
-   can be promoted only after its log has caught up with the leader's, so a
-   promote sent before the learner has started fails with `can only promote a
-   learner member which is in sync with leader`. Start the first learner with
-   `--initial-cluster-state=existing`, retry `member promote` until it
-   succeeds, and add the next learner after that. The [runtime configuration
-   page][etcd-runtime] shows both messages and says to wait and retry a
-   promote that fails. This run promoted on the first try; the wait depends on
-   how much log the learner has to fetch (step 8c).
+    etcd allows one learner at a time by default (`--max-learners` is 1), so a
+    second add is refused with `too many learner members in cluster`. A learner
+    can be promoted only after its log has caught up with the leader's, so a
+    promote sent before the learner has started fails with `can only promote a
+    learner member which is in sync with leader`. Start the first learner with
+    `--initial-cluster-state=existing`, retry `member promote` until it
+    succeeds, and add the next learner after that. The [runtime configuration
+    page][etcd-runtime] shows both messages and says to wait and retry a
+    promote that fails. This run promoted on the first try; the wait depends on
+    how much log the learner has to fetch (step 8c).
 
-   </details>
+    </details>
 
 8. **With two of three members down, which of `put`, `get`, `get
    --consistency=s` and `kubectl get namespace` work, and why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Only `get --consistency=s` works. A write needs a majority, so `put`
-   fails. The default `get` is linearizable and goes through Raft, so it
-   needs the majority too and fails. A serializable read is answered from
-   the member's own data without asking the quorum, so it works and may be
-   stale. `kubectl get namespace` goes through the API server, which needs
-   etcd's current revision, and only a quorum can give it. It failed with
-   `etcdserver: request timed out`. The list with `resourceVersion=0` timed
-   out here too (step 9a), most likely because `limit=500` lets the API server
-   delegate it to etcd once its watch cache is disconnected, so do not count
-   on it. The API concepts page describes this under "Request rejection during
-   cache initialization".
+    Only `get --consistency=s` works. A write needs a majority, so `put`
+    fails. The default `get` is linearizable and goes through Raft, so it
+    needs the majority too and fails. A serializable read is answered from
+    the member's own data without asking the quorum, so it works and may be
+    stale. `kubectl get namespace` goes through the API server, which needs
+    etcd's current revision, and only a quorum can give it. It failed with
+    `etcdserver: request timed out`. The list with `resourceVersion=0` timed
+    out here too (step 9a), most likely because `limit=500` lets the API server
+    delegate it to etcd once its watch cache is disconnected, so do not count
+    on it. The API concepts page describes this under "Request rejection during
+    cache initialization".
 
-   </details>
+    </details>
 
 9. **Why restore with `--bump-revision` and `--mark-compacted` for Kubernetes,
    and what does the cluster ID tell you?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `--bump-revision` moves the restored revision well past the old cluster's,
-   and `--mark-compacted` marks every revision up to and including the bump as
-   compacted, so watches and informer caches from before the restore are
-   invalidated and clients list again instead of trusting stale state. The
-   cluster ID tells you
-   whether you are looking at the old cluster or a restored one: a restore
-   writes a new ID, so a member restored from a snapshot is a new logical
-   cluster and cannot rejoin the old one. In the run it changed from
-   8388827428693427400 to 11131415297724528060 (step 9b).
+    `--bump-revision` moves the restored revision well past the old cluster's,
+    and `--mark-compacted` marks every revision up to and including the bump as
+    compacted, so watches and informer caches from before the restore are
+    invalidated and clients list again instead of trusting stale state. The
+    cluster ID tells you
+    whether you are looking at the old cluster or a restored one: a restore
+    writes a new ID, so a member restored from a snapshot is a new logical
+    cluster and cannot rejoin the old one. In the run it changed from
+    8388827428693427400 to 11131415297724528060 (step 9b).
 
-   </details>
+    </details>
 
 10. **150 ms is added to one member's outgoing traffic. Which member makes
     writes slow, and which metrics move?**

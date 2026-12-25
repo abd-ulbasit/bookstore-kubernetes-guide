@@ -1930,87 +1930,87 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is a VolumeSnapshot *not* equivalent to a backup, and what specific failure mode does this distinction protect against?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A snapshot is a crash-consistent point copy: it faithfully preserves whatever was there at snapshot time, **including corruption and a `DROP TABLE` that already ran**. If a bad migration ran at t1 and you snapshot at t2, the snapshot has the bad state. Backups require *logical* exports (`pg_dump`) and *PITR* (continuous WAL archiving) to recover to a moment *before* the corruption. Snapshots speed up DR; they don't replace logical backups (see §How it works under the hood and §Snapshot/restore drill timeline).
+    A snapshot is a crash-consistent point copy: it faithfully preserves whatever was there at snapshot time, **including corruption and a `DROP TABLE` that already ran**. If a bad migration ran at t1 and you snapshot at t2, the snapshot has the bad state. Backups require *logical* exports (`pg_dump`) and *PITR* (continuous WAL archiving) to recover to a moment *before* the corruption. Snapshots speed up DR; they don't replace logical backups (see §How it works under the hood and §Snapshot/restore drill timeline).
 
-   </details>
+    </details>
 
 2. **Your team runs a Postgres StatefulSet in production. It survived a Pod delete and a node crash, so they conclude it's HA. What three production-DB capabilities does a bare StatefulSet not provide?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Automated failover**: promoting a replica when the primary dies. (2) **Replication topology and PITR**: streaming replicas, WAL archiving, recovery to any point in time. (3) **Safe rolling minor-version upgrades** that don't require manual coordination. A StatefulSet provides identity + storage + ordering: the plumbing. The DBA logic must come from an operator (CloudNativePG/Zalando/Crunchy) or a managed service. One Pod surviving a restart is not HA (see §Why a StatefulSet alone is not a database).
+    (1) **Automated failover**: promoting a replica when the primary dies. (2) **Replication topology and PITR**: streaming replicas, WAL archiving, recovery to any point in time. (3) **Safe rolling minor-version upgrades** that don't require manual coordination. A StatefulSet provides identity + storage + ordering: the plumbing. The DBA logic must come from an operator (CloudNativePG/Zalando/Crunchy) or a managed service. One Pod surviving a restart is not HA (see §Why a StatefulSet alone is not a database).
 
-   </details>
+    </details>
 
 3. **A teammate argues for in-cluster Postgres via the operator pattern instead of RDS. What's their strongest argument, and what's the strongest counter?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **For**: data residency, cost, no managed offering in the target region, edge/air-gapped deployments, deeper integration with cluster identity/network. **Against**: the operator is software too: you own its upgrades, etcd backups, cluster lifecycle, and operator bugs become *your* outages. The provider's SLA is real expertise at scale. Decision criteria: managed by default; operator only if you have concrete reasons + capacity to operate it (see §Mental model and §Decision diagram).
+    **For**: data residency, cost, no managed offering in the target region, edge/air-gapped deployments, deeper integration with cluster identity/network. **Against**: the operator is software too: you own its upgrades, etcd backups, cluster lifecycle, and operator bugs become *your* outages. The provider's SLA is real expertise at scale. Decision criteria: managed by default; operator only if you have concrete reasons + capacity to operate it (see §Mental model and §Decision diagram).
 
-   </details>
+    </details>
 
 4. **Explain "data gravity" in one sentence, then describe a concrete decision that becomes effectively irreversible once you accumulate state.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Data gravity = the cost of moving state grows with its size, making "swap providers later" practically a multi-quarter migration project rather than a redeploy. Concrete irreversible decision: the storage backend / cloud you put a multi-TB Postgres on. Migrating across StorageClasses or providers requires snapshot+restore or logical dump/load with planned downtime, not a `kubectl apply`. Choose deliberately up front (see §How it works under the hood, "Data gravity & migration").
+    Data gravity = the cost of moving state grows with its size, making "swap providers later" practically a multi-quarter migration project rather than a redeploy. Concrete irreversible decision: the storage backend / cloud you put a multi-TB Postgres on. Migrating across StorageClasses or providers requires snapshot+restore or logical dump/load with planned downtime, not a `kubectl apply`. Choose deliberately up front (see §How it works under the hood, "Data gravity & migration").
 
-   </details>
+    </details>
 
 5. **Hands-on extension: with the Bookstore Postgres running on kind's `local-path` provisioner, apply `18-postgres-snapshot.yaml`, then apply the restore claim. What happens and what does the failure teach about CSI capabilities?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The snapshot apply fails with "no matches for kind VolumeSnapshotClass" because the snapshot CRDs are not installed. The restore claim is accepted and stays `Pending`, and the apply reports no error. The same claim without `dataSource` also stays `Pending` until a Pod uses it, because kind's `standard` class waits for a consumer. So `Pending` does not show that the snapshot was refused. This teaches that snapshot, clone and expand are *CSI driver features*, not Kubernetes features, and that a restore is checked by a Pod that mounts the claim and by rows that read back (see §3 and §4 of the hands-on).
+    The snapshot apply fails with "no matches for kind VolumeSnapshotClass" because the snapshot CRDs are not installed. The restore claim is accepted and stays `Pending`, and the apply reports no error. The same claim without `dataSource` also stays `Pending` until a Pod uses it, because kind's `standard` class waits for a consumer. So `Pending` does not show that the snapshot was refused. This teaches that snapshot, clone and expand are *CSI driver features*, not Kubernetes features, and that a restore is checked by a Pod that mounts the claim and by rows that read back (see §3 and §4 of the hands-on).
 
-   </details>
+    </details>
 
 6. **Security: a developer's ServiceAccount can `get` PVCs and `create` Pods in the `bookstore` namespace, but it has no rule for `volumesnapshots`. The team says the data is safe because the snapshot path is closed. What is the gap, and what closes it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The gap is the Pod. Permission to create Pods in a namespace implicitly grants access to the PersistentVolumes that can be mounted in them, so a Pod with the right volume mount reads `data-postgres-0` directly, with no snapshot involved ([RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)). The snapshot rule was one door of several. The control is to keep Pod creation to the workloads that need it, to deny `pods/exec` on the database Pod, and to hold PVC creation for the restore runbook, so that the database's data is reachable through one identity you can audit (see §Threats and controls and [05.01](../05-security/01-authn-authz-rbac.md)).
+    The gap is the Pod. Permission to create Pods in a namespace implicitly grants access to the PersistentVolumes that can be mounted in them, so a Pod with the right volume mount reads `data-postgres-0` directly, with no snapshot involved ([RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)). The snapshot rule was one door of several. The control is to keep Pod creation to the workloads that need it, to deny `pods/exec` on the database Pod, and to hold PVC creation for the restore runbook, so that the database's data is reachable through one identity you can audit (see §Threats and controls and [05.01](../05-security/01-authn-authz-rbac.md)).
 
-   </details>
+    </details>
 
 7. **Security: after a restore, the Secret holds the new password and the database still accepts the old one. A colleague says the Secret rotation worked because the Secret changed. What does the database do, and why does the Secret change not reach it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The official image reads `POSTGRES_PASSWORD` only when it initialises an empty data directory. Once the data directory exists, a Secret change is never applied, so the database keeps the password it was initialised with ([docker-library postgres](https://github.com/docker-library/docs/blob/master/postgres/README.md)). The Secret change reached the file, but not the database. A restored snapshot works the same way and keeps the password the snapshot carried. The hands-on shows the rule on a fresh volume, because this cluster has no snapshot CRDs and cannot restore a snapshot. The fix is `ALTER ROLE` inside the database, then a check that the old password is refused, then a rollout of the apps that read the Secret (see §5 of the hands-on).
+    The official image reads `POSTGRES_PASSWORD` only when it initialises an empty data directory. Once the data directory exists, a Secret change is never applied, so the database keeps the password it was initialised with ([docker-library postgres](https://github.com/docker-library/docs/blob/master/postgres/README.md)). The Secret change reached the file, but not the database. A restored snapshot works the same way and keeps the password the snapshot carried. The hands-on shows the rule on a fresh volume, because this cluster has no snapshot CRDs and cannot restore a snapshot. The fix is `ALTER ROLE` inside the database, then a check that the old password is refused, then a rollout of the apps that read the Secret (see §5 of the hands-on).
 
-   </details>
+    </details>
 
 8. **Why does a Sentinel-aware client not stop acknowledged writes from
    being lost in a partition?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Sentinel answers "where is the primary?" only when a client asks. A client
-   that can still reach the old primary keeps writing to it, and the old
-   primary keeps acknowledging, because from its side nothing has changed.
-   When the partition heals, the writes the old primary took alone are lost.
-   In 7d the writer got 4811 acknowledgements, and 2685 of those writes
-   were lost, with one error in the whole run. The lookup is correct; the loss comes from the
-   primary's own acknowledgement rule, which is why the control that limits it
-   is `min-replicas-to-write`, not a client change. It limits the loss to a
-   window and does not remove it ([Sentinel, example
-   2](https://valkey.io/topics/sentinel/); see §7d and §7f of the hands-on).
+    Sentinel answers "where is the primary?" only when a client asks. A client
+    that can still reach the old primary keeps writing to it, and the old
+    primary keeps acknowledging, because from its side nothing has changed.
+    When the partition heals, the writes the old primary took alone are lost.
+    In 7d the writer got 4811 acknowledgements, and 2685 of those writes
+    were lost, with one error in the whole run. The lookup is correct; the loss comes from the
+    primary's own acknowledgement rule, which is why the control that limits it
+    is `min-replicas-to-write`, not a client change. It limits the loss to a
+    window and does not remove it ([Sentinel, example
+    2](https://valkey.io/topics/sentinel/); see §7d and §7f of the hands-on).
 
-   </details>
+    </details>
 
 9. **What does `min-replicas-to-write 1` cost, and what did the lab measure
    of it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Availability. The primary refuses writes when no replica has answered
-   within `min-replicas-max-lag`
-   ([Replication](https://valkey.io/topics/replication/)). In 7e the
-   writer was refused 2685 writes over a 27.9 s wait, with 0 lost, but the
-   refusal began when the links were closed, so that step shows the cost and
-   not the lag bound. In 7f, two replicas that went quiet with their
-   links open produced 580 refused writes, starting about 3 s after they
-   stopped. By the rule, a set with one replica would also refuse writes while
-   that replica restarts; the lab did not run that (see §7e and §7f of the
-   hands-on).
+    Availability. The primary refuses writes when no replica has answered
+    within `min-replicas-max-lag`
+    ([Replication](https://valkey.io/topics/replication/)). In 7e the
+    writer was refused 2685 writes over a 27.9 s wait, with 0 lost, but the
+    refusal began when the links were closed, so that step shows the cost and
+    not the lag bound. In 7f, two replicas that went quiet with their
+    links open produced 580 refused writes, starting about 3 s after they
+    stopped. By the rule, a set with one replica would also refuse writes while
+    that replica restarts; the lab did not run that (see §7e and §7f of the
+    hands-on).
 
-   </details>
+    </details>
 
 ## Further reading
 

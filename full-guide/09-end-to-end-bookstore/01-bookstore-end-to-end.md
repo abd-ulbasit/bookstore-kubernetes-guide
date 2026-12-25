@@ -1752,77 +1752,77 @@ kind delete cluster --name bookstore
    reconciled layers, none of which knows about the others." Pick three layers
    (e.g., HPA, NetworkPolicy, Argo CD) and explain in two sentences each how
    they remain independent yet compose into one coherent operation.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   HPA watches `metrics.k8s.io` and patches `.spec.replicas`; it knows nothing
-   about NetworkPolicy or Argo CD. NetworkPolicy is realized by the CNI's
-   eBPF/iptables rules at packet time; it knows nothing about replicas or Git.
-   Argo CD watches Git, renders Kustomize, and reconciles the live cluster; it
-   knows nothing about HPA decisions (in fact, `ignoreDifferences` *prevents*
-   it from touching `.spec.replicas`). They all act on the **same API
-   objects** through the **same apiserver**, each watching only its slice, the
-   apiserver is the shared coordination point; composition is by contract
-   (object schema), not coupling. That's why you can debug one layer at a
-   time. See §Mental model.
+    HPA watches `metrics.k8s.io` and patches `.spec.replicas`; it knows nothing
+    about NetworkPolicy or Argo CD. NetworkPolicy is realized by the CNI's
+    eBPF/iptables rules at packet time; it knows nothing about replicas or Git.
+    Argo CD watches Git, renders Kustomize, and reconciles the live cluster; it
+    knows nothing about HPA decisions (in fact, `ignoreDifferences` *prevents*
+    it from touching `.spec.replicas`). They all act on the **same API
+    objects** through the **same apiserver**, each watching only its slice, the
+    apiserver is the shared coordination point; composition is by contract
+    (object schema), not coupling. That's why you can debug one layer at a
+    time. See §Mental model.
 
-   </details>
+    </details>
 
 2. **Scenario, the day starts with Prometheus paging on
    `BookstoreCatalogHighErrors`. Walk through the diagnostic path using the
    right tool from the right Part for each step, in order.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Prometheus UI** (Part 06 ch.01): confirm the alert and look at the
-   5xx rate / latency PromQL, is it widespread or one handler? (2) **`kubectl
-   get pods -n bookstore` + describe + events** (Part 08 ch.03 method): are
-   pods unhealthy / restarting / unscheduled? (3) **`kubectl logs --previous`
-   on the affected pods** (Part 06 ch.02 / Part 08 ch.03): in-container error?
-   (4) **Tempo/Jaeger** by `trace_id` from a failing log line (Part 06 ch.03):
-   which span failed, Postgres, RabbitMQ, payments-worker? (5) **`kubectl
-   debug --profile=restricted`** (Part 08 ch.03) if you need a shell in
-   distroless. (6) Fix forward via **PR + Argo CD sync** (Part 07 ch.04), not
-   `kubectl edit`. Each tool answers a different scope; the order is method.
+    (1) **Prometheus UI** (Part 06 ch.01): confirm the alert and look at the
+    5xx rate / latency PromQL, is it widespread or one handler? (2) **`kubectl
+    get pods -n bookstore` + describe + events** (Part 08 ch.03 method): are
+    pods unhealthy / restarting / unscheduled? (3) **`kubectl logs --previous`
+    on the affected pods** (Part 06 ch.02 / Part 08 ch.03): in-container error?
+    (4) **Tempo/Jaeger** by `trace_id` from a failing log line (Part 06 ch.03):
+    which span failed, Postgres, RabbitMQ, payments-worker? (5) **`kubectl
+    debug --profile=restricted`** (Part 08 ch.03) if you need a shell in
+    distroless. (6) Fix forward via **PR + Argo CD sync** (Part 07 ch.04), not
+    `kubectl edit`. Each tool answers a different scope; the order is method.
 
-   </details>
+    </details>
 
 3. **The capstone deliberately renders the same 49-object app three ways:
    raw manifests (49), Helm chart (49), Kustomize overlays (45 dev / 49
    staging / 48 prod). Why are these numbers exactly these, what's the dev
    minus, the prod minus, and what does this teach about packaging?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Dev (45) is the base minus the HPA (1) and the three PodDisruptionBudgets
-   (3). A single-node kind cluster has no use for autoscaling or disruption
-   budgets, and the dev overlay says so in its comments. Staging (49) keeps the
-   whole base, including the demo Secret, the HPA and the PDBs, with smaller
-   resource ceilings. Prod (48) is the base minus **the demo Secret**
-   (`16-db-credentials.yaml`), because in production the credentials come from
-   External Secrets, Sealed Secrets or Vault, not Git. `kubectl kustomize`
-   renders 45, 49 and 48 objects. The lesson: packaging is the same app
-   rendered differently per environment via *small, declarative overlays*
-   (Kustomize), and the **delta is visible** in version control, not hidden in
-   chart conditionals. The raw manifests prove the base is real, applyable
-   YAML, with no templating language needed to read it.
+    Dev (45) is the base minus the HPA (1) and the three PodDisruptionBudgets
+    (3). A single-node kind cluster has no use for autoscaling or disruption
+    budgets, and the dev overlay says so in its comments. Staging (49) keeps the
+    whole base, including the demo Secret, the HPA and the PDBs, with smaller
+    resource ceilings. Prod (48) is the base minus **the demo Secret**
+    (`16-db-credentials.yaml`), because in production the credentials come from
+    External Secrets, Sealed Secrets or Vault, not Git. `kubectl kustomize`
+    renders 45, 49 and 48 objects. The lesson: packaging is the same app
+    rendered differently per environment via *small, declarative overlays*
+    (Kustomize), and the **delta is visible** in version control, not hidden in
+    chart conditionals. The raw manifests prove the base is real, applyable
+    YAML, with no templating language needed to read it.
 
-   </details>
+    </details>
 
 4. **A new engineer asks "why do we need both Velero *and* Argo CD for DR?
    Couldn't Argo just restore everything from Git?" Give the precise answer
    that names which layers each tool owns.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Argo CD restores the **declarative state** (Layer 2): all Kubernetes
-   objects, Deployments, Services, ConfigMaps, PVCs (the *object*),
-   NetworkPolicies, RBAC. That covers everything *defined in Git*. Velero
-   restores **PV data** (Layer 3): the bytes inside `data-postgres-0` PVC,
-   books, orders, customer records, which Git **cannot hold** and Argo cannot
-   recreate. They are complementary: `git revert` is a perfect rollback for
-   declarative state; Velero+CSI is the only path for application data.
-   Forgetting Velero means restoring an empty Postgres pointing at a clean
-   PVC. The GitOps-DR insight is "Layer 2 is almost free"; the chapter's
-   honesty is "Layer 3 still requires real backup mechanics."
+    Argo CD restores the **declarative state** (Layer 2): all Kubernetes
+    objects, Deployments, Services, ConfigMaps, PVCs (the *object*),
+    NetworkPolicies, RBAC. That covers everything *defined in Git*. Velero
+    restores **PV data** (Layer 3): the bytes inside `data-postgres-0` PVC,
+    books, orders, customer records, which Git **cannot hold** and Argo cannot
+    recreate. They are complementary: `git revert` is a perfect rollback for
+    declarative state; Velero+CSI is the only path for application data.
+    Forgetting Velero means restoring an empty Postgres pointing at a clean
+    PVC. The GitOps-DR insight is "Layer 2 is almost free"; the chapter's
+    honesty is "Layer 3 still requires real backup mechanics."
 
-   </details>
+    </details>
 
 5. **Hands-on extension, induce a complete rollback, end-to-end. With the
    catalog Rollout running (Part 07 ch.05) and Velero scheduled (Part 08
@@ -1830,81 +1830,81 @@ kind delete cluster --name bookstore
    latency). Watch the full chain react. What do you see in (a) Argo Rollouts,
    (b) Prometheus, (c) the catalog Service, (d) `git log` after a `git
    revert`?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   (a) Argo Rollouts: canary advances to `setWeight: 10`, `AnalysisRun`
-   queries Prometheus, fails the success-rate gate, transitions `AnalysisRun:
-   Failed`, automatically aborts, canary ReplicaSet → 0, stable → 100%. (b)
-   Prometheus: a brief 5xx spike on the 10% canary slice, then back to
-   baseline as traffic returns to stable. (c) Service: never went down,
-   `kubectl get endpoints catalog` shows healthy backends throughout because
-   the Rollout kept the stable RS at full replicas. (d) `git revert HEAD` of
-   the digest bump commit, push, Argo CD syncs the revert within minutes. The
-   audit trail is `git log`; rollback was automatic; no human ran `kubectl
-   rollout undo`. That's six chapters' worth of machinery composing into one
-   verifiable property.
+    (a) Argo Rollouts: canary advances to `setWeight: 10`, `AnalysisRun`
+    queries Prometheus, fails the success-rate gate, transitions `AnalysisRun:
+    Failed`, automatically aborts, canary ReplicaSet → 0, stable → 100%. (b)
+    Prometheus: a brief 5xx spike on the 10% canary slice, then back to
+    baseline as traffic returns to stable. (c) Service: never went down,
+    `kubectl get endpoints catalog` shows healthy backends throughout because
+    the Rollout kept the stable RS at full replicas. (d) `git revert HEAD` of
+    the digest bump commit, push, Argo CD syncs the revert within minutes. The
+    audit trail is `git log`; rollback was automatic; no human ran `kubectl
+    rollout undo`. That's six chapters' worth of machinery composing into one
+    verifiable property.
 
-   </details>
+    </details>
 
 6. **Why is "everything is a reconciliation loop" (kubelet, Deployment,
    HPA, Argo CD, Argo Rollouts, Velero) more than a stylistic observation,
    what concrete operational property does it give the platform?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **Self-healing convergence**: every layer is level-triggered + idempotent,
-   so any transient failure (controller crash, missed event, network blip,
-   manual mistake) is *not* terminal, the next reconcile fixes it. A deleted
-   Pod gets recreated. A drifted Deployment gets reverted. An aborted canary
-   scales the stable back. A failed Velero run retries from its Schedule.
-   **You can break things and the system fixes itself**, which is the only
-   sustainable property for a platform that survives 3am outages with sleepy
-   operators. This is also why "kubectl edit" at 2am is bad, the same
-   self-healing reverts your manual mitigation. The model only works if Git is
-   the single write surface. The whole guide's through-line, Part 00's
-   declarative model, is the property exercised here at scale.
+    **Self-healing convergence**: every layer is level-triggered + idempotent,
+    so any transient failure (controller crash, missed event, network blip,
+    manual mistake) is *not* terminal, the next reconcile fixes it. A deleted
+    Pod gets recreated. A drifted Deployment gets reverted. An aborted canary
+    scales the stable back. A failed Velero run retries from its Schedule.
+    **You can break things and the system fixes itself**, which is the only
+    sustainable property for a platform that survives 3am outages with sleepy
+    operators. This is also why "kubectl edit" at 2am is bad, the same
+    self-healing reverts your manual mitigation. The model only works if Git is
+    the single write surface. The whole guide's through-line, Part 00's
+    declarative model, is the property exercised here at scale.
 
-   </details>
+    </details>
 
 7. **The capstone is also a *teaching* checkpoint. If you can run this
    end-to-end and articulate *why* each step is where it is, you have the
    zero-to-production skill the guide set out to teach. Pick the step you
    found *least* obvious, name the chapter that should have prepared you, and
    write one sentence on what you'd reread.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   (Open-ended, this is a self-assessment question; the answer is *your*
-   answer.) Common ones: "Why does Argo Rollouts need `ignoreDifferences` on
-   Deployment replicas?" → Part 07 ch.05 + Part 06 ch.04 on multi-owner
-   conflict on `.spec.replicas`. "Why does the Velero backup need a pre-hook?"
-   → Part 08 ch.02 / Part 03 ch.05 on crash-consistent vs
-   transaction-consistent snapshots. "Why are images pinned by digest in prod
-   and tag in dev?" → Part 05 ch.03 + Part 07 ch.03 on supply-chain
-   provenance. The point of this question is: notice your gaps, name the
-   chapter, reread that chapter, run that chapter's hands-on. The guide is a
-   graph; the capstone is the test that the graph is connected for you.
+    (Open-ended, this is a self-assessment question; the answer is *your*
+    answer.) Common ones: "Why does Argo Rollouts need `ignoreDifferences` on
+    Deployment replicas?" → Part 07 ch.05 + Part 06 ch.04 on multi-owner
+    conflict on `.spec.replicas`. "Why does the Velero backup need a pre-hook?"
+    → Part 08 ch.02 / Part 03 ch.05 on crash-consistent vs
+    transaction-consistent snapshots. "Why are images pinned by digest in prod
+    and tag in dev?" → Part 05 ch.03 + Part 07 ch.03 on supply-chain
+    provenance. The point of this question is: notice your gaps, name the
+    chapter, reread that chapter, run that chapter's hands-on. The guide is a
+    graph; the capstone is the test that the graph is connected for you.
 
-   </details>
+    </details>
 
 8. **Security dimension.** A teammate sees `restricted` block the Velero
    node-agent, and labels the `velero` namespace `privileged` so it runs. Name
    what must be true before that label is acceptable, and say what stops the
    same exception from covering the `bookstore` namespace.
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Before the label is acceptable, the namespace needs one entry in
-   `security/namespace-exceptions.yaml`. The entry names the level, the reason,
-   the upstream document, the chapter and an expiry no more than 12 months out.
-   Pod Security labels apply to the whole namespace, so the enforce level rises
-   for every Pod in it. Only audit and warn stay at `restricted`, as the velero
-   entry says, and the Velero controller itself still runs under `restricted`.
-   The label goes on before the install, not after. The exception covers only
-   the namespace it names. The gate refuses an entry registered twice, a block
-   that reaches another namespace, and a workload that breaks the registered
-   level. The bookstore namespace has no entry, so it stays `restricted`. The
-   node-agent exception itself is owned by
-   [08.02](../08-day-2-operations/02-backup-and-dr.md).
+    Before the label is acceptable, the namespace needs one entry in
+    `security/namespace-exceptions.yaml`. The entry names the level, the reason,
+    the upstream document, the chapter and an expiry no more than 12 months out.
+    Pod Security labels apply to the whole namespace, so the enforce level rises
+    for every Pod in it. Only audit and warn stay at `restricted`, as the velero
+    entry says, and the Velero controller itself still runs under `restricted`.
+    The label goes on before the install, not after. The exception covers only
+    the namespace it names. The gate refuses an entry registered twice, a block
+    that reaches another namespace, and a workload that breaks the registered
+    level. The bookstore namespace has no entry, so it stays `restricted`. The
+    node-agent exception itself is owned by
+    [08.02](../08-day-2-operations/02-backup-and-dr.md).
 
-   </details>
+    </details>
 
 ## Further reading
 

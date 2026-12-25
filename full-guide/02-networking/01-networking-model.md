@@ -568,39 +568,39 @@ Networking-model checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **State Kubernetes' four networking-model rules in one sentence each. Why does rule 2 (Pod-to-Pod, no NAT) make the rest of the abstractions (Services, DNS, NetworkPolicy) tractable?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Every Pod has its own cluster-unique IP. (2) Pods talk Pod-IP to Pod-IP directly without NAT. (3) Node agents reach local Pods without NAT. (4) A Pod's self-IP equals the IP others see. Rule 2 is the keystone: if every Pod is reachable on a flat LAN, Services can be "a stable VIP that load-balances to a set of Pod IPs", DNS can resolve names to those IPs, and policy can be expressed by label without IP gymnastics. Break rule 2 (e.g., port-mapped containers) and every layer above becomes special-cased (see §Mental model and §The four rules).
+    (1) Every Pod has its own cluster-unique IP. (2) Pods talk Pod-IP to Pod-IP directly without NAT. (3) Node agents reach local Pods without NAT. (4) A Pod's self-IP equals the IP others see. Rule 2 is the keystone: if every Pod is reachable on a flat LAN, Services can be "a stable VIP that load-balances to a set of Pod IPs", DNS can resolve names to those IPs, and policy can be expressed by label without IP gymnastics. Break rule 2 (e.g., port-mapped containers) and every layer above becomes special-cased (see §Mental model and §The four rules).
 
-   </details>
+    </details>
 
 2. **Your team says "our namespaces isolate the teams", and hands-on step 2 just reached catalog from another namespace. What is true about namespaces, what is missing, and how would you check the missing part?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Namespaces scope names, RBAC and quotas. They draw no network boundary, which is why the request in step 2 worked. Only NetworkPolicy adds one, and only where the networking solution enforces it. The API server accepts a NetworkPolicy whether or not anything enforces it, so the object alone proves nothing. Check with a connection that must fail, as ch.06 does: apply a default deny, then confirm the same request is refused. A policy you have only read is not evidence.
+    Namespaces scope names, RBAC and quotas. They draw no network boundary, which is why the request in step 2 worked. Only NetworkPolicy adds one, and only where the networking solution enforces it. The API server accepts a NetworkPolicy whether or not anything enforces it, so the object alone proves nothing. Check with a connection that must fail, as ch.06 does: apply a default deny, then confirm the same request is refused. A policy you have only read is not evidence.
 
-   </details>
+    </details>
 
 3. **You see a Pod's `CrashLoopBackOff` keep the same IP across multiple restarts, but the IP changes when the Pod is deleted and recreated by its Deployment. What's the structural reason?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   CNI runs *once per Pod* at sandbox (pause container) creation. The IP belongs to the sandbox's network namespace. App containers restart in place and rejoin the same netns; the sandbox (and IP) outlive container restarts. When the Pod itself is recreated, a *new* sandbox gets a *new* CNI ADD and a *new* IP from IPAM. This is why Pod IPs must never be hardcoded: they're ephemeral and recycled (see §Pod netns and veth, and §Default allow).
+    CNI runs *once per Pod* at sandbox (pause container) creation. The IP belongs to the sandbox's network namespace. App containers restart in place and rejoin the same netns; the sandbox (and IP) outlive container restarts. When the Pod itself is recreated, a *new* sandbox gets a *new* CNI ADD and a *new* IP from IPAM. This is why Pod IPs must never be hardcoded: they're ephemeral and recycled (see §Pod netns and veth, and §Default allow).
 
-   </details>
+    </details>
 
 4. **On EKS, a teammate notices Pods get "real VPC IPs" rather than 10.244.x.y, but Pod density per node is capped. What CNI is this, and what's the trade-off being made?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   AWS VPC-CNI: Pods get IPs from the VPC subnet (first-class VPC members, security groups apply directly, no overlay encapsulation). Trade-off: each Pod IP costs an ENI secondary IP, and an EC2 instance has a hard max IP count per ENI and ENI count per instance type, so Pod density is bounded by instance shape, not just CPU/memory. EKS docs publish the max-Pods-per-instance table for this reason (see §Production notes, EKS/GKE/AKS).
+    AWS VPC-CNI: Pods get IPs from the VPC subnet (first-class VPC members, security groups apply directly, no overlay encapsulation). Trade-off: each Pod IP costs an ENI secondary IP, and an EC2 instance has a hard max IP count per ENI and ENI count per instance type, so Pod density is bounded by instance shape, not just CPU/memory. EKS docs publish the max-Pods-per-instance table for this reason (see §Production notes, EKS/GKE/AKS).
 
-   </details>
+    </details>
 
 5. **Hands-on extension: after step 2, find the host route for the client's Pod IP on the node with `ip route`. Which interface does it name, and what does that tell you about the wiring?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The route names one veth, in the form `dev vethXXXX scope host`. Each Pod has one veth pair: one end is `eth0` inside the Pod, and the other end sits in the node's network namespace. The node routes each Pod IP to its own end. The request needed no Service, because Pods reach each other by IP on the flat network (rule 2). The node has no bridge, since the `ptp` plugin wires each Pod directly (see §3. See the CNI on the node).
+    The route names one veth, in the form `dev vethXXXX scope host`. Each Pod has one veth pair: one end is `eth0` inside the Pod, and the other end sits in the node's network namespace. The node routes each Pod IP to its own end. The request needed no Service, because Pods reach each other by IP on the flat network (rule 2). The node has no bridge, since the `ptp` plugin wires each Pod directly (see §3. See the CNI on the node).
 
-   </details>
+    </details>
 
 ## Further reading
 

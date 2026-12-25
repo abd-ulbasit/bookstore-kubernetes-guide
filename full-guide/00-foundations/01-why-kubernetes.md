@@ -403,48 +403,48 @@ Readiness checklist before adopting Kubernetes for real:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is "level-triggered" reconciliation the architectural choice that gives Kubernetes self-healing, and what would break if controllers were "edge-triggered" instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Level-triggered means controllers continuously compare current actual state to declared desired state and close the gap, regardless of how the gap appeared. An edge-triggered system reacts only to *events*: if a controller is down or a network blip drops the "Pod died" notification, that event is lost forever and reality stays wrong. With level-triggered, missed events don't matter because the next observation re-derives the truth (see §The reconciliation loop).
+    Level-triggered means controllers continuously compare current actual state to declared desired state and close the gap, regardless of how the gap appeared. An edge-triggered system reacts only to *events*: if a controller is down or a network blip drops the "Pod died" notification, that event is lost forever and reality stays wrong. With level-triggered, missed events don't matter because the next observation re-derives the truth (see §The reconciliation loop).
 
-   </details>
+    </details>
 
 2. **A teammate says "let's move our 3-node, single-region API service from a single VM to Kubernetes for the auto-restart and HA". You think the trade isn't worth it. What's the strongest argument against, given Kubernetes' "what it does not solve" list?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The cluster itself becomes a critical system to operate: control-plane upgrades, etcd backups, version skew, capacity planning, and worker patching are now your job. A small team running 3 stateless instances behind one load balancer can get the same auto-restart + HA from a PaaS (Cloud Run/App Runner) or a process manager + multi-AZ ASG with vastly less platform toil (see §What Kubernetes does not solve and §When *not* to use Kubernetes).
+    The cluster itself becomes a critical system to operate: control-plane upgrades, etcd backups, version skew, capacity planning, and worker patching are now your job. A small team running 3 stateless instances behind one load balancer can get the same auto-restart + HA from a PaaS (Cloud Run/App Runner) or a process manager + multi-AZ ASG with vastly less platform toil (see §What Kubernetes does not solve and §When *not* to use Kubernetes).
 
-   </details>
+    </details>
 
 3. **You're explaining to a developer why "lift and shift a pet server into a Pod" is an anti-pattern even though it technically works. What's the core argument?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Kubernetes assumes workloads are cattle: interchangeable replicas the cluster freely kills and reschedules. A pet (stateful, hand-tuned, manually-recovered) running as one Pod gets none of the cluster's heal/scale/rollout benefits and pays all of Kubernetes' operational cost. You bought the platform for behavior the workload can't take advantage of (see §Pets vs. cattle and §Production notes).
+    Kubernetes assumes workloads are cattle: interchangeable replicas the cluster freely kills and reschedules. A pet (stateful, hand-tuned, manually-recovered) running as one Pod gets none of the cluster's heal/scale/rollout benefits and pays all of Kubernetes' operational cost. You bought the platform for behavior the workload can't take advantage of (see §Pets vs. cattle and §Production notes).
 
-   </details>
+    </details>
 
 4. **Hands-on extension: write a one-page architecture sketch for the Bookstore's `payments-worker` that explains *why* it earns its place in the curriculum. What does it test about Kubernetes that the HTTP services don't?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   You should arrive at: `payments-worker` has no HTTP traffic and no readiness from a probe in the usual sense; it scales on *queue depth*, not on requests. That motivates a different autoscaler (KEDA), a different graceful-shutdown story (drain in-flight messages, not requests), and Jobs-style thinking. If your sketch only says "it's a background process", you've missed the point. Hint: re-read the Bookstore table in §Hands-on with the Bookstore.
+    You should arrive at: `payments-worker` has no HTTP traffic and no readiness from a probe in the usual sense; it scales on *queue depth*, not on requests. That motivates a different autoscaler (KEDA), a different graceful-shutdown story (drain in-flight messages, not requests), and Jobs-style thinking. If your sketch only says "it's a background process", you've missed the point. Hint: re-read the Bookstore table in §Hands-on with the Bookstore.
 
-   </details>
+    </details>
 
 5. **A new namespace runs a Pod that has no NetworkPolicy and sets no security
    fields. Name two ways that Pod is open by default, and the chapter that
    teaches the control for each.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It accepts traffic from any source and may open connections to any
-   destination, because no NetworkPolicy selects it. It also gets its
-   namespace's `default` ServiceAccount token mounted into it, unless the Pod
-   sets `automountServiceAccountToken: false`. The NetworkPolicy control is
-   taught in [chapter 02.06](../02-networking/06-network-policies.md), and the
-   security baseline that sets the token field is in
-   [01.01](../01-core-workloads/01-pods.md#baseline) (see §Threats and
-   controls).
+    It accepts traffic from any source and may open connections to any
+    destination, because no NetworkPolicy selects it. It also gets its
+    namespace's `default` ServiceAccount token mounted into it, unless the Pod
+    sets `automountServiceAccountToken: false`. The NetworkPolicy control is
+    taught in [chapter 02.06](../02-networking/06-network-policies.md), and the
+    security baseline that sets the token field is in
+    [01.01](../01-core-workloads/01-pods.md#baseline) (see §Threats and
+    controls).
 
-   </details>
+    </details>
 
 ## Further reading
 

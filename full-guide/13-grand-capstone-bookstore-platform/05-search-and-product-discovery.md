@@ -867,46 +867,46 @@ Checklist (search wired correctly when all six are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why CDC via Debezium → Kafka → Meilisearch instead of "update the search index from the app"?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   App-driven sync has three failure modes: (1) **Dual-write inconsistency**: app commits to Postgres but crashes before publishing to Meilisearch; search and DB diverge silently. (2) **Coupling**: every service that writes to `books` needs to know about the search index, doubling the surface area. (3) **No replay**: if Meilisearch crashes and you need to reindex, app code has to scan and republish. CDC solves all three: Debezium reads the WAL (which Postgres commits atomically), publishes to Kafka (durable), and the search-index consumer is decoupled and replayable from any offset. The DB is the source of truth; the index is a projection.
+    App-driven sync has three failure modes: (1) **Dual-write inconsistency**: app commits to Postgres but crashes before publishing to Meilisearch; search and DB diverge silently. (2) **Coupling**: every service that writes to `books` needs to know about the search index, doubling the surface area. (3) **No replay**: if Meilisearch crashes and you need to reindex, app code has to scan and republish. CDC solves all three: Debezium reads the WAL (which Postgres commits atomically), publishes to Kafka (durable), and the search-index consumer is decoupled and replayable from any offset. The DB is the source of truth; the index is a projection.
 
-   </details>
+    </details>
 
 2. **You're designing per-tenant index isolation. Compare "index-per-tenant" vs "single index with tenant-id filter."**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **Index-per-tenant** (`books-acme`, `books-bigco`): strong isolation, tenant A can't accidentally search tenant B's data, you can drop tenant B's index without touching A, you can scale per-tenant. Cons: more indices (Meilisearch RAM/disk overhead), schema changes touch N indices, cross-tenant analytics need fan-out. **Single index + filter**: cheaper at low tenant count, simpler schema evolution, easier cross-tenant analytics. Cons: filter-bypass is a serious bug (one missed `WHERE tenant_id=X` in the search code leaks data), index size grows unboundedly, no per-tenant tuning. v2 picks index-per-tenant because the isolation guarantee is non-negotiable. Below ~100 tenants this is cheap; above that you reassess.
+    **Index-per-tenant** (`books-acme`, `books-bigco`): strong isolation, tenant A can't accidentally search tenant B's data, you can drop tenant B's index without touching A, you can scale per-tenant. Cons: more indices (Meilisearch RAM/disk overhead), schema changes touch N indices, cross-tenant analytics need fan-out. **Single index + filter**: cheaper at low tenant count, simpler schema evolution, easier cross-tenant analytics. Cons: filter-bypass is a serious bug (one missed `WHERE tenant_id=X` in the search code leaks data), index size grows unboundedly, no per-tenant tuning. v2 picks index-per-tenant because the isolation guarantee is non-negotiable. Below ~100 tenants this is cheap; above that you reassess.
 
-   </details>
+    </details>
 
 3. **Debezium replication slot on the Postgres primary is at 12 GB and growing; Postgres disk is filling. What's happening and what do you do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Postgres retains WAL segments until every replication slot has consumed them. Debezium is either (a) down/slow and not consuming, (b) the Kafka cluster is down so the connector retries forever holding the slot, (c) the connector was deleted but its slot wasn't dropped. Immediate: `SELECT * FROM pg_replication_slots`, which slot is at the tail? If Debezium is down: bring it back up so it catches up. If the connector is gone: `SELECT pg_drop_replication_slot('slot_name')` *only after* confirming you'll do a full reindex (you've lost the change events past that point). Prevention: alert on slot lag, set `max_slot_wal_keep_size` to bound WAL retention (Postgres 13+) at the cost of breaking lagging slots.
+    Postgres retains WAL segments until every replication slot has consumed them. Debezium is either (a) down/slow and not consuming, (b) the Kafka cluster is down so the connector retries forever holding the slot, (c) the connector was deleted but its slot wasn't dropped. Immediate: `SELECT * FROM pg_replication_slots`, which slot is at the tail? If Debezium is down: bring it back up so it catches up. If the connector is gone: `SELECT pg_drop_replication_slot('slot_name')` *only after* confirming you'll do a full reindex (you've lost the change events past that point). Prevention: alert on slot lag, set `max_slot_wal_keep_size` to bound WAL retention (Postgres 13+) at the cost of breaking lagging slots.
 
-   </details>
+    </details>
 
 4. **Hands-on: insert 1000 rows into `books`, watch them flow Postgres → Debezium → Kafka → Meilisearch. Now stop the Meilisearch sink connector for 5 minutes, insert another 100 rows, then resume. What do you see?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   While the sink connector is down, Debezium continues writing to Kafka; events accumulate in the topic. Postgres WAL retention holds because the Debezium slot is still consuming. When the sink resumes, Kafka has the consumer offset stored; the sink connector reads from its last committed offset and catches up. The 100 rows flow into Meilisearch as if no outage happened. RTT for the catch-up depends on throughput. This is the durability property of the Kafka log: consumers can be down, the producer keeps producing, the data is safe.
+    While the sink connector is down, Debezium continues writing to Kafka; events accumulate in the topic. Postgres WAL retention holds because the Debezium slot is still consuming. When the sink resumes, Kafka has the consumer offset stored; the sink connector reads from its last committed offset and catches up. The 100 rows flow into Meilisearch as if no outage happened. RTT for the catch-up depends on throughput. This is the durability property of the Kafka log: consumers can be down, the producer keeps producing, the data is safe.
 
-   </details>
+    </details>
 
 5. **Schema change: you add a `published_at` column to `books`. What's the safe order of operations across Postgres → Debezium → Meilisearch?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Add the column to Postgres with a default (or `NULL`). (2) Debezium will pick it up automatically on the next change event; Debezium produces full row state, so the new field appears in Kafka with subsequent events. Older rows have no event for the new column (their last update predates the schema change). (3) Backfill the Meilisearch index by either (a) updating every Postgres row (touching `updated_at`) to force a CDC event per row, or (b) running a manual reindex that reads from Postgres directly. (4) Add the new field to the Meilisearch index settings (`searchableAttributes`, `filterableAttributes`). Order matters: never delete a column from Postgres without first removing references in downstream consumers; never add a NOT NULL column without a default. Schema evolution is forward-only at the events layer.
+    (1) Add the column to Postgres with a default (or `NULL`). (2) Debezium will pick it up automatically on the next change event; Debezium produces full row state, so the new field appears in Kafka with subsequent events. Older rows have no event for the new column (their last update predates the schema change). (3) Backfill the Meilisearch index by either (a) updating every Postgres row (touching `updated_at`) to force a CDC event per row, or (b) running a manual reindex that reads from Postgres directly. (4) Add the new field to the Meilisearch index settings (`searchableAttributes`, `filterableAttributes`). Order matters: never delete a column from Postgres without first removing references in downstream consumers; never add a NOT NULL column without a default. Schema evolution is forward-only at the events layer.
 
-   </details>
+    </details>
 
 6. **The sink's key is copied out of a Connect pod. What can the holder do, what can't they do, and what limits the damage?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The key holds `documents.add` on `books-*`. The holder can write or overwrite documents in every index the pattern covers, so search results can be poisoned. The holder cannot search, delete an index, or list or create keys. The limits are the scope, the expiry and rotation: create a new key with the master key, write it to Vault, and reload the connector so it reads the new file. The master key never sits in the Connect pod, so the holder cannot mint keys of their own.
+    The key holds `documents.add` on `books-*`. The holder can write or overwrite documents in every index the pattern covers, so search results can be poisoned. The holder cannot search, delete an index, or list or create keys. The limits are the scope, the expiry and rotation: create a new key with the master key, write it to Vault, and reload the connector so it reads the new file. The master key never sits in the Connect pod, so the holder cannot mint keys of their own.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -929,67 +929,67 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why per-user PVC at `/home/jovyan` and not a shared one?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Notebooks are personal dev environments: datasets being explored,
-   half-written code, secrets pasted into cells, cached Python packages. A
-   shared PVC has every user stepping on each other's files and creates
-   cross-user data exposure (one user's reading another's `client_secret.json`
-   they accidentally cell-magicked into the home dir). Per-user PVC also lets
-   you size and quota individually, snapshot per-user for portability, and
-   delete cleanly when a user offboards. RWX is required only when multiple
-   Pods (e.g. a notebook + a training Job triggered from it) need the same
-   files; even then, per-*user* not per-*Pod*.
+    Notebooks are personal dev environments: datasets being explored,
+    half-written code, secrets pasted into cells, cached Python packages. A
+    shared PVC has every user stepping on each other's files and creates
+    cross-user data exposure (one user's reading another's `client_secret.json`
+    they accidentally cell-magicked into the home dir). Per-user PVC also lets
+    you size and quota individually, snapshot per-user for portability, and
+    delete cleanly when a user offboards. RWX is required only when multiple
+    Pods (e.g. a notebook + a training Job triggered from it) need the same
+    files; even then, per-*user* not per-*Pod*.
 
-   </details>
+    </details>
 
 2. **Your data scientist's notebook has been "idle" for 4 days, holding a GPU. The cost dashboard shows it's the single most expensive resource. What's the policy fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Enable the **culler**. Z2JH ships with `cull.enabled: true`. Set
-   `cull.timeout: 3600` (1 hour idle), `cull.every: 600` (check every 10 min),
-   and `cull.users: true` to also stop the user record. For GPU notebooks
-   specifically, set a tighter cull timeout (30 min) because idle-GPU cost is
-   acute. Also: surface "your notebook will be culled in 5 min" via Jupyter UI
-   extension. Culling doesn't delete the PVC. When the user logs in next,
-   they get a fresh notebook attached to the same volume; their files are
-   intact. Idle GPU cost is the #1 ML notebook problem in production; the
-   culler is the only sustainable answer.
+    Enable the **culler**. Z2JH ships with `cull.enabled: true`. Set
+    `cull.timeout: 3600` (1 hour idle), `cull.every: 600` (check every 10 min),
+    and `cull.users: true` to also stop the user record. For GPU notebooks
+    specifically, set a tighter cull timeout (30 min) because idle-GPU cost is
+    acute. Also: surface "your notebook will be culled in 5 min" via Jupyter UI
+    extension. Culling doesn't delete the PVC. When the user logs in next,
+    they get a fresh notebook attached to the same volume; their files are
+    intact. Idle GPU cost is the #1 ML notebook problem in production; the
+    culler is the only sustainable answer.
 
-   </details>
+    </details>
 
 3. **A notebook image passes PSA-restricted only if its Pod and container settings meet it. In this chapter's values, which settings supply `runAsNonRoot`, the seccomp profile, the read-only root filesystem and the dropped capabilities? Why does the hub need `hub.extraConfig` for some of them?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   At Pod level, `c.KubeSpawner.pod_security_context` gives `runAsNonRoot:
-   True` and `seccompProfile: RuntimeDefault`. The chart has no value for it,
-   which is why it goes in `hub.extraConfig`. At container level,
-   `c.KubeSpawner.container_security_context` gives `readOnlyRootFilesystem:
-   True` and `capabilities.drop: ["ALL"]`, also from `hub.extraConfig`.
-   `singleuser.uid: 1000` sets the container's `runAsUser`, `singleuser.fsGid:
-   100` sets the Pod's `fsGroup` (the docker-stacks users group, which keeps
-   the per-user PVC writable), and `singleuser.allowPrivilegeEscalation:
-   false` sets the privilege flag. Restricted itself requires `runAsNonRoot`
-   and `drop: ALL`, so a Pod missing either is refused.
-   `readOnlyRootFilesystem` is not a restricted rule. It is this Part's
-   baseline, and the chapter sets it anyway.
+    At Pod level, `c.KubeSpawner.pod_security_context` gives `runAsNonRoot:
+    True` and `seccompProfile: RuntimeDefault`. The chart has no value for it,
+    which is why it goes in `hub.extraConfig`. At container level,
+    `c.KubeSpawner.container_security_context` gives `readOnlyRootFilesystem:
+    True` and `capabilities.drop: ["ALL"]`, also from `hub.extraConfig`.
+    `singleuser.uid: 1000` sets the container's `runAsUser`, `singleuser.fsGid:
+    100` sets the Pod's `fsGroup` (the docker-stacks users group, which keeps
+    the per-user PVC writable), and `singleuser.allowPrivilegeEscalation:
+    false` sets the privilege flag. Restricted itself requires `runAsNonRoot`
+    and `drop: ALL`, so a Pod missing either is refused.
+    `readOnlyRootFilesystem` is not a restricted rule. It is this Part's
+    baseline, and the chapter sets it anyway.
 
-   </details>
+    </details>
 
 4. **Your ResourceQuota is `requests.cpu=8` in the `jupyter` namespace. Ten users log in at once, each on the default CPU profile. What stops them, and what does the quota protect against?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   All ten start. Each default server requests 0.25 CPU
-   (`singleuser.cpu.guarantee`), so ten servers request 2.5 of the 8 CPUs in
-   the quota. The quota stops the fleet at 32 default servers, because CPU
-   runs out first. The 33rd spawn is refused at admission with an "exceeded
-   quota" error, and only that user's spawn fails. The quota is not a per-user
-   limit. One user with one server is capped by the pod limits in the values,
-   and `allowNamedServers: false` keeps each user to one server. A per-user
-   namespace is the design that gives per-user quota, and it is the
-   provisioning step in the "One namespace for the fleet" bullet.
+    All ten start. Each default server requests 0.25 CPU
+    (`singleuser.cpu.guarantee`), so ten servers request 2.5 of the 8 CPUs in
+    the quota. The quota stops the fleet at 32 default servers, because CPU
+    runs out first. The 33rd spawn is refused at admission with an "exceeded
+    quota" error, and only that user's spawn fails. The quota is not a per-user
+    limit. One user with one server is capped by the pod limits in the values,
+    and `allowNamedServers: false` keeps each user to one server. A per-user
+    namespace is the design that gives per-user quota, and it is the
+    provisioning step in the "One namespace for the fleet" bullet.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -1820,92 +1820,92 @@ Drill them monthly.
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **The chapter calls the rollback layer choice (code / data / config) the on-call's "first 60 seconds." Why is picking the wrong layer often worse than not rolling back at all?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Picking the wrong layer compounds the incident. Examples from the chapter include reverting in Git when the bad change was a Kustomize patch: the rollback is a no-op, ops keep failing, the on-call wastes 20 minutes trying variants of the wrong tool. Reverting a commit when the bad change was a forward-only SQL migration: the binary rolls back to vN, but the schema is at vN+1, the old binary can't read the new schema, the service is fully down. Reverting in Git to undo a config change while the data-layer issue continues: the symptoms keep firing, the team's confidence drops, the next escalation is "we don't know what's wrong." The discipline: classify the symptom layer first, then execute the matched runbook; never spray multiple rollback tools at the symptom.
+    Picking the wrong layer compounds the incident. Examples from the chapter include reverting in Git when the bad change was a Kustomize patch: the rollback is a no-op, ops keep failing, the on-call wastes 20 minutes trying variants of the wrong tool. Reverting a commit when the bad change was a forward-only SQL migration: the binary rolls back to vN, but the schema is at vN+1, the old binary can't read the new schema, the service is fully down. Reverting in Git to undo a config change while the data-layer issue continues: the symptoms keep firing, the team's confidence drops, the next escalation is "we don't know what's wrong." The discipline: classify the symptom layer first, then execute the matched runbook; never spray multiple rollback tools at the symptom.
 
-   </details>
+    </details>
 
 2. **A code rollback's first step in the chapter's runbook is `git diff` on the migration directory. You inherit an incident where someone already reverted a commit on a service that had a forward-only `ALTER TABLE ... DROP COLUMN` migration. The pod CrashLoops with column-not-found errors. What's the recovery?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   You're in the canonical "rollback when migration already ran" trap. The schema is at vN+1 (column dropped), the binary is at vN (expecting the column). Two options: (1) **roll forward**: re-deploy vN+1 binary (since it's compatible with the new schema) and accept the regression that caused the original rollback, while you build a fix; or (2) **data-layer rollback first**: restore the database from PITR or a Velero snapshot taken before the migration ran, then roll the binary back. Option 1 is fastest if vN+1's regression isn't catastrophic; option 2 is correct if vN+1's regression was data-corrupting. The chapter's discipline: the pre-flight `git diff` of the migration directory exists to prevent this exact situation: if the diff has `DROP` or `NOT NULL`, the runbook says "stop; data-layer rollback required first."
+    You're in the canonical "rollback when migration already ran" trap. The schema is at vN+1 (column dropped), the binary is at vN (expecting the column). Two options: (1) **roll forward**: re-deploy vN+1 binary (since it's compatible with the new schema) and accept the regression that caused the original rollback, while you build a fix; or (2) **data-layer rollback first**: restore the database from PITR or a Velero snapshot taken before the migration ran, then roll the binary back. Option 1 is fastest if vN+1's regression isn't catastrophic; option 2 is correct if vN+1's regression was data-corrupting. The chapter's discipline: the pre-flight `git diff` of the migration directory exists to prevent this exact situation: if the diff has `DROP` or `NOT NULL`, the runbook says "stop; data-layer rollback required first."
 
-   </details>
+    </details>
 
 3. **A canary catches a regression at 50%. The on-call has two options: abort immediately (capacity event as stable scales up) or hold and observe. What's the chapter's stance, and what's the prevention?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Abort immediately is the safe move; hold-and-observe is "usually a postmortem with the action item 'we should have rolled back immediately.'" The capacity-event risk is real. If stable was scaled down to 50% to make room for the canary, scaling back up to 100% is a sudden burst. The chapter's prevention: keep stable RS at 100% during canary (`maxUnavailable: 0`), making the canary purely *additive*. The catalog Rollout in the example tree uses this pattern: the canary is extra capacity, not a replacement; aborting at 50% just scales the canary RS to zero without touching stable. The trade-off: spare capacity for the canary, in exchange for an abort that is instant and moves no traffic onto a scaling stable.
+    Abort immediately is the safe move; hold-and-observe is "usually a postmortem with the action item 'we should have rolled back immediately.'" The capacity-event risk is real. If stable was scaled down to 50% to make room for the canary, scaling back up to 100% is a sudden burst. The chapter's prevention: keep stable RS at 100% during canary (`maxUnavailable: 0`), making the canary purely *additive*. The catalog Rollout in the example tree uses this pattern: the canary is extra capacity, not a replacement; aborting at 50% just scales the canary RS to zero without touching stable. The trade-off: spare capacity for the canary, in exchange for an abort that is instant and moves no traffic onto a scaling stable.
 
-   </details>
+    </details>
 
 4. **The chapter says "a rollback is not a victory; it's a debt to repay." What's the discipline that turns a rollback into a complete operation rather than a partial fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Every rollback opens a ticket; the ticket is owned by a specific engineer; the forward fix (the same change, without the regression) ships within the same sprint as the rollback. Skipping the forward fix means: (1) the team has the same release blocked indefinitely; (2) velocity drops because each new attempt at the change feels riskier; (3) pressure to skip the next canary builds because "canary slows us down." The complete operation is rollback → postmortem with action items → forward fix → re-deploy with stricter analysis → verify. The chapter's mantra: rollback restores function; it does not restore time. Customer trust, lost orders, the on-call's sleep: none of those are rolled back. The forward-fix is what pays the debt.
+    Every rollback opens a ticket; the ticket is owned by a specific engineer; the forward fix (the same change, without the regression) ships within the same sprint as the rollback. Skipping the forward fix means: (1) the team has the same release blocked indefinitely; (2) velocity drops because each new attempt at the change feels riskier; (3) pressure to skip the next canary builds because "canary slows us down." The complete operation is rollback → postmortem with action items → forward fix → re-deploy with stricter analysis → verify. The chapter's mantra: rollback restores function; it does not restore time. Customer trust, lost orders, the on-call's sleep: none of those are rolled back. The forward-fix is what pays the debt.
 
-   </details>
+    </details>
 
 5. **Hands-on extension: apply a Helm chart that overrides a Deployment's `resources.limits.memory` to `64Mi` (intentionally too low). Roll it out, watch pods OOMKill, then practice the config-layer rollback runbook.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Pods start, immediately get OOMKilled, restart, OOMKill, enter CrashLoopBackOff. The symptom: code is fine, data is fine, *config* changed. That is the wrong layer for a digest rollback, because the values lived in Git. The right tool: `git revert <BAD-SHA>` in the GitOps repo + Argo CD sync. RTO measured from "PR opens" to "pods stable" should be 2-10 minutes (the PR review is the bottleneck; drill it on a non-prod cluster to remove friction). The lesson: the symptom (CrashLoop) doesn't tell you the layer; the *change* that introduced it does. Always check what changed in the last 30 minutes before picking the rollback tool.
+    Pods start, immediately get OOMKilled, restart, OOMKill, enter CrashLoopBackOff. The symptom: code is fine, data is fine, *config* changed. That is the wrong layer for a digest rollback, because the values lived in Git. The right tool: `git revert <BAD-SHA>` in the GitOps repo + Argo CD sync. RTO measured from "PR opens" to "pods stable" should be 2-10 minutes (the PR review is the bottleneck; drill it on a non-prod cluster to remove friction). The lesson: the symptom (CrashLoop) doesn't tell you the layer; the *change* that introduced it does. Always check what changed in the last 30 minutes before picking the rollback tool.
 
-   </details>
+    </details>
 
 6. **The on-call wants to roll back to last week's digest. `cosign verify`
    passes for it, and `trivy image --ignore-unfixed` reports a fixable
    CRITICAL CVE that the current digest does not have. Should the rollback
    go ahead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Not as it stands. A valid signature shows that the expected workflow built
-   the digest. It says nothing about what the digest contains, so the rollback
-   would put a known CVE back into service. Stop it. Flip the flag behind the
-   regression if one exists, or roll forward to a patched digest that the same
-   workflow built and signed. Record the decision in the incident. If the team
-   accepts the CVE for a rollback anyway, that is a security decision with an
-   owner and an expiry, and it goes in the postmortem.
+    Not as it stands. A valid signature shows that the expected workflow built
+    the digest. It says nothing about what the digest contains, so the rollback
+    would put a known CVE back into service. Stop it. Flip the flag behind the
+    regression if one exists, or roll forward to a patched digest that the same
+    workflow built and signed. Record the decision in the incident. If the team
+    accepts the CVE for a rollback anyway, that is a security decision with an
+    owner and an expiry, and it goes in the postmortem.
 
-   </details>
+    </details>
 
 7. **A plain `CREATE INDEX` on a 4M-row table stopped the writer for 1.8 s
    in the lab. What changes with `CONCURRENTLY`, what does it cost, and how
    does a migration tool that wraps each file in a transaction break it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `CONCURRENTLY` takes `SHARE UPDATE EXCLUSIVE` where a plain build takes
-   `SHARE`, so writes keep going. In the lab the writer made 53 writes during
-   a 2.73 s build, and its longest gap was 128 ms. The cost: the build scans
-   the table twice, it waits before each scan for transactions that have
-   modified the table and after the second scan for any transaction whose
-   snapshot is older than that scan (a long reader or an idle-in-transaction
-   session can stall the end of the build while writers go on), and it takes
-   longer than the plain build (2.73 s against 1.80 s here). If
-   it fails, it leaves an `INVALID` index. Queries ignore that index, but
-   writes still pay for it, so check `indisvalid`, then drop the index and
-   build it again. A tool that wraps the file in `BEGIN` and `COMMIT` breaks
-   the build with "CREATE INDEX CONCURRENTLY cannot run inside a transaction
-   block". The file needs a no-transaction mode.
+    `CONCURRENTLY` takes `SHARE UPDATE EXCLUSIVE` where a plain build takes
+    `SHARE`, so writes keep going. In the lab the writer made 53 writes during
+    a 2.73 s build, and its longest gap was 128 ms. The cost: the build scans
+    the table twice, it waits before each scan for transactions that have
+    modified the table and after the second scan for any transaction whose
+    snapshot is older than that scan (a long reader or an idle-in-transaction
+    session can stall the end of the build while writers go on), and it takes
+    longer than the plain build (2.73 s against 1.80 s here). If
+    it fails, it leaves an `INVALID` index. Queries ignore that index, but
+    writes still pay for it, so check `indisvalid`, then drop the index and
+    build it again. A tool that wraps the file in `BEGIN` and `COMMIT` breaks
+    the build with "CREATE INDEX CONCURRENTLY cannot run inside a transaction
+    block". The file needs a no-transaction mode.
 
-   </details>
+    </details>
 
 8. **An `ALTER TABLE ... ADD COLUMN` with no default stopped the writer for
    7.9 s in the lab. Why, and what stops that?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The change is metadata only, but it takes `ACCESS EXCLUSIVE`. It waited
-   behind a reader that ran for eight seconds, and the writer's inserts
-   queued behind the `ALTER TABLE`. (The lab measured that queue. The Postgres
-   locking page does not describe it.) Set `lock_timeout`, 1 s in the lab, so
-   the change gives up while the reader is still running. The writer paused
-   for 1033 ms that time. Then retry once the reader has finished. Also find
-   the long transaction before the migration starts. A session that sits idle
-   in a transaction keeps its locks, which is what
-   `idle_in_transaction_session_timeout` is for.
+    The change is metadata only, but it takes `ACCESS EXCLUSIVE`. It waited
+    behind a reader that ran for eight seconds, and the writer's inserts
+    queued behind the `ALTER TABLE`. (The lab measured that queue. The Postgres
+    locking page does not describe it.) Set `lock_timeout`, 1 s in the lab, so
+    the change gives up while the reader is still running. The writer paused
+    for 1033 ms that time. Then retry once the reader has finished. Also find
+    the long transaction before the migration starts. A session that sits idle
+    in a transaction keeps its locks, which is what
+    `idle_in_transaction_session_timeout` is for.
 
-   </details>
+    </details>
 
 ## Further reading
 

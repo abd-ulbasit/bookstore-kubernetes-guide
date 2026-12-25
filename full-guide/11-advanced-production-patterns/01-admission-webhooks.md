@@ -1067,40 +1067,40 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does the admission pipeline run mutating webhooks before validating webhooks, and why does that ordering matter?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Mutating webhooks transform the object (inject sidecars, set defaults, add labels) before the schema validator sees it; validating webhooks reject or accept the *final* object. If validation ran first, mutators could "fix" objects that should have been rejected, undermining policy. The ordering also means a validating webhook can assume the object has been through every mutating webhook: useful for "verify that label X was injected" rules. Within each phase, webhooks fire in unspecified order, so they must be commutative or use `reinvocationPolicy: IfNeeded` to converge.
+    Mutating webhooks transform the object (inject sidecars, set defaults, add labels) before the schema validator sees it; validating webhooks reject or accept the *final* object. If validation ran first, mutators could "fix" objects that should have been rejected, undermining policy. The ordering also means a validating webhook can assume the object has been through every mutating webhook: useful for "verify that label X was injected" rules. Within each phase, webhooks fire in unspecified order, so they must be commutative or use `reinvocationPolicy: IfNeeded` to converge.
 
-   </details>
+    </details>
 
 2. **Your `ValidatingWebhookConfiguration` enforces PSA-restricted on `bookstore`, with `failurePolicy: Fail`. The webhook server pod crashes. What is the cluster-wide blast radius and how do you recover?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With `failurePolicy: Fail`, every Create/Update of matching resources is rejected because the apiserver cannot reach the webhook. If `namespaceSelector` is scoped tightly to `bookstore`, only that namespace is bricked. Apps elsewhere are fine. If the selector is broad (no exclusion of `kube-system` or the webhook's own namespace), you cannot recover even the webhook itself because creating the new Pod requires the webhook to be up, which is the classic chicken-and-egg lockout. Recovery: `kubectl delete validatingwebhookconfiguration <name>` (deleting the configuration does not go through the webhook, because the webhook matches only Pods, so an administrator can remove it even while the webhook is down). Prevention: a `namespaceSelector` that excludes the webhook's own namespace and `kube-system`, plus an exempt label escape hatch. `failurePolicy` is set per webhook, not per namespace, so `Ignore` does not protect the webhook's own namespace. The selector does.
+    With `failurePolicy: Fail`, every Create/Update of matching resources is rejected because the apiserver cannot reach the webhook. If `namespaceSelector` is scoped tightly to `bookstore`, only that namespace is bricked. Apps elsewhere are fine. If the selector is broad (no exclusion of `kube-system` or the webhook's own namespace), you cannot recover even the webhook itself because creating the new Pod requires the webhook to be up, which is the classic chicken-and-egg lockout. Recovery: `kubectl delete validatingwebhookconfiguration <name>` (deleting the configuration does not go through the webhook, because the webhook matches only Pods, so an administrator can remove it even while the webhook is down). Prevention: a `namespaceSelector` that excludes the webhook's own namespace and `kube-system`, plus an exempt label escape hatch. `failurePolicy` is set per webhook, not per namespace, so `Ignore` does not protect the webhook's own namespace. The selector does.
 
-   </details>
+    </details>
 
 3. **A teammate writes a mutating webhook that adds a default `securityContext.runAsNonRoot: true`. Two weeks later, the cluster runs slowly and `apiserver_admission_webhook_admission_duration_seconds` shows the webhook adding 300ms per Pod create. What's the likely cause and the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The webhook is probably (a) making a network call out of process (DNS lookup, external API) per request, (b) running expensive logic in Go (regex compile, full reflection of the Pod), or (c) deployed as a single replica on a far-away node and adding network latency. Fixes: precompile regex in `init()`, cache lookups, scope the webhook with `objectSelector`/`namespaceSelector` so it only fires for the workloads that need it, set `timeoutSeconds: 5` to bound the worst case, and use `matchConditions` CEL to short-circuit. Webhooks are on the apiserver write path; every millisecond counts.
+    The webhook is probably (a) making a network call out of process (DNS lookup, external API) per request, (b) running expensive logic in Go (regex compile, full reflection of the Pod), or (c) deployed as a single replica on a far-away node and adding network latency. Fixes: precompile regex in `init()`, cache lookups, scope the webhook with `objectSelector`/`namespaceSelector` so it only fires for the workloads that need it, set `timeoutSeconds: 5` to bound the worst case, and use `matchConditions` CEL to short-circuit. Webhooks are on the apiserver write path; every millisecond counts.
 
-   </details>
+    </details>
 
 4. **A teammate's pipeline patches the validating webhook's `failurePolicy` from `Fail` to `Ignore` during a deploy, and the backend is down. Which identities can make that change, what does the apiserver do with the next Pod the webhook would refuse, and which controls would have caught it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Any identity with `patch` or `update` on `validatingwebhookconfigurations`.
-   The lab's probe ServiceAccount could not make the change, and a cluster
-   administrator can. With `Ignore`, the apiserver skips the call when the
-   backend is unreachable, so a Pod that the webhook would refuse is admitted,
-   and no error is raised. The controls are RBAC that keeps the verb to a short
-   list, and applying from Git with `kubectl diff`, so the drift shows at the
-   next apply (T3). The audit record of the change is the detection step,
-   covered in [Part 05
-   ch.08](../05-security/08-audit-detection-and-incident-response.md).
+    Any identity with `patch` or `update` on `validatingwebhookconfigurations`.
+    The lab's probe ServiceAccount could not make the change, and a cluster
+    administrator can. With `Ignore`, the apiserver skips the call when the
+    backend is unreachable, so a Pod that the webhook would refuse is admitted,
+    and no error is raised. The controls are RBAC that keeps the verb to a short
+    list, and applying from Git with `kubectl diff`, so the drift shows at the
+    next apply (T3). The audit record of the change is the detection step,
+    covered in [Part 05
+    ch.08](../05-security/08-audit-detection-and-incident-response.md).
 
-   </details>
+    </details>
 
 ## Further reading
 

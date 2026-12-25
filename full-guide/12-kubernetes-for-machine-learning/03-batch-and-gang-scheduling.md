@@ -1548,100 +1548,100 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does a bare `Job` with `parallelism: 4` deadlock a distributed training run when the cluster has only 3 GPUs available?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The default scheduler is per-Pod. It schedules workers 1, 2, 3; three GPUs are now bound. Worker 4 can't schedule because no GPU is free. Workers 1-3 are blocking on rendezvous waiting for worker 4 (PyTorch's `init_process_group` blocks until world-size workers connect). The three GPUs sit idle, the job never makes progress, and the deadlock holds resources from other jobs that could have used them. Gang scheduling (JobSet + Kueue or Volcano) says "admit all 4 or none": if 4 GPUs aren't free, the workload stays suspended and other jobs proceed.
+    The default scheduler is per-Pod. It schedules workers 1, 2, 3; three GPUs are now bound. Worker 4 can't schedule because no GPU is free. Workers 1-3 are blocking on rendezvous waiting for worker 4 (PyTorch's `init_process_group` blocks until world-size workers connect). The three GPUs sit idle, the job never makes progress, and the deadlock holds resources from other jobs that could have used them. Gang scheduling (JobSet + Kueue or Volcano) says "admit all 4 or none": if 4 GPUs aren't free, the workload stays suspended and other jobs proceed.
 
-   </details>
+    </details>
 
 2. **You have 8 GPUs and three teams (research, prod-train, demo). Research wants 60% on average, prod-train wants 30% guaranteed, demo wants 10%. How do you express this in Kueue?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Create one `ClusterQueue` per team, each with `cohortName: ml-shared` (the
-   v1beta2 field name). GPUs are whole units, so nominal quotas must be
-   integers: 5 for research, 2 for prod-train and 1 for demo. They sum to the 8
-   installed and round the 60/30/10 split. On prod-train's `nvidia.com/gpu`
-   entry, set `lendingLimit: 0` so its 2 GPUs are never lent. Set
-   `borrowingLimit: 3` on research and `borrowingLimit: 1` on demo, so each can
-   use idle capacity but not all of it. A per-namespace ResourceQuota still caps
-   each namespace, as step 4 shows.
+    Create one `ClusterQueue` per team, each with `cohortName: ml-shared` (the
+    v1beta2 field name). GPUs are whole units, so nominal quotas must be
+    integers: 5 for research, 2 for prod-train and 1 for demo. They sum to the 8
+    installed and round the 60/30/10 split. On prod-train's `nvidia.com/gpu`
+    entry, set `lendingLimit: 0` so its 2 GPUs are never lent. Set
+    `borrowingLimit: 3` on research and `borrowingLimit: 1` on demo, so each can
+    use idle capacity but not all of it. A per-namespace ResourceQuota still caps
+    each namespace, as step 4 shows.
 
-   Do not also set `preemption.reclaimWithinCohort: Any` on prod-train. With
-   `lendingLimit: 0`, none of prod-train's quota is ever lent, so none of its
-   share is borrowed, and there is nothing to reclaim. The setting would do
-   nothing. The other design is to drop `lendingLimit: 0` on prod-train and set
-   `reclaimWithinCohort: Any` there instead, so a pending prod-train Workload
-   can preempt borrowed GPUs. Pick one design, not both.
+    Do not also set `preemption.reclaimWithinCohort: Any` on prod-train. With
+    `lendingLimit: 0`, none of prod-train's quota is ever lent, so none of its
+    share is borrowed, and there is nothing to reclaim. The setting would do
+    nothing. The other design is to drop `lendingLimit: 0` on prod-train and set
+    `reclaimWithinCohort: Any` there instead, so a pending prod-train Workload
+    can preempt borrowed GPUs. Pick one design, not both.
 
-   </details>
+    </details>
 
 3. **Your training job has been "Suspended" by Kueue for 2 hours; the cluster has plenty of capacity. What do you check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `kubectl get workloads.kueue.x-k8s.io -n <ns> -o yaml` shows the Workload
-   Kueue creates for each Job or JobSet. Read `status.conditions`: `QuotaReserved`,
-   `Admitted`, `Finished`. If `QuotaReserved` is `False`, the ClusterQueue or its
-   cohort has no free quota for the whole job, even if the nodes have room,
-   because Kueue counts quota logically. If `QuotaReserved` is `True` but
-   `Admitted` is `False`, read `status.admissionChecks` first. A check that is
-   still `Pending` (the reason is `UnsatisfiedAdmissionChecks`) is the usual
-   cause. Then check the ClusterQueue's status and the Kueue controller logs,
-   or run `why`
-   ([section 5](#5-a-submission-path-for-researchers-submit-and-why)). If the
-   Job has no queue label, it has no Workload at all, because it is not
-   queued. Check the label first.
+    `kubectl get workloads.kueue.x-k8s.io -n <ns> -o yaml` shows the Workload
+    Kueue creates for each Job or JobSet. Read `status.conditions`: `QuotaReserved`,
+    `Admitted`, `Finished`. If `QuotaReserved` is `False`, the ClusterQueue or its
+    cohort has no free quota for the whole job, even if the nodes have room,
+    because Kueue counts quota logically. If `QuotaReserved` is `True` but
+    `Admitted` is `False`, read `status.admissionChecks` first. A check that is
+    still `Pending` (the reason is `UnsatisfiedAdmissionChecks`) is the usual
+    cause. Then check the ClusterQueue's status and the Kueue controller logs,
+    or run `why`
+    ([section 5](#5-a-submission-path-for-researchers-submit-and-why)). If the
+    Job has no queue label, it has no Workload at all, because it is not
+    queued. Check the label first.
 
-   </details>
+    </details>
 
 4. **Hands-on: install Kueue + JobSet. Create a `ClusterQueue` with `nvidia.com/gpu: 2` quota. Submit a `JobSet` requesting 4 GPUs. What does the lifecycle look like?**
-   <details><summary>Expected result (not captured in this revision)</summary>
+    <details><summary>Expected result (not captured in this revision)</summary>
 
-   The JobSet is created `suspended: true` by the Kueue webhook. Kueue creates a `Workload` object that requests 4 GPUs. Because the ClusterQueue only allows 2 GPUs, the Workload's `QuotaReserved` condition stays `False`. Reduce the JobSet's GPU request to 2 (or bump the quota) and Kueue unsuspends the JobSet, and Pods start together, gang-scheduled. If you submit two 2-GPU JobSets, the first runs, and the second waits in queue until the first completes. This is the queueing + gang admission interaction in action.
+    The JobSet is created `suspended: true` by the Kueue webhook. Kueue creates a `Workload` object that requests 4 GPUs. Because the ClusterQueue only allows 2 GPUs, the Workload's `QuotaReserved` condition stays `False`. Reduce the JobSet's GPU request to 2 (or bump the quota) and Kueue unsuspends the JobSet, and Pods start together, gang-scheduled. If you submit two 2-GPU JobSets, the first runs, and the second waits in queue until the first completes. This is the queueing + gang admission interaction in action.
 
-   </details>
+    </details>
 
 5. **A teammate applies a plain `Job` with no queue label to `bookstore-ml`, and it starts at once with two GPUs. Which setting was missing, what does Kueue do with that Job once the setting is in place, and what still caps the GPUs?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The missing setting was `manageJobsWithoutQueueName: true`, scoped to the namespace label with `managedJobsNamespaceSelector`. Its default is `false`, so the unlabelled Job was unmanaged and ran outside the ClusterQueue quota. With the flag on, Kueue keeps the Job suspended and creates no Pods, and the Job runs only once it is assigned a queue and admitted. The namespace's ResourceQuota caps GPU requests in either case, so the hard cap holds even when the queue is bypassed. What the bypass costs is the queue's fair share.
+    The missing setting was `manageJobsWithoutQueueName: true`, scoped to the namespace label with `managedJobsNamespaceSelector`. Its default is `false`, so the unlabelled Job was unmanaged and ran outside the ClusterQueue quota. With the flag on, Kueue keeps the Job suspended and creates no Pods, and the Job runs only once it is assigned a queue and admitted. The namespace's ResourceQuota caps GPU requests in either case, so the hard cap holds even when the queue is bypassed. What the bypass costs is the queue's fair share.
 
-   </details>
+    </details>
 
 6. **Quota is reserved, the job is not admitted, and it has been 10 minutes.
    Which field says why, and who can clear it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Read `status.admissionChecks` on the Workload. A check that is still
-   `Pending` holds the job, and `Admitted` gives the reason
-   `UnsatisfiedAdmissionChecks`. An admission check controller clears it, not
-   the researcher. `why` prints the check's name and state, and says who to ask.
+    Read `status.admissionChecks` on the Workload. A check that is still
+    `Pending` holds the job, and `Admitted` gives the reason
+    `UnsatisfiedAdmissionChecks`. An admission check controller clears it, not
+    the researcher. `why` prints the check's name and state, and says who to ask.
 
-   </details>
+    </details>
 
 7. **Your job was evicted with reason `Preempted`. Is it failed, what does the
    researcher read, and what saves the work?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It is not failed. It is back in the queue. The `Preempted` condition names
-   the preemptor and the reason, and `why` prints both. Only a checkpoint on
-   the volume saves the work, because the job resumes from it when it is
-   admitted again. [12.21, Drill 7](21-training-that-survives-failure.md#drill-7-kueue-preempts-a-trainjob)
-   shows this on a TrainJob.
+    It is not failed. It is back in the queue. The `Preempted` condition names
+    the preemptor and the reason, and `why` prints both. Only a checkpoint on
+    the volume saves the work, because the job resumes from it when it is
+    admitted again. [12.21, Drill 7](21-training-that-survives-failure.md#drill-7-kueue-preempts-a-trainjob)
+    shows this on a TrainJob.
 
-   </details>
+    </details>
 
 8. **Why does `submit` refuse an image with a tag, but not a gang that is over
    the nominal quota alone?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A tag can move to a different image, and the digest is a fact in the spec
-   that `submit` can check by itself. Whether a gang fits is different.
-   `submit` knows the queue's nominal quota and borrowing limit, but not what
-   the cohort will lend at a given moment. So it refuses only a gang that can
-   never fit, and leaves the rest to Kueue. The transcript shows
-   `--allow-over-quota` sending such a gang anyway.
+    A tag can move to a different image, and the digest is a fact in the spec
+    that `submit` can check by itself. Whether a gang fits is different.
+    `submit` knows the queue's nominal quota and borrowing limit, but not what
+    the cohort will lend at a given moment. So it refuses only a gang that can
+    never fit, and leaves the rest to Kueue. The transcript shows
+    `--allow-over-quota` sending such a gang anyway.
 
-   </details>
+    </details>
 
 ## Further reading
 

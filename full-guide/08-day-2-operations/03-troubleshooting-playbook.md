@@ -1999,149 +1999,149 @@ Checklist:
 1. **A pod shows `Pending` for ten minutes. Without doing anything else, list
    the four most likely categories of root cause and the *one* `kubectl`
    command that distinguishes between them.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-The four categories: (1) **No node fits** (insufficient CPU/memory, no node
-matches affinity/tolerations), (2) **PVC unbound** (the requested StorageClass
-has no provisioner or volume), (3) **Admission rejection** (PSA,
-ResourceQuota, webhook), (4) **Something other than scheduling**, such as a
-PVC that is still provisioning. One command: `kubectl describe pod <POD>`. The
-`Events:` section names which of these is blocking, with the specific reason.
-**Always `describe` first**; logs don't exist for a pod that hasn't started.
+    The four categories: (1) **No node fits** (insufficient CPU/memory, no node
+    matches affinity/tolerations), (2) **PVC unbound** (the requested StorageClass
+    has no provisioner or volume), (3) **Admission rejection** (PSA,
+    ResourceQuota, webhook), (4) **Something other than scheduling**, such as a
+    PVC that is still provisioning. One command: `kubectl describe pod <POD>`. The
+    `Events:` section names which of these is blocking, with the specific reason.
+    **Always `describe` first**; logs don't exist for a pod that hasn't started.
 
-   </details>
+    </details>
 
 2. **You run `kubectl exec -it catalog-xyz -- sh` to debug and it returns
    `exec: "sh": executable file not found in $PATH`. What changed about the
    Bookstore that made this fail, and what's the correct command?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-catalog, orders and payments-worker run on **distroless** images
-(`gcr.io/distroless/static:nonroot`). By design they have no shell, no `ps`,
-no `curl`, nothing but the Go binary. That is a security feature ([Part 00
-ch.02](../00-foundations/02-containers-and-images.md)), not a bug. The correct
-approach is an **ephemeral container** that shares the Pod's process and
-network namespaces, with a tool image pinned by digest and a non-root user,
-admitted by `--profile=restricted`: `kubectl debug -n bookstore <POD>
---image="$DBG" --profile=restricted -c debug --target=catalog -- sleep 600`,
-then `kubectl exec -it -n bookstore <POD> -c debug -- sh`.
+    catalog, orders and payments-worker run on **distroless** images
+    (`gcr.io/distroless/static:nonroot`). By design they have no shell, no `ps`,
+    no `curl`, nothing but the Go binary. That is a security feature ([Part 00
+    ch.02](../00-foundations/02-containers-and-images.md)), not a bug. The correct
+    approach is an **ephemeral container** that shares the Pod's process and
+    network namespaces, with a tool image pinned by digest and a non-root user,
+    admitted by `--profile=restricted`: `kubectl debug -n bookstore <POD>
+    --image="$DBG" --profile=restricted -c debug --target=catalog -- sleep 600`,
+    then `kubectl exec -it -n bookstore <POD> -c debug -- sh`.
 
-   </details>
+    </details>
 
 3. **A teammate runs `kubectl edit deployment catalog` at 2am to mitigate an
    outage by raising the CPU limit. Why is this almost always the wrong
    action, even when it "fixes" the symptom?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-Three reasons: (1) **Drift**: the change isn't in Git, so the next Argo CD
-reconcile (or any future apply from Helm or Kustomize) erases it. With
-`selfHeal: true` the mitigation is gone within minutes. (2) **No audit trail
-that anyone reads**: the postmortem will be confused about what changed and
-when. (3) **It hides the root cause**: the symptom is silenced without finding
-the bug. The right path is to triage (perhaps a temporary replica scale
-through the proper API) **and** open a PR with the durable fix, so GitOps
-deploys it.
+    Three reasons: (1) **Drift**: the change isn't in Git, so the next Argo CD
+    reconcile (or any future apply from Helm or Kustomize) erases it. With
+    `selfHeal: true` the mitigation is gone within minutes. (2) **No audit trail
+    that anyone reads**: the postmortem will be confused about what changed and
+    when. (3) **It hides the root cause**: the symptom is silenced without finding
+    the bug. The right path is to triage (perhaps a temporary replica scale
+    through the proper API) **and** open a PR with the durable fix, so GitOps
+    deploys it.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: run `kubectl set image deploy/catalog
    catalog=bookstore/catalog:nonexistent -n bookstore`. Watch `kubectl get
    pods` and `kubectl describe pod`. Then revert. What does each phase look
    like?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-The new ReplicaSet creates a Pod that goes to `ImagePullBackOff` or
-`ErrImagePull`. `kubectl describe pod` shows `Failed to pull image
-"bookstore/catalog:nonexistent"`. Because `maxUnavailable: 0`, the old Pods
-keep serving and the rollout stalls. `kubectl rollout status` times out
-instead of completing. Revert with `kubectl set image deploy/catalog
-catalog=bookstore/catalog:dev -n bookstore`. The new ReplicaSet pulls, scales
-up, and the broken one scales down. The cluster is back to known-good with no
-manifest edited.
+    The new ReplicaSet creates a Pod that goes to `ImagePullBackOff` or
+    `ErrImagePull`. `kubectl describe pod` shows `Failed to pull image
+    "bookstore/catalog:nonexistent"`. Because `maxUnavailable: 0`, the old Pods
+    keep serving and the rollout stalls. `kubectl rollout status` times out
+    instead of completing. Revert with `kubectl set image deploy/catalog
+    catalog=bookstore/catalog:dev -n bookstore`. The new ReplicaSet pulls, scales
+    up, and the broken one scales down. The cluster is back to known-good with no
+    manifest edited.
 
-   </details>
+    </details>
 
 5. **The method is "observe → isolate → hypothesize → test → fix → verify".
    Which step do most engineers skip under incident pressure, and what is the
    consequence?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-**Isolate.** They jump from "observe a 500" straight to "hypothesize the
-database is down", or to whatever they fixed last time. The consequence is
-thirty minutes spent on the wrong layer while the real failure is, say, a
-NetworkPolicy block or a PSA rejection on a sidecar. Isolation should be
-cheap: `kubectl get endpoints svc/catalog` (is the Service empty, or are the
-Pods?) takes five seconds and rules out half the tree.
+    **Isolate.** They jump from "observe a 500" straight to "hypothesize the
+    database is down", or to whatever they fixed last time. The consequence is
+    thirty minutes spent on the wrong layer while the real failure is, say, a
+    NetworkPolicy block or a PSA rejection on a sidecar. Isolation should be
+    cheap: `kubectl get endpoints svc/catalog` (is the Service empty, or are the
+    Pods?) takes five seconds and rules out half the tree.
 
-   </details>
+    </details>
 
 6. **Security question: the catalog Pod sets `runAsUser: 65532` at pod level,
    and a debug container there sets no UID. Why does that matter for
    admission, and what would change if the Pod had no pod-level `runAsUser`
    and the debug image runs as root?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-The debug container inherits the pod-level UID, so its effective user is
-65532, which is non-root. Admission checks that `runAsNonRoot` is true, and
-the pod sets it, so the container is admitted. Now suppose the Pod had no
-pod-level `runAsUser`. Admission would still pass if `runAsNonRoot` is true,
-but the effective user would come from the image, which runs as root. The
-kubelet then refuses to start the container, because it runs as UID 0 under
-`runAsNonRoot`. The fix is a non-zero `runAsUser` on the debug container,
-merged in with `--custom`, and the namespace label stays where it is.
+    The debug container inherits the pod-level UID, so its effective user is
+    65532, which is non-root. Admission checks that `runAsNonRoot` is true, and
+    the pod sets it, so the container is admitted. Now suppose the Pod had no
+    pod-level `runAsUser`. Admission would still pass if `runAsNonRoot` is true,
+    but the effective user would come from the image, which runs as root. The
+    kubelet then refuses to start the container, because it runs as UID 0 under
+    `runAsNonRoot`. The fix is a non-zero `runAsUser` on the debug container,
+    merged in with `--custom`, and the namespace label stays where it is.
 
-   </details>
+    </details>
 
 7. **Security: why does node-problem-detector's namespace need `privileged`
    when it only reads a log?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-Reading the log means mounting `/dev/kmsg` with a `hostPath` volume.
-Baseline and `restricted` both forbid `hostPath`, so the namespace must be
-`privileged`. The probes also showed that the container needs more than the
-mount. A privileged container that runs as a non-root user failed with
-`operation not permitted`, and so did a root container that is not
-privileged, even with `SYSLOG` added. Only the root, privileged container
-opened the device, on the runner's kernel. So the exception is broad in two
-fields, root and `privileged`, and narrow everywhere else: one read-only
-device, a digest-pinned image, a read-only root filesystem, and one
-DaemonSet in the namespace. The namespace is registered as `p08-03-npd`, and
-audit and warn stay at `restricted`, so anything extra still prints a
-warning.
+    Reading the log means mounting `/dev/kmsg` with a `hostPath` volume.
+    Baseline and `restricted` both forbid `hostPath`, so the namespace must be
+    `privileged`. The probes also showed that the container needs more than the
+    mount. A privileged container that runs as a non-root user failed with
+    `operation not permitted`, and so did a root container that is not
+    privileged, even with `SYSLOG` added. Only the root, privileged container
+    opened the device, on the runner's kernel. So the exception is broad in two
+    fields, root and `privileged`, and narrow everywhere else: one read-only
+    device, a digest-pinned image, a read-only root filesystem, and one
+    DaemonSet in the namespace. The namespace is registered as `p08-03-npd`, and
+    audit and warn stay at `restricted`, so anything extra still prints a
+    warning.
 
-   </details>
+    </details>
 
 8. **A worker's kubelet stops at time 0. What does the API show at 10 s, 60 s
    and 90 s for a Pod with `tolerationSeconds: 20` and for a Pod with the
    default toleration? What is still running on the node?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-At 10 s the node is still Ready, and both Pods are `Running` with no taints.
-At about 60 s Ready is `Unknown` with the reason `NodeStatusUnknown`, and the
-two `unreachable` taints are on the node. The taint has only just gone on,
-and the 20-second toleration is nearly used up, so that Pod is about to be
-evicted. The default Pod is still bound. At 90 s the 20-second Pod is
-`Terminating` and a replacement runs on another node, because its toleration
-ran out about 20 s after the taint. The default Pod is still bound, because
-its toleration lasts 300 s. On the node, both containers keep running, because
-the stopped kubelet cannot act on the deletion. The times come from one run
-and vary by a few seconds from run to run. In the lab the taints first
-showed at 47 s, and the 20-second Pod was not yet marked at 48 s and was
-`Terminating` by 67 s.
+    At 10 s the node is still Ready, and both Pods are `Running` with no taints.
+    At about 60 s Ready is `Unknown` with the reason `NodeStatusUnknown`, and the
+    two `unreachable` taints are on the node. The taint has only just gone on,
+    and the 20-second toleration is nearly used up, so that Pod is about to be
+    evicted. The default Pod is still bound. At 90 s the 20-second Pod is
+    `Terminating` and a replacement runs on another node, because its toleration
+    ran out about 20 s after the taint. The default Pod is still bound, because
+    its toleration lasts 300 s. On the node, both containers keep running, because
+    the stopped kubelet cannot act on the deletion. The times come from one run
+    and vary by a few seconds from run to run. In the lab the taints first
+    showed at 47 s, and the 20-second Pod was not yet marked at 48 s and was
+    `Terminating` by 67 s.
 
-   </details>
+    </details>
 
 9. **node-problem-detector sets `ReadonlyFilesystem=True` on a node, and
    Pods are still scheduled there. Is that a bug?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-No. NPD reports the condition. It does not taint the node, cordon it or
-repair it. In the lab the injected line was only text, so the filesystem was
-still writable, and the node had no taint and was not unschedulable. For the
-node to stop receiving Pods, something has to read the condition and act on
-it, such as a remedy system or the platform's auto-repair.
+    No. NPD reports the condition. It does not taint the node, cordon it or
+    repair it. In the lab the injected line was only text, so the filesystem was
+    still writable, and the node had no taint and was not unschedulable. For the
+    node to stop receiving Pods, something has to read the condition and act on
+    it, such as a remedy system or the platform's auto-repair.
 
-   </details>
+    </details>
 
 ## Further reading
 

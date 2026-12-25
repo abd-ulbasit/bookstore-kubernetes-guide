@@ -1800,82 +1800,82 @@ line.
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is a `NetworkPolicy` with `podSelector: {}` and `policyTypes: [Ingress, Egress]` (no rules) considered a "default-deny baseline" rather than a no-op?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The selection itself flips the affected Pods from default-allow to default-deny in the listed directions: a Pod is unrestricted in a direction until *some* policy selects it for that direction, then traffic is denied unless a separately added allow rule permits it. Empty rules = no allows = effective deny of everything in that direction. Other policies are then additive whitelist allows on top (see §Mental model and §How it works under the hood).
+    The selection itself flips the affected Pods from default-allow to default-deny in the listed directions: a Pod is unrestricted in a direction until *some* policy selects it for that direction, then traffic is denied unless a separately added allow rule permits it. Empty rules = no allows = effective deny of everything in that direction. Other policies are then additive whitelist allows on top (see §Mental model and §How it works under the hood).
 
-   </details>
+    </details>
 
 2. **A teammate adds default-deny egress and the entire app stops working. Nothing is "denied" in logs: calls just hang. What single rule is missing and why is this *the* classic gotcha?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `allow-dns-egress`: every Service-name lookup is an egress packet to CoreDNS (`kube-dns` in `kube-system`) on UDP/TCP 53, now blocked. Without name resolution, no connections even start. The classic gotcha because DNS is invisible to most application code. You see HTTP timeouts, not "DNS denied". Always pair default-deny egress with an explicit allow to kube-dns Pods on UDP+TCP 53 (see step 4 of the hands-on, the DNS gotcha).
+    `allow-dns-egress`: every Service-name lookup is an egress packet to CoreDNS (`kube-dns` in `kube-system`) on UDP/TCP 53, now blocked. Without name resolution, no connections even start. The classic gotcha because DNS is invisible to most application code. You see HTTP timeouts, not "DNS denied". Always pair default-deny egress with an explicit allow to kube-dns Pods on UDP+TCP 53 (see step 4 of the hands-on, the DNS gotcha).
 
-   </details>
+    </details>
 
 3. **You write `from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]`. A teammate splits these into two list elements. What changes semantically?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Within **one** peer entry, selectors are AND'd (intersection): "kube-dns Pods *in* kube-system". As **two separate list entries** they're OR'd (union): "any Pod in kube-system OR any kube-dns Pod anywhere". The split version is far more permissive, and a classic over-permissive policy bug. The Bookstore deliberately uses the AND form (see §How it works under the hood, "Subtle trap").
+    Within **one** peer entry, selectors are AND'd (intersection): "kube-dns Pods *in* kube-system". As **two separate list entries** they're OR'd (union): "any Pod in kube-system OR any kube-dns Pod anywhere". The split version is far more permissive, and a classic over-permissive policy bug. The Bookstore deliberately uses the AND form (see §How it works under the hood, "Subtle trap").
 
-   </details>
+    </details>
 
 4. **Your teammate says kind ignores NetworkPolicy, so they want to swap kindnet for Calico before trusting the policies. What do you tell them, and what check proves the policies are enforced?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   kind has enforced NetworkPolicy since v0.24.0, through kindnet's kube-network-policies engine, so the swap is unnecessary. The check is a denied request from a labelled probe (step 2). The engine's start line is not enough: kindnetd only logs a failed engine start and keeps running, and its packet hook fails open, so a Running kindnetd can enforce nothing (see step 0 and §How it works under the hood).
+    kind has enforced NetworkPolicy since v0.24.0, through kindnet's kube-network-policies engine, so the swap is unnecessary. The check is a denied request from a labelled probe (step 2). The engine's start line is not enough: kindnetd only logs a failed engine start and keeps running, and its packet hook fails open, so a Running kindnetd can enforce nothing (see step 0 and §How it works under the hood).
 
-   </details>
+    </details>
 
 5. **Hands-on extension: after step 3 of the hands-on, with `60-networkpolicy.yaml` applied, run a probe Pod labeled `app=storefront` and curl `catalog`. Now manually delete only `allow-storefront-egress`. What changes, and what does this prove about both-ends rules?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   With the egress allow present, the call succeeds; once removed, it times out, even though `allow-storefront-to-apis` (the *ingress* rule on catalog) is still in place. This proves the both-ends rule: under default-deny egress, the *source* needs an explicit egress allow *and* the destination needs an ingress allow. Drop either side and the connection fails (see §How it works under the hood, "Direction-scoped (both-ends)").
+    With the egress allow present, the call succeeds; once removed, it times out, even though `allow-storefront-to-apis` (the *ingress* rule on catalog) is still in place. This proves the both-ends rule: under default-deny egress, the *source* needs an explicit egress allow *and* the destination needs an ingress allow. Drop either side and the connection fails (see §How it works under the hood, "Direction-scoped (both-ends)").
 
-   </details>
+    </details>
 
 6. **A namespace owner's NetworkPolicy allows a flow, and the flow is still dropped. Name two places to look.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   First, an Admin-tier ClusterNetworkPolicy with a Deny for that flow. List
-   them with `kubectl get clusternetworkpolicy`. Step 6b shows this: the
-   NetworkPolicy allowed the client, and the Admin Deny dropped it. Deleting
-   the CNP restored the flow, and the NetworkPolicy never changed. Second, the
-   other end of the connection. If the source is under a default-deny egress,
-   it needs its own egress allow (see "Direction-scoped (both-ends)" above).
-   The agent's log (6g) names the evaluator for the denies it logs, which
-   separates a CNP drop from the rest.
+    First, an Admin-tier ClusterNetworkPolicy with a Deny for that flow. List
+    them with `kubectl get clusternetworkpolicy`. Step 6b shows this: the
+    NetworkPolicy allowed the client, and the Admin Deny dropped it. Deleting
+    the CNP restored the flow, and the NetworkPolicy never changed. Second, the
+    other end of the connection. If the source is under a default-deny egress,
+    it needs its own egress allow (see "Direction-scoped (both-ends)" above).
+    The agent's log (6g) names the evaluator for the denies it logs, which
+    separates a CNP drop from the rest.
 
-   </details>
+    </details>
 
 7. **What is the difference between an Admin Pass and an Admin Accept?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A Pass (6c) skips the rest of the Admin tier and hands the decision to the
-   NetworkPolicy, which can still drop the flow. In 6c the NetworkPolicy
-   allowed nobody, and the Pass did not let the client through. An Accept (6e)
-   allows the flow and ends evaluation before the NetworkPolicy. On the lab
-   cluster, the Accept let a flow past a Baseline Deny but did not lift a
-   NetworkPolicy drop. kindnet, a second enforcer that knows nothing of the
-   API, probably made that drop, and the lab cannot show which enforcer did.
-   Deleting the NetworkPolicy let the same Accept through.
+    A Pass (6c) skips the rest of the Admin tier and hands the decision to the
+    NetworkPolicy, which can still drop the flow. In 6c the NetworkPolicy
+    allowed nobody, and the Pass did not let the client through. An Accept (6e)
+    allows the flow and ends evaluation before the NetworkPolicy. On the lab
+    cluster, the Accept let a flow past a Baseline Deny but did not lift a
+    NetworkPolicy drop. kindnet, a second enforcer that knows nothing of the
+    API, probably made that drop, and the lab cannot show which enforcer did.
+    Deleting the NetworkPolicy let the same Accept through.
 
-   </details>
+    </details>
 
 8. **Your cluster's CNI enforces NetworkPolicy, but a ClusterNetworkPolicy you wrote seems to do nothing. How do you find out whether it is enforced?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Like a NetworkPolicy (see "Enforcement is the CNI's job" above), the API
-   server only stores a ClusterNetworkPolicy, so the object can exist and do
-   nothing. Check that the CRD is served with the bundle and version that you
-   expect, with the jsonpath in the Quick Reference. Then check that the agent
-   runs and that its rollout finished. Last, test with a request that the CNP
-   should drop, from a labelled probe, as in 6b. The request should time out
-   with exit 28, and the agent's log should name the Admin or Baseline
-   evaluator. If the request that the Deny names still gets through, the CNP
-   is not being enforced.
+    Like a NetworkPolicy (see "Enforcement is the CNI's job" above), the API
+    server only stores a ClusterNetworkPolicy, so the object can exist and do
+    nothing. Check that the CRD is served with the bundle and version that you
+    expect, with the jsonpath in the Quick Reference. Then check that the agent
+    runs and that its rollout finished. Last, test with a request that the CNP
+    should drop, from a labelled probe, as in 6b. The request should time out
+    with exit 28, and the agent's log should name the Admin or Baseline
+    evaluator. If the request that the Deny names still gets through, the CNP
+    is not being enforced.
 
-   </details>
+    </details>
 
 ## Further reading
 

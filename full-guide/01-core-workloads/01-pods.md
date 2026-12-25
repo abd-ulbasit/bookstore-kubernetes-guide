@@ -1078,53 +1078,53 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is the Pod, not the container, the unit Kubernetes schedules and addresses? Give one concrete pattern that doesn't work if every container were independently scheduled.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Pods are the unit because two containers often need shared fate, locality, network namespace, and a volume: independent scheduling could land them on different nodes, start in arbitrary order, or fail to share `localhost`. A log sidecar that tails the app's `/var/log/app/*.log` via a shared `emptyDir` only works if both containers are co-scheduled on one node and share the volume mount, exactly what a Pod guarantees (see §Mental model and §Multi-container patterns).
+    Pods are the unit because two containers often need shared fate, locality, network namespace, and a volume: independent scheduling could land them on different nodes, start in arbitrary order, or fail to share `localhost`. A log sidecar that tails the app's `/var/log/app/*.log` via a shared `emptyDir` only works if both containers are co-scheduled on one node and share the volume mount, exactly what a Pod guarantees (see §Mental model and §Multi-container patterns).
 
-   </details>
+    </details>
 
 2. **What's the difference between adding a sidecar in `containers:` versus as an `initContainers` entry with `restartPolicy: Always`, and which two bugs does the native sidecar form fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Native sidecars (initContainer + `restartPolicy: Always`, on by default since 1.29, GA 1.33) start *before* and shut down *after* the app, and don't block Job completion. The legacy form starts in parallel (app may serve before the proxy is ready) and gets SIGTERM together with the app (the sidecar can die mid-drain). In Jobs, a never-exiting legacy sidecar prevents the Job from ever completing (see §Sidecars: legacy vs. native).
+    Native sidecars (initContainer + `restartPolicy: Always`, on by default since 1.29, GA 1.33) start *before* and shut down *after* the app, and don't block Job completion. The legacy form starts in parallel (app may serve before the proxy is ready) and gets SIGTERM together with the app (the sidecar can die mid-drain). In Jobs, a never-exiting legacy sidecar prevents the Job from ever completing (see §Sidecars: legacy vs. native).
 
-   </details>
+    </details>
 
 3. **You see a `catalog` Pod in `CrashLoopBackOff` and `kubectl get pod` shows the same IP across restarts. Why doesn't the IP change, and how does this connect to the pause container?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The pause container holds the Pod's network namespace and the CNI plugin runs only once per Pod, at sandbox creation. App containers join the sandbox's namespaces, so when an app container crashes and is restarted in place, the sandbox (and its IP) persists. The IP only changes when the *Pod itself* is recreated (different Pod, fresh sandbox). See §How it works under the hood.
+    The pause container holds the Pod's network namespace and the CNI plugin runs only once per Pod, at sandbox creation. App containers join the sandbox's namespaces, so when an app container crashes and is restarted in place, the sandbox (and its IP) persists. The IP only changes when the *Pod itself* is recreated (different Pod, fresh sandbox). See §How it works under the hood.
 
-   </details>
+    </details>
 
 4. **A teammate's distroless app Pod won't let them `kubectl exec -it … -- sh` to debug a misbehaving request. What's the right approach, and what RBAC/PSA caveat should they expect?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Use `kubectl debug -it <pod> --image=<digest-pinned image> --target=<container> --profile=restricted -- sh`. This injects an ephemeral container sharing the target's namespaces. They need RBAC for `pods/ephemeralcontainers`, and in a `restricted` namespace the default profile is refused by Pod Security admission because it does not set the fields `restricted` requires, so `--profile=restricted` is required (see step 5 of the hands-on and §Production notes).
+    Use `kubectl debug -it <pod> --image=<digest-pinned image> --target=<container> --profile=restricted -- sh`. This injects an ephemeral container sharing the target's namespaces. They need RBAC for `pods/ephemeralcontainers`, and in a `restricted` namespace the default profile is refused by Pod Security admission because it does not set the fields `restricted` requires, so `--profile=restricted` is required (see step 5 of the hands-on and §Production notes).
 
-   </details>
+    </details>
 
 5. **Hands-on extension: apply `02-catalog-pod-sidecar.yaml` into the `bookstore` namespace, then `kubectl exec catalog -c log-sidecar -- wget -qO- http://localhost:8080/healthz`. Why does this work without any Service, and what does it prove?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   You should see `{"status":"ok"}`. The sidecar reaches the app over `localhost` because both containers share one network namespace held by the pause sandbox: same IP, same port space. This proves the Pod's network-namespace sharing model directly: no Service, no DNS, no kube-proxy involved, just two processes that happen to see the same network stack (see §Shared-namespace structure and step 4 of the hands-on).
+    You should see `{"status":"ok"}`. The sidecar reaches the app over `localhost` because both containers share one network namespace held by the pause sandbox: same IP, same port space. This proves the Pod's network-namespace sharing model directly: no Service, no DNS, no kube-proxy involved, just two processes that happen to see the same network stack (see §Shared-namespace structure and step 4 of the hands-on).
 
-   </details>
+    </details>
 
 6. **A Pod passes `kubectl apply --dry-run=server` into a `restricted` namespace, yet stays in `CreateContainerConfigError`. It sets `runAsNonRoot: true` and no `runAsUser`, and its image declares no user. What is going on, and what is the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Admission only checks that `runAsNonRoot` is present. The kubelet enforces it when it creates the container: the image would run as UID 0, so the container never starts (`container has runAsNonRoot and image will run as root`). Set a numeric `runAsUser` (and `runAsGroup`) next to `runAsNonRoot`, using the UID the image is built for, or pick an image that declares a numeric non-root user (see §Run as a non-root user and step 6).
+    Admission only checks that `runAsNonRoot` is present. The kubelet enforces it when it creates the container: the image would run as UID 0, so the container never starts (`container has runAsNonRoot and image will run as root`). Set a numeric `runAsUser` (and `runAsGroup`) next to `runAsNonRoot`, using the UID the image is built for, or pick an image that declares a numeric non-root user (see §Run as a non-root user and step 6).
 
-   </details>
+    </details>
 
 7. **The `log-sidecar` is compromised. What can the attacker reach from it that they could not reach if it ran in a separate Pod, and which baseline fields still limit the damage?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Co-location adds three things: any port an app binds only to loopback, which no other Pod could reach, the Pod's IPC namespace, and the contents of the volumes the sidecar mounts, here `varlog`. It does not add reach to the app on `:8080`. The catalog listens on all interfaces, so a separate Pod could call it by Pod IP or through a Service until the default-deny NetworkPolicy of [02.06](../02-networking/06-network-policies.md). The Pod is the trust boundary (see §Threats and controls). The sidecar carries the same baseline as the app, so it still runs as 65532 with no capabilities, no privilege escalation, a read-only root and no ServiceAccount token, and it mounts only the volume it needs: `varlog`, not `tmp`. Give a helper container the same baseline, a minimal image and only the volumes it needs.
+    Co-location adds three things: any port an app binds only to loopback, which no other Pod could reach, the Pod's IPC namespace, and the contents of the volumes the sidecar mounts, here `varlog`. It does not add reach to the app on `:8080`. The catalog listens on all interfaces, so a separate Pod could call it by Pod IP or through a Service until the default-deny NetworkPolicy of [02.06](../02-networking/06-network-policies.md). The Pod is the trust boundary (see §Threats and controls). The sidecar carries the same baseline as the app, so it still runs as 65532 with no capabilities, no privilege escalation, a read-only root and no ServiceAccount token, and it mounts only the volume it needs: `varlog`, not `tmp`. Give a helper container the same baseline, a minimal image and only the volumes it needs.
 
-   </details>
+    </details>
 
 ## Further reading
 

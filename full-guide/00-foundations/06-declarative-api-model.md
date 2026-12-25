@@ -1654,86 +1654,86 @@ Declarative-model checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Explain why writing `status:` in your manifest is meaningless. Where does status come from, and how does the API enforce the split?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `status` is written by the owning controller/kubelet to record observed reality, not declared by you. Most resources expose status as a separate `/status` subresource with distinct RBAC, so a controller may update status without mutating spec and vice-versa; the divide is enforced at the API level, not by convention (see §How it works under the hood, spec/status enforcement).
+    `status` is written by the owning controller/kubelet to record observed reality, not declared by you. Most resources expose status as a separate `/status` subresource with distinct RBAC, so a controller may update status without mutating spec and vice-versa; the divide is enforced at the API level, not by convention (see §How it works under the hood, spec/status enforcement).
 
-   </details>
+    </details>
 
 2. **A teammate's Service has `selector: { app: catalog }` but no traffic reaches Pods labeled `app: Catalog` (note capitalization). Why does this silently fail, and what's the general lesson about late-bound coupling?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Labels are case-sensitive strings and selectors match by exact equality: `Catalog` ≠ `catalog`, so the selector finds zero Pods and the EndpointSlice is empty. There's no error because objects are loosely coupled by selector; the Service doesn't know the Pods exist. Almost every "Service hits no Pods" bug is a label/selector mismatch (see §Labels, selectors, and annotations: the glue).
+    Labels are case-sensitive strings and selectors match by exact equality: `Catalog` ≠ `catalog`, so the selector finds zero Pods and the EndpointSlice is empty. There's no error because objects are loosely coupled by selector; the Service doesn't know the Pods exist. Almost every "Service hits no Pods" bug is a label/selector mismatch (see §Labels, selectors, and annotations: the glue).
 
-   </details>
+    </details>
 
 3. **An HPA owns `spec.replicas` of a Deployment while you keep the rest of the manifest in Git and re-apply it. Why doesn't your `apply` overwrite the HPA's replica count, and what would change if you switched to Server-Side Apply?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Classic `apply` does a 3-way merge with the last-applied annotation, so it only changes fields *you* manage; the replica field set by the HPA is left alone because it isn't in your last-applied. Server-Side Apply makes this explicit via `managedFields`. The HPA's writes show up as the recorded manager of `spec.replicas`, and if your manifest then tried to set it you'd get a Conflict instead of silent overwrite. On v1.37.0 the recording showed the HPA's first write to a field nobody owned left no manager, and once the field had an owner the HPA's write was recorded as `kube-controller-manager Update (scale)`. So don't drop `replicas` from your file before the HPA has written it (it resets to 1), or use the docs' handover (see §`kubectl apply`: 3-way merge & server-side apply and §Server-side apply, run, who owns spec.replicas).
+    Classic `apply` does a 3-way merge with the last-applied annotation, so it only changes fields *you* manage; the replica field set by the HPA is left alone because it isn't in your last-applied. Server-Side Apply makes this explicit via `managedFields`. The HPA's writes show up as the recorded manager of `spec.replicas`, and if your manifest then tried to set it you'd get a Conflict instead of silent overwrite. On v1.37.0 the recording showed the HPA's first write to a field nobody owned left no manager, and once the field had an owner the HPA's write was recorded as `kube-controller-manager Update (scale)`. So don't drop `replicas` from your file before the HPA has written it (it resets to 1), or use the docs' handover (see §`kubectl apply`: 3-way merge & server-side apply and §Server-side apply, run, who owns spec.replicas).
 
-   </details>
+    </details>
 
 4. **You apply a manifest, then someone runs `kubectl edit` and changes a field. You re-apply your unchanged manifest. What happens to their edit, and why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   If their edit changed a field that's in your last-applied (managed by you), `apply`'s 3-way merge will revert it back to your manifest's value; the edit looks like drift from your declared state. If they added a field not in your last-applied (and not removed by you), `apply` leaves it alone. This is why ad-hoc `kubectl edit` on GitOps-managed objects causes drift bugs (see §Production notes, "never hand-edit live objects").
+    If their edit changed a field that's in your last-applied (managed by you), `apply`'s 3-way merge will revert it back to your manifest's value; the edit looks like drift from your declared state. If they added a field not in your last-applied (and not removed by you), `apply` leaves it alone. This is why ad-hoc `kubectl edit` on GitOps-managed objects causes drift bugs (see §Production notes, "never hand-edit live objects").
 
-   </details>
+    </details>
 
 5. **A teammate says, "I dry-run-validated the Pod, so it's safe to apply." The dry run was `--dry-run=client`, and the namespace enforces `restricted`. What did their check prove, what did it miss, and which command catches a privileged container?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The client-side check parsed the file and accepted it. It did not run admission, so it said nothing about Pod Security. The API server applies the `restricted` profile during admission, and `--dry-run=server -n <namespace>` runs that step. The hands-on section shows the same split: a `--privileged` Pod passes the client dry run and is denied by the server dry run in a restricted namespace (see §Hands-on with the Bookstore).
+    The client-side check parsed the file and accepted it. It did not run admission, so it said nothing about Pod Security. The API server applies the `restricted` profile during admission, and `--dry-run=server -n <namespace>` runs that step. The hands-on section shows the same split: a `--privileged` Pod passes the client dry run and is denied by the server dry run in a restricted namespace (see §Hands-on with the Bookstore).
 
-   </details>
+    </details>
 
 6. **Team B applies `minReadySeconds` with `--server-side` and gets a conflict
    with `kubectl`. What did the failed apply store, and what are the three
    ways out? Team B picks `--force-conflicts`: who owns the field
    afterwards?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The failed apply stored nothing, and the live value did not change. The
-   three ways out are to force (`--force-conflicts`), to drop the field from
-   team B's file, and to change team B's value to match the live one, which
-   makes both managers owners. A force changes the value and removes the field
-   from `kubectl`'s entry, so team B owns it alone, and the next apply of
-   `kubectl`'s file conflicts with team-b. Force only for an applier that owns
-   the field by design; for a field another team owns, talk to them first (see
-   §Server-side apply, run, two managers, one field).
+    The failed apply stored nothing, and the live value did not change. The
+    three ways out are to force (`--force-conflicts`), to drop the field from
+    team B's file, and to change team B's value to match the live one, which
+    makes both managers owners. A force changes the value and removes the field
+    from `kubectl`'s entry, so team B owns it alone, and the next apply of
+    `kubectl`'s file conflicts with team-b. Force only for an applier that owns
+    the field by design; for a field another team owns, talk to them first (see
+    §Server-side apply, run, two managers, one field).
 
-   </details>
+    </details>
 
 7. **A CRD declares a list with `x-kubernetes-list-type: atomic`. Team A
    applies one list to it, and then team B applies a different list to the
    same field. What happens, and what changes if the list is `map` with a
    key?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   One manager owns an atomic list, so team B's apply fails with a conflict
-   and stores nothing. Forced, team B replaces the whole list, and team A's
-   entries go with it. With `map` and a key, each manager owns the entries it
-   wrote and the two lists merge, as the Widget CRD in the lab shows. The docs
-   say a CRD with no list-type markers merges every list as atomic. The lab
-   did not run that case (see §Server-side apply, run, list types and merge
-   keys).
+    One manager owns an atomic list, so team B's apply fails with a conflict
+    and stores nothing. Forced, team B replaces the whole list, and team A's
+    entries go with it. With `map` and a key, each manager owns the entries it
+    wrote and the two lists merge, as the Widget CRD in the lab shows. The docs
+    say a CRD with no list-type markers merges every list as atomic. The lab
+    did not run that case (see §Server-side apply, run, list types and merge
+    keys).
 
-   </details>
+    </details>
 
 8. **You delete `replicas` from a Deployment's file before an HPA owns the
    field, then apply. What value does the Deployment get, and what does the
    docs' handover do about it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The field resets to its default, 1, because no manager owns it any more. In
-   the recording it went from 2 to 1. The docs' handover is a
-   `handover-to-hpa` manager that applies only `replicas` first. A conflict
-   with the HPA controller then means it is safe to drop the line from the
-   main file. The lab did not run that procedure; it ran both ends, the reset
-   and the conflict (see §Server-side apply, run, who owns spec.replicas).
+    The field resets to its default, 1, because no manager owns it any more. In
+    the recording it went from 2 to 1. The docs' handover is a
+    `handover-to-hpa` manager that applies only `replicas` first. A conflict
+    with the HPA controller then means it is safe to drop the line from the
+    main file. The lab did not run that procedure; it ran both ends, the reset
+    and the conflict (see §Server-side apply, run, who owns spec.replicas).
 
-   </details>
+    </details>
 
 ## Further reading
 

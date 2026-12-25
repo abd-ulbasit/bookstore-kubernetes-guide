@@ -1989,82 +1989,82 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why must a reconcile loop be idempotent and level-triggered rather than edge-triggered?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The reconciler may be invoked multiple times for the same object (re-queue on error, periodic resync, restart) and may miss intermediate events (the controller was down, the watch dropped). Level-triggered means each Reconcile call looks at the current observed state and the desired state and converges; it does not depend on knowing *what changed*. Idempotent means re-running Reconcile with the same input produces the same effect (no duplicates, no extra resource creation, no flapping). Edge-triggered + non-idempotent loops produce ghost resources, race conditions, and incidents that vanish on restart.
+    The reconciler may be invoked multiple times for the same object (re-queue on error, periodic resync, restart) and may miss intermediate events (the controller was down, the watch dropped). Level-triggered means each Reconcile call looks at the current observed state and the desired state and converges; it does not depend on knowing *what changed*. Idempotent means re-running Reconcile with the same input produces the same effect (no duplicates, no extra resource creation, no flapping). Edge-triggered + non-idempotent loops produce ghost resources, race conditions, and incidents that vanish on restart.
 
-   </details>
+    </details>
 
 2. **You delete a `BookstoreTenant` and the namespace stays around. What probably happened, and how do finalizers fix it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The namespace probably has no owner reference the garbage collector can follow. If the controller never set one, nothing cascades. If the `BookstoreTenant` CRD is *namespaced*, the controller cannot set a valid one: a namespaced owner cannot own a cluster-scoped Namespace, so the reference is rejected or ignored. The fix is a **cluster-scoped** `BookstoreTenant` whose controller calls `SetControllerReference` on the Namespace; when the tenant is deleted, the garbage collector then cascade-deletes the namespace and everything in it. Finalizers cover what the GC cannot reach: if your controller created external state (an S3 bucket, a cloud DNS record, a database), you need a *finalizer*. The finalizer is a string on the object's `metadata.finalizers`; the API marks the object `DeletionTimestamp` and blocks actual deletion until your controller has cleaned up the external state and removed its finalizer string. Without finalizers, the K8s GC deletes the resource but the external state leaks.
+    The namespace probably has no owner reference the garbage collector can follow. If the controller never set one, nothing cascades. If the `BookstoreTenant` CRD is *namespaced*, the controller cannot set a valid one: a namespaced owner cannot own a cluster-scoped Namespace, so the reference is rejected or ignored. The fix is a **cluster-scoped** `BookstoreTenant` whose controller calls `SetControllerReference` on the Namespace; when the tenant is deleted, the garbage collector then cascade-deletes the namespace and everything in it. Finalizers cover what the GC cannot reach: if your controller created external state (an S3 bucket, a cloud DNS record, a database), you need a *finalizer*. The finalizer is a string on the object's `metadata.finalizers`; the API marks the object `DeletionTimestamp` and blocks actual deletion until your controller has cleaned up the external state and removed its finalizer string. Without finalizers, the K8s GC deletes the resource but the external state leaks.
 
-   </details>
+    </details>
 
 3. **You added a new field `spec.replicas` to `v1beta1`. Existing `v1alpha1` objects in etcd don't have it. What conversion behavior do you need to guarantee, and what breaks if you don't?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The conversion webhook (or `apiextensions.x-kubernetes.io/conversion` strategy) must produce a `v1beta1` object with a sensible default (e.g. `replicas: 1`) when reading a `v1alpha1` object. Conversely, when reading a `v1beta1` object back through the `v1alpha1` API, the new field is dropped; and on next write through `v1alpha1`, you must not zero-out the field. The hub/spoke model with one *storage* version + N served versions and bidirectional conversion is the canonical pattern. If you skip this and bump the storage version directly, old controllers that still GET `v1alpha1` will silently corrupt state.
+    The conversion webhook (or `apiextensions.x-kubernetes.io/conversion` strategy) must produce a `v1beta1` object with a sensible default (e.g. `replicas: 1`) when reading a `v1alpha1` object. Conversely, when reading a `v1beta1` object back through the `v1alpha1` API, the new field is dropped; and on next write through `v1alpha1`, you must not zero-out the field. The hub/spoke model with one *storage* version + N served versions and bidirectional conversion is the canonical pattern. If you skip this and bump the storage version directly, old controllers that still GET `v1alpha1` will silently corrupt state.
 
-   </details>
+    </details>
 
 4. **Your operator's reconciler hot-loops: `apiserver_request_total{verb="UPDATE",resource="bookstoretenants"}` shows 200/sec. What three things do you check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Are you writing back to the same object you're watching? Every Update triggers a new event which retriggers Reconcile; you need to compare desired vs current and only write if different. (2) Is `observedGeneration` being set correctly so you can detect "I already reconciled generation N"? (3) Is the rate-limited workqueue actually rate-limiting, or are you returning `RequeueAfter` with a tiny delay on every pass? `RequeueAfter` resets the backoff, and a returned error keeps it ([controller.go](https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.2/pkg/internal/controller/controller.go)). `Result.Requeue` is deprecated in controller-runtime v0.25.2 ("Use `RequeueAfter` instead", [reconcile.Result](https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/reconcile#Result)), so do not reach for it. Fix: idempotent CreateOrUpdate with diff-and-patch, `observedGeneration == generation` guard, and never requeue without backoff. Also worth ensuring this hot loop hasn't tripped APF: see [ch.03](03-api-priority-and-fairness.md).
+    (1) Are you writing back to the same object you're watching? Every Update triggers a new event which retriggers Reconcile; you need to compare desired vs current and only write if different. (2) Is `observedGeneration` being set correctly so you can detect "I already reconciled generation N"? (3) Is the rate-limited workqueue actually rate-limiting, or are you returning `RequeueAfter` with a tiny delay on every pass? `RequeueAfter` resets the backoff, and a returned error keeps it ([controller.go](https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.2/pkg/internal/controller/controller.go)). `Result.Requeue` is deprecated in controller-runtime v0.25.2 ("Use `RequeueAfter` instead", [reconcile.Result](https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/reconcile#Result)), so do not reach for it. Fix: idempotent CreateOrUpdate with diff-and-patch, `observedGeneration == generation` guard, and never requeue without backoff. Also worth ensuring this hot loop hasn't tripped APF: see [ch.03](03-api-priority-and-fairness.md).
 
-   </details>
+    </details>
 
 5. **Hands-on: write a minimal `BookstoreTenant` CRD + controller that creates a Namespace named `tenant-<spec.name>`. Apply two `BookstoreTenant` CRs simultaneously. Now delete one. What guarantees do owner references give you?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   With a **cluster-scoped** CRD, the Namespace's `ownerReferences` points at the BookstoreTenant CR. When the CR is deleted, the K8s garbage collector cascades the deletion to the Namespace, and from there to everything in the namespace (RoleBindings, Deployments, Services). If `ownerReferences` was missing, the Namespace becomes an orphan that must be deleted by name. Owner references give you cascade-delete for free *within the cluster*. External state still needs finalizers.
+    With a **cluster-scoped** CRD, the Namespace's `ownerReferences` points at the BookstoreTenant CR. When the CR is deleted, the K8s garbage collector cascades the deletion to the Namespace, and from there to everything in the namespace (RoleBindings, Deployments, Services). If `ownerReferences` was missing, the Namespace becomes an orphan that must be deleted by name. Owner references give you cascade-delete for free *within the cluster*. External state still needs finalizers.
 
-   </details>
+    </details>
 
 6. **A teammate changes one marker to `verbs=*` so the operator "never fails
    with forbidden". What does the generated ClusterRole now grant, and which
    verbs does the reconcile path need?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The ClusterRole grants every verb on the resources in that marker. If the
-   marker names `namespaces`, the operator can now delete any Namespace in the
-   cluster, and the operator never needs to delete one, because the garbage
-   collector does that with its own rights. The reconcile path needs `get`,
-   `list` and `watch` (the cache), `create` and `update` on the children, and
-   `update` on the status and finalizers subresources. A forbidden error is
-   the RBAC working: it names the missing verb, and the fix is that verb, not a
-   wildcard. Check the grant with
-   `kubectl auth can-i ... --as=system:serviceaccount:<ns>:<sa>` and read
-   `config/rbac/role.yaml` after each marker change.
+    The ClusterRole grants every verb on the resources in that marker. If the
+    marker names `namespaces`, the operator can now delete any Namespace in the
+    cluster, and the operator never needs to delete one, because the garbage
+    collector does that with its own rights. The reconcile path needs `get`,
+    `list` and `watch` (the cache), `create` and `update` on the children, and
+    `update` on the status and finalizers subresources. A forbidden error is
+    the RBAC working: it names the missing verb, and the fix is that verb, not a
+    wildcard. Check the grant with
+    `kubectl auth can-i ... --as=system:serviceaccount:<ns>:<sa>` and read
+    `config/rbac/role.yaml` after each marker change.
 
-   </details>
+    </details>
 
 7. **Your table test fails on a row whose two errors print the same text. Why,
    and what do you change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `errors.New` makes a new value on every call, and `errors.Is` compares
-   values, so two errors with the same text are not `Is` each other. The test
-   output prints the same text twice and nothing shows the difference. Step 0c
-   shows the failure. Compare with a sentinel value, or match a type with
-   `errors.AsType`, and never compare the text.
+    `errors.New` makes a new value on every call, and `errors.Is` compares
+    values, so two errors with the same text are not `Is` each other. The test
+    output prints the same text twice and nothing shows the difference. Step 0c
+    shows the failure. Compare with a sentinel value, or match a type with
+    `errors.AsType`, and never compare the text.
 
-   </details>
+    </details>
 
 8. **A worker loop `for { select { case <-ticker.C: ... } }` never stops when
    the manager shuts down. What is missing, and how would you test it without
    waiting?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It has no `case <-ctx.Done():`, so nothing tells the loop to return. Add
-   that case and return `ctx.Err()`, and call `defer ticker.Stop()`. To test
-   it, run the loop inside `synctest.Test`. The fake clock covers the wait,
-   and `synctest.Wait` blocks until the goroutines are blocked, so the test
-   can cancel at the right moment. Step 0d shows the pattern.
+    It has no `case <-ctx.Done():`, so nothing tells the loop to return. Add
+    that case and return `ctx.Err()`, and call `defer ticker.Stop()`. To test
+    it, run the loop inside `synctest.Test`. The fake clock covers the wait,
+    and `synctest.Wait` blocks until the goroutines are blocked, so the test
+    can cancel at the right moment. Step 0d shows the pattern.
 
-   </details>
+    </details>
 
 ## Further reading
 

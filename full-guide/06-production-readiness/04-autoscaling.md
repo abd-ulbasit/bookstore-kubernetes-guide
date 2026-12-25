@@ -2417,112 +2417,112 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Catalog is running 4 replicas, CPU utilization averages 80% across them. The HPA target is 70%. Without doing any math, will it scale up or down, and to what? Now do the math.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Scale **up**. `desired = ceil(4 × 80/70) = ceil(4.57) = 5`. The 10% tolerance check: is `|80/70 - 1| = 0.143` > 0.10? Yes; scaling proceeds. Memorising `ceil(currentReplicas × currentMetric / targetMetric)` lets you predict every HPA decision; HPA describe events that don't match this formula mean a different metric (multi-metric → max wins) or stabilization is suppressing the change.
+    Scale **up**. `desired = ceil(4 × 80/70) = ceil(4.57) = 5`. The 10% tolerance check: is `|80/70 - 1| = 0.143` > 0.10? Yes; scaling proceeds. Memorising `ceil(currentReplicas × currentMetric / targetMetric)` lets you predict every HPA decision; HPA describe events that don't match this formula mean a different metric (multi-metric → max wins) or stabilization is suppressing the change.
 
-   </details>
+    </details>
 
 2. **An engineer adds VPA in `Auto` mode and HPA on CPU to the same Deployment. A week later replica counts oscillate wildly and pods are constantly evicted. What's happening?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The HPA-VPA conflict on the **same** resource metric (CPU): VPA right-sizes the requests, which moves the HPA's *target* utilization, which changes the HPA's desired replicas, which changes per-replica load, which changes VPA's recommendation. They fight. Solution: either run VPA in **`Off` (recommender)** mode and let humans approve resizes, *or* HPA on a *different* metric (RPS, queue depth) so VPA owns CPU sizing and HPA owns scale-out. See §Mental model / VPA-conflict.
+    The HPA-VPA conflict on the **same** resource metric (CPU): VPA right-sizes the requests, which moves the HPA's *target* utilization, which changes the HPA's desired replicas, which changes per-replica load, which changes VPA's recommendation. They fight. Solution: either run VPA in **`Off` (recommender)** mode and let humans approve resizes, *or* HPA on a *different* metric (RPS, queue depth) so VPA owns CPU sizing and HPA owns scale-out. See §Mental model / VPA-conflict.
 
-   </details>
+    </details>
 
 3. **Payments-worker reads from a RabbitMQ queue. At 3am the queue is empty. Why is HPA on CPU the wrong scaler, and what does KEDA do differently?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   An idle consumer at 3am uses ~0 CPU regardless of queue depth: HPA on CPU sees "low utilization" and could scale all the way down to `minReplicas: 1`, but cannot scale **to zero**, because CPU is only measured on running Pods. (The `HPAScaleToZero` feature gate is Beta and on by default since 1.37, so an HPA on an Object or External metric may set `minReplicas: 0`, and step 7 runs the Object form. The metric must be readable with no Pods, so you would still need an adapter or KEDA's metrics server to feed it the queue depth: an adapter serves the custom metrics API for Object metrics, and KEDA's metrics server serves the External group.) KEDA exposes the queue depth as an external metric *and* manages the HPA, including the scale-from-zero / scale-to-zero transitions (which an HPA on CPU cannot do). KEDA is the right tool for queue/event-driven work; HPA on CPU is the wrong scaler for the wrong signal.
+    An idle consumer at 3am uses ~0 CPU regardless of queue depth: HPA on CPU sees "low utilization" and could scale all the way down to `minReplicas: 1`, but cannot scale **to zero**, because CPU is only measured on running Pods. (The `HPAScaleToZero` feature gate is Beta and on by default since 1.37, so an HPA on an Object or External metric may set `minReplicas: 0`, and step 7 runs the Object form. The metric must be readable with no Pods, so you would still need an adapter or KEDA's metrics server to feed it the queue depth: an adapter serves the custom metrics API for Object metrics, and KEDA's metrics server serves the External group.) KEDA exposes the queue depth as an external metric *and* manages the HPA, including the scale-from-zero / scale-to-zero transitions (which an HPA on CPU cannot do). KEDA is the right tool for queue/event-driven work; HPA on CPU is the wrong scaler for the wrong signal.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: make KEDA scale to zero. Apply a `ScaledObject` with `minReplicaCount: 0` for payments-worker on RabbitMQ. Drain the queue. Watch `kubectl get deploy payments-worker -w`. Now publish one message. Time how long it takes for the first replica to be Ready.**
-   <details><summary>What you should see (expected, not measured in the lab run)</summary>
+    <details><summary>What you should see (expected, not measured in the lab run)</summary>
 
-   After ~30s of idle, replicas drop to 0: KEDA scales the Deployment to zero via the managed HPA. On the new message, KEDA detects the queue depth, scales to 1, and you watch a Pod transition Pending → ContainerCreating → Running → Ready, typically 10-30s. That delay is the **cold-start cost** of scale-to-zero; size your `pollingInterval` (default 30s) and `cooldownPeriod` against your SLO. For latency-sensitive paths, `minReplicaCount: 1` is the right trade.
+    After ~30s of idle, replicas drop to 0: KEDA scales the Deployment to zero via the managed HPA. On the new message, KEDA detects the queue depth, scales to 1, and you watch a Pod transition Pending → ContainerCreating → Running → Ready, typically 10-30s. That delay is the **cold-start cost** of scale-to-zero; size your `pollingInterval` (default 30s) and `cooldownPeriod` against your SLO. For latency-sensitive paths, `minReplicaCount: 1` is the right trade.
 
-   Step 6 measured the Prometheus trigger's scale to zero instead. The lab used
-   a 20-second cooldown and a 5-second polling interval, and its fallback held
-   4 replicas when the query failed. The RabbitMQ trigger above was not
-   measured.
+    Step 6 measured the Prometheus trigger's scale to zero instead. The lab used
+    a 20-second cooldown and a 5-second polling interval, and its fallback held
+    4 replicas when the query failed. The RabbitMQ trigger above was not
+    measured.
 
-   </details>
+    </details>
 
 5. **HPA at maxReplicas=50, but the cluster only has nodes for 30 catalog pods. What happens when traffic spikes, and what other component must be in play?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   HPA scales the *replica count* up to 50, but the scheduler can only place 30; the other 20 stay `Pending` with `FailedScheduling: 0/X nodes available`. That's where the **node autoscaler** (Cluster Autoscaler or Karpenter) comes in: it watches Pending Pods and provisions more nodes. HPA scales Pods; Karpenter/CA scales nodes; you need both. Without a node autoscaler the HPA's `maxReplicas` is whatever the cluster's current capacity allows, and the cluster never grows on its own.
+    HPA scales the *replica count* up to 50, but the scheduler can only place 30; the other 20 stay `Pending` with `FailedScheduling: 0/X nodes available`. That's where the **node autoscaler** (Cluster Autoscaler or Karpenter) comes in: it watches Pending Pods and provisions more nodes. HPA scales Pods; Karpenter/CA scales nodes; you need both. Without a node autoscaler the HPA's `maxReplicas` is whatever the cluster's current capacity allows, and the cluster never grows on its own.
 
-   </details>
+    </details>
 
 6. **A compromised workload can update catalog's Deployment scale but cannot
    patch HorizontalPodAutoscalers. Why does that split matter for the bill?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The HPA holds `maxReplicas`, the ceiling. An attacker who can patch the HPA
-   can raise that ceiling and let the bill follow the attack. Writing the scale
-   subresource only sets the count until the HPA controller's next sync
-   overwrites it, so the ceiling is the control that matters. The lab run
-   checked the workload ServiceAccounts: each one got `no` for patching HPAs,
-   and `orders-sa` got `no` for updating a Deployment's scale (see step 2).
-   Keep both rights away from workloads, and let only the team that owns the
-   scaling write autoscaling objects.
+    The HPA holds `maxReplicas`, the ceiling. An attacker who can patch the HPA
+    can raise that ceiling and let the bill follow the attack. Writing the scale
+    subresource only sets the count until the HPA controller's next sync
+    overwrites it, so the ceiling is the control that matters. The lab run
+    checked the workload ServiceAccounts: each one got `no` for patching HPAs,
+    and `orders-sa` got `no` for updating a Deployment's scale (see step 2).
+    Keep both rights away from workloads, and let only the team that owns the
+    scaling write autoscaling objects.
 
-   </details>
+    </details>
 
 7. **On a kind cluster `kubectl top` answers `Metrics API not available`, and
    the metrics-server log says a kubelet certificate "doesn't contain any IP
    SANs". A colleague adds `--kubelet-insecure-tls`. What does the flag
    change, and what do you do instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The flag stops metrics-server from verifying the certificate of any
-   kubelet it scrapes. The CPU numbers the HPA divides by then come from
-   whatever answers at a node's address, and those numbers set the replica
-   count and the bill. It is a flag for a throwaway lab. Instead, set
-   `serverTLSBootstrap: true` in the kubelet configuration, check each
-   pending `kubernetes.io/kubelet-serving` request (requestor is the node,
-   names and addresses are the node's own) and approve it, then confirm that
-   the container arguments hold no insecure flag. Step 0 shows each command
-   and the `0` from the final `grep -c insecure`.
+    The flag stops metrics-server from verifying the certificate of any
+    kubelet it scrapes. The CPU numbers the HPA divides by then come from
+    whatever answers at a node's address, and those numbers set the replica
+    count and the bill. It is a flag for a throwaway lab. Instead, set
+    `serverTLSBootstrap: true` in the kubelet configuration, check each
+    pending `kubernetes.io/kubelet-serving` request (requestor is the node,
+    names and addresses are the node's own) and approve it, then confirm that
+    the container arguments hold no insecure flag. Step 0 shows each command
+    and the `0` from the final `grep -c insecure`.
 
-   </details>
+    </details>
 
 8. **An HPA shows `TARGETS` as `<unknown>/10` and its conditions read
    `ScalingActive False FailedGetPodsMetric`. What is missing, and how do you
    confirm the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Pods metric names `custom.metrics.k8s.io`, and nothing serves that
-   group. The message says so: "no custom metrics API (custom.metrics.k8s.io)
-   registered". Install an adapter that serves the series, with a rule and a
-   relist interval (step 5). Confirm with `kubectl get apiservice
-   v1beta1.custom.metrics.k8s.io` showing `Available True`, then check that
-   TARGETS shows a number for the Pods metric and `ScalingActive` reads
-   `True` with `ValidMetricFound`. Read TARGETS first: `ScalingActive` is
-   False when every metric is unreadable, or when some are unreadable and
-   the readable ones suggest a scale-down, so a busy HPA can report True
-   while the Pods metric is still `<unknown>`. The
-   HPA manifest did not need to change. A security question comes with it:
-   the adapter is cluster-wide API surface, so pin its chart and image and
-   limit ingress to it.
+    The Pods metric names `custom.metrics.k8s.io`, and nothing serves that
+    group. The message says so: "no custom metrics API (custom.metrics.k8s.io)
+    registered". Install an adapter that serves the series, with a rule and a
+    relist interval (step 5). Confirm with `kubectl get apiservice
+    v1beta1.custom.metrics.k8s.io` showing `Available True`, then check that
+    TARGETS shows a number for the Pods metric and `ScalingActive` reads
+    `True` with `ValidMetricFound`. Read TARGETS first: `ScalingActive` is
+    False when every metric is unreadable, or when some are unreadable and
+    the readable ones suggest a scale-down, so a busy HPA can report True
+    while the Pods metric is still `<unknown>`. The
+    HPA manifest did not need to change. A security question comes with it:
+    the adapter is cluster-wide API surface, so pin its chart and image and
+    limit ingress to it.
 
-   </details>
+    </details>
 
 9. **The queue exporter dies, and the consumer scales to zero with no error.
    Why, and what changes stop it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `or vector(0)` turns an absent series into a value of 0. KEDA reads 0
-   jobs, which is under the activation threshold of 5, so the Deployment goes
-   to zero and nothing errors (step 6, the first outage). Remove `or
-   vector(0)` and set `ignoreNullValues: false`, so that an empty result
-   becomes an error. Keep `fallback` so that after three failures the count
-   holds at 4 (step 6, the second outage). Add an alert on `up` for the
-   exporter, so a dead exporter is seen directly.
+    `or vector(0)` turns an absent series into a value of 0. KEDA reads 0
+    jobs, which is under the activation threshold of 5, so the Deployment goes
+    to zero and nothing errors (step 6, the first outage). Remove `or
+    vector(0)` and set `ignoreNullValues: false`, so that an empty result
+    becomes an error. Keep `fallback` so that after three failures the count
+    holds at 4 (step 6, the second outage). Add an alert on `up` for the
+    exporter, so a dead exporter is seen directly.
 
-   </details>
+    </details>
 
 10. **The HPA has 2 replicas and 24 jobs, a target of 10 per Pod, and
     `scaleUp.tolerance` is 0.3. Does it scale? What if the tolerance is the

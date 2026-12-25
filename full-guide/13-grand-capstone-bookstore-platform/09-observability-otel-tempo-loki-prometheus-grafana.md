@@ -2285,98 +2285,98 @@ Checklist (the observability story closed when all nine are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why are traces / logs / metrics "three pillars," and why does correlating them at incident time matter?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Each pillar answers a different question: **metrics** = "is something wrong?" (aggregate trends, SLOs, alerts); **traces** = "where is something wrong?" (per-request path through services, latency breakdown); **logs** = "what exactly went wrong?" (the error message, the stack trace, the variable values). One alone is incomplete. A 5xx spike alert (metric) tells you something broke; the trace shows you it's the catalog→postgres call adding 5s; the logs show `pq: too many connections`. Correlation requires shared identifiers: `trace_id` on every log line, `tenant_id` on every metric series, `request_id` propagated as an HTTP header. Without correlation IDs, you debug by guessing.
+    Each pillar answers a different question: **metrics** = "is something wrong?" (aggregate trends, SLOs, alerts); **traces** = "where is something wrong?" (per-request path through services, latency breakdown); **logs** = "what exactly went wrong?" (the error message, the stack trace, the variable values). One alone is incomplete. A 5xx spike alert (metric) tells you something broke; the trace shows you it's the catalog→postgres call adding 5s; the logs show `pq: too many connections`. Correlation requires shared identifiers: `trace_id` on every log line, `tenant_id` on every metric series, `request_id` propagated as an HTTP header. Without correlation IDs, you debug by guessing.
 
-   </details>
+    </details>
 
 2. **Your Alertmanager is paging the wrong on-call (us-east on-call gets EU alerts at 3am). What's the routing fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Routing tree in `alertmanager.yml`: top-level `route.routes` matches on labels and forwards to receivers. Add `match: {region: us-east-1}` → receiver `pd-us-east`; `match: {region: eu-west-1}` → receiver `pd-eu`. The alert's `region` label comes from the originating Prometheus instance (scrape config sets `external_labels.region`). Without these labels, all alerts merge into one route. Test the routing with `amtool config routes test` against a sample alert payload. The pattern: every alert carries the dimensions that map to the right human (region, tenant, severity, team).
+    Routing tree in `alertmanager.yml`: top-level `route.routes` matches on labels and forwards to receivers. Add `match: {region: us-east-1}` → receiver `pd-us-east`; `match: {region: eu-west-1}` → receiver `pd-eu`. The alert's `region` label comes from the originating Prometheus instance (scrape config sets `external_labels.region`). Without these labels, all alerts merge into one route. Test the routing with `amtool config routes test` against a sample alert payload. The pattern: every alert carries the dimensions that map to the right human (region, tenant, severity, team).
 
-   </details>
+    </details>
 
 3. **You enable tail sampling on the OTel collector at 1% rate. Then a customer reports "checkout was slow at 14:32", but no trace exists. What went wrong, and what's the right tail-sampling policy?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   1% probabilistic sampling means 99% of traces are dropped at the collector, including the slow checkout. The right tail-sampling policy is *not* probabilistic: keep 100% of traces with errors (`status_code=Error`), 100% of slow traces (duration > 1s), and a small sample (~1%) of normal traces for baseline analysis. Configure this in the OTel collector's `tail_sampling` processor with multiple `policies`. The trace volume stays bounded because errors and slows are rare; the diagnostic value stays full because the *interesting* traces are kept. Probabilistic sampling discards exactly the traces you want.
-   Run the policy on the gateway tier (see Q9), because a per-node agent
-   sees only part of each trace.
+    1% probabilistic sampling means 99% of traces are dropped at the collector, including the slow checkout. The right tail-sampling policy is *not* probabilistic: keep 100% of traces with errors (`status_code=Error`), 100% of slow traces (duration > 1s), and a small sample (~1%) of normal traces for baseline analysis. Configure this in the OTel collector's `tail_sampling` processor with multiple `policies`. The trace volume stays bounded because errors and slows are rare; the diagnostic value stays full because the *interesting* traces are kept. Probabilistic sampling discards exactly the traces you want.
+    Run the policy on the gateway tier (see Q9), because a per-node agent
+    sees only part of each trace.
 
-   </details>
+    </details>
 
 4. **An on-call engineer wants to know "what is tenant acme-books p99 latency right now?" What panel design and label model gives them that in one click?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Grafana dashboard with a `tenant` variable (dropdown sourced from `label_values(http_requests_total, tenant)`). Every panel's PromQL has `{tenant="$tenant"}` interpolation. Backing metrics must include `tenant` as a label: the OTel collector adds it via attribute → label mapping, sourced from the JWT subject or X-Tenant header. The on-call picks `acme-books`, every panel filters, p99 latency, error rate, RPS all show for that tenant. Without per-tenant labels, you can't answer per-tenant questions; and label-cardinality discipline matters (1000 tenants × 100 metrics × 10 other dimensions = unbounded series; use recording rules + tenant-scoped Prometheus tenants like Mimir for the highest scale).
+    Grafana dashboard with a `tenant` variable (dropdown sourced from `label_values(http_requests_total, tenant)`). Every panel's PromQL has `{tenant="$tenant"}` interpolation. Backing metrics must include `tenant` as a label: the OTel collector adds it via attribute → label mapping, sourced from the JWT subject or X-Tenant header. The on-call picks `acme-books`, every panel filters, p99 latency, error rate, RPS all show for that tenant. Without per-tenant labels, you can't answer per-tenant questions; and label-cardinality discipline matters (1000 tenants × 100 metrics × 10 other dimensions = unbounded series; use recording rules + tenant-scoped Prometheus tenants like Mimir for the highest scale).
 
-   </details>
+    </details>
 
 5. **Hands-on: instrument the `catalog` service with OTel, send a request, and trace it through to Postgres. What context propagation must work for the trace to be connected end-to-end?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The OTel SDK injects `traceparent: 00-<trace-id>-<span-id>-01` into outbound HTTP headers and into the SQL session as a comment (`/* traceparent='...' */`). The downstream service's middleware extracts the header and starts its span as a child of the incoming context. Postgres logs the comment via `log_statement = 'all'` so query traces tie back. If propagation breaks at any hop (a middleware that strips headers, a `database/sql` driver that doesn't forward context), the trace fragments into orphans. Walk the chain with a single test request and verify each service produces a span with the same trace ID. The propagation is the foundation; the visualization is the payoff.
+    The OTel SDK injects `traceparent: 00-<trace-id>-<span-id>-01` into outbound HTTP headers and into the SQL session as a comment (`/* traceparent='...' */`). The downstream service's middleware extracts the header and starts its span as a child of the incoming context. Postgres logs the comment via `log_statement = 'all'` so query traces tie back. If propagation breaks at any hop (a middleware that strips headers, a `database/sql` driver that doesn't forward context), the trace fragments into orphans. Walk the chain with a single test request and verify each service produces a span with the same trace ID. The propagation is the foundation; the visualization is the payoff.
 
-   </details>
+    </details>
 
 6. **Why is node-exporter off in this stack, and where does the Grafana
    admin password come from?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Chart 62.7.0 renders node-exporter with `hostNetwork` and `hostPID`.
-   Pod Security `restricted` forbids both, so the feature is off rather
-   than given a privileged namespace. ch.13.10 reads two of its series,
-   and that chapter says what is missing while it is off. The chart's default Grafana password is
-   `prom-operator`. The install sets `grafana.admin.existingSecret`, so
-   the password comes from the `grafana-admin` Secret that External Secrets
-   fills from the vault. The chart values carry no password.
+    Chart 62.7.0 renders node-exporter with `hostNetwork` and `hostPID`.
+    Pod Security `restricted` forbids both, so the feature is off rather
+    than given a privileged namespace. ch.13.10 reads two of its series,
+    and that chapter says what is missing while it is off. The chart's default Grafana password is
+    `prom-operator`. The install sets `grafana.admin.existingSecret`, so
+    the password comes from the `grafana-admin` Secret that External Secrets
+    fills from the vault. The chart values carry no password.
 
-   </details>
+    </details>
 
 7. **Two Prometheus replicas write to VictoriaMetrics with
    `-dedup.minScrapeInterval=15s` and `replica` as an external label. Why
    does the receiver count the pair twice, and what fixes it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The receiver deduplicates only series with identical labels. A `replica`
-   label that differs per Pod makes two series, and each one keeps its own
-   four samples a minute. The fix is a `labeldrop` rule for `replica` in
-   `write_relabel_configs` on each replica, so both send the same labels.
-   The lab did this in 8e, then deleted the old series. The alternative is
-   `-relabelConfig` on the receiver, which the lab did not run. Thanos and
-   Mimir take the opposite approach: they use the replica label as the key
-   that picks one sample.
+    The receiver deduplicates only series with identical labels. A `replica`
+    label that differs per Pod makes two series, and each one keeps its own
+    four samples a minute. The fix is a `labeldrop` rule for `replica` in
+    `write_relabel_configs` on each replica, so both send the same labels.
+    The lab did this in 8e, then deleted the old series. The alternative is
+    `-relabelConfig` on the receiver, which the lab did not run. Thanos and
+    Mimir take the opposite approach: they use the replica label as the key
+    that picks one sample.
 
-   </details>
+    </details>
 
 8. **The receiver is down for two minutes. Which remote write metrics rise,
    which one stays at zero, and which alert fires?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `samples_retried_total`, `enqueue_retries_total` and `samples_pending`
-   rise, and so does the lag between the highest timestamp that came in and
-   the highest one sent. `samples_failed_total` stays at zero, because the
-   errors are recoverable. No alert fires within two minutes.
-   `PrometheusRemoteWriteBehind` fires only after the lag stays above 120 s
-   for 15 minutes, and `PrometheusRemoteStorageFailures` would stay silent
-   throughout. The WAL keeps the data for the outage, up to the 2 hour limit
-   the Prometheus docs describe. The lab ran 90 seconds, not 2 hours.
+    `samples_retried_total`, `enqueue_retries_total` and `samples_pending`
+    rise, and so does the lag between the highest timestamp that came in and
+    the highest one sent. `samples_failed_total` stays at zero, because the
+    errors are recoverable. No alert fires within two minutes.
+    `PrometheusRemoteWriteBehind` fires only after the lag stays above 120 s
+    for 15 minutes, and `PrometheusRemoteStorageFailures` would stay silent
+    throughout. The WAL keeps the data for the outage, up to the 2 hour limit
+    the Prometheus docs describe. The lab ran 90 seconds, not 2 hours.
 
-   </details>
+    </details>
 
 9. **Why does `tail_sampling` on a DaemonSet keep or drop traces wrongly?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `tail_sampling` decides a trace `decision_wait` (default 30s) after its
-   first span arrives, and it is accurate only if every span of a trace
-   reaches the same Collector. A DaemonSet runs one Collector per node, so a
-   trace that crosses nodes is judged in pieces. The fix is two tiers, a node
-   agent that routes by trace ID and a gateway that runs `tail_sampling`;
-   How it works above gives the details.
+    `tail_sampling` decides a trace `decision_wait` (default 30s) after its
+    first span arrives, and it is accurate only if every span of a trace
+    reaches the same Collector. A DaemonSet runs one Collector per node, so a
+    trace that crosses nodes is judged in pieces. The fix is two tiers, a node
+    agent that routes by trace ID and a gateway that runs `tail_sampling`;
+    How it works above gives the details.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -3921,136 +3921,136 @@ Checklist before you debug a node:
 
 1. **A Pod is `ContainerCreating` for minutes. Which two events tell a volume
    problem from a sandbox problem, and what is the next command for each?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `FailedMount` ("MountVolume.SetUp failed for volume ...") is the volume
-   step. Run `kubectl describe pod`, find the ConfigMap or Secret it names and
-   create it. The kubelet retries, and the Pod starts without being recreated
-   (steps 10 and 14b). `FailedCreatePodSandBox` ("failed to setup network for
-   sandbox ...") is the sandbox and CNI step. The Pod never gets a sandbox in
-   `crictl pods`, so read the node: `ls /etc/cni/net.d /opt/cni/bin` for a bad
-   file or a missing plugin (step 15).
+    `FailedMount` ("MountVolume.SetUp failed for volume ...") is the volume
+    step. Run `kubectl describe pod`, find the ConfigMap or Secret it names and
+    create it. The kubelet retries, and the Pod starts without being recreated
+    (steps 10 and 14b). `FailedCreatePodSandBox` ("failed to setup network for
+    sandbox ...") is the sandbox and CNI step. The Pod never gets a sandbox in
+    `crictl pods`, so read the node: `ls /etc/cni/net.d /opt/cni/bin` for a bad
+    file or a missing plugin (step 15).
 
-   </details>
+    </details>
 
 2. **`crictl ps -a` shows no container for a Pod in
    `CreateContainerConfigError`. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The kubelet builds the container's config before it calls `CreateContainer`.
-   A missing ConfigMap key stops it at that point, so the runtime was never
-   asked and has nothing to list. The cause is in the event text ("couldn't
-   find key mode in ConfigMap ..."), and adding the key lets the same Pod
-   start (step 12).
+    The kubelet builds the container's config before it calls `CreateContainer`.
+    A missing ConfigMap key stops it at that point, so the runtime was never
+    asked and has nothing to list. The cause is in the event text ("couldn't
+    find key mode in ConfigMap ..."), and adding the key lets the same Pod
+    start (step 12).
 
-   </details>
+    </details>
 
 3. **A Pod's container exits with 255, and its log has one line, `exec ...:
    exec format error`. Which step failed, and what do you check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   runc and the kernel failed at the start of the process (box 8), after the
-   pull and the create succeeded. The message is only in `kubectl logs`, and
-   `crictl inspect` shows `Error`, exit 255 and an empty message. Check the
-   node's architecture against the image's: the image was a single-platform
-   manifest for the other CPU (step 13). Read the architecture with
-   `crictl inspecti` on the node, or with `docker buildx imagetools inspect
-   --format '{{json .Image}}'`, and set the image to the index digest (steps
-   13c and 13d).
+    runc and the kernel failed at the start of the process (box 8), after the
+    pull and the create succeeded. The message is only in `kubectl logs`, and
+    `crictl inspect` shows `Error`, exit 255 and an empty message. Check the
+    node's architecture against the image's: the image was a single-platform
+    manifest for the other CPU (step 13). Read the architecture with
+    `crictl inspecti` on the node, or with `docker buildx imagetools inspect
+    --format '{{json .Image}}'`, and set the image to the index digest (steps
+    13c and 13d).
 
-   </details>
+    </details>
 
 4. **`kubectl delete pod` on a static Pod's mirror says "deleted", and the
    Pod is back. Why, and how do you remove it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The kubelet owns the Pod and the manifest file defines it. The mirror is a
-   reflection on the API server, owned by the Node, and the kubelet recreates
-   it (new UID, same container id). Remove the file from `staticPodPath` on
-   the node, and the kubelet removes the Pod and its mirror. It sees the file
-   go through its directory watch or its periodic rescan (`fileCheckFrequency`,
-   20 seconds by default), and the Pod then terminates, which takes up to its
-   grace period. The lab polled until the Pod was gone and did not time it
-   (step 17).
+    The kubelet owns the Pod and the manifest file defines it. The mirror is a
+    reflection on the API server, owned by the Node, and the kubelet recreates
+    it (new UID, same container id). Remove the file from `staticPodPath` on
+    the node, and the kubelet removes the Pod and its mirror. It sees the file
+    go through its directory watch or its periodic rescan (`fileCheckFrequency`,
+    20 seconds by default), and the Pod then terminates, which takes up to its
+    grace period. The lab polled until the Pod was gone and did not time it
+    (step 17).
 
-   </details>
+    </details>
 
 5. **Why is `kubectl debug node --profile=sysadmin` refused in a `restricted`
    namespace, and what is the registered namespace for?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The sysadmin profile asks for host namespaces, a privileged container and a
-   hostPath of `/`. The Pod Security admission of the API server refuses each
-   of those at `restricted` and lists them in the error (step 18). The
-   registered namespace is the one place where `privileged` is allowed, backed
-   by an entry in the exceptions registry with a reason, a chapter and an
-   expiry, and with `warn` and `audit` still at `restricted`. Everything that
-   runs there is root-equivalent on the node, so keep it short-lived.
+    The sysadmin profile asks for host namespaces, a privileged container and a
+    hostPath of `/`. The Pod Security admission of the API server refuses each
+    of those at `restricted` and lists them in the error (step 18). The
+    registered namespace is the one place where `privileged` is allowed, backed
+    by an entry in the exceptions registry with a reason, a chapter and an
+    expiry, and with `warn` and `audit` still at `restricted`. Everything that
+    runs there is root-equivalent on the node, so keep it short-lived.
 
-   </details>
+    </details>
 
 6. **The mirror is down and the Pod's image is pinned by digest. What happens
    to the pull, and what protects the content?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   containerd logs `trying next host` for the mirror and falls back to the
-   `server` line when `server` names the upstream (registry-1.docker.io; on
-   the lab host a local cache may have answered), so the pull succeeds (step
-   23). If `server` names the mirror, there is no fallback, and the pull fails
-   (steps 23b to 23f). The OCI distribution spec says a client should check
-   fetched bytes against the requested digest, so a fallback should not be
-   able to substitute different content, though the lab did not serve a
-   wrong blob to test it. The digest protects integrity and not availability:
-   if the upstream is also unreachable the pull fails, and a copy in a
-   registry you control is the remedy.
+    containerd logs `trying next host` for the mirror and falls back to the
+    `server` line when `server` names the upstream (registry-1.docker.io; on
+    the lab host a local cache may have answered), so the pull succeeds (step
+    23). If `server` names the mirror, there is no fallback, and the pull fails
+    (steps 23b to 23f). The OCI distribution spec says a client should check
+    fetched bytes against the requested digest, so a fallback should not be
+    able to substitute different content, though the lab did not serve a
+    wrong blob to test it. The digest protects integrity and not availability:
+    if the upstream is also unreachable the pull fails, and a copy in a
+    registry you control is the remedy.
 
-   </details>
+    </details>
 
 7. **A new `hosts.toml` is in place, and every Pod that has to pull a
    `registry.k8s.io` image goes `ImagePullBackOff`, naming your mirror.
    `ctr images pull` works on the node. Why? What do you change, and do you
    restart containerd?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `server` names the dead mirror, so no fallback is left (steps 23b and 23c).
-   `ctr` ignored `hosts.toml` because it ran without `--hosts-dir`, so its
-   success says nothing about the kubelet's path (step 23d). Change the
-   `server` line to the real registry, and check it with `crictl pull`. No
-   restart is needed, because containerd reads the directory again on the next
-   pull (step 23e).
+    `server` names the dead mirror, so no fallback is left (steps 23b and 23c).
+    `ctr` ignored `hosts.toml` because it ran without `--hosts-dir`, so its
+    success says nothing about the kubelet's path (step 23d). Change the
+    `server` line to the real registry, and check it with `crictl pull`. No
+    restart is needed, because containerd reads the directory again on the next
+    pull (step 23e).
 
-   </details>
+    </details>
 
 8. **With the kubelet's defaults, why does the third Pod's pull report a much
    longer time "including waiting", and what is the config change and its
    failure mode?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `serializeImagePulls` is true, so one pull runs at a time and each later
-   pull queues behind the earlier ones (`1m4.012s (2m9.541s including
-   waiting)`). Set `serializeImagePulls: false` and, if you want a limit,
-   `maxParallelImagePulls` (step 24c shows no waiting). A
-   `maxParallelImagePulls` of 2 or more with serialization still on makes the
-   kubelet fail validation and not start (step 24b).
+    `serializeImagePulls` is true, so one pull runs at a time and each later
+    pull queues behind the earlier ones (`1m4.012s (2m9.541s including
+    waiting)`). Set `serializeImagePulls: false` and, if you want a limit,
+    `maxParallelImagePulls` (step 24c shows no waiting). A
+    `maxParallelImagePulls` of 2 or more with serialization still on makes the
+    kubelet fail validation and not start (step 24b).
 
-   </details>
+    </details>
 
 9. **A service's logs say `Resource temporarily unavailable` from `fork`, yet
    the Pod is Running and the node has PIDs to spare. Which limit, where is
    it set, and what shows it hit?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Pod PID limit, set by the kubelet's `podPidsLimit`. The kubelet writes
-   it to the Pod cgroup's `pids.max`. `EAGAIN` from `fork` has three other
-   causes (`RLIMIT_NPROC`, `kernel.threads-max` and `kernel.pid_max`), and
-   the cgroup's `pids.events` `max` counter tells this one from them: it
-   rises each time the cgroup limit is hit (step 20e). Threads count against
-   the limit as well as processes. The Pod stays Running, so the log line and
-   that counter are the signals. The node's
-   `pid.available` signal is a different, node-wide check, and it does not
-   enforce the limit.
+    The Pod PID limit, set by the kubelet's `podPidsLimit`. The kubelet writes
+    it to the Pod cgroup's `pids.max`. `EAGAIN` from `fork` has three other
+    causes (`RLIMIT_NPROC`, `kernel.threads-max` and `kernel.pid_max`), and
+    the cgroup's `pids.events` `max` counter tells this one from them: it
+    rises each time the cgroup limit is hit (step 20e). Threads count against
+    the limit as well as processes. The Pod stays Running, so the log line and
+    that counter are the signals. The node's
+    `pid.available` signal is a different, node-wide check, and it does not
+    enforce the limit.
 
-   </details>
+    </details>
 
 10. **A log search for `Too many open files` finds the error in one Pod and
     misses it in another that hit the same limit. Why, and what should the
