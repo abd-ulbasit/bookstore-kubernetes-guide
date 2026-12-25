@@ -19,6 +19,14 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Crossplane's own ServiceAccount every Secret, `impersonate` on any
   ServiceAccount and more: the chapter now says to treat it as cluster-admin.
 
+### Added
+- Appendix E has a fourth path, for Go services, controllers and an LLM
+  platform: 21 chapters, about 35 hours.
+- 05.07 "Removing an engine" shows the commands that remove Kyverno, in the
+  order the lab recorded.
+- 11.11 shows the command that applies the Pod again after step 31, which
+  step 32 needs.
+
 ### Changed
 - Most chapters have a switch under the title, "Full | Essentials". Full is
   the default and shows what the chapter showed before. Essentials closes the
@@ -49,6 +57,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The lab was recorded again and the chapter's figures follow.
 
 ### Fixed
+- The clean-up of 18.09 removed whatever `GNUPGHOME` named, which could be the
+  reader's own keyring. It now removes only the folder the lab made. Clean-up
+  commands in 00.02, 07.02, 11.08 and 13.05 are guarded against an empty
+  variable or a folder of the reader's own.
+- Part 17 gives the CPU counterpart as 12.11 to 12.27.
+- The line and hour figures of Appendix G match the chapter files again, and
+  the page says when they were counted.
 - Two arrows of the concept map pointed the wrong way: CI/CD builds on supply
   chain (07.03 lists 05.03 as a prerequisite), and fleets build on Argo CD
   (11.06 lists 07.04).
