@@ -38,7 +38,8 @@ LISTS = ("pipeline", "images", "runtime", "go_services", "terraform", "labs")
 BOOKSTORE_LABS = ["00.07", "00.08", "01.01", "01.02", "01.03", "01.04", "01.05", "01.07", "01.08",
                   "02.01", "02.02", "02.03", "02.04", "02.05", "02.06",
                   "03.01", "03.02", "03.03", "03.04", "03.05",
-                  "04.02"]
+                  "04.02",
+                  "05.01", "05.10"]
 
 
 def decide(*paths):
@@ -67,7 +68,7 @@ class ScopeCase(unittest.TestCase):
 
 class Rules(ScopeCase):
     def test_chapter_text_runs_the_manifest_gates_only(self):
-        self.assertOnly(decide("full-guide/05-security/02-pod-security.md"), gates=True)
+        self.assertOnly(decide("full-guide/05-security/04-secrets-and-cluster-hardening.md"), gates=True)
 
     def test_documents_outside_the_guide_run_nothing_scoped(self):
         self.assertOnly(decide("README.md", "CHANGELOG.md", "docs/adr/README.md", "mkdocs.yml",
@@ -115,7 +116,7 @@ class Rules(ScopeCase):
 
     def test_the_priority_classes_also_prove_the_lab_that_only_applies_them(self):
         self.assertEqual(decide(f"{BOOKSTORE}/raw-manifests/35-priorityclasses.yaml").values["labs"],
-                         BOOKSTORE_LABS[:-1] + ["04.02", "04.03"])
+                         BOOKSTORE_LABS[:-3] + ["04.02", "04.03", "05.01", "05.10"])
 
     def test_a_chapter_proves_its_lab_and_the_labs_that_start_from_it(self):
         for path, labs in {
@@ -142,7 +143,7 @@ class Rules(ScopeCase):
     def test_kustomize_also_runs_the_repo_wide_pipeline_leg(self):
         self.assertOnly(decide(f"{BOOKSTORE}/kustomize/base/a.yaml"), gates=True, kustomize=True,
                         runtime=["kustomize-dev", "kustomize-staging", "kustomize-prod"],
-                        images=list(cs.SERVICES), pipeline=["catalog"])
+                        images=list(cs.SERVICES), pipeline=["catalog"], labs=["05.10"])
 
     def test_kind_config_runs_every_runtime_variant(self):
         self.assertOnly(decide(f"{EXAMPLES}/security-lab/kind/cluster-restricted-default.yaml"), gates=True,

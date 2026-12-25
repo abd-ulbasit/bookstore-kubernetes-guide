@@ -154,7 +154,7 @@ class ReadingALabFile(WithFolder):
         self.lab(LAB + "[check A]\nstep = 1.\nhint = h\nexpect = x\nget = role secret-lister -n a\n")
 
     def test_a_chapter_without_a_file_says_so(self):
-        self.assertStops("Chapter 05.02 .* has no lab-start and lab-check", lab.load, "05.02")
+        self.assertStops("Chapter 05.04 .* has no lab-start and lab-check", lab.load, "05.04")
         self.assertStops("no chapter 99.01", lab.load, "99.01")
         self.assertStops("Name one chapter", lab.load, "")
         self.assertStops("Name one chapter", lab.load, "../../x")
@@ -539,7 +539,7 @@ class EveryLabFile(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for chapter_id in lab.lab_ids():
             self.assertRegex(result.stdout, rf"(?m)^{re.escape(chapter_id)} ")
-        result = subprocess.run(["make", "--no-print-directory", "lab-check", "CH=05.02", f"PY={sys.executable}"], cwd=REPO, text=True, capture_output=True)
+        result = subprocess.run(["make", "--no-print-directory", "lab-check", "CH=05.04", f"PY={sys.executable}"], cwd=REPO, text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("has no lab-start and lab-check", result.stderr)
 
