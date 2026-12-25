@@ -68,7 +68,8 @@ Essentials closes sections and shortens long blocks. Nothing is deleted.**
 * **Bad:** the times are estimates from word counts. Nobody has timed readers.
   Where the short view closes little, both buttons can show the same minutes.
 * **Bad:** a page with the switch is larger, by about 0.7 KB compressed in the
-  median, and loads one more script and stylesheet (about 4 KB compressed).
+  median. A new stylesheet and script come with the site (about 4.5 KB
+  compressed together; the script only on chapters with the switch).
 * **Follow-ups:** the 10 percent rule rests on an estimate of heights, within 3
   points of what Chrome measured on 2026-12-25. A large change of the site's
   type would need the estimate checked again.
