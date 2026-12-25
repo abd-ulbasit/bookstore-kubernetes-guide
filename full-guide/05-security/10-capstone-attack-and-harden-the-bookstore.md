@@ -139,7 +139,9 @@ and links to them rather than repeating them.
 **Start here directly.** From the repository root, `make lab-start CH=05.10`
 brings the guide's kind cluster to step 1, with the catalog image built and
 loaded ([how it works](../examples/labs/README.md)). Save the files and run
-the commands in `full-guide/`.
+the commands in `full-guide/`. On a cluster that
+ran other labs, it also removes what they left, the Bookstore's workloads and
+database included.
 
 ### Lab header
 
@@ -1077,8 +1079,8 @@ place.
 
 **Check your work.** Before you run the commands below, run
 `make lab-check CH=05.10` from the repository root. It tells you which points
-of the hardened state are done and which are not yet. It does not cover the attack steps or
-kube-bench. The point about the catalog already passes after step 1.
+of the hardened state are done and which are not yet. It does not cover the
+attack steps or kube-bench. The point about the catalog already passes after step 1.
 
 ```sh
 kubectl delete ns p05-capstone p05-capstone-bench --ignore-not-found --wait=true

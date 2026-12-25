@@ -151,6 +151,8 @@ makes a kind cluster of this lab's own, `security-lab-kernel`, from
 [`kernel-cluster.yaml`](../examples/security-lab/kind/kernel-cluster.yaml), and
 you begin at step 1 ([how it works](../examples/labs/README.md)). Work in
 `full-guide/`.
+Run again on a cluster that has been used, it deletes that cluster and makes a
+new one.
 
 ### Lab header
 
@@ -1112,7 +1114,8 @@ uses `operator/profile-complain-unsafe.json`).
 
 **Check your work.** From the repository root, `make lab-check CH=05.05` tells
 you which points of the seccomp part, steps 1 to 4, are done and which are not
-yet. Run it before the clean-up. It does not cover AppArmor or gVisor.
+yet. Run it before the clean-up. It does not cover AppArmor or gVisor. The
+point about the namespace's level passes once that namespace is labelled.
 
 ### Clean up
 
