@@ -84,7 +84,7 @@ spec:
 - [ ] Each answer is in a `<details>` fold-out. In a list item, indent all
   of it four spaces; outside a list, write `<details markdown="1">`. Otherwise
   the site shows the answer as raw Markdown, and `make essentials-test-site`
-  fails.
+  fails. Leave a blank line after `</summary>`, or GitHub shows it raw.
 - [ ] Every security claim is demonstrated with output captured in the
   chapter, or cited to an upstream source: Kubernetes docs, the project's
   docs, a CVE or an advisory.

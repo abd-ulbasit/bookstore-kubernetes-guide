@@ -3425,6 +3425,7 @@ says what the step adds and why.
 
 <details markdown="1">
 <summary>Scenario 1</summary>
+
 **What was wrong.** One flag name in the kube-apiserver static Pod manifest is
 misspelt (`--allow-priviliged`). The API server exits at start, and the
 kubelet keeps restarting it.
@@ -3449,6 +3450,7 @@ for the last two.
 
 <details markdown="1">
 <summary>Scenario 2</summary>
+
 **What was wrong.** The kube-scheduler static Pod manifest was moved out of
 `/etc/kubernetes/manifests`. The kubelet removed the scheduler, and the API
 server stayed up.
@@ -3472,6 +3474,7 @@ output shows a Scheduled event from default-scheduler, and that the
 
 <details markdown="1">
 <summary>Scenario 3</summary>
+
 **What was wrong.** etcd's database passed its space quota after many large
 updates to one object. etcd raised the NOSPACE alarm. Deleting the object does
 not clear the alarm.
@@ -3493,6 +3496,7 @@ alarm list` prints nothing.
 
 <details markdown="1">
 <summary>Scenario 4</summary>
+
 **What was wrong.** The kubelet service on the worker is stopped. Containers
 keep running, because containerd is a separate process.
 
@@ -3515,6 +3519,7 @@ that the kubelet unit is active.
 
 <details markdown="1">
 <summary>Scenario 5</summary>
+
 **What was wrong.** A stray file in `/etc/cni/net.d` on the worker sorts
 before `10-kindnet.conflist` and names a plugin that is not in `/opt/cni/bin`.
 containerd reads only the first file by name, so every new sandbox on that
@@ -3541,6 +3546,7 @@ is loaded.
 
 <details markdown="1">
 <summary>Scenario 6</summary>
+
 **What was wrong.** The Pod pins the digest of busybox for the architecture
 that the node does not run: linux/arm64 on the recorded amd64 runner, and
 linux/amd64 on an arm64 host. A pull by digest makes no platform check, so the
@@ -3574,6 +3580,7 @@ count does not have to be 0, so the fix in the same Pod passes.
 
 <details markdown="1">
 <summary>Scenario 7</summary>
+
 **What was wrong.** The user's client certificate is past its end date. The
 cluster is healthy. Only that credential has expired.
 
@@ -3603,6 +3610,7 @@ that its certificate ends in the future.
 
 <details markdown="1">
 <summary>Scenario 8</summary>
+
 **What was wrong.** A kubelet drop-in sets the eviction threshold for
 `nodefs.available` just under the free space the kubelet sees. A 500Mi write
 into an emptyDir crosses that threshold. The disk is not full. The threshold
@@ -3632,6 +3640,7 @@ pressure clears after each eviction.
 
 <details markdown="1">
 <summary>Scenario 9</summary>
+
 **What was wrong.** The container's CPU limit of 200m is smaller than the
 burst each request needs, about 40 ms of CPU. The kernel's CFS quota stops the
 container for the rest of each 100 ms period.
@@ -3660,6 +3669,7 @@ times the no-limit baseline, and that `nr_throttled` is below 10 percent of
 
 <details markdown="1">
 <summary>Scenario 10</summary>
+
 **What was wrong.** Variant a: the container allocates more memory than its
 64Mi limit, and the kernel kills it. Variant b: an emptyDir with a 30Mi
 `sizeLimit` receives a 60 MiB write, and the kubelet evicts the Pod.
@@ -3688,6 +3698,7 @@ restart count 0, and has neither the OOMKilled reason nor the Evicted status.
 
 <details markdown="1">
 <summary>Scenario 11</summary>
+
 **What was wrong.** The CoreDNS Pods got a resolv.conf that names a loopback
 address, because the Deployment was set to `dnsPolicy: None` with a loopback
 nameserver. A forwarded query returns to CoreDNS, and the loop plugin halts
@@ -3716,6 +3727,7 @@ show no loop line 30 seconds later.
 
 <details markdown="1">
 <summary>Scenario 12</summary>
+
 **What was wrong.** A name with fewer than five dots, under the default
 `ndots:5`, is tried against every search domain first. Each lookup makes
 several queries before the one that succeeds.
@@ -3740,6 +3752,7 @@ end in NOERROR.
 
 <details markdown="1">
 <summary>Scenario 13</summary>
+
 **What was wrong.** The Service's selector asks for `app: Web`, and no Pod has
 that label value. The Pods are `app: web`. The Pods are Ready, but the Service
 has no endpoints.
@@ -3768,6 +3781,7 @@ and that a probe Pod gets HTTP 200 from the Service.
 
 <details markdown="1">
 <summary>Scenario 14</summary>
+
 **What was wrong.** The readiness probe's HTTP path is one the app does not
 serve, so the probe gets a 404. No older Ready Pods are left to keep the
 Service alive, so the Service has no ready endpoints.
@@ -3795,6 +3809,7 @@ that the rollout finishes, and that a probe Pod gets 200 from the Service.
 
 <details markdown="1">
 <summary>Scenario 15</summary>
+
 **What was wrong.** A default-deny egress NetworkPolicy is in the namespace,
 with no rule that allows UDP and TCP 53 to the kube-dns Pods.
 
@@ -3820,6 +3835,7 @@ to the web Pods, and this scenario does not ask you to open it.
 
 <details markdown="1">
 <summary>Scenario 16</summary>
+
 **What was wrong.** The claim names the StorageClass `fast-ssd`, and the
 cluster has only `standard`. Nothing can provision the volume, so the claim
 and the Pod that mounts it stay Pending.
@@ -3854,6 +3870,7 @@ Either fix passes.
 
 <details markdown="1">
 <summary>Scenario 17</summary>
+
 **What was wrong.** An APIService registers `v1alpha1.ghost.example.com`, and
 the Service behind it does not exist. Discovery for that group fails, and the
 namespace controller will not finish until discovery succeeds.
@@ -3878,6 +3895,7 @@ command. Fully taught.
 
 <details markdown="1">
 <summary>Scenario 18</summary>
+
 **What was wrong.** A Widget carries the finalizer `gauntlet.example/cleanup`.
 No controller for `gauntlet.example` runs, so nothing removes the finalizer,
 and the namespace waits for the Widget.
@@ -3909,6 +3927,7 @@ namespace.
 
 <details markdown="1">
 <summary>Scenario 19</summary>
+
 **What was wrong.** A ValidatingWebhookConfiguration with `failurePolicy:
 Fail` covers Pod creation in `g-s19`, and the Service it calls has no backend.
 Every Pod create is refused, so the ReplicaSet cannot make its Pods.
@@ -3938,6 +3957,7 @@ configuration no longer has `Fail`.
 
 <details markdown="1">
 <summary>Scenario 20</summary>
+
 **What was wrong.** metrics-server runs with its defaults, so it verifies each
 kubelet's serving certificate. On kind, those certificates carry no IP
 addresses, so verification fails. The resource metrics API then has no
@@ -3976,6 +3996,7 @@ no `insecure` flag. The fix must not turn verification off.
 
 <details markdown="1">
 <summary>Scenario 21</summary>
+
 **What was wrong.** A release added a label with unbounded values, `user_id`.
 One scrape now returns about 4,000 samples against `sample_limit: 500`, so
 Prometheus fails the whole scrape and keeps no samples from it.
@@ -4006,6 +4027,7 @@ used, because it counts before relabelling.
 
 <details markdown="1">
 <summary>Scenario 22</summary>
+
 **What was wrong.** The PodDisruptionBudget sets `minAvailable` to 3, the
 replica count of `web`. No voluntary eviction is allowed, so a drain of the
 one worker never finishes.
@@ -4038,6 +4060,7 @@ back to 0.
 
 <details markdown="1">
 <summary>Scenario 23</summary>
+
 **What was wrong.** The Deployment has no readiness probe, no `preStop` hook
 and a 2 second termination grace period. New Pods get traffic before they
 listen, and old Pods stop before the proxy has dropped them.
@@ -4068,6 +4091,7 @@ on a small runner.
 
 <details markdown="1">
 <summary>Scenario 24</summary>
+
 **What was wrong.** gRPC runs every call on one HTTP/2 connection. kube-proxy
 balances per connection, not per call, and the server never ends its
 connections. Every call lands on the Pod that the connection first reached.
@@ -4096,6 +4120,7 @@ Pods in 5-second windows.
 
 <details markdown="1">
 <summary>Scenario 25</summary>
+
 **What was wrong.** The ClusterQueue's cpu `nominalQuota` is 0, so the JobSet's
 Workload cannot reserve quota for the whole gang. Kueue keeps the gang
 suspended, and no Pod is made.
@@ -4124,6 +4149,7 @@ seconds.
 
 <details markdown="1">
 <summary>Scenario 26</summary>
+
 **What was wrong.** The ResourceClaimTemplate asks for a device with at least
 100Gi of memory. Every device in the slices has 80Gi, so no device can match
 the claim.
@@ -4157,6 +4183,7 @@ claim is allocated and reserved.
 
 <details markdown="1">
 <summary>Scenario 27</summary>
+
 **What was wrong.** The fake device plugin's DaemonSet was deleted, so the
 kubelet has no healthy devices. The Pod was given `nodeName`, so it skipped
 the scheduler and was refused at admission. A Pod that is Failed this way does
@@ -4187,6 +4214,7 @@ a recreated GPU Pod is Running, and that no Failed Pod is left in `g-s27`.
 
 <details markdown="1">
 <summary>Scenario 28</summary>
+
 **What was wrong.** A fatal Xid 79 line was written to the fake kernel log on
 the worker. node-problem-detector set `GPUFatalXid` to True, and the
 remediation stand-in tainted the node with `gpu.example.com/unhealthy`,
@@ -4216,6 +4244,7 @@ unhealthy taint and is schedulable, and that both trainer Pods are Running.
 
 <details markdown="1">
 <summary>Scenario 29</summary>
+
 **What was wrong.** The simulator Deployment runs with `--max-num-seqs=1`.
 Every user after the first waits for a slot, while the KV cache stays almost
 empty.
@@ -4249,6 +4278,7 @@ value below 1, and a client p95 below 1.5 times the set-up baseline.
 
 <details markdown="1">
 <summary>Scenario 30</summary>
+
 **What was wrong.** The endpoint picker's default profile no longer has
 `prefix-cache-scorer` at weight 3. Nothing steers a prompt to the replica that
 holds its prefix.
@@ -4278,6 +4308,7 @@ and how to change it.
 
 <details markdown="1">
 <summary>Scenario 31</summary>
+
 **What was wrong.** The InferencePool's `failureMode` is `FailClose`, and the
 gateway applies it. The endpoint picker Deployment is at zero replicas, so the
 gateway refuses every request it cannot score.
@@ -4316,6 +4347,7 @@ that the picker has one ready replica.
 
 <details markdown="1">
 <summary>Scenario 32</summary>
+
 **What was wrong.** The object store is a lab container beside the cluster,
 not part of it. The fault takes it off the `kind` Docker network, so the
 archiver cannot reach it.
@@ -4361,6 +4393,7 @@ ContinuousArchiving True.
 
 <details markdown="1">
 <summary>Scenario 33</summary>
+
 **What was wrong.** An upgrade to an image tag that does not exist ran with
 `--wait` and a short timeout. Helm recorded the revision as failed, and the
 new Pods stayed in ErrImagePull.
@@ -4400,6 +4433,7 @@ its rollout, and it runs the good image reference.
 
 <details markdown="1">
 <summary>Scenario 34</summary>
+
 **What was wrong.** The runner's image tag does not exist. The Deployment was
 set to `registry.k8s.io/pause:9.99-missing`.
 
@@ -4437,6 +4471,7 @@ rollout completes, and no ci-runner container waits on a pull or a start.
 
 <details markdown="1">
 <summary>Scenario 35</summary>
+
 **What was wrong.** The base renamed the Deployment from `catalog` to
 `catalog-api`. The overlay's JSON patch still targets `catalog`, so it matches
 nothing, and Kustomize does not report that as an error.
@@ -4475,6 +4510,7 @@ Deployment `catalog-api` in `g-s35` has three replicas.
 
 <details markdown="1">
 <summary>Scenario 36</summary>
+
 **What was wrong.** Someone ran `kubectl label` to pin the enforce version
 label to `v1.25` on a namespace the code manages as `latest`. The namespace
 still enforces `restricted`, but against the rules of an old Kubernetes
@@ -4522,6 +4558,7 @@ both say `latest`.
 
 <details markdown="1">
 <summary>Scenario 37</summary>
+
 **What was wrong.** The Application's `spec.destination.namespace` is
 `kube-system`. The AppProject `g-s37` allows only `g-s37-apps`, so Argo CD
 refuses the Application before it syncs.
@@ -4563,6 +4600,7 @@ information but does not decide the result.
 
 <details markdown="1">
 <summary>Scenario 38</summary>
+
 **What was wrong.** The Certificate's `issuerRef` names `g-s38-ca-typo`, and no
 ClusterIssuer has that name.
 
@@ -4593,6 +4631,7 @@ Certificate is Ready, and the Secret `g-s38-tls` exists.
 
 <details markdown="1">
 <summary>Scenario 39</summary>
+
 **What was wrong.** One rank's worker process is stopped with SIGSTOP. The
 other rank waits in a collective, so both Pods stay Running and the step
 counters stop.
@@ -4629,6 +4668,7 @@ step counters move, and `TrainNoProgress` is not firing.
 
 <details markdown="1">
 <summary>Scenario 40</summary>
+
 **What was wrong.** Rank 1's CPU limit is cut from 1 to 250m while its Pod
 runs. The container is resized in place, so the Pod is not replaced and its
 restart count stays at 0.
@@ -4668,6 +4708,7 @@ only just under the alert line does not count as fixed.
 
 <details markdown="1">
 <summary>Scenario 41</summary>
+
 **What was wrong.** The orders service keeps one database transaction open
 across its call to the stock service (`TX_SCOPE` is `order` in the ConfigMap
 `orders-config`). Each order in flight holds a pool connection while the
@@ -4700,6 +4741,7 @@ takes 500 ms, no database session is seen idle in a transaction for more than
 
 <details markdown="1">
 <summary>Scenario 42</summary>
+
 **What was wrong.** The retry settings multiply the load on the stock
 service: 6 attempts for each reservation, 300 ms for each attempt, and no
 retry budget. A call takes 200 ms in this scenario, so it fits inside the
@@ -4741,6 +4783,7 @@ for each reservation.
 
 <details markdown="1">
 <summary>Scenario 43</summary>
+
 **What was wrong.** The stock service's TLS certificate has expired. The
 CA that signed it is still valid and is still the one the orders service
 trusts.
@@ -4773,6 +4816,7 @@ over plain HTTP, does not pass.
 
 <details markdown="1">
 <summary>Scenario 44</summary>
+
 **What was wrong.** The orders service asks the stock service a second
 time when the first answer has not come after 100 ms (`STOCK_HEDGE_AFTER`),
 and takes whichever answers first. Nothing receives the other answer, so its
@@ -4809,6 +4853,7 @@ own code is left blocked on a channel send.
 
 <details markdown="1">
 <summary>Scenario 45</summary>
+
 **What was wrong.** A migration Job adds a column and backfills it row by
 row in one transaction. The `ALTER TABLE` takes an `ACCESS EXCLUSIVE` lock on
 `orders`, which is held until the backfill commits. Every read and write of
@@ -4842,6 +4887,7 @@ history.
 
 <details markdown="1">
 <summary>Scenario 46</summary>
+
 **What was wrong.** The index `orders_book_created_idx` on `orders
 (book_id, created_at)` is gone. Before each order the service sums the copies
 of the book ordered in the last minute, and without the index that reads a
