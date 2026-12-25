@@ -145,10 +145,16 @@
   ],
   "self_test": [
    {
-    "questions": "6 and 7",
+    "questions": "6",
     "needs": [
      "8-run-the-delivery-semantics-on-three-brokers",
      "what-each-acknowledgement-promises"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
+     "8-run-the-delivery-semantics-on-three-brokers"
     ]
    }
   ]
@@ -260,12 +266,22 @@
   ],
   "self_test": [
    {
-    "questions": "7, 8 and 9",
+    "questions": "7",
     "needs": [
      "8b-the-receiver-started-with-deduplication",
-     "8d-the-trap-different-external-labels-are-not-deduplicated",
+     "8d-the-trap-different-external-labels-are-not-deduplicated"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "8g-the-queue-settings-that-matter-and-what-to-alert-on",
-     "8h-the-receiver-goes-away-for-90-seconds-and-the-wal-covers-it",
+     "8h-the-receiver-goes-away-for-90-seconds-and-the-wal-covers-it"
+    ]
+   },
+   {
+    "questions": "9",
+    "needs": [
      "how-it-works-under-the-hood"
     ]
    }

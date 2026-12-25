@@ -64,9 +64,14 @@
   ],
   "self_test": [
    {
-    "questions": "6, 8 and 9",
+    "questions": "6 and 9",
     "needs": [
-     "6f-a-claim-that-cannot-be-allocated-stays-pending",
+     "6f-a-claim-that-cannot-be-allocated-stays-pending"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "6g-the-same-device-through-an-extended-resource-name"
     ]
    }
@@ -127,9 +132,14 @@
   ],
   "self_test": [
    {
-    "questions": "7, 8 and 9",
+    "questions": "7",
     "needs": [
-     "5-the-same-training-as-a-rayjob-not-run",
+     "5-the-same-training-as-a-rayjob-not-run"
+    ]
+   },
+   {
+    "questions": "8 and 9",
+    "needs": [
      "slurm-literacy-an-hpc-scheduler-in-kubernetes-terms"
     ]
    }
@@ -312,9 +322,14 @@
   ],
   "self_test": [
    {
-    "questions": "9 and 10",
+    "questions": "9",
     "needs": [
-     "1a-cost-per-million-tokens-from-inputs-you-can-cite",
+     "1a-cost-per-million-tokens-from-inputs-you-can-cite"
+    ]
+   },
+   {
+    "questions": "10",
+    "needs": [
      "1b-opencost-on-a-made-up-gpu-per-namespace-gpu-cost"
     ]
    }
@@ -527,9 +542,14 @@
   ],
   "self_test": [
    {
-    "questions": "2 and 5",
+    "questions": "2",
     "needs": [
-     "step-23-read-the-multus-manifest-before-you-apply-it",
+     "step-23-read-the-multus-manifest-before-you-apply-it"
+    ]
+   },
+   {
+    "questions": "5",
+    "needs": [
      "step-27-the-all-reduce-over-net1"
     ]
    }
@@ -788,10 +808,20 @@
   ],
   "self_test": [
    {
-    "questions": "4, 5 and 7",
+    "questions": "4",
     "needs": [
-     "mirrored-traffic-step-8",
-     "a-client-that-leaves-and-a-pod-deleted-under-a-generation-step-12",
+     "mirrored-traffic-step-8"
+    ]
+   },
+   {
+    "questions": "5",
+    "needs": [
+     "a-client-that-leaves-and-a-pod-deleted-under-a-generation-step-12"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
      "cited-not-run"
     ]
    }

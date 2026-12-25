@@ -52,10 +52,15 @@
   ],
   "self_test": [
    {
-    "questions": "4, 6 and 7",
+    "questions": "4",
     "needs": [
      "cvss-v40-base-environmental-and-what-a-score-is-not",
-     "lab-part-4-cvss-v40-base-and-environmental",
+     "lab-part-4-cvss-v40-base-and-environmental"
+    ]
+   },
+   {
+    "questions": "6 and 7",
+    "needs": [
      "lab-part-6-the-stale-model-check"
     ]
    }
@@ -98,12 +103,22 @@
   ],
   "self_test": [
    {
-    "questions": "2, 4 and 5",
+    "questions": "2",
     "needs": [
-     "zero-trust-mapped-to-nist-sp-800-207",
-     "champions-interaction-modes-and-review-tiers",
      "the-record-an-approver-writes-and-the-check-that-reads-its-date",
      "part-3-who-may-override-the-gate-steps-16-to-23"
+    ]
+   },
+   {
+    "questions": "4",
+    "needs": [
+     "champions-interaction-modes-and-review-tiers"
+    ]
+   },
+   {
+    "questions": "5",
+    "needs": [
+     "zero-trust-mapped-to-nist-sp-800-207"
     ]
    }
   ],
@@ -215,7 +230,13 @@
   ],
   "self_test": [
    {
-    "questions": "3 and 5",
+    "questions": "3",
+    "needs": [
+     "how-it-works-under-the-hood"
+    ]
+   },
+   {
+    "questions": "5",
     "needs": [
      "part-7-when-the-fix-is-not-a-bump",
      "how-it-works-under-the-hood"
@@ -260,10 +281,20 @@
   ],
   "self_test": [
    {
-    "questions": "3, 5 and 6",
+    "questions": "3",
     "needs": [
-     "part-3-the-go-checksum-database-against-a-proxy-that-lies",
-     "part-5-an-existence-and-age-check-on-an-agents-pull-request",
+     "part-3-the-go-checksum-database-against-a-proxy-that-lies"
+    ]
+   },
+   {
+    "questions": "5",
+    "needs": [
+     "part-5-an-existence-and-age-check-on-an-agents-pull-request"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
      "part-8-vetting-a-third-party-chart-before-adoption"
     ]
    }
@@ -417,9 +448,14 @@
   ],
   "self_test": [
    {
-    "questions": "6, 7 and 8",
+    "questions": "6 and 7",
     "needs": [
-     "part-3-a-reusable-workflow-released-as-a-version",
+     "part-3-a-reusable-workflow-released-as-a-version"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "part-5-on-github-token-limits-and-harden-runner-in-block-mode"
     ]
    }
@@ -563,7 +599,13 @@
   ],
   "self_test": [
    {
-    "questions": "2, 3 and 5",
+    "questions": "2 and 5",
+    "needs": [
+     "part-2-scanners-that-read-the-api-beside-kube-bench"
+    ]
+   },
+   {
+    "questions": "3",
     "needs": [
      "part-2-scanners-that-read-the-api-beside-kube-bench",
      "audit-logs-and-secrets-at-rest"

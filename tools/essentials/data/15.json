@@ -56,9 +56,14 @@
   ],
   "self_test": [
    {
-    "questions": "5 and 6",
+    "questions": "5",
     "needs": [
-     "4-a-composite-action-for-the-steps-the-go-services-share",
+     "4-a-composite-action-for-the-steps-the-go-services-share"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
      "6-release-notes-and-a-version-tag-tied-to-the-digest"
     ]
    }
@@ -237,10 +242,15 @@
   ],
   "self_test": [
    {
-    "questions": "6 and 7",
+    "questions": "6",
     "needs": [
      "8g-remove-a-binding-while-the-credential-lives",
-     "8h-expiry-proved",
+     "8h-expiry-proved"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
      "8i-what-the-log-holds-for-failures"
     ]
    }
