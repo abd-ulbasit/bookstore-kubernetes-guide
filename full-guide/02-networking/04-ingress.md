@@ -157,6 +157,8 @@ nodes:
         protocol: TCP
 ```
 
+Save it as `kind-bookstore.yaml`.
+
 ```sh
 kind create cluster --name bookstore --config kind-bookstore.yaml
 ```

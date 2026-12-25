@@ -437,14 +437,14 @@ used for KEDA/kube-prometheus-stack/Velero):
 # controller calls EC2 through IRSA or Pod Identity (ch.03), so no static key
 # is needed. The node IAM role, the karpenter.sh/discovery tags and the SQS
 # interruption queue must already exist (ch.02).
-# Set CLUSTER_NAME to your cluster's name first.
-helm registry logout public.ecr.aws    # anonymous pull, as Karpenter's docs do
+# Set CLUSTER_NAME to the name of your cluster first.
+helm registry logout public.ecr.aws    # anonymous pull, as the Karpenter docs do
 
-# Namespace first, labelled restricted. The chart's template already sets the
+# Namespace first, labelled restricted. The chart template already sets the
 # restricted fields (runAsNonRoot, no privilege escalation, all capabilities
 # dropped, seccomp RuntimeDefault), so no chart values change. Karpenter must
 # not run on nodes it manages: give the namespace a managed node group or
-# Fargate, as Karpenter's getting-started guide advises.
+# Fargate, as the getting-started guide of Karpenter advises.
 kubectl create namespace karpenter
 kubectl label namespace karpenter pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
 

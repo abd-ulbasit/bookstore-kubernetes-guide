@@ -1021,7 +1021,7 @@ over a production EKS platform.
 kubectl apply -f examples/bookstore-platform/incident/pagerduty-integration.yaml
 
 # 2. Sync the PagerDuty routing keys from Vault (ExternalSecret, step 2)
-kubectl apply -f pagerduty-keys-externalsecret.yaml
+kubectl apply -f incident-secrets-externalsecret.yaml
 
 # 3. Test the route tree with a synthetic alert
 kubectl -n monitoring port-forward svc/alertmanager-operated 9093:9093 &

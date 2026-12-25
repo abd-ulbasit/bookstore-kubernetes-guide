@@ -585,12 +585,14 @@ which the mutation then leaves alone.
 
 Apply the four objects, then label the attacked namespace so the bindings select
 it. The labelling is the switch. The namespace did not change, and the policies
-started to apply to it.
+started to apply to it. The API
+server needs a few seconds to start using a new policy, so the block ends
+with a wait.
 
 ```sh
 kubectl apply -f vap-no-external-ips.yaml -f vap-digest-pinned.yaml -f map-automount-off.yaml -f map-seccomp.yaml
 kubectl label namespace open lab-policies=true
-sleep 10    # the API server needs a few seconds to start using a new policy
+sleep 10
 ```
 
 <!-- gate: output -->
@@ -1114,12 +1116,13 @@ it can move to Enforce, and a namespace with a long list is not ready.
 ### Enforce
 
 Switch the same policy to Enforce, and send the same kind of Pod again. Use a
-new name:
+new name. The webhook takes a moment to start refusing, so the block waits
+before the apply:
 
 ```sh
 sed 's/name: escape-node$/name: escape-node-2/' escape-node.yaml > escape-node-2.yaml
 kubectl patch clusterpolicy disallow-privileged --type json -p '[{"op":"replace","path":"/spec/rules/0/validate/failureAction","value":"Enforce"}]'
-sleep 10   # the webhook takes a moment to start refusing
+sleep 10
 kubectl apply -f escape-node-2.yaml; echo "apply exit=$?"
 ```
 
@@ -2277,11 +2280,12 @@ pod/escape-node-2 created
 
 Dry-run found the one Pod and admitted the new one, as it should: it denies
 nothing. Now switch the constraint to `deny` and send the same file again,
-which is the manifest Kyverno refused in the Enforce section:
+which is the manifest Kyverno refused in the Enforce section. The block waits
+for the webhook to start refusing:
 
 ```sh
 kubectl patch noprivileged no-privileged --type merge -p '{"spec":{"enforcementAction":"deny"}}'
-sleep 10   # the webhook takes a moment to start refusing
+sleep 10
 kubectl apply -f escape-node-2.yaml; echo "apply exit=$?"
 ```
 
