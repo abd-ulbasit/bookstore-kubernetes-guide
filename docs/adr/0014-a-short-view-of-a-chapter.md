@@ -68,7 +68,7 @@ Essentials closes sections and shortens long blocks. Nothing is deleted.**
   closed section. Switching to Full does.
 * **Bad:** the times are estimates from word counts. Nobody has timed readers.
   Where the short view closes little, both buttons can show the same minutes.
-* **Bad:** a page with the switch is larger, by about 0.7 KB compressed in the
+* **Bad:** a page with the switch is larger, by about 0.75 KB compressed in the
   median. A new stylesheet and script come with the site (about 4.5 KB
   compressed together; the script only on chapters with the switch).
 * **Follow-ups:** the 10 percent rule rests on an estimate of heights, within 3
