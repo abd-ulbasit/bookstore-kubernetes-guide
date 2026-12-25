@@ -140,6 +140,18 @@ That file already carries the probes and the `preStop` hook this chapter
 explains. You will read them, apply the file and watch what they do. No step
 changes a field in that file.
 
+**Start here directly.** From the repository root, `make lab-start CH=01.02`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)).
+
+The file in step 1 names no namespace, so make `bookstore` the default one, as
+[01.01](01-pods.md#restricted-namespace) does. After `lab-start` your context
+does not have it yet:
+
+```sh
+kubectl config set-context --current --namespace=bookstore
+```
+
 The catalog app implements the routes the probes call. Its source is
 [`catalog/main.go`](../examples/bookstore/app/catalog/main.go). `GET /healthz`
 always answers `200 {"status":"ok"}`. `GET /readyz` answers `503` with
@@ -286,14 +298,15 @@ spec:
     - name: tmp
       emptyDir: {}
 EOF
+sleep 90          # the probes need time to run
 kubectl get pod catalog-lab
 kubectl get pod catalog-lab -o jsonpath='{range .status.conditions[*]}{.type}={.status}{"\n"}{end}'
 kubectl logs catalog-lab -c catalog | grep readyz
 kubectl describe pod catalog-lab | sed -n '/^Events:/,$p'
 ```
 
-The Pod needs a minute or so before the probes have run, so read the results
-after that:
+The Pod needs a minute or so before the probes have run, so the block waits
+before it reads the results:
 
 <!-- gate: output -->
 ```text
@@ -362,9 +375,12 @@ The cause is the `log-sidecar`. It runs a `sh` loop as PID 1 in its own
 container. Nothing in that container installs a `SIGTERM` handler, and the
 kernel does not apply the default `SIGTERM` action to PID 1, so the signal does
 nothing. The kubelet waits out the grace period and then kills the container.
-The signal masks show it. You can read them from inside the container:
+The signal masks show it. The delete removed the Pod, so start it again, then
+read the masks from inside the container:
 
 ```sh
+kubectl apply -f examples/bookstore/raw-manifests/02-catalog-pod-sidecar.yaml
+kubectl wait --for=condition=Ready pod/catalog --timeout=120s
 kubectl exec catalog -c log-sidecar -- grep -E 'SigIgn|SigCgt' /proc/1/status
 ```
 
@@ -473,11 +489,17 @@ port is open too. The catalog serves `/healthz`, `/readyz`, `/metrics` and
 `/books` on `:8080` with no authentication.
 
 A client Pod in the same namespace shows it. The client runs as
-`storefront-sa`, and the namespace has no NetworkPolicy, so the client reaches
+`storefront-sa`, which the manifest below creates, and the namespace has no NetworkPolicy, so the client reaches
 the catalog on all four routes:
 
 ```sh
 kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: storefront-sa
+automountServiceAccountToken: false
+---
 apiVersion: v1
 kind: Pod
 metadata:
@@ -556,6 +578,9 @@ The controls, from the simplest to the strongest:
 4. Serve the probes on a second container port that no Service publishes. The
    Bookstore does not do this, because its probes share the API port. It is the
    stronger option, and it is an app change, so it is not in this Part.
+
+**Check your work.** From the repository root, `make lab-check CH=01.02` tells
+you which points of this lab are done and which are not yet.
 
 ## Lifecycle hooks
 

@@ -34,7 +34,9 @@ BOOKSTORE = f"{EXAMPLES}/bookstore"
 PLATFORM = f"{EXAMPLES}/bookstore-platform"
 FLAGS = ("gates", "helm", "kustomize", "controls", "gauntlet")
 LISTS = ("pipeline", "images", "runtime", "go_services", "terraform", "labs")
-BOOKSTORE_LABS = ["02.01", "02.02", "02.03", "02.04", "02.05", "02.06"]
+# 01.06 builds no Bookstore image and applies no Bookstore manifest.
+BOOKSTORE_LABS = ["01.01", "01.02", "01.03", "01.04", "01.05", "01.07", "01.08",
+                  "02.01", "02.02", "02.03", "02.04", "02.05", "02.06"]
 
 
 def decide(*paths):
@@ -106,6 +108,8 @@ class Rules(ScopeCase):
 
     def test_a_chapter_proves_its_lab_and_the_labs_that_start_from_it(self):
         for path, labs in {
+                "full-guide/01-core-workloads/03-resources-and-qos.md": ["01.03", "01.05", "01.07", "01.08"],
+                "full-guide/01-core-workloads/06-daemonsets.md": ["01.06"],
                 "full-guide/02-networking/02-services.md": ["02.02", "02.03", "02.04", "02.05", "02.06"],
                 "full-guide/02-networking/06-network-policies.md": ["02.06"],
                 "full-guide/02-networking/07-service-data-path.md": ["02.07"]}.items():

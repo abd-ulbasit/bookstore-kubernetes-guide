@@ -144,6 +144,10 @@ are relative to it. Have the cluster from
 `bookstore` namespace and ServiceAccount `catalog-sa` from
 [01.01](01-pods.md#restricted-namespace).
 
+**Start here directly.** From the repository root, `make lab-start CH=01.03`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)).
+
 The steps first add the namespace's boundary, then prove each control with a
 Pod that the control acts on. Two steps fail on purpose, and each is labelled.
 
@@ -459,6 +463,9 @@ runs under them.
 ```sh
 kubectl delete pod memhog cpu-fill -n bookstore --now
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=01.03` tells
+you which points of this lab are done and which are not yet.
 
 ## How it works under the hood
 

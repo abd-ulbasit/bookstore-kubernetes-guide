@@ -149,6 +149,10 @@ image loaded into the cluster. The canary introduces a **Service** a little
 ahead of [Part 02](../02-networking/02-services.md). It is kept minimal, only
 so the split is observable.
 
+**Start here directly.** From the repository root, `make lab-start CH=01.08`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)).
+
 ### 1. Two tracks behind one Service
 
 The key idea: a **Service selects on `app: catalog` only**. Two Deployments,
@@ -397,13 +401,43 @@ counter through the API server's proxy. The probe calls only `/books`. The
 kubelet's probes call `/healthz` and `/readyz`, which have their own handler
 labels, so they do not inflate the count.
 
+The counters start at zero for new Pods and only go up, so read them before and
+after a probe and subtract. This helper sums them per track:
+
+```sh
+# served: the 200 responses on /books per track, from each catalog Pod's own
+# counter. Pods being deleted are skipped. A missing track label shows <none>.
+served() {
+  kubectl get pods -n bookstore -l app=catalog \
+    -o custom-columns=POD:.metadata.name,TRACK:.metadata.labels.track,DELETING:.metadata.deletionTimestamp --no-headers |
+  while read -r pod track deleting; do
+    [ "$deleting" = "<none>" ] || continue
+    kubectl get --raw "/api/v1/namespaces/bookstore/pods/$pod:8080/proxy/metrics" |
+      awk -v t="$track" '/^http_requests_total/ && /handler="books"/ && /code="200"/ {n += $NF}
+        END {print t, n + 0}'
+  done | awk '{ s[$1] += $2 } END { for (t in s) print t, s[t] }' | sort
+}
+```
+
+Before the probe, the counters are zero:
+
+```sh
+served
+```
+
+<!-- gate: output -->
+```text
+canary 0
+stable 0
+```
+
 The probe is a client Pod with the baseline and its own ServiceAccount,
 `probe-sa`, so it holds no catalog identity. The busybox image declares no
 user, so the probe sets `runAsUser` to 65534 (`nobody`). The image is pinned by
 digest, with the tag in a comment, as the baseline asks for third-party images.
+Save the manifest as `curlbox.yaml`:
 
-```sh
-kubectl apply -f - <<'EOF'
+```yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -449,52 +483,14 @@ spec:
   volumes:
     - name: tmp
       emptyDir: {}
-EOF
+```
+
+```sh
+kubectl apply -f curlbox.yaml
 ```
 
 The Pod sends 200 requests and exits. `restartPolicy: Never` leaves it
-`Succeeded`, and the next command waits for that:
-
-```sh
-kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/curlbox -n bookstore --timeout=180s
-```
-
-<!-- gate: output -->
-```text
-pod/curlbox condition met
-```
-
-The counters start at zero for new Pods and only go up, so read them before and
-after a probe and subtract. This helper sums them per track:
-
-```sh
-# served: the 200 responses on /books per track, from each catalog Pod's own
-# counter. Pods being deleted are skipped. A missing track label shows <none>.
-served() {
-  kubectl get pods -n bookstore -l app=catalog \
-    -o custom-columns=POD:.metadata.name,TRACK:.metadata.labels.track,DELETING:.metadata.deletionTimestamp --no-headers |
-  while read -r pod track deleting; do
-    [ "$deleting" = "<none>" ] || continue
-    kubectl get --raw "/api/v1/namespaces/bookstore/pods/$pod:8080/proxy/metrics" |
-      awk -v t="$track" '/^http_requests_total/ && /handler="books"/ && /code="200"/ {n += $NF}
-        END {print t, n + 0}'
-  done | awk '{ s[$1] += $2 } END { for (t in s) print t, s[t] }' | sort
-}
-```
-
-Before the first probe, the counters are zero:
-
-```sh
-served
-```
-
-<!-- gate: output -->
-```text
-canary 0
-stable 0
-```
-
-After the probe, read them again:
+`Succeeded`. Wait for that, then read the counters again:
 
 ```sh
 kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/curlbox -n bookstore --timeout=180s
@@ -560,12 +556,11 @@ stable 140
 
 The first canary Pod keeps its count of 16. The two new canary Pods start at
 zero, and the two stable Pods that scaled down take their counts with them.
-Probe again, after deleting the previous probe Pod and applying the manifest
-from step 2:
+Probe again, after deleting the previous probe Pod:
 
 ```sh
 kubectl delete pod curlbox -n bookstore --ignore-not-found
-# apply the probe manifest from step 2 again, then wait:
+kubectl apply -f curlbox.yaml          # the probe of step 2, again
 kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/curlbox -n bookstore --timeout=180s
 served
 ```
@@ -692,11 +687,11 @@ catalog-stable-5cc48c67c7-xv684   1/1     Running   0          5m7s    stable
 stable 265
 ```
 
-Probe again, with the same probe manifest as step 2:
+Probe again, with the same `curlbox.yaml`:
 
 ```sh
 kubectl delete pod curlbox -n bookstore
-# apply the probe manifest from step 2 again, then wait:
+kubectl apply -f curlbox.yaml          # the probe of step 2, again
 kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/curlbox -n bookstore --timeout=180s
 served
 ```
@@ -833,6 +828,9 @@ A rollback restores code, not state. The bad build may have read credentials
 or called services with the identity it had. Those stay valid until they are
 rotated ([05.04](../05-security/04-secrets-and-cluster-hardening.md)). Keep the
 bad ReplicaSet at zero replicas until you have read it.
+
+**Check your work.** From the repository root, `make lab-check CH=01.08` tells
+you which points of this lab are done and which are not yet.
 
 ### 6. Refusals, shown once
 

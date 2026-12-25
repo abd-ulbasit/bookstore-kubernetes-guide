@@ -168,6 +168,11 @@ from `35-priorityclasses.yaml`. The official `postgres:16` image comes from
 the registry, so no `kind load` is needed. It is pinned by digest, as the
 [baseline](01-pods.md#baseline-image-digest) asks, with the tag in a comment.
 
+**Start here directly.** From the repository root, `make lab-start CH=01.05`
+brings a local kind cluster to "Apply, and wait
+for a query"
+([how it works](../examples/labs/README.md)).
+
 > **Credentials come from a Secret.** `POSTGRES_USER`, `POSTGRES_PASSWORD` and
 > `POSTGRES_DB` come from `db-credentials`, one `secretKeyRef` per key. The
 > Secret also holds the broker login, so the StatefulSet does not use
@@ -509,6 +514,9 @@ statefulset.apps/postgres created
 NAME              STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
 data-postgres-0   Bound    pvc-2eb0f1fa-584a-41e9-882c-e2302b84dcd9   1Gi        RWO            standard       <unset>                 9m16s
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=01.05` tells
+you which points of this lab are done and which are not yet. It does not read the row.
 
 > **Lineage / forward refs.** This adds the data tier. The schema comes from
 > the migration Job in [01.07](07-jobs-and-cronjobs.md)
