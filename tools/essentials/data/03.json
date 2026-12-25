@@ -30,6 +30,14 @@
     "id": "further-reading",
     "why": "reading list, not needed on a first reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "3",
+    "needs": [
+     "the-gap-the-bookstore-still-has"
+    ]
+   }
   ]
  },
  "03-config-and-storage/03-volumes.md": {

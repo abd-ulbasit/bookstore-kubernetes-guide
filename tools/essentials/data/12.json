@@ -338,10 +338,6 @@
  "12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md": {
   "fold": [
    {
-    "id": "owasp-llm-top-10-as-a-map-of-this-service",
-    "why": "reference map"
-   },
-   {
     "id": "an-ml-bom-that-validates",
     "why": "side artifact, no later step uses it"
    },
@@ -356,14 +352,6 @@
    {
     "id": "further-reading",
     "why": "further reading"
-   }
-  ],
-  "self_test": [
-   {
-    "questions": "7",
-    "needs": [
-     "owasp-llm-top-10-as-a-map-of-this-service"
-    ]
    }
   ],
   "note": "One long chain from scan to gateway; more than usual stays open. Part 5 stays because the tear down sits under it."
@@ -412,6 +400,12 @@
     "questions": "4",
     "needs": [
      "how-it-works-under-the-hood"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
+     "step-14-the-prompt-injection-test-as-a-ci-gate"
     ]
    }
   ],
@@ -1228,6 +1222,14 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "3",
+    "needs": [
+     "step-5-three-clocks"
+    ]
    }
   ]
  },

@@ -10,7 +10,15 @@
     "why": "reading list, not needed on a first reading"
    }
   ],
-  "note": "baseline and lab are one chain that later chapters reuse; nearly all kept"
+  "note": "baseline and lab are one chain that later chapters reuse; nearly all kept",
+  "self_test": [
+   {
+    "questions": "3 and 5",
+    "needs": [
+     "how-it-works-under-the-hood"
+    ]
+   }
+  ]
  },
  "01-core-workloads/02-health-and-lifecycle.md": {
   "fold": [

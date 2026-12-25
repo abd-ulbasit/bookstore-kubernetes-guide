@@ -67,6 +67,15 @@ def shape(entry) -> list[str]:
     return out
 
 
+def once(pairs: list[tuple[str, object]]) -> dict:
+    """A JSON object; Python would keep only the last of two equal keys."""
+    keys = [key for key, _ in pairs]
+    twice = sorted({key for key in keys if keys.count(key) > 1})
+    if twice:
+        raise ValueError(f'"{twice[0]}" is there twice; keep one')
+    return dict(pairs)
+
+
 def load(folder: Path | None = None) -> tuple[dict[str, tuple[str, dict]], list[str]]:
     """{chapter: (data file, entry)} of every data file, and what is wrong."""
     entries: dict[str, tuple[str, dict]] = {}
@@ -74,7 +83,7 @@ def load(folder: Path | None = None) -> tuple[dict[str, tuple[str, dict]], list[
     for file in sorted((folder or data_dir()).glob("*.json")):
         where = shown(file)
         try:
-            data = json.loads(file.read_text(encoding="utf-8"))
+            data = json.loads(file.read_text(encoding="utf-8"), object_pairs_hook=once)
             if not isinstance(data, dict):
                 raise ValueError("not an object of chapters")
         except ValueError as error:
@@ -134,17 +143,25 @@ def entry_problems(where: str, chapter: str, entry: dict, html: str) -> list[str
             say(f'"{ident}" is inside a quote, a list or a box; fold the section around it')
         else:
             folds.append(ident)
-    for outer, after in view.regions(headings, end, set(folds)):
+    closed = view.regions(headings, end, set(folds))
+    for outer, after in closed:
         for ident in folds:
             if outer.start < by_id[ident].start < after:
                 say(f'"{ident}" is inside the folded section "{outer.id}"; delete one of the two from "fold"')
+
+    def around(ident: str) -> str:
+        """The folded section that hides this heading, "" if none does."""
+        return next((outer.id for outer, after in closed if outer.start < by_id[ident].start < after), "")
+
     for test in entry.get("self_test", []):
         for need in test["needs"]:
-            known(need, "needs")
+            if known(need, "needs") and need not in folds and not around(need):
+                say(f'"{need}" stays open in the short view; delete it from "needs"')
         if not any(view.SELF_TEST.match(heading.title) for heading in headings):
             say('"self_test" needs a "Test your understanding" heading; delete it or add the heading')
     for note in entry.get("notes", []):
-        known(note["at"], "at")
+        if known(note["at"], "at") and around(note["at"]):
+            say(f'the note at "{note["at"]}" would be hidden; write it at "{around(note["at"])}"')
     return out
 
 
