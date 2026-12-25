@@ -37,7 +37,8 @@ LISTS = ("pipeline", "images", "runtime", "go_services", "terraform", "labs")
 # 01.06 builds no Bookstore image and applies no Bookstore manifest.
 BOOKSTORE_LABS = ["01.01", "01.02", "01.03", "01.04", "01.05", "01.07", "01.08",
                   "02.01", "02.02", "02.03", "02.04", "02.05", "02.06",
-                  "03.01", "03.02", "03.03", "03.04", "03.05"]
+                  "03.01", "03.02", "03.03", "03.04", "03.05",
+                  "04.02"]
 
 
 def decide(*paths):
@@ -106,6 +107,10 @@ class Rules(ScopeCase):
     def test_raw_manifests(self):
         self.assertOnly(decide(f"{BOOKSTORE}/raw-manifests/10-x.yaml"), gates=True,
                         runtime=["raw"], images=list(cs.SERVICES), labs=BOOKSTORE_LABS)
+
+    def test_the_priority_classes_also_prove_the_lab_that_only_applies_them(self):
+        self.assertEqual(decide(f"{BOOKSTORE}/raw-manifests/35-priorityclasses.yaml").values["labs"],
+                         BOOKSTORE_LABS[:-1] + ["04.02", "04.03"])
 
     def test_a_chapter_proves_its_lab_and_the_labs_that_start_from_it(self):
         for path, labs in {
