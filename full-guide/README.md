@@ -58,7 +58,7 @@ a command line, Git and Docker, no Kubernetes knowledge and no cloud account.
 </div>
 
 The hours add up the times that the chapters give. Reading every line and
-running every lab takes longer: the full course in production is then <!-- size:upper-production -->about 460 hours<!-- /size -->.
+running every lab takes longer: the full course in production is then <!-- size:upper-production -->about 465 hours<!-- /size -->.
 [The longer figure for each goal](how-to-use.md#how-the-hours-are-counted).
 
 ## What you can do after each Part

@@ -42,7 +42,7 @@ takes longer:
 | Goal | By the chapters' own times | Every line and every lab |
 |---|---|---|
 | Get a first app running | <!-- size:first-app -->14 chapters, about 20 hours<!-- /size --> | <!-- size:upper-first-app -->about 60 hours<!-- /size --> |
-| Run it safely in production | <!-- size:production -->72 chapters, about 100 hours<!-- /size --> | <!-- size:upper-production -->about 460 hours<!-- /size --> |
+| Run it safely in production | <!-- size:production -->72 chapters, about 100 hours<!-- /size --> | <!-- size:upper-production -->about 465 hours<!-- /size --> |
 | Build and run a platform | <!-- size:platform -->64 chapters, about 95 hours<!-- /size --> | <!-- size:upper-platform -->about 535 hours<!-- /size --> |
 | Serve ML and LLM workloads | <!-- size:models -->28 chapters, about 50 hours<!-- /size --> | <!-- size:upper-models -->about 225 hours<!-- /size --> |
 | Practise fixing broken clusters | <!-- size:repair -->11 chapters, about 15 hours<!-- /size --> | <!-- size:upper-repair -->about 95 hours<!-- /size --> |
