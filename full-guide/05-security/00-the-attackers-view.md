@@ -165,6 +165,10 @@ What did not work the first time, shown rather than hidden:
 - A token still worked for a short time after its Pod was deleted. The probes
   checked again after a minute, and the token was refused.
 
+**Start here directly.** From the repository root, `make lab-start CH=05.00`
+brings the guide's kind cluster to this point, and you begin with the next
+heading ([how it works](../examples/labs/README.md)). Work in `full-guide/`.
+
 ### Set up the target, a neighbour and the weak app
 
 Three namespaces. `p05-target` holds the ledger, a service the application
@@ -294,6 +298,7 @@ Save the Service as `checkout-service.yaml`:
 
 ```yaml
 apiVersion: v1
+# The Service of the weak app. It is applied before the Pod.
 kind: Service
 metadata:
   name: checkout
@@ -926,6 +931,12 @@ authenticated, and this run shows that. The earlier probe runs showed that the
 refusal is not instant: the token still worked for a short time after its Pod
 was deleted. That window is why the lab waits, and the chapter does not claim a
 number.
+
+**Check your work.** From the repository root, `make lab-check CH=05.00` tells
+you which points of this lab are done and which are not yet. It reads the state
+that the lab ends in. The point about the allowed path, `checkout` to the
+ledger, already passes once the first Pods run, because hardening is meant to
+keep that path.
 
 ## How it works under the hood
 
