@@ -164,6 +164,15 @@ period ends. The node is idle the whole time, and the limit still applies.
 
 ## Hands-on: reading a kind node's cgroups
 
+**Run it with its script.** The blocks below show what
+[labs/19-02.sh](../examples/security-lab/labs/19-02.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/19-02.sh`.
+The Go steps come from
+[labs/19-02-goruntime.sh](../examples/security-lab/labs/19-02-goruntime.sh),
+as the list below says.
+
 This lab reads the cgroup files that the kubelet and the container runtime
 write on a one-node kind cluster. It starts with three Pods, one for each QoS
 class, and reads where each one sits in the tree and which files hold its CPU

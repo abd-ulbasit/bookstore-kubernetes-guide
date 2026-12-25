@@ -877,6 +877,10 @@ in a cluster you can roll back.
 
 ## Hands-on: the kubelet on one kind worker
 
+**Run it with its script.** The blocks below show what
+[labs/19-01.sh](../examples/security-lab/labs/19-01.sh) runs, so do not paste
+them one by one.
+
 This lab changes the kubelet on one worker and then watches what the node does
 about it. You add a reservation through the kubelet's drop-in directory, add a
 RuntimeClass that adds Pod overhead, and push the worker into memory pressure

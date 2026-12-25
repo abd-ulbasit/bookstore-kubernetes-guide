@@ -143,6 +143,10 @@ sequenceDiagram
 
 ## Hands-on: a service that must count right
 
+**Run it with its script.** The blocks below show what
+[labs/20-02.sh](../examples/security-lab/labs/20-02.sh) runs, so do not paste
+them one by one.
+
 The lab is a small Go service over PostgreSQL 16. It takes orders from
 tenants, subtracts stock, and stores one key per committed order. Its tests
 run under the race detector. The lab also lets you break one repair on purpose

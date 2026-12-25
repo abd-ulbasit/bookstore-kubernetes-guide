@@ -888,6 +888,13 @@ measure moved.
 
 ## Hands-on: the scorecard check and a metrics stack
 
+**Run it with its script.** The blocks below show what
+[labs/18-03.sh](../examples/security-lab/labs/18-03.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/18-03.sh`.
+Part 2 needs a `kind-` context on a fresh cluster.
+
 This lab checks the chapter's records on your own machine, then builds a
 small metrics stack on a kind cluster. The script is
 `examples/security-lab/labs/18-03.sh`. Its transcript, which every output

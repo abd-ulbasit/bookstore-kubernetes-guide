@@ -441,6 +441,12 @@ The CI side of the same risk, including the tj-actions case, is in
 
 ## Hands-on: the attacks, and the control that stops each
 
+**Run it with its script.** The blocks below show what
+[labs/18-05.sh](../examples/security-lab/labs/18-05.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/18-05.sh`.
+
 The lab has 10 parts (0 to 9) and 44 steps. Part 0 pins the tools (steps 1 to 5). Parts 1
 to 6 each run an attack against fixtures served from a loopback server, and
 then the control that stops it. Part 7 runs Renovate on the guide's own files,

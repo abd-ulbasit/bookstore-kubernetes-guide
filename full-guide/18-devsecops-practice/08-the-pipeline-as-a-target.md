@@ -279,6 +279,12 @@ on GitHub, in a separate workflow.
 
 ## Hands-on: the pipeline as a target
 
+**Run it with its script.** The blocks below show what
+[labs/18-08.sh](../examples/security-lab/labs/18-08.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/18-08.sh`.
+
 The lab is a script, [`labs/18-08.sh`][lab], run from a checkout of this
 repository. It starts no cluster and creates no namespace. It runs `act`, a
 local runner for GitHub Actions, and two linters against workflows it plants.

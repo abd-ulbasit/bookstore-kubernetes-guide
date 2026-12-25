@@ -953,6 +953,13 @@ goes with it.
 
 ## Hands-on with the Bookstore
 
+**Run it with its script.** The blocks below show what
+[labs/18-06.sh](../examples/security-lab/labs/18-06.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/18-06.sh`.
+It needs a `kind-` context on a cluster you own.
+
 This lab runs the attacks from this chapter against a small Go service. The
 service has the bugs this chapter covers. You run each attack yourself, and
 only then read the rule that would catch it. Every attack step is labelled

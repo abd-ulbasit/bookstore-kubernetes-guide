@@ -107,6 +107,10 @@ old transaction, and a full pool in the application. Steps 11 to 13 cover them.
 
 ## Hands-on: four slow queries and one full pool
 
+**Run it with its script.** The blocks below show what
+[labs/20-03.sh](../examples/security-lab/labs/20-03.sh) runs, so do not paste
+them one by one.
+
 The lab starts a database, breaks it in known ways and fixes each one. Read each
 step and write your prediction before you look at its output in the chapter or
 in the run, and keep a wrong one on the page.

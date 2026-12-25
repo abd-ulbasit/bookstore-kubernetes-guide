@@ -215,6 +215,14 @@ containerd's, and the next sections show how to read each one.
 
 ## Hands-on: starting Pods on a kind node and reading what the node did
 
+**Run it with its script.** The blocks below show what
+[labs/19-03.sh](../examples/security-lab/labs/19-03.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/19-03.sh`.
+Some steps come from a second and a third script, which the text below
+names.
+
 This lab starts Pods on a kind cluster of its own and reads each start from
 two ends. The API shows what the kubelet reported, as events and conditions.
 The node shows what containerd did: the sandbox, the image pull and the

@@ -658,6 +658,13 @@ team, and a change to it is a reviewed pull request, as is a change to a rule.
 
 ## Hands-on: detect, respond, drill
 
+**Run it with its script.** The blocks below show what
+[labs/18-12.sh](../examples/security-lab/labs/18-12.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/18-12.sh`.
+It needs a `kind-` context on a cluster you own.
+
 The lab script has eight parts, and this section runs all of them as the
 transcript recorded them. Part 2 builds a throwaway cluster whose API server
 writes an audit log, and replays that log through the audit rules. Every tool

@@ -390,6 +390,13 @@ and what they leave behind.
 
 ## Hands-on: from a commit to a rotated secret
 
+**Run it with its script.** The blocks below show what
+[labs/18-10.sh](../examples/security-lab/labs/18-10.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/18-10.sh`.
+It needs Linux on x86-64, and its cluster parts need a `kind-` context.
+
 The lab is one script, `labs/18-10.sh`, in ten parts. Parts 1 to 5 are the
 developer side: scanners, hooks, a sweep and a build. Parts 6 to 10 are the
 response: a leaked token, where values leak, a rotation and an inventory. This

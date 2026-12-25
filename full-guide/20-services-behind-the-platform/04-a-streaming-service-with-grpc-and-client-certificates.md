@@ -144,6 +144,12 @@ flowchart LR
 
 ## Hands-on: a stock watch that knows who is asking
 
+**Run it with its script.** The blocks below show what
+[labs/20-04.sh](../examples/security-lab/labs/20-04.sh) runs, so do not paste
+them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/20-04.sh`.
+
 `stockwatch` is the server. It streams stock changes, checks each client
 certificate, and can keep a change log for resume. `stockctl` is the client.
 The code is in
