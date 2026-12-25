@@ -165,8 +165,8 @@ brings a local kind cluster to step 1, with step 0 done
 ### 0. Prerequisites
 
 Bring up the Bookstore as the earlier chapters did: the `bookstore` namespace
-with ServiceAccounts, config, redis, postgres, catalog, orders, the Services
-and the network policies. The Deployments name the Part 04 priority classes,
+with ServiceAccounts, config, redis, RabbitMQ (orders publishes each order
+to it), postgres, catalog, orders, the Services and the network policies. The Deployments name the Part 04 priority classes,
 so those must exist first.
 
 ```sh
@@ -176,6 +176,7 @@ kubectl apply -f examples/bookstore/raw-manifests/00-namespace.yaml \
   -f examples/bookstore/raw-manifests/15-catalog-config.yaml \
   -f examples/bookstore/raw-manifests/16-db-credentials.yaml
 kubectl apply -f examples/bookstore/raw-manifests/12-redis.yaml \
+  -f examples/bookstore/raw-manifests/13-rabbitmq.yaml \
   -f examples/bookstore/raw-manifests/20-postgres-statefulset.yaml \
   -f examples/bookstore/raw-manifests/40-services.yaml \
   -f examples/bookstore/raw-manifests/60-networkpolicy.yaml
