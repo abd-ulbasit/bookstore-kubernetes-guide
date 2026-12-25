@@ -2007,8 +2007,15 @@ CSI, synced: Secret          keys=0  lines-holding-the-password=0
 
 `until_ok` is the lab's helper that waits for a command to succeed, with a
 time limit. Here it waits for the Secret to disappear. The count is zero
-afterwards, so the synced copy exists only while a Pod uses it. The script
-then applies the Pod again, so Step 32 has a running consumer.
+afterwards, so the synced copy exists only while a Pod uses it.
+
+Step 32 needs that Pod again. Apply it and wait until it is Ready. The script
+does the same here and prints nothing for it:
+
+```bash
+$ kubectl apply -f catalog-csi-sync.yaml
+kubectl -n p11-11-csi-sync wait --for=condition=Ready pod/catalog --timeout=180s
+```
 
 #### Step 32: rotation, and what reaches the Pod
 
