@@ -283,8 +283,10 @@ kubectl apply -f examples/bookstore/raw-manifests/16-db-credentials.yaml
 # cluster-scoped scheduling dep + local image (Part 04 / repo README):
 kubectl apply -f examples/bookstore/raw-manifests/35-priorityclasses.yaml
 kind load docker-image bookstore/catalog:dev --name bookstore   # if using kind
-# catalog carries DB_DSN, so it needs Postgres + the schema Job to go Ready
-# (its /readyz pings Postgres). Bring those up and gate on the Job first.
+# catalog carries DB_DSN and REDIS_ADDR, and its /readyz pings both, so it
+# needs redis, Postgres and the schema Job to go Ready. Bring those up first.
+kubectl apply -f examples/bookstore/raw-manifests/12-redis.yaml
+kubectl rollout status deployment/redis -n bookstore
 kubectl apply -f examples/bookstore/raw-manifests/20-postgres-statefulset.yaml
 kubectl rollout status statefulset/postgres -n bookstore
 kubectl apply -f examples/bookstore/raw-manifests/21-db-migrate-job.yaml   # schema
