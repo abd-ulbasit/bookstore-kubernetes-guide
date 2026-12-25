@@ -39,7 +39,8 @@ BOOKSTORE_LABS = ["00.07", "00.08", "01.01", "01.02", "01.03", "01.04", "01.05",
                   "02.01", "02.02", "02.03", "02.04", "02.05", "02.06",
                   "03.01", "03.02", "03.03", "03.04", "03.05",
                   "04.02",
-                  "05.01", "05.10"]
+                  "05.01", "05.10",
+                  "06.01", "06.02", "06.03", "06.04", "06.05", "06.06"]
 
 
 def decide(*paths):
@@ -116,7 +117,7 @@ class Rules(ScopeCase):
 
     def test_the_priority_classes_also_prove_the_lab_that_only_applies_them(self):
         self.assertEqual(decide(f"{BOOKSTORE}/raw-manifests/35-priorityclasses.yaml").values["labs"],
-                         BOOKSTORE_LABS[:-3] + ["04.02", "04.03", "05.01", "05.10"])
+                         sorted(BOOKSTORE_LABS + ["04.03"]))
 
     def test_a_chapter_proves_its_lab_and_the_labs_that_start_from_it(self):
         for path, labs in {
@@ -126,7 +127,10 @@ class Rules(ScopeCase):
                 "full-guide/02-networking/02-services.md": ["02.02", "02.03", "02.04", "02.05", "02.06",
                                                             "03.01", "03.02", "03.03", "03.04", "03.05"],
                 "full-guide/02-networking/06-network-policies.md": ["02.06"],
-                "full-guide/02-networking/07-service-data-path.md": ["02.07"]}.items():
+                "full-guide/02-networking/07-service-data-path.md": ["02.07"],
+                # Other labs run blocks of this chapter, without starting from it.
+                "full-guide/06-production-readiness/04-autoscaling.md": ["06.04", "06.06"],
+                "full-guide/06-production-readiness/06-capacity-and-cost.md": ["06.04", "06.06"]}.items():
             with self.subTest(path=path):
                 self.assertOnly(decide(path), gates=True, labs=labs)
 
@@ -454,7 +458,8 @@ class WorkflowsAreCovered(unittest.TestCase):
     def test_the_parts_that_are_getting_labs_start_the_workflow(self):
         data = self.workflows["lab-commands"]
         paths = data.get("on", data.get(True))["pull_request"]["paths"]
-        for part in ("00-foundations", "01-core-workloads", "02-networking", "03-config-and-storage", "04-scheduling"):
+        for part in ("00-foundations", "01-core-workloads", "02-networking", "03-config-and-storage",
+                     "04-scheduling", "05-security", "06-production-readiness"):
             with self.subTest(part=part):
                 self.assertTrue((REPO / "full-guide" / part).is_dir())
                 self.assertIn(f"full-guide/{part}/**", paths)

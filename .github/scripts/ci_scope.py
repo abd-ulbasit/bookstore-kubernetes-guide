@@ -52,7 +52,9 @@ def read_labs() -> dict[str, dict]:
     for path in sorted((Path(__file__).resolve().parents[2] / "full-guide/examples/labs").glob("*.ini")):
         ini = configparser.ConfigParser(interpolation=None, delimiters=("=",), empty_lines_in_values=False)
         ini.read(path, encoding="utf-8")
-        found[path.stem] = dict(ini["lab"])
+        # `block 06.01 "..."` and `save 06.06 FILE` read another lab's chapter.
+        borrowed = re.findall(r"^\s*(?:block|save) (\d\d\.\d\d) ", path.read_text(encoding="utf-8"), re.M)
+        found[path.stem] = {**ini["lab"], "borrows": " ".join(sorted(set(borrowed)))}
     return found
 
 
@@ -124,7 +126,9 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
     # every lab that starts from its result. The labs of 02.08 and 03.06 are scripts.
     (_E + r"labs/(?!README\.md$)", ("labs:*",)),
     *[(re.escape(f"full-guide/{LABS[lab]['chapter']}"),
-       tuple(f"labs:{later}" for later in LABS if lab in lab_and_before(later))) for lab in LABS],
+       tuple(f"labs:{later}" for later in LABS
+             if lab in lab_and_before(later)
+             or any(lab in LABS[i]["borrows"].split() for i in lab_and_before(later)))) for lab in LABS],
     (_E + r"security-lab/labs/02-08\.sh$", ("labs:02.08",)),
     (_E + r"security-lab/labs/03-06\.sh$", ("labs:03.06",)),
     # 05.10 applies the capstone overlays, which build on the kustomize base,
