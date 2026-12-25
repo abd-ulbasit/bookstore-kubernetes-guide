@@ -228,7 +228,7 @@ to change, so it never sleeps for a fixed time.
 
 To run the lab by hand, work in one shell, in bash or zsh, from a new empty
 directory under your home directory, because some Docker setups share nothing
-else with their VM. The steps write the kind config, two keys and two raw
+else with their VM. The steps write the kind config, two keys and raw
 copies of Secrets there, and later steps use the variables and functions that
 earlier ones set. `ENC_DIR` is the directory the node mounts, and
 `write_config` writes the file the apiserver reads. With no arguments it writes
@@ -238,7 +238,7 @@ earlier ones set. `ENC_DIR` is the directory the node mounts, and
 ENC_DIR=$PWD/enc
 NODE=lab-secrets-control-plane
 mkdir -p "$ENC_DIR"
-# write_config [NAME=KEYFILE ...]: the first key encrypts new writes, every key
+# write_config NAME=KEYFILE ...: the first key encrypts new writes, every key
 # decrypts, and identity stays last unless PLAINTEXT_FALLBACK=0.
 write_config() {
   local pair
@@ -376,7 +376,9 @@ and so does anyone who can read the raw bytes in etcd.
 
 This is the view of someone holding the data directory or a backup, with a
 shell on the node. The lab reads etcd through the etcd container's own
-`etcdctl`, with the client certificates the node already holds:
+`etcdctl`, with the client certificates the node already holds. It keeps a
+copy of the bytes it reads, `plain-db.raw`, which step 8b writes back into
+etcd:
 
 ```sh
 etcd_ctl() {
@@ -392,7 +394,7 @@ etcd_get() {
   etcd_ctl get "/registry/secrets/secrets-lab/$1" --print-value-only
 }
 etcd_get db-credentials > db.raw
-cp db.raw plain-db.raw   # step 8b writes this copy back
+cp db.raw plain-db.raw
 head -c 4 db.raw | od -An -c
 grep -a -o 'lab-marker-[0-9a-f]*' db.raw
 ```
@@ -428,7 +430,7 @@ encryption metrics change, which is the sign of a reload:
 encryption_metrics() {
   kubectl get --raw /metrics | grep '^apiserver_encryption_config_controller' | sort
 }
-# apply_config [NAME=KEYFILE ...]: write the config, wait up to 5 minutes.
+# apply_config NAME=KEYFILE ...: write the config, wait up to 5 minutes.
 apply_config() {
   local before i
   before=$(encryption_metrics)
@@ -807,6 +809,7 @@ between them.
 kubectl apply -f app.yaml
 kubectl wait --for=condition=Ready pod/app-env pod/app-file -n secrets-lab --timeout=180s
 kubectl exec -n secrets-lab app-env -- sh -c 'tr "\0" "\n" </proc/1/environ | grep DB_PASSWORD'
+kubectl exec -n secrets-lab app-env -- sh -c 'echo "exec session: $DB_PASSWORD"'
 kubectl exec -n secrets-lab app-file -- ls -lL /etc/creds/password
 kubectl exec -n secrets-lab app-file -- cat /etc/creds/password; echo
 kubectl exec -n secrets-lab app-file -- sh -c "grep '/etc/creds ' /proc/mounts | cut -d ' ' -f 3"
@@ -909,13 +912,15 @@ the result instead of quoting a rule.
 With `MODE=all` the script deletes the throwaway cluster, and the trap removes
 its temporary directories. With `MODE=inuse` it deletes the namespace it made.
 
-By hand, delete the cluster you made, and the directory with the keys'
-config. On a cluster you keep, run `kubectl delete namespace secrets-lab`
-instead.
+By hand, delete the cluster you made, then the files the steps wrote: the
+config directory, both keys and the raw copies of Secrets. On a cluster you
+keep, run `kubectl delete namespace secrets-lab` instead, and remove
+`app.yaml`.
 
 ```sh
 kind delete cluster --name lab-secrets
 rm -r "$ENC_DIR"
+rm -f key1 key2 db.raw plain-db.raw new.raw kind.yaml app.yaml
 ```
 
 <!-- gate: output -->

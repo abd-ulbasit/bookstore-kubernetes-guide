@@ -2057,7 +2057,8 @@ vault read aws/sts/breakglass-emergency role_session_name=<HANDLE>  # MFA login 
 The grant inside the cluster (steps 8a to 8k) has a Role in one namespace, a
 binding with an expiry annotation, and a credential that ends. The
 certificate form is shown because only file paths reach the command line. The
-token form is in step 8d.
+token form is in step 8d. `breakglass-binding.yaml` is a RoleBinding that you
+write as in step 8d or 8e, with your own names and expiry time.
 
 ```sh
 # BREAKGLASS IN THE CLUSTER (kind or any cluster; Role in one namespace)
