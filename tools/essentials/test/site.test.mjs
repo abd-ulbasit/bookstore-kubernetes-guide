@@ -185,8 +185,9 @@ function foldOuts(html) {
   return found;
 }
 
-/** The text of a fold-out, without code and drawings. */
-const prose = (fold) => fold.replace(/<(pre|code|svg)\b[\s\S]*?<\/\1>/g, ' x ').replace(/<[^>]*>/g, '');
+/** The text of a fold-out, with an x for each piece of code and each drawing.
+ * No spaces around it: bold that begins with code must still read as bold. */
+const prose = (fold) => fold.replace(/<(pre|code|svg)\b[\s\S]*?<\/\1>/g, 'x').replace(/<[^>]*>/g, '');
 const RAW = {
   'a backtick pair': /`[^`]+`/,
   'bold': /\*\*[^*\s][^*]*\*\*/,
