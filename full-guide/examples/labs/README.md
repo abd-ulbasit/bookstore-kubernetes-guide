@@ -79,7 +79,9 @@ that runs, prints what is in the cluster, and names the step to begin with.
   publishes ports 80 and 443 of your machine. If the cluster you have has another
   number of nodes, or other published ports, lab-start changes nothing and prints
   the command that deletes it. The same happens when you go back to a lab for
-  one node. 09.01 alone deletes a used cluster itself and makes it again.
+  one node. 09.01 alone deletes a used cluster itself and makes it again. If
+  another program on your machine uses port 80 or 443, it stops before that and
+  says how to find the program.
 - **Some labs have a cluster of their own,** such as `p02-07-i` for chapter
   02.07. Then it prepares that one, and makes it again if it was used. Each
   cluster takes memory, so delete the ones you are done with:
