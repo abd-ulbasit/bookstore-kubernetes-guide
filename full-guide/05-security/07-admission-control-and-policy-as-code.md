@@ -1072,7 +1072,8 @@ reports a violation and admits the Pod. The 3.9.2 CRD marks the policy-level
 `validationFailureAction` as deprecated in favour of this rule-level field.
 
 ```sh
-kubectl apply -f policy-disallow-privileged.yaml
+# Just after the install the webhook may still answer "connection refused".
+until kubectl apply -f policy-disallow-privileged.yaml; do sleep 5; done
 kubectl wait --for=condition=Ready clusterpolicy/disallow-privileged --timeout=120s
 kubectl apply -f escape-node.yaml
 kubectl -n kyverno-demo get pod escape-node -o jsonpath='{.metadata.name} admitted, privileged={.spec.containers[0].securityContext.privileged}{"\n"}'
