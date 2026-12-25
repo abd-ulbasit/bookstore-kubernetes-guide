@@ -360,6 +360,10 @@ kubectl apply -f examples/bookstore/raw-manifests/12-redis.yaml
 kubectl -n bookstore rollout status deploy/redis
 # catalog's /readyz pings Postgres when DB_DSN is set and Redis at REDIS_ADDR,
 # so without these two steps no catalog Pod, canary or stable, becomes Ready.
+# The migration Job makes the books table. Without it a Pod is Ready and /books
+# answers 500, so the success-rate gate fails every canary.
+kubectl apply -f examples/bookstore/raw-manifests/21-db-migrate-job.yaml
+kubectl wait --for=condition=complete job/db-migrate -n bookstore --timeout=300s
 
 # Prometheus (Part 06 ch.01's chart, pinned, with only the parts the gate reads):
 kubectl create namespace monitoring
@@ -665,7 +669,9 @@ kubectl apply -f examples/bookstore/argocd/rollouts/catalog-rollout.yaml
 
 # First apply = the initial revision (canary steps are SKIPPED on the very
 # first rollout — there is no "stable" to canary against yet). It comes up at
-# `replicas: 4`, all restricted-admitted:
+# `replicas: 4`, all restricted-admitted. Wait for it: a change made before
+# the first revision is Healthy is not a canary.
+kubectl wait --for=jsonpath='{.status.phase}'=Healthy rollout/catalog -n bookstore --timeout=420s
 kubectl get rollout catalog -n bookstore
 kubectl get pods -n bookstore -l app=catalog --show-labels   # 4/4 Running (PSA restricted OK)
 ```
@@ -741,7 +747,9 @@ kubectl patch rollout catalog -n bookstore --type=json \
 
 #  10% → pause 60s → 25% → pause 60s → ANALYSIS (success-rate ≥0.95 &&
 #  p95 ≤0.5s, sampled 5x/20s, canary Pods only) → 50% → pause → 100% promote.
-timeout 300 kubectl get rollout catalog -n bookstore -w
+kubectl wait --for=jsonpath='{.status.phase}'=Paused rollout/catalog -n bookstore --timeout=120s
+kubectl wait --for=jsonpath='{.status.phase}'=Healthy rollout/catalog -n bookstore --timeout=900s
+kubectl get rollout catalog -n bookstore
 kubectl get analysisrun -n bookstore                 # Successful
 kubectl delete pod loadgen -n bookstore              # stop the load
 ```
@@ -763,7 +771,7 @@ kubectl patch rollout catalog -n bookstore --type=json \
 # A new annotation is a new pod template, so the Rollout starts a canary with
 # the same image. The loadgen Pod is gone, so the Service sees no traffic.
 
-timeout 400 kubectl get rollout catalog -n bookstore -w
+kubectl wait --for=jsonpath='{.status.phase}'=Degraded rollout/catalog -n bookstore --timeout=600s
 kubectl get analysisrun -n bookstore                 # Failed
 kubectl get replicaset -n bookstore -l app=catalog   # canary scaled to 0
 ```
