@@ -108,12 +108,12 @@ lg() { kubectl -n $NS exec deploy/lg -c app -- python -u /code/lg.py "$@"; }
 echo '## step 1: the tools, each at a pinned release and checked against a published SHA-256'
 tgz=ingress2gateway_${os}_${arch}.tar.gz
 base=https://github.com/kubernetes-sigs/ingress2gateway/releases/download/$I2G_V
-curl -fsSL -o "$tgz" "$base/$tgz" && pub=$(curl -fsSL "$base/checksums.txt" | awk -v f="$tgz" '$2==f{print $1}')
+curl -fsSL --retry 5 -o "$tgz" "$base/$tgz" && pub=$(curl -fsSL --retry 5 "$base/checksums.txt" | awk -v f="$tgz" '$2==f{print $1}')
 got=$(sha256_of "$tgz")
 if [ "$got" = "$I2G_SHA" ] && [ "$pub" = "$I2G_SHA" ]; then echo "ingress2gateway $I2G_V: sha256 ${I2G_SHA:0:16}... matches the pin and checksums.txt"; else echo "ingress2gateway: CHECKSUM MISMATCH"; exit 2; fi
 mkdir i2g && tar -xzf "$tgz" -C i2g && mv i2g/ingress2gateway bin/
-curl -fsSL -o install.yaml "https://github.com/envoyproxy/gateway/releases/download/$EG_V/install.yaml"
-pub=$(curl -fsSL "https://api.github.com/repos/envoyproxy/gateway/releases/tags/$EG_V" | python3 -c "import json,sys; print([a['digest'] for a in json.load(sys.stdin)['assets'] if a['name']=='install.yaml'][0].split(':')[1])" 2>/dev/null)
+curl -fsSL --retry 5 -o install.yaml "https://github.com/envoyproxy/gateway/releases/download/$EG_V/install.yaml"
+pub=$(curl -fsSL --retry 5 "https://api.github.com/repos/envoyproxy/gateway/releases/tags/$EG_V" | python3 -c "import json,sys; print([a['digest'] for a in json.load(sys.stdin)['assets'] if a['name']=='install.yaml'][0].split(':')[1])" 2>/dev/null)
 got=$(sha256_of install.yaml)
 if [ "$got" = "$EG_SHA" ] && [ "$pub" = "$EG_SHA" ]; then echo "envoy gateway $EG_V install.yaml: sha256 ${EG_SHA:0:16}... matches the pin and the digest GitHub publishes"; else echo "install.yaml: CHECKSUM MISMATCH (got ${got:0:16}, published ${pub:0:16})"; exit 2; fi
 echo

@@ -123,15 +123,15 @@ case "$os-$arch" in
   *) echo "unsupported platform $os-$arch" >&2; exit 2 ;;
 esac
 get() {
-  curl -fsSL -o "$5" "$2" || { echo "$1: download failed"; return 1; }
+  curl -fsSL --retry 5 -o "$5" "$2" || { echo "$1: download failed"; return 1; }
   local got pub
   got=$(sha256_of "$5")
-  pub=$(curl -fsSL "$4" | cut -d' ' -f1)
+  pub=$(curl -fsSL --retry 5 "$4" | cut -d' ' -f1)
   [ "$got" = "$3" ] && [ "$pub" = "$3" ] && echo "$1: sha256 ${3:0:16}... matches the pin and the published file" || { echo "$1: CHECKSUM MISMATCH"; return 1; }
 }
 # pinned NAME URL SHA256 DEST: download and compare with the pin only.
 pinned() {
-  curl -fsSL -o "$4" "$2" || { echo "$1: download failed"; return 1; }
+  curl -fsSL --retry 5 -o "$4" "$2" || { echo "$1: download failed"; return 1; }
   [ "$(sha256_of "$4")" = "$3" ] && echo "$1: sha256 ${3:0:16}... matches the pin" || { echo "$1: CHECKSUM MISMATCH"; return 1; }
 }
 
