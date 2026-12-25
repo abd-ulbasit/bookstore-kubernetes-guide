@@ -276,8 +276,8 @@ and the restore, and the node drain.
 **Start here directly.** From the repository root, `make lab-start CH=09.01`
 makes the cluster of (a) and does (b), the four images. The rest is yours to
 assemble, from (c) ([how it works](../examples/labs/README.md)). It needs
-ports 80 and 443 of your machine to be free, and it makes a cluster named
-`bookstore` that you have used again, so keep nothing in it.
+ports 80 and 443 of your machine to be free. A cluster named `bookstore` that
+you have used is deleted and made again, so keep nothing in it.
 
 ### (a) Cluster: a multi-node kind cluster
 
