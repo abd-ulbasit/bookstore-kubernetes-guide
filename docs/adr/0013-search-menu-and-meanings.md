@@ -43,8 +43,9 @@ glossary meanings in the text, all with one MkDocs hook in `tools/reader/`.**
    the chapter it should lead to. 62 for tuning and 30 held back were written
    before any tuning. A review of the first version added 18 of its own, of
    which 11 had the right chapter in the first three results, and 42 more were
-   written after that. Five held-out questions moved to the tuning list when
-   terms were added for them, so it is now 85 for tuning and 67 held back. CI
+   written after that. Six held-out questions moved to the tuning list when
+   terms were added for them, and a later review added five to it, so it is now
+   91 for tuning and 66 held back. CI
    asks them of every new index. It fails when fewer than 90 percent of the
    first or 85 percent of the second have the right chapter in the first three
    results.
@@ -72,7 +73,7 @@ glossary meanings in the text, all with one MkDocs hook in `tools/reader/`.**
 
 * **Good:** opening a page loads 5 KB for search instead of 6.0 MB. The first
   results come after about 0.9 seconds at 10 Mbit/s and 40 ms, with 0.4 MB
-  loaded. All 85 questions of the tuning list and 60 of the 67 held back have
+  loaded. All 91 questions of the tuning list and 59 of the 66 held back have
   the right chapter in the first three results. The second figure is the one to
   expect for a new question.
 * **Good:** a reader who meets "PodDisruptionBudget" in Part 12 gets its

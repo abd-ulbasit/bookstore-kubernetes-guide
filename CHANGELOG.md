@@ -1093,9 +1093,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   6.0 MB compressed. The index is now made with Pagefind in small pieces that
   are loaded when somebody types. Chapters come before example files and
   runbooks, a result names its Part, chapter and section, and misspelt words
-  are corrected. Of 62 test questions, 59 have the right chapter in the first
-  three results; before it was 41. A full build of the site now needs Node for
-  this, too.
+  are corrected. Of the first 62 test questions the old search had the right
+  chapter in the first three results for 41; this one has it for all 62, and
+  for 59 of the 66 held back from tuning. A full build of the site now needs
+  Node for this, too.
 - The menu has seven tabs instead of one per Part, with the Parts' names instead
   of their folders' names, and the left column shows the Parts of the open tab.
   No address changed.
