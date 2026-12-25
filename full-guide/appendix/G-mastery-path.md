@@ -111,7 +111,7 @@ chapter.
 
 The model, the components and the workload objects, read as one piece.
 
-15 chapters, 15,106 lines, 14 labs, about 57.2 hours.
+15 chapters, 15,199 lines, 14 labs, about 57.4 hours.
 
 - [00.01 Why Kubernetes][c00.01]. Names the problem Kubernetes solves before
   any command runs.
@@ -165,7 +165,7 @@ chapter.
 
 How Pods talk, how names resolve, and where state lives.
 
-11 chapters, 14,197 lines, 11 labs, about 51.6 hours.
+11 chapters, 14,268 lines, 11 labs, about 51.8 hours.
 
 - [02.01 The networking model][c02.01]. What must talk to what, before any
   plugin.
@@ -206,7 +206,7 @@ when `check N` prints `scenario N: fixed`.
 
 Where Pods land, who may do what, and what the cluster refuses by default.
 
-7 chapters, 10,902 lines, 7 labs, about 38.1 hours.
+7 chapters, 10,963 lines, 7 labs, about 38.3 hours.
 
 - [04.01 The scheduler and nodes][c04.01]. How the scheduler places a Pod. The
   base for S4, and for Kueue later.
@@ -323,7 +323,7 @@ when `check N` prints `scenario N: fixed`.
 Measure production with metrics, logs and traces, then learn the autoscaling,
 disruption, capacity and recovery work that depends on them.
 
-19 chapters, 48,825 lines, 19 labs, about 158.5 hours.
+19 chapters, 48,882 lines, 19 labs, about 158.7 hours.
 
 - [06.01 Observability: metrics][c06.01]. Prometheus metrics. Every later
   alert and SLO depends on it.
@@ -795,7 +795,7 @@ Prerequisites the route omits: 05.04, 05.08, 05.09, 10.01, 10.03, 10.08, 11.04,
 11.05, 11.10, 11.14, 13.02, 13.12, 14.01, 14.05, 14.06, 14.07, 14.10, 14.12,
 14.13, 14.14, 14.17, 19.04, 19.06, 19.07.
 
-82 chapters, 153,803 lines, 73 labs, about 512.4 hours. Design review: a
+82 chapters, 154,085 lines, 73 labs, about 513.2 hours. Design review: a
 delivery platform for many teams.
 
 ### Kubernetes cloud
@@ -815,7 +815,7 @@ Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to
 Prerequisites the route omits: 02.07, 05.09, 07.03, 07.04, 07.05, 11.04,
 11.10, 11.14, 13.01, 13.02, 13.03, 13.11, 13.12, 15.10, 19.06.
 
-83 chapters, 135,386 lines, 64 labs, about 450.8 hours. Design review: a
+83 chapters, 135,668 lines, 64 labs, about 451.6 hours. Design review: a
 multi-account EKS or GKE estate: cluster provisioning, identity and
 networking.
 
@@ -841,7 +841,7 @@ Prerequisites the route omits: 02.01, 02.02, 02.04, 02.05, 03.05, 04.02,
 05.01, 05.03, 05.04, 05.07, 06.01, 07.03, 08.01, 08.02, 08.03, 09.01, 11.05,
 11.06, 12.16, 13.02.
 
-38 chapters, 67,612 lines, 37 labs, about 230.2 hours. Design review: a
+38 chapters, 67,705 lines, 37 labs, about 230.4 hours. Design review: a
 replicated service's failure behaviour under partitions and pauses.
 
 ### Go services on the platform
@@ -868,7 +868,7 @@ Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
 Prerequisites the route omits: 03.06, 05.09, 07.03, 07.05, 08.02, 08.06,
 09.01, 11.04, 11.05, 11.19, 12.04, 12.09, 12.13, 13.04, 14.14, 15.06.
 
-68 chapters, 125,243 lines, 67 labs, about 424.8 hours. Design review: a price
+68 chapters, 125,468 lines, 67 labs, about 425.5 hours. Design review: a price
 service in front of a shared database.
 
 ## Hours
@@ -902,31 +902,31 @@ read them as approximate.
 | Stage | Chapters | Lines | Labs | Hours | By the chapters' own times |
 |---|---|---|---|---|---|
 | S0 Set up the lab | 1 | 1,046 | 1 | 4.0 | <!-- size:s0 -->1.2<!-- /size --> |
-| S1 Foundations | 15 | 15,106 | 14 | 57.2 | <!-- size:s1 -->12.1<!-- /size --> |
-| S2 Networking and storage | 11 | 14,197 | 11 | 51.6 | <!-- size:s2 -->12.9<!-- /size --> |
-| S3 Scheduling and the security baseline | 7 | 10,902 | 7 | 38.1 | <!-- size:s3 -->11.5<!-- /size --> |
+| S1 Foundations | 15 | 15,199 | 14 | 57.4 | <!-- size:s1 -->12.1<!-- /size --> |
+| S2 Networking and storage | 11 | 14,268 | 11 | 51.8 | <!-- size:s2 -->12.9<!-- /size --> |
+| S3 Scheduling and the security baseline | 7 | 10,963 | 7 | 38.3 | <!-- size:s3 -->11.5<!-- /size --> |
 | S4 The node, broken on purpose | 5 | 16,111 | 5 | 51.0 | <!-- size:s4 -->6.2<!-- /size --> |
 | S5 The control plane, broken on purpose | 6 | 14,060 | 6 | 46.2 | <!-- size:s5 -->10.3<!-- /size --> |
-| S6 Production readiness and recovery | 19 | 48,825 | 19 | 158.5 | <!-- size:s6 -->36.5<!-- /size --> |
+| S6 Production readiness and recovery | 19 | 48,882 | 19 | 158.7 | <!-- size:s6 -->36.5<!-- /size --> |
 | S7 Delivery and fleets | 12 | 34,962 | 12 | 111.9 | <!-- size:s7 -->24.0<!-- /size --> |
 | S8 Extending Kubernetes | 10 | 26,990 | 10 | 87.1 | <!-- size:s8 -->22.5<!-- /size --> |
 | S9 The GPU inference platform | 28 | 68,586 | 28 | 224.0 | <!-- size:s9 -->48.5<!-- /size --> |
 | S10 Electives | 85 | 142,832 | 59 | 467.1 | <!-- size:s10 -->182.7<!-- /size --> |
 
-The main route, S0 to S9, is 114 chapters, 250,785 lines and 113 labs: about
-829.5 hours. The electives, S10, are 85 chapters, 142,832 lines and 59 labs:
-about 467.1 hours. The whole guide is 199 chapters, 393,617 lines and 172
-labs: about 1,296.6 hours. A column may not add up to the total beside it,
+The main route, S0 to S9, is 114 chapters, 251,067 lines and 113 labs: about
+830.3 hours. The electives, S10, are 85 chapters, 142,832 lines and 59 labs:
+about 467.1 hours. The whole guide is 199 chapters, 393,899 lines and 172
+labs: about 1,297.4 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
 
-- Kubernetes DevOps: 82 chapters, 153,803 lines, 73 labs, about 512.4 hours.
-- Kubernetes cloud: 83 chapters, 135,386 lines, 64 labs, about 450.8 hours.
-- Distributed systems on Kubernetes: 38 chapters, 67,612 lines, 37 labs, about
-  230.2 hours.
-- Go services on the platform: 68 chapters, 125,243 lines, 67 labs, about
-  424.8 hours.
+- Kubernetes DevOps: 82 chapters, 154,085 lines, 73 labs, about 513.2 hours.
+- Kubernetes cloud: 83 chapters, 135,668 lines, 64 labs, about 451.6 hours.
+- Distributed systems on Kubernetes: 38 chapters, 67,705 lines, 37 labs, about
+  230.4 hours.
+- Go services on the platform: 68 chapters, 125,468 lines, 67 labs, about
+  425.5 hours.
 
 The gauntlet is counted apart. The 44 scenarios of the core, gpu, data,
 delivery and app packs have time boxes that add up to 860 minutes, and the two
