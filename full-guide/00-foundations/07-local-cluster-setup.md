@@ -164,6 +164,13 @@ included, is judged at `restricted`.
 
 This is the payoff of Part 00: a running cluster and the first Bookstore Pod.
 
+**Start here directly.** With Docker, `kubectl` and kind installed (steps 1
+and 2), `make lab-start CH=00.07`, run from the repository root, makes the
+cluster for you, and you begin at step 3
+([how it works](../examples/labs/README.md)). It also builds and loads the
+catalog image. On a cluster that has been used it first deletes the
+`bookstore` namespace, with everything in it, the database included.
+
 ### 1. Install `kubectl`
 
 ```sh
@@ -622,8 +629,13 @@ kubectl apply --dry-run=client -n bookstore \
 
 # Declare the desired state for real → triggers the ch.03/ch.05 lifecycle
 kubectl apply -n bookstore -f examples/bookstore/raw-manifests/01-catalog-pod.yaml
+```
 
-# Watch the reconciliation loop converge: Pending → ContainerCreating → Running
+Watch the reconciliation loop converge, from `Pending` through
+`ContainerCreating` to `Running`. The watch does not end by itself, so press
+Ctrl-C when the Pod runs:
+
+```sh
 kubectl get pod catalog -n bookstore -w
 ```
 
@@ -842,6 +854,11 @@ kubectl delete pod probe -n bookstore
 ```
 
 ### 9. Tear down (and reset any time)
+
+**Check your work.** Before you delete the cluster, run
+`make lab-check CH=00.07` from the repository root. It tells you which points
+of this lab are done and which are not yet. The point about the API server's
+default holds as soon as the cluster exists.
 
 A local cluster is disposable: deleting and recreating is the normal way to
 get a clean slate:

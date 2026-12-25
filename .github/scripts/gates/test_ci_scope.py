@@ -35,7 +35,7 @@ PLATFORM = f"{EXAMPLES}/bookstore-platform"
 FLAGS = ("gates", "helm", "kustomize", "controls", "gauntlet")
 LISTS = ("pipeline", "images", "runtime", "go_services", "terraform", "labs")
 # 01.06 builds no Bookstore image and applies no Bookstore manifest.
-BOOKSTORE_LABS = ["01.01", "01.02", "01.03", "01.04", "01.05", "01.07", "01.08",
+BOOKSTORE_LABS = ["00.07", "00.08", "01.01", "01.02", "01.03", "01.04", "01.05", "01.07", "01.08",
                   "02.01", "02.02", "02.03", "02.04", "02.05", "02.06",
                   "03.01", "03.02", "03.03", "03.04", "03.05",
                   "04.02"]
@@ -119,6 +119,7 @@ class Rules(ScopeCase):
 
     def test_a_chapter_proves_its_lab_and_the_labs_that_start_from_it(self):
         for path, labs in {
+                "full-guide/00-foundations/07-local-cluster-setup.md": ["00.07"],
                 "full-guide/01-core-workloads/03-resources-and-qos.md": ["01.03", "01.05", "01.07", "01.08"],
                 "full-guide/01-core-workloads/06-daemonsets.md": ["01.06"],
                 "full-guide/02-networking/02-services.md": ["02.02", "02.03", "02.04", "02.05", "02.06",
@@ -452,7 +453,7 @@ class WorkflowsAreCovered(unittest.TestCase):
     def test_the_parts_that_are_getting_labs_start_the_workflow(self):
         data = self.workflows["lab-commands"]
         paths = data.get("on", data.get(True))["pull_request"]["paths"]
-        for part in ("01-core-workloads", "02-networking", "03-config-and-storage", "04-scheduling"):
+        for part in ("00-foundations", "01-core-workloads", "02-networking", "03-config-and-storage", "04-scheduling"):
             with self.subTest(part=part):
                 self.assertTrue((REPO / "full-guide" / part).is_dir())
                 self.assertIn(f"full-guide/{part}/**", paths)
