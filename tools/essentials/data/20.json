@@ -1,0 +1,309 @@
+{
+ "20-services-behind-the-platform/01-a-go-service-that-survives-production.md": {
+  "fold": [
+   {
+    "id": "step-3b-a-goroutine-that-can-never-be-woken",
+    "why": "extra leak-check detail"
+   },
+   {
+    "id": "3-a-streamed-answer-and-one-writetimeout",
+    "why": "secondary limit"
+   },
+   {
+    "id": "5-one-broker-connection-confirmed",
+    "why": "secondary limit"
+   },
+   {
+    "id": "7-many-callers-for-one-missing-book",
+    "why": "secondary limit"
+   },
+   {
+    "id": "two-bugs-from-public-code",
+    "why": "public code cases"
+   },
+   {
+    "id": "9-a-rollout-under-load",
+    "why": "second environment: kind"
+   },
+   {
+    "id": "10-one-request-two-services-one-trace",
+    "why": "tracing across two services"
+   },
+   {
+    "id": "11-the-manifests-and-the-footprint",
+    "why": "manifests and footprint of kind lab"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise beyond self-test"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "The script removes what it creates, so folding the kind steps leaves nothing running."
+ },
+ "20-services-behind-the-platform/02-writes-that-stay-correct.md": {
+  "fold": [
+   {
+    "id": "a-cursor-and-a-change-that-breaks-a-strict-client",
+    "why": "second contract topic: pagination"
+   },
+   {
+    "id": "two-orders-two-books-a-deadlock",
+    "why": "edge case: deadlock"
+   },
+   {
+    "id": "constraints-as-the-last-guard",
+    "why": "extra guard"
+   },
+   {
+    "id": "tenants-in-the-data-layer",
+    "why": "extended: row-level security"
+   },
+   {
+    "id": "a-stale-value-written-back",
+    "why": "cache edge case"
+   },
+   {
+    "id": "remove-each-repair-once",
+    "why": "re-runs the repairs"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise beyond self-test"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "20-services-behind-the-platform/03-postgresql-for-the-person-who-writes-the-queries.md": {
+  "fold": [
+   {
+    "id": "step-7-partial-and-covering-indexes",
+    "why": "extra index types"
+   },
+   {
+    "id": "step-8-what-the-indexes-cost-on-write",
+    "why": "long write-cost measurement"
+   },
+   {
+    "id": "step-10-columns-that-are-not-independent",
+    "why": "edge case: correlated columns"
+   },
+   {
+    "id": "step-12-autovacuum-for-one-hot-table",
+    "why": "tuning follow-up"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise beyond self-test"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Above target: four cases and the pool stay; step 14 holds the cleanup."
+ },
+ "20-services-behind-the-platform/04-a-streaming-service-with-grpc-and-client-certificates.md": {
+  "fold": [
+   {
+    "id": "step-8-reflection-and-health-checks",
+    "why": "secondary feature"
+   },
+   {
+    "id": "step-9-renew-certificates-without-a-restart",
+    "why": "extended: certificate rotation"
+   },
+   {
+    "id": "unbounded",
+    "why": "second broken queue mode"
+   },
+   {
+    "id": "latest",
+    "why": "alternative queue mode"
+   },
+   {
+    "id": "why-the-publisher-waits-at-all",
+    "why": "flow control internals"
+   },
+   {
+    "id": "why-latest-deletes-and-appends",
+    "why": "internals of folded mode"
+   },
+   {
+    "id": "step-13-keepalive-and-its-enforcement",
+    "why": "edge case"
+   },
+   {
+    "id": "step-14-errors-are-part-of-the-contract-and-resume",
+    "why": "extended: errors and resume"
+   },
+   {
+    "id": "step-16-on-kubernetes-certificates-from-a-secret",
+    "why": "second environment: kind"
+   },
+   {
+    "id": "tls-13-reports-a-bad-client-certificate-on-the-first-read",
+    "why": "handshake detail"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise beyond self-test"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "20-services-behind-the-platform/05-make-it-faster-and-prove-it.md": {
+  "fold": [
+   {
+    "id": "gogc-and-gomemlimit-are-a-trade-step-7",
+    "why": "tuning trade-off"
+   },
+   {
+    "id": "the-host-first-step-12",
+    "why": "host-level inspection"
+   },
+   {
+    "id": "one-cpu-profile-with-perf-steps-13-to-13c",
+    "why": "host-level inspection"
+   },
+   {
+    "id": "time-a-cpu-profile-cannot-see-bpftrace-step-14",
+    "why": "host-level inspection"
+   },
+   {
+    "id": "what-observing-from-outside-costs",
+    "why": "belongs to host inspection"
+   },
+   {
+    "id": "a-python-handler-that-blocks-its-event-loop-steps-15-to-17",
+    "why": "second application in Python"
+   },
+   {
+    "id": "a-case-from-public-code-a-wait-that-grew-with-the-data",
+    "why": "public code case"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise beyond self-test"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "20-services-behind-the-platform/06-changing-and-reviewing-code-you-did-not-write.md": {
+  "fold": [
+   {
+    "id": "stop-inside-the-request",
+    "why": "debugger detour"
+   },
+   {
+    "id": "program-2-a-python-worker",
+    "why": "second worked program"
+   },
+   {
+    "id": "four-programs-for-you",
+    "why": "exercises"
+   },
+   {
+    "id": "a-repository-instruction-file",
+    "why": "secondary detail"
+   },
+   {
+    "id": "rebuild-it-a-seventh-program",
+    "why": "exercise beyond self-test"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Above target: the method is one chain, and the review and gate stay."
+ },
+ "20-services-behind-the-platform/07-running-a-message-pipeline-from-the-consumer-side.md": {
+  "fold": [
+   {
+    "id": "step-3-one-hot-key-and-workers-per-key",
+    "why": "throughput variation"
+   },
+   {
+    "id": "step-9-an-event-that-changed",
+    "why": "second failure: schema change"
+   },
+   {
+    "id": "step-10-shutdown",
+    "why": "edge case"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise beyond self-test"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ }
+}

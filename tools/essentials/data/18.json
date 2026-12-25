@@ -1,0 +1,507 @@
+{
+ "18-devsecops-practice/01-threat-modelling-as-a-method.md": {
+  "fold": [
+   {
+    "id": "a-cia-tag-on-each-asset",
+    "why": "secondary labelling scheme"
+   },
+   {
+    "id": "cvss-v40-base-environmental-and-what-a-score-is-not",
+    "why": "scoring detail, retaught in 18.04"
+   },
+   {
+    "id": "lab-part-4-cvss-v40-base-and-environmental",
+    "why": "lab for folded CVSS section"
+   },
+   {
+    "id": "why-this-guide-does-not-use-dread",
+    "why": "rejected alternative method"
+   },
+   {
+    "id": "pasta-in-a-paragraph",
+    "why": "alternative method"
+   },
+   {
+    "id": "worked-on-the-reviews-service",
+    "why": "the lab repeats this model"
+   },
+   {
+    "id": "the-live-walkthrough-five-minutes-aloud",
+    "why": "presentation practice, not core"
+   },
+   {
+    "id": "lab-part-3-an-attack-tree-for-the-payment-credentials",
+    "why": "second attack tree application"
+   },
+   {
+    "id": "lab-part-6-the-stale-model-check",
+    "why": "extended check, nothing depends on it"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md": {
+  "fold": [
+   {
+    "id": "zero-trust-mapped-to-nist-sp-800-207",
+    "why": "standards mapping"
+   },
+   {
+    "id": "champions-interaction-modes-and-review-tiers",
+    "why": "organisation detail"
+   },
+   {
+    "id": "the-record-an-approver-writes-and-the-check-that-reads-its-date",
+    "why": "exception record detail, used in Part 3"
+   },
+   {
+    "id": "a-blameless-security-postmortem",
+    "why": "template and worked drill"
+   },
+   {
+    "id": "part-3-who-may-override-the-gate-steps-16-to-23",
+    "why": "extended lab: override and exceptions"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Parts 1, 2 and 4 form the core chain; kept share stays slightly above the aim."
+ },
+ "18-devsecops-practice/03-maturity-drivers-and-metrics.md": {
+  "fold": [
+   {
+    "id": "samm",
+    "why": "second maturity model"
+   },
+   {
+    "id": "asvs",
+    "why": "third maturity model"
+   },
+   {
+    "id": "drivers",
+    "why": "framework mapping and rule dates"
+   },
+   {
+    "id": "mttd-and-mttr-next-to-the-dora-metrics",
+    "why": "side comparison"
+   },
+   {
+    "id": "expected-loss-fair-style",
+    "why": "separate risk method"
+   },
+   {
+    "id": "part-3-an-audit-policy-and-its-policyreport-steps-6-to-6c",
+    "why": "extended lab, only Part 5 uses it"
+   },
+   {
+    "id": "part-5-restricted-share-and-the-violation-trend-steps-8-and-8b",
+    "why": "further measures"
+   },
+   {
+    "id": "part-6-time-to-fix-mttd-mttr-and-false-blocks-steps-9-and-9b",
+    "why": "measures from made-up ledgers"
+   },
+   {
+    "id": "part-7-the-dashboard-step-10",
+    "why": "secondary view of same metrics"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Scorecard and stack are one long chain, so more is kept than the aim."
+ },
+ "18-devsecops-practice/04-vulnerability-management-at-scale.md": {
+  "fold": [
+   {
+    "id": "bod-26-04-as-a-published-example",
+    "why": "external policy example"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab run history"
+   },
+   {
+    "id": "when-the-fix-is-not-a-bump",
+    "why": "edge cases per ecosystem"
+   },
+   {
+    "id": "a-platform-for-the-findings",
+    "why": "two extra tools"
+   },
+   {
+    "id": "part-7-when-the-fix-is-not-a-bump",
+    "why": "edge cases, three ecosystems"
+   },
+   {
+    "id": "part-8-dependency-track-on-a-kind-cluster-you-own",
+    "why": "extended lab: extra platform"
+   },
+   {
+    "id": "part-9-defectdojo-on-the-same-cluster",
+    "why": "extended lab: second platform"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "18-devsecops-practice/05-dependency-attacks-and-update-automation.md": {
+  "fold": [
+   {
+    "id": "the-go-module-proxy-and-the-checksum-database",
+    "why": "Go internals"
+   },
+   {
+    "id": "part-3-the-go-checksum-database-against-a-proxy-that-lies",
+    "why": "Go-specific extra attack"
+   },
+   {
+    "id": "part-5-an-existence-and-age-check-on-an-agents-pull-request",
+    "why": "extra check, nothing depends on it"
+   },
+   {
+    "id": "part-8-vetting-a-third-party-chart-before-adoption",
+    "why": "separate topic: chart vetting"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab run history"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Part 1 starts the server and Part 7 is the only update automation, so more is kept."
+ },
+ "18-devsecops-practice/06-application-security-for-platform-engineers.md": {
+  "fold": [
+   {
+    "id": "xml-external-entities-cwe-611",
+    "why": "further bug class"
+   },
+   {
+    "id": "deserialization-cwe-502",
+    "why": "further bug class"
+   },
+   {
+    "id": "engines-and-what-they-trade",
+    "why": "tool comparison"
+   },
+   {
+    "id": "writing-a-rule-and-its-tests",
+    "why": "rule authoring detail"
+   },
+   {
+    "id": "the-false-positive-lifecycle",
+    "why": "process detail"
+   },
+   {
+    "id": "the-ssrf-fix-on-the-host",
+    "why": "Part 2 shows it on cluster"
+   },
+   {
+    "id": "sarif",
+    "why": "output format side step"
+   },
+   {
+    "id": "a-suppression-that-has-to-explain-itself",
+    "why": "extended gate lab"
+   },
+   {
+    "id": "bandit-on-the-ml-python",
+    "why": "second scanner"
+   },
+   {
+    "id": "secure-code-review-checklist",
+    "why": "long review reference"
+   },
+   {
+    "id": "build-versus-buy",
+    "why": "product comparison"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Host lab and cluster SSRF lab are both core, so more is kept than the aim."
+ },
+ "18-devsecops-practice/07-api-security-and-dast.md": {
+  "fold": [
+   {
+    "id": "a-guessable-hmac-secret",
+    "why": "extra attack on legacy build"
+   },
+   {
+    "id": "nuclei",
+    "why": "second scanner"
+   },
+   {
+    "id": "iast-in-one-paragraph",
+    "why": "not used here"
+   },
+   {
+    "id": "where-a-waf-stops-helping",
+    "why": "edge side note"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "ZAP section holds the lab clean-up, so it stays; more is kept than the aim."
+ },
+ "18-devsecops-practice/08-the-pipeline-as-a-target.md": {
+  "fold": [
+   {
+    "id": "stride-across-four-flows",
+    "why": "second threat pass"
+   },
+   {
+    "id": "what-changed-in-2026",
+    "why": "dated platform changes"
+   },
+   {
+    "id": "part-3-a-reusable-workflow-released-as-a-version",
+    "why": "second environment: template repository"
+   },
+   {
+    "id": "part-4-an-inventory-of-triggers-and-credentials",
+    "why": "repository inventory, all its steps"
+   },
+   {
+    "id": "part-5-on-github-token-limits-and-harden-runner-in-block-mode",
+    "why": "runs on GitHub only"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "18-devsecops-practice/09-runners-and-repository-governance.md": {
+  "fold": [
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab run history"
+   },
+   {
+    "id": "part-2-an-org-actions-policy-and-two-rulesets-as-code-steps-15-to-19",
+    "why": "extended lab: org settings, stand-in"
+   },
+   {
+    "id": "why-the-labs-application-has-no-automated-sync",
+    "why": "lab design side note"
+   },
+   {
+    "id": "step-29-strict-mode-refuses-the-same-signed-head-deliberate",
+    "why": "stricter mode variant"
+   },
+   {
+    "id": "step-30-a-signed-seal-commit-stops-strict-mode-looking-behind-it",
+    "why": "needs folded step 29"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Part 3 stays: the shared clean-up removes the keyring its first step sets."
+ },
+ "18-devsecops-practice/10-secrets-practice-and-leak-response.md": {
+  "fold": [
+   {
+    "id": "part-4-a-scheduled-sweep",
+    "why": "extended lab"
+   },
+   {
+    "id": "part-8-where-a-value-leaks-and-what-reads-it-back",
+    "why": "host-level inspection of leaks"
+   },
+   {
+    "id": "part-9-reloader-against-a-plain-restart",
+    "why": "rotation delivery tool comparison"
+   },
+   {
+    "id": "part-10-a-secret-inventory",
+    "why": "inventory query"
+   },
+   {
+    "id": "stage-4-did-anyone-use-it-provider-audit-logs-cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "the-inventory-table",
+    "why": "inventory method"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Baseline, hook, build and leak response are kept, so slightly above the aim."
+ },
+ "18-devsecops-practice/11-posture-and-compliance-as-code.md": {
+  "fold": [
+   {
+    "id": "part-2-scanners-that-read-the-api-beside-kube-bench",
+    "why": "extra scanners compared"
+   },
+   {
+    "id": "nodes-for-in-scope-workloads",
+    "why": "3a extensions: nodes, audit, HIPAA"
+   },
+   {
+    "id": "audit-logs-and-secrets-at-rest",
+    "why": "3a extensions: nodes, audit, HIPAA"
+   },
+   {
+    "id": "hipaa-technical-safeguards-mapped",
+    "why": "3a extensions: nodes, audit, HIPAA"
+   },
+   {
+    "id": "part-4-the-evidence-bundle",
+    "why": "needs Part 2 scan outputs"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Part 4 reads Part 2 output, so both are folded together. Part 3a scope, matrix and drift are kept (own script, needs nothing folded) for self-test 6 and 7."
+ },
+ "18-devsecops-practice/12-detection-engineering-and-response-drills.md": {
+  "fold": [
+   {
+    "id": "the-audit-rules",
+    "why": "second rule source"
+   },
+   {
+    "id": "mapping-to-attck",
+    "why": "reference mapping"
+   },
+   {
+    "id": "part-2-the-audit-rules-on-a-real-api-server",
+    "why": "second cluster, deleted after"
+   },
+   {
+    "id": "part-5-tetragon-sigkill-against-falco",
+    "why": "second tool comparison"
+   },
+   {
+    "id": "part-7-the-security-alert-map",
+    "why": "alert routing analysis"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "The game day holds the lab clean-up and Part 3 is long, so much more is kept."
+ }
+}

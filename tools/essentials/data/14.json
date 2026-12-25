@@ -1,0 +1,399 @@
+{
+ "14-eks-in-production-a-to-z/01-terraform-state-in-production.md": {
+  "fold": [
+   {
+    "id": "diagram-b-backend-choice-matrix-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "10-guard-against-deletion",
+    "why": "optional extra hardening"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "14-eks-in-production-a-to-z/02-eks-cluster-lifecycle.md": {
+  "fold": [
+   {
+    "id": "diagram-b-version-skew-tolerance-matrix-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Lab is one upgrade runbook, so more is kept."
+ },
+ "14-eks-in-production-a-to-z/03-eks-addon-management.md": {
+  "fold": [
+   {
+    "id": "diagram-b-the-four-essential-addons-and-their-irsa-needs-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "4-hold-one-add-on-on-a-named-build-an-exception-to-the-lookup",
+    "why": "exception case"
+   },
+   {
+    "id": "5-check-what-terraform-orders",
+    "why": "graph-level inspection"
+   },
+   {
+    "id": "7-add-a-new-eks-managed-addon-not-one-of-the-four",
+    "why": "second application"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "14-eks-in-production-a-to-z/04-storage-classes-and-ebs.md": {
+  "fold": [
+   {
+    "id": "7-test-online-volume-expansion",
+    "why": "extra feature test"
+   },
+   {
+    "id": "9-optional-take-a-volumesnapshot",
+    "why": "optional step"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Short lab chain and one diagram, so more is kept."
+ },
+ "14-eks-in-production-a-to-z/05-logging-and-metrics-cost.md": {
+  "fold": [
+   {
+    "id": "diagram-b-cost-lever-leverage-table-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "6-migrate-application-logs-to-loki",
+    "why": "long second log backend"
+   },
+   {
+    "id": "7-audit-the-metrics-cardinality-before-it-explodes",
+    "why": "separate metrics audit"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "14-eks-in-production-a-to-z/06-cost-guardrails.md": {
+  "fold": [
+   {
+    "id": "diagram-b-the-cost-stack-and-where-each-tool-sits-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "6-wire-opencost-budgets-to-the-same-sns-topic",
+    "why": "second alert source"
+   },
+   {
+    "id": "8-generate-the-cost-and-usage-report-for-cold-case-forensics",
+    "why": "forensics edge case"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md": {
+  "fold": [
+   {
+    "id": "diagram-b-drift-sources-detection-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "8-optional-add-an-atlantis-variant",
+    "why": "second tool version"
+   },
+   {
+    "id": "9-optional-run-driftctl-weekly",
+    "why": "optional extra tool"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Lab is one pipeline chain, so more is kept than the range."
+ },
+ "14-eks-in-production-a-to-z/08-vpc-endpoints-and-egress.md": {
+  "fold": [
+   {
+    "id": "diagram-b-cost-per-gb-by-traffic-path-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "7-measure-savings-after-enabling-endpoints",
+    "why": "30-day measurement"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "14-eks-in-production-a-to-z/09-arm-graviton-on-eks.md": {
+  "fold": [
+   {
+    "id": "diagram-b-single-arch-vs-multi-arch-manifest-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "7-inspect-the-cost-saving",
+    "why": "long measurement"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Short lab chain, so more is kept."
+ },
+ "14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md": {
+  "fold": [
+   {
+    "id": "diagram-b-app-of-apps-tree-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "8-optional-recover-from-a-broken-bootstrap",
+    "why": "optional edge case"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Lab is one bootstrap chain, so more is kept."
+ },
+ "14-eks-in-production-a-to-z/11-multi-region-active-active-cloud.md": {
+  "fold": [
+   {
+    "id": "diagram-b-route-53-lbr-vs-global-accelerator-trade-off-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "7-optional-show-the-cost-of-inter-region-transfer",
+    "why": "optional measurement"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Lab is one multi-region chain, so more is kept than the range."
+ },
+ "14-eks-in-production-a-to-z/12-supply-chain-security.md": {
+  "fold": [
+   {
+    "id": "diagram-b-trust-chain-slsa-level-alignment-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "8-add-slsa-build-l3-provenance-optional",
+    "why": "optional step"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Lab is one trust chain, so more is kept."
+ },
+ "14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md": {
+  "fold": [
+   {
+    "id": "6-inspect-a-rule-and-add-an-exception",
+    "why": "rule tuning"
+   },
+   {
+    "id": "7-wire-the-sns-pagerduty-bridge",
+    "why": "optional integration"
+   },
+   {
+    "id": "8-enable-guardduty-eks-protection",
+    "why": "second detector"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Little here is deep, so more is kept."
+ },
+ "14-eks-in-production-a-to-z/14-backup-and-restore-velero.md": {
+  "fold": [
+   {
+    "id": "diagram-b-backup-retention-math-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "4-inspect-the-ebs-snapshots-velero-created",
+    "why": "cloud-level inspection"
+   },
+   {
+    "id": "7-implement-the-23-backup-retention-scheme",
+    "why": "extended retention scheme"
+   },
+   {
+    "id": "8-test-an-application-consistent-backup-cnpg-hook-example",
+    "why": "second backup variant"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md": {
+  "fold": [
+   {
+    "id": "diagram-b-capability-matrix-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "1-greenfield-path-fresh-cluster-with-cilium-from-boot",
+    "why": "second install path"
+   },
+   {
+    "id": "6-cluster-mesh-cross-cluster-sketch-only",
+    "why": "sketch only"
+   },
+   {
+    "id": "8-optional-tetragon-alongside-cilium",
+    "why": "optional, not installed"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md": {
+  "fold": [
+   {
+    "id": "diagram-b-inner-loop-strategy-trade-off-matrix-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "4-strategy-c-tilt-alternative-file-watch-rebuild-deploy",
+    "why": "alternative to Skaffold"
+   },
+   {
+    "id": "5-strategy-d-devcontainer-remote-eks",
+    "why": "further strategy"
+   },
+   {
+    "id": "6-the-5-minute-onboarding-pattern-end-to-end",
+    "why": "composition of earlier patterns"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md": {
+  "fold": [
+   {
+    "id": "diagram-b-dr-runbook-timeline-ascii",
+    "why": "secondary diagram"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "what-we-did-not-build",
+    "why": "deferred work list"
+   },
+   {
+    "id": "closing-the-production-a-z-thread",
+    "why": "recap of Part 14"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "The 90-day runbook and drill are the core result, so more is kept than the range."
+ }
+}

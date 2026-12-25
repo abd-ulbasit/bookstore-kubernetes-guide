@@ -1,0 +1,408 @@
+{
+ "19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md": {
+  "fold": [
+   {
+    "id": "rolling-a-change-across-nodes",
+    "why": "fleet procedure"
+   },
+   {
+    "id": "when-the-kubelet-is-too-slow",
+    "why": "edge case"
+   },
+   {
+    "id": "node-resource-managers",
+    "why": "separate advanced kubelet features"
+   },
+   {
+    "id": "step-8-ephemeral-storage",
+    "why": "second eviction signal"
+   },
+   {
+    "id": "step-9-image-garbage-collection",
+    "why": "separate mechanism"
+   },
+   {
+    "id": "step-10-the-static-cpu-manager-and-the-pod-resources-api",
+    "why": "lab for folded resource managers"
+   },
+   {
+    "id": "step-11-hugepages",
+    "why": "lab for folded resource managers"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Overhead step stays: clean-up deletes its file. More is kept than the aim."
+ },
+ "19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md": {
+  "fold": [
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab run history"
+   },
+   {
+    "id": "the-pod-level-and-the-kernel-oom-score-step-3b",
+    "why": "extra host inspection"
+   },
+   {
+    "id": "the-go-runtime-under-a-cpu-limit-steps-5c-and-5d",
+    "why": "Go-specific extra measurement"
+   },
+   {
+    "id": "who-may-read-the-kubelets-endpoints-step-6d",
+    "why": "access control side step"
+   },
+   {
+    "id": "memory-qos-on-137-the-gate-is-on-nothing-is-written-steps-7-and-7b",
+    "why": "beta memory feature"
+   },
+   {
+    "id": "opting-in-throttling-factor-and-tiered-reservation-step-7c",
+    "why": "lab-only kubelet edit"
+   },
+   {
+    "id": "memory-pressure-from-memoryhigh-step-7d",
+    "why": "needs folded step 7c"
+   },
+   {
+    "id": "gomemlimit-against-the-memory-limit-step-7e",
+    "why": "needs folded Go image"
+   },
+   {
+    "id": "swap-on-this-node",
+    "why": "edge topic"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Slightly above the aim: weight, PSI and throttling steps are core."
+ },
+ "19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md": {
+  "fold": [
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab run history"
+   },
+   {
+    "id": "the-oci-spec-the-container-got-step-7",
+    "why": "host-level spec inspection"
+   },
+   {
+    "id": "exec-format-error-the-wrong-architecture-step-13",
+    "why": "edge case, architecture mismatch"
+   },
+   {
+    "id": "a-cni-plugin-called-by-hand-step-16",
+    "why": "host-level inspection"
+   },
+   {
+    "id": "exhaustion-inside-the-pod-boundary-steps-20b-to-20g",
+    "why": "edge limits"
+   },
+   {
+    "id": "perf-and-bpftrace-where-to-go-next",
+    "why": "pointer only"
+   },
+   {
+    "id": "the-containerd-configuration-step-21",
+    "why": "host configuration detail"
+   },
+   {
+    "id": "a-pull-through-mirror-and-hoststoml-step-22",
+    "why": "second environment: registry mirror"
+   },
+   {
+    "id": "the-mirror-stops-step-23",
+    "why": "needs folded mirror"
+   },
+   {
+    "id": "serial-and-parallel-image-pulls-steps-24-to-24c",
+    "why": "long pull measurement"
+   },
+   {
+    "id": "credentials-the-kubelet-credential-provider-and-harbor-reading",
+    "why": "reading only"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "19-running-kubernetes-yourself/04-node-maintenance-and-failure.md": {
+  "fold": [
+   {
+    "id": "kured-a-sentinel-a-lock-a-drain-and-a-reboot",
+    "why": "extra reboot automation tool"
+   },
+   {
+    "id": "diagram-b-what-a-kured-node-goes-through",
+    "why": "picture of folded kured"
+   },
+   {
+    "id": "graceful-node-shutdown",
+    "why": "cited shutdown behaviour"
+   },
+   {
+    "id": "nodelifecycleconditions",
+    "why": "alpha feature"
+   },
+   {
+    "id": "force-detach-on-timeout-and-the-flag-that-turns-it-off",
+    "why": "second release path, detail"
+   },
+   {
+    "id": "part-4-kured-with-a-harmless-reboot-command",
+    "why": "extended lab: kured"
+   },
+   {
+    "id": "part-5-graceful-shutdown-settings-on-a-kind-node",
+    "why": "settings inspection only"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Eviction, node loss and replacement are core, so more is kept than the aim."
+ },
+ "19-running-kubernetes-yourself/05-control-plane-failure-drills.md": {
+  "fold": [
+   {
+    "id": "z-pages-statusz-and-flagz",
+    "why": "beta inspection endpoints"
+   },
+   {
+    "id": "nodelogquery-and-why-it-does-not-help-when-the-api-is-down",
+    "why": "does not help here"
+   },
+   {
+    "id": "fault-2b-the-controller-managers-manifest-moved-out",
+    "why": "repeats fault 2a method"
+   },
+   {
+    "id": "fault-3-etcd-out-of-space",
+    "why": "etcd NOSPACE also owned by 11.08"
+   },
+   {
+    "id": "fault-4-a-client-certificate-that-expires",
+    "why": "certificates recur in 19.07"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Kept: typo and scheduler faults plus the runbook."
+ },
+ "19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md": {
+  "fold": [
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab run history"
+   },
+   {
+    "id": "4-revisions-and-a-compaction",
+    "why": "keyspace internals"
+   },
+   {
+    "id": "4b-deliberate-failure-read-a-revision-after-compaction-removed-it",
+    "why": "internals failure"
+   },
+   {
+    "id": "6-the-storage-metrics-against-etcd",
+    "why": "measurement side step"
+   },
+   {
+    "id": "6b-the-disk-under-etcd-and-why-the-lab-reads-it-with-fio",
+    "why": "disk measurement"
+   },
+   {
+    "id": "6c-where-etcd-sits-and-what-etcd-measures-here",
+    "why": "disk measurement"
+   },
+   {
+    "id": "6d-the-etcd-test-on-a-disk-backed-emptydir",
+    "why": "disk measurement"
+   },
+   {
+    "id": "6e-the-same-test-on-a-memory-backed-emptydir",
+    "why": "disk measurement"
+   },
+   {
+    "id": "6f-deliberate-failure-a-test-with-no-fdatasync",
+    "why": "disk measurement"
+   },
+   {
+    "id": "10d-footprint",
+    "why": "footprint only"
+   },
+   {
+    "id": "12-footprint-of-the-rebuilt-cluster",
+    "why": "footprint only"
+   },
+   {
+    "id": "13-deliberate-failure-a-different-encryption-key",
+    "why": "extra failure case"
+   },
+   {
+    "id": "14-deliberate-failure-another-node-name",
+    "why": "extra failure case"
+   },
+   {
+    "id": "14b-the-way-out",
+    "why": "fix for folded step 14"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Backup to rebuild is one chain (steps 7 to 11), so more is kept."
+ },
+ "19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md": {
+  "fold": [
+   {
+    "id": "diagram-b-which-certificates-move-and-what-moves-them",
+    "why": "secondary picture"
+   },
+   {
+    "id": "step-5b-deliberate-what-kubectl-convert-no-longer-knows",
+    "why": "edge case"
+   },
+   {
+    "id": "step-12-renew-by-hand-and-what-the-running-components-present",
+    "why": "manual renewal side path"
+   },
+   {
+    "id": "step-12b-the-kubeconfig-kind-wrote-is-a-copy",
+    "why": "kind-specific detail"
+   },
+   {
+    "id": "step-13-feature-gates-on-the-running-cluster",
+    "why": "only feeds folded step 20"
+   },
+   {
+    "id": "step-19-which-certificates-the-upgrade-renewed",
+    "why": "needs folded step 12"
+   },
+   {
+    "id": "step-20-the-feature-gates-that-moved",
+    "why": "gate diff detail"
+   },
+   {
+    "id": "step-25-what-upload-certs-leaves-in-the-cluster",
+    "why": "second control plane case"
+   },
+   {
+    "id": "step-26-what-it-used",
+    "why": "footprint only"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "The upgrade lab is one long chain, so more is kept than the aim."
+ },
+ "19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md": {
+  "fold": [
+   {
+    "id": "bare-metal-and-the-other-providers",
+    "why": "other providers"
+   },
+   {
+    "id": "step-10-memory-with-both-clusters-up",
+    "why": "footprint only"
+   },
+   {
+    "id": "steps-14-and-15-cluster-autoscaler-run-in-the-management-cluster",
+    "why": "extended lab: autoscaler"
+   },
+   {
+    "id": "steps-16-to-18-a-pending-pod-a-machine-and-back",
+    "why": "extended lab: autoscaler"
+   },
+   {
+    "id": "step-19-clusterctl-move-to-a-directory",
+    "why": "side operation"
+   },
+   {
+    "id": "step-20-the-footprint-of-the-whole-run",
+    "why": "footprint only"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "sources only, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ }
+}

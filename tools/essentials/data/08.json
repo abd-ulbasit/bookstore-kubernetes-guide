@@ -1,0 +1,263 @@
+{
+ "08-day-2-operations/01-cluster-lifecycle.md": {
+  "fold": [
+   {
+    "id": "6-verify-the-release-binary-before-it-runs-not-run",
+    "why": "not run"
+   },
+   {
+    "id": "8-the-kind-version-move-not-run",
+    "why": "not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Short chapter with one lab chain; only clearly deep parts fold."
+ },
+ "08-day-2-operations/02-backup-and-dr.md": {
+  "fold": [
+   {
+    "id": "dr-tiers-what-each-one-buys",
+    "why": "documentation, not run"
+   },
+   {
+    "id": "the-exceptions-storage-that-cannot-keep-snapshots",
+    "why": "storage edge case"
+   },
+   {
+    "id": "7-a-zone-evacuation-on-kind",
+    "why": "separate three-node cluster"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "08-day-2-operations/03-troubleshooting-playbook.md": {
+  "fold": [
+   {
+    "id": "the-rbac-and-the-daemonset",
+    "why": "node-problem-detector install and checks"
+   },
+   {
+    "id": "two-deliberate-checks-what-the-namespace-has-to-allow",
+    "why": "node-problem-detector install and checks"
+   },
+   {
+    "id": "install-it-and-read-what-it-starts",
+    "why": "node-problem-detector install and checks"
+   },
+   {
+    "id": "reading-what-npd-raises",
+    "why": "belongs to NPD lab"
+   },
+   {
+    "id": "auto-repair-on-managed-platforms",
+    "why": "managed platforms, cited"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "The NotReady runbook is kept for the self-test, with the namespaces it needs; slightly over 75%."
+ },
+ "08-day-2-operations/04-multi-tenancy-and-namespaces.md": {
+  "fold": [
+   {
+    "id": "5-a-virtual-cluster-per-team",
+    "why": "alternative tenancy model"
+   },
+   {
+    "id": "6-capsule-the-namespace-model-run-by-an-operator",
+    "why": "another tool for the model"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Step 7 stays because the lab clean-up sits under its Cited, not run heading."
+ },
+ "08-day-2-operations/05-operators-and-crds.md": {
+  "fold": [
+   {
+    "id": "10-delete-an-owner-three-ways",
+    "why": "separate deletion lab"
+   },
+   {
+    "id": "11-a-finalizer-whose-controller-is-gone",
+    "why": "needs step 10 namespaces"
+   },
+   {
+    "id": "12-an-unavailable-apiservice-holds-namespace-deletion",
+    "why": "separate deletion lab"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "08-day-2-operations/06-restore-drills-and-cluster-migration.md": {
+  "fold": [
+   {
+    "id": "diagram-b-the-data-path-of-a-snapshotmovedata-backup",
+    "why": "third diagram"
+   },
+   {
+    "id": "10-move-a-volume-to-another-class-by-rebinding-the-claim",
+    "why": "second way to move data"
+   },
+   {
+    "id": "11-copy-a-volume-with-pv-migrate",
+    "why": "third way to move data"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "One drill chain: backup, restore and rebuild all build on each other, so most stays."
+ },
+ "08-day-2-operations/07-database-recovery-with-cloudnativepg.md": {
+  "fold": [
+   {
+    "id": "step-6b-a-deliberate-refusal-from-the-webhook",
+    "why": "deliberate webhook refusal, edge"
+   },
+   {
+    "id": "steps-13b-to-13k-synchronous-against-asynchronous-replication-measured",
+    "why": "long replication measurements"
+   },
+   {
+    "id": "step-14-a-pooler-in-front-of-the-read-write-service",
+    "why": "pooler, extended"
+   },
+   {
+    "id": "step-15-pause-and-resume-around-a-rolling-restart-not-the-documented-use",
+    "why": "pooler, extended"
+   },
+   {
+    "id": "step-15b-a-switchover-through-the-pooler",
+    "why": "pooler, extended"
+   },
+   {
+    "id": "step-15c-the-documented-use-of-a-pause-around-a-switchover",
+    "why": "pooler, extended"
+   },
+   {
+    "id": "steps-16c-to-16i-a-wrong-key-in-the-backup-secret",
+    "why": "separate cluster, second fault"
+   },
+   {
+    "id": "step-17-an-offline-major-upgrade-from-postgresql-16-to-18",
+    "why": "major upgrade, extended"
+   },
+   {
+    "id": "step-17b-a-new-base-backup-under-the-new-archive-path",
+    "why": "follows the folded upgrade"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "08-day-2-operations/08-automation-scripts-that-are-safe-to-run.md": {
+  "fold": [
+   {
+    "id": "testing-at-the-client-boundary",
+    "why": "test internals"
+   },
+   {
+    "id": "step-10-pytest",
+    "why": "tests of folded section"
+   },
+   {
+    "id": "step-11-deliberate-a-planted-bug",
+    "why": "tests of folded section"
+   },
+   {
+    "id": "part-a-a-cloud-api-offline",
+    "why": "second application: cloud sweep"
+   },
+   {
+    "id": "part-b-server-side-apply-from-python",
+    "why": "second application: apply script"
+   },
+   {
+    "id": "step-24-deliberate-a-label-without-a-role",
+    "why": "extra failure case"
+   },
+   {
+    "id": "step-26-deliberate-pods-left-behind",
+    "why": "extra failure case"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "run history"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Bash, Python helpers and CronJob form one chain, so it keeps more."
+ }
+}

@@ -1,0 +1,1122 @@
+{
+ "12-kubernetes-for-machine-learning/01-why-ml-on-kubernetes.md": {
+  "fold": [
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "owasp-llm-top-10-as-a-map",
+    "why": "reference map, not needed to continue"
+   },
+   {
+    "id": "ml-workload-taxonomy-kubernetes-primitive-ascii",
+    "why": "second picture"
+   },
+   {
+    "id": "4-where-the-rest-of-part-12-goes-forward-map",
+    "why": "forward map only"
+   }
+  ]
+ },
+ "12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md": {
+  "fold": [
+   {
+    "id": "1-install-the-gpu-operator-in-its-own-namespace-not-run-here",
+    "why": "needs real GPU nodes, not run"
+   },
+   {
+    "id": "2-nvidia-smi-from-a-gpu-pod-gpu-node-not-run-here",
+    "why": "needs real GPU nodes, not run"
+   },
+   {
+    "id": "5-sharing-a-gpu-and-seeing-utilisation-cited-not-run-here",
+    "why": "cited, not run"
+   },
+   {
+    "id": "6e-two-containers-share-one-claim",
+    "why": "extended DRA lab"
+   },
+   {
+    "id": "6f-a-claim-that-cannot-be-allocated-stays-pending",
+    "why": "long DRA edge cases"
+   },
+   {
+    "id": "6g-the-same-device-through-an-extended-resource-name",
+    "why": "DRA edge case"
+   },
+   {
+    "id": "cited-not-run-step-6-and-the-dra-comparison",
+    "why": "cited, not run"
+   },
+   {
+    "id": "dra-against-the-device-plugin-time-slicing-and-mig-cited-not-run",
+    "why": "cited comparison, deep"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "DRA lab keeps 6a-6d and the 6h teardown."
+ },
+ "12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md": {
+  "fold": [
+   {
+    "id": "5-a-submission-path-for-researchers-submit-and-why",
+    "why": "second application: researcher tooling"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Step 5 is script-only and removes its own install."
+ },
+ "12-kubernetes-for-machine-learning/04-distributed-training.md": {
+  "fold": [
+   {
+    "id": "5-the-same-training-as-a-rayjob-not-run",
+    "why": "second framework, not run"
+   },
+   {
+    "id": "6-checkpointing-elastic-and-data-access-not-run",
+    "why": "not run"
+   },
+   {
+    "id": "slurm-literacy-an-hpc-scheduler-in-kubernetes-terms",
+    "why": "another scheduler, text only"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   },
+   {
+    "id": "pytorchjob-vs-rayjob-vs-plain-job-role-matrix-ascii",
+    "why": "second picture"
+   }
+  ]
+ },
+ "12-kubernetes-for-machine-learning/05-notebooks-and-interactive.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "jupyterhub-z2jh-vs-kubeflow-notebooks-psa-restricted-checklist-ascii",
+    "why": "second picture"
+   },
+   {
+    "id": "8-the-dev-train-serve-loop-how-this-chapter-ties-the-next-two",
+    "why": "bridge text only"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Lab is one chain and the values file is needed; keeps more."
+ },
+ "12-kubernetes-for-machine-learning/06-model-serving-and-inference.md": {
+  "fold": [
+   {
+    "id": "5-canary-and-ab-at-the-inferenceservice-level-illustrative-not-run",
+    "why": "illustrative, not run"
+   },
+   {
+    "id": "which-gateway-and-why-istio",
+    "why": "gateway inference lab"
+   },
+   {
+    "id": "install-the-crds-pinned-and-checked",
+    "why": "gateway inference lab"
+   },
+   {
+    "id": "install-istio-with-the-extension-switched-on",
+    "why": "gateway inference lab"
+   },
+   {
+    "id": "model-servers-under-the-baseline-and-a-default-deny",
+    "why": "gateway inference lab"
+   },
+   {
+    "id": "the-picker-and-the-pool",
+    "why": "gateway inference lab"
+   },
+   {
+    "id": "the-gateway-and-the-route",
+    "why": "gateway inference lab"
+   },
+   {
+    "id": "the-picker-spreads-requests",
+    "why": "gateway inference lab"
+   },
+   {
+    "id": "a-replica-with-a-queue-is-avoided",
+    "why": "gateway inference lab"
+   },
+   {
+    "id": "a-lora-adapter-keeps-its-requests-on-one-replica",
+    "why": "gateway inference lab"
+   },
+   {
+    "id": "what-the-lab-did-not-show",
+    "why": "gateway inference lab"
+   },
+   {
+    "id": "two-security-points",
+    "why": "gateway inference lab"
+   },
+   {
+    "id": "the-broken-workload",
+    "why": "K8sGPT lab"
+   },
+   {
+    "id": "the-identity",
+    "why": "K8sGPT lab"
+   },
+   {
+    "id": "the-findings",
+    "why": "K8sGPT lab"
+   },
+   {
+    "id": "the-ingress-analyzer-and-the-secret",
+    "why": "K8sGPT lab"
+   },
+   {
+    "id": "clean-up",
+    "why": "K8sGPT lab"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Sections 7 and 8 are self-contained and clean up after themselves; 12.15 and 12.18 install their own clusters."
+ },
+ "12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md": {
+  "fold": [
+   {
+    "id": "5-parameter-sweeps-with-withitems-a-note-on-katib",
+    "why": "extension, next file not applied"
+   },
+   {
+    "id": "6-argo-cd-vs-argo-workflows-the-two-argos",
+    "why": "side comparison"
+   },
+   {
+    "id": "argo-workflows-vs-kubeflow-pipelines-vs-tekton-vs-airflow-ascii",
+    "why": "second picture"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Lab is one chain; steps 3 and 4 apply bookstore manifests that are not removed, so both stay."
+ },
+ "12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md": {
+  "fold": [
+   {
+    "id": "1a-cost-per-million-tokens-from-inputs-you-can-cite",
+    "why": "long cost arithmetic"
+   },
+   {
+    "id": "1b-opencost-on-a-made-up-gpu-per-namespace-gpu-cost",
+    "why": "long second run on fake GPU"
+   },
+   {
+    "id": "1c-buying-the-capacity",
+    "why": "not run"
+   },
+   {
+    "id": "5-the-idp-touch-point-a-backstage-template-for-create-a-new-ml-project",
+    "why": "extra touch-point"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "what-we-did-not-build",
+    "why": "list of gaps"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md": {
+  "fold": [
+   {
+    "id": "owasp-llm-top-10-as-a-map-of-this-service",
+    "why": "reference map"
+   },
+   {
+    "id": "an-ml-bom-that-validates",
+    "why": "side artifact, no later step uses it"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "One long chain from scan to gateway; keeps more. Part 5 stays because the tear down sits under it."
+ },
+ "12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md": {
+  "fold": [
+   {
+    "id": "10b-cilium-recorded-the-drops",
+    "why": "flow log inspection"
+   },
+   {
+    "id": "11c-deliberate-code-in-the-sandbox-tries-to-reach-the-network",
+    "why": "extra sandbox failure case"
+   },
+   {
+    "id": "11d-deliberate-code-that-never-ends-is-stopped-by-the-deadline",
+    "why": "extra sandbox failure case"
+   },
+   {
+    "id": "the-same-idea-as-an-api-agent-sandbox-not-run",
+    "why": "other project, not run"
+   },
+   {
+    "id": "step-14-the-prompt-injection-test-as-a-ci-gate",
+    "why": "extended CI gate"
+   },
+   {
+    "id": "control-mapping",
+    "why": "reference mapping to framework IDs"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Seven controls built as one chain; keeps more."
+ },
+ "12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md": {
+  "fold": [
+   {
+    "id": "step-7-one-device-goes-unhealthy-allocatable-falls-capacity-does-not",
+    "why": "extra plugin edge case"
+   },
+   {
+    "id": "step-8-the-plugin-disappears",
+    "why": "plugin removal edge case"
+   },
+   {
+    "id": "step-12-admin-access",
+    "why": "extended DRA feature"
+   },
+   {
+    "id": "step-13-device-taints-and-tolerations",
+    "why": "extended DRA feature"
+   },
+   {
+    "id": "step-14-partitionable-devices-and-consumable-capacity",
+    "why": "extended DRA feature"
+   },
+   {
+    "id": "step-14-continued-pod-resources-for-a-dra-pod",
+    "why": "extended DRA feature"
+   },
+   {
+    "id": "step-14-continued-consumable-capacity",
+    "why": "extended DRA feature"
+   },
+   {
+    "id": "the-137-stage-of-each-feature",
+    "why": "reference table"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md": {
+  "fold": [
+   {
+    "id": "part-4-restartpolicyrules-a-retriable-exit-code",
+    "why": "separate second mechanism"
+   },
+   {
+    "id": "step-22-the-macvlan-binary-on-the-worker",
+    "why": "second lab: multi-NIC"
+   },
+   {
+    "id": "step-23-read-the-multus-manifest-before-you-apply-it",
+    "why": "second lab: multi-NIC"
+   },
+   {
+    "id": "step-24-a-networkattachmentdefinition-for-the-shared-network",
+    "why": "second lab: multi-NIC"
+   },
+   {
+    "id": "step-25-the-all-reduce-image",
+    "why": "second lab: multi-NIC"
+   },
+   {
+    "id": "step-26-two-pods-on-one-worker-each-with-eth0-and-net1",
+    "why": "second lab: multi-NIC"
+   },
+   {
+    "id": "step-27-the-all-reduce-over-net1",
+    "why": "second lab: multi-NIC"
+   },
+   {
+    "id": "step-28-the-same-all-reduce-over-the-pod-network",
+    "why": "second lab: multi-NIC"
+   },
+   {
+    "id": "step-29-deliberate-a-networkpolicy-does-not-cover-net1",
+    "why": "second lab: multi-NIC"
+   },
+   {
+    "id": "step-30-the-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "from-a-log-line-to-a-condition-or-an-event",
+    "why": "deep internals"
+   },
+   {
+    "id": "extended-resources-the-scheduler-counts-it-does-not-know-gpus",
+    "why": "deep internals"
+   },
+   {
+    "id": "why-the-xid-metric-holds-the-last-value",
+    "why": "deep internals"
+   },
+   {
+    "id": "dcgm-health-watches",
+    "why": "deep internals"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Part 5 steps folded one by one so step 31 cleanup stays; its intro stays visible. Test question 2 (net1) draws on the folded part."
+ },
+ "12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md": {
+  "fold": [
+   {
+    "id": "what-quantization-trades",
+    "why": "deep detail"
+   },
+   {
+    "id": "names-that-changed",
+    "why": "version history"
+   },
+   {
+    "id": "the-other-sli-rules",
+    "why": "extra recording rules"
+   },
+   {
+    "id": "part-4-a-baseline-gate-for-ci",
+    "why": "second application: CI gate"
+   },
+   {
+    "id": "part-5-a-burn-rate-alert-on-time-to-first-token",
+    "why": "lab repeat of alert section"
+   },
+   {
+    "id": "the-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "part-6-real-vllm-on-cpu-on-a-runner",
+    "why": "runner-only second environment"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md": {
+  "fold": [
+   {
+    "id": "batch-inference-with-a-scaledjob",
+    "why": "second application"
+   },
+   {
+    "id": "node-local-caches-and-peer-to-peer",
+    "why": "cited projects, not run"
+   },
+   {
+    "id": "part-a-6-a-scaledjob",
+    "why": "second application"
+   },
+   {
+    "id": "part-b-2-three-pods-two-nodes-a-pre-pull",
+    "why": "long pull measurements"
+   },
+   {
+    "id": "the-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Autoscaling and cold start are both core and each lab part is a chain; keeps more."
+ },
+ "12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md": {
+  "fold": [
+   {
+    "id": "the-scorer-weights-and-what-the-picker-logged",
+    "why": "log detail"
+   },
+   {
+    "id": "part-a4-two-pickers-and-a-poddisruptionbudget",
+    "why": "extended availability lab"
+   },
+   {
+    "id": "part-a5-model-servers-rolled-and-deleted-under-traffic",
+    "why": "extended rollout lab"
+   },
+   {
+    "id": "a-rolling-update-by-group",
+    "why": "extended LWS lab"
+   },
+   {
+    "id": "reading-tensor-pipeline-and-expert-parallelism-and-disaggregation",
+    "why": "reading only"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Routing and multi-host are both core and Part A is a chain; keeps more."
+ },
+ "12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md": {
+  "fold": [
+   {
+    "id": "capacitybuffer-for-karpenter-reading",
+    "why": "reading only, alpha"
+   },
+   {
+    "id": "native-podgroup-gang-scheduling",
+    "why": "covered in 04.05"
+   },
+   {
+    "id": "where-the-gpus-come-from",
+    "why": "cited provider table"
+   },
+   {
+    "id": "part-3-an-admission-check-that-waits-for-capacity",
+    "why": "extended lab, concept kept above"
+   },
+   {
+    "id": "part-4-multikueue-and-the-worker-lost",
+    "why": "second cluster lab"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md": {
+  "fold": [
+   {
+    "id": "prefill-chunked-prefill-and-preemption-pointers",
+    "why": "pointers only"
+   },
+   {
+    "id": "the-decode-ceiling",
+    "why": "deep arithmetic"
+   },
+   {
+    "id": "where-tensor-and-pipeline-parallelism-run-mermaid",
+    "why": "second picture"
+   },
+   {
+    "id": "the-published-figures-the-tests-reproduce",
+    "why": "test evidence table"
+   },
+   {
+    "id": "part-c-an-engine-that-cannot-allocate-its-kv-cache-runner",
+    "why": "runner-only engine lab"
+   },
+   {
+    "id": "the-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab history"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Core is the memory arithmetic, a long chain of sections; keeps more."
+ },
+ "12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md": {
+  "fold": [
+   {
+    "id": "why-argo-rollouts-is-not-in-this-lab",
+    "why": "aside on a tool"
+   },
+   {
+    "id": "mirrored-traffic-step-8",
+    "why": "extra release technique, restores route"
+   },
+   {
+    "id": "a-new-engine-image-through-the-gate-step-10",
+    "why": "second application of the gate"
+   },
+   {
+    "id": "lora-adapters-step-11",
+    "why": "extended lab"
+   },
+   {
+    "id": "a-client-that-leaves-and-a-pod-deleted-under-a-generation-step-12",
+    "why": "edge cases"
+   },
+   {
+    "id": "fallback-to-a-second-pool-step-20",
+    "why": "extended metering lab"
+   },
+   {
+    "id": "a-stream-is-charged-when-it-ends-step-21",
+    "why": "edge case"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Step 9 stays with the gate; only step 10 used its golden functions after it."
+ },
+ "12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md": {
+  "fold": [
+   {
+    "id": "multi-region-capacity",
+    "why": "side capacity topic"
+   },
+   {
+    "id": "loaders",
+    "why": "cited, not run"
+   },
+   {
+    "id": "caches-localmodelcache-modelcar-and-the-compile-cache",
+    "why": "cited, not run"
+   },
+   {
+    "id": "engines-beyond-vllm",
+    "why": "other engines"
+   },
+   {
+    "id": "what-a-request-moves",
+    "why": "deep transfer arithmetic"
+   },
+   {
+    "id": "kv-tiers-and-the-metrics-that-show-them-working",
+    "why": "deep cache tiers"
+   },
+   {
+    "id": "part-6-prefill-and-decode-apart",
+    "why": "latency model lab"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "One planning chain from knee to bill; keeps more."
+ },
+ "12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md": {
+  "fold": [
+   {
+    "id": "driver-delivery-and-what-a-kernel-update-does",
+    "why": "deep detail"
+   },
+   {
+    "id": "the-real-suite-cited",
+    "why": "cited suite"
+   },
+   {
+    "id": "sizing-a-partition-and-charging-for-it",
+    "why": "sizing detail"
+   },
+   {
+    "id": "step-5-deliberate-a-matrix-that-ands-the-clauses-fails-its-tests",
+    "why": "mutation test of script"
+   },
+   {
+    "id": "step-6-the-smallest-mig-profile-that-holds-a-model",
+    "why": "side calculation"
+   },
+   {
+    "id": "step-21-fractional-gpus-as-a-cost-per-tenant",
+    "why": "chargeback extra"
+   },
+   {
+    "id": "step-23-the-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Gate and sharing are one node-state chain; keeps much more than the aim."
+ },
+ "12-kubernetes-for-machine-learning/21-training-that-survives-failure.md": {
+  "fold": [
+   {
+    "id": "fleet-failure-rates-and-a-spare-pool",
+    "why": "fleet-scale arithmetic"
+   },
+   {
+    "id": "the-two-restartjob-actions-need-a-feature-gate",
+    "why": "alpha feature gate"
+   },
+   {
+    "id": "elastic-training-under-a-trainjob",
+    "why": "side topic"
+   },
+   {
+    "id": "checkpoint-cost-synchronous-against-asynchronous",
+    "why": "long measurement"
+   },
+   {
+    "id": "drill-2-restore-on-one-rank-what-two-ranks-saved",
+    "why": "extra drill"
+   },
+   {
+    "id": "drill-4-torchrun-elastic-with-a-restartjob-rule",
+    "why": "extra drill, alpha-gated"
+   },
+   {
+    "id": "drill-5-a-hung-rank",
+    "why": "extra drill"
+   },
+   {
+    "id": "drill-6-a-sigterm-flush-inside-and-outside-the-grace-period",
+    "why": "extra drill"
+   },
+   {
+    "id": "the-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab history"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Drills 1, 3 and 7 stay."
+ },
+ "12-kubernetes-for-machine-learning/22-collectives-parallelism-and-the-gpu-fabric.md": {
+  "fold": [
+   {
+    "id": "sizing-a-training-job",
+    "why": "separate sizing arithmetic"
+   },
+   {
+    "id": "reading-nvidia-smi-topo-m",
+    "why": "reference reading"
+   },
+   {
+    "id": "roce-prerequisites-reading",
+    "why": "reading only"
+   },
+   {
+    "id": "timeouts",
+    "why": "tuning detail"
+   },
+   {
+    "id": "the-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab history"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Arithmetic, sweep and fabric Pod are all core; keeps more."
+ },
+ "12-kubernetes-for-machine-learning/23-ray-on-kubernetes.md": {
+  "fold": [
+   {
+    "id": "5-placement-groups-against-the-quota",
+    "why": "extended experiment"
+   },
+   {
+    "id": "7-the-head-killed-with-no-gcs-fault-tolerance",
+    "why": "failure shown again in step 10"
+   },
+   {
+    "id": "9-ray-train-on-two-cpu-workers-and-a-worker-killed",
+    "why": "long second workload"
+   },
+   {
+    "id": "11-the-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Step 8 deletes the elastic cluster itself; steps 8 and 10 do not need 5, 7 or 9."
+ },
+ "12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md": {
+  "fold": [
+   {
+    "id": "the-profiling-fields",
+    "why": "deep GPU fields"
+   },
+   {
+    "id": "mfu-in-practice",
+    "why": "side metric"
+   },
+   {
+    "id": "when-the-error-is-a-memory-error",
+    "why": "pointer to 12.17"
+   },
+   {
+    "id": "the-gpu-forms-of-the-same-faults",
+    "why": "cited, needs GPUs"
+   },
+   {
+    "id": "step-3-deliberate-a-wrong-test",
+    "why": "test of the tests"
+   },
+   {
+    "id": "step-11-a-slow-network",
+    "why": "extra fault, self-restoring"
+   },
+   {
+    "id": "step-12-a-starved-loader",
+    "why": "extra fault, self-restoring"
+   },
+   {
+    "id": "step-14-the-footprint",
+    "why": "footprint"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "lab history"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Four-fault chain; slow node, idle GPU and hang stay."
+ },
+ "12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md": {
+  "fold": [
+   {
+    "id": "other-schedulers",
+    "why": "not run"
+   },
+   {
+    "id": "the-checkpoint-burst",
+    "why": "side measurement theory"
+   },
+   {
+    "id": "choosing-a-tier",
+    "why": "long reference comparison"
+   },
+   {
+    "id": "step-12-a-lost-node-and-the-gang-keeps-its-place",
+    "why": "extended node-loss lab"
+   },
+   {
+    "id": "step-13-two-more-nodes-are-lost",
+    "why": "extended node-loss lab"
+   },
+   {
+    "id": "step-23-a-checkpoint-sized-write-and-read",
+    "why": "side measurement"
+   },
+   {
+    "id": "step-24-sizing-from-the-measured-rates",
+    "why": "sizing arithmetic on measurements"
+   },
+   {
+    "id": "step-25-the-footprint-of-the-lab",
+    "why": "footprint"
+   },
+   {
+    "id": "a-lost-node-hot-swap-and-eviction",
+    "why": "theory for folded steps"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Step 10 stays: it uncordons the nodes step 9 cordons."
+ },
+ "12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md": {
+  "fold": [
+   {
+    "id": "step-5-three-clocks",
+    "why": "extra break-and-fix"
+   },
+   {
+    "id": "step-6-a-client-that-stops-reading",
+    "why": "extra break-and-fix"
+   },
+   {
+    "id": "step-10-endpoints-and-a-rollout",
+    "why": "extended rollout run"
+   },
+   {
+    "id": "step-11-record-and-trace",
+    "why": "observability extra"
+   },
+   {
+    "id": "step-12-rebuild-it",
+    "why": "pointer to exercise"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "12-kubernetes-for-machine-learning/27-a-model-release-controller.md": {
+  "fold": [
+   {
+    "id": "step-2-the-tests-under-the-race-detector",
+    "why": "code tests, no cluster"
+   },
+   {
+    "id": "step-3-two-broken-builds",
+    "why": "code tests, no cluster"
+   },
+   {
+    "id": "step-4-a-real-api-server",
+    "why": "code tests, no cluster"
+   },
+   {
+    "id": "step-5-three-alerts",
+    "why": "alert tests only"
+   },
+   {
+    "id": "step-8-the-raw-prompt-and-the-chat-template",
+    "why": "scoring detail"
+   },
+   {
+    "id": "step-15-the-8-bit-copy-and-nobody-calling",
+    "why": "extra release case"
+   },
+   {
+    "id": "step-16-a-miss-and-a-person-at-the-route",
+    "why": "extended edge case"
+   },
+   {
+    "id": "postmortem",
+    "why": "write-up of numbers"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise"
+   }
+  ],
+  "note": "Releases build on each other in one script; keeps more."
+ }
+}

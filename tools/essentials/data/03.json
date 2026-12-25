@@ -1,0 +1,137 @@
+{
+ "03-config-and-storage/01-configmaps.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "steps 4-6 are one chain: later ones reset and delete earlier objects"
+ },
+ "03-config-and-storage/02-secrets.md": {
+  "fold": [
+   {
+    "id": "the-gap-the-bookstore-still-has",
+    "why": "side observation, grep only"
+   },
+   {
+    "id": "9-scan-the-manifests-with-gitleaks",
+    "why": "extra scanner run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ },
+ "03-config-and-storage/03-volumes.md": {
+  "fold": [
+   {
+    "id": "6-secret-volumes-tmpfs-defaultmode-and-fsgroup",
+    "why": "03.02 step 7 already shows it"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ },
+ "03-config-and-storage/04-persistent-storage.md": {
+  "fold": [
+   {
+    "id": "csi-component-interactions-mermaid",
+    "why": "secondary; 03.06 covers CSI"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals; mental model already covers the idea"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ]
+ },
+ "03-config-and-storage/05-stateful-data-patterns.md": {
+  "fold": [
+   {
+    "id": "7-valkey-with-sentinel-failover-loss-and-bounded-loss",
+    "why": "second data tier, own namespace"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "How it works stays open: it holds the operator pattern; about 61%"
+ },
+ "03-config-and-storage/06-csi-snapshots-and-storage-failures.md": {
+  "fold": [
+   {
+    "id": "a-snapshot-with-no-class",
+    "why": "edge case on separate cluster"
+   },
+   {
+    "id": "12-pending-claims-no-class-wrong-topology-no-consumer",
+    "why": "edge cases; triage table summarises"
+   },
+   {
+    "id": "13-a-claim-held-by-pvc-protection",
+    "why": "edge case"
+   },
+   {
+    "id": "15-a-static-local-volume",
+    "why": "starts local-volume extension, steps 15-18"
+   },
+   {
+    "id": "16-the-volume-fills-up",
+    "why": "uses folded local volume"
+   },
+   {
+    "id": "17-the-node-is-lost",
+    "why": "uses folded local volume"
+   },
+   {
+    "id": "18-the-node-returns-and-then-it-does-not",
+    "why": "follows folded step 17"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "not run in lab"
+   },
+   {
+    "id": "which-sidecar-logs-which-rpc",
+    "why": "reference table"
+   },
+   {
+    "id": "backend-choices",
+    "why": "vendor comparison"
+   },
+   {
+    "id": "model-weight-storage",
+    "why": "special workload"
+   },
+   {
+    "id": "volumegroupsnapshot",
+    "why": "alpha/beta feature, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list, not needed first pass"
+   }
+  ],
+  "note": "CSI lab is one chain up to step 11; slightly over 60%"
+ }
+}

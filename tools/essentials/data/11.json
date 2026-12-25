@@ -1,0 +1,713 @@
+{
+ "11-advanced-production-patterns/01-admission-webhooks.md": {
+  "fold": [
+   {
+    "id": "diagram-b-webhook-vs-validatingadmissionpolicy-which-to-use-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "who-may-call-the-webhook",
+    "why": "host-level probe of webhook reachability"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Lab is one chain (build, TLS, deploy, VAP, break it), so most is kept."
+ },
+ "11-advanced-production-patterns/02-operator-development.md": {
+  "fold": [
+   {
+    "id": "before-step-0-the-go-a-controller-is-written-in",
+    "why": "Go primer, separate module, no cluster"
+   },
+   {
+    "id": "diagram-b-kubebuilder-project-tree-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "5-the-conversion-webhook-v1alpha1-v1beta1-hub",
+    "why": "edge case; 11.13 covers versions"
+   },
+   {
+    "id": "6-the-crd-intrinsic-dry-run-documented-like-every-prior-crd-object",
+    "why": "dry-run edge case"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "The folded Go primer also states the Go 1.26 requirement."
+ },
+ "11-advanced-production-patterns/03-api-priority-and-fairness.md": {
+  "fold": [
+   {
+    "id": "diagram-b-the-built-in-flow-schemas-and-where-the-operator-lands-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Short chain; the noisy client is the core result."
+ },
+ "11-advanced-production-patterns/04-service-mesh.md": {
+  "fold": [
+   {
+    "id": "diagram-b-sidecar-vs-ambient-vs-linkerd-and-mesh-vs-gateway-api-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "2b-read-one-svid-that-ztunnel-holds-a-separate-recording-istio-1321",
+    "why": "separate recording on its own cluster"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "11-advanced-production-patterns/05-secrets-at-scale.md": {
+  "fold": [
+   {
+    "id": "diagram-b-eso-vs-vault-agent-vs-csi-and-static-vs-dynamic-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "5-dynamic-short-lived-db-credentials-the-strongest-form",
+    "why": "second engine after static sync works"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "11-advanced-production-patterns/06-multi-cluster-and-fleet.md": {
+  "fold": [
+   {
+    "id": "diagram-b-topologies-whats-portable-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "6-two-clusters-one-mesh-cilium-clustermesh-on-kind",
+    "why": "second setup: ClusterMesh clusters"
+   },
+   {
+    "id": "7-a-global-service-affinity-and-a-measured-failover",
+    "why": "needs folded ClusterMesh clusters"
+   },
+   {
+    "id": "8-policy-across-the-mesh",
+    "why": "needs folded ClusterMesh clusters"
+   },
+   {
+    "id": "9-the-multi-cluster-services-api-as-concepts",
+    "why": "concepts only, not run"
+   },
+   {
+    "id": "10-cells-a-router-a-stopped-cell-and-a-moved-tenant",
+    "why": "separate long lab, own clusters"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "How it works stays: it holds the fleet credential safety rules."
+ },
+ "11-advanced-production-patterns/07-chaos-engineering.md": {
+  "fold": [
+   {
+    "id": "diagram-b-experiment-catalog-the-blast-radius-ladder-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "4-experiment-3-cpu-stress-the-hpa-reacts",
+    "why": "third experiment of same loop"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Lab is one chain; the bootstrap and install are long."
+ },
+ "11-advanced-production-patterns/08-ha-control-plane-and-etcd.md": {
+  "fold": [
+   {
+    "id": "diagram-b-etcd-member-count-quorum-failure-tolerance-and-the-maintenance-loop-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "9c-footprint",
+    "why": "footprint numbers"
+   },
+   {
+    "id": "10-latency-on-one-member-on-three-containers",
+    "why": "long measurement, separate script"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "7-three-control-planes-prerequisites-heavy-not-run",
+    "why": "heavy variant, not run"
+   },
+   {
+    "id": "8-lose-a-control-plane-node-quorum-holds-the-bookstore-stays-up-not-run",
+    "why": "not run; 8a and 8b show it"
+   },
+   {
+    "id": "9-etcd-dr-member-replace-vs-full-cluster-restore-run-on-containers",
+    "why": "repeats 8c and 9b"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Quorum lab 7a to 9d is one chain and stays whole."
+ },
+ "11-advanced-production-patterns/09-performance-and-scalability.md": {
+  "fold": [
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Step 2 creates the bookstore-perf namespace that later steps use."
+ },
+ "11-advanced-production-patterns/10-platform-engineering.md": {
+  "fold": [
+   {
+    "id": "diagram-b-platform-capability-stack-guardrails-self-service-mapped-to-the-part-that-built-each-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "5-backstage-the-developers-front-door-illustrative",
+    "why": "illustrative front door"
+   },
+   {
+    "id": "lab-steps-7a-and-7b-lead-time-and-frequency-from-git-alone",
+    "why": "long measurement lab"
+   },
+   {
+    "id": "lab-steps-7c-and-7d-a-git-server-and-argo-cd-inside-the-cluster",
+    "why": "long measurement lab"
+   },
+   {
+    "id": "lab-steps-7e-to-7h-two-good-revisions-a-bad-one-and-a-rollback",
+    "why": "long measurement lab"
+   },
+   {
+    "id": "lab-steps-7i-and-7j-the-numbers-with-kubectl-and-jq",
+    "why": "long measurement lab"
+   },
+   {
+    "id": "lab-steps-7k-and-7l-what-it-costs-and-clean-up",
+    "why": "cost and clean-up of folded lab"
+   },
+   {
+    "id": "lab-steps-7m-and-7n-kyverno-then-nine-deployments",
+    "why": "second measurement lab"
+   },
+   {
+    "id": "lab-steps-7o-and-7p-two-policies-in-audit-and-the-ratio",
+    "why": "second measurement lab"
+   },
+   {
+    "id": "lab-step-7q-a-team-adopts",
+    "why": "second measurement lab"
+   },
+   {
+    "id": "the-ratio-beside-the-dora-numbers",
+    "why": "compares two folded recordings"
+   },
+   {
+    "id": "survey-signals",
+    "why": "text only, nothing surveyed"
+   },
+   {
+    "id": "lab-steps-7r-and-7s-what-it-costs-and-clean-up",
+    "why": "cost and clean-up of folded lab"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "DORA and adoption ideas stay; their labs fold."
+ },
+ "11-advanced-production-patterns/11-secret-delivery-patterns.md": {
+  "fold": [
+   {
+    "id": "diagram-b-dek-and-kek-ascii",
+    "why": "envelope picture for folded Transit step"
+   },
+   {
+    "id": "what-the-readme-says-that-the-lab-did-not-run",
+    "why": "not run by the lab"
+   },
+   {
+    "id": "step-30b-the-sops-count-with-server-side-apply",
+    "why": "edge case of etcd count"
+   },
+   {
+    "id": "step-31-a-synced-csi-secret-leaves-with-its-last-pod",
+    "why": "edge case"
+   },
+   {
+    "id": "part-7-vault-transit-a-key-that-never-leaves-vault",
+    "why": "side topic beside the four ways"
+   },
+   {
+    "id": "part-8-vault-jwt-auth-with-the-claims-a-github-actions-job-presents",
+    "why": "CI login, separate topic"
+   },
+   {
+    "id": "part-9-openbao-and-the-bsl-change",
+    "why": "another vendor version"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "The four delivery paths are the core and all stay."
+ },
+ "11-advanced-production-patterns/12-pki-and-workload-identity.md": {
+  "fold": [
+   {
+    "id": "part-4-acme-with-http-01-against-pebble",
+    "why": "second issuer type, long"
+   },
+   {
+    "id": "part-5-a-signer-for-podcertificaterequest",
+    "why": "second issuance route, long"
+   },
+   {
+    "id": "part-7-a-cert-manager-issued-svid-in-an-istio-ambient-mesh",
+    "why": "mesh integration, extended part"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "11-advanced-production-patterns/13-crd-validation-versions-and-storage-migration.md": {
+  "fold": [
+   {
+    "id": "the-cost-budget",
+    "why": "deep limit detail"
+   },
+   {
+    "id": "what-does-not-belong-in-a-crd",
+    "why": "side guidance"
+   },
+   {
+    "id": "immutable-fields",
+    "why": "repeats transition rules"
+   },
+   {
+    "id": "manual-alternative",
+    "why": "fallback path"
+   },
+   {
+    "id": "olm-in-a-paragraph",
+    "why": "side topic"
+   },
+   {
+    "id": "4-the-cost-budget",
+    "why": "edge case, dry-run only"
+   },
+   {
+    "id": "11-when-storedversions-is-trimmed-too-early",
+    "why": "second CRD, edge case"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Mostly core concepts and one lab chain, so much is kept."
+ },
+ "11-advanced-production-patterns/14-controller-engineering-and-testing.md": {
+  "fold": [
+   {
+    "id": "lease-timing-three-numbers-and-what-each-trades",
+    "why": "deep tuning detail"
+   },
+   {
+    "id": "informer-memory-client-limits-and-watch-list",
+    "why": "scaling detail"
+   },
+   {
+    "id": "the-metrics-to-watch",
+    "why": "metrics reference"
+   },
+   {
+    "id": "client-tooling",
+    "why": "side topic: client tools"
+   },
+   {
+    "id": "step-5-kubeconform",
+    "why": "extra manifest gate"
+   },
+   {
+    "id": "step-6-the-python-client-from-hashes",
+    "why": "client tooling lab"
+   },
+   {
+    "id": "step-12c-deliberate-a-configmap-the-shelf-does-not-control",
+    "why": "edge case"
+   },
+   {
+    "id": "step-13-the-metrics-endpoint",
+    "why": "host-level inspection"
+   },
+   {
+    "id": "step-13b-the-136-mitigation-in-kube-controller-manager",
+    "why": "control-plane inspection"
+   },
+   {
+    "id": "step-15-deliberate-a-stale-write-refused",
+    "why": "conflict rule already explained"
+   },
+   {
+    "id": "step-16-the-client-go-tool",
+    "why": "client tooling lab"
+   },
+   {
+    "id": "step-17-the-same-in-python",
+    "why": "client tooling lab"
+   },
+   {
+    "id": "step-18-footprint",
+    "why": "footprint; script deletes cluster"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "run history"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Controller lab is one chain from step 7 to 12."
+ },
+ "11-advanced-production-patterns/15-platform-api-compositions-and-kro.md": {
+  "fold": [
+   {
+    "id": "kratix-in-a-paragraph",
+    "why": "side tool, not run"
+   },
+   {
+    "id": "score-is-a-different-axis",
+    "why": "side topic"
+   },
+   {
+    "id": "diagram-b-an-xrd-with-two-versions-and-composition-revisions-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "diagram-c-the-kro-graph-mermaid",
+    "why": "picture of folded kro"
+   },
+   {
+    "id": "step-6-composition-revisions-one-rollout-one-request-held-back",
+    "why": "rollout detail"
+   },
+   {
+    "id": "step-7-crossplane-composition-render-as-a-ci-check",
+    "why": "CI check, extra"
+   },
+   {
+    "id": "step-8-a-usage-refuses-a-delete",
+    "why": "delete protection, edge"
+   },
+   {
+    "id": "step-11-kro-the-same-api-as-a-resourcegraphdefinition",
+    "why": "another tool, same API"
+   },
+   {
+    "id": "what-alpha-means-for-adopting-kro",
+    "why": "about folded kro"
+   },
+   {
+    "id": "step-12-score-a-workload-spec-and-what-it-leaves-out",
+    "why": "another tool"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ]
+ },
+ "11-advanced-production-patterns/16-partitions-pauses-and-fencing.md": {
+  "fold": [
+   {
+    "id": "diagram-c-what-each-read-can-return-on-the-cut-member-ascii",
+    "why": "secondary picture"
+   },
+   {
+    "id": "step-4-does-a-networkpolicy-cut-an-established-flow",
+    "why": "side question; label is restored"
+   },
+   {
+    "id": "step-7-footprint",
+    "why": "footprint numbers"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "run history"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Lab is one long chain: etcd, checker, partition, pause."
+ },
+ "11-advanced-production-patterns/17-controllers-for-external-systems.md": {
+  "fold": [
+   {
+    "id": "how-the-real-projects-do-it",
+    "why": "other products compared"
+   },
+   {
+    "id": "step-2-setup-envtest",
+    "why": "only for folded tests"
+   },
+   {
+    "id": "step-3-the-fake-apis-tests",
+    "why": "tests of the fixture"
+   },
+   {
+    "id": "step-4-the-controllers-tests",
+    "why": "no-cluster tests, repeated on kind"
+   },
+   {
+    "id": "step-10-adopt-a-bucket-by-its-tag",
+    "why": "secondary feature"
+   },
+   {
+    "id": "step-17-orphan-then-adoption",
+    "why": "second deletion policy"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "run history"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Kind lab from step 5 is one chain."
+ },
+ "11-advanced-production-patterns/18-a-stateful-operator.md": {
+  "fold": [
+   {
+    "id": "diagram-b-the-member-list-while-the-cluster-grows-from-3-to-5",
+    "why": "secondary picture"
+   },
+   {
+    "id": "what-did-not-work-the-first-time",
+    "why": "run history"
+   },
+   {
+    "id": "step-3-the-tests-against-a-real-api-server",
+    "why": "no-cluster tests"
+   },
+   {
+    "id": "step-4-deliberate-a-planted-bug",
+    "why": "negative control for folded tests"
+   },
+   {
+    "id": "step-8b-deliberate-a-pod-with-the-ca-but-no-client-certificate",
+    "why": "edge case TLS probe"
+   },
+   {
+    "id": "step-12-deliberate-the-poddisruptionbudget-a-drain-and-a-direct-delete",
+    "why": "disruption budget, self-contained side step"
+   },
+   {
+    "id": "step-14-a-snapshot-job-from-the-cronjob-the-operator-owns",
+    "why": "extra feature"
+   },
+   {
+    "id": "step-16-the-footprint",
+    "why": "footprint numbers"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   }
+  ],
+  "note": "Membership lab is one chain and stays."
+ },
+ "11-advanced-production-patterns/19-a-node-repair-controller.md": {
+  "fold": [
+   {
+    "id": "step-4-a-real-api-server",
+    "why": "extra test layer"
+   },
+   {
+    "id": "step-5-metrics-and-three-alerts",
+    "why": "monitoring extra"
+   },
+   {
+    "id": "step-6-the-rebuild-checks",
+    "why": "exercise checks"
+   },
+   {
+    "id": "step-17-deliberate-the-same-events-counted-wrongly",
+    "why": "second wrong-count demo"
+   },
+   {
+    "id": "step-17b-the-lagging-cache-alone",
+    "why": "edge case: cache lag"
+   },
+   {
+    "id": "step-18b-deliberate-the-breaker-off",
+    "why": "extra negative control"
+   },
+   {
+    "id": "step-19-footprint",
+    "why": "footprint numbers"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited claims, nothing run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise beyond self-test"
+   }
+  ],
+  "note": "One controller lab chain; most of the text is kept."
+ }
+}

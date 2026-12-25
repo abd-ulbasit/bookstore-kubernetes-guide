@@ -1,0 +1,332 @@
+{
+ "07-delivery/01-packaging-helm.md": {
+  "fold": [
+   {
+    "id": "1d-read-what-the-render-creates-before-the-scan-does",
+    "why": "render audit of third-party chart"
+   },
+   {
+    "id": "1e-scan-the-render-and-read-the-findings",
+    "why": "scan of third-party chart"
+   },
+   {
+    "id": "1f-mirror-the-chart-and-pin-everything-by-digest",
+    "why": "chart mirroring, extended"
+   },
+   {
+    "id": "helm-3-and-helm-4",
+    "why": "4a edge cases"
+   },
+   {
+    "id": "cancelled-is-not-killed",
+    "why": "4a edge cases"
+   },
+   {
+    "id": "a-first-install-that-is-killed",
+    "why": "4a edge cases"
+   },
+   {
+    "id": "last-resort-delete-the-release-secret",
+    "why": "4a edge cases"
+   },
+   {
+    "id": "cited-not-run-4a",
+    "why": "4a edge cases"
+   },
+   {
+    "id": "7-helm-4-beside-helm-3",
+    "why": "Helm 4 comparison"
+   },
+   {
+    "id": "7a-a-library-chart-consumed-by-an-application-chart",
+    "why": "library charts, extended"
+   },
+   {
+    "id": "7b-chart-tests-a-pass-and-a-fail",
+    "why": "chart tests, extended"
+   },
+   {
+    "id": "7c-helm-unittest",
+    "why": "helm-unittest, extended"
+   },
+   {
+    "id": "7d-ct-the-version-check-lint-and-install",
+    "why": "chart-testing, extended"
+   },
+   {
+    "id": "7e-what-breaks-and-what-does-not",
+    "why": "Helm 4 differences"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Step 6 stays because it holds the helm uninstall that cleans up the lab."
+ },
+ "07-delivery/02-packaging-kustomize.md": {
+  "fold": [
+   {
+    "id": "7-pin-a-remote-base-to-a-commit",
+    "why": "edge case, nothing depends on it"
+   },
+   {
+    "id": "8-promote-one-image-pin-and-read-the-diff",
+    "why": "belongs to the pipeline chapters"
+   },
+   {
+    "id": "kustomize-depth-with-no-cluster-steps-9a-to-9i",
+    "why": "second recording, no cluster"
+   },
+   {
+    "id": "typed-configuration-cue-kcl-cdk8s-timoni-jsonnet-cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Step 9 stays because it installs KEDA and holds the lab clean-up."
+ },
+ "07-delivery/03-cicd-pipeline.md": {
+  "fold": [
+   {
+    "id": "before-the-pipeline-the-inner-loop",
+    "why": "inner loop, separate cluster"
+   },
+   {
+    "id": "the-first-promotion-could-not-be-reviewed",
+    "why": "recorded promotion history"
+   },
+   {
+    "id": "the-second-promotion",
+    "why": "recorded promotion history"
+   },
+   {
+    "id": "the-third-promotion",
+    "why": "recorded promotion history"
+   },
+   {
+    "id": "what-is-still-unproven",
+    "why": "evidence limits"
+   },
+   {
+    "id": "13-what-the-runs-found",
+    "why": "run findings, extended"
+   },
+   {
+    "id": "14-how-the-guides-ci-runs-it",
+    "why": "guide CI internals"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "07-delivery/04-gitops-argocd.md": {
+  "fold": [
+   {
+    "id": "6a-refuse-commits-the-project-does-not-trust-gnupg-signatures",
+    "why": "signature verification, separate Argo CD lab"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "07-delivery/05-progressive-delivery.md": {
+  "fold": [
+   {
+    "id": "2b-prove-the-gates-promql-offline-no-cluster",
+    "why": "offline PromQL test"
+   },
+   {
+    "id": "5-moving-a-service-that-is-not-on-kubernetes-yet",
+    "why": "second application: strangler migration"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
+ },
+ "07-delivery/06-flux-in-practice.md": {
+  "fold": [
+   {
+    "id": "12-gitea-as-a-git-source-and-a-sops-secret",
+    "why": "second source type and SOPS"
+   },
+   {
+    "id": "13-image-automation-commits-a-tag-and-a-digest",
+    "why": "extended, needs step 12"
+   },
+   {
+    "id": "14-provider-alert-and-receiver",
+    "why": "notifications, extended"
+   },
+   {
+    "id": "17-the-footprint",
+    "why": "footprint measurement"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "One lab chain: install, artifacts, HelmRelease, tenant lockdown and clean-up stay, so it keeps about 70 percent."
+ },
+ "07-delivery/07-preview-environments-and-upgrade-waves.md": {
+  "fold": [
+   {
+    "id": "part-a-step-9-what-a-preview-costs",
+    "why": "cost measurement"
+   },
+   {
+    "id": "part-a-step-11-the-reaper",
+    "why": "reaper, edge case"
+   },
+   {
+    "id": "part-a-step-12-deliberate-a-git-server-the-allow-list-does-not-name",
+    "why": "allow-list edge case"
+   },
+   {
+    "id": "part-b-step-24-deliberate-a-change-that-fails-in-wave-2",
+    "why": "second failure case"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Previews and waves are one script chain and both are the topic, so most of it stays."
+ },
+ "07-delivery/08-image-builds-and-registry-operations.md": {
+  "fold": [
+   {
+    "id": "buildah",
+    "why": "second builder"
+   },
+   {
+    "id": "every-restricted-field-set",
+    "why": "edge case"
+   },
+   {
+    "id": "one-dockerfile-three-digests",
+    "why": "compares all three builders"
+   },
+   {
+    "id": "ko-with-no-dockerfile",
+    "why": "another way to build"
+   },
+   {
+    "id": "the-base-image-moved-to-static-debian13",
+    "why": "side note, separate script"
+   },
+   {
+    "id": "multi-arch-qemu-against-native",
+    "why": "extended, second platform"
+   },
+   {
+    "id": "mirror-for-an-offline-install",
+    "why": "offline install, extended"
+   },
+   {
+    "id": "the-footprint",
+    "why": "footprint measurement"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "The Kaniko section stays: the later tag and garbage-collection steps use its images."
+ },
+ "07-delivery/09-ci-engines-jenkins-and-gitlab.md": {
+  "fold": [
+   {
+    "id": "azure-pipelines-cited-and-dated",
+    "why": "cited, not run"
+   },
+   {
+    "id": "step-12-jenkins-operations-in-brief",
+    "why": "operations, extended"
+   },
+   {
+    "id": "part-b-the-pipeline-in-gitlab-ci-run-with-gitlab-ci-local",
+    "why": "second engine lab"
+   },
+   {
+    "id": "azure-pipelinesyml-cited-and-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "part-c-gitlab-ce-and-a-runner-on-kind-runner-evidence-only",
+    "why": "heavy runner-only lab"
+   },
+   {
+    "id": "the-executor-explained-from-its-configuration",
+    "why": "belongs to folded Part C"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ],
+  "note": "Step 11 (6,300 words) stays: it is the control that contains the privileged build namespace."
+ }
+}
