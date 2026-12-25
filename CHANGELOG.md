@@ -23,7 +23,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A lab that a script runs now says so, "Run it with its script.", before the
   blocks it quotes, and "How to use" explains the two kinds of lab. A unit test
   asks for the sentence where a chapter calls a function that only its lab
-  script defines (Parts 07 to 09, 16 and 17 are not covered).
+  script defines (Parts 16 and 17 are not covered).
 - Typed labs say what a reader fills in: placeholders, variables and file
   names that were missing in Parts 05, 10 to 15 and appendix C.
 - A weekly job asks the registries whether every digest written as a full
@@ -186,6 +186,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   revision and for Prometheus, and no longer uses `kubectl get -w`.
 - Chapter 09.01: the kind config publishes ports 80 and 443 on 127.0.0.1 only,
   not on every interface of your machine.
+- `make lab-start CH=09.01` stops before it deletes a used cluster if another
+  program has port 80 or 443. Before, the creation failed after the deletion.
+- Chapter 11.01 gives the commands that start the two clients of its
+  NetworkPolicy test, and puts your node's address into the policy.
 
 ### Added
 - `make lab-start CH=02.03` brings a local kind cluster to the first step of a
