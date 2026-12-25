@@ -1711,7 +1711,7 @@ is where the Kafka cluster and its listener come from.
 
 The router was run on its own, without Strimzi, by
 [13-05-debezium.sh](../examples/security-lab/labs/13-05-debezium.sh)
-([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51446903524),
+([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51750904025),
 [transcript](../examples/security-lab/evidence/13-06.txt)).
 The router expects columns named `id` and `aggregateid`. With only
 `route.by.field` set, the task failed on this chapter's table:
@@ -1730,7 +1730,7 @@ shows headers (the `id` header carries `event_id`), key and value:
 <!-- gate: output -->
 
 ```text
-__debezium.context.connectorLogicalName:named,__debezium.context.taskId:0,__debezium.context.connectorName:postgresql,__debezium.context.runId:01a2a4e7-3f3a-794d-90ba-98ce3edd5d35,id:6f1c1d2e-0000-4000-8000-000000000001 "order-17"  {"total_cents":4999,"schema_version":1}
+__debezium.context.connectorLogicalName:named,__debezium.context.taskId:0,__debezium.context.connectorName:postgresql,__debezium.context.runId:01a2ac35-595f-77ba-8553-76ea522bdcbf,id:6f1c1d2e-0000-4000-8000-000000000001 "order-17"  {"total_cents":4999,"schema_version":1}
 ```
 
 Step 8h and step 8i run the same kill with two settings. Their verifier lines

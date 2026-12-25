@@ -683,7 +683,11 @@ the same tools in CI, and of the cloud chapters that run them in production
   of the lab moves the tag. Step 11 is the Pod that names the tag, and it was
   not run in this revision. A digest reference cannot move; the tag can. The
 [Kubernetes images page](https://kubernetes.io/docs/concepts/containers/images/)
-says the same: tags can be moved, and digests are fixed.
+says the same: tags can be moved, and digests are fixed. A digest pin is only
+as good as the registry's keeping of it, though: if the registry deletes the
+manifest, the pull fails.
+[13.05](../13-grand-capstone-bookstore-platform/05-search-and-product-discovery.md)
+has a case, a tag whose older builds quay.io lets expire.
 - **Scanners compare an inventory with a database, and each database has its
   own identifiers.** Trivy and Grype both enumerate the Debian packages and
   the Go modules in the image, then look each one up. The same module can
