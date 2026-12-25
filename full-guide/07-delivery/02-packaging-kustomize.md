@@ -557,7 +557,7 @@ The scanner catches it. Trivy scans a directory, so each render gets its own:
 
 ```sh
 mkdir -p "$S/scan-dev" "$S/scan-bad" && cp "$S/dev.yaml" "$S/scan-dev/" && cp "$S/bad.yaml" "$S/scan-bad/"
-cd "$S/scan-dev" && trivy config --quiet --severity HIGH,CRITICAL .
+(cd "$S/scan-dev" && trivy config --quiet --severity HIGH,CRITICAL .)
 ```
 
 <!-- gate: output -->
@@ -567,7 +567,7 @@ cd "$S/scan-dev" && trivy config --quiet --severity HIGH,CRITICAL .
 ```
 
 ```sh
-cd "$S/scan-bad" && trivy config --quiet --severity HIGH,CRITICAL .
+(cd "$S/scan-bad" && trivy config --quiet --severity HIGH,CRITICAL .)
 ```
 
 <!-- gate: output -->
@@ -641,7 +641,7 @@ table shows `-`, which is not the clean `0`, and that is no evidence the value
 is absent, because the value is in the file:
 
 ```sh
-mkdir -p "$S/scan-gen" && kubectl kustomize "$S/gen" > "$S/scan-gen/gen.yaml" && cd "$S/scan-gen" && trivy fs --quiet --scanners secret .
+mkdir -p "$S/scan-gen" && kubectl kustomize "$S/gen" > "$S/scan-gen/gen.yaml" && (cd "$S/scan-gen" && trivy fs --quiet --scanners secret .)
 ```
 
 <!-- gate: output -->
