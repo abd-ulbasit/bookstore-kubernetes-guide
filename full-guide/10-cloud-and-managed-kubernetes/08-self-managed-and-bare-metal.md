@@ -520,6 +520,13 @@ containers, and reads it through its API. Part 1 is the address side of a
 cluster. Part 2 is the node side. Part 3 shows what the Talos cluster
 refuses. Part 4 adds BGP, kube-vip and k3s.
 
+**Run it with its script.** The blocks of Parts 1 to 3 show what
+[labs/10-08.sh](../examples/security-lab/labs/10-08.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/10-08.sh`. It needs a Linux host
+with Docker and a kubectl context on a kind cluster you own. Part 4 has its
+own script.
+
 ### Lab header
 
 - **Tier A, partly run.** Part 1 ran on the kind cluster of a GitHub Actions
@@ -1774,6 +1781,12 @@ builds its own kind cluster, and later a k3d cluster. The steps are numbered
 27a to 27w, after step 27. Each output block below is copied line for line
 from [`evidence/10-08.txt`](../examples/security-lab/evidence/10-08.txt), and
 the evidence gate checks it there. The Part 1 to 3 run is unchanged.
+
+**Run it with its script.** The blocks of Part 4 show what
+[labs/10-08-bgp.sh](../examples/security-lab/labs/10-08-bgp.sh) runs, so do
+not paste them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/10-08-bgp.sh`. It needs a Linux
+host with Docker, and it makes and deletes its own clusters.
 
 The commands keep the script's shell variables. `$FRR` is the router
 container `p10-08-bgp-frr`, `$CP` and `$WK` are the kind control plane and

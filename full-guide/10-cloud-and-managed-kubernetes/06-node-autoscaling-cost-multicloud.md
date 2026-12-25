@@ -674,6 +674,11 @@ it never reached a cloud account. The script is
 [`10-06-focus.sh`](../examples/security-lab/labs/10-06-focus.sh). No cluster
 is involved; the recording's header says so.
 
+**Run it with its script.** The blocks of section 5b show what
+[labs/10-06-focus.sh](../examples/security-lab/labs/10-06-focus.sh) runs, so
+do not paste them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/10-06-focus.sh`.
+
 **The data.** The sample is the FinOps Foundation's
 [FOCUS-Sample-Data][focus-sample] repository, directory `FOCUS-1.0`, licensed
 CC BY 4.0. Attribution: FOCUS-Sample-Data by the FinOps Foundation, CC BY 4.0

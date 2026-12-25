@@ -308,6 +308,7 @@ gcloud container clusters get-credentials $CLUSTER_NAME --region us-central1
 **Azure, `az aks create`:**
 
 ```sh
+# Set RG to a resource group name and CLUSTER_NAME to your cluster name.
 # List the versions AKS offers in your region, then set AKS_VERSION to one.
 az aks get-versions -l eastus -o table
 az group create -n $RG -l eastus
@@ -544,6 +545,11 @@ questions change. How many states should there be? How does a module change
 reach each environment? What does a plan cost? This step answers them with a
 lab that needs no cluster and no cloud account. It builds 90 stand-in services
 as Terraform roots and measures them.
+
+**Run it with its script.** The blocks of section 2a show what
+[labs/10-02-scale.sh](../examples/security-lab/labs/10-02-scale.sh) runs, so
+do not paste them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/10-02-scale.sh`.
 
 #### Lab header
 

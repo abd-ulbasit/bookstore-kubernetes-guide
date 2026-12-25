@@ -252,6 +252,7 @@ Install it as a **managed add-on** (preferred, provider-lifecycled) or
 ```sh
 # AWS — EBS CSI as a managed EKS add-on (preferred). It needs IRSA (ch.03) so
 # the driver can call EC2 EBS APIs with NO static key:
+# Set CLUSTER_NAME to the name of your cluster first.
 eksctl create iamserviceaccount --cluster $CLUSTER_NAME \
   --namespace kube-system --name ebs-csi-controller-sa \
   --attach-policy-arn arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy \
@@ -397,6 +398,7 @@ kubectl get pv -o custom-columns=\
 'NAME:.metadata.name,ZONE:.spec.nodeAffinity.required.nodeSelectorTerms[*].matchExpressions[*].values,CLAIM:.spec.claimRef.name'
 #   the PV carries nodeAffinity PINNING it to ONE zone (e.g. us-east-1a).
 kubectl get pod postgres-0 -n bookstore -o jsonpath='{.spec.nodeName}{"\n"}'
+# <THAT-NODE> is the node name that the line above prints.
 kubectl get node <THAT-NODE> -L topology.kubernetes.io/zone   # = the PV's zone
 # CONSEQUENCE: postgres-0 can ONLY ever schedule in that zone. Simulate AZ
 # loss: cordon every node in that zone, then delete postgres-0. Cordon only
@@ -602,6 +604,12 @@ Restoring is a different grant: `create` on `persistentvolumeclaims` with a
 of the snapshot identity.
 
 ### 7. What the client is handed: tokens, a proxy, a CA
+
+**Run it with its script.** The blocks of sections 7 to 11 (lab steps 6a to
+6p) show what [labs/10-05-db.sh](../examples/security-lab/labs/10-05-db.sh)
+runs, so do not paste them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/10-05-db.sh`. It needs Linux on
+x86_64 with Docker, and it makes and deletes its own kind cluster.
 
 Managed databases offer short-lived credentials, a proxy that holds the
 credential, or both, next to ordinary passwords. The table gives, for four

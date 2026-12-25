@@ -189,8 +189,11 @@ will read the module's files, run its tests on mock providers, tag a release,
 consume the tag from a second root, and then break the module on purpose.
 Part 2 adds pre-commit, so the same checks run before each commit.
 
-Run the commands from the directory that holds `modules/cluster/` and the
-pre-commit config. The module is in [the examples tree][module-dir].
+**Run it with its script.** The blocks below show what
+[labs/10-09.sh](../examples/security-lab/labs/10-09.sh) runs, so do not paste
+them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/10-09.sh`.
+The module is in [the examples tree][module-dir].
 
 ### Lab header
 

@@ -140,8 +140,8 @@ infra-repo/
   rebuild/                        the apply wrapper you write
 ```
 
-The lab is one script, [`10-13.sh`][script]. From the repository root, with
-`kubectl` pointing at a kind cluster:
+**Run it with its script.** The lab is one script, [`10-13.sh`][script]. From
+the repository root, with `kubectl` pointing at a kind cluster:
 
 ```bash
 bash full-guide/examples/security-lab/labs/10-13.sh
