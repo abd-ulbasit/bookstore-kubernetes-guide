@@ -120,6 +120,10 @@ class ReadingAChapter(WithFolder):
     def test_yaml_blocks_are_joined(self):
         self.assertEqual(self.chapter().yaml(["kind: One", "kind: Two"]), "kind: One\n---\nkind: Two\n")
 
+    def test_a_json_block_can_be_saved_as_a_file(self):
+        chapter = self.chapter(CHAPTER + '\n```json\n{"a": 1}\n```\n')
+        self.assertEqual(chapter.yaml(['"a": 1']), '{"a": 1}\n')
+
     def test_sections_take_a_step_with_its_parts_and_stop_before_the_next(self):
         bodies = [f.body for f in self.chapter().sections("1.", "2.")]
         self.assertEqual(len(bodies), 3)
@@ -335,6 +339,25 @@ class Requests(unittest.TestCase):
         self.assertEqual(lab.query_args(query), ["pods", "-n", "a", "-l", "app=b", "-o",
                                                  r'jsonpath={range .items[*]}{.metadata.labels.a\.b}{"\n"}{end}'])
         self.assertEqual(lab.query_args("pods -n a"), ["pods", "-n", "a"])
+
+
+class OutputThatIsNeverTheSameTwice(unittest.TestCase):
+    def attempt(self, output, known=True, **options):
+        checker = lab.Checker.__new__(lab.Checker)
+        checker.probes = type("Probes", (), {"problems": {}, "place": staticmethod(lab.Probes.place)})()
+        checker.fill = lambda text: text
+        checker.kubectl_get = lambda query: (known, output)
+        check = lab.Check("A", {"get": "--raw /x", "expect": "a trace", **options})
+        return checker.attempt(check, 0)[:2]
+
+    def test_a_get_with_a_body_searches_the_output(self):
+        self.assertEqual(self.attempt("id 7 masked ****", body=r"masked \*{4}"), (True, "id 7 masked ****"))
+        self.assertFalse(self.attempt("id 7 Jane", body=r"^(?!.*Jane)")[0])
+        self.assertFalse(self.attempt("masked ****", known=False, body="masked")[0])
+
+    def test_without_a_body_the_words_must_match(self):
+        self.assertFalse(self.attempt("a trace and more")[0])
+        self.assertTrue(self.attempt("trace a")[0])
 
 
 class TheLog(unittest.TestCase):
