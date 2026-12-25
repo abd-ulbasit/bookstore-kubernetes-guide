@@ -226,16 +226,16 @@ says that with `--encryption-provider-config-automatic-reload=true` the
 apiserver polls the file every minute. The lab waits for the encryption metrics
 to change, so it never sleeps for a fixed time.
 
-To run the lab by hand, work in one shell, in bash or zsh, from an empty
-directory: the steps write the kind config, two keys and two raw copies of
-Secrets there, and later steps use the variables and functions that earlier
-ones set. `ENC_DIR` is the directory the node mounts. It sits under your home
-directory, because some Docker setups share nothing else with their VM.
-`write_config` writes the file the apiserver reads, and with no arguments it
-writes `identity` alone:
+To run the lab by hand, work in one shell, in bash or zsh, from a new empty
+directory under your home directory, because some Docker setups share nothing
+else with their VM. The steps write the kind config, two keys and two raw
+copies of Secrets there, and later steps use the variables and functions that
+earlier ones set. `ENC_DIR` is the directory the node mounts, and
+`write_config` writes the file the apiserver reads. With no arguments it writes
+`identity` alone:
 
 ```sh
-ENC_DIR=$HOME/secrets-lab-enc
+ENC_DIR=$PWD/enc
 NODE=lab-secrets-control-plane
 mkdir -p "$ENC_DIR"
 # write_config [NAME=KEYFILE ...]: the first key encrypts new writes, every key
@@ -266,14 +266,13 @@ Then write the kind config, which holds both fragments above, create the
 cluster, and read what it runs with. kind points `kubectl` at the new cluster:
 
 ```sh
-cat >kind.yaml <<YAML
+cat >kind.yaml <<'YAML'
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
   - role: control-plane
-    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
     extraMounts:
-      - hostPath: $ENC_DIR
+      - hostPath: enc   # relative to the directory you run kind in
         containerPath: /etc/kubernetes/enc
         readOnly: true
     kubeadmConfigPatches:
@@ -294,7 +293,8 @@ nodes:
               pathType: DirectoryOrCreate
 YAML
 kind version
-kind create cluster --name lab-secrets --config kind.yaml --wait 600s
+kind create cluster --name lab-secrets --config kind.yaml --wait 600s \
+  --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 kubectl version
 docker exec "$NODE" grep -m 4 '^apiVersion' /kind/kubeadm.conf
 kubectl -n kube-system get pod -l component=kube-apiserver -o jsonpath='{range .items[0].spec.containers[0].command[*]}{@}{"\n"}{end}' | grep encryption
