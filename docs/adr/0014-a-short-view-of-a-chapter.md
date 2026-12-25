@@ -48,7 +48,11 @@ Essentials closes sections and shortens long blocks. Nothing is deleted.**
    first stands in the text that stays, in Essentials only. These marks are
    not held to three under a heading
    ([ADR 0013](0013-search-menu-and-meanings.md)).
-10. **Headings no longer end in "(Mermaid)" or "(ASCII)"** on the site, its
+10. **A self-test names what it needs.** Above its questions, Essentials says
+    which of them need a closed section. Where answers break the list into
+    pieces that each start at 1, the questions are counted on, in Essentials
+    only.
+11. **Headings no longer end in "(Mermaid)" or "(ASCII)"** on the site, its
     list of headings and its search results. Readers see drawings, not Mermaid.
     The Markdown and every anchor stay as they were.
 
@@ -69,7 +73,7 @@ Essentials closes sections and shortens long blocks. Nothing is deleted.**
 * **Bad:** the times are estimates from word counts. Nobody has timed readers.
   Where the short view closes little, both buttons can show the same minutes.
 * **Bad:** a page with the switch is larger, by about 0.75 KB compressed in the
-  median. A new stylesheet and script come with the site (about 4.5 KB
+  median. A new stylesheet and script come with the site (about 4.7 KB
   compressed together; the script only on chapters with the switch).
 * **Follow-ups:** the 10 percent rule rests on an estimate of heights, within 3
   points of what Chrome measured on 2026-12-25. A large change of the site's

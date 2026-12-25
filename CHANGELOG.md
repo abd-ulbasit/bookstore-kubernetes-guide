@@ -57,6 +57,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The lab was recorded again and the chapter's figures follow.
 
 ### Fixed
+- 07.03's pre-commit step removed `/tmp/bookstore` before it wrote there. It
+  now works in a folder that it makes itself.
+- 02.08 showed self-test question 3 as two items, because a line began with
+  "30.".
 - The clean-up of 18.09 removed whatever `GNUPGHOME` named, which could be the
   reader's own keyring. It now removes only the folder the lab made. Clean-up
   commands in 00.02, 07.02, 11.08 and 13.05 are guarded against an empty
