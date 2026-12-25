@@ -226,6 +226,82 @@ says that with `--encryption-provider-config-automatic-reload=true` the
 apiserver polls the file every minute. The lab waits for the encryption metrics
 to change, so it never sleeps for a fixed time.
 
+To run the lab by hand, work in one shell, in bash or zsh, from an empty
+directory: the steps write the kind config, two keys and two raw copies of
+Secrets there, and later steps use the variables and functions that earlier
+ones set. `ENC_DIR` is the directory the node mounts. It sits under your home
+directory, because some Docker setups share nothing else with their VM.
+`write_config` writes the file the apiserver reads, and with no arguments it
+writes `identity` alone:
+
+```sh
+ENC_DIR=$HOME/secrets-lab-enc
+NODE=lab-secrets-control-plane
+mkdir -p "$ENC_DIR"
+# write_config [NAME=KEYFILE ...]: the first key encrypts new writes, every key
+# decrypts, and identity stays last unless PLAINTEXT_FALLBACK=0.
+write_config() {
+  local pair
+  {
+    printf '%s\n' 'apiVersion: apiserver.config.k8s.io/v1' \
+      'kind: EncryptionConfiguration' 'resources:' \
+      '  - resources: ["secrets"]' '    providers:'
+    if [ "$#" -gt 0 ]; then
+      printf '%s\n' '      - secretbox:' '          keys:'
+      for pair in "$@"; do
+        printf '            - name: %s\n              secret: %s\n' \
+          "${pair%%=*}" "$(cat "${pair#*=}")"
+      done
+    fi
+    if [ "${PLAINTEXT_FALLBACK:-1}" = 1 ]; then
+      echo '      - identity: {}'
+    fi
+  } >"$ENC_DIR/new" && chmod 0600 "$ENC_DIR/new" &&
+    mv "$ENC_DIR/new" "$ENC_DIR/encryption-config.yaml"
+}
+write_config
+```
+
+Then write the kind config, which holds both fragments above, create the
+cluster, and read what it runs with. kind points `kubectl` at the new cluster:
+
+```sh
+cat >kind.yaml <<YAML
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraMounts:
+      - hostPath: $ENC_DIR
+        containerPath: /etc/kubernetes/enc
+        readOnly: true
+    kubeadmConfigPatches:
+      - |
+        kind: ClusterConfiguration
+        apiVersion: kubeadm.k8s.io/v1beta4
+        apiServer:
+          extraArgs:
+            - name: encryption-provider-config
+              value: /etc/kubernetes/enc/encryption-config.yaml
+            - name: encryption-provider-config-automatic-reload
+              value: "true"
+          extraVolumes:
+            - name: encryption
+              hostPath: /etc/kubernetes/enc
+              mountPath: /etc/kubernetes/enc
+              readOnly: true
+              pathType: DirectoryOrCreate
+YAML
+kind version
+kind create cluster --name lab-secrets --config kind.yaml --wait 600s
+kubectl version
+docker exec "$NODE" grep -m 4 '^apiVersion' /kind/kubeadm.conf
+kubectl -n kube-system get pod -l component=kube-apiserver -o jsonpath='{range .items[0].spec.containers[0].command[*]}{@}{"\n"}{end}' | grep encryption
+kubectl get --raw /metrics | grep '^apiserver_encryption_config_controller' | cut -c1-120
+docker exec "$NODE" sh -c 'crictl exec "$(crictl ps -q --name etcd)" etcdctl version'
+```
+
 <!-- gate: output -->
 ```
 kind v0.33.0 go1.26.7 linux/amd64
@@ -316,6 +392,7 @@ etcd_get() {
   etcd_ctl get "/registry/secrets/secrets-lab/$1" --print-value-only
 }
 etcd_get db-credentials > db.raw
+cp db.raw plain-db.raw   # step 8b writes this copy back
 head -c 4 db.raw | od -An -c
 grep -a -o 'lab-marker-[0-9a-f]*' db.raw
 ```
@@ -344,9 +421,31 @@ recommended except with an automated rotation scheme. The lab rotates by hand,
 so it takes the provider the table does not caveat. `secretbox` is listed as
 strong, with a 32-byte key.
 
+`apply_config` writes the file with `write_config` and then waits until the
+encryption metrics change, which is the sign of a reload:
+
 ```sh
+encryption_metrics() {
+  kubectl get --raw /metrics | grep '^apiserver_encryption_config_controller' | sort
+}
+# apply_config [NAME=KEYFILE ...]: write the config, wait up to 5 minutes.
+apply_config() {
+  local before i
+  before=$(encryption_metrics)
+  write_config "$@" || return 1
+  for i in $(seq 1 60); do
+    if [ "$(encryption_metrics)" != "$before" ]; then
+      echo "apiserver reloaded the encryption config"
+      encryption_metrics | cut -c1-160
+      return 0
+    fi
+    sleep 5
+  done
+  echo "the apiserver did not reload the config within 5 minutes" >&2
+  return 1
+}
 head -c 32 /dev/urandom | base64 | tr -d '\n' >key1
-# the script then writes the file and waits for the apiserver to reload it
+apply_config key1=key1
 sed 's/secret: .*/secret: <redacted>/' "$ENC_DIR/encryption-config.yaml"
 ```
 
@@ -525,7 +624,19 @@ action:** it stands in for a bad restore or an attacker who writes to etcd,
 and the apiserver is expected to refuse the value. The lab then deletes the
 test key.
 
+`etcd_put` writes its standard input to one etcd key. Give it a file, because
+an open terminal would hold the input open:
+
 ```sh
+etcd_put() {
+  local id
+  id=$(docker exec "$NODE" crictl ps -q --label io.kubernetes.container.name=etcd | head -n 1)
+  docker exec -i "$NODE" crictl exec -i "$id" etcdctl \
+    --endpoints=https://127.0.0.1:2379 \
+    --cacert=/etc/kubernetes/pki/etcd/ca.crt \
+    --cert=/etc/kubernetes/pki/etcd/server.crt \
+    --key=/etc/kubernetes/pki/etcd/server.key put "$1"
+}
 PLAINTEXT_FALLBACK=0 apply_config key2=key2
 grep -a -c 'lab-marker-0f3c9a' plain-db.raw
 etcd_put /registry/secrets/secrets-lab/plaintext-check < plain-db.raw
@@ -689,6 +800,9 @@ shows that mode and group. The lab runs every process as UID 65532, so it does
 not test a second user, and the claim that other users cannot read the file is
 not shown here.
 
+Save the three blocks above in one file, `app.yaml`, with a line holding `---`
+between them.
+
 ```sh
 kubectl apply -f app.yaml
 kubectl wait --for=condition=Ready pod/app-env pod/app-file -n secrets-lab --timeout=180s
@@ -759,6 +873,8 @@ kubectl exec -n secrets-lab app-file -- sh -c 'cp /etc/creds/password /cache/pas
 uid=$(kubectl get pod -n secrets-lab app-file -o jsonpath='{.metadata.uid}')
 docker exec "$NODE" cat "/var/lib/kubelet/pods/$uid/volumes/kubernetes.io~empty-dir/cache/password"; echo
 docker exec "$NODE" stat -f -c '%T %n' "/var/lib/kubelet/pods/$uid/volumes/kubernetes.io~empty-dir/cache" "/var/lib/kubelet/pods/$uid/volumes/kubernetes.io~empty-dir/scratch"
+kubectl exec -n secrets-lab app-file -- df -k /scratch
+kubectl exec -n secrets-lab app-file -- sh -c 'dd if=/dev/zero of=/scratch/fill bs=1048576 count=16 2>&1 | tail -n 2; rm -f /scratch/fill'
 ```
 
 <!-- gate: output -->
@@ -793,9 +909,13 @@ the result instead of quoting a rule.
 With `MODE=all` the script deletes the throwaway cluster, and the trap removes
 its temporary directories. With `MODE=inuse` it deletes the namespace it made.
 
+By hand, delete the cluster you made, and the directory with the keys'
+config. On a cluster you keep, run `kubectl delete namespace secrets-lab`
+instead.
+
 ```sh
 kind delete cluster --name lab-secrets
-kubectl delete namespace secrets-lab
+rm -r "$ENC_DIR"
 ```
 
 <!-- gate: output -->
