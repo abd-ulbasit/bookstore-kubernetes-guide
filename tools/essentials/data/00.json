@@ -146,6 +146,12 @@
   ],
   "self_test": [
    {
+    "questions": "1",
+    "needs": [
+     "how-it-works-under-the-hood"
+    ]
+   },
+   {
     "questions": "6, 7 and 8",
     "needs": [
      "server-side-apply-run"
@@ -168,7 +174,15 @@
     "why": "reading list, not needed on a first reading"
    }
   ],
-  "note": "setup chapter: every other step is needed by later chapters"
+  "note": "setup chapter: every other step is needed by later chapters",
+  "self_test": [
+   {
+    "questions": "3",
+    "needs": [
+     "how-it-works-under-the-hood"
+    ]
+   }
+  ]
  },
  "00-foundations/08-security-foundations.md": {
   "fold": [

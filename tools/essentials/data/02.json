@@ -27,6 +27,14 @@
     "at": "3-see-the-cni-on-the-node",
     "text": "This step is closed here because it only looks at the node. After step 2, run `make lab-check CH=02.01` from the repository root to check the lab."
    }
+  ],
+  "self_test": [
+   {
+    "questions": "5",
+    "needs": [
+     "3-see-the-cni-on-the-node"
+    ]
+   }
   ]
  },
  "02-networking/02-services.md": {

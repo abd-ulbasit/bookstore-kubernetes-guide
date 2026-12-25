@@ -235,6 +235,14 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "1, 2 and 4",
+    "needs": [
+     "a-python-handler-that-blocks-its-event-loop-steps-15-to-17"
+    ]
+   }
   ]
  },
  "20-services-behind-the-platform/06-changing-and-reviewing-code-you-did-not-write.md": {
@@ -303,6 +311,14 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "5",
+    "needs": [
+     "step-10-shutdown"
+    ]
    }
   ]
  }

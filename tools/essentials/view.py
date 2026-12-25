@@ -250,8 +250,10 @@ def switch(closed: int, minutes: int | None, share: float) -> str:
     full = short = ""
     if minutes:
         full = f'<span class="es-sr">,</span> <span class="es-time">about {minutes} min to read</span>'
-        short = (f'<span class="es-sr">,</span> <span class="es-time">about '
-                 f'{rounded(minutes * share, minutes)} min</span>')
+        kept = rounded(minutes * share, minutes)
+        # Two equal figures would read as if nothing were saved.
+        word = "a little under" if kept == minutes and share < 0.97 else "about"
+        short = f'<span class="es-sr">,</span> <span class="es-time">{word} {kept} min</span>'
     line = ("1 section is closed. Its title opens it." if closed == 1 else
             f"{closed} sections are closed. Their titles open them.")
     return (
@@ -294,6 +296,43 @@ def leads_to(href: str, page_url: str) -> str:
     return unquote(parts.fragment)
 
 
+def numbering(html: str, markdown: str, test: Heading, until: int) -> list[tuple[int, int, str]]:
+    """The questions of a self-test as the Markdown numbers them. An answer
+    between two questions ends the list, and the next one starts at 1 again, so
+    the line that names "question 7" would name nothing. Only the short view
+    counts on (essentials.css). Nothing changes if the two do not line up."""
+    section = re.search(r"(?mi)^#{2,4}[ \t]+test your understanding[^\n]*$((?s:.*?))(?=^#{1,2}[ \t]|\Z)", markdown, re.S)
+    if not section:
+        return []
+    written = [int(number) for number in
+               re.findall(r"(?m)^(\d+)\. ", re.sub(r"(?ms)^(`{3,}|~{3,}).*?^\1", "", section[1]))]
+    lists: list[list] = []                       # [where "<ol" ends, its start, its items]
+    open_tags: list[str] = []
+    for token in TOKEN.finditer(html, test.end, until):
+        tag = not token[1] and TAG.match(token[0])
+        if not tag or tag[2].lower() not in BOXES:
+            continue
+        name = tag[2].lower()
+        if tag[1]:
+            if name in open_tags:
+                while open_tags.pop() != name:
+                    pass
+            continue
+        if name == "ol" and not open_tags:
+            lists.append([token.start() + 3, int(attributes(token[0]).get("start", 1)), 0])
+        elif name == "li" and open_tags == ["ol"]:
+            lists[-1][2] += 1
+        open_tags.append(name)
+    if sum(items for _, _, items in lists) != len(written):
+        return []
+    edits, first = [], 0
+    for place, start, items in lists:
+        if items and written[first] != start:
+            edits.append((place, place, f' data-es-from="{written[first]}" style="--es-from:{written[first] - 1}"'))
+        first += items
+    return edits
+
+
 def build(html: str, entry: dict, markdown: str, minutes: int | None, page_url: str, script: str) -> str:
     """The page with its short view. It comes back unchanged when the short view
     would save less than SAVES of it: such a chapter has no switch."""
@@ -327,6 +366,7 @@ def build(html: str, entry: dict, markdown: str, minutes: int | None, page_url: 
     test_heading = next((heading for heading in headings if SELF_TEST.match(heading.title)), None)
     if tests and test_heading:
         notes[test_heading.id] = "\n" + self_test_line(tests, titles)
+        edits += numbering(html, markdown, test_heading, regions(headings, end, {test_heading.id})[0][1])
     for note in entry.get("notes", []):
         notes[note["at"]] = notes.get(note["at"], "") + f'\n<p class="es-note es-only es-added">{sentence(note["text"])}</p>'
 
@@ -357,7 +397,8 @@ def build(html: str, entry: dict, markdown: str, minutes: int | None, page_url: 
                   else link[1][:-1] + ' class="es-to">')
         edits.append((link.start(1), link.end(1), opened))
         edits.append((link.end(2), link.end(2),
-                      '<span class="es-mark es-added"><span class="es-sr"> (closed here)</span></span>'))
+                      '<span class="es-mark es-added" title="Closed in this view">'
+                      '<span class="es-sr"> (closed here)</span></span>'))
 
     for one in code_blocks(html, shell):
         if not one.long:

@@ -345,6 +345,12 @@
   ],
   "self_test": [
    {
+    "questions": "3",
+    "needs": [
+     "step-11-the-host-learned-the-address-as-the-mac-address-of-that-node"
+    ]
+   },
+   {
     "questions": "8, 9 and 10",
     "needs": [
      "part-4-bgp-kube-vip-and-k3s-recorded-later"

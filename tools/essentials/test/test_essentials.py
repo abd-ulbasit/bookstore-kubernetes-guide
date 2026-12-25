@@ -110,7 +110,7 @@ class Page(unittest.TestCase):
 
     def test_a_link_into_a_closed_section_is_marked(self):
         page = built(CHAPTER, entry("extra"))
-        self.assertIn('<a href="#deep" class="es-to">a link<span class="es-mark es-added">', page)
+        self.assertIn('<a href="#deep" class="es-to">a link<span class="es-mark es-added" title=', page)
         self.assertIn('<a href="#kept">another</a>', page)
         self.assertEqual(view.leads_to("#x", "a/b/"), "x")
         self.assertEqual(view.leads_to("../b/#x", "a/b/"), "x")
@@ -128,6 +128,20 @@ class Page(unittest.TestCase):
         note = page.index("Skip it &amp; use <code>kubectl</code>.")
         self.assertLess(page.index('id="extra"'), note)
         self.assertLess(note, page.index('data-es="extra"'))        # outside the closed part, so it is read
+
+    def test_equal_figures_are_not_shown_twice(self):
+        self.assertIn("a little under 10 min", view.switch(1, 10, 0.8))
+        self.assertIn(">about 10 min<", view.switch(1, 10, 0.99))
+        self.assertIn(">about 25 min<", view.switch(1, 30, 0.8))
+
+    def test_questions_keep_their_numbers_over_answers(self):
+        question = "<ol>\n<li>Why?</li>\n</ol>\n<details><ol><li>inside</li></ol></details>\n"
+        html = CHAPTER.replace("<ol><li>Why?</li></ol>\n", question * 3)
+        markdown = "## Test your understanding\n\n1. Why?\n\n2. Why?\n\n```\n9. no\n```\n\n3. Why?\n"
+        data = entry("extra", self_test=[{"questions": "3", "needs": ["extra"]}])
+        self.assertEqual(re.findall(r'<ol data-es-from="(\d+)"', built(html, data, markdown=markdown)), ["2", "3"])
+        self.assertNotIn("data-es-from", built(html, data, markdown=markdown + "4. one more\n"))
+        self.assertNotIn("data-es-from", built(html, entry("extra"), markdown=markdown))
 
     def test_long_blocks_keep_their_text_and_get_a_button(self):
         html = CHAPTER + code("run", 18) + code("go", 19) + code("key", 14) + code("out", 15)
@@ -207,7 +221,7 @@ class Checker(unittest.TestCase):
 
     def test_a_good_entry(self):
         good = entry("setup", "setup_1", self_test=[{"questions": "1", "needs": ["detail"]}],
-                     notes=[{"at": "detail", "text": "x"}], note="for authors")
+                     notes=[{"at": "setup", "text": "x"}], note="for authors")
         self.assertEqual(check.shape(good), [])
         self.assertEqual(self.said(good), "")
 
@@ -220,8 +234,16 @@ class Checker(unittest.TestCase):
         self.assertIn("folded twice", self.said(entry("setup", "setup")))
         self.assertIn('(in "needs")', self.said(entry(self_test=[{"questions": "1", "needs": ["gone"]}])))
         self.assertIn('(in "at")', self.said(entry(notes=[{"at": "gone", "text": "x"}])))
+        self.assertIn('"detail" stays open', self.said(entry(self_test=[{"questions": "1", "needs": ["detail"]}])))
+        self.assertIn('would be hidden; write it at "setup"',
+                      self.said(entry("setup", notes=[{"at": "detail", "text": "x"}])))
         for line in self.said(entry("gone", "title")).splitlines():
             self.assertTrue(line.startswith("data/01.json: 01-x/01-y.md: "), line)
+
+    def test_a_chapter_twice_in_one_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "01.json").write_text('{"01-x/01-y.md": {"fold": []}, "01-x/01-y.md": {"fold": []}}')
+            self.assertIn('"01-x/01-y.md" is there twice', check.load(Path(folder))[1][0])
 
     def test_the_form_of_an_entry(self):
         for wrong in ([], {}, {"fold": [], "selftest": []}, {"fold": [{"id": "a"}]}, {"fold": "a"},

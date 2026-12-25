@@ -78,6 +78,12 @@
   ],
   "self_test": [
    {
+    "questions": "4",
+    "needs": [
+     "baseline-and-restricted-one-namespace-each"
+    ]
+   },
+   {
     "questions": "5",
     "needs": [
      "migrating-a-namespace-to-restricted"

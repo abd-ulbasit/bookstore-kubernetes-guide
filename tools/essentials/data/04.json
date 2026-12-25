@@ -45,7 +45,15 @@
     "text": "This step is closed here, and `make lab-check` does not need it. Run `make lab-check CH=04.02` from the repository root after step 5."
    }
   ],
-  "note": "Steps 1 to 5 build the Bookstore layout, so more than usual stays open."
+  "note": "Steps 1 to 5 build the Bookstore layout, so more than usual stays open.",
+  "self_test": [
+   {
+    "questions": "3",
+    "needs": [
+     "how-it-works-under-the-hood"
+    ]
+   }
+  ]
  },
  "04-scheduling/03-priority-and-preemption.md": {
   "fold": [

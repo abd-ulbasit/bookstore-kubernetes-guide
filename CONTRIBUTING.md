@@ -208,7 +208,9 @@ build and CI fail on the same faults.
 * **Read the short view once** (`make serve`, then the Essentials button). If a
   kept step shows the trace of a closed one, say so in a note at its heading.
 * **If a self-test question needs a closed section,** name both in `self_test`.
-  The short view then says so above the questions.
+  The short view then says so above the questions. A
+  `needs` id is a section that closes or a heading inside one, and a note
+  stands at a heading that stays in view.
 * A chapter whose short view saves less than a tenth of the page has no switch.
   Its entry is still needed.
 
