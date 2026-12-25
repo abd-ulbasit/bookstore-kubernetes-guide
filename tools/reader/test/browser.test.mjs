@@ -311,6 +311,31 @@ test('without JavaScript a term is a link to its row in the glossary', async () 
   await close();
 });
 
+// ---- Drawings ----
+
+test('without JavaScript a drawing and its text version are there to read', async () => {
+  const { page, close } = await site.visit(CHAPTER, { scripts: false });
+  const figure = page.locator('figure.dg').first();
+  assert.ok(await figure.locator('.dg-view svg').first().isVisible());
+  await figure.locator('.dg-text summary').click();
+  assert.ok(await figure.locator('.dg-text li').first().isVisible());
+  assert.equal(await page.locator('.dg-button').count(), 0);
+  assert.equal(await page.locator('figure.dg a.meaning').count(), 0);
+  await close();
+});
+
+test('every map of the concept map fits the text column at 1440 px', async (t) => {
+  const { page, close } = await site.visit('appendix/F-concept-map/', LAPTOP);
+  const maps = await page.locator('figure.dg .dg-view').evaluateAll((views) => views.map((view) => {
+    const svg = view.querySelector('svg');
+    return { over: view.scrollWidth - view.clientWidth, shown: svg.getBoundingClientRect().width / svg.viewBox.baseVal.width };
+  }));
+  t.diagnostic(`${maps.length} maps, the smallest shown at ${Math.min(...maps.map((map) => map.shown)).toFixed(2)} of its size`);
+  assert.ok(maps.length > 10, `${maps.length} maps`);
+  for (const [i, { over, shown }] of maps.entries()) assert.ok(over <= 1 && shown >= 0.95, `map ${i + 1}: ${over} px over, shown at ${shown}`);
+  await close();
+});
+
 // ---- Colours ----
 
 for (const dark of [false, true]) {

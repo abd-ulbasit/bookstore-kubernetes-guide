@@ -67,6 +67,7 @@ jobs:
       # into its page (docs/adr/0012). A block that does not parse or cannot be
       # drawn fails this step with its file and line.
       # Node 24 LTS. Node 20 reached end-of-life on 2026-04-30.
+      # The same Node makes the search index and runs the tests of the built site.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'

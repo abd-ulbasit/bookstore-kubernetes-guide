@@ -77,9 +77,10 @@ glossary meanings in the text, all with one MkDocs hook in `tools/reader/`.**
   expect for a new question.
 * **Good:** a reader who meets "PodDisruptionBudget" in Part 12 gets its
   meaning without leaving the page.
-* **Bad:** a full build needs Node, for the index as well as for the diagrams.
-  Without it, `mkdocs build` works and search shows a link to the table of
-  contents.
+* **Bad:** a full build needs Node, for the index as well as for the diagrams
+  ([ADR 0012](0012-diagrams-drawn-when-the-site-is-built.md)). Without the
+  search indexer alone, `mkdocs build` works and search shows a link to the
+  table of contents.
 * **Bad:** the worker relies on Material's messages between page and worker,
   which are not a public interface. The hook fails the build if the worker's
   file name changes, and the browser tests fail if the messages do.
@@ -93,6 +94,14 @@ glossary meanings in the text, all with one MkDocs hook in `tools/reader/`.**
 * **Follow-ups:** on a slow phone connection (1.6 Mbit/s, 150 ms) the first
   results take about 3 seconds. Browsers without `import()` in workers, such as
   Firefox before 114, get the link to the table of contents.
+
+## Beside the diagram hook
+
+`mkdocs.yml` loads two hooks, `tools/diagrams/hook.py` and then
+`tools/reader/hook.py`. A drawing and its text version sit in one `<figure>`
+with `data-search-exclude`. The search records leave such an element out, and
+no term is marked inside a `figure` or an `svg`. Both rules have tests, on the
+unit level and on the built site.
 
 ## Alternatives considered
 
