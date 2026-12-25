@@ -47,6 +47,14 @@
     "why": "reading list"
    }
   ],
+  "self_test": [
+   {
+    "questions": "7 and 8",
+    "needs": [
+     "before-step-0-the-go-a-controller-is-written-in"
+    ]
+   }
+  ],
   "note": "The folded Go primer also states the Go 1.26 requirement."
  },
  "11-advanced-production-patterns/03-api-priority-and-fairness.md": {
@@ -83,6 +91,14 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6 and 7",
+    "needs": [
+     "2b-read-one-svid-that-ztunnel-holds-a-separate-recording-istio-1321"
+    ]
    }
   ]
  },
@@ -141,6 +157,16 @@
     "why": "reading list"
    }
   ],
+  "self_test": [
+   {
+    "questions": "7, 8, 9 and 10",
+    "needs": [
+     "7-a-global-service-affinity-and-a-measured-failover",
+     "8-policy-across-the-mesh",
+     "10-cells-a-router-a-stopped-cell-and-a-moved-tenant"
+    ]
+   }
+  ],
   "note": "How it works stays: it holds the fleet credential safety rules."
  },
  "11-advanced-production-patterns/07-chaos-engineering.md": {
@@ -188,11 +214,11 @@
    },
    {
     "id": "8-lose-a-control-plane-node-quorum-holds-the-bookstore-stays-up-not-run",
-    "why": "not run; 8a and 8b show it"
+    "why": "not run; steps 8a and 8b show the same point"
    },
    {
     "id": "9-etcd-dr-member-replace-vs-full-cluster-restore-run-on-containers",
-    "why": "repeats 8c and 9b"
+    "why": "repeats what steps 8c and 9b show"
    },
    {
     "id": "how-it-works-under-the-hood",
@@ -201,6 +227,14 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "10 and 11",
+    "needs": [
+     "10-latency-on-one-member-on-three-containers"
+    ]
    }
   ],
   "note": "Quorum lab 7a to 9d is one chain and stays whole."
@@ -285,13 +319,24 @@
     "why": "reading list"
    }
   ],
+  "self_test": [
+   {
+    "questions": "7, 8 and 9",
+    "needs": [
+     "lab-steps-7e-to-7h-two-good-revisions-a-bad-one-and-a-rollback",
+     "lab-steps-7i-and-7j-the-numbers-with-kubectl-and-jq",
+     "lab-steps-7o-and-7p-two-policies-in-audit-and-the-ratio",
+     "lab-step-7q-a-team-adopts"
+    ]
+   }
+  ],
   "note": "DORA and adoption ideas stay; their labs fold."
  },
  "11-advanced-production-patterns/11-secret-delivery-patterns.md": {
   "fold": [
    {
     "id": "diagram-b-dek-and-kek-ascii",
-    "why": "envelope picture for folded Transit step"
+    "why": "encryption diagram for the Transit step, which is closed"
    },
    {
     "id": "what-the-readme-says-that-the-lab-did-not-run",
@@ -358,6 +403,21 @@
     "id": "further-reading",
     "why": "reading list"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "3, 6 and 7",
+    "needs": [
+     "part-4-acme-with-http-01-against-pebble",
+     "part-5-a-signer-for-podcertificaterequest"
+    ]
+   }
+  ],
+  "notes": [
+   {
+    "at": "part-8-an-inventory-of-the-non-human-identities",
+    "text": "These listings include namespaces and accounts that closed parts of this chapter create. If you skipped those parts, your lists are shorter."
+   }
   ]
  },
  "11-advanced-production-patterns/13-crd-validation-versions-and-storage-migration.md": {
@@ -403,7 +463,21 @@
     "why": "reading list"
    }
   ],
-  "note": "Mostly core concepts and one lab chain, so much is kept."
+  "self_test": [
+   {
+    "questions": "5",
+    "needs": [
+     "4-the-cost-budget"
+    ]
+   }
+  ],
+  "notes": [
+   {
+    "at": "12-the-footprint-and-the-cleanup",
+    "text": "The `gadgets` CRD in this output belongs to step 11, which is closed here. It is reported as not found whether or not you ran that step."
+   }
+  ],
+  "note": "Mostly core concepts and one lab chain, so more than usual stays open."
  },
  "11-advanced-production-patterns/14-controller-engineering-and-testing.md": {
   "fold": [
@@ -457,7 +531,7 @@
    },
    {
     "id": "step-18-footprint",
-    "why": "footprint; script deletes cluster"
+    "why": "footprint step; the script deletes the cluster itself"
    },
    {
     "id": "what-did-not-work-the-first-time",
@@ -514,7 +588,7 @@
    },
    {
     "id": "what-alpha-means-for-adopting-kro",
-    "why": "about folded kro"
+    "why": "about kro, whose steps are closed"
    },
    {
     "id": "step-12-score-a-workload-spec-and-what-it-leaves-out",
@@ -532,6 +606,21 @@
     "id": "further-reading",
     "why": "reading list"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "2 and 5",
+    "needs": [
+     "step-6-composition-revisions-one-rollout-one-request-held-back",
+     "step-8-a-usage-refuses-a-delete"
+    ]
+   }
+  ],
+  "notes": [
+   {
+    "at": "steps-13-and-14-the-footprint-and-the-clean-up",
+    "text": "If you skipped the closed steps 11 and 12, the deletes of their kro objects and of the namespace `p11-15-score` report errors."
+   }
   ]
  },
  "11-advanced-production-patterns/16-partitions-pauses-and-fencing.md": {
@@ -542,7 +631,7 @@
    },
    {
     "id": "step-4-does-a-networkpolicy-cut-an-established-flow",
-    "why": "side question; label is restored"
+    "why": "side question; the label is put back"
    },
    {
     "id": "step-7-footprint",
@@ -563,6 +652,14 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "5",
+    "needs": [
+     "step-4-does-a-networkpolicy-cut-an-established-flow"
+    ]
    }
   ],
   "note": "Lab is one long chain: etcd, checker, partition, pause."
@@ -608,6 +705,14 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "7",
+    "needs": [
+     "step-17-orphan-then-adoption"
+    ]
    }
   ],
   "note": "Kind lab from step 5 is one chain."
@@ -657,6 +762,15 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "5 and 6",
+    "needs": [
+     "what-did-not-work-the-first-time",
+     "step-12-deliberate-the-poddisruptionbudget-a-drain-and-a-direct-delete"
+    ]
    }
   ],
   "note": "Membership lab is one chain and stays."

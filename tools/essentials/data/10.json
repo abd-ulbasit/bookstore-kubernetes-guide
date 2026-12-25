@@ -13,6 +13,14 @@
     "id": "further-reading",
     "why": "reading list"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "7 and 8",
+    "needs": [
+     "how-it-works-under-the-hood"
+    ]
+   }
   ]
  },
  "10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md": {
@@ -38,7 +46,15 @@
     "why": "reading list"
    }
   ],
-  "note": "The Terraform-at-scale lab is folded whole."
+  "self_test": [
+   {
+    "questions": "6 and 7",
+    "needs": [
+     "2a-terraform-at-scale-split-the-state-version-the-modules-count-the-plan"
+    ]
+   }
+  ],
+  "note": "The whole lab on Terraform at scale is closed."
  },
  "10-cloud-and-managed-kubernetes/03-cloud-identity.md": {
   "fold": [
@@ -82,6 +98,15 @@
     "id": "further-reading",
     "why": "reading list"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "7 and 8",
+    "needs": [
+     "2e-ci-to-gcp-and-azure-a-github-actions-job-as-the-workload",
+     "2f-claims-read-twice-a-runners-token-and-a-clusters-token"
+    ]
+   }
   ]
  },
  "10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md": {
@@ -103,7 +128,16 @@
     "why": "reading list"
    }
   ],
-  "note": "Step 4a, the only real load balancer on kind, is folded as a second environment."
+  "self_test": [
+   {
+    "questions": "7 and 8",
+    "needs": [
+     "4a-a-load-balancer-on-kind-what-cloud-provider-kind-adds-run",
+     "how-it-works-under-the-hood"
+    ]
+   }
+  ],
+  "note": "Step 4a, the only real load balancer on kind, is closed as a second environment."
  },
  "10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md": {
   "fold": [
@@ -135,6 +169,16 @@
     "id": "further-reading",
     "why": "reading list"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "6, 7 and 8",
+    "needs": [
+     "8-the-connection-budget-as-arithmetic-and-a-pooler-in-front",
+     "9-rotating-the-password-and-what-the-application-must-do",
+     "11-tls-verify-full-the-ca-bundle-and-what-rotates"
+    ]
+   }
   ]
  },
  "10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md": {
@@ -162,6 +206,15 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "7 and 8",
+    "needs": [
+     "5b-reading-a-focus-10-bill-with-duckdb-run-on-a-runner-no-cluster",
+     "5d-quotas-and-api-throttling-cited-not-run"
+    ]
    }
   ]
  },
@@ -200,7 +253,17 @@
     "why": "reading list"
    }
   ],
-  "note": "Part 5 (secrets out of state, on kind) is folded to reach the range."
+  "self_test": [
+   {
+    "questions": "4, 5, 6, 8 and 9",
+    "needs": [
+     "part-5-secrets-out-of-state-moved-and-import-blocks-on-kind",
+     "permission-boundaries-as-delegation",
+     "provider-security-services-on-eks-gke-and-aks"
+    ]
+   }
+  ],
+  "note": "Part 5 (secrets out of state, on kind) is closed because it is long and can be run later."
  },
  "10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md": {
   "fold": [
@@ -244,6 +307,14 @@
     "id": "further-reading",
     "why": "reading list"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "8, 9 and 10",
+    "needs": [
+     "part-4-bgp-kube-vip-and-k3s-recorded-later"
+    ]
+   }
   ]
  },
  "10-cloud-and-managed-kubernetes/09-terraform-modules-and-node-images.md": {
@@ -275,6 +346,16 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "2, 7 and 8",
+    "needs": [
+     "part-3-an-apply-against-an-emulator-emulation-not-aws",
+     "part-4-opentofu",
+     "part-5-the-same-bucket-and-role-in-aws-cdk-and-pulumi"
+    ]
    }
   ]
  },
@@ -329,7 +410,15 @@
     "why": "reading list"
    }
   ],
-  "note": "Lab is one long chain, so more is kept than the range."
+  "self_test": [
+   {
+    "questions": "7",
+    "needs": [
+     "private-cluster-endpoints-and-the-dns-they-need"
+    ]
+   }
+  ],
+  "note": "Lab is one long chain, so more than usual stays open."
  },
  "10-cloud-and-managed-kubernetes/11-gke-for-eks-engineers.md": {
   "fold": [
@@ -359,7 +448,7 @@
    },
    {
     "id": "what-1004-observed",
-    "why": "recap of 10.04"
+    "why": "recap of chapter 10.04"
    },
    {
     "id": "dataplane-v2-policy-logging-beside-hubble",
@@ -379,7 +468,7 @@
    },
    {
     "id": "step-6-trivy-on-the-root",
-    "why": "scanning already taught in 10.07"
+    "why": "chapter 10.07 already teaches this scanning"
    },
    {
     "id": "step-7-the-same-scan-with-private-nodes",
@@ -399,7 +488,7 @@
    },
    {
     "id": "step-15-footprint",
-    "why": "footprint"
+    "why": "only measures what the lab used"
    },
    {
     "id": "what-did-not-work-the-first-time",
@@ -416,6 +505,18 @@
    {
     "id": "further-reading",
     "why": "reading list"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "1, 2, 6, 7 and 8",
+    "needs": [
+     "an-approximation-on-kind-and-what-it-cannot-check",
+     "dataplane-v2-policy-logging-beside-hubble",
+     "backup-for-gke-against-velero",
+     "binary-authorization-against-kyverno",
+     "background-the-lab-relies-on"
+    ]
    }
   ]
  },
@@ -474,7 +575,7 @@
     "why": "reading list"
    }
   ],
-  "note": "Documentation-taught and short on deep parts, so more is kept than the range."
+  "note": "Documentation-taught and short on deep parts, so more than usual stays open."
  },
  "10-cloud-and-managed-kubernetes/13-an-infrastructure-repository-run-by-a-team.md": {
   "fold": [
@@ -511,6 +612,6 @@
     "why": "exercise beyond self-test"
    }
   ],
-  "note": "Lab is one chain of failures, so more is kept than the range."
+  "note": "Lab is one chain of failures, so more than usual stays open."
  }
 }

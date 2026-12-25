@@ -18,7 +18,7 @@
     "why": "further reading"
    }
   ],
-  "note": "Lab is one attack, harden, re-attack chain; keeps more than the aim."
+  "note": "Lab is one attack, harden, re-attack chain, so more than usual stays open."
  },
  "05-security/01-authn-authz-rbac.md": {
   "fold": [
@@ -74,6 +74,15 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "5, 6 and 7",
+    "needs": [
+     "migrating-a-namespace-to-restricted",
+     "a-cluster-wide-default-and-an-exemption"
+    ]
    }
   ],
   "note": "The escape manifests are reused by later steps, so all attacks stay."
@@ -170,6 +179,21 @@
     "why": "further reading"
    }
   ],
+  "self_test": [
+   {
+    "questions": "4 and 5",
+    "needs": [
+     "apparmor-a-profile-no-node-here-can-load-and-what-the-node-does-instead",
+     "gvisor-a-sandboxed-runtime-through-a-runtimeclass"
+    ]
+   }
+  ],
+  "notes": [
+   {
+    "at": "clean-up",
+    "text": "If you skipped the closed gVisor section, the commands here that remove the gVisor files and containerd settings have nothing to undo and can report errors."
+   }
+  ],
   "note": "Clean up stays for the namespaces; its gVisor lines then do not apply."
  },
  "05-security/06-control-plane-and-node-hardening.md": {
@@ -193,6 +217,14 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "6 and 7",
+    "needs": [
+     "6-human-login-through-an-identity-provider"
+    ]
    }
   ]
  },
@@ -223,6 +255,16 @@
     "why": "further reading"
    }
   ],
+  "self_test": [
+   {
+    "questions": "5, 6, 7 and 8",
+    "needs": [
+     "an-allow-list-of-registries",
+     "mutate-and-generate",
+     "when-the-engine-is-down-break-glass"
+    ]
+   }
+  ],
   "note": "Removing an engine stays as clean-up of the kept Kyverno install. verifyImages is kept for the self-test; Gatekeeper is kept because the kept 'Removing an engine' uninstalls it."
  },
  "05-security/08-audit-detection-and-incident-response.md": {
@@ -240,7 +282,13 @@
     "why": "further reading"
    }
   ],
-  "note": "Audit, attack, respond and Falco are the core; keeps more than the aim."
+  "notes": [
+   {
+    "at": "clean-up",
+    "text": "If you skipped the closed Trivy Operator section, deleting its namespace reports that it was not found."
+   }
+  ],
+  "note": "Audit, attack, respond and Falco are the core, so more than usual stays open."
  },
  "05-security/09-running-security-on-a-platform-team.md": {
   "fold": [
@@ -268,6 +316,14 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "4",
+    "needs": [
+     "control-mapping"
+    ]
+   }
   ]
  },
  "05-security/10-capstone-attack-and-harden-the-bookstore.md": {
@@ -282,7 +338,7 @@
    },
    {
     "id": "step-10-kube-bench-pinned-to-cis-112-on-the-control-plane-and-the-node",
-    "why": "separate benchmark run (05.06)"
+    "why": "CIS row mapping; chapter 05.06 runs the benchmark"
    },
    {
     "id": "evidence-pack",
@@ -297,6 +353,12 @@
     "why": "further reading"
    }
   ],
-  "note": "Capstone is one chain; keeps more than the aim."
+  "notes": [
+   {
+    "at": "step-16-clean-up-everything-the-lab-created",
+    "text": "The output also lists the namespace of step 10, which is closed here. You will not see that line if you skipped the step."
+   }
+  ],
+  "note": "Capstone is one chain, so more than usual stays open."
  }
 }

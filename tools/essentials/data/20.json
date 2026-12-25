@@ -131,7 +131,7 @@
     "why": "further reading"
    }
   ],
-  "note": "Above target: four cases and the pool stay; step 14 holds the cleanup."
+  "note": "More than usual stays open: four cases and the pool stay; step 14 holds the cleanup."
  },
  "20-services-behind-the-platform/04-a-streaming-service-with-grpc-and-client-certificates.md": {
   "fold": [
@@ -272,7 +272,7 @@
     "why": "further reading"
    }
   ],
-  "note": "Above target: the method is one chain, and the review and gate stay."
+  "note": "More than usual stays open: the method is one chain, and the review and gate stay."
  },
  "20-services-behind-the-platform/07-running-a-message-pipeline-from-the-consumer-side.md": {
   "fold": [

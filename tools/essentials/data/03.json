@@ -7,7 +7,7 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ],
   "note": "steps 4-6 are one chain: later ones reset and delete earlier objects"
@@ -28,7 +28,7 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ]
  },
@@ -36,7 +36,7 @@
   "fold": [
    {
     "id": "6-secret-volumes-tmpfs-defaultmode-and-fsgroup",
-    "why": "03.02 step 7 already shows it"
+    "why": "step 7 of chapter 03.02 already shows this"
    },
    {
     "id": "how-it-works-under-the-hood",
@@ -44,7 +44,7 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ]
  },
@@ -52,7 +52,7 @@
   "fold": [
    {
     "id": "csi-component-interactions-mermaid",
-    "why": "secondary; 03.06 covers CSI"
+    "why": "extra detail; chapter 03.06 covers CSI"
    },
    {
     "id": "how-it-works-under-the-hood",
@@ -60,7 +60,7 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ]
  },
@@ -72,10 +72,18 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ],
-  "note": "How it works stays open: it holds the operator pattern; about 61%"
+  "self_test": [
+   {
+    "questions": "9",
+    "needs": [
+     "7-valkey-with-sentinel-failover-loss-and-bounded-loss"
+    ]
+   }
+  ],
+  "note": "How it works stays open: it holds the operator pattern."
  },
  "03-config-and-storage/06-csi-snapshots-and-storage-failures.md": {
   "fold": [
@@ -93,19 +101,19 @@
    },
    {
     "id": "15-a-static-local-volume",
-    "why": "starts local-volume extension, steps 15-18"
+    "why": "starts the local volume extension, steps 15 to 18"
    },
    {
     "id": "16-the-volume-fills-up",
-    "why": "uses folded local volume"
+    "why": "uses the local volume made in a closed step"
    },
    {
     "id": "17-the-node-is-lost",
-    "why": "uses folded local volume"
+    "why": "uses the local volume made in a closed step"
    },
    {
     "id": "18-the-node-returns-and-then-it-does-not",
-    "why": "follows folded step 17"
+    "why": "follows step 17, which is closed"
    },
    {
     "id": "cited-not-run",
@@ -129,9 +137,25 @@
    },
    {
     "id": "further-reading",
-    "why": "reading list, not needed first pass"
+    "why": "reading list, not needed on a first reading"
    }
   ],
-  "note": "CSI lab is one chain up to step 11; slightly over 60%"
+  "self_test": [
+   {
+    "questions": "5, 6 and 8",
+    "needs": [
+     "12-pending-claims-no-class-wrong-topology-no-consumer",
+     "16-the-volume-fills-up",
+     "17-the-node-is-lost"
+    ]
+   }
+  ],
+  "notes": [
+   {
+    "at": "clean-up",
+    "text": "Two points of `make lab-check` for this chapter test step 18, which is closed here together with steps 15 to 17. The script runs them; by hand, expect those two points to fail unless you do steps 15 to 18."
+   }
+  ],
+  "note": "The CSI lab is one chain up to step 11."
  }
 }

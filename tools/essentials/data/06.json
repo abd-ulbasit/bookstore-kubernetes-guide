@@ -33,6 +33,16 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "8 and 9",
+    "needs": [
+     "8-measure-what-you-send-series-samples-per-second-bytes-wal",
+     "9-price-the-same-numbers-in-four-billing-units",
+     "11-deliberate-the-receivers-password-changes-under-you"
+    ]
+   }
   ]
  },
  "06-production-readiness/02-logging.md": {
@@ -56,7 +66,7 @@
   "fold": [
    {
     "id": "profiling-pull",
-    "why": "profiles, scheduled collection"
+    "why": "profiles and their scheduled collection"
    },
    {
     "id": "profiling-query",
@@ -146,6 +156,18 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "9, 10, 11 and 12",
+    "needs": [
+     "collector-split",
+     "collector-traceid",
+     "collector-outage",
+     "timing-curl",
+     "timing-reuse"
+    ]
+   }
   ]
  },
  "06-production-readiness/04-autoscaling.md": {
@@ -178,6 +200,15 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "8 and 9",
+    "needs": [
+     "5-serve-a-prometheus-query-to-the-hpa",
+     "6-kedas-prometheus-scaler"
+    ]
+   }
   ]
  },
  "06-production-readiness/05-reliability-and-disruptions.md": {
@@ -209,6 +240,15 @@
    {
     "id": "further-reading",
     "why": "further reading"
+   }
+  ],
+  "self_test": [
+   {
+    "questions": "7 and 8",
+    "needs": [
+     "10-404-502-503-and-504-which-layer-answered",
+     "11-rolling-out-when-there-is-no-spare-accelerator"
+    ]
    }
   ]
  },
@@ -258,6 +298,16 @@
     "id": "further-reading",
     "why": "further reading"
    }
+  ],
+  "self_test": [
+   {
+    "questions": "7, 8, 9, 10, 11 and 12",
+    "needs": [
+     "reserve-it",
+     "7-load-the-knee-and-the-headroom-arithmetic",
+     "8-alert-before-a-volume-fills"
+    ]
+   }
   ]
  },
  "06-production-readiness/07-slos-and-error-budgets.md": {
@@ -295,6 +345,15 @@
     "why": "further reading"
    }
   ],
+  "self_test": [
+   {
+    "questions": "3, 4 and 5",
+    "needs": [
+     "openslo-and-what-sloth-reads-of-it",
+     "part-4-the-burn-rate-pipeline-on-a-kind-cluster"
+    ]
+   }
+  ],
   "note": "Parts 1 to 3 give the result without a cluster; theory is the bulk."
  },
  "06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md": {
@@ -305,7 +364,7 @@
    },
    {
     "id": "platform-slos-for-the-control-plane",
-    "why": "second use of SLOs (06.07)"
+    "why": "a second use of SLOs, which chapter 06.07 teaches"
    },
    {
     "id": "beyond-one-prometheus",
@@ -329,7 +388,7 @@
    },
    {
     "id": "step-13-the-footprint",
-    "why": "footprint"
+    "why": "only measures what the lab used"
    },
    {
     "id": "cited-not-run",
@@ -344,6 +403,6 @@
     "why": "further reading"
    }
   ],
-  "note": "Stack steps 1 to 7 are one chain; keeps more than the aim."
+  "note": "Stack steps 1 to 7 are one chain, so more than usual stays open."
  }
 }
