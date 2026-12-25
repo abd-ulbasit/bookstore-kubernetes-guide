@@ -85,6 +85,12 @@ test('an address, a digest or a Pod name in a message does not steer it', async 
   assert.ok((await ask('169.254.169.254')).items.length > 0, 'an address alone is a question');
 });
 
+test('what the scheduler says about preemption does not steer a Pending message', async () => {
+  const short = '0/3 nodes are available: 3 Insufficient cpu.';
+  const whole = `${short} preemption: 0/3 nodes are available: 3 No preemption victims found for incoming pod.`;
+  assert.deepEqual(pages(await ask(whole)).slice(0, 5), pages(await ask(short)).slice(0, 5));
+});
+
 test('the chapter that Appendix B names for a term is first when just that term is asked for', async () => {
   for (const [question, chapter] of [['what is a pod', '01.01'], ['node', '00.05'], ['jobs', '01.07'], ['What are taints?', '04.02']]) {
     assert.equal(pages(await ask(question))[0], chapter, question);

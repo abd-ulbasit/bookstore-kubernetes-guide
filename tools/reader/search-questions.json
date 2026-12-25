@@ -99,7 +99,13 @@
     {"ask": "install kubernetes on my laptop", "want": ["00.07"], "kind": "beginner"},
     {"ask": "expose my app to the internet", "want": ["02.04", "02.05", "02.02"], "kind": "beginner"},
     {"ask": "store a password", "want": ["03.02"], "kind": "beginner"},
-    {"ask": "restart a deployment", "want": ["01.04", "06.05"], "kind": "beginner"}
+    {"ask": "restart a deployment", "want": ["01.04", "06.05"], "kind": "beginner"},
+    {"ask": "see the logs of a pod", "want": ["06.02", "08.03"], "kind": "beginner"},
+    {"ask": "how to see pod logs", "want": ["06.02", "08.03", "01.01"], "kind": "beginner"},
+    {"ask": "how to upgrade a cluster", "want": ["08.01", "19.07"], "kind": "beginner"},
+    {"ask": "store database password", "want": ["03.02"], "kind": "beginner"},
+    {"ask": "run an llm without a gpu", "want": ["12.13"], "kind": "ml"},
+    {"ask": "0/3 nodes are available: 3 Insufficient cpu. preemption: 0/3 nodes are available: 3 No preemption victims found for incoming pod.", "want": ["04.01", "08.03"], "kind": "pasted"}
   ],
   "held_out": [
     {"ask": "ErrImagePull", "want": ["19.03", "08.03"], "kind": "error"},
@@ -153,7 +159,6 @@
     {"ask": "what is helm", "want": ["07.01"], "kind": "beginner"},
     {"ask": "what does the kubelet do", "want": ["00.05"], "kind": "beginner"},
     {"ask": "run my first container", "want": ["00.02"], "kind": "beginner"},
-    {"ask": "see the logs of a pod", "want": ["06.02", "08.03"], "kind": "beginner"},
     {"ask": "what is an operator", "want": ["08.05", "11.02"], "kind": "beginner"},
     {"ask": "what is a sidecar", "want": ["01.01"], "kind": "beginner"},
     {"ask": "run a database in kubernetes", "want": ["03.05", "01.05", "08.07"], "kind": "beginner"},

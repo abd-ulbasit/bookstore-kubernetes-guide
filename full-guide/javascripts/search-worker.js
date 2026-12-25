@@ -37,6 +37,10 @@ const SMALL = new Set((
 // know: "0/3" nodes, an address with its port, a digest, a Pod's name.
 const OWN = /(?<![\w.\-/])(\d+\/\d+|\d+(\.\d+){3}([:/]\d+)?|[0-9a-f]{12,}|[\w-]+-[0-9a-f]{8,10}-[a-z0-9]{5})(?![\w.\-/])/g
 
+// The scheduler ends a Pending message by saying what preemption would not do.
+// Those words would lead to chapters about preemption.
+const PREEMPTION = /(\S)\s*\bpreemption: \d+\/\d+ nodes are available\b.*$/is
+
 /* Loading ------------------------------------------------------------------ */
 
 let loading, latest = 0
@@ -118,7 +122,8 @@ const split = text =>
 /* The ways to ask: as typed, and with "node pool" as "nodepool" where the
  * chapters know that word too. What is the reader's OWN is left out, unless there
  * is not much else. */
-function read(question, index) {
+function read(asked, index) {
+  const question = asked.replace(PREEMPTION, "$1")
   const others = split(question.replace(OWN, " "))
   const typed = others.length > 1 ? others : split(question)
   const joined = []

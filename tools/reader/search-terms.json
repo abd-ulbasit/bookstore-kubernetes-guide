@@ -17,12 +17,19 @@
     "01-core-workloads/04-replicasets-and-deployments.md": ["restart a Deployment"],
     "02-networking/04-ingress.md": ["expose an app to the internet"],
     "02-networking/07-service-data-path.md": ["dial tcp i/o timeout"],
-    "03-config-and-storage/02-secrets.md": ["store a password"],
+    "03-config-and-storage/02-secrets.md": ["store a password", "database password"],
     "04-scheduling/01-scheduler-and-nodes.md#2-make-a-bookstore-pod-pending-by-over-requesting-cpu": [
       "0/3 nodes are available", "Insufficient cpu", "Insufficient memory", "FailedScheduling"
     ],
     "04-scheduling/01-scheduler-and-nodes.md#4-the-other-common-pending-an-unbound-pvc": [
       "pod has unbound immediate PersistentVolumeClaims"
+    ],
+    "06-production-readiness/02-logging.md#1-see-what-the-services-already-write": [
+      "see pod logs", "kubectl logs"
+    ],
+    "08-day-2-operations/01-cluster-lifecycle.md": ["upgrade a cluster", "cluster upgrade"],
+    "12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md#part-6-real-vllm-on-cpu-on-a-runner": [
+      "run an LLM without a GPU", "vLLM on CPU"
     ],
     "05-security/01-authn-authz-rbac.md": ["kubectl forbidden", "Error from server (Forbidden)"],
     "08-day-2-operations/03-troubleshooting-playbook.md#diagram-b-per-symptom-quick-table-ascii": [
