@@ -298,6 +298,11 @@ serves, `kubectl get apiservice v1beta1.metrics.k8s.io` reports `False
 (MissingEndpoints)`, and the HPA in [ch.04](04-autoscaling.md) has no resource
 metrics on this cluster.
 
+While an API service that is registered does not answer, the API server
+cannot list everything in a namespace, so **no namespace in the cluster
+finishes deleting**. When you are done, uninstall metrics-server before you
+delete a namespace.
+
 `kubectl top` returns **current** usage only; there is no `--since`, no
 history. That is the entire point of metrics-server: it is the live feed the
 HPA samples ([ch.04](04-autoscaling.md)), not a monitoring store.
@@ -737,6 +742,7 @@ Prometheus Pod, the one the label `app.kubernetes.io/name=prometheus` selects:
 
 ```sh
 kubectl -n monitoring get pods -l app.kubernetes.io/name=prometheus
+sleep 60   # a new scrape job takes about a minute to appear
 curl -s 'localhost:9090/api/v1/targets?state=active' \
   | jq -r '.data.activeTargets[] | select(.labels.namespace=="bookstore") | [.labels.job, .labels.namespace, .health] | @tsv' | sort
 ```
@@ -921,7 +927,7 @@ kubectl -n bookstore port-forward svc/catalog 18080:80 &
 for p in /metrics /books/metrics /api/books/metrics; do
   curl -s -o /dev/null -w "%{http_code} $p\n" "http://localhost:18080$p"
 done
-kill %1
+kill $!   # this port-forward only; the two from step 2 keep running
 ```
 
 <!-- gate: output -->
@@ -952,6 +958,7 @@ a shell and BusyBox `wget`:
 ```sh
 kubectl -n bookstore exec deploy/storefront -- \
   sh -c 'for i in $(seq 1 200); do wget -q -O /dev/null http://catalog/books; done; echo done'
+sleep 30   # two scrapes, so that Prometheus has read the counters
 ```
 
 <!-- gate: output -->
@@ -1021,7 +1028,10 @@ On the runner Prometheus loaded all three rules from the PrometheusRule. The
 API reports each one healthy and not firing, as it should while catalog serves
 no errors:
 
+The Operator needs about a minute to hand a new rule to Prometheus:
+
 ```sh
+sleep 90
 curl -s 'localhost:9090/api/v1/rules' \
   | jq -r '.data.groups[] | select(.name=="bookstore-catalog.rules") | .rules[] | [.name, .state, .health] | @tsv'
 ```
